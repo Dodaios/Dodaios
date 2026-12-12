@@ -7,9 +7,7 @@ Shows:
   1. All audio devices (input + output)
   2. Live mic level (dBFS) over 10 seconds — so you can see whether your mic
      is picking anything up at all
-  3. Live wake-word score over 20 seconds — say your configured wake word
-     and see what your custom openWakeWord model measures (skipped when no
-     custom model is configured)
+  3. Live confidence scores from the bundled Dodaios detector.
   4. Whisper transcription test — say something for 3 sec, Jarvis shows
      what it understood
   5. Chime playback — short tone on the output device
@@ -197,38 +195,10 @@ async def step_wake_live(duration_s: float = 20.0) -> None:
     _print_header(3, f"Wake-word live score ({int(duration_s)} seconds)")
     print("Say your wake word SEVERAL times — try different pronunciations.")
     print("Shows the highest wake score per second live.")
-    print()
-    from dodaios.core.config import load_config
-    from dodaios.plugins.wake.openwakeword_provider import (
-        OWW_FRAME_SAMPLES,
-        OpenWakeWordProvider,
-    )
-    from dodaios.speech.wake_phrase import resolve_wake_plan
+    from dodaios.core.wake_constants import PRODUCTION_WAKE_THRESHOLD
+    from dodaios.plugins.wake.dodaios_provider import Detector
 
-    # This live-score step only applies to an openWakeWord MODEL — i.e. a
-    # user-trained custom .onnx from the configured wake plan. The product
-    # ships no named model (design 2026-07-07); vosk/whisper wake engines
-    # have their own confirm paths and no frame score to display.
-    ww = load_config().trigger.wake_word
-    plan = resolve_wake_plan(ww, local_whisper_available=False)
-    if plan.engine != "custom_onnx" or not plan.oww_model_path:
-        print(
-            "  (skipped) No custom wake model configured — this step scores a "
-            "custom .onnx model. Your wake engine is "
-            f"'{plan.engine}'; use the app's wake settings to test it."
-        )
-        return
-    keyword = plan.oww_keyword
-    prov = OpenWakeWordProvider(
-        keywords=(keyword,),
-        model_path=plan.oww_model_path,
-        activation_threshold=0.15,
-        score_log_threshold=1.1,  # disable inline logging, we show our own
-    )
-    prov._ensure_model()
-    assert prov._model is not None
-
-    residual = np.empty(0, dtype=np.int16)
+    model = Detector()
     max_score_global = 0.0
     last_report_t = time.time()
     max_in_window = 0.0
@@ -237,38 +207,24 @@ async def step_wake_live(duration_s: float = 20.0) -> None:
         async for chunk in mic.stream():
             if time.time() >= t_end:
                 break
-            int16 = np.frombuffer(chunk.pcm, dtype=np.int16)
-            buf = np.concatenate([residual, int16])
-            n_full = len(buf) // OWW_FRAME_SAMPLES
-            if n_full == 0:
-                residual = buf
-                continue
-            frames = buf[: n_full * OWW_FRAME_SAMPLES].reshape(n_full, OWW_FRAME_SAMPLES)
-            residual = buf[n_full * OWW_FRAME_SAMPLES:]
-            for frame in frames:
-                scores = await asyncio.to_thread(prov._model.predict, frame)
-                # Exactly one model is loaded; it reports under its file stem.
-                s = float(max(scores.values())) if scores else 0.0
-                max_in_window = max(max_in_window, s)
-                max_score_global = max(max_score_global, s)
+            for score in await asyncio.to_thread(model.feed, chunk.pcm):
+                max_in_window = max(max_in_window, score)
+                max_score_global = max(max_score_global, score)
             now = time.time()
             if now - last_report_t >= 0.5:
                 bar_len = min(30, int(max_in_window * 30))
                 bar = "█" * bar_len
-                mark = "✓ HIT" if max_in_window >= 0.15 else "     "
+                mark = "HIT" if max_in_window >= PRODUCTION_WAKE_THRESHOLD else "   "
                 sys.stdout.write(
-                    f"\r  score last 0.5s: {max_in_window:.3f}  {bar:<30s}  global-max: {max_score_global:.3f}  {mark}"
+                    f"\r  score last 0.5s: {max_in_window:.3f}  {bar:<30s}"
+                    f" global-max: {max_score_global:.3f}  {mark}"
                 )
                 sys.stdout.flush()
                 last_report_t = now
                 max_in_window = 0.0
     print()
     print(f"→ Global max score: {max_score_global:.3f}")
-    if max_score_global < 0.15:
-        print("  ⚠ openWakeWord does not reliably detect your wake word.")
-        print("    → The Whisper-wake fallback takes over in the full pipeline.")
-    else:
-        print("  ✓ openWakeWord would trigger at threshold 0.15.")
+    print(f"Dodaios wake threshold: {PRODUCTION_WAKE_THRESHOLD:.2f}")
 
 
 async def step_whisper(duration_s: float = 4.0) -> None:

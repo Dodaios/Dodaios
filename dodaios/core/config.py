@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
 import yaml
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
@@ -38,7 +38,7 @@ from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
-from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
+from .wake_constants import DEFAULT_WAKE_PHRASE
 
 # Paths
 
@@ -271,50 +271,20 @@ class PersonaConfig(BaseModel):
 
 
 class WakeWordConfig(BaseModel):
-    """User-editable ``[trigger.wake_word]``; ``phrase`` is the single source of truth."""
+    """Migrate obsolete names, provider choices and user paths on read.
 
-    # extra="allow": future or legacy sub-keys survive a self-mod round-trip (AP-16).
-    model_config = ConfigDict(extra="allow")
+    The opt-in is a separate trigger setting. Reading a configuration never
+    starts listening or changes files on disk.
+    """
 
+    model_config = ConfigDict(frozen=True, extra="ignore")
     phrase: str = DEFAULT_WAKE_PHRASE
-    # Detection engine; "auto" picks the best path for the phrase. Unknown values coerce to "auto"
-    # (AP-16).
-    engine: str = "auto"
-    custom_model_path: str = ""
-    # Language the wake word is SPOKEN in, independent of [ui].language; "auto" keeps the legacy
-    # cascade. Resolved by dodaios/speech/wake_model_fetch.py::resolve_wake_language.
-    language: str = "auto"
-    # READ-COMPAT ONLY, ignored at runtime (the Sensitivity slider was removed); kept so old files
-    # parse (AP-16).
-    sensitivity: float = 0.5
-    fuzzy_match_ratio: float = 0.8
-    # Deprecated porcupine-era keys (never wired), kept so an old jarvis.toml still validates.
-    provider: str = "openwakeword"
-    keyword: str = "jarvis"
-    custom_keyword_file: str = ""
+    engine: str = "dodaios"
 
-    @field_validator("engine", mode="before")
+    @field_validator("phrase", "engine", mode="before")
     @classmethod
-    def _coerce_engine(cls, value: object) -> str:
-        text = str(value or "").strip().lower()
-        return text if text in WAKE_ENGINES else "auto"
-
-    @field_validator("language", mode="before")
-    @classmethod
-    def _coerce_language(cls, value: object) -> str:
-        # Normalize only; unknown values fall through the cascade in resolve_wake_language (AP-16).
-        text = str(value or "").strip().lower()
-        return text or "auto"
-
-    @field_validator("sensitivity", mode="before")
-    @classmethod
-    def _floor_sensitivity(cls, value: object) -> float:
-        try:
-            number = float(value)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            return 0.5
-        # Lift below-floor values instead of rejecting (AP-16); 0.5 restores a working wake.
-        return min(1.0, max(0.5, number))
+    def _migrate(cls, value: object, info: ValidationInfo) -> str:
+        return DEFAULT_WAKE_PHRASE if info.field_name == "phrase" else "dodaios"
 
 
 class TriggerConfig(BaseModel):
@@ -353,14 +323,6 @@ class TriggerConfig(BaseModel):
         """
         return tuple(h for h in (self.hotkey_call,) if h.strip())
 
-    # False (default): lightweight local wake (openWakeWord only, CPU, no faster-whisper). True adds
-    # the heavy RollingWhisperWake backstop + VAD probe (see
-    # docs/local-wakeword/RESEARCH-AND-DESIGN.md).
-    heavy_local_whisper: bool = False
-    # True (default): an OpenWakeWord hit is only a candidate, confirmed by cloud STT against a
-    # strict "hey/hi/hallo + jarv" pattern to remove bare-"Jarvis" false fires. False restores
-    # raw-OWW behaviour.
-    require_hey_prefix: bool = True
 
 
 class STTConfig(BaseModel):
@@ -379,18 +341,6 @@ class STTConfig(BaseModel):
     # Cloud-first default "cpu"; set "cuda" on a CUDA box (falls back at runtime without CUDA).
     device: str = "cpu"
     compute_type: str = "int8_float16"
-    # The LOCAL wake-match / live-preview Whisper (distinct from ``model``): small and on CPU by
-    # default, since GPU kernel JIT at load costs ~71 s vs ~0.45 s for ``base`` on CPU.
-    wake_model: str = "base"
-    wake_device: str = "cpu"
-    wake_compute_type: str = "int8"
-    # Opt-in GPU wake: a custom phrase (``stt_match``) runs ``large-v3-turbo`` on the GPU instead of
-    # ``base`` on the CPU, only after an out-of-process inference probe passed
-    # (``dodaios.plugins.stt._wake_gpu_inference_verified``); a live backstop drops back to base/cpu
-    # and persists the bad verdict if the GPU model wedges (AP-25). Default CPU: this flag is the
-    # complete CPU<->GPU switch (plain, custom-phrase and hot-swap paths), because sticky GPU caches
-    # once latched one transient failure across every restart.
-    wake_high_accuracy: bool = False
     language: str = "auto"
     # Vocabulary biasing sent as Whisper's ``prompt``; empty = none. Cloud plugins only: the local
     # provider ignores it (an initial prompt on silent audio hallucinated as the transcript).

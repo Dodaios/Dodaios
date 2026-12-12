@@ -261,13 +261,13 @@ def test_browser_provisioning_follows_install_profile(
         assert "Traceback" not in out
 
 
-def test_full_profile_prefetches_every_wake_language(capsys) -> None:
+def test_full_profile_uses_bundled_wake_model(capsys) -> None:
     installer.step_models(full_profile=True, dry_run=True)
     out = capsys.readouterr().out
-    assert "--prefetch-all-wake-languages" in out
+    assert "--prefetch-all-wake-languages" not in out
 
 
-def test_headless_prefetch_keeps_only_configured_wake_language(capsys) -> None:
+def test_headless_prefetch_skips_wake_downloads(capsys) -> None:
     installer.step_models(full_profile=False, dry_run=True)
     out = capsys.readouterr().out
     assert "--prefetch" in out

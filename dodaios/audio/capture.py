@@ -897,7 +897,7 @@ class _StreamingPcm16Resampler:
     coil whine, switching-supply noise. This path is reached only where the
     native-rate fallback engages (CoreAudio, ALSA/PipeWire), i.e. macOS and
     Linux; Windows resamples host-side in MME and never gets here. So the entire
-    wake stack — the openWakeWord melspec, the Vosk MFCCs, the Whisper log-mel,
+    wake stack — the Dodaios log-mel features, the Whisper log-mel,
     and the AP-27 energy constants — was calibrated on clean Windows captures
     and then deployed on aliased audio. Filtering strictly removes noise that
     was never in any model's training data, so it cannot trade one corner of the

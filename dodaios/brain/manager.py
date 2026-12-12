@@ -2174,7 +2174,7 @@ _CORE_CONTRACT = (
     "and plugin tools act on the user's own accounts; evergreen knowledge needs no tool. "
     "Work for one of your agents: delegate_to_agent; spawn_worker only for heavy "
     "background work the user asked for.\n"
-    "Dodaios's own settings (wake phrase, voice, providers, language, restart) are yours "
+    "Dodaios's own settings (wake listening, voice, providers, language, restart) are yours "
     "to change: its command tools such as `brain-switch` or `wake-word-set`, "
     "`set_config_value` for a plain key, `cli_jarvisctl` as the fallback."
 )

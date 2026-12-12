@@ -66,7 +66,7 @@ def _make_pipeline(
     *,
     instant_ack: bool = True,
 ) -> SpeechPipeline:
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     pipeline._player = player  # type: ignore[assignment]
     pipeline._config = SimpleNamespace(  # type: ignore[attr-defined]
         ack_brain=SimpleNamespace(

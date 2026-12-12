@@ -62,7 +62,7 @@ export function VoiceStage({ onExit }: { onExit?: () => void } = {}) {
   const { connected, warming } = useVoiceReadiness();
   const { active, connecting } = useVoiceCall();
   const { config: wakeConfig } = useWakeWord();
-  const wakePhrase = wakeConfig?.phrase.trim() || "";
+  const wakePhrase = wakeConfig?.enabled && wakeConfig.wake_available ? wakeConfig.phrase : "";
 
   // Steps blocks with nothing to show (a sub-second brain call, no tools)
   // are dropped so an empty block never leaves a blank gap in the lane.

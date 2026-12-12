@@ -122,23 +122,7 @@ dependencies = [
     # when Twilio is not installed. Python 3.13 removed stdlib audioop, so the
     # backport belongs in BASE rather than only in the [telephony] extra.
     "audioop-lts; python_version>='3.13'",
-    # Wake-word runtime — BASE, not opt-in. The word-agnostic openWakeWord
-    # backbones (melspectrogram, embedding) ship in every wheel
-    # (dodaios/assets/wakeword/) so a user-trained custom wake model loads
-    # offline; NO named wake model ships (design 2026-07-07). openwakeword +
-    # CPU onnxruntime are tiny (~15 MB), torch-free and platform-universal
-    # (onnxruntime ships CPU wheels for win/mac/manylinux; the lockfile guard
-    # bans only torch/ctranslate2/faster-whisper/onnxruntime-GPU, not CPU
-    # onnxruntime). The VAD already runs Silero via onnxruntime
-    # (dodaios/audio/vad.py), so base carrying it is proven. Both are
-    # lazy-imported in openwakeword_provider.py.
-    # openWakeWord 0.6 hard-depends on tflite-runtime on Linux. Its wheels stop
-    # at CPython 3.11, and the ARM64 wheel requires a newer glibc than the
-    # supported manylinux_2_28 floor. macOS CPython 3.14 likewise lacks a usable
-    # ONNX Runtime wheel. Vosk, browser voice, cloud STT, and energy endpointing
-    # remain working fallbacks on the excluded cells.
-    "openwakeword>=0.6; sys_platform != 'linux' and (sys_platform != 'darwin' or (python_version < '3.14' and platform_machine == 'arm64'))",
-    "openwakeword>=0.6; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.12'",
+    # The bundled Dodaios detector runs on base NumPy.
     # ONNX Runtime 1.24+ raises the macOS deployment floor and has no usable
     # CPython 3.14 artifact for the supported baseline. Keep 1.23 on macOS
     # 3.11-3.13; other operating systems use the current CPU line. The portable
@@ -148,20 +132,6 @@ dependencies = [
     # bare base installs degrade to portable energy endpointing.
     "onnxruntime>=1.17,<1.24; sys_platform == 'darwin' and python_version < '3.14' and platform_machine == 'arm64'",
     "onnxruntime>=1.17; sys_platform != 'darwin'",
-    # Any-word wake keyword spotting (vosk_kws engine, design spec 2026-07-05):
-    # Vosk is Apache-2.0, torch-free, ~7 MB wheel with bundled libvosk, official
-    # CPU wheels for macOS and Linux x86+ARM plus Windows x86/x64. Upstream does
-    # not ship Windows ARM64, so that one target skips Vosk and retains the
-    # ONNX/browser/cloud wake paths. Each per-language model is ~45 MB and is
-    # fetched into data/wake_models/vosk/<lang>/, NOT bundled. The advertised
-    # full installer caches every onboarding language; headless/base setup keeps
-    # only its configured language.
-    # Lazy-imported in vosk_kws_provider.py; base `import dodaios` stays clean.
-    # CAP below 0.3.45: that release ships NO macOS wheel (linux/win only), so a
-    # floor above 0.3.44 bricks every Mac install (AP-23; caught by the CI
-    # fresh-install smoke's macOS leg 2026-07-07). 0.3.44 is the newest release
-    # with wheels for ALL supported OSes (macosx_10_6_universal2 + linux + win).
-    "vosk>=0.3.44,<0.3.45; sys_platform != 'win32' or platform_machine != 'ARM64'",
     # The default VAD runs the bundled Silero ONNX model through base CPU
     # onnxruntime. WebRTC VAD and the local Whisper path (faster-whisper) stay
     # in the [local-voice] extra per the cloud-first doctrine (docs/os-parity.md). All
@@ -441,24 +411,18 @@ desktop-macos = [
 #
 # None of Jarvis's runtime paths require torch. VAD runs the bundled Silero ONNX
 # model (dodaios/assets/vad/silero_vad.onnx) through base CPU onnxruntime, STT uses
-# ctranslate2 (faster-whisper), and wake uses onnxruntime/TFLite. The redundant
+# ctranslate2 (faster-whisper), and wake uses NumPy. The redundant
 # `silero-vad` package was removed from every profile because its loader pulled
 # torch even though Jarvis never used that loader. Both [local-voice] and [full]
 # must remain torch-free and must not require a GPU.
 # `sentence-transformers` was removed 2026-07-01: it had ZERO importers in dodaios/
 # (an embedding vestige) yet dragged in torch + a large transformers/HF tree.
-# openwakeword + onnxruntime moved to BASE 2026-07-04 (torch-free, ~15 MB) so the
-# always-on neural wake fires out-of-the-box on any machine — they are NO LONGER
-# here. The Silero VAD *model* moved to BASE too (2026-07-04): it is bundled as an
+# The Silero VAD model is bundled as an
 # ~2.2 MB MIT asset under dodaios/assets/vad/ and run torch-free via onnxruntime, so
 # end-of-speech detection also works out-of-the-box. A partial checkout without
 # that required asset fails honestly instead of pulling a second model package.
 # This extra therefore covers only alternate local paths: WebRTC VAD and
-# faster-whisper (the local-Whisper wake/STT accuracy path — previously pulled on demand by the
-# in-app "enable local speech" installer, now preinstalled via [full] per the
-# 2026-07-07 one-full-install decision; the in-app installer remains as the
-# recovery path for base installs). pvporcupine was removed 2026-07-07: never
-# imported anywhere, proprietary-keyed, ships branded built-in keywords.
+# faster-whisper for local transcription.
 local-voice = [
     # Neither WebRTC VAD nor CTranslate2 publishes a Windows ARM64 wheel, and
     # WebRTC VAD has no CPython 3.14 wheel. Faster Whisper also pulls ONNX
@@ -548,7 +512,7 @@ jctl = "dodaios.cli_ctl.__main__:main"
 # exactly once in each case.
 
 [project.entry-points."jarvis.wakeword"]
-openwakeword = "dodaios.plugins.wake.openwakeword_provider:OpenWakeWordProvider"
+dodaios = "dodaios.plugins.wake.dodaios_provider:DodaiosWakeProvider"
 
 [project.entry-points."jarvis.turn"]
 # Phase L turn-detection providers are not implemented yet — slot kept for forward

@@ -88,7 +88,7 @@ def _make_pipeline(
     STT/wake are irrelevant here. The FakePlayer replaces ``self._player``,
     so no real WASAPI gets opened.
     """
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     if player is not None:
         pipeline._player = player  # type: ignore[assignment]
     return open_classic_voice_session(pipeline)
@@ -229,7 +229,7 @@ async def test_announcement_normal_does_not_call_stop() -> None:
 async def test_announcement_without_bus_is_safe() -> None:
     """Without a bus, no subscription is created — the pipeline stays functional."""
     tts = FakeTTS()
-    pipeline = SpeechPipeline(tts=tts, bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=None)
     assert pipeline._bus is None
     assert tts.calls == []
 

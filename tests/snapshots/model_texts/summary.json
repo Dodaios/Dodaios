@@ -36,16 +36,16 @@
     "chars": 4590
   },
   "lead_system_prompt": {
-    "approx_tokens": 3080,
-    "chars": 12320
+    "approx_tokens": 3081,
+    "chars": 12325
   },
   "lead_tool_descriptions": {
-    "approx_tokens": 12893,
-    "chars": 51571
+    "approx_tokens": 12907,
+    "chars": 51628
   },
   "lead_tool_schemas": {
-    "approx_tokens": 18824,
-    "chars": 75296
+    "approx_tokens": 18818,
+    "chars": 75274
   },
   "line_brief": {
     "approx_tokens": 372,

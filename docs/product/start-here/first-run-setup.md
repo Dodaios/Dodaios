@@ -1,7 +1,7 @@
 ---
 title: "Complete First-Run Setup"
 slug: first-run-setup
-summary: "Your pet explains the app, then you add one key, connect a subscription, pick a wake word and try ten first steps."
+summary: "Your pet explains the app, then you add one key, connect a subscription, choose voice activation and try ten first steps."
 section: "Start here"
 section_order: 1
 order: 3
@@ -90,17 +90,12 @@ billed per use.
 The card lists every subscription that is signed in, and **Continue** unlocks
 once there is one. **I'll connect one later** moves on.
 
-### 5. Choose your wake word
+### 5. Choose how to start a conversation
 
-Setup opens **Settings** at the **Wake Word** group. **Hey** is fixed; type
-your own word after it and save. The word also becomes the assistant's name,
-for example **Hey Nova** makes an assistant called Nova. The card confirms when
-the wake word is on, and **Continue** unlocks once one is saved. Without a
-wake word, choose **Skip, I'll use the Call shortcut**; the Call keyboard
-shortcut then starts a conversation. On a Mac, switching the wake word on is
-the moment macOS asks for microphone access, and choosing the Call shortcut is
-the moment it asks for Input Monitoring, which lets a shortcut work while another
-app is in front; setup has no separate permissions step.
+You can enable listening for **Dodaios** in the voice step or keep the
+microphone closed until you use **Call**. The model runs offline. On macOS,
+turning listening on requests microphone access. A global shortcut may also
+require Input Monitoring to work while another app is in front.
 
 ### 6. All set
 
@@ -166,9 +161,8 @@ open the Agentic IDE.
 - Repair macOS access in **System Settings > Privacy & Security**; when a feature
   you started needs a permission, Dodaios shows one short message with a
   button that opens it. [App Permissions](permissions) explains how to start over.
-- Change the phrase, spoken wake language, activation switch, or local wake
-  pack under **Settings > Wake Word**, and the Call shortcut under **Settings >
-  Voice Keybinds**.
+- Turn listening on or off under **Settings > Wake Word**. Change the Call
+  shortcut under **Settings > Keyboard shortcuts**.
 - Change login startup under **Settings > App** where supported.
 
 ## How It Fits Together
@@ -178,8 +172,8 @@ open the Agentic IDE.
    later, so what you learn on day one is where things live.
 3. One key is enough to start. A starter plan points live voice and its
    thinking model at the same key; any other single Brain key works too.
-4. The wake phrase supplies both local activation and the assistant's name.
-   The Call shortcut starts voice without an always-listening wake engine.
+4. The bundled local model detects **Dodaios**. The Call shortcut works
+   with listening switched off.
 5. Permissions allow an operating-system capability; they do not approve a
    later Computer Use action or bypass its safety check.
 6. Setup and tour run as one flow; one restart after the tour applies every
@@ -203,7 +197,7 @@ Desktop-only features report their limits rather than prevent startup.
 | **Continue** stays disabled on the key step | No key was saved yet, or saving failed | Read the line under the key field, fix the key, or choose **I'll add a key later** |
 | A card on the API Keys page reports a failing key | The provider refused the key or the account has no credit | Fix the account at the provider, or save a key from another provider |
 | Microphone test reports quiet, missing, or blocked | The input has no usable signal | Check OS access and **Settings > Audio devices** |
-| Saved wake word does not respond | Its local model, language, microphone, or activation switch is not ready | Use the Call shortcut; under **Settings > Wake Word**, install the offered model and run **Test wake word** |
+| Saying Dodaios has no effect | The switch is off or the microphone is quiet | Use the Call shortcut and run **Check model and microphone** in **Settings > Wake Word** |
 | The tour does not appear | The tour was already seen | Replay it under **Settings > App** |
 | A first step never completes | The app did not report that action (for example no tool was needed for the answer) | Choose **Skip this one**, or try the example again |
 | App does not reopen | The restart could not start a fresh process | Open the app; setup was already saved |
@@ -215,7 +209,7 @@ Desktop-only features report their limits rather than prevent startup.
 - Read [Providers and API Keys](providers-and-api-keys) before connecting a
   cloud account or changing fallbacks.
 - Read [Local AI Providers](local-ai-providers) for Ollama setup and limits.
-- Use [Audio and Wake Word](audio-and-wake-word) to finish microphone, wake
-  language, activation, or shortcut setup.
+- Use [Audio and Wake Word](audio-and-wake-word) to set up the microphone,
+  activation and shortcuts.
 - Review [Permissions](permissions) before enabling Computer Use or global
   shortcuts on a new operating system.

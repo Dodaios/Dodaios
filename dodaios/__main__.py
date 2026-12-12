@@ -163,18 +163,11 @@ def _build_parser() -> argparse.ArgumentParser:
              "Used by the installer so the first launch has nothing left to fetch.",
     )
     parser.add_argument(
-        "--prefetch-all-wake-languages",
-        action="store_true",
-        dest="prefetch_all_wake_languages",
-        help="With --prefetch, cache wake models for every supported onboarding "
-             "language. Used by the full desktop installer.",
-    )
-    parser.add_argument(
         "--verify-models",
         action="store_true",
         dest="verify_models",
         help="Check which voice models are actually on disk and print a per-model "
-             "report (wake word, end-of-speech, custom-wake, local speech), then "
+             "report (wake word, end-of-speech, local speech), then "
              "exit. Read-only; exits non-zero when a required model is missing.",
     )
     parser.add_argument(
@@ -648,9 +641,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.prefetch:
         from dodaios.setup.prefetch import prefetch_all
 
-        return prefetch_all(
-            all_wake_languages=bool(args.prefetch_all_wake_languages),
-        )
+        return prefetch_all()
     if args.verify_models:
         from dodaios.setup.model_report import (
             format_report,

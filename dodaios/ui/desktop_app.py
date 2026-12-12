@@ -1832,34 +1832,11 @@ def _silence_health_probe_log() -> None:
 
 
 def detector_gates_the_backend(pipeline: Any) -> bool:
-    """Whether the heavy backend must wait for THIS wake detector to warm up.
-
-    The boot gate (``BackendBoot.heavy_backend``) holds the server, brain, MCP,
-    workflows and the conductor behind the wake model so the load the user is
-    waiting for is not starved by housekeeping. It used to be armed only when
-    voice boot built a local Whisper — which left every other detector that
-    loads its own models ungated. ``vosk_kws`` loads one Kaldi model per
-    installed language inside ``wake.start()``, so on a cold boot the gate
-    released BEFORE the load began and a wiki FTS rebuild, the mission stack
-    and a worktree prune ran straight through it (BUG-214: en 21.8 s + de
-    11.4 s, wake ready 2 min 12 s after launch).
-
-    Gate on the CAPABILITY, never on an engine name (AP-21):
-
-    * the detector must REPORT warmth — without ``is_warm`` there is nothing to
-      wait for and waiting would be a guess;
-    * it must actually be STARTED — ``_openwakeword_enabled`` is the same flag
-      ``SpeechPipeline._start_wake`` checks, and the pipeline lowers it for a
-      non-primary instance, so a second instance never taxes the first's boot.
-
-    False keeps the historical behaviour: release the gate at once. Every
-    caller of this still holds its own ceiling, so a detector that never warms
-    costs a bounded wait, never a hang.
-    """
+    """Only wait for enabled providers that report warm-up progress."""
     detector = getattr(pipeline, "_wake", None)
     if getattr(detector, "is_warm", None) is None:
         return False
-    return bool(getattr(pipeline, "_openwakeword_enabled", False))
+    return bool(getattr(pipeline, "_wake_enabled", False))
 
 
 class DesktopApp:
@@ -3241,124 +3218,11 @@ class DesktopApp:
         # without real LLM output → recognizable by its scripted replies.
         try:
             from dodaios.plugins.tts import build_tts_from_config
-            from dodaios.plugins.wake.openwakeword_provider import (
-                PRODUCTION_WAKE_THRESHOLD,
-            )
             from dodaios.speech.pipeline import SpeechPipeline
-
-            stt_language = (
-                self.cfg.stt.language if self.cfg.stt.language not in ("", "auto") else None
-            )
-            # Resolve the user's custom wake word (jarvis.toml [trigger.wake_word])
-            # into a concrete plan. Whether a local Whisper engine is importable
-            # decides if an arbitrary phrase ("Computer") can use the STT-match
-            # path or must degrade gracefully to "Hey Jarvis".
-            # See docs/local-wakeword/CUSTOM-WAKE-WORD-DESIGN.md.
-            import importlib.util as _ilu
-
-            from dodaios.speech.wake_model_fetch import resolve_wake_language
             from dodaios.speech.wake_phrase import resolve_wake_plan
 
-            _local_whisper_available = _ilu.find_spec("faster_whisper") is not None
-            # CONCRETE wake language (stt.language → ui.language → default), never
-            # raw "auto": a Vosk model is acoustically language-specific, so the
-            # any-word vosk_kws engine must resolve against the language the user
-            # actually speaks — not the first-installed model. The same resolver
-            # drives the model DOWNLOAD (wake_model_fetch) so selection and
-            # provisioning can never disagree.
-            _wake_language = resolve_wake_language(self.cfg)
-            wake_plan = resolve_wake_plan(
-                self.cfg.trigger.wake_word,
-                local_whisper_available=_local_whisper_available,
-                language=_wake_language,
-            )
-            from loguru import logger as _wlog
-
-            if not wake_plan.wake_available:
-                _wlog.info(
-                    "Wake-word OFF: no local model for {!r} — the Call shortcut "
-                    "is the activation. {}",
-                    wake_plan.phrase,
-                    wake_plan.message,
-                )
-            elif wake_plan.degraded:
-                _wlog.warning("Wake-word degraded: {}", wake_plan.message)
-            else:
-                _wlog.info(
-                    "Wake-word plan: engine={} keyword={} phrase={!r} — {}",
-                    wake_plan.engine,
-                    wake_plan.oww_keyword,
-                    wake_plan.phrase,
-                    wake_plan.message,
-                )
-            # Cloud-first lightweight default: NO local faster-whisper at all
-            # (no GPU, no ~1 GB model). openWakeWord (bundled ~3.5 MB ONNX,
-            # CPU-only) is the sole local wake detector and the post-wake
-            # utterance goes to cloud STT (cfg.stt.provider, e.g. Groq). The
-            # heavy local Whisper backstop is an opt-in power-user extra,
-            # gated by cfg.trigger.heavy_local_whisper. A custom-phrase wake
-            # (engine="stt_match") also needs the local Whisper engine, so we
-            # build it when the plan asks for it. See
-            # docs/local-wakeword/{RESEARCH-AND-DESIGN,CUSTOM-WAKE-WORD-DESIGN}.md.
-            stt = None
-            # Progressive wake-model state: when we build the LIGHT base/cpu wake
-            # model (fast_first), remember the phrase so a background task can
-            # hot-swap in the heavier turbo/cuda model once the pipeline is live.
-            wake_phrase = None
-            _wake_progressive_upgrade = False
+            wake_plan = resolve_wake_plan()
             _t_build0 = time.perf_counter()
-            # Concurrency handle for the heavy wake-model build (below). It is
-            # started in a worker thread and joined just before the pipeline ctor
-            # so the TTS + ack-brain builds overlap it instead of waiting it out.
-            wake_task: asyncio.Task | None = None
-            if self.cfg.trigger.heavy_local_whisper or wake_plan.needs_local_whisper:
-                # The local wake-match / live-preview Whisper — a SMALL model on
-                # CPU (cfg.stt.wake_*), not the heavy utterance model on the GPU.
-                # On a Blackwell GPU the CUDA model-load JIT cost dominates boot
-                # (~71 s vs ~0.45 s for base/cpu, measured); wake matching is
-                # latency-tolerant and does not need the big model.
-                # Tell the boot-storm housekeeping (deferred registry disk scans)
-                # that a local wake model is loading, so it yields CPU/disk to the
-                # wake-model load first (no-op for headless / voice-off).
-                from dodaios.core import runtime_refs as _rr_wake
-                from dodaios.plugins.stt import build_wake_whisper
-
-                _rr_wake.signal_wake_model_expected()
-
-                # Seed the wake Whisper's prompt with the custom phrase ONLY on
-                # the stt_match path (a custom name with no OWW model). The
-                # heavy_local_whisper backstop for "Hey Jarvis" keeps its OWW
-                # model as the discriminator and passes no prompt, so the hot-
-                # path prompt-hallucination caveat never applies to it.
-                wake_phrase = wake_plan.phrase if wake_plan.needs_local_whisper else None
-                # Build the local wake-Whisper OFF the event loop: it probes CUDA
-                # availability, whose first-call context init JIT-compiles for
-                # ~30-60 s on a Blackwell GPU (cold cache). Offloading keeps the
-                # backend responsive — a desktop app must never freeze its UI
-                # while a subsystem warms up. The persisted probe cache
-                # (dodaios.plugins.stt._wake_cuda_available) makes this near-instant
-                # on every boot after the first.
-                # Start the wake-model build in a worker thread but DON'T block
-                # on it here — the TTS + ack-brain builds below run on the loop
-                # thread WHILE it loads (the wake C-extension / CUDA load releases
-                # the GIL), overlapping their cost instead of paying it after the
-                # ~3-5 s wake build. Joined right before the pipeline ctor. The
-                # LIGHT base/cpu model is built now (hear-ready in ~3 s, no CUDA
-                # JIT); the turbo/cuda hot-swap is armed in the background after
-                # the pipeline is live (see ``_upgrade_wake_model_bg``).
-                wake_task = asyncio.create_task(
-                    asyncio.to_thread(
-                        build_wake_whisper,
-                        self.cfg.stt,
-                        language=stt_language,
-                        wake_phrase=wake_phrase,
-                        fast_first=True,
-                    ),
-                    name="voice-build-wake-model",
-                )
-                _wake_progressive_upgrade = True
-            # TTS + ack-brain build here, on the loop thread, overlapping the
-            # wake-model build started above.
             tts = build_tts_from_config(self.cfg.tts)
             _t_tts = time.perf_counter()
             # SpeechPipeline.brain_callback needs Callable[[str], Awaitable[str]].
@@ -3391,19 +3255,6 @@ class DesktopApp:
 
             voice_ack_brain = _bab(self.cfg)
             _t_ack = time.perf_counter()
-            # Join the wake-model build started above (it loaded in its worker
-            # thread WHILE the TTS + ack-brain were built here). On failure
-            # re-raise to the outer handler — voice degrades exactly as the
-            # previous inline ``await`` did — and cancel the task so the worker
-            # thread's result is never left orphaned.
-            if wake_task is not None:
-                try:
-                    stt = await wake_task
-                except BaseException:
-                    if not wake_task.done():
-                        wake_task.cancel()
-                    raise
-            _t_stt = time.perf_counter()
             pipeline = SpeechPipeline(
                 call_hotkeys=self.cfg.trigger.resolve_hotkeys(),
                 # Dictation. Both keys ship bound to a curated combo (see
@@ -3435,21 +3286,6 @@ class DesktopApp:
                     if self.cfg.trigger.hotkey_hangup.strip()
                     else ()
                 ),
-                # No shipped wake model (design 2026-07-07): the wake plan is
-                # the only source of a detector; the legacy keyword default
-                # is empty.
-                wake_keywords=(),
-                # BUG-009 episode 5 (2026-05-24): the 0.06 over-correction from
-                # episode 4 made OWW fire on the entire ambient band (idle
-                # telemetry showed bare "Hallo"/room noise scoring 0.06-0.11 and
-                # popping the orb on every word). Threshold is now a single
-                # documented constant — see PRODUCTION_WAKE_THRESHOLD and the
-                # data-driven reasoning in openwakeword_provider.py. The precise
-                # RollingWhisperWake remains enabled below as the low-volume
-                # safety net, so raising OWW back above the ambient band does
-                # not silently drop quiet genuine wakes.
-                wake_threshold=PRODUCTION_WAKE_THRESHOLD,
-                stt=stt,
                 tts=tts,
                 brain_callback=voice_brain,
                 # Wake detectors honor cfg.trigger.wake_word_enabled.
@@ -3462,39 +3298,8 @@ class DesktopApp:
                 # endpoint can drop into power-save, and the headset is silent
                 # in idle. Set wake_word_enabled=true in jarvis.toml to bring
                 # "Hey Jarvis" back at the cost of constant DAC power.
-                # Detector selection follows the resolved wake plan:
-                #   - openwakeword/custom_onnx -> the neural model handles wake;
-                #     RollingWhisperWake stays the opt-in heavy backstop.
-                #   - stt_match (custom phrase, no pretrained model) -> the
-                #     neural model can't detect the phrase, so OWW is OFF and the
-                #     RollingWhisperWake transcript-match IS the wake path.
-                #   - no local model for the user's word (wake_plan.wake_available
-                #     False) -> arm NOTHING; the Call shortcut is the only
-                #     activation. The product rule (2026-07-04): a wake word needs
-                #     a local model, never a silent branded fallback.
-                # vosk_kws rides the same detector slot/loop as OWW (the
-                # provider is duck-compatible), so it enables the flag too.
-                enable_openwakeword=(
-                    self.cfg.trigger.wake_word_enabled
-                    and wake_plan.wake_available
-                    and wake_plan.engine in ("openwakeword", "custom_onnx", "vosk_kws")
-                ),
-                enable_whisper_wake=(
-                    self.cfg.trigger.wake_word_enabled
-                    and wake_plan.wake_available
-                    and (wake_plan.engine == "stt_match" or self.cfg.trigger.heavy_local_whisper)
-                ),
-                enable_local_whisper=(
-                    self.cfg.trigger.heavy_local_whisper or wake_plan.needs_local_whisper
-                ),
-                # Strict "Hey"-prefix verification for OpenWakeWord hits. With
-                # this flag on (default in cfg.trigger.require_hey_prefix), an
-                # OWW score crossing the activation threshold is only a
-                # candidate — the cloud STT must confirm the prefix in the
-                # rolling buffer before the wake fires. Closes the bare-
-                # "Jarvis" false-fire path without pendulumming the OWW
-                # threshold (BUG-009).
-                require_hey_prefix=self.cfg.trigger.require_hey_prefix,
+                enable_wake=self.cfg.trigger.wake_word_enabled,
+                enable_local_whisper=False,
                 # ``single_turn_mode`` in jarvis.toml is the canonical source;
                 # ``continue_listening`` is its negated counterpart here.
                 # Shipped default since 2026-07-18 is conversation mode
@@ -3515,36 +3320,9 @@ class DesktopApp:
                 activation_gate=voice_activation_gate,
                 user_activation_gate=voice_user_gate,
                 ack_brain=voice_ack_brain,
-                # Resolved custom-wake-word plan: drives the OWW model + the
-                # phrase matcher for the verifier + rolling-whisper.
                 wake_plan=wake_plan,
             )
-            # Onboarding is usable while the voice stack warms in the
-            # background. A user can therefore save a new phrase after the
-            # initial plan was resolved above but before this constructor
-            # finishes. Re-resolve once at the handoff boundary and apply only
-            # when the effective plan changed, closing that startup race without
-            # adding work to the normal boot path.
-            latest_wake_plan = resolve_wake_plan(
-                self.cfg.trigger.wake_word,
-                local_whisper_available=(_ilu.find_spec("faster_whisper") is not None),
-                language=resolve_wake_language(self.cfg),
-            )
-            plan_signature = (
-                wake_plan.phrase,
-                wake_plan.engine,
-                wake_plan.oww_model_path,
-                wake_plan.vosk_model_path,
-            )
-            latest_plan_signature = (
-                latest_wake_plan.phrase,
-                latest_wake_plan.engine,
-                latest_wake_plan.oww_model_path,
-                latest_wake_plan.vosk_model_path,
-            )
-            if latest_plan_signature != plan_signature:
-                pipeline.set_wake_plan(latest_wake_plan)
-                wake_plan = latest_wake_plan
+            # Onboarding can change the activation switch during voice boot.
             latest_wake_enabled = bool(self.cfg.trigger.wake_word_enabled)
             if pipeline._wake_word_enabled != latest_wake_enabled:  # noqa: SLF001
                 pipeline.set_wake_activation(latest_wake_enabled)
@@ -3560,11 +3338,10 @@ class DesktopApp:
             # (≈0 when fully overlapped). total is wall-clock for the whole build.
             _vlog.info(
                 "Voice setup build timings (ms): tts={:.0f} ack_brain={:.0f} "
-                "wake_join={:.0f} pipeline_ctor={:.0f} total={:.0f}",
+                "pipeline_ctor={:.0f} total={:.0f}",
                 (_t_tts - _t_build0) * 1000.0,
                 (_t_ack - _t_tts) * 1000.0,
-                (_t_stt - _t_ack) * 1000.0,
-                (_t_ctor - _t_stt) * 1000.0,
+                (_t_ctor - _t_ack) * 1000.0,
                 (_t_ctor - _t_build0) * 1000.0,
             )
             # Put the pipeline reference for live provider switches (TTS) on
@@ -3603,10 +3380,9 @@ class DesktopApp:
 
             self._pipeline_task.add_done_callback(_on_pipeline_done)
             # Log the ACTUAL configured wake word, not a hardcoded "Hey Jarvis"
-            # (the custom phrase, e.g. "Luca", or the openWakeWord keyword).
             logger.info(
                 "Speech pipeline started — wake: {!r}.",
-                wake_plan.phrase or wake_plan.oww_keyword or "?",
+                wake_plan.phrase,
             )
             if getattr(self, "_bp", False):
                 # Pipeline-task-started mark (kept as a SECONDARY anchor). This
@@ -3640,35 +3416,13 @@ class DesktopApp:
 
             # Wake-model GIL-priority gate: signal the heavy backend (brain/mcp)
             # to resume as soon as the LIGHT base/cpu wake model has loaded — or
-            # immediately if there is no local wake model (e.g. the OWW path), so
             # the backend never waits needlessly.
             def _wake_model_is_loaded() -> bool:
-                # Prefer the ACTIVE wake detector's own warm signal. The
-                # any-word vosk_kws engine loads one Kaldi model per installed
-                # language inside ``wake.start()`` — the STT-based probes below
-                # know nothing about it, so the gate used to release while
-                # those loads were still running and the heavy backend storm
-                # stretched a few-second load to 30+ s per model (live
-                # forensic 2026-07-17: en 34 s + de 24 s, voice ready at ~2 min).
-                detector_warm = getattr(getattr(pipeline, "_wake", None), "is_warm", None)
-                if detector_warm is not None:
-                    return bool(detector_warm)
-                ww = getattr(pipeline, "_whisper_wake", None)
-                base_stt = getattr(ww, "_stt", None) if ww is not None else stt
-                if base_stt is None:
-                    return False
-                # Prefer the provider's warm signal (model constructed AND
-                # primed) so the heavy-backend CPU storm starts only after the
-                # priming inference, not in the middle of it. Fall back to the
-                # raw model handle for providers without the flag.
-                warm = getattr(base_stt, "is_warm", None)
-                if warm is not None:
-                    return bool(warm)
-                return getattr(base_stt, "_model", None) is not None
+                return bool(getattr(pipeline._wake, "is_warm", False))
 
             from dodaios.core import runtime_refs as _rr_ready
 
-            if stt is None and not detector_gates_the_backend(pipeline):
+            if not detector_gates_the_backend(pipeline):
                 self._wake_model_loaded.set()
                 _rr_ready.signal_wake_model_ready()
             else:
@@ -3687,93 +3441,6 @@ class DesktopApp:
                     _rr_ready.signal_wake_model_ready()
 
                 loop.create_task(_signal_wake_model_loaded(), name="wake-model-ready-signal")
-
-            # Progressive wake model: the pipeline is now live on the LIGHT
-            # base/cpu wake model (hear-ready fast, no CUDA JIT). Hot-swap the
-            # heavier turbo/cuda model in the BACKGROUND for faster steady-state
-            # inference, so a custom phrase comes up fast AND stays accurate. No-op
-            # on a CPU-only host (the build returns base again). Any failure leaves
-            # the working base/cpu model in place — wake never breaks.
-            # CPU-first default (2026-07-09): the background turbo/cuda hot-swap
-            # only runs when the user explicitly opted into GPU wake
-            # (``[stt].wake_high_accuracy = true``). With the CPU default the
-            # rebuild below would just return base and no-op, so skip it entirely
-            # — that also avoids the sticky wake_cuda/gpu_probe caches that made a
-            # once-fast GPU wake go permanently deaf after a restart.
-            if _wake_progressive_upgrade and bool(
-                getattr(self.cfg.stt, "wake_high_accuracy", False)
-            ):
-                _wake_phrase_for_upgrade = wake_phrase
-                _stt_lang_for_upgrade = stt_language
-
-                async def _upgrade_wake_model_bg() -> None:
-                    try:
-                        from dodaios.plugins.stt import (
-                            build_wake_whisper as _bww,
-                        )
-
-                        ww = getattr(pipeline, "_whisper_wake", None)
-                        # Wait until the base/cpu wake model is loaded (the same
-                        # gate the heavy backend uses) BEFORE loading turbo —
-                        # loading turbo in parallel races the base load on the
-                        # GIL/CUDA-init lock and doubled it (~3 s -> ~20 s,
-                        # measured 2026-06-27). Wake is already live on base while
-                        # we wait, so this costs nothing user-visible.
-                        try:
-                            await asyncio.wait_for(self._wake_model_loaded.wait(), timeout=120.0)
-                        except TimeoutError:
-                            # The gate is an optimisation, not a precondition:
-                            # after two minutes the upgrade proceeds anyway
-                            # rather than abandoning the hot-swap entirely.
-                            pass
-
-                        turbo = await asyncio.to_thread(
-                            _bww,
-                            self.cfg.stt,
-                            language=_stt_lang_for_upgrade,
-                            wake_phrase=_wake_phrase_for_upgrade,
-                            fast_first=False,
-                        )
-                        if getattr(turbo, "_model_name", "base") == "base":
-                            return  # no GPU upgrade available — keep base/cpu
-                        # WARM-UP, not just load: ``warm_up`` runs one real
-                        # inference so the turbo/cuda kernels are primed BEFORE
-                        # the ref swap below makes it the live wake model. Without
-                        # this the first "Hey Jarvis" after the swap hits a cold
-                        # CUDA inference (kernel JIT / cuDNN search, several
-                        # seconds) and is swallowed by the rolling-window wake
-                        # loop — the same first-wake-missed bug the boot pre-warm
-                        # fixes (forensic 2026-06-28). Falls back to a plain load
-                        # for any STT without the prime hook.
-                        _turbo_prime = getattr(turbo, "warm_up", None)
-                        await asyncio.to_thread(
-                            _turbo_prime if callable(_turbo_prime) else turbo._ensure_model
-                        )
-                        if ww is not None:
-                            # Runtime backstop: keep the proven base/cpu model
-                            # reachable from the turbo instance. If the GPU
-                            # model ever wedges live (a hang the one-off probe
-                            # missed), the rolling wake's self-heal swaps back
-                            # to this fallback and persists the bad verdict
-                            # (mark_wake_gpu_bad) instead of rebuilding the
-                            # same hung CUDA model — bounded-time recovery to
-                            # the pre-upgrade state. ~80 MB RAM held on purpose.
-                            turbo._wake_gpu_fallback = ww._stt
-                            # Atomic ref swap (GIL); the next transcribe uses turbo.
-                            ww._stt = turbo
-                            logger.info(
-                                "Wake-model upgraded base/cpu -> turbo/cuda "
-                                "(background hot-swap; faster steady-state inference)."
-                            )
-                    except Exception as exc:  # noqa: BLE001 — base/cpu stays; wake never breaks
-                        logger.warning(
-                            "Wake-model turbo upgrade failed (staying on base/cpu): %s",
-                            exc,
-                        )
-
-                self._wake_upgrade_task = loop.create_task(
-                    _upgrade_wake_model_bg(), name="wake-model-turbo-upgrade"
-                )
         except Exception as exc:  # noqa: BLE001
             from loguru import logger
 
@@ -5828,27 +5495,7 @@ class DesktopApp:
                     from loguru import logger as _logger
 
                     _logger.warning("Pipeline-task cancel did not dispatch: {}", exc)
-            # Wake-model background tasks + gate: cancel the turbo hot-swap task
-            # and RELEASE the wake-model-loaded gate so any task still parked in
-            # ``await self._wake_model_loaded.wait()`` (the heavy-backend gate)
-            # unblocks instead of sitting pending through shutdown. Left pending,
-            # these log "Task was destroyed but it is pending" and can stall
-            # loop.stop → the self-restart hangs and the old process keeps the
-            # port (forensic 2026-06-27: PID 51240 hung ~30 min on shutdown).
-            _wut = getattr(self, "_wake_upgrade_task", None)
-            if _wut is not None and not _wut.done():
-                try:
-                    loop.call_soon_threadsafe(_wut.cancel)
-                except Exception as exc:  # noqa: BLE001
-                    # This is the exact path behind the 2026-06-27 forensic
-                    # above: a task left pending can stall loop.stop, the
-                    # self-restart hangs, and the old process keeps the port.
-                    from loguru import logger as _logger
-
-                    _logger.warning("Wake-upgrade task cancel did not dispatch: {}", exc)
-            _heavy = getattr(self, "_heavy_backend_task", None)
-            if _heavy is not None and not _heavy.done():
-                loop.call_soon_threadsafe(_heavy.cancel)
+            # Release any remaining boot waiters during shutdown.
             _wml = getattr(self, "_wake_model_loaded", None)
             if _wml is not None:
                 try:

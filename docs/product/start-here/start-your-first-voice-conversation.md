@@ -19,10 +19,8 @@ A voice conversation lets you speak naturally, hear the answer, and continue
 with follow-up questions. You can begin with your wake phrase, the Call
 shortcut, or the idle Dodaios Bar.
 
-The assistant's displayed name comes from your wake phrase. For example,
-`Hey Nova` displays `Nova`; without a saved name, the neutral fallback is
-`Assistant`. This guide therefore refers to **your assistant**, whatever name
-you chose.
+The wake word is **Dodaios**. Turn listening on under **Settings > Wake Word**
+or keep using the Call shortcut without a continuous microphone listener.
 
 This is different from [Dictation](dictation), which inserts spoken words as
 text without asking the Brain or speaking a reply.
@@ -56,7 +54,7 @@ word** once to check the phrase, local detector, language, and microphone.
 
 Choose one method:
 
-- **Wake phrase:** Say the saved phrase, wait for **Listening**, then speak.
+- **Wake word:** Say **Dodaios**, wait for **Listening**, then speak.
   Wake detection opens the session; it does not interpret the request.
 - **Call shortcut:** Press the configured keys once. Call also works when wake
   activation is off; it is not push-to-talk.
@@ -157,7 +155,7 @@ Ask a short question and watch the status move from **Listening** to
 | What you see | What it usually means | What to do |
 |---|---|---|
 | **Voice starting…** never becomes **Ready**, or **Error** appears | Voice is warming, or audio/provider setup is unavailable | Wait briefly; review **Audio devices**, **Permissions**, and **API Keys & Providers** |
-| The wake phrase does nothing | Wake is off, its local model or language is wrong, or input is quiet | Run **Test wake word** and use Call or the Bar meanwhile |
+| Saying Dodaios has no effect | Listening is off or input is quiet | Run **Check model and microphone** and use Call or the Bar meanwhile |
 | The Call shortcut does nothing | The binding is cleared or global shortcuts are blocked | Review **Voice Keybinds**; check macOS permissions or use an in-app control on Wayland |
 | **Listening** captures nothing, or **Speaking** is silent | The selected device is wrong, muted, or quiet | Check both selectors and operating-system levels |
 | The call ends at once and says no realtime voice provider is ready | No realtime provider has a usable key or sign-in | Set up or test a provider under **API Keys & Providers > Live calls** |

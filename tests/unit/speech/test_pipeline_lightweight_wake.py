@@ -47,13 +47,11 @@ def test_lightweight_mode_instantiates_no_faster_whisper() -> None:
     pipe = SpeechPipeline(
         tts=FakeTTS(),
         bus=None,
-        enable_openwakeword=False,
-        enable_whisper_wake=False,
+        enable_wake=False,
         enable_local_whisper=False,
         config=_cfg_groq(),
     )
     assert pipe._stt is None
-    assert pipe._whisper_wake is None
     # The utterance STT is wrapped by the user-dictionary corrector and, under
     # it, by the runtime fallback chain; the resolved provider must still be the
     # configured Groq cloud STT, and the label must still NAME it rather than
@@ -68,7 +66,7 @@ def test_lightweight_mode_instantiates_no_faster_whisper() -> None:
 
 def test_heavy_mode_keeps_faster_whisper_by_default() -> None:
     # Default enable_local_whisper=True → existing behaviour unchanged.
-    pipe = SpeechPipeline(tts=FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipe = SpeechPipeline(tts=FakeTTS(), bus=None)
     assert pipe._stt is not None
     assert type(pipe._stt).__name__ == "FasterWhisperProvider"
 

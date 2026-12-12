@@ -18,7 +18,6 @@ from dodaios.core.events import (
     VoiceSessionEnded,
     VoiceSessionStarted,
     WakeCandidateDetected,
-    WakeWordDetected,
 )
 from dodaios.core.protocols import AudioChunk
 from dodaios.sessions.constants import HANGUP_TURN_COMPLETE
@@ -75,7 +74,7 @@ class _OneHitWake:
 
 
 def _handoff_pipeline() -> SpeechPipeline:
-    return SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    return SpeechPipeline(tts=_FakeTTS(), bus=None)
 
 
 @pytest.mark.asyncio
@@ -93,7 +92,7 @@ async def test_capture_precedes_listening_signal_and_preserves_startup_audio(
     mic = _ControlledMic(order)
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_kwargs: mic)
 
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
     pipeline._activation_allowed = lambda: True  # type: ignore[method-assign]
 
     ended = asyncio.Event()
@@ -193,9 +192,8 @@ async def test_live_wake_capture_is_reused_without_second_microphone(
         return mic
 
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", _mic_factory)
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
-    pipeline._openwakeword_enabled = True
-    pipeline._whisper_wake_enabled = False
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
+    pipeline._wake_enabled = True
     pipeline._wake = _NeverWake()  # type: ignore[assignment]
 
     wake_task = asyncio.create_task(pipeline._run_parallel_wake())
@@ -216,56 +214,19 @@ async def test_live_wake_capture_is_reused_without_second_microphone(
 
 
 @pytest.mark.asyncio
-async def test_candidate_close_cancels_verification_and_retracts_bar(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The visible X cancels a candidate instead of starting a voice turn."""
+async def test_switching_off_while_listening_releases_capture(monkeypatch) -> None:
     mic = _ControlledMic([])
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_kwargs: mic)
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
-    pipeline._openwakeword_enabled = True
-    pipeline._whisper_wake_enabled = False
-    pipeline._wake = _OneHitWake()  # type: ignore[assignment]
-    pipeline._should_show_optimistic_candidate = lambda: True  # type: ignore[method-assign]
-
-    verify_entered = asyncio.Event()
-    verify_cancelled = asyncio.Event()
-    candidate_flags: list[bool] = []
-    authoritative_wakes: list[WakeWordDetected] = []
-
-    async def _verify(_pcm: bytes) -> bool:
-        verify_entered.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            verify_cancelled.set()
-        return True
-
-    async def _publish(event) -> None:  # noqa: ANN001
-        if isinstance(event, WakeCandidateDetected):
-            candidate_flags.append(event.active)
-        elif isinstance(event, WakeWordDetected):
-            authoritative_wakes.append(event)
-
-    pipeline._verify_oww_hit = _verify  # type: ignore[method-assign]
-    pipeline._publish_event = _publish  # type: ignore[method-assign]
-    await mic.frames.put(
-        AudioChunk(pcm=b"candidate", sample_rate=16_000, timestamp_ns=1)
-    )
-
-    wake_task = asyncio.create_task(pipeline._run_parallel_wake())
-    await asyncio.wait_for(verify_entered.wait(), timeout=0.5)
-    assert pipeline.is_session_active() is True
-    pipeline.request_hangup()
-    await asyncio.wait_for(wake_task, timeout=0.5)
-
-    assert verify_cancelled.is_set()
-    assert candidate_flags == [True, False]
-    assert authoritative_wakes == []
-    assert pipeline._call_event.is_set() is False
-    assert pipeline._hangup_event.is_set() is False
-    assert pipeline._external_hangup_pending.is_set() is False
-    assert pipeline._wake_cancel_event.is_set() is False
+    pipeline = _handoff_pipeline()
+    pipeline._wake_enabled = True
+    pipeline._wake = _NeverWake()  # type: ignore[assignment]
+    task = asyncio.create_task(pipeline._run_parallel_wake())
+    await asyncio.sleep(0)
+    pipeline.set_wake_activation(False)
+    await asyncio.wait_for(task, timeout=1)
+    assert pipeline._wake_capture_released.is_set()
+    assert not pipeline._call_event.is_set()
+    assert not pipeline._wake_listening_enabled()
 
 
 @pytest.mark.asyncio
@@ -275,9 +236,8 @@ async def test_gate_drop_releases_unoffered_wake_capture(
     """A rejected activation cannot leave the wake microphone detector-dead."""
     mic = _ControlledMic([])
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_kwargs: mic)
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
-    pipeline._openwakeword_enabled = True
-    pipeline._whisper_wake_enabled = False
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
+    pipeline._wake_enabled = True
     pipeline._wake = _NeverWake()  # type: ignore[assignment]
     pipeline._activation_allowed = lambda: False  # type: ignore[method-assign]
     started: list[VoiceSessionStarted] = []
@@ -311,7 +271,7 @@ async def test_gate_drop_releases_unoffered_wake_capture(
 @pytest.mark.asyncio
 async def test_close_after_confirmed_handoff_survives_state_loop_start() -> None:
     """A close in the wake-event dispatch window must not be cleared as stale."""
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
     pipeline._activation_allowed = lambda: True  # type: ignore[method-assign]
     buffer = pipeline_mod._SessionInputBuffer()  # noqa: SLF001
     pipeline._wake_capture_released.clear()
@@ -367,7 +327,7 @@ async def test_close_after_confirmed_handoff_survives_state_loop_start() -> None
 @pytest.mark.asyncio
 async def test_stale_idle_hangup_does_not_cancel_a_later_wake_handoff() -> None:
     """Only a close after handoff belongs to the newly confirmed session."""
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
     pipeline._activation_allowed = lambda: True  # type: ignore[method-assign]
     pipeline.request_hangup()
     assert pipeline._wake_handoff_hangup_pending.is_set() is False

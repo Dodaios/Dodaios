@@ -21,7 +21,7 @@ from dodaios.brain.manager import (
 from dodaios.core.config import load_config
 
 
-def _manager(*, wake_phrase: str = "Hey Jarvis") -> BrainManager:
+def _manager() -> BrainManager:
     """A BrainManager with __init__ bypassed — only the attrs the prompt needs."""
     m = BrainManager.__new__(BrainManager)
     m._soul = None
@@ -34,7 +34,6 @@ def _manager(*, wake_phrase: str = "Hey Jarvis") -> BrainManager:
     m._active_turn_identity = None
     cfg = load_config()
     cfg.performance.cache_optimized_prompt = False
-    cfg.trigger.wake_word.phrase = wake_phrase
     m._config = cfg
     return m
 

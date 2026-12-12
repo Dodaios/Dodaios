@@ -92,8 +92,8 @@
 - id: settings-wake-word-en
   category: settings
   lang: en
-  utterance: "Change the wake word to Hey Atlas."
-  expect: {tool: wake-word-set, args: {phrase: Atlas}}
+  utterance: "Turn off listening for the wake word."
+  expect: {tool: wake-word-set, args: {enabled: false}}
 - id: settings-reply-language-es
   category: settings
   lang: es
