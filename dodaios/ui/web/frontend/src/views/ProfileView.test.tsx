@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+import { OverlayModal } from "@/components/layout/OverlayModal";
 import { ProfileView } from "@/views/ProfileView";
 
 // SourceCard subscribes to a WS client in a useEffect; null keeps the effect a
@@ -488,5 +489,24 @@ describe("activity", () => {
     expect(within(stats).getByText("3,795")).toBeTruthy();
     expect(stats.querySelectorAll(".profile-stat-in").length).toBeGreaterThanOrEqual(5);
     expect(screen.getByTestId("activity-bars").querySelectorAll(".profile-bar-in").length).toBe(3);
+  });
+
+  it("Escape closes an open ProfileDrawer without closing the enclosing OverlayModal", async () => {
+    installFetchMock(BASE_ROUTES);
+    const onClose = vi.fn();
+    renderWithClient(
+      <OverlayModal title="Settings" testId="settings-hub-dialog" onClose={onClose}>
+        <ProfileView />
+      </OverlayModal>,
+    );
+
+    await screen.findByTestId("profile-hero");
+    await openDetails();
+    expect(screen.getByTestId("details-panel")).toBeTruthy();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByTestId("details-panel")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

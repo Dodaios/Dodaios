@@ -106,9 +106,21 @@ def _has_avatar() -> bool:
 # ----------------------------------------------------------------------
 
 
+def _unwrap_brain(brain: Any) -> Any:
+    """Return the underlying BrainManager when ``brain`` is a BrainRouter."""
+    if brain is None:
+        return None
+    return getattr(brain, "_manager", None) or brain
+
+
+def _optional_brain(request: Request) -> Any:
+    """Return the live brain (or its underlying manager), or None while booting."""
+    return _unwrap_brain(getattr(request.app.state, "brain", None))
+
+
 def _get_brain(request: Request) -> Any:
     """Get the brain container (BrainManager or similar) from the app state."""
-    brain = getattr(request.app.state, "brain", None)
+    brain = _optional_brain(request)
     if brain is None:
         raise HTTPException(
             status_code=503,
@@ -130,21 +142,60 @@ def _require_curator(request: Request):
     return curator
 
 
-def _require_profile(request: Request):
-    brain = _get_brain(request)
-    profile = getattr(brain, "_user_profile", None)
-    if profile is None:
+def _load_disk_profile(request: Request) -> Any:
+    """Load or seed the persistent ``USER.md`` directly from ``DATA_DIR``.
+
+    ``Workspace.ensure()`` archives legacy ``data/workspace/USER.md`` under
+    ``.legacy_migrated/`` once ``Dodaios.md`` exists, and the brain itself
+    boots in a background thread. Loading from ``data/profile/USER.md``
+    (seeded from any migrated ``USER.md``) keeps the Profile UI working
+    immediately without waiting for or depending on legacy workspace files.
+    """
+    cached = getattr(request.app.state, "_fallback_user_profile", None)
+    if cached is not None:
+        return cached
+
+    from dodaios.core import config as cfg  # noqa: PLC0415
+    from dodaios.memory import (  # noqa: PLC0415
+        UserProfile,
+        default_profile_path,
+        default_profile_seed_paths,
+    )
+
+    try:
+        profile = UserProfile.load_or_create(
+            default_profile_path(cfg.DATA_DIR),
+            seed_paths=default_profile_seed_paths(cfg.DATA_DIR),
+        )
+    except OSError as exc:
+        log.warning("Fallback UserProfile load failed: %s", exc)
         raise HTTPException(
             status_code=503,
-            detail="USER.md is not loaded yet — the workspace is probably missing.",
-        )
+            detail="USER.md could not be loaded from disk.",
+        ) from exc
+
+    request.app.state._fallback_user_profile = profile
+    brain = _optional_brain(request)
+    if brain is not None and getattr(brain, "_user_profile", None) is None:
+        try:
+            brain._user_profile = profile
+        except (AttributeError, TypeError) as exc:
+            log.debug("Could not attach fallback UserProfile to brain: %s", exc)
     return profile
+
+
+def _require_profile(request: Request):
+    brain = _optional_brain(request)
+    profile = getattr(brain, "_user_profile", None) if brain is not None else None
+    if profile is not None:
+        return profile
+    return _load_disk_profile(request)
 
 
 def _get_people(request: Request):
     """PersonStore is optional — None becomes an empty list."""
-    brain = _get_brain(request)
-    return getattr(brain, "_people", None)
+    brain = _optional_brain(request)
+    return getattr(brain, "_people", None) if brain is not None else None
 
 
 # ----------------------------------------------------------------------
@@ -210,8 +261,8 @@ async def get_profile(request: Request) -> dict[str, Any]:
     """
     profile = _require_profile(request)
     people_store = _get_people(request)
-    brain = _get_brain(request)
-    curator = getattr(brain, "_curator", None)
+    brain = _optional_brain(request)
+    curator = getattr(brain, "_curator", None) if brain is not None else None
 
     people_list: list[dict[str, Any]] = []
     if people_store is not None:
@@ -613,7 +664,8 @@ async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
 
         # Live-sync any other open view (best-effort — a bus hiccup must never
         # fail the already-persisted write).
-        bus = getattr(_get_brain(request), "_bus", None)
+        brain = _optional_brain(request)
+        bus = getattr(brain, "_bus", None) if brain is not None else None
         if bus is not None:
             try:
                 from dodaios.core.events import ProfileUpdated
