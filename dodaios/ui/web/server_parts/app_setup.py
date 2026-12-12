@@ -100,6 +100,7 @@ class AppSetupMixin(_HostBase):
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
         from ..clipboard_routes import router as clipboard_router
+        from ..code_review_routes import router as code_review_router
         from ..commands_routes import router as commands_router
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
@@ -326,6 +327,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(control_plane_mcp_router)
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
+        app.include_router(code_review_router)
         app.include_router(agentic_ide_resources_router)
         app.state.team_threads = None
         app.include_router(team_thread_router)

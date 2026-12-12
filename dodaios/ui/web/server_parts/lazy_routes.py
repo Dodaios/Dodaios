@@ -433,6 +433,7 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (
             ("dodaios.ui.web.agentic_ide_scm_routes", "router"),
             ("dodaios.ui.web.agentic_ide_git_routes", "router"),
+            ("dodaios.ui.web.code_review_routes", "router"),
         ),
     ),
     _GroupSpec(

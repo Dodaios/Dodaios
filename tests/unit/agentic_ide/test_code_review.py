@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agentic_ide import code_review, github_link
-from dodaios.ui.web.agentic_ide_git_routes import router
+from dodaios.ui.web.code_review_routes import router
 
 ROOT = "/api/agentic-ide/git/github/review"
 HEAD = "a" * 40

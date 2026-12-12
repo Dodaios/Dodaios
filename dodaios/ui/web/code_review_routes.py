@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from dodaios.agentic_ide import code_review, github_link
 
-router = APIRouter(prefix="/github/review")
+router = APIRouter(prefix="/api/agentic-ide/git/github/review", tags=["code-review"])
 
 
 def _connection() -> Iterator[str]:

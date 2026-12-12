@@ -68,11 +68,9 @@ from dodaios.agentic_ide.git_ops import GitError, PrepareMode
 from dodaios.agentic_ide.session import Session, account_home, get_registry
 from dodaios.agentic_ide.session_branches import PaneBranchRecord
 from dodaios.agentic_ide.thread_folders import allowed_thread_folder
-from dodaios.ui.web.code_review_routes import router as review_router
 from dodaios.ui.web.surface_security import is_loopback_request
 
 router = APIRouter(prefix="/api/agentic-ide/git", tags=["agentic-ide-git"])
-router.include_router(review_router)
 
 
 def _open_folders(app_state: Any = None) -> list[str]:
