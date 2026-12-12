@@ -8285,6 +8285,11 @@
     "subtitle_document": "Enlace externo"
   },
   "chat_media": {
+    "inspecting": "Analizando imagen",
+    "generating": "Creando imagen",
+    "draft": "Vista previa",
+    "inspected": "Imagen analizada",
+    "created": "Imagen creada",
     "unavailable": "No se puede cargar o reproducir este archivo. Puedes abrirlo directamente.",
     "expand": "Ampliar {file}",
     "open_file": "Abrir archivo",

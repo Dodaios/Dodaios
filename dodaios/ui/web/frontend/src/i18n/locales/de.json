@@ -8285,6 +8285,11 @@
     "subtitle_document": "Externer Link"
   },
   "chat_media": {
+    "inspecting": "Bild wird betrachtet",
+    "generating": "Bild wird erstellt",
+    "draft": "Zwischenstand",
+    "inspected": "Betrachtetes Bild",
+    "created": "Erstelltes Bild",
     "unavailable": "Dieses Medium kann nicht geladen oder abgespielt werden. Du kannst die Datei weiterhin öffnen.",
     "expand": "{file} vergrößern",
     "open_file": "Datei öffnen",
