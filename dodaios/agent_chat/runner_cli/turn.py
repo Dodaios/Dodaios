@@ -1137,6 +1137,7 @@ def hosted_turn_meta(
         "turn_id": handle.turn_id,
         "surface": str(getattr(handle.session, "surface", "") or ""),
         "runner": runner,
+        "model": str(getattr(handle.session, "model", "") or ""),
         "shape": plan.shape,
         "keep_stdin": plan.keep_stdin,
         "control": plan.control_init is not None,
@@ -1194,6 +1195,14 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         env["CODEX_HOME"] = codex_home
     if claude_config_dir:
         env["CLAUDE_CONFIG_DIR"] = claude_config_dir
+    native_title = None
+    record_title = None
+    if acp is None and shape == "codex" and not bool(meta.get("identity")):
+        from dodaios.agent_chat.runner_cli.codex import _codex_title_hooks
+
+        native_title, record_title = _codex_title_hooks(
+            env, str(meta.get("model") or ""), None
+        )
     return CliPlan(
         argv=[],
         env=env,
@@ -1205,6 +1214,8 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         control_init="" if meta.get("control") else None,
         discover=_kimi_session_after if meta.get("discover") else None,
         acp=acp,
+        native_title=native_title,
+        record_title=record_title,
     )
 
 
@@ -1396,6 +1407,7 @@ async def resume_hosted_cli_turn(
             tree=None,
             bridge=bridge,
             timeout_s=_TURN_TIMEOUT_S,
+            title_prompt=_hosted_user_text(handle),
             is_identity=is_identity,
         )
         outcome, handle = await _hosted_failover(
