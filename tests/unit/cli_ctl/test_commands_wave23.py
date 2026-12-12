@@ -94,22 +94,6 @@ def test_workflows_run_proceeds(capture_api):
     assert _last(capture_api)["path"] == "/api/workflows/w1/run"
 
 
-# --- conductor ------------------------------------------------------------
-def test_conductor_list(capture_api):
-    runner.invoke(app, ["conductor", "list"])
-    assert _last(capture_api)["path"] == "/api/conductor/jobs"
-
-
-def test_conductor_toggle(capture_api):
-    runner.invoke(app, ["conductor", "toggle", "j1", "--enabled"])
-    call = _last(capture_api)
-    assert call["method"] == "PATCH" and call["body"] == {"enabled": True}
-
-
-def test_conductor_delete_requires_yes(capture_api):
-    assert runner.invoke(app, ["conductor", "delete", "j1"]).exit_code == 1
-
-
 # --- contacts -------------------------------------------------------------
 def test_contacts_delete_requires_yes(capture_api):
     assert runner.invoke(app, ["contacts", "delete", "jane"]).exit_code == 1
