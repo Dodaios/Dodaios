@@ -110,7 +110,6 @@ class AppSetupMixin(_HostBase):
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
         from ..docs_routes import router as docs_router
-        from ..dodaiosx_routes import router as jarvisx_router
         from ..downloads_routes import router as downloads_router
         from ..drop_routes import router as drop_router
         from ..federation_proxy_routes import router as federation_proxy_router
@@ -190,14 +189,6 @@ class AppSetupMixin(_HostBase):
         from ..workspace_clis_routes import router as workspace_clis_router
         from ..workspace_routes import router as workspace_router
 
-        # Conductor is an external package in the same monorepo. Import
-        # defensively — anyone who checks out the repo without conductor would
-        # otherwise get an ImportError here at server boot.
-        try:
-            from conductor.api import router as conductor_router
-        except ImportError as exc:
-            logger.warning("Conductor module not available: {} — Conductor view stays empty", exc)
-            conductor_router = None
         app.include_router(mcp_router)
         # Connect-flow for the Agent MCP surface: what it offers, which
         # clients this box has, and writing the entry into their config.
@@ -356,8 +347,6 @@ class AppSetupMixin(_HostBase):
         # The voice orb's click — call / hangup without speaking the wake word.
         app.include_router(voice_call_router)
         app.include_router(workflows_router)
-        if conductor_router is not None:
-            app.include_router(conductor_router)
         app.include_router(preview_router)
         app.include_router(board_router)
         app.include_router(board_meta_router)
@@ -372,7 +361,6 @@ class AppSetupMixin(_HostBase):
         # a button or a spoken request. Captures through Screen Context.
         app.include_router(app_actions_router)
         app.include_router(appshot_router)
-        app.include_router(jarvisx_router)
         # The mission deck's pictures: the last Screen-Context capture (one
         # frame, in memory, TTL) and Computer-Use frames by content hash.
         app.include_router(deck_router)

@@ -1085,71 +1085,9 @@ class BackendBoot:
 
         self.start_enabled_mcps = _start_enabled_mcps
 
-    def setup_conductor(self) -> None:
-        """Conductor store, runner and scheduler (not fatal on failure)."""
-        app = self.app
-        server = self.server
-        _make_conductor_announcer = _da._make_conductor_announcer
-        try:
-            from conductor import ConductorStore as _CStore
-            from conductor import Runner as _CRunner
-            from conductor import Scheduler as _CSched
-
-            conductor_store = _CStore()  # ~/.conductor/conductor.sqlite
-            # The bus reaches Conductor through its ``on_event`` seam, not the
-            # other way round (Conductor never imports ``jarvis``). Without
-            # this, every scheduled job ran into its own SQLite and the user
-            # never learned that anything had happened at all (audit AU-01).
-            conductor_runner = _CRunner(
-                conductor_store,
-                on_event=_make_conductor_announcer(
-                    server.bus,
-                    lambda: getattr(server.app.state, "brain", None),
-                    lambda: getattr(app.cfg.brain, "reply_language", ""),
-                ),
-            )
-            conductor_scheduler = _CSched(conductor_store, conductor_runner)
-            server.app.state.conductor_store = conductor_store
-            server.app.state.conductor_runner = conductor_runner
-            server.app.state.conductor_scheduler = conductor_scheduler
-            app._conductor_store = conductor_store
-            app._conductor_scheduler = conductor_scheduler
-        except Exception as exc:  # noqa: BLE001
-            from loguru import logger
-
-            logger.opt(exception=exc).warning(
-                "Conductor setup failed — the Conductor view stays empty."
-            )
-            server.app.state.conductor_store = None
-            server.app.state.conductor_runner = None
-            server.app.state.conductor_scheduler = None
-            app._conductor_store = None
-            app._conductor_scheduler = None
-
     def define_service_bootstraps(self) -> None:
-        """The conductor and workflow bootstrap coroutines the heavy backend task schedules."""
+        """The workflow bootstrap coroutine the heavy backend task schedules."""
         server = self.server
-
-        async def _bootstrap_conductor() -> None:
-            """Conductor store init + seed jobs + scheduler start."""
-            from loguru import logger as _logger
-
-            store = server.app.state.conductor_store
-            scheduler = server.app.state.conductor_scheduler
-            if store is None:
-                return
-            try:
-                await store.init()
-                await store.cleanup_interrupted_runs()
-                from conductor import ensure_seed_jobs
-
-                added = await ensure_seed_jobs(store)
-                _logger.info("Conductor store ready ({} new seed job(s)).", added)
-                if scheduler is not None:
-                    scheduler.start()
-                    _logger.info("Conductor scheduler started.")
-            except Exception as exc:  # noqa: BLE001
-                _logger.opt(exception=exc).warning("Conductor bootstrap failed")
 
         async def _bootstrap_workflows() -> None:
             """Store init + seed workflows + scheduler start.
@@ -1183,7 +1121,6 @@ class BackendBoot:
                     "Workflow bootstrap failed",
                 )
 
-        self.bootstrap_conductor = _bootstrap_conductor
         self.bootstrap_workflows = _bootstrap_workflows
 
     async def heavy_backend(self) -> None:
@@ -1200,7 +1137,6 @@ class BackendBoot:
         _build_brain_bg = self.build_brain_bg
         _start_enabled_mcps = self.start_enabled_mcps
         _bootstrap_workflows = self.bootstrap_workflows
-        _bootstrap_conductor = self.bootstrap_conductor
         # Wake-model CPU/disk priority: hold the ENTIRE heavy backend
         # (server.start's mission/wiki/session/channel init + git-prune,
         # then the brain + MCP build) until the wake model has loaded.
@@ -1281,7 +1217,6 @@ class BackendBoot:
         # MCP autostart as a fire-and-forget task — doesn't block backend-ready.
         loop.create_task(_start_enabled_mcps())
         loop.create_task(_bootstrap_workflows(), name="workflow-bootstrap")
-        loop.create_task(_bootstrap_conductor(), name="conductor-bootstrap")
 
         # One-shot: provision the Vosk wake model if missing, off the boot
         # path (AP-26). Runs behind the live wake listener (this whole
