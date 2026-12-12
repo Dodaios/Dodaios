@@ -27,6 +27,7 @@ export function ProfileDrawer({
   testId?: string;
 }) {
   const t = useT();
+  const drawerRef = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   // Read through a ref so a new callback identity never re-runs the effect
   // (which would pull focus back to the close button mid-edit).
@@ -37,6 +38,13 @@ export function ProfileDrawer({
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      // If another modal sits above this drawer (e.g. a confirmation dialog or
+      // onboarding overlay), let it handle Escape first.
+      const drawer = drawerRef.current;
+      const modals = document.querySelectorAll('[aria-modal="true"]');
+      for (const modal of modals) {
+        if (modal !== drawer && (!drawer || !modal.contains(drawer))) return;
+      }
       // An open inline editor owns Escape: it cancels the edit, not the panel.
       const target = e.target;
       if (
@@ -45,10 +53,14 @@ export function ProfileDrawer({
       ) {
         return;
       }
+      e.preventDefault();
+      e.stopPropagation();
       onCloseRef.current();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Capture phase runs before the enclosing Radix Dialog's document-level
+    // Escape listener, which calls preventDefault() to keep the outer modal open.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   return (
@@ -61,6 +73,7 @@ export function ProfileDrawer({
         className="absolute inset-0 h-full w-full cursor-default bg-scrim/50 animate-in fade-in-0 duration-150"
       />
       <aside
+        ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
