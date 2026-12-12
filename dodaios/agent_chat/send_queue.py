@@ -760,9 +760,13 @@ async def _deliver_head(svc: Any, session_id: str, pending: _ChatQueue, head: _Q
 
 
 async def _drain_loop(svc: Any, session_id: str, pending: _ChatQueue) -> None:
-    while pending.items:
+    while pending.items and not pending.detaching:
         # Jitter only spreads polls of several waiting chats; it is not security.
         await _wait_poll(pending)
+        # A wake and a cancellation can complete together. Shutdown owns
+        # the remaining entries even if the wait returned normally.
+        if pending.detaching:
+            return
         if _session_gone(svc, session_id):
             for item in list(pending.items):
                 _forget(svc, item.queue_id)

@@ -39,7 +39,7 @@ export function RemoteCopy({ owner, onClose }: { owner: RemoteOwner; onClose: ()
   const changes = location.mode === "changes";
   return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[160] bg-black/40" />
+      <Dialog.Overlay className="fixed inset-0 z-[160] bg-scrim/40" />
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[161] flex h-[min(74vh,660px)] w-[min(92vw,840px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xl">
         <div className="flex items-center gap-1 border-b border-border p-3">
           <Dialog.Title className="min-w-0 flex-1 truncate px-2 text-sm font-medium">{t("computers.remote_files")}</Dialog.Title>

@@ -773,3 +773,26 @@ async def test_deleted_session_drains_and_drops_even_when_paused():
     chat.store.get_session = lambda _sid: None
     await _until(lambda: dropped == ["closed"] and not getattr(chat, "_society_send_queues", {}))
     assert dropped == ["closed"]
+
+
+async def test_shutdown_owns_the_queue_when_the_wake_wins(monkeypatch):
+    chat = BusyChat()
+    chat.busy.add("society:scout")
+    polling = asyncio.Event()
+
+    async def finish_on_wake(pending):
+        polling.set()
+        try:
+            await pending.wake.wait()
+        except asyncio.CancelledError:
+            # Model a completed wait racing shutdown on older event loops.
+            if not pending.detaching:
+                raise
+        chat.busy.clear()
+
+    monkeypatch.setattr(send_queue, "_wait_poll", finish_on_wake)
+    await send_or_queue(chat, "society:scout", "keep for later")
+    await asyncio.wait_for(polling.wait(), timeout=2)
+    await asyncio.wait_for(send_queue.detach_all(chat), timeout=2)
+    assert chat.sent == []
+    assert not chat._society_send_queues
