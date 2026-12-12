@@ -155,7 +155,7 @@ async def available(runner: str, model: str, env: dict[str, str]) -> Choices:
             from dodaios.agent_chat.runner_cli import codex_argv_prefix
 
             rows = await asyncio.wait_for(
-                _codex_models(codex_argv_prefix(), env, Path.home(), subscription=True), 10
+                _codex_models(codex_argv_prefix(), env, Path.home(), subscription=True), 25
             )
             return _codex(rows, model)
         if runner in {"claude-cli", "grok-cli"}:
