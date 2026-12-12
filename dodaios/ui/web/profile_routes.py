@@ -570,24 +570,13 @@ class FieldEditBody(BaseModel):
     value: Any = None
 
 
-@router.patch("/field")
-async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
-    """Inline single-field edit for the Profile view (the pencil per field).
-
-    Mutates the SAME live ``UserProfile`` the brain renders from, persists it
-    atomically to USER.md, logs an audit observation, and emits ``ProfileUpdated``
-    so any other open view live-syncs. This is the manual-edit sibling of the
-    brain's ``update_profile`` tool; they share the canonical field allow-list so
-    the editor can never write a field the matrix / brain don't know about.
-    """
-    profile = _require_profile(request)
-
+def _validate_field_edit(body: FieldEditBody) -> tuple[str, str, str, Any]:
+    """Validate and normalize a PATCH /api/profile/field payload."""
     cluster = body.cluster.strip().lower()
     field = body.field.strip().lower()
     op = body.operation
     value = body.value
 
-    # Validate against the shared allow-list — never write an unknown field.
     if cluster not in CANONICAL_FIELDS:
         raise HTTPException(status_code=400, detail=f"Unknown cluster {cluster!r}.")
     if field not in CANONICAL_FIELDS[cluster]:
@@ -597,9 +586,6 @@ async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
         )
 
     is_list = (cluster, field) in LIST_FIELDS
-
-    # The operation must match the field shape (a set on a list would clobber it
-    # into a scalar; an append on a scalar makes no sense).
     if op in ("append", "remove") and not is_list:
         raise HTTPException(
             status_code=400,
@@ -611,12 +597,10 @@ async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
             detail=f"{cluster}.{field} is a list field — use append or remove.",
         )
 
-    # value is mandatory except for clear.
     if op in ("set", "append", "remove"):
         if value is None or (isinstance(value, str) and not value.strip()):
             raise HTTPException(status_code=400, detail="Missing 'value'.")
 
-    # Coerce the boolean fields (emoji_ok) from the string the UI may send.
     if op == "set" and (cluster, field) in BOOL_FIELDS:
         coerced = _coerce_bool(value)
         if coerced is None:
@@ -627,6 +611,21 @@ async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
         value = coerced
     if isinstance(value, str):
         value = value.strip()
+    return cluster, field, op, value
+
+
+@router.patch("/field")
+async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
+    """Inline single-field edit for the Profile view (the pencil per field).
+
+    Mutates the SAME live ``UserProfile`` the brain renders from, persists it
+    atomically to USER.md, logs an audit observation, and emits ``ProfileUpdated``
+    so any other open view live-syncs. This is the manual-edit sibling of the
+    brain's ``update_profile`` tool; they share the canonical field allow-list so
+    the editor can never write a field the matrix / brain don't know about.
+    """
+    profile = _require_profile(request)
+    cluster, field, op, value = _validate_field_edit(body)
 
     try:
         if op == "set":
