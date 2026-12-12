@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowUpRight, GitBranch, LoaderCircle } from "lucide-react";
-import { AgentMark } from "@/components/agentic/AgentMark";
+import { ReviewMark } from "./ReviewMark";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { useSessionGitHubPane, useThreadGitHub } from "@/components/agentic/useSessionGitHub";
 import { useUiLanguage } from "@/i18n";
@@ -18,7 +18,7 @@ export function AgentItem({ card, selected, pick, link }: {
   const lang = useUiLanguage();
   return <button type="button" className={cn("cr-item", selected && "bg-secondary")} onClick={pick} aria-current={selected || undefined}>
     <span className="flex items-center gap-2 text-sm text-muted-foreground">
-      <AgentMark agent={card.provider} label={card.agent} size="sm"/>
+      <ReviewMark agent={card.mark} label={card.agent}/>
       <span className="truncate">{card.agent}</span>
       {link && <span className="shrink-0">#{link.number}</span>}
       <time className="ml-auto shrink-0">{card.time ? new Date(card.time).toLocaleDateString(lang, { month: "short", day: "numeric" }) : ""}</time>
@@ -68,7 +68,7 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
   const checks: Check[] = [];
   if (gate.data) checks.push({ name: t("gate"), state: gate.data === "DONE" ? "SUCCESS" : gate.data === "FIX" ? "FAILURE" : "PENDING" });
   const controls = <div className="cr-source">
-    <AgentMark agent={card.provider} label={card.agent} size="sm"/>
+    <ReviewMark agent={card.mark} label={card.agent}/>
     <span className="truncate font-medium">{card.agent}{card.model && " · " + card.model}</span>
     {first && <select className="max-w-[46%] truncate rounded-lg bg-secondary px-2 py-1.5" aria-label={t("source")}
       value={selected ? keyOf(selected) : "local"} onChange={(e) => choose(e.target.value)}>
@@ -83,6 +83,7 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
       pinned={pins.includes(keyOf(pr.data))} togglePin={() => togglePin(keyOf(pr.data!))} refresh={refresh}
       work={local} />
   </>;
+  const checking = Boolean(selected && pr.isLoading) || work.isLoading;
   const known = !pending && status?.available && status.owned;
   const brief = card.description || commits[0]?.messageHeadline;
   return <>
@@ -92,8 +93,8 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
       <h2>{card.title || t("untitled")}</h2>
       {(work.isFetching || pr.isFetching || pending) && <LoaderCircle size={16} className="animate-spin"/>}
     </div>
-    <MainStatus local={local.localMain} github={local.githubMain} pr={first?.number ?? (known ? null : undefined)}/>
-    <Tabs active={section} change={change} commits={commits.length} files={files.length} checks={checks.length}>
+    <MainStatus checking={checking} local={local.localMain} github={local.githubMain} pr={first?.number ?? (known ? null : undefined)}/>
+    <Tabs active={section} change={change} commits={checking ? undefined : commits.length} files={checking ? undefined : files.length} checks={checking || gate.isLoading ? undefined : checks.length}>
       {files.length > 0 && <Count added={files.reduce((n, f) => n + (f.added ?? 0), 0)} removed={files.reduce((n, f) => n + (f.removed ?? 0), 0)}/>}
     </Tabs>
     <div className="cr-scroll">

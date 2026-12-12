@@ -1,9 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadDeferredLocalePartition, loadLocaleChunk } from "@/i18n";
+import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
+import { useReviewFocus } from "@/store/reviewFocus";
+import type { AgentChatCatalog } from "@/lib/agentChatApi";
 import CodeReviewView from "./CodeReviewView";
-import { parseRef } from "./api";
+import { parseRef, useSavedList } from "./api";
 
 vi.mock("./ReviewChat", () => ({ ReviewChat: () => null }));
 const jump = vi.hoisted(() => vi.fn());
@@ -36,6 +39,9 @@ beforeEach(async () => {
   await loadDeferredLocalePartition("ide", "en");
   await loadLocaleChunk("agent_reviews", "en");
   offline = false;
+  useThreadChatStore.setState({ catalog: {
+    providers: [{ id: "local", label: "Studio", agent: "glm" }],
+  } as AgentChatCatalog });
   localStorage.clear();
   posts.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
@@ -44,6 +50,9 @@ beforeEach(async () => {
     if (url.pathname.endsWith("/threads")) return json({ sessions: offline ? [{
       session_id: "abc", title: "Work without GitHub", model: "test", provider: "local", cwd: "/tmp/project",
       updated_ms: 1000, pulls: [],
+    }, {
+      session_id: "xyz", title: "Another session", model: "test", provider: "local", cwd: "/tmp/project",
+      updated_ms: 990, pulls: [],
     }] : [], more: false });
     if (url.pathname.endsWith("/work")) return json({ branch: "feature", head: "a".repeat(40),
       commits: [{ oid: "a".repeat(40), messageHeadline: "Add new field", author: { name: "Sam" } }],
@@ -69,6 +78,36 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+it("keeps pinned reviews scoped to the current account without replacing the inbox", () => {
+  localStorage.setItem("pins:second", JSON.stringify(["org/app#2"]));
+  const { result, rerender } = renderHook((key: string) => useSavedList(key), { initialProps: "pins:first" });
+  act(() => result.current[1](["org/app#1"]));
+  rerender("pins:second");
+  expect(result.current[0]).toEqual(["org/app#2"]);
+  expect(localStorage.getItem("pins:first")).toBe('["org/app#1"]');
+  rerender("pins:first");
+  expect(result.current[0]).toEqual(["org/app#1"]);
+  expect(localStorage.getItem("pins:second")).toBe('["org/app#2"]');
+});
+
+it("uses the registered logo on the row and header and publishes a stable review target", async () => {
+  offline = true;
+  mount();
+  const next = await screen.findByRole("button", { name: /Another session/ });
+  const marks = screen.getAllByTestId("agent-mark-glm");
+  expect(marks).toHaveLength(3);
+  expect(marks.every((mark) => Boolean(mark.getAttribute("data-logo")))).toBe(true);
+  expect(useReviewFocus.getState().current?.thread).toBe("abc");
+  fireEvent.click(next);
+  expect(useReviewFocus.getState().current?.thread).toBe("xyz");
+  fireEvent.click(screen.getByRole("button", { name: /Changes/ }));
+  expect(useReviewFocus.getState().current?.thread).toBe("xyz");
+  expect(next.getAttribute("aria-current")).toBe("true");
+  expect(jump).not.toHaveBeenCalled();
+  cleanup();
+  expect(useReviewFocus.getState().current).toBeNull();
+});
+
 it("opens only GitHub PR links and short references", () => {
   expect(parseRef("https://github.com/org/project/pull/42/files#diff")).toEqual({ repo: "org/project", number: 42 });
   expect(parseRef("org/project#7")).toEqual({ repo: "org/project", number: 7 });
@@ -80,6 +119,7 @@ it("shows attribution independently of author, skips remote images and blocks se
   mount();
   await screen.findByText("Merge conflicts");
   expect(screen.getByText("blocked")).toBeTruthy();
+  expect(useReviewFocus.getState().current?.thread).toBe("s1");
   expect(screen.queryByRole("img", { name: "tracking" })).toBeNull();
   expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByText("small"));

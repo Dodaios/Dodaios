@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Pin, RefreshCw, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Pin, RefreshCw, Search, X } from "lucide-react";
 import { loadDeferredLocalePartition, useLocaleChunk, useT, useUiLanguage } from "@/i18n";
+import { usePublishReviewFocus } from "@/store/reviewFocus";
 import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 import { openExternalUrl } from "@/lib/openExternal";
 import { errorKey, getDetail, getInbox, keyOf, parseRef, rollup, urlOf, useSavedList, useText, type Ref, type Row } from "./api";
 import { PullRequest, StatusIcon } from "./PullRequest";
+import { ReviewMark } from "./ReviewMark";
 import { AgentItem, AgentReview } from "./AgentReview";
 import { useCards, useLabels } from "./agentWork";
 import "./review.css";
@@ -50,7 +52,7 @@ function Item({ row, selected, pick }: { row: Row; selected: boolean; pick: (pr:
           : date.toLocaleDateString(lang, { month: "short", day: "numeric" })}
       </time>
     </span>
-    {names && <span className="flex items-center gap-1 text-xs text-primary" title={names}><Bot size={14}/><span className="truncate">{names}</span></span>}
+    {names && <span className="flex items-center gap-1 text-xs text-primary" title={names}>{row.agents?.map((a) => <ReviewMark key={a.thread} label={a.name} small/>)}<span className="truncate">{names}</span></span>}
   </button>;
 }
 
@@ -85,6 +87,14 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
     refetchOnWindowFocus: false, staleTime: 30_000,
   });
   const pr = detail.data;
+  // A GitHub request with multiple contributing sessions has no unique sidebar target.
+  const link = pr?.agents?.length === 1 ? pr.agents[0] : null;
+  const target = agents ? currentCard : link && cards.find((card) => card.thread === link.thread);
+  usePublishReviewFocus(target ? {
+    id: target.id, thread: target.thread, title: target.title, label: target.agent, agent: target.mark,
+  } : link ? {
+    id: "thread:" + link.thread, thread: link.thread, title: link.title, label: link.name, agent: "",
+  } : null);
   const refresh = () => { void client.invalidateQueries({ queryKey: ["code-review"] }); };
   const pick = (row: Ref) => {
     setMode("github");
@@ -195,6 +205,6 @@ export default function CodeReviewView() {
   const ready = useLocaleChunk("agent_reviews");
   useEffect(() => { void loadDeferredLocalePartition("ide", lang); }, [lang]);
   return <div className="cr-root" data-testid="code-review">
-    {ready ? <Inbox mine={mine} key={mine.data?.pages[0]?.login ?? "offline"}/> : <LoaderCircle className="m-auto animate-spin"/>}
+    {ready ? <Inbox mine={mine}/> : <LoaderCircle className="m-auto animate-spin"/>}
   </div>;
 }

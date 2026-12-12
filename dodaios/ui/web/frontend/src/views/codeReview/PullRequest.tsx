@@ -1,6 +1,6 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { ArrowLeft, Bot, Check, CheckCircle2, CircleDashed, CircleX, GitMerge, GitPullRequest, Github, Link2, Pencil, Pin, PinOff, Plus, X } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, CircleDashed, CircleX, GitMerge, GitPullRequest, Github, Link2, Pencil, Pin, PinOff, Plus, X } from "lucide-react";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { openExternalUrl, safeHttpUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
@@ -9,6 +9,7 @@ import { Changes } from "./Changes";
 import { DecisionDialog } from "./DecisionDialog";
 import { useLabels, type Work } from "./agentWork";
 import { CheckList, CommitList, Count, MainStatus, Tabs, type Section } from "./ReviewParts";
+import { ReviewMark } from "./ReviewMark";
 import { ReviewChat } from "./ReviewChat";
 import { keyOf, rollup, urlOf, useText, type Detail, type LineNote, type Note } from "./api";
 
@@ -71,7 +72,7 @@ function Metadata({ pr, edit, checksTab }: { pr: Detail; checksTab: () => void; 
     <section>
       <h3>{t("agent")}</h3>
       {pr.agents?.length ? pr.agents.map((a) => <button key={a.thread} className="block w-full text-left hover:underline" onClick={() => openCodingThread(a.thread)}>
-        <span className="flex items-center gap-1.5 font-medium"><Bot size={15}/>{a.name || t("thread")}</span>
+        <span className="flex items-center gap-1.5 font-medium"><ReviewMark label={a.name} small/>{a.name || t("thread")}</span>
         {a.model && <span className="block break-all text-xs text-muted-foreground">{a.model}</span>}
         <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">{a.title || t("thread")} ↗</span>
       </button>) : <span className="text-muted-foreground">{t("unknown")}</span>}
