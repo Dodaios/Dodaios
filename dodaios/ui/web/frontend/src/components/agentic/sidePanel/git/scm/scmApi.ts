@@ -173,6 +173,13 @@ async function get<T>(path: string, params: Record<string, string | number>, sig
   return (await res.json()) as T;
 }
 
+const historyEvents = new EventTarget();
+
+export function onHistoryChange(listener: () => void) {
+  historyEvents.addEventListener("change", listener);
+  return () => historyEvents.removeEventListener("change", listener);
+}
+
 async function post<T = { ok: true }>(path: string, body: object): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
@@ -180,10 +187,15 @@ async function post<T = { ok: true }>(path: string, body: object): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) throw await failure(res);
+  if (["/commit", "/undo-commit", "/checkout", "/merge", "/pull", "/sync", "/rebase", "/cherry-pick", "/revert", "/operation"].includes(path)) {
+    historyEvents.dispatchEvent(new Event("change"));
+  }
   return (await res.json()) as T;
 }
 
 export const scmApi = {
+  commitCount: (workspace_id: string, signal?: AbortSignal) =>
+    get<{ count: number }>("/commit-count", { workspace_id }, signal),
   status: (workspace_id: string, signal?: AbortSignal) => get<ScmStatus>("/status", { workspace_id }, signal),
   refs: (workspace_id: string) => get<{ current: string; refs: ScmRef[] }>("/refs", { workspace_id }),
   graph: (workspace_id: string, scope: GraphScope, skip: number, limit: number, signal?: AbortSignal) =>
