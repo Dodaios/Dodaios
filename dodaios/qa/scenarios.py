@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 import yaml
 
+from dodaios.i18n import DEFAULT_LOCALE
 from dodaios.qa.models import Scenario, ScenarioTurn, Surface
 
 _VALID_SURFACES: frozenset[str] = frozenset({"live", "chat", "ui"})
@@ -53,7 +54,7 @@ def _parse_scenario(raw: dict[str, Any], source: Path) -> Scenario:
         name=str(raw.get("name", sid)).strip(),
         surface=surface,  # type: ignore[arg-type]
         providers=tuple(p.lower() for p in providers),
-        language=str(raw.get("language", "de")).strip().lower() or "de",
+        language=str(raw.get("language") or "").strip().lower() or DEFAULT_LOCALE,
         tags=tuple(t.lower() for t in _as_tuple(raw.get("tags"))),
         description=str(raw.get("description", "")).strip(),
         turns=tuple(_parse_turn(item) for item in turns_raw),

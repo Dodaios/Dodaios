@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from dodaios.i18n import DEFAULT_LOCALE
+
 Surface = Literal["live", "chat", "ui"]
 RunMode = Literal["fast", "live"]
 
@@ -34,7 +36,7 @@ class Scenario:
     name: str
     surface: Surface
     providers: tuple[str, ...] = ("google",)
-    language: str = "de"
+    language: str = DEFAULT_LOCALE
     tags: tuple[str, ...] = ()
     description: str = ""
     turns: tuple[ScenarioTurn, ...] = ()
