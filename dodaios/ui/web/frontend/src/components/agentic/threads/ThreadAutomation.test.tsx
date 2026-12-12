@@ -14,6 +14,7 @@ afterEach(() => {
 it("reads the current checkout on demand and opens the selected commit", async () => {
   const id = "abcd1234";
   const commit = { id, parents: [], author: "A", email: "", date: 1, refs: [], subject: "Fix tests" };
+  const count = vi.spyOn(scmApi, "commitCount").mockResolvedValue({ count: 4321 });
   const graph = vi.spyOn(scmApi, "graph").mockResolvedValue({
     commits: [commit], more: false, head: id, incoming: [], outgoing: [], upstream: "",
   });
@@ -22,12 +23,29 @@ it("reads the current checkout on demand and opens the selected commit", async (
     files: [{ path: "test.py", original: "", letter: "M" }],
   });
   render(<ThreadCommits folder="/checkout" visible row="" revision={1} />);
+  expect(await screen.findByText("4,321")).toBeTruthy();
+  expect(count).toHaveBeenCalledWith(folderViewId("/checkout"), expect.any(AbortSignal));
   expect(graph).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByTestId("overview-commits"));
   fireEvent.click(await screen.findByText("Fix tests"));
   expect(graph).toHaveBeenCalledWith(folderViewId("/checkout"), "current", 0, 5, expect.anything());
   expect(await screen.findByText("test.py")).toBeTruthy();
   expect(details).toHaveBeenCalledWith(folderViewId("/checkout"), id);
+});
+
+it("refreshes the collapsed count and distinguishes an empty history from a missing one", async () => {
+  const count = vi.spyOn(scmApi, "commitCount").mockResolvedValueOnce({ count: 0 })
+    .mockResolvedValueOnce({ count: 12 }).mockRejectedValue(new Error("not a repository"));
+  const view = (revision: number, visible = true) => <ThreadCommits folder="/checkout" visible={visible} row="" revision={revision} />;
+  const { rerender } = render(view(1, false));
+  expect(count).not.toHaveBeenCalled();
+  rerender(view(1));
+  expect(await screen.findByText("0")).toBeTruthy();
+  rerender(view(2));
+  expect(await screen.findByText("12")).toBeTruthy();
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByText("12")).toBeNull());
+  expect(screen.queryByText("0")).toBeNull();
 });
 
 it("saves combined intervals as minutes and keeps drafts local to their thread", async () => {

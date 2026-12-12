@@ -1030,6 +1030,16 @@ def _parse_log(text: str) -> list[GraphCommit]:
 _LOG_FORMAT = f"--format=%H{_UNIT}%P{_UNIT}%an{_UNIT}%ae{_UNIT}%at{_UNIT}%D{_UNIT}%s{_RECORD}"
 
 
+def commit_count(folder: str | Path) -> int:
+    """Count the current checkout's history without reading a page of commit details."""
+    root = repository_root(folder)
+    # A new repository has no HEAD yet. Other read failures must not look like zero.
+    text = _read(["rev-list", "--count", "--ignore-missing", "HEAD", "--"], root)
+    if not text or not text.strip().isdecimal():
+        raise GitError("Git could not count the commits.", code="failed")
+    return int(text.strip())
+
+
 def graph(
     folder: str | Path, *, scope: GraphScope = "auto", skip: int = 0, limit: int = 50
 ) -> dict[str, Any]:
