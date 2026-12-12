@@ -13,7 +13,7 @@ export function AlpineOutput({ output, say, onClose }: {
   const media = output.kind === "image" || output.kind === "page" ? output.kind : null;
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/70" />
+      <Dialog.Overlay className="fixed inset-0 z-[80] bg-scrim/70" />
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex max-h-[85vh] w-[min(48rem,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-slate-500 bg-slate-950 p-5 text-slate-100 shadow-2xl">
         <header className="flex items-start justify-between gap-4">
           <div className="min-w-0">

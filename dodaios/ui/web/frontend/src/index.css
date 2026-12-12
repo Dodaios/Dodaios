@@ -2485,6 +2485,14 @@ textarea:not(:focus)::selection {
    animation start and finish.
    ---------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
+  .thread-title-skeleton {
+    background-image: none;
+    background-color: hsl(var(--foreground) / 0.11);
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
@@ -2746,12 +2754,4 @@ textarea:not(:focus)::selection {
 
 .thread-title-caret-done {
   opacity: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .thread-title-skeleton {
-    background-image: none;
-    background-color: hsl(var(--foreground) / 0.11);
-    animation: none;
-  }
 }

@@ -110,6 +110,8 @@ describe("openExternalUrl", () => {
       "file:///C:/Windows/win.ini",
       "ms-msdt:/id",
       "//example.test/no-scheme",
+      "https://name@example.test/",
+      "https://",
     ]) {
       await expect(openExternalUrl(url)).resolves.toBe(false);
     }
@@ -117,4 +119,18 @@ describe("openExternalUrl", () => {
     await expect(openExternalUrl("mailto:someone@example.test")).resolves.toBe(true);
     expect(winOpen).toHaveBeenCalledTimes(1);
   });
+});
+
+it("rejects malformed or credential-bearing addresses before calling a bridge", async () => {
+  const fetchMock = vi.fn();
+  const openExternal = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("dodaiosDesktop", {
+    shell: "electron", startFileDrag: vi.fn(), windowCommand: vi.fn(), setZoom: vi.fn(), openExternal,
+  });
+  for (const raw of ["https://user@example.test/", "https://", "data:text/plain,hello"]) {
+    await expect(openExternalUrl(raw)).resolves.toBe(false);
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(openExternal).not.toHaveBeenCalled();
 });

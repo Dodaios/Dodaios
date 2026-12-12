@@ -8,13 +8,13 @@ import {
 
 describe("marketplacePluginId", () => {
   it("maps the connector, its MCP tools and its bundled skill to one family", () => {
-    expect(marketplacePluginId("plugin:gmail")).toBe("gmail");
-    expect(marketplacePluginId("gmail")).toBe("gmail");
-    expect(marketplacePluginId("plugin-gmail")).toBe("gmail");
-    expect(marketplacePluginId("skill:plugin-gmail")).toBe("gmail");
+    expect(marketplacePluginId("plugin:gitlab")).toBe("gitlab");
+    expect(marketplacePluginId("gitlab")).toBe("gitlab");
+    expect(marketplacePluginId("plugin-gitlab")).toBe("gitlab");
+    expect(marketplacePluginId("skill:plugin-gitlab")).toBe("gitlab");
     expect(marketplacePluginId("mcp:github/create_issue")).toBe("github");
-    expect(marketplacePluginId("youtube_music/play")).toBe("youtube_music");
-    expect(marketplacePluginId("youtube")).toBe("youtube_music");
+    expect(marketplacePluginId("google_cloud/play")).toBe("google_cloud");
+    expect(marketplacePluginId("google-cloud")).toBe("google_cloud");
   });
 
   it("does not invent a connector for coding commands or lookalike names", () => {
@@ -27,13 +27,13 @@ describe("marketplacePluginId", () => {
   });
 
   it("keeps a human name and @ tag per family", () => {
-    expect(pluginFamily("youtube_music")).toEqual(
+    expect(pluginFamily("google_cloud")).toEqual(
       expect.objectContaining({
-        displayName: "YouTube Music",
-        tag: "youtube-music",
+        displayName: "Google Cloud",
+        tag: "google-cloud",
       }),
     );
-    expect(isPluginOwnedSkill("plugin-gmail")).toBe(true);
+    expect(isPluginOwnedSkill("plugin-gitlab")).toBe(true);
     expect(isPluginOwnedSkill("daily-brief")).toBe(false);
   });
 });

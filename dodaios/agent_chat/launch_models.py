@@ -152,6 +152,16 @@ def catalog_models(row: ProviderRow, live: ModelCatalogs | None = None) -> list[
     return model_lists.recall(row.runner) or offered_models(row.agent)
 
 
+def project_catalog_models(
+    row: ProviderRow, live: ModelCatalogs | None, folder: str
+) -> list[dict[str, Any]]:
+    """Read model choices using the launch account and project scope."""
+    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+    with cli_catalog_scope(cwd=Path(folder) if folder else None):
+        return catalog_models(row, live)
+
+
 def check_stored_model(session: Any) -> None:
     """Refuse a known cross-runner pick saved by an earlier release."""
     from dodaios.agent_chat.catalog import provider_row

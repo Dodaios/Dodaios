@@ -59,6 +59,9 @@ export function RemoteTunnelCard() {
   const [requestError, setRequestError] = useState<string | null>(null);
 
   const applyStatus = useCallback((next: RemoteTunnelStatus) => {
+    if (!next?.available_providers) {
+      throw new Error(t("common.error"));
+    }
     setStatus(next);
     if (next.running && next.provider) {
       setSelectedProvider(next.provider);
@@ -70,7 +73,7 @@ export function RemoteTunnelCard() {
       if (next.available_providers.tailscale_funnel) return "tailscale_funnel";
       return prev;
     });
-  }, []);
+  }, [t]);
 
   const fetchStatus = useCallback(async () => {
     try {

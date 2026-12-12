@@ -203,3 +203,20 @@ def test_remote_tunnel_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     res = client.post("/api/remote-tunnel/stop")
     assert res.status_code == 200
     assert res.json()["running"] is False
+
+
+@pytest.mark.parametrize("fails_to_spawn", [True, False])
+def test_tunnel_status_never_echoes_local_process_details(fails_to_spawn: bool) -> None:
+    marker = "private-local-diagnostic"
+
+    def run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if fails_to_spawn:
+            raise OSError(marker)
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=marker)
+
+    manager = RemoteTunnelManager(which=lambda _: "tailscale", run_cmd=run)
+    with pytest.raises(RemoteTunnelError) as caught:
+        manager.start("tailscale_funnel")
+    assert caught.value.status_code == 500
+    assert marker not in str(caught.value)
+    assert marker not in str(manager.status())

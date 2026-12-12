@@ -3795,12 +3795,7 @@ def _refresh_legacy_copies(key: str, value: str) -> None:
             if store.get(service, key) is not None:
                 store.set(service, key, value)
         except Exception as exc:  # noqa: BLE001 — best effort, see the docstring
-            log.warning(
-                "legacy file credential copy of %s under %s not refreshed (%s)",
-                key,
-                service,
-                type(exc).__name__,
-            )
+            log.warning("Legacy credential copy not refreshed (%s)", type(exc).__name__)
 
 
 def _read_dotenv_map(env_file: Path) -> dict[str, str]:

@@ -13015,7 +13015,7 @@
   },
   "keybindings_settings": {
     "title": "Command palette & UI keybindings",
-    "description": "Customize global UI shortcuts saved to jarvis.toml.",
+    "description": "Customize global keyboard shortcuts.",
     "record": "Record",
     "cancel": "Cancel",
     "reset": "Reset",

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUp, ChevronUp, FileText, Film, Image as ImageIcon, Maximize2, Play, X } from "lucide-react";
-import { MediaViewerContent, mediaKind, safeMediaUrl, type GalleryImage } from "@/components/agentchat/MediaPreview";
+import { MediaViewerContent, mediaKind, localMediaUrl, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import type { UserAttachment } from "@/components/agentchat/userAttachment";
 import { fill, useT } from "@/i18n";
 import { discardQueuedMessage, editQueuedMessage, resumeAgentChatQueue, sendQueuedNow } from "@/lib/agentChatApi";
@@ -17,7 +17,7 @@ export interface QueuedEntry {
 }
 
 function attachmentVisualKind(file: UserAttachment): "image" | "video" | "file" {
-  const safe = file.url ? safeMediaUrl(file.url) : null;
+  const safe = file.url ? localMediaUrl(file.url) : null;
   if (safe) {
     const detected = mediaKind(safe);
     if (detected === "image" || detected === "video") return detected;
@@ -38,7 +38,7 @@ function QueuedAttachmentBadge({
 }) {
   if (attachments.length === 0) return null;
   const firstImage = attachments.find((file, index) => {
-    const safe = file.url ? safeMediaUrl(file.url) : null;
+    const safe = file.url ? localMediaUrl(file.url) : null;
     const key = `${index}:${file.url ?? file.name}`;
     return Boolean(safe) && attachmentVisualKind(file) === "image" && !broken[key];
   });
@@ -88,7 +88,7 @@ function QueuedAttachmentStrip({
   const galleryIndexByKey = new Map<string, number>();
   attachments.forEach((file, index) => {
     const key = `${index}:${file.url ?? file.name}`;
-    const safe = file.url ? safeMediaUrl(file.url) : null;
+    const safe = file.url ? localMediaUrl(file.url) : null;
     if (safe && attachmentVisualKind(file) === "image" && !broken[key]) {
       galleryIndexByKey.set(key, gallery.length);
       gallery.push({ src: safe, label: file.name });
@@ -102,7 +102,7 @@ function QueuedAttachmentStrip({
     >
       {attachments.map((file, index) => {
         const key = `${index}:${file.url ?? file.name}`;
-        const safe = file.url ? safeMediaUrl(file.url) : null;
+        const safe = file.url ? localMediaUrl(file.url) : null;
         const kind = attachmentVisualKind(file);
         const canDraw = Boolean(safe) && (kind === "image" || kind === "video") && !broken[key];
         const Icon = kind === "video" ? Film : kind === "image" ? ImageIcon : FileText;

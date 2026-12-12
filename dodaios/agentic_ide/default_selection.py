@@ -695,12 +695,10 @@ def _catalog_model_ids(
     folder: str = "",
 ) -> set[str]:
     from dodaios.agent_chat.agent_provider_prefs import offered_models as filter_hidden
-    from dodaios.agent_chat.launch_models import catalog_models
-    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+    from dodaios.agent_chat.launch_models import project_catalog_models
 
     try:
-        with cli_catalog_scope(cwd=Path(folder) if folder else None):
-            models = catalog_models(row, dict(live) if live is not None else None)
+        models = project_catalog_models(row, dict(live) if live is not None else None, folder)
         visible = filter_hidden(row.id, models)
         return {str(m["id"]) for m in visible if isinstance(m, dict) and m.get("id")}
     except Exception as exc:  # broad-except: unavailable catalog falls back to CLI default

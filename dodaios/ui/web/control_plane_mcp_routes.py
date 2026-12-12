@@ -46,10 +46,9 @@ def control_plane_call_tool(body: ControlPlaneCallBody) -> dict[str, Any]:
     try:
         return call_control_plane_tool(body.tool, body.arguments)
     except KeyError as exc:
-        detail = str(exc.args[0]) if exc.args else str(exc)
-        raise HTTPException(status_code=404, detail=detail) from exc
+        raise HTTPException(status_code=404, detail="Unknown control-plane tool") from exc
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(status_code=422, detail="Invalid control-plane arguments") from exc
 
 
 @router.post("/verify-visual", openapi_extra={"x-jarvis-readonly": True})

@@ -13015,7 +13015,7 @@
   },
   "keybindings_settings": {
     "title": "Paleta de comandos e atalhos da interface",
-    "description": "Personalize os atalhos globais salvos em jarvis.toml.",
+    "description": "Personalize os atalhos globais do teclado.",
     "record": "Gravar",
     "cancel": "Cancelar",
     "reset": "Redefinir",

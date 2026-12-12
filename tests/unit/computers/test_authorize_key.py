@@ -51,3 +51,16 @@ def test_planting_twice_adds_the_key_once(tmp_path: Path) -> None:
     _run(tmp_path)
 
     assert _lines(tmp_path) == [NEW_KEY]
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b""])
+def test_existing_key_is_preserved_with_any_line_ending(tmp_path: Path, ending: bytes) -> None:
+    folder = tmp_path / ".ssh"
+    folder.mkdir()
+    target = folder / "authorized_keys"
+    original = NEW_KEY.encode() + ending
+    target.write_bytes(original)
+
+    _run(tmp_path)
+
+    assert target.read_bytes() == original

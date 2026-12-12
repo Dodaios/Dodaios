@@ -106,7 +106,7 @@ export function formatCompactNoticeText(
   if (!preferred || !preferred.trim()) return "";
 
   const cleaned = preferred
-    .replace(/\[([^\]]+)\]\((?:[^()\s]+|\([^)]*\))*\)/g, "$1")
+    .replace(/\[([^\[\]]+)\]\((?:[^()\s]|\([^()]*\))*\)/g, "$1")
     .replace(/\bfile:\/\/\/[^\s)\]]+/gi, "")
     .replace(/```[\s\S]*?```/g, (match) => match.replace(/```[^\n]*\n?|```/g, " "))
     .replace(/`+/g, "")

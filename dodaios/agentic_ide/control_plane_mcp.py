@@ -54,11 +54,11 @@ _OPTIONAL_CLOSE_TAGS: Final[frozenset[str]] = frozenset(
     {"p", "li", "dt", "dd", "tr", "td", "th", "thead", "tbody", "tfoot", "option", "colgroup"}
 )
 _EXTERNAL_SCRIPT_RE: Final[re.Pattern[str]] = re.compile(
-    r"""<script\b[^>]*\bsrc\s*=\s*["']?\s*(?:https?:)?//""",
+    r"""<script\b[^>]*\bsrc\s*=\s*(?:["']\s*)?(?:https?:)?//""",
     re.IGNORECASE,
 )
 _REMOTE_ASSET_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?:<(?:link|img|iframe|object|embed|audio|video|source)\b[^>]*\b(?:href|src|data)\s*=\s*["']?\s*(?:https?:)?//|@import\s+(?:url\(\s*)?["']?(?:https?:)?//|url\(\s*["']?(?:https?:)?//)""",
+    r"""(?:<(?:link|img|iframe|object|embed|audio|video|source)\b[^>]*\b(?:href|src|data)\s*=\s*(?:["']\s*)?(?:https?:)?//|@import\s+(?:url\(\s*)?["']?(?:https?:)?//|url\(\s*["']?(?:https?:)?//)""",
     re.IGNORECASE,
 )
 _INLINE_SCRIPT_RE: Final[re.Pattern[str]] = re.compile(

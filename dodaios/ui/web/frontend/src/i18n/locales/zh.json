@@ -13015,7 +13015,7 @@
   },
   "keybindings_settings": {
     "title": "命令面板与界面快捷键",
-    "description": "自定义保存在 jarvis.toml 中的全局界面快捷键。",
+    "description": "自定义全局键盘快捷键。",
     "record": "录制",
     "cancel": "取消",
     "reset": "重置",

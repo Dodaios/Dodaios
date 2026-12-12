@@ -13015,7 +13015,7 @@
   },
   "keybindings_settings": {
     "title": "Paleta de comandos y atajos de interfaz",
-    "description": "Personaliza los atajos globales guardados en jarvis.toml.",
+    "description": "Personaliza los atajos de teclado globales.",
     "record": "Grabar",
     "cancel": "Cancelar",
     "reset": "Restablecer",

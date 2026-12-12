@@ -36,9 +36,10 @@ def remote_tunnel_start(body: StartTunnelBody) -> JSONResponse:
         payload = mgr.start(body.provider, port=body.port)
     except RemoteTunnelError as exc:
         # The HTTP response carries the tunnel failure to the caller.
+        status = mgr.status()
         return JSONResponse(
             status_code=exc.status_code,
-            content={**mgr.status(), "detail": str(exc)},
+            content={**status, "detail": status.get("error") or "Tunnel unavailable."},
         )
     return JSONResponse(status_code=200, content=payload)
 

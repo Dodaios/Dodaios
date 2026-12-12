@@ -165,7 +165,10 @@ async def test_a_sibling_from_another_google_project_does_not_block_revocation(m
 
 @pytest.mark.asyncio
 async def test_a_legacy_sibling_without_a_bound_client_is_matched_by_family(monkeypatch) -> None:
-    """Grants stored before the client id was persisted share by family."""
+    """An old install still running the original seed shares its unbound grants."""
+    monkeypatch.setattr(
+        "dodaios.marketplace.catalog_data.load_seed_catalog", _google_sibling_catalog
+    )
     monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
     store = TokenStore(InMemoryBackend())
     store.save("gmail", _google_tokens())

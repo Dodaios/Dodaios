@@ -27,14 +27,19 @@ def _mock_transport(routes: dict[str, tuple[int, object]]) -> httpx.MockTranspor
 def test_load_dcr_targets_reads_shipped_catalog_and_drafts() -> None:
     catalog_only = canary.load_dcr_targets(include_drafts=False)
     ids = {t.plugin_id for t in catalog_only}
-    assert len(catalog_only) >= 18
-    assert {"notion", "linear", "vercel", "atlassian", "stripe"} <= ids
+    assert ids == {
+        "atlassian", "aws", "cloudflare", "linear", "notion", "stripe", "supabase", "vercel",
+    }
+    assert len(catalog_only) == len(ids)
     assert all(t.source == "catalog" for t in catalog_only)
 
     with_drafts = canary.load_dcr_targets(include_drafts=True)
     draft_ids = {t.plugin_id for t in with_drafts if t.source == "draft"}
-    assert len(draft_ids) >= 20
-    assert {"sentry", "zapier", "paypal"} <= draft_ids
+    assert draft_ids == {
+        "buildkite", "datadog", "grafana", "jam", "neon", "netlify",
+        "pipedream", "prisma", "railway", "sentry", "zapier",
+    }
+    assert len(with_drafts) == len(ids) + len(draft_ids)
     # Shopify uses static PKCE loopback (no DCR registration_endpoint) and must not be listed here.
     assert "shopify" not in draft_ids
 

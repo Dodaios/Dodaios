@@ -25,7 +25,7 @@ import { getElectronDesktopBridge } from "./electronBrowser";
  * and mail addresses open there.
  */
 export function opensInATab(url: string): boolean {
-  return /^(https?:\/\/|mailto:)/i.test(url.trim());
+  return browserAddress(url) !== null;
 }
 
 /** Return the normalized href only for http(s) URLs, else null. */
@@ -33,7 +33,7 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if (!parsed.username && !parsed.password && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
       return parsed.href;
     }
   } catch {
@@ -48,8 +48,22 @@ export function openSafeHttpUrl(raw: string | null | undefined): void {
   if (safe) window.open(safe, "_blank", "noopener,noreferrer");
 }
 
-function openInThisBrowser(url: string): Window | null {
-  if (!opensInATab(url)) return null;
+function browserAddress(raw: string): string | null {
+  const value = raw.trim();
+  if (!/^(https?:\/\/|mailto:)/i.test(value) || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return null;
+    if (url.protocol === "mailto:" && url.pathname) return url.href;
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function openInThisBrowser(raw: string): Window | null {
+  const url = browserAddress(raw);
+  if (!url) return null;
   try {
     return window.open(url, "_blank", "noopener,noreferrer");
   } catch {
@@ -66,7 +80,9 @@ function openInThisBrowser(url: string): Window | null {
  * bridge, and finally falls back to a `window.open` tab.
  */
 export async function openExternalUrl(url: string): Promise<boolean> {
-  if (!url) return false;
+  const address = browserAddress(url);
+  if (!address) return false;
+  url = address;
   const desktop = getElectronDesktopBridge();
   if (desktop && typeof desktop.openExternal === "function") {
     try {

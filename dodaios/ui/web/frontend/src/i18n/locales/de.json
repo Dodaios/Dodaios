@@ -13015,7 +13015,7 @@
   },
   "keybindings_settings": {
     "title": "Befehlspalette & UI-Tastenkürzel",
-    "description": "Globale UI-Tastenkürzel anpassen und in jarvis.toml speichern.",
+    "description": "Globale Tastenkürzel anpassen.",
     "record": "Aufnehmen",
     "cancel": "Abbrechen",
     "reset": "Zurücksetzen",
