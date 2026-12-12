@@ -567,6 +567,29 @@
       "collapse_all": "全部折叠",
       "expand_all": "全部展开",
       "viewed": "已查看"
+    },
+    "worth": {
+      "state": "一个问题想问你",
+      "title": "“{what}”值得吗？",
+      "asked": "提问于{when}",
+      "label": "值得吗？",
+      "about_run": "一项已合并的更改",
+      "about_goal": "一个已达成的目标",
+      "finished_run": "合并于 {when}",
+      "finished_goal": "结束于 {when}",
+      "why": "{name} 每周会就一项已完成的工作问一次：只有你能说它是否值得付出的努力。你的回答会和达成的结果一起计数。",
+      "rest_rule": "同一类目标连续两次回答“不值得”，{name} 会在 {days} 天内不再设定这类目标。",
+      "worth": "值得",
+      "not_worth": "不值得",
+      "note": "想说的话，可以写一句",
+      "note_hint": "会一字不改地保存。",
+      "until": "如果不回答，这个问题会在 {until} 消失：这算作没有回答，而不是“不值得”。",
+      "stop": "不再询问",
+      "count": "值得：{total} 个回答中 {n} 个",
+      "count_few": "值得：{total} 个回答中 {n} 个，太少，还说明不了什么",
+      "rest": "连续两次不值得：在 {until} 之前，{name} 不会设定这类目标。",
+      "off": "你已关闭每周关于是否值得的提问。",
+      "on": "重新开始询问"
     }
   }
 }

@@ -13,6 +13,7 @@
  */
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+import { normalizeWorth, normalizeWorthRecord, type FolioWorth, type FolioWorthRecord } from "./folioWorth";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
@@ -281,6 +282,8 @@ export interface FolioRecord {
   project: string;
   cells: FolioCell[];
   sources: FolioSourceRecord[];
+  /** The person's answers to "was it worth it?" here, per kind of goal and per kind of work. `normalizeOverview` always sets it. */
+  worth: FolioWorthRecord;
 }
 
 /** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
@@ -486,6 +489,8 @@ export interface FolioOverview {
   record: FolioRecord[];
   /** The goals the assistant set itself, open and settled, of the projects that are switched on. */
   goals: FolioGoal[];
+  /** The weekly question about worth. `normalizeOverview` always sets it. */
+  worth?: FolioWorth;
 }
 
 // ------------------------------------------------------------------ reading
@@ -899,11 +904,13 @@ export function normalizeOverview(raw: unknown): FolioOverview {
       project: text(known.project),
       cells: list<Partial<FolioCell>>(known.cells).map(normalizeCell),
       sources: list<Partial<FolioSourceRecord>>(known.sources).map(normalizeSource),
+      worth: normalizeWorthRecord(known.worth),
     })),
     // A goal of a kind this page has no sentence for is left out, not shown as a riddle.
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
+    worth: normalizeWorth(data.worth),
   };
 }
 
@@ -972,4 +979,9 @@ export const folioApi = {
   diff: (run: string, signal?: AbortSignal) => call<unknown>(`/runs/${id(run)}/diff`, { signal }).then(normalizeDiff),
   /** Look for new work in a project now. */
   scout: (project: string) => send<unknown>("POST", "/scout", { project }),
+  /** The person's answer to the weekly question, and their sentence, kept word for word. */
+  answerWorth: (question: string, answer: "worth" | "not_worth", note = "") =>
+    send<unknown>("POST", "/worth", { question, answer, note }).then(normalizeWorth),
+  /** The person's switch for the weekly question. */
+  askWorth: (asking: boolean) => send<unknown>("POST", "/worth", { asking }).then(normalizeWorth),
 };

@@ -37,6 +37,7 @@ import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
 import { goalCounted, goalIcon, goalRow, sourceIcon, sourceStarted } from "./Learning";
 import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
 import { KIND_ICON } from "./visual";
+import { worthFacts, worthIcon, worthWhat } from "./Worth";
 import { capital, timeOf, word, type Inbox, type InboxGroup, type InboxItem, type ProjectPage, type Translate } from "./words";
 
 /** Rows a section shows before the person asks for all of them. */
@@ -312,6 +313,14 @@ function useRowLook(locale: string, page: ProjectPage) {
           title: item.lesson.text,
           meta: "",
           when: when(item, "created"),
+        };
+      case "worth":
+        return {
+          icon: worthIcon(),
+          state: t("folio.worth.state"),
+          title: fill(t("folio.worth.title"), { what: worthWhat(t, item.question) }),
+          meta: worthFacts(t, item.question, locale),
+          when: timeOf(item) > 0 ? fill(t("folio.worth.asked"), { when: relativeTime(timeOf(item), locale) }) : "",
         };
     }
   };
