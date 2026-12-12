@@ -26,12 +26,19 @@ def test_hook_settings_survive_an_npm_cmd_shim(tmp_path: Path) -> None:
     settings = json.dumps(vault_guard.hook_settings())
     assert "|" in settings  # the matcher: the character cmd.exe turns into a pipe
 
-    inline = subprocess.run([str(shim), "--settings", settings], capture_output=True, text=True)
+    inline = subprocess.run(
+        [str(shim), "--settings", settings],
+        capture_output=True,
+        text=True,
+        errors="replace",  # cmd.exe answers in the OEM codepage, not UTF-8
+    )
     assert "not recognized" in inline.stderr or "Read" in inline.stderr or inline.returncode != 0
 
     value = runner_cli._json_flag_value([str(shim)], settings)
     assert Path(value).read_text(encoding="utf-8") == settings
-    fixed = subprocess.run([str(shim), "--settings", value], capture_output=True, text=True)
+    fixed = subprocess.run(
+        [str(shim), "--settings", value], capture_output=True, text=True, errors="replace"
+    )
     assert fixed.returncode == 0, fixed.stderr
     assert fixed.stderr.strip() == ""
     assert "ARGS: --settings" in fixed.stdout
@@ -48,6 +55,30 @@ def test_claude_prefix_prefers_the_native_program_behind_the_shim(tmp_path: Path
     package = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code" / "bin"
     package.mkdir(parents=True)
     native = package / "claude.exe"
+    native.write_text("", encoding="utf-8")
+    shim = tmp_path / "claude.cmd"
+    shim.write_text("@echo off", encoding="utf-8")
+    assert claude_auth.claude_cli_argv_prefix(str(shim)) == [str(native)]
+
+
+def test_claude_prefix_finds_the_platform_package_when_bin_lost_its_exe(
+    tmp_path: Path,
+) -> None:
+    """An interrupted self-update renames ``bin/claude.exe`` to ``.old.<ts>``;
+    the platform package npm installed inside ``claude-code`` still has it."""
+    from dodaios import claude_auth
+
+    package = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code"
+    (package / "bin").mkdir(parents=True)
+    (package / "bin" / "claude.exe.old.1793747261993").write_text("", encoding="utf-8")
+    platform_pkg = (
+        package
+        / "node_modules"
+        / "@anthropic-ai"
+        / "claude-code-win32-x64"
+    )
+    platform_pkg.mkdir(parents=True)
+    native = platform_pkg / "claude.exe"
     native.write_text("", encoding="utf-8")
     shim = tmp_path / "claude.cmd"
     shim.write_text("@echo off", encoding="utf-8")
