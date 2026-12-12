@@ -273,6 +273,8 @@ class TurnHostMcpProxy:
 
             self._http_client = httpx.AsyncClient(
                 trust_env=False,
+                # Only negotiate encodings the downstream CLI advertises.
+                headers={"Accept-Encoding": "identity"},
                 timeout=httpx.Timeout(
                     connect=5.0,
                     read=MCP_UPSTREAM_READ_TIMEOUT_S,
@@ -365,6 +367,9 @@ class TurnHostMcpProxy:
         resp_headers = [
             (k, v) for k, v in resp.headers.multi_items() if k.lower() not in _HOP_BY_HOP
         ]
+        # We forward Content-Encoding. Keep the matching wire bytes for both
+        # response shapes, or the CLI decodes a large tools/list a second time.
+        chunks = resp.aiter_raw()
         is_sse = "text/event-stream" in (resp.headers.get("content-type") or "").lower()
         if is_sse:
             lines = [f"HTTP/1.1 {resp.status_code} {phrase}"]
@@ -373,7 +378,7 @@ class TurnHostMcpProxy:
             writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
             await writer.drain()
             headers_sent[0] = True
-            async for chunk in resp.aiter_bytes():
+            async for chunk in chunks:
                 if not chunk:
                     continue
                 writer.write(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
@@ -382,7 +387,7 @@ class TurnHostMcpProxy:
             await writer.drain()
             return False
 
-        resp_body = await resp.aread()
+        resp_body = b"".join([chunk async for chunk in chunks])
         conn_hdr = "close" if close_after else "keep-alive"
         lines = [f"HTTP/1.1 {resp.status_code} {phrase}"]
         lines.extend(f"{k}: {v}" for k, v in resp_headers)

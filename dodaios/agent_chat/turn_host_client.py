@@ -917,7 +917,7 @@ async def ensure_mcp_proxy(base_url: str | None = None) -> str | None:
     """Start or attach to the turn host and return its resilient MCP proxy base URL.
 
     Returns ``None`` when host mode is disabled, the host could not be reached,
-    or an older-build host without an MCP proxy still holds live turns.
+    or an older build still holds live turns.
     """
     client = await get_client(start=True)
     if client is not None and client.outdated and client.holds_nothing():
@@ -928,6 +928,11 @@ async def ensure_mcp_proxy(base_url: str | None = None) -> str | None:
     if not proxy_base:
         return None
     client.sync_mcp_upstream(base_url, ready=True)
+    # Keep the older host attached for its existing turns. Its proxy may
+    # decode compressed tool lists twice, so new turns use the app directly
+    # until the host is idle and can be replaced.
+    if client.outdated:
+        return None
     return proxy_base
 
 

@@ -16,6 +16,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import sys
 import time
@@ -598,6 +599,9 @@ async def test_reattached_lead_turn_restores_tool_context_and_approval_bridge(
 async def _start_fake_mcp_server(
     responses: list[tuple[int, dict[str, Any]]],
     recorded: list[dict[str, Any]],
+    *,
+    compress: bool = False,
+    sse: bool = False,
 ) -> tuple[asyncio.AbstractServer, int]:
     """Minimal loopback HTTP/1.1 server standing in for Dodaios's /api/control/mcp/."""
 
@@ -619,9 +623,17 @@ async def _start_fake_mcp_server(
             recorded.append({"method": method, "target": target, "headers": headers, "body": body})
             status, payload = responses.pop(0) if len(responses) > 1 else responses[0]
             raw = json.dumps(payload).encode("utf-8")
+            content_type = "text/event-stream" if sse else "application/json"
+            if sse:
+                raw = b"data: " + raw + b"\n\n"
+            encoding = ""
+            if compress and "gzip" in headers.get("accept-encoding", ""):
+                raw = gzip.compress(raw)
+                encoding = "Content-Encoding: gzip\r\n"
             head = (
                 f"HTTP/1.1 {status} OK\r\n"
-                "Content-Type: application/json\r\n"
+                f"Content-Type: {content_type}\r\n"
+                f"{encoding}"
                 f"Content-Length: {len(raw)}\r\n"
                 "Connection: close\r\n\r\n"
             ).encode("latin-1")
@@ -632,6 +644,43 @@ async def _start_fake_mcp_server(
 
     server = await asyncio.start_server(handle, host="127.0.0.1", port=0)
     return server, int(server.sockets[0].getsockname()[1])
+
+
+@pytest.mark.parametrize("sse", [False, True])
+async def test_hosted_tool_list_is_decoded_exactly_once(tmp_path: Path, sse: bool) -> None:
+    """A fresh model must be able to read a compressed tools/list through the host."""
+    host, host_task, _, _ = await _start_host(tmp_path)
+    recorded: list[dict[str, Any]] = []
+    tool = {"name": "recall", "description": "history " * 512}
+    payload = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [tool]}}
+    upstream, port = await _start_fake_mcp_server(
+        [(200, payload)], recorded, compress=True, sse=sse
+    )
+    try:
+        proxy = host._mcp_proxy
+        proxy.set_upstream(f"http://127.0.0.1:{port}")
+        url = f"http://127.0.0.1:{proxy.port}/api/control/mcp/"
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        async with httpx.AsyncClient(trust_env=False) as http:
+            response = await http.post(url, json=request, headers={"Accept-Encoding": "gzip"})
+            assert response.headers["content-encoding"] == "gzip"
+            if sse:
+                assert response.headers["transfer-encoding"] == "chunked"
+                assert json.loads(response.text.removeprefix("data: ")) == payload
+            else:
+                assert int(response.headers["content-length"]) == response.num_bytes_downloaded
+                assert response.json() == payload
+
+            # A client without a decoder must not inherit the proxy's own codecs.
+            del http.headers["Accept-Encoding"]
+            plain = await http.post(url, json=request)
+            assert "content-encoding" not in plain.headers
+            assert plain.content == response.content
+            assert len(recorded) == 2
+    finally:
+        upstream.close()
+        await upstream.wait_closed()
+        await _stop_host(host, host_task)
 
 
 async def test_turn_host_mcp_proxy_tolerates_brief_app_restart_window(tmp_path: Path) -> None:
@@ -904,9 +953,11 @@ async def test_queued_lead_followup_survives_restart_and_runs_after_reattached_t
 
             # Finish turn 1 -> queued follow-up wakes immediately and runs.
             gate.write_text("done", encoding="utf-8")
-            await _until(lambda: followup_texts == ["Queued follow-up"], timeout_s=10.0)
+            # send() can yield before the follow-up owns the seat. Wait for
+            # the queue to acknowledge delivery before checking for idle.
+            await _until(lambda: svc2.store.queued_message(queue_id) is None)
             await _until(lambda: not svc2.is_running(sid), timeout_s=10.0)
-            assert svc2.store.queued_message(queue_id) is None
+            assert followup_texts == ["Queued follow-up"]
         finally:
             await svc2.cancel_all()
             svc2.store.close()
