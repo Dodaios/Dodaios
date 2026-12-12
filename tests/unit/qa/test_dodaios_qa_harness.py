@@ -141,6 +141,7 @@ def test_live_driver_uses_selected_provider_and_restores_gateway(monkeypatch) ->
     original_provider = profile.brain.realtime
     original_gateway = runtime_refs.get_supervisor_tool_gateway()
     events = []
+    complete_turn = True
 
     def build(*, cfg, send_json, send_binary, **kwargs):
         assert cfg.brain.realtime.provider == "gemini-live"
@@ -151,7 +152,8 @@ def test_live_driver_uses_selected_provider_and_restores_gateway(monkeypatch) ->
             if event["type"] == "text_input":
                 await send_binary(b"audio")
                 await send_json({"type": "transcript", "role": "assistant", "text": "OK"})
-                await send_json({"type": "turn_complete"})
+                if complete_turn:
+                    await send_json({"type": "turn_complete"})
 
         async def end(*, reason):
             events.append(reason)
@@ -172,4 +174,12 @@ def test_live_driver_uses_selected_provider_and_restores_gateway(monkeypatch) ->
     assert reports[0].ttfa_ms is not None
     assert events == ["audio_start", "text_input", "client_stop"]
     assert profile.brain.realtime is original_provider
+    assert runtime_refs.get_supervisor_tool_gateway() is original_gateway
+
+    complete_turn = False
+    events.clear()
+    reports, skip = asyncio.run(run_live_real(scenario, "google", timeout_s=0.01))
+    assert not skip and not reports[0].passed
+    assert any("timeout" in message for message in reports[0].failures)
+    assert events[-1] == "client_stop"
     assert runtime_refs.get_supervisor_tool_gateway() is original_gateway

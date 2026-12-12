@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any
 from uuid import uuid4
 
 from dodaios.qa.evaluator import evaluate_turn
 from dodaios.qa.models import Scenario, TurnReport
+
+
+log = logging.getLogger(__name__)
 
 
 class _RecordingToolGateway:
@@ -151,6 +155,7 @@ async def run_live_real(
                     await asyncio.wait_for(turn_done.wait(), timeout=timeout_s)
                     timed_out = False
                 except TimeoutError:
+                    log.warning("Live QA turn %d timed out after %s seconds", idx, timeout_s)
                     timed_out = True
                 total_ms = (time.perf_counter() - t0) * 1000.0
                 ttfa_ms = (
