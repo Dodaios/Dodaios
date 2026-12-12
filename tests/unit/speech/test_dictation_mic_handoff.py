@@ -112,9 +112,8 @@ def _wake_pipeline(
         return mic
 
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", _mic_factory)
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
-    pipeline._openwakeword_enabled = True
-    pipeline._whisper_wake_enabled = False
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=None)
+    pipeline._wake_enabled = True
     pipeline._wake = _NeverWake()  # type: ignore[assignment]
     pipeline._utterance_stt = _StubSTT()
     # No live preview: this file is about the microphone lease, not transcription.
@@ -425,11 +424,6 @@ async def test_a_wake_dropped_by_a_dictation_says_so_in_the_log(
             yield "jarvis"
 
     pipeline._wake = _HeldWake()  # type: ignore[assignment]
-
-    async def _verified(_pcm: bytes) -> bool:
-        return True
-
-    pipeline._verify_oww_hit = _verified  # type: ignore[method-assign]
 
     wake_task = asyncio.create_task(pipeline._run_parallel_wake())
     await asyncio.wait_for(mic.entered.wait(), timeout=1.0)

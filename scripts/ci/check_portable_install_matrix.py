@@ -301,27 +301,6 @@ SDIST_EXCEPTIONS = (
         ),
         profiles=frozenset({"full"}),
     ),
-    # Vosk's base dependency srt is also a single pure-Python module. Windows
-    # ARM64 marker-excludes Vosk, so srt must not appear in that target cell.
-    SdistException(
-        name="srt",
-        version="3.5.3",
-        sha256="4884315043a4f0740fd1f878ed6caa376ac06d70e135f306a6dc44632eed0cc0",
-        url=(
-            "https://files.pythonhosted.org/packages/66/b7/"
-            "4a1bc231e0681ebf339337b0cd05b91dc6a0d701fa852bb812e244b7a030/"
-            "srt-3.5.3.tar.gz"
-        ),
-        targets=frozenset(
-            {
-                "linux-x86_64",
-                "linux-arm64",
-                "macos-x86_64",
-                "macos-arm64",
-                "windows-x86_64",
-            }
-        ),
-    ),
 )
 
 

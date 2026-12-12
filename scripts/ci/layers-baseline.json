@@ -67,8 +67,7 @@
   "dodaios.plugins.tool.whiteboard -> dodaios.nodes [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.whiteboard -> dodaios.orchestrator [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.whoami -> dodaios.memory [B: a plugin may import only core/platform/i18n]",
-  "dodaios.plugins.tool.write_report -> dodaios.orchestrator [B: a plugin may import only core/platform/i18n]",
-  "dodaios.plugins.wake.openwakeword_provider -> dodaios.audio [B: a plugin may import only core/platform/i18n]"
+  "dodaios.plugins.tool.write_report -> dodaios.orchestrator [B: a plugin may import only core/platform/i18n]"
  ],
  "function_level": [
   "dodaios.__main__ -> dodaios.ui [A: __main__ is a lower layer than ui]",
@@ -176,7 +175,6 @@
   "dodaios.plugins.tool.write_report -> dodaios.artifacts [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.youtube_music_rest -> dodaios.marketplace [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tts.piper_local -> dodaios.speech [B: a plugin may import only core/platform/i18n]",
-  "dodaios.plugins.wake.openwakeword_provider -> dodaios.assets [B: a plugin may import only core/platform/i18n]",
   "dodaios.setup.macos_app_bundle -> dodaios.ui [A: setup is a lower layer than ui]"
  ]
 }
