@@ -39,16 +39,16 @@ export const field = "w-full rounded-md border border-border bg-background px-2.
 export const submit = "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50";
 export const quiet = "rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground";
 
-export function CaptionDialog({ title, folder, close, children, busy }: {
-  title: string; folder: string; close: () => void; children: ReactNode; busy?: boolean;
+export function CaptionDialog({ title, folder, description, close, children, busy }: {
+  title: string; folder: string; description?: string; close: () => void; children: ReactNode; busy?: boolean;
 }) {
   const t = useT();
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) close(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[130] bg-black/45" />
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-[131] max-h-[90vh] w-[min(460px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[131] max-h-[90vh] w-[min(512px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
         <Dialog.Title className="pr-7 text-base font-semibold">{title}</Dialog.Title>
-        <Dialog.Description title={folder} className="mb-4 mt-1 truncate text-xs text-muted-foreground" dir="ltr">{folder}</Dialog.Description>
+        <Dialog.Description title={folder} className="mb-4 mt-1 text-sm leading-5 text-muted-foreground">{description || folder}</Dialog.Description>
         <Dialog.Close disabled={busy} aria-label={t("common.close")} className="absolute right-4 top-4 rounded-md p-1 hover:bg-secondary"><X className="size-4" /></Dialog.Close>
         {children}
       </Dialog.Content>

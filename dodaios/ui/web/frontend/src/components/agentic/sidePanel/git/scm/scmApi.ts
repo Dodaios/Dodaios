@@ -31,6 +31,8 @@ export interface ScmStatus {
   detached: boolean;
   unborn: boolean;
   upstream: string;
+  local_only?: boolean;
+  push_remote?: string;
   ahead: number;
   behind: number;
   operation: "" | "merge" | "rebase" | "cherry-pick" | "revert" | "bisect";
@@ -222,7 +224,7 @@ export const scmApi = {
     post("/fetch", { workspace_id, ...options }),
   pull: (workspace_id: string, options: { rebase?: boolean; remote?: string; branch?: string } = {}) =>
     post("/pull", { workspace_id, ...options }),
-  push: (workspace_id: string, options: { remote?: string; force?: boolean; tags?: boolean } = {}) =>
+  push: (workspace_id: string, options: { remote?: string; force?: boolean; tags?: boolean; reviewed_branch?: string } = {}) =>
     post<{ ok: true; upstream: string }>("/push", { workspace_id, ...options }),
   pushTags: (workspace_id: string, remote = "") => post("/push-tags", { workspace_id, remote }),
   sync: (workspace_id: string, rebase = false) => post("/sync", { workspace_id, rebase }),
