@@ -120,3 +120,86 @@ async def test_unreachable_host_is_offline(computer_service: ComputerService) ->
 
     assert computer.health.status == "offline"
     assert computer.health.message
+
+
+async def test_two_step_tofu_probes_fingerprint_without_sending_password(
+    computer_service: ComputerService, ssh_server: FakeSshServer
+) -> None:
+    # Step 1: test_connection with require_host_key=True probes the host key via KEX
+    # without authenticating or sending the password.
+    step1 = await computer_service.test_connection(
+        host="127.0.0.1",
+        port=ssh_server.port,
+        username="root",
+        auth="password",
+        password=TEST_PASSWORD,
+        require_host_key=True,
+    )
+    assert step1["ok"] is False
+    assert step1["kind"] == "host_key_unverified"
+    assert step1["host_key"] and step1["host_fingerprint"].startswith("SHA256:")
+    assert ssh_server.state.commands == []
+
+    # add_server with require_host_key=True also refuses to proceed without a pinned key.
+    with pytest.raises(ComputerError) as refused:
+        await computer_service.add_server(
+            name="unpinned",
+            host="127.0.0.1",
+            port=ssh_server.port,
+            auth="password",
+            password=TEST_PASSWORD,
+            require_host_key=True,
+        )
+    assert refused.value.kind == "host_key_unverified"
+
+    # Step 2: once the user confirms the probed host key, login succeeds and pins it.
+    step2 = await computer_service.test_connection(
+        host="127.0.0.1",
+        port=ssh_server.port,
+        username="root",
+        auth="password",
+        password=TEST_PASSWORD,
+        host_key=step1["host_key"],
+        require_host_key=True,
+    )
+    assert step2["ok"] is True
+    assert step2["host_key"] == step1["host_key"]
+
+    computer = await computer_service.add_server(
+        name="verified-box",
+        host="127.0.0.1",
+        port=ssh_server.port,
+        auth="password",
+        password=TEST_PASSWORD,
+        host_key=step1["host_key"],
+        require_host_key=True,
+    )
+    assert computer.host_key == step1["host_key"]
+    assert computer.host_fingerprint == step1["host_fingerprint"]
+
+
+async def test_trust_new_host_key_verifies_explicit_probed_key(
+    computer_service: ComputerService, ssh_server: FakeSshServer
+) -> None:
+    ssh_server.state.authorized.add(identity.public_key_line())
+    computer = await computer_service.add_server(name="box", host="127.0.0.1", port=ssh_server.port)
+    old_fp = computer.host_fingerprint
+
+    port = ssh_server.port
+    await ssh_server.stop()
+    rebuilt = FakeSshServer(ssh_server.state)
+    await rebuilt.start(port)
+    try:
+        probed = await computer_service.probe_computer_host_key(computer.id)
+        assert probed["matches_pinned"] is False
+        assert probed["pinned_fingerprint"] == old_fp
+        assert probed["host_fingerprint"].startswith("SHA256:")
+
+        trusted = await computer_service.trust_new_host_key(
+            computer.id, host_key=probed["host_key"]
+        )
+        assert trusted.health.status == "online"
+        assert trusted.host_key == probed["host_key"]
+        assert trusted.host_fingerprint == probed["host_fingerprint"]
+    finally:
+        await rebuilt.stop()
