@@ -28,8 +28,10 @@ from dodaios.memory.vault import runtime as vault_runtime
 from dodaios.memory.vault.store import MemoryVault
 from dodaios.rsi import night as nights
 from dodaios.self_build import Kind, SelfBuild, State
+from dodaios.society.notebook import identity as notebook_identity
 from dodaios.ui.web import folio_routes, learning_book_routes, self_build_routes, soul_routes
 from dodaios.ui.web.folio_routes import router as folio_router
+from dodaios.ui.web.personal_memory_routes import router as memory_router
 from dodaios.ui.web.self_build_routes import router as self_build_router
 from dodaios.ui.web.self_improvement_routes import router as self_improvement_router
 from tests.unit.rsi import fakeworld
@@ -63,6 +65,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         self_build_router,
         self_improvement_router,
         folio_router,
+        memory_router,
     ):
         app.include_router(router)
     # The routes fall back to the process-wide running loop when a state slot is
@@ -116,6 +119,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         removed=removed,
         box=box,
         store=store,
+        vault=vault,
     )
     builds.ledger.close()
     box.close()
@@ -125,10 +129,20 @@ def rows(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {r["id"]: r for track in ("learned", "changed") for r in body[track]["entries"]}
 
 
+#: What the person's window sends with a request (``control_auth.person_at_window``).
+AT_THE_WINDOW = {"Sec-Fetch-Site": "same-origin"}
+
+
 def call(http: TestClient, action: dict[str, Any]) -> Any:
     """Do what the page does with an entry's action: call the loop's own route."""
-    assert action["method"] == "POST"
-    return http.post(action["path"], json=action["body"])
+    assert action["method"] in ("POST", "PUT")
+    return http.request(
+        action["method"], action["path"], json=action["body"] or {}, headers=AT_THE_WINDOW
+    )
+
+
+def book(http: TestClient, **params: Any) -> dict[str, Any]:
+    return http.get("/api/learning-book", params=params).json()
 
 
 def test_the_route_reads_all_four_loops_in_one_shape(world) -> None:
@@ -336,11 +350,11 @@ def test_lock_and_each_loops_button_are_the_loops_own_routes(world) -> None:
     assert rows(book())[kept["id"]]["state"] == "in_effect"
 
     heads = {head["loop"]: head for head in book()["loops"]}
-    for name in ("self_build", "self_improvement", "folio"):
+    for name in LOOPS:
         assert call(world.http, heads[name]["control"]).status_code == 200
     stopped = {head["loop"]: head for head in book()["loops"]}
     assert [stopped[name]["state"] for name in LOOPS] == [
-        "running",
+        "paused",
         "paused",
         "paused",
         "stopped",
@@ -349,3 +363,248 @@ def test_lock_and_each_loops_button_are_the_loops_own_routes(world) -> None:
         stopped[name]["control"]["body"] == {"paused": False}
         for name in ("self_build", "self_improvement", "folio")
     )
+    assert stopped["memory"]["control"]["body"] == {}
+
+
+def test_the_memorys_button_is_the_memory_pages_pause_and_the_book_follows_it(world) -> None:
+    """Paused on the Memory page, the book says so; its one button resumes it there."""
+
+    def memory_head() -> dict[str, Any]:
+        return next(h for h in book(world.http)["loops"] if h["loop"] == "memory")
+
+    assert memory_head()["state"] == "running"
+    assert world.http.put("/api/memory/vault/pause", json={"minutes": 60}).status_code == 200
+    paused = memory_head()
+    assert (paused["state"], paused["control"]) == (
+        "paused",
+        {"method": "PUT", "path": "/api/memory/vault/pause", "body": {}},
+    )
+    assert book(world.http)["loops"][0]["state"] == "paused"
+    assert call(world.http, paused["control"]).json() == {"paused": False, "until": None}
+    assert memory_head()["state"] == "running" and world.vault.learning_paused_until() is None
+    # Pause from the book pauses until the person resumes, as Pause does for the other loops.
+    call(world.http, memory_head()["control"])
+    assert world.vault.learning_paused_until() == "forever"
+
+
+def test_a_memory_the_vault_ended_or_replaced_is_listed_once_and_archived(world) -> None:
+    vault = world.vault
+    hamburg = vault.remember(
+        "Lives in Hamburg.", "profile", origin="inferred", source={"evidence": "I live in Hamburg"}
+    ).memory
+    coffee = vault.remember(
+        "Drinks coffee black.", "preference", origin="inferred", source={"evidence": "black"}
+    ).memory
+    assert vault.invalidate(coffee.id, reason="quit coffee")
+    berlin = vault.supersede(hamburg.id, "Lives in Berlin.", origin="inferred").memory
+    learned = book(world.http, loop="memory", track="learned")["learned"]["entries"]
+    found = {row["what"]: row for row in learned}
+
+    assert sorted(row["what"] for row in learned) == sorted(
+        ["Prefers short answers.", "Lives in Hamburg.", "Drinks coffee black.", "Lives in Berlin."]
+    )
+    assert found["Lives in Berlin."]["state"] == "in_effect"
+    assert found["Lives in Berlin."]["source"]["ref"] == berlin.id
+    for ended in ("Lives in Hamburg.", "Drinks coffee black."):
+        assert found[ended]["state"] == "archived" and found[ended]["ended_ms"] > 0
+        assert found[ended]["ended_ms"] >= found[ended]["at_ms"]
+    # Why it was written stays with it.
+    assert found["Lives in Hamburg."]["source"]["evidence"] == "I live in Hamburg"
+
+
+@pytest.mark.parametrize("ending", ["invalidate", "supersede"])
+def test_a_memory_learned_long_ago_and_ended_now_is_listed_and_counted_as_new(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    now = ["2026-02-01T08:00:00+00:00"]
+    vault = MemoryVault(tmp_path / "clocked.db", clock=lambda: now[0])
+    monkeypatch.setattr(vault_runtime, "active", lambda: vault)
+    old = vault.remember("Works from Lisbon.", "profile", origin="inferred").memory
+    # Later rows of the audit log push the memory's own add out of what the book reads.
+    monkeypatch.setattr(learning_book_routes, "_VAULT_AUDIT_ROWS", 3)
+    for pinned in (True, False, True):
+        vault.pin(old.id, pinned=pinned)
+    look = int(datetime(2026, 3, 1, tzinfo=UTC).timestamp() * 1000)
+    now[0] = "2026-03-02T08:00:00+00:00"
+    if ending == "invalidate":
+        # "I left Lisbon in mid-February": true until then, recorded today.
+        assert vault.invalidate(old.id, reason="moved", when="2026-02-15T00:00:00+00:00")
+    else:
+        vault.supersede(old.id, "Works from Porto.", origin="inferred")
+
+    found = book(world.http, since_ms=look, loop="memory")
+    entries = {row["what"]: row for row in found["learned"]["entries"]}
+    ended = entries.pop("Works from Lisbon.")
+    assert ended["state"] == "archived"
+    assert ended["at_ms"] == int(datetime(2026, 2, 1, 8, tzinfo=UTC).timestamp() * 1000)
+    # Dated when the vault recorded the end, not when the fact stopped being true:
+    # that is when the book changed, so that is what is new since the last look.
+    assert ended["ended_ms"] == int(datetime(2026, 3, 2, 8, tzinfo=UTC).timestamp() * 1000)
+    replaced = {"invalidate": [], "supersede": ["Works from Porto."]}[ending]
+    assert sorted(entries) == replaced
+    # Learned before the last look, ended after it: news; and so is its replacement.
+    assert found["since"]["learned"] == 1 + len(replaced)
+    vault.close()
+
+
+def test_a_memory_copied_in_from_another_store_is_not_listed(world) -> None:
+    """The calendar's and an import's copies were not learned (as on the profile)."""
+    vault = world.vault
+    dentist = vault.remember(
+        "Dentist on Friday at 10.",
+        "ephemeral",
+        origin="imported",
+        source={"via": "calendar"},
+        valid_to=(datetime.now(UTC) + timedelta(days=3)).isoformat(),
+    ).memory
+    assert vault.invalidate(dentist.id, reason="the event was cancelled")
+    learned = book(world.http, loop="memory")["learned"]["entries"]
+    assert [row["what"] for row in learned] == ["Prefers short answers."]
+
+
+def test_the_notebooks_entry_added_then_removed_is_one_archived_row(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "notebooks"
+    folder.mkdir()
+    words = "The staging server is called orion."
+    lines = [
+        {
+            "ts": "2026-03-01T08:00:00+00:00",
+            "target": "memory",
+            "operation": "add",
+            "entry_id": "",
+            "before": "",
+            "after": words,
+            "evidence": "orion is staging",
+        },
+        {"ts": "2026-03-01T09:00:00+00:00", "operation": "review", "outcome": "answered"},
+        {
+            "ts": "2026-03-02T08:00:00+00:00",
+            "target": "memory",
+            "operation": "remove",
+            "entry_id": notebook_identity(words),
+            "before": words,
+            "after": "",
+            "evidence": "",
+        },
+    ]
+    (folder / notebook.LEDGER_NAME).write_text(
+        "".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8"
+    )
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: folder)
+    learned = book(world.http, loop="memory")["learned"]["entries"]
+    orion = [row for row in learned if row["what"] == words]
+    assert len(orion) == 1
+    assert orion[0]["state"] == "archived"
+    assert orion[0]["source"]["evidence"] == "orion is staging"
+    assert orion[0]["ended_ms"] == int(datetime(2026, 3, 2, 8, tzinfo=UTC).timestamp() * 1000)
+
+
+def test_a_change_taken_back_keeps_its_evidence_and_says_who_took_it_back(world) -> None:
+    from dodaios.rsi.gate.evidence import Effect, Evidence, Verdict
+
+    before = {
+        r["facts"]["change"]["target"]: r
+        for r in book(world.http)["changed"]["entries"]
+        if r["loop"] == "self_improvement"
+    }
+    kept, trial = before[SCORE], before[LIMIT]
+    look = int(datetime.now(UTC).timestamp() * 1000) - 1
+
+    # The person takes the kept one back from the book; the gate takes the one on trial
+    # back by itself when its second measurement, on other tasks, does not hold.
+    assert call(world.http, kept["actions"]["take_back"]).status_code == 200
+    world.box.registry.settle(
+        trial["source"]["ref"],
+        Evidence(
+            Verdict.REJECT,
+            target=Effect("recall", -0.08, -0.12, -0.03, 140),
+            split="guard",
+            reason="did not hold on new tasks",
+        ),
+    )
+    after = book(world.http, since_ms=look)
+    found = {r["id"]: r for r in after["changed"]["entries"]}
+    by_person, by_itself = found[kept["id"]], found[trial["id"]]
+
+    for was, now in ((kept, by_person), (trial, by_itself)):
+        assert now["state"] == "taken_back"
+        assert now["at_ms"] == was["at_ms"]  # it stays where it went into effect
+        assert now["expected"] == was["expected"] and now["expected"]["n"] > 0
+        assert now["source"]["count"] == was["source"]["count"]
+        assert now["facts"]["change"]["after"] == was["facts"]["change"]["after"]
+        assert now["ended_ms"] > look
+    assert by_person["observed"] == kept["observed"]  # what it did before it was taken back
+    assert by_itself["observed"]["verdict"] == "reject" and by_itself["observed"]["n"] == 140
+    assert (by_person["ended_by"], by_itself["ended_by"]) == ("person", "assistant")
+    # Both endings are news since the last look, though neither row moved in time.
+    assert after["since"]["changed"] == 2
+
+
+def test_a_change_taken_back_stays_listed_however_many_rows_came_after_it(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taken-back changes are read by their state, the latest taken back first."""
+    entries = {
+        r["facts"]["change"]["target"]: r
+        for r in book(world.http)["changed"]["entries"]
+        if r["loop"] == "self_improvement"
+    }
+    older, newer = entries[SCORE], entries[LIMIT]  # made in that order
+    assert call(world.http, newer["actions"]["take_back"]).status_code == 200
+    # The book reads one taken-back change: the newer one was made later, the older one
+    # was taken back later. It must be the one just taken back.
+    monkeypatch.setattr(learning_book_routes, "_CHANGE_ROWS", 1)
+    assert call(world.http, older["actions"]["take_back"]).status_code == 200
+    found = {r["id"]: r for r in book(world.http)["changed"]["entries"]}
+    assert found[older["id"]]["state"] == "taken_back"
+
+
+def test_a_change_taken_back_twice_is_dated_and_named_by_the_last_time(world) -> None:
+    """A how-to note the memory ended came back there; the person then took it back."""
+    from dodaios.rsi import adopt
+    from dodaios.self_change.surfaces import State as ChangeState
+    from dodaios.self_change.surfaces import Surface
+
+    registry = world.box.registry
+    ended_in_memory: list[str] = []
+    registry.register_reverter(adopt.PREFIX, lambda change: ended_in_memory.append(change.ref))
+    ref = f"{adopt.PREFIX}m-howto"
+
+    def note(state: ChangeState) -> Any:
+        return registry.note_external(
+            surface=Surface.LESSON, ref=ref, title="a how-to note", state=state, author=adopt.AUTHOR
+        )
+
+    change = note(ChangeState.LIVE)
+    note(ChangeState.REVERTED)  # the note ended in the memory: closed by the assistant
+    note(ChangeState.LIVE)  # and came back there
+    row = next(r for r in book(world.http)["changed"]["entries"] if r["source"]["ref"] == change.id)
+    assert row["state"] == "in_effect"
+    assert call(world.http, row["actions"]["take_back"]).status_code == 200
+    assert ended_in_memory == [ref]
+
+    last = [m for m in registry.store.history(change.id) if m["dst"] == "reverted"][-1]
+    (taken,) = (
+        r for r in book(world.http)["changed"]["entries"] if r["source"]["ref"] == change.id
+    )
+    assert (taken["state"], taken["ended_by"]) == ("taken_back", "person")
+    assert taken["ended_ms"] == last["ts_ms"]
+
+
+def test_a_build_that_never_went_live_is_not_listed(world) -> None:
+    ledger = world.builds.ledger
+    old = ledger.open_case(Kind.SKILL, "old", "Old proposal an earlier version left", case="x")
+    # An older version's ledger held proposals; the app archives them when it starts.
+    with ledger._lock:
+        ledger._conn.execute("UPDATE builds SET state='proposed' WHERE id=?", (old.id,))
+        ledger._conn.commit()
+    assert [r.id for r in world.builds.retire_proposals()] == [old.id]
+    dropped = ledger.open_case(Kind.SKILL, "dropped", "Undone while it was being built", case="y")
+    ledger.set_state(dropped.id, State.UNDONE)
+
+    changed = {r["id"] for r in book(world.http)["changed"]["entries"]}
+    assert f"self_build:{old.id}" not in changed
+    assert f"self_build:{dropped.id}" not in changed
+    assert f"self_build:{world.build.id}" in changed
