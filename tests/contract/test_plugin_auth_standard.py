@@ -126,7 +126,7 @@ def test_publisher_client_beats_catalog_placeholder(monkeypatch):
         return None
 
     monkeypatch.setattr("dodaios.core.config.get_secret", fake_get)
-    cid, sec, source = resolve_publisher_client("outlook", "REPLACE_WITH_YOUR_CLIENT_ID", None)
+    cid, sec, source = resolve_publisher_client("azure", "REPLACE_WITH_YOUR_CLIENT_ID", None)
     assert (cid, sec, source) == (
         "publisher-provided-id",
         "publisher-provided-secret",
@@ -145,7 +145,7 @@ def test_expert_override_beats_publisher(monkeypatch):
         return None
 
     monkeypatch.setattr("dodaios.core.config.get_secret", fake_get)
-    cid, _sec, source = resolve_publisher_client("outlook", "REPLACE_WITH_YOUR_CLIENT_ID", None)
+    cid, _sec, source = resolve_publisher_client("azure", "REPLACE_WITH_YOUR_CLIENT_ID", None)
     assert (cid, source) == ("expert-id", "own")
 
 
@@ -561,8 +561,16 @@ async def test_poll_error_reports_machine_code():
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("plugin_id", ["hubspot", "meta", "outlook", "home_assistant"])
+def test_retired_seed_plugins_do_not_inherit_publisher_credentials(plugin_id):
+    from dodaios.marketplace.catalog_data import load_seed_catalog
+
+    assert load_seed_catalog().by_id(plugin_id) is None
+    assert oauth_client_family(plugin_id) is None
+
+
 def _migrated_dual_mode_ids():
-    return ["github", "gitlab", "figma", "hubspot", "meta"]
+    return ["github", "gitlab", "figma", "discord", "vercel", "supabase", "stripe"]
 
 
 @pytest.mark.parametrize("plugin_id", _migrated_dual_mode_ids())
@@ -659,17 +667,17 @@ async def test_connect_pat_accepts_fallback_plugin(monkeypatch):
 async def test_connect_pat_still_rejects_browser_only_plugin(monkeypatch):
     from dodaios.ui.web import marketplace_routes as mr
 
-    spec = load_catalog().by_id("outlook")
+    spec = load_catalog().by_id("azure")
     assert spec is not None and spec.fallback_auth is None
 
     class _Catalog:
         def by_id(self, pid):
-            return spec if pid == "outlook" else None
+            return spec if pid == "azure" else None
 
     monkeypatch.setattr(mr, "load_catalog", lambda: _Catalog())
     body = mr.PatConnectBody(token="whatever")  # noqa: S106 — throwaway fixture token
     with pytest.raises(Exception) as exc_info:
-        await mr.connect_pat("outlook", body, None)  # type: ignore[arg-type]
+        await mr.connect_pat("azure", body, None)  # type: ignore[arg-type]
     assert getattr(exc_info.value, "status_code", None) == 400
 
 
@@ -702,19 +710,19 @@ async def test_list_plugins_exposes_fallback_and_device_standard(monkeypatch):
     assert gitlab["auth_standard"]["source"] == "publisher"
     assert gitlab["oauth_client_configured"] is True
 
-    # HubSpot still waits for its publisher client, so the PAT fallback stays active.
-    hubspot = by_id["hubspot"]
-    assert hubspot["fallback_auth"]["mode"] == "pat_paste"
-    assert hubspot["auth_standard"]["fallback"] is True
-    assert hubspot["auth_standard"]["ready"] is False
-    assert hubspot["oauth_client_configured"] is False
+    # Discord still waits for its publisher client, so the PAT fallback stays active.
+    discord = by_id["discord"]
+    assert discord["fallback_auth"]["mode"] == "pat_paste"
+    assert discord["auth_standard"]["fallback"] is True
+    assert discord["auth_standard"]["ready"] is False
+    assert discord["oauth_client_configured"] is False
 
-    outlook = by_id["outlook"]
-    assert outlook["fallback_auth"] is None
-    assert outlook["auth_standard"]["fallback"] is False
-    assert outlook["auth_standard"]["ready"] is True
-    assert outlook["auth_standard"]["source"] == "publisher"
-    assert outlook["oauth_client_configured"] is True
+    azure = by_id["azure"]
+    assert azure["fallback_auth"] is None
+    assert azure["auth_standard"]["fallback"] is False
+    assert azure["auth_standard"]["ready"] is True
+    assert azure["auth_standard"]["source"] == "publisher"
+    assert azure["oauth_client_configured"] is True
 
 
 def test_new_families_resolve_publisher_precedence(monkeypatch):
@@ -837,7 +845,7 @@ async def test_prefix_error_names_formats_without_double_underscore(monkeypatch)
 def test_new_pkce_plugins_use_staggered_ports():
     """New PKCE plugins stay off the crowded shared 43891 loopback port."""
     ports = {}
-    for pid in ("gitlab", "figma", "hubspot"):
+    for pid in ("gitlab", "figma", "discord"):
         spec = load_catalog().by_id(pid)
         assert spec is not None
         port = spec.auth.callback_port
