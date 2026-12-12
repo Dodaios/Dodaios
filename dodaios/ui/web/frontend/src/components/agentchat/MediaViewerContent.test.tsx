@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { SentFiles } from "@/components/agentic/threads/ThreadSentFiles";
-import { MediaViewerContent } from "./MediaPreview";
+import { localMediaUrl, MediaViewerContent } from "./MediaPreview";
 
 it("keeps local pictures and rejects remote or non-media items in a gallery", () => {
   const local = { src: "/api/media/first.png", label: "First" };
@@ -51,4 +51,11 @@ it("does not fetch an external attachment when drawing sent thumbnails", () => {
   ]} />);
   expect(Array.from(container.querySelectorAll("img"), img => img.getAttribute("src")))
     .toEqual(["/api/media/local.png"]);
+});
+
+it("serializes local media paths without turning a path into another origin", () => {
+  expect(localMediaUrl("/assets/../media/a b.png?x=1#preview")).toBe("/media/a%20b.png?x=1#preview");
+  expect(localMediaUrl("/assets/..//other.example/picture.png")).toBeNull();
+  expect(localMediaUrl("blob:https://example.invalid/anything")).toBeNull();
+  expect(localMediaUrl("data:image/png;base64,QQ==")).toBe("data:image/png;base64,QQ==");
 });
