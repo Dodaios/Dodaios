@@ -101,3 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_events_turn ON voice_events(turn_id, seq);
 -- (see SessionStore.list_sessions). Without a kind-aware index that probe
 -- walks every event of every session on the way to the newest 100.
 CREATE INDEX IF NOT EXISTS idx_events_session_kind ON voice_events(session_id, kind);
+CREATE INDEX IF NOT EXISTS idx_voice_events_session_kind_seq
+    ON voice_events(session_id, kind, seq);
+CREATE INDEX IF NOT EXISTS idx_voice_events_live_transcript
+    ON voice_events(session_id, seq) WHERE kind = 'VoiceTranscriptUpdated';

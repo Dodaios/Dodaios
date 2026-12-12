@@ -9,7 +9,7 @@
  * A second hand-written list anywhere would be the classic drift trap (AP-4):
  * a section added here would silently never appear on the deck.
  */
-import { Bell, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
+import { Bell, GitPullRequest, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import {
   AgentsIcon,
   NodesIcon,
@@ -29,7 +29,6 @@ import {
   FactoryIcon,
   MeasureIcon,
   MicrophoneIcon,
-  PetsIcon,
   ProfileIcon,
   SettingsIcon,
   ShortcutsIcon,
@@ -168,6 +167,7 @@ export const NAV_GROUPS: NavItem[][] = [
       icon: FactoryIcon,
       fallbackLabel: "Factory",
     },
+    { id: "code-review", labelKey: "nav.code_review", icon: GitPullRequest, fallbackLabel: "Code Review" },
     // The compact catalog opens on Plugins; direct section navigation selects
     // its corresponding tab and keeps this shared row highlighted.
     {
@@ -309,7 +309,6 @@ export const SETTINGS_HUB_ONLY_ITEMS: NavItem[] = [
     matchIds: ["shortcuts", "voice-shortcuts"],
   },
   { id: "appshots", labelKey: "nav.appshots", icon: CaptureIcon, fallbackLabel: "Appshots" },
-  { id: "pets", labelKey: "nav.pets", icon: PetsIcon, fallbackLabel: "My Pets" },
   // Designs: own colours and moving backgrounds, and the standard look.
   { id: "designs", labelKey: "nav.designs", icon: Palette, fallbackLabel: "Designs" },
   // Phone: pair the companion app, see paired phones, the WhatsApp switch.
@@ -342,7 +341,6 @@ export const SETTINGS_HUB_IDS: readonly SectionId[] = [
   "appshots",
   "shortcuts",
   "voice-shortcuts",
-  "pets",
   "designs",
   "phone",
   "notifications",

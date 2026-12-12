@@ -24,10 +24,14 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+from dodaios.core.workspace_view import VIEW_CHAT, WORKSPACE_VIEWS
 
 #: Terminal text size, in pixels. The bounds are not taste — below the floor
 #: xterm's glyphs stop being legible on a normal display, above the ceiling a
@@ -39,6 +43,14 @@ FONT_MAX = 20
 FONT_DEFAULT = 15
 
 _FONT_KEY = "terminal_font_size"
+_VIEW_KEY = "ide_view"
+_VIEW_UPDATED_AT_KEY = "ide_view_updated_at"
+#: Which Agentic-IDE view new agents open in when nothing was chosen yet.
+IDE_VIEW_DEFAULT = VIEW_CHAT
+
+_LIVE_LOCK = threading.Lock()
+_LIVE_VIEW: str | None = None
+_LIVE_ON_SCREEN: bool = False
 
 
 def _store_path() -> Path:
@@ -123,8 +135,62 @@ def set_terminal_font_size(value: Any) -> int:
     return size
 
 
+def normalize_ide_view(value: Any) -> str:
+    """Normalise an Agentic-IDE view name to ``chat`` or ``grid``."""
+    raw = str(value or "").strip().casefold()
+    if raw == "threads":
+        return VIEW_CHAT
+    if raw in WORKSPACE_VIEWS:
+        return raw
+    return IDE_VIEW_DEFAULT
+
+
+def ide_view_state() -> dict[str, Any]:
+    """Return the resolved IDE view together with whether it is live on screen.
+
+    Resolution order:
+    1. Live on-screen IDE view (when the user is looking at the IDE right now).
+    2. Persisted last-used IDE view (when the user moved to another page or restarted).
+    3. :data:`IDE_VIEW_DEFAULT` before any choice was recorded.
+    """
+    with _LIVE_LOCK:
+        live_view = _LIVE_VIEW
+        live_on_screen = _LIVE_ON_SCREEN
+    if live_on_screen and live_view in WORKSPACE_VIEWS:
+        return {"view": live_view, "on_screen": True, "source": "live"}
+    raw = _load_raw().get(_VIEW_KEY)
+    if isinstance(raw, str):
+        return {"view": normalize_ide_view(raw), "on_screen": False, "source": "remembered"}
+    return {"view": IDE_VIEW_DEFAULT, "on_screen": False, "source": "default"}
+
+
+def ide_view() -> str:
+    """The Agentic-IDE view the person is using (or used last): ``chat`` or ``grid``."""
+    return str(ide_view_state()["view"])
+
+
+def set_ide_view(value: Any, *, on_screen: bool | None = None) -> str:
+    """Remember which Agentic-IDE view (``chat`` or ``grid``) the person is in."""
+    global _LIVE_VIEW, _LIVE_ON_SCREEN
+    view = normalize_ide_view(value)
+    with _LIVE_LOCK:
+        _LIVE_VIEW = view
+        if on_screen is not None:
+            _LIVE_ON_SCREEN = bool(on_screen)
+    data = _load_raw()
+    if data.get(_VIEW_KEY) != view or _VIEW_UPDATED_AT_KEY not in data:
+        data[_VIEW_KEY] = view
+        data[_VIEW_UPDATED_AT_KEY] = time.time()
+        _save_raw(data)
+    return view
+
+
 def reset() -> None:
     """Forget every stored preference. For tests and a clean-slate reinstall."""
+    global _LIVE_VIEW, _LIVE_ON_SCREEN
+    with _LIVE_LOCK:
+        _LIVE_VIEW = None
+        _LIVE_ON_SCREEN = False
     path = _store_path()
     try:
         path.unlink()

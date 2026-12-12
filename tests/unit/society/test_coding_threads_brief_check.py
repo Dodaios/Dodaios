@@ -13,7 +13,7 @@ from tests.unit.society.test_coding_threads import (  # noqa: F401 - ``society``
     tool,
 )
 
-WEAK = "Make the login better somehow.\n1. Open login.py.\n2. Run `pytest`.\n3. Then commit."
+WEAK = "As discussed, fix the login bug in missing/login.py."
 STRONG = (
     "The login page accepts an empty password. Reject an empty password with the message "
     "'Enter your password'.\n\nDone when: a test that posts an empty password gets that "
@@ -30,7 +30,7 @@ async def test_a_weak_brief_goes_back_to_the_agent_and_opens_no_thread(
     )
     assert not result.success
     assert "The brief was not sent" in (result.error or "")
-    assert "step_script" in (result.error or "") and "brief_kit" in (result.error or "")
+    assert "conversation_pointer" in (result.error or "") and "brief_kit" in (result.error or "")
     opened = [
         s for s in rt.service.store.list_sessions(surface="agent") if s.session_id != rt.owner
     ]

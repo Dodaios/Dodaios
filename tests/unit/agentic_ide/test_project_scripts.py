@@ -1,0 +1,93 @@
+"""Unit tests for dodaios.agentic_ide.project_scripts (F2 dodaios.json / t3.json)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from dodaios.agentic_ide.project_scripts import (
+    load_project_scripts,
+    run_project_action,
+    run_worktree_setup,
+)
+
+
+def test_dodaios_json_takes_priority_over_t3_json(tmp_path: Path) -> None:
+    (tmp_path / "t3.json").write_text(
+        json.dumps({"setup": "echo from-t3", "actions": {"dev": "echo t3-dev"}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "dodaios.json").write_text(
+        json.dumps({"setup": ["echo from-dodaios"], "actions": {"dev": "echo dodaios-dev"}}),
+        encoding="utf-8",
+    )
+    cfg = load_project_scripts(tmp_path)
+    assert cfg.source == "dodaios.json"
+    assert cfg.setup == ("echo from-dodaios",)
+    assert len(cfg.actions) == 1
+    assert cfg.actions[0].command == "echo dodaios-dev"
+
+
+def test_t3_json_fallback_when_dodaios_json_absent(tmp_path: Path) -> None:
+    (tmp_path / "t3.json").write_text(
+        json.dumps(
+            {
+                "scripts": {"setup": "echo hi", "test": "pytest"},
+                "actions": [{"id": "build", "name": "Build App", "command": "npm run build"}],
+                "copyFiles": [".env"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_project_scripts(tmp_path)
+    assert cfg.source == "t3.json"
+    assert cfg.setup == ("echo hi",)
+    assert cfg.copy_files == (".env",)
+    ids = [a.id for a in cfg.actions]
+    assert ids == ["build", "test"]
+
+
+def test_worktree_setup_copies_safe_files_and_blocks_traversal(tmp_path: Path) -> None:
+    src = tmp_path / "main"
+    wt = tmp_path / "wt"
+    src.mkdir()
+    wt.mkdir()
+    (tmp_path / "secret.txt").write_text("nope", encoding="utf-8")
+    (src / ".env").write_text("FOO=bar\n", encoding="utf-8")
+    py = sys.executable
+    (wt / "dodaios.json").write_text(
+        json.dumps(
+            {
+                "copyFiles": [".env", "../secret.txt"],
+                "setup": [f'"{py}" -c "print(\'setup-ok\')"'],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    res = run_worktree_setup(wt, source_root=src)
+    assert res.ok is True
+    assert res.source == "dodaios.json"
+    assert res.copied_files == (".env",)
+    assert (wt / ".env").read_text(encoding="utf-8") == "FOO=bar\n"
+    assert not (wt / "secret.txt").exists()
+    assert len(res.steps) == 1
+    assert "setup-ok" in res.steps[0].stdout
+
+
+def test_run_project_action_executes_and_raises_for_unknown(tmp_path: Path) -> None:
+    py = sys.executable
+    action = {"id": "ping", "label": "Ping", "command": f'"{py}" -c "print(42)"'}
+    (tmp_path / "dodaios.json").write_text(
+        json.dumps({"actions": [action]}),
+        encoding="utf-8",
+    )
+    res = run_project_action(tmp_path, "ping")
+    assert res.ok is True
+    assert res.stdout.strip() == "42"
+
+    with pytest.raises(KeyError):
+        run_project_action(tmp_path, "missing")

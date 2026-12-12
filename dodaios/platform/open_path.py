@@ -671,8 +671,8 @@ def _user_file_roots() -> list[Path]:
     return roots
 
 
-def _relative_file_name(raw: str) -> Path | None:
-    """``notes.md`` or ``shots/photo.png``, never a path that climbs upward."""
+def _relative_parts(raw: str) -> list[str] | None:
+    """Share relative link validation between folder and file lookups."""
     text = raw.strip()
     if len(text) >= 2 and text[0] == "<" and text[-1] == ">":
         text = text[1:-1].strip()
@@ -685,6 +685,14 @@ def _relative_file_name(raw: str) -> Path | None:
         return None
     parts = [part for part in text.replace("\\", "/").split("/") if part not in ("", ".")]
     if not parts or any(part == ".." for part in parts):
+        return None
+    return parts
+
+
+def _relative_file_name(raw: str) -> Path | None:
+    """``notes.md`` or ``shots/photo.png``, never a path that climbs upward."""
+    parts = _relative_parts(raw)
+    if parts is None:
         return None
     suffix = Path(parts[-1]).suffix
     if not re.fullmatch(r"\.[A-Za-z0-9]{1,12}", suffix):
@@ -745,12 +753,41 @@ def _existing_absolute(native: str) -> Path | None:
     return None
 
 
-def prepare_chat_open(raw: str) -> Path:
+def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
+    """Resolve a relative path inside *cwd*, refusing upward traversal."""
+    base = _existing_absolute(cwd)
+    if base is None or not base.is_dir():
+        return None
+    parts = _relative_parts(raw)
+    if parts is None:
+        return None
+    candidate = base.joinpath(*parts)
+    if not _inside(base, candidate):
+        return None
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        # An unresolved candidate must never be offered for opening.
+        return None
+    if resolved.exists() and (resolved.is_file() or resolved.is_dir()):
+        return resolved
+    return None
+
+
+def prepare_chat_open(
+    raw: str,
+    *,
+    cwd: str | None = None,
+    allow_programs: bool = False,
+) -> Path:
     """Existing local file or folder a chat link may open.
 
     A full path opens that exact file, whatever its type: video, picture,
-    markdown or anything else the system can open. A bare filename is looked
-    up in Downloads, Desktop and Documents. Programs and scripts are refused.
+    markdown or anything else the system can open. When *cwd* is given, a
+    relative path is resolved inside that directory first. A bare filename is
+    looked up in Downloads, Desktop and Documents. Programs and scripts are
+    refused unless *allow_programs* is True (e.g. revealing in file manager or
+    opening in a text editor).
 
     Raises :class:`ChatOpenRejected`. A Windows drive path is only accepted
     on Windows, so resolving it cannot land inside another operating system's
@@ -758,14 +795,17 @@ def prepare_chat_open(raw: str) -> Path:
     """
     native = chat_link_path(raw)
     target = _existing_absolute(native) if native is not None else None
+    if target is None and cwd:
+        target = _existing_in_cwd(raw, cwd)
     if target is None:
         named = Path(native).name if native else raw
         target = _find_named_file(named)
     if target is None:
-        if native is None and _relative_file_name(raw) is None:
+        if native is None and _relative_file_name(raw) is None and not cwd:
             raise ChatOpenRejected("not-a-local-path")
         raise ChatOpenRejected("not-found")
-    _refuse_program(target)
+    if not allow_programs:
+        _refuse_program(target)
     return target
 
 

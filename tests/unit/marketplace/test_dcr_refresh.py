@@ -162,3 +162,94 @@ async def test_refresh_propagates_revocation(
 
     with pytest.raises(RuntimeError, match="revoked"):
         await handler.refresh(current)
+
+
+@pytest.mark.asyncio
+async def test_dcr_exchange_and_refresh_record_refresh_expiry_and_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    handler = _handler()
+    responses = [
+        httpx.Response(
+            200,
+            json={
+                "access_token": "a1",
+                "refresh_token": "r1",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 86400 * 30,
+                "scope": "openid offline_access",
+            },
+        ),
+        httpx.Response(
+            200,
+            json={
+                "access_token": "a2",
+                "refresh_token": "r2",
+                "expires_in": 3600,
+                "refresh_token_expires_in": 86400 * 14,
+                "scope": "openid offline_access read",
+            },
+        ),
+    ]
+
+    async def _fake_post(self, url, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        return responses.pop(0)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+
+    pending = _PendingFlow(
+        config=handler._config,  # noqa: SLF001
+        callback_server=None,
+        code_verifier="verifier",
+        state="state",
+        redirect_uri="http://127.0.0.1:9999/callback",
+        token_endpoint=TOKEN_ENDPOINT,
+        client_id="client-A",
+    )
+    tokens = await handler._exchange(pending, code="auth-code")  # noqa: SLF001
+    first_end = datetime.fromisoformat(tokens.extra["refresh_expires_at"])
+    assert timedelta(days=29, hours=23) < first_end - datetime.now(UTC) <= timedelta(days=30)
+
+    refreshed = await handler.refresh(tokens)
+    second_end = datetime.fromisoformat(refreshed.extra["refresh_expires_at"])
+    assert timedelta(days=13, hours=23) < second_end - datetime.now(UTC) <= timedelta(days=14)
+    assert refreshed.extra["scope"] == "openid offline_access read"
+    assert tokens.extra["scope"] == "openid offline_access"
+
+
+@pytest.mark.asyncio
+async def test_dcr_refresh_flags_non_rfc_expired_token_as_provider_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.marketplace.refresh_scheduler import REVOKED, refresh_plugin_token
+    from dodaios.marketplace.token_store import (
+        REAUTH_PROVIDER_REJECTED,
+        InMemoryBackend,
+        TokenStore,
+    )
+
+    handler = _handler()
+
+    async def _fake_post(self, url, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        return httpx.Response(400, json={"error": "expired_token"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    store = TokenStore(InMemoryBackend())
+    store.save(
+        "linear",
+        Tokens(
+            access="old",
+            refresh="dead",
+            extra={"client_id": "client-A", "token_endpoint": TOKEN_ENDPOINT},
+        ),
+    )
+
+    attempt = await refresh_plugin_token("linear", store, lambda _pid: handler, force=True)
+
+    assert attempt.outcome == REVOKED
+    saved = store.load("linear")
+    assert saved is not None
+    assert saved.needs_reauth is True
+    assert saved.reauth_reason == REAUTH_PROVIDER_REJECTED

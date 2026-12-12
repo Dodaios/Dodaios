@@ -6,6 +6,8 @@ import hashlib
 import logging
 import os
 import shutil
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future
@@ -17,6 +19,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli")
 
@@ -33,6 +36,11 @@ class CliUnavailable(RuntimeError):
 #: panes' launch picks — three readers of one fact, so a CLI added here is
 #: offerable everywhere at once.
 CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
+    # ACP runtime ids name the executable on the host. A user-defined
+    # runner has no fixed executable, so the SSH launcher resolves argv[0]
+    # from that turn's expanded plan when the command name is empty.
+    **{runner: (name,) for runner, name in RUNNER_RUNTIMES.items()},
+    "custom-cli": ("",),
     "claude-cli": ("claude", "claude.cmd", "claude.exe"),
     "codex-cli": ("codex", "codex.cmd", "codex.exe"),
     "agy-cli": ("agy", "agy.exe"),
@@ -57,23 +65,55 @@ CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
-def _which(*names: str) -> str | None:
-    if _REMOTE_PLANNING.get():
-        return names[0] if names else None
-    # The well-known install dirs a GUI-launched process does not inherit
-    # (``~/.local/bin``, ``~/.grok/bin``, npm's prefix) — best-effort, and the
-    # same augmentation a pane runs before it resolves its CLI.
+_WHICH_CACHE_LOCK = threading.Lock()
+_WHICH_ENSURED_PATH: tuple[str, float] | None = None
+_WHICH_CACHE: dict[tuple[tuple[str, ...], str, int], tuple[float, str | None]] = {}
+_WHICH_TTL_S = 30.0
+
+
+def _ensure_cli_paths_cached() -> None:
+    global _WHICH_ENSURED_PATH
+    path_env = os.environ.get("PATH", "")
+    now = time.monotonic()
+    with _WHICH_CACHE_LOCK:
+        if (
+            _WHICH_ENSURED_PATH is not None
+            and _WHICH_ENSURED_PATH[0] == path_env
+            and now - _WHICH_ENSURED_PATH[1] < _WHICH_TTL_S
+        ):
+            return
     try:
         from dodaios.core.path_augment import ensure_cli_paths
 
         ensure_cli_paths()
     except Exception:  # noqa: BLE001, S110 — PATH augmentation is best-effort
         pass
+    with _WHICH_CACHE_LOCK:
+        _WHICH_ENSURED_PATH = (os.environ.get("PATH", ""), time.monotonic())
+
+
+def _which(*names: str) -> str | None:
+    if _REMOTE_PLANNING.get():
+        return names[0] if names else None
+    _ensure_cli_paths_cached()
+    path_env = os.environ.get("PATH", "")
+    cache_key = (names, path_env, id(shutil.which))
+    now = time.monotonic()
+    with _WHICH_CACHE_LOCK:
+        hit = _WHICH_CACHE.get(cache_key)
+        if hit is not None and now - hit[0] < _WHICH_TTL_S:
+            return hit[1]
+    found: str | None = None
     for name in names:
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
+        cand = shutil.which(name)
+        if cand:
+            found = cand
+            break
+    with _WHICH_CACHE_LOCK:
+        if len(_WHICH_CACHE) >= 256:
+            _WHICH_CACHE.clear()
+        _WHICH_CACHE[cache_key] = (now, found)
+    return found
 
 
 def cli_installed(runner: str) -> bool:
@@ -82,7 +122,8 @@ def cli_installed(runner: str) -> bool:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         return resolve_cursor_binary() is not None
-    return _rc._which(*CLI_BINARIES.get(runner, ())) is not None
+    names = CLI_BINARIES.get(runner)
+    return bool(names and names[0] and _rc._which(*names))
 
 
 def _is_batch(binary: str) -> bool:
@@ -513,6 +554,12 @@ class CliPlan:
     #: ``agent_runtimes.warm.Lease``): driven instead of spawning ``argv``.
     #: Its owner contains it, so the turn adds no process tree of its own.
     proc: Any | None = None
+    #: Optional native title generator invoked off the event loop when a
+    #: headless CLI (e.g. ``codex exec``) skips its own interactive titler.
+    native_title: Callable[[str], str] | None = None
+    #: Optional hook called off the event loop with ``(vendor_session, title)``
+    #: to record a generated native title into the CLI's own session index.
+    record_title: Callable[[str, str], Any] | None = None
 
 
 def _resolved_cwd(raw: Path | str | None) -> Path:

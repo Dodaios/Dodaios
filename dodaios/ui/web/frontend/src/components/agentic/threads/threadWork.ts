@@ -107,21 +107,50 @@ export function isSteerRow(row: ThreadRow): boolean {
   return row.kind === "text" && row.block.id.startsWith(STEER_PREFIX);
 }
 
+/** Plain text of the visible answer rows (never folded work, thoughts, or mid-turn steers). */
+export function answerText(rows: readonly ThreadRow[]): string {
+  return rows
+    .filter((row): row is Extract<ThreadRow, { kind: "text" }> => row.kind === "text" && !isSteerRow(row))
+    .map((row) => row.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** A text row explicitly tagged by its runner as interim commentary rather than final output. */
+function isCommentaryRow(row: ThreadRow): boolean {
+  return row.kind === "text" && row.block.phase === "commentary";
+}
+
 /**
  * Split a finished turn's rows into the folded work log and the visible answer.
  *
  * The answer is the last run of prose, plus earlier prose separated only by
  * bookkeeping (thoughts, plan updates, compaction, task/sub-agent cleanup).
- * When a brief closing addendum follows a few read-only checks after a
- * substantial answer, the substantial answer stays visible too.
+ * Sub-agent spawns, mid-turn steers, and explicit commentary rows belong to
+ * folded work once a final answer follows. When a brief closing addendum
+ * follows a few read-only checks after a substantial answer, the substantial
+ * answer stays visible too.
  */
 export function foldFinished(rows: ThreadRow[]): { work: ThreadRow[]; answer: ThreadRow[] } {
   const prose = (row: ThreadRow): row is Extract<ThreadRow, { kind: "text" }> => row.kind === "text" && !isSteerRow(row);
+  const hasFinalProse = rows.some((row) => prose(row) && !isCommentaryRow(row));
+  const answerProse = (row: ThreadRow): row is Extract<ThreadRow, { kind: "text" }> =>
+    prose(row) && (!hasFinalProse || !isCommentaryRow(row));
   let lastStep = -1;
   let lastText = -1;
   rows.forEach((row, index) => {
-    if (row.kind === "work" || row.kind === "thought" || row.kind === "plan" || row.kind === "compaction") lastStep = index;
-    if (prose(row)) lastText = index;
+    if (
+      row.kind === "work"
+      || row.kind === "thought"
+      || row.kind === "plan"
+      || row.kind === "compaction"
+      || row.kind === "agent"
+      || isSteerRow(row)
+      || (hasFinalProse && isCommentaryRow(row))
+    ) {
+      lastStep = index;
+    }
+    if (answerProse(row)) lastText = index;
   });
   if (lastText < 0) return { work: rows.slice(0, lastStep + 1), answer: rows.slice(lastStep + 1) };
   let start = lastText;
@@ -130,17 +159,17 @@ export function foldFinished(rows: ThreadRow[]): { work: ThreadRow[]; answer: Th
     start = lastStep + 1;
     end = rows.length - 1;
   } else {
-    while (start > 0 && prose(rows[start - 1])) start -= 1;
+    while (start > 0 && answerProse(rows[start - 1])) start -= 1;
   }
   for (;;) {
     let before = start - 1;
     while (before >= 0 && isBookkeeping(rows[before])) before -= 1;
-    if (before < 0 || !prose(rows[before])) break;
+    if (before < 0 || !answerProse(rows[before])) break;
     start = before;
-    while (start > 0 && prose(rows[start - 1])) start -= 1;
+    while (start > 0 && answerProse(rows[start - 1])) start -= 1;
   }
   const proseLen = (from: number, to: number) =>
-    rows.slice(from, to + 1).reduce((sum, row) => sum + (prose(row) ? row.text.trim().length : 0), 0);
+    rows.slice(from, to + 1).reduce((sum, row) => sum + (answerProse(row) ? row.text.trim().length : 0), 0);
   const tailLen = proseLen(start, end);
   if (tailLen > 0 && tailLen <= 350) {
     let before = start - 1;
@@ -152,14 +181,21 @@ export function foldFinished(rows: ThreadRow[]): { work: ThreadRow[]; answer: Th
       calls += n;
       before -= 1;
     }
-    if (calls > 0 && before >= 0 && prose(rows[before])) {
+    if (calls > 0 && before >= 0 && answerProse(rows[before])) {
       let prevStart = before;
-      while (prevStart > 0 && prose(rows[prevStart - 1])) prevStart -= 1;
+      while (prevStart > 0 && answerProse(rows[prevStart - 1])) prevStart -= 1;
       const prevLen = proseLen(prevStart, before);
       if (prevLen >= 500 && prevLen >= 3 * tailLen) start = prevStart;
     }
   }
-  const kept = (row: ThreadRow, index: number) => index >= start && index <= end && !isBookkeeping(row) && row.kind !== "work";
+  const kept = (row: ThreadRow, index: number) =>
+    index >= start
+    && index <= end
+    && !isBookkeeping(row)
+    && row.kind !== "work"
+    && row.kind !== "agent"
+    && !isSteerRow(row)
+    && (!hasFinalProse || !isCommentaryRow(row));
   return {
     work: rows.filter((row, index) => !kept(row, index)),
     answer: rows.filter(kept),

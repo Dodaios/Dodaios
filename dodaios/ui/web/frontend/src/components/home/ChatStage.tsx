@@ -2,24 +2,22 @@ import { useTranscriptView } from "../society/chat/useTranscriptView";
 import { RoutineChatHost } from "../society/chat/RoutineChatHost";
 import { useRoutineNavigation } from "../society/chat/routineNavigation";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
-import { scrollViewportOf, useStickToBottom } from "@/hooks/useStickToBottom";
+import { useChatScrollFollow } from "@/hooks/useChatScrollFollow";
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentTimeline } from "@/components/agentchat/AgentTimeline";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
 import { withOutbox } from "@/components/agentchat/outbox";
-import { STEER_PREFIX, type TimelineItem } from "@/components/agentchat/reduce";
 import { rosterFaces } from "@/components/agentchat/InternalMessageRun";
 import { useCachedRosterAgents } from "@/components/society/data";
 import { societyDisplayName } from "@/lib/societyDisplayName";
-import { BinaryCursorField } from "@/components/home/BinaryCursorField";
 import { Greeting } from "@/components/home/Greeting";
 import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
@@ -93,24 +91,6 @@ function CallDock({
       <div className="selection-text-only relative z-10">{children}</div>
     </div>
   );
-}
-
-/**
- * The newest message the person sent, and where it sits: a message of its own,
- * or one sent into the running turn (a `steer-` block of that turn). A result
- * that comes back by itself later (`background`) is not something they sent.
- */
-function newestSent(items: TimelineItem[]): { id: string; index: number } | null {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item.type === "user" && item.origin !== "background") return { id: item.id, index };
-    if (item.type !== "turn") continue;
-    for (let at = item.blocks.length - 1; at >= 0; at -= 1) {
-      const block = item.blocks[at];
-      if (block.kind === "text" && block.id.startsWith(STEER_PREFIX)) return { id: `${item.id}:${block.id}`, index };
-    }
-  }
-  return null;
 }
 
 /**
@@ -244,26 +224,9 @@ function ChatStageContent() {
     [decide],
   );
 
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const columnRef = useRef<HTMLDivElement | null>(null);
-  // Whether the view is at the end — and so whether growth pulls it along —
-  // is the hook's to answer; it listens on the same viewport this stage
-  // scrolls.
-  const { rootRef: stickRootRef, atEnd, jumpToEnd, snapToEnd, follow } = useStickToBottom();
-  const setRoot = useCallback(
-    (node: HTMLDivElement | null) => {
-      rootRef.current = node;
-      stickRootRef(node);
-    },
-    [stickRootRef],
-  );
-  const lastItemIdRef = useRef<string | null>(null);
-  const sentIdRef = useRef<string | null>(null);
-  const sessionRef = useRef<string | null>(activeSessionId);
+  const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
 
   const lastItem = items[items.length - 1];
-  const lastItemId = lastItem?.id ?? null;
-  const sent = useMemo(() => newestSent(items), [items]);
   // The person's own message is the last thing in the chat and its turn is
   // on the way (the send is in flight, or the session already works on it):
   // the assistant shows as typing until the turn itself takes over. A turn
@@ -271,54 +234,6 @@ function ChatStageContent() {
   const awaitingTurn = surface === "jarvis" && lastItem?.type === "user" && lastItem.origin !== "control"
     && lastItem.origin !== "background" && (sending || sessionRunning)
     && !items.some((item) => item.type === "turn" && item.status === "running");
-
-  useLayoutEffect(() => {
-    if (sessionRef.current !== activeSessionId) {
-      sessionRef.current = activeSessionId;
-      lastItemIdRef.current = null;
-      sentIdRef.current = null;
-    }
-    const previousId = lastItemIdRef.current;
-    const previousSentId = sentIdRef.current;
-    lastItemIdRef.current = lastItemId;
-    sentIdRef.current = sent?.id ?? null;
-    if (!scrollViewportOf(rootRef.current) || !lastItemId) return;
-    // The person sent a message into a conversation that is on screen: it
-    // lands under the last one and the view goes there, also for a reader
-    // who had scrolled up. Sending is being back at the end, at once.
-    //
-    // Asked of the newest sent message, not of the last item: the message
-    // and the start of its turn arrive a millisecond apart and can reach
-    // one render together, and the last item is then the turn. A reader who
-    // had scrolled up stayed where they were (seen 2026-11-12). The message
-    // has to be new at the end of what was on screen, so a conversation that
-    // opens, or one read again after a reconnect, moves nobody.
-    const previousAt = previousId === null ? -1 : items.findIndex((item) => item.id === previousId);
-    if (sent && sent.id !== previousSentId && previousAt >= 0 && sent.index >= previousAt) {
-      snapToEnd();
-      return;
-    }
-    // Everything else — the answer's next words, a tool call, an opened
-    // conversation landing at its end — follows only if the view was
-    // already there. Growth in place (same item, more words) used to wait
-    // for ResizeObserver and lose the reader for that frame. A reader who
-    // scrolled up is left where they are (`follow` no-ops).
-    follow();
-  }, [lastItemId, sent, activeSessionId, items, follow, snapToEnd]);
-
-  // The live blocks grow without a new item — a streamed answer, the dots
-  // of a turn at work — so no render-driven effect fires for it; the
-  // column's own size is the honest signal. The viewport is watched too: a
-  // window that shrinks under a view at the end keeps it at the end.
-  useEffect(() => {
-    const column = columnRef.current;
-    const viewport = scrollViewportOf(rootRef.current);
-    if (!column || !viewport || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => follow());
-    ro.observe(column);
-    ro.observe(viewport);
-    return () => ro.disconnect();
-  }, [hasContent, follow]);
 
   // The two surfaces open with different words because they are different
   // things to be doing: here Jarvis reads with your memory and tools, there a
@@ -351,20 +266,16 @@ function ChatStageContent() {
   // as a wrong page that loaded slowly (2026-11-13).
   if (!hasContent && isJarvis) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-clip" data-testid="chat-stage" data-empty="true" data-opening={opening ? "true" : undefined}>
-        {!opening && <BinaryCursorField />}
-        <div className="relative flex w-full flex-1 flex-col items-center justify-center px-6 pb-8">
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-x-clip px-6 pb-16" data-testid="chat-stage" data-empty="true" data-opening={opening ? "true" : undefined}>
+        <div className="relative flex w-full max-w-[760px] flex-col items-center gap-7">
           {!opening && <Suspense fallback={<Greeting />}><FirstConversation fallback={<Greeting suggestions />} /></Suspense>}
+          <CallDock hasComposer className="call-dock selection-text-only relative w-full">
+            <CallSlot />
+            <div data-binary-field-off className="selection-text-only">
+              <AgentComposer autoFocus />
+            </div>
+          </CallDock>
         </div>
-        {/* The composer's ground paints no selection (index.css,
-            .selection-text-only): WebKit filled it grey around the box. */}
-        <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
-          <CallSlot />
-          {/* The digits make way while the pointer is on the composer. */}
-          <div data-binary-field-off className="selection-text-only">
-            <AgentComposer autoFocus />
-          </div>
-        </CallDock>
       </div>
     );
   }
@@ -416,7 +327,7 @@ function ChatStageContent() {
       {/* A selection reaching the composer left a grey band across the
           ground under it in WebKit; this box only lays out, so it paints no
           selection (index.css, .selection-text-only). */}
-      <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
+      <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[760px] px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="chat-scroll-end" />}
         {isJarvis && <CallSlot />}
         <AgentComposer />

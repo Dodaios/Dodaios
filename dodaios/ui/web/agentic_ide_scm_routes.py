@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from dodaios.agentic_ide import folder_view, scm
@@ -78,6 +78,7 @@ class PullBody(WorkspaceBody):
 
 
 class PushBody(WorkspaceBody):
+    reviewed_branch: str = Field("", max_length=300)
     remote: str = Field("", max_length=200)
     force: bool = False
     tags: bool = False
@@ -299,6 +300,16 @@ def undo_commit(body: WorkspaceBody) -> dict:
         raise _fail(exc) from exc
 
 
+@router.post("/generate-commit-message", summary="Generate a commit message from current changes")
+async def generate_commit_message_route(body: WorkspaceBody, request: Request) -> dict:
+    from dodaios.agentic_ide.git_ai_copy import generate_commit_message, make_brain_completer
+
+    folder = _folder(body.workspace_id)
+    brain = getattr(getattr(request.app, "state", None), "brain_manager", None)
+    result = await generate_commit_message(folder, llm_complete=make_brain_completer(brain))
+    return result.to_dict()
+
+
 @router.post("/operation", summary="Continue or abort a merge, rebase, cherry-pick or revert")
 def operation(body: OperationBody) -> dict:
     try:
@@ -340,7 +351,11 @@ def pull(body: PullBody) -> dict:
 def push(body: PushBody) -> dict:
     try:
         upstream = scm.push(
-            _folder(body.workspace_id), remote=body.remote, force=body.force, tags=body.tags
+            _folder(body.workspace_id),
+            remote=body.remote,
+            force=body.force,
+            tags=body.tags,
+            reviewed_branch=body.reviewed_branch,
         )
     except GitError as exc:
         raise _fail(exc) from exc

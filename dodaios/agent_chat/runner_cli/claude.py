@@ -82,6 +82,93 @@ def claude_control_init() -> str:
     )
 
 
+#: Request id prefix for Claude Code's native ``generate_session_title`` control call.
+CLAUDE_TITLE_REQUEST_PREFIX: Final[str] = "jarvis-title-"
+
+#: Leading harness XML blocks that must never be fed as a session's topic text.
+_HARNESS_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:<jarvis_[a-z0-9_]+>.*?</jarvis_[a-z0-9_]+>\s*)+",
+    re.IGNORECASE | re.DOTALL,
+)
+
+#: Max characters sent as ``description`` to ``generate_session_title``.
+_CLAUDE_TITLE_DESC_MAX: Final[int] = 2000
+
+
+def clean_claude_title_description(text: str) -> str:
+    """Extract clean user intent for Claude Code's ``generate_session_title`` control request.
+
+    Strips leading Dodaios harness XML blocks and ``/goal`` command prefix while
+    skipping bare single-word slash commands (``/compact``, ``/clear``) that
+    carry no topic to title.
+    """
+    cleaned = _HARNESS_BLOCK_RE.sub("", text or "").strip()
+    if not cleaned:
+        return ""
+    if opens_with_command(cleaned):
+        parts = cleaned.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
+            return ""
+        cleaned = parts[1].strip()
+    collapsed = " ".join(cleaned.split())
+    return collapsed[:_CLAUDE_TITLE_DESC_MAX]
+
+
+def claude_title_request(request_id: str, description: str, *, persist: bool = True) -> str:
+    """Build a ``generate_session_title`` control request for Claude Code's stdio protocol.
+
+    In headless ``--print --input-format stream-json --output-format stream-json``
+    mode, Claude Code skips its interactive TUI auto-titler unless the host asks
+    over the control channel. With ``persist=True`` Claude Code calls its own
+    native title generator on the user's account, writes an ``ai-title`` record
+    to the transcript JSONL, and returns ``{"title": "..."}`` in the matching
+    ``control_response``.
+    """
+    return (
+        json.dumps(
+            {
+                "type": "control_request",
+                "request_id": request_id,
+                "request": {
+                    "subtype": "generate_session_title",
+                    "description": description,
+                    "persist": persist,
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+
+
+def claude_reported_title(obj: dict[str, Any], request_id: str = "") -> tuple[bool, str]:
+    """Extract ``(matched, title)`` from a ``control_response`` to ``generate_session_title``.
+
+    Returns ``(True, title)`` when ``obj`` answers our title request (with
+    ``title == ""`` on error or ``null`` so the caller stops waiting cleanly),
+    and ``(False, "")`` for any other control response (such as ``jarvis-init``).
+    """
+    if obj.get("type") != "control_response":
+        return False, ""
+    inner = obj.get("response")
+    if not isinstance(inner, dict):
+        return False, ""
+    rid = str(inner.get("request_id") or "")
+    if request_id:
+        if rid != request_id:
+            return False, ""
+    elif not rid.startswith(CLAUDE_TITLE_REQUEST_PREFIX):
+        return False, ""
+    if inner.get("subtype") != "success":
+        return True, ""
+    body = inner.get("response")
+    if not isinstance(body, dict):
+        return True, ""
+    from dodaios.core.native_title import clean_native_title
+
+    return True, clean_native_title(body.get("title"))
+
+
 #: How long Claude Code gets to answer the handshake of a command-list probe.
 _CLAUDE_COMMANDS_TIMEOUT_S: Final[float] = 12.0
 

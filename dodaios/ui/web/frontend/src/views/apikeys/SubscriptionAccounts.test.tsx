@@ -96,4 +96,24 @@ describe("SubscriptionAccounts", () => {
     const { container } = render(<SubscriptionAccounts kind="antigravity" />);
     expect(container.innerHTML).toBe("");
   });
+
+  it("dispatches jarvis:subscription-changed when switching active or removing a seat", async () => {
+    const events: Event[] = [];
+    const listener = (event: Event) => events.push(event);
+    window.addEventListener("jarvis:subscription-changed", listener);
+    try {
+      render(<SubscriptionAccounts kind="claude_cli" />);
+      const first = await screen.findByTestId("subscription-account-row-claude:default");
+      fireEvent.click(within(first).getByRole("button"));
+      fireEvent.click(await within(first).findByRole("button", { name: "providers_page.account_use" }));
+      await waitFor(() => expect(events).toHaveLength(1));
+
+      const second = screen.getByTestId("subscription-account-row-claude:two");
+      fireEvent.click(within(second).getByRole("button"));
+      fireEvent.click(await within(second).findByRole("button", { name: "agent_accounts.remove" }));
+      await waitFor(() => expect(events).toHaveLength(2));
+    } finally {
+      window.removeEventListener("jarvis:subscription-changed", listener);
+    }
+  });
 });

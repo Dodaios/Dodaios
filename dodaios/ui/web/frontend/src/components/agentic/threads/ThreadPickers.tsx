@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -195,11 +195,15 @@ export function AgentModelPicker({
     ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
     : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
+  const picker = <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
     value={cloudManagedModel ? "" : brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={cloudLabel || fallbackLabel} title={cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
+  if (handoverFrom !== null && lockedProvider === null) {
+    return <span data-testid="thread-mid-switch-trigger" className="inline-flex min-w-0">{picker}</span>;
+  }
+  return picker;
 }
 
 /** The speed tiers the picked model offers ([] = no fast mode for it). */

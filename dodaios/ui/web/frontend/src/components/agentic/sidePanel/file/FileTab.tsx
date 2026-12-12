@@ -1,12 +1,15 @@
 import { usePanelWorkspace } from "@/store/ideChat";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
 import { viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
 import { loadTextFile, openOutsideFile, type LineEnding, type OpenedPath } from "@/components/agentic/editor/editorApi";
-import { DiffView } from "@/components/agentic/sidePanel/explorer/DiffView";
+import { DiffView, type DiffReviewConfig } from "@/components/agentic/sidePanel/explorer/DiffView";
+import { resolveActiveComposerTarget } from "@/components/agentic/sidePanel/browser/browserAnnotations";
+import { normalizeCommentFileKey, NO_FILE_COMMENTS, useFileCommentsStore } from "./fileComments";
+import { fetchFileDiff, fetchFolderFileDiff, type FileDiff } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { DiffStat } from "@/components/agentic/threads/ThreadDiff";
 import { resolveChatPath } from "@/components/agentic/threads/openPathBeside";
@@ -14,8 +17,8 @@ import { fill, useT } from "@/i18n";
 import { openLocalPath } from "@/lib/openLocalPath";
 import { cn } from "@/lib/utils";
 import { useIdeProjectsStore } from "@/store/ideProjects";
-import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
-import { editHunks } from "./editHunks";
+import { absoluteFilePath, useSideFileStore, type SideFile } from "@/store/sideFile";
+import { editHunks, expandFullFileHunks } from "./editHunks";
 import { discardDraft } from "./fileDrafts";
 import type { SavedFile } from "./FileEditor";
 
@@ -51,11 +54,47 @@ type Loaded =
   | { state: "directory"; listing: OpenedPath }
   | { state: "binary" | "too_large" | "unavailable" | "no_workspace" };
 
+function isAbsolutePath(path: string): boolean {
+  return /^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(path.trim());
+}
+
+function isInsideFolder(absolute: string, folder: string): boolean {
+  const clean = absolute.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  const root = folder.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!clean || !root) return false;
+  const fold = /^[a-z]:\//i.test(clean) || /^[a-z]:\//i.test(root);
+  return (fold ? clean.toLowerCase() : clean).startsWith(`${fold ? root.toLowerCase() : root}/`);
+}
+
+async function loadGitDiff(
+  workspaceId: string,
+  grantedPath: string | null,
+  absolute: string,
+  file: SideFile,
+): Promise<FileDiff | null> {
+  const options = { commits: file.commits, sinceMs: file.sinceMs };
+  const matchingFolder = [file.folder, ...(file.folders ?? [])].find((root) => root && isInsideFolder(absolute, root));
+  try {
+    let diff: FileDiff;
+    if (grantedPath && !isAbsolutePath(grantedPath)) {
+      diff = await fetchFileDiff(workspaceId, grantedPath, options);
+    } else if (matchingFolder) {
+      diff = await fetchFolderFileDiff(matchingFolder, absolute, options);
+    } else {
+      return null;
+    }
+    return diff.hunks.length > 0 ? diff : null;
+  } catch {
+    return null; // Git diff is best-effort; outside files or non-git folders open as plain files.
+  }
+}
+
 /**
- * The side panel's File tab: the file a thread's work log pointed at, read
- * from disk as it is now, beside the conversation. When the click came from
- * an edit, the tab opens on "Change": what that edit did, drawn the way the
- * Changes view draws a file, with the file's line numbers.
+ * The side panel's File tab: the file a thread's work log or answer pointed
+ * at, read from disk as it is now, beside the conversation. When the file has
+ * changes — either from the agent's editing tool calls or from git (working
+ * tree or a commit the turn landed) — the tab opens on "Change", drawn the way
+ * the Changes view draws a file, with the file's line numbers.
  *
  * The file is read through the code editor's own route. A path outside the
  * workspace is granted first, the same way a modifier-click on a terminal
@@ -68,25 +107,27 @@ export function FileTab() {
   const chatWorkspace = usePanelWorkspace()?.id ?? null;
   const activeWorkspace = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const workspaceId = chatWorkspace ?? activeWorkspace;
-  const [view, setView] = useState<"file" | "change">("file");
+  const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
   const [reload, setReload] = useState(0);
-
-  // A click on an edit shows what it changed; any other click shows the file.
-  const clickedEdit = Boolean(file?.diff?.length);
-  useEffect(() => { setView(clickedEdit ? "change" : "file"); }, [nonce, clickedEdit]);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const scrolledKeyRef = useRef<string | null>(null);
 
   const requested = file ? absoluteFilePath(file.path, file.folder) : "";
   const loadKey = JSON.stringify([nonce, workspaceId, reload]);
-  const [result, setResult] = useState<{ key: string; loaded: Loaded; absolute: string } | null>(null);
+  const [result, setResult] = useState<{ key: string; loaded: Loaded; absolute: string; gitDiff: FileDiff | null } | null>(null);
   const loaded: Loaded = result?.key === loadKey ? result.loaded : { state: "loading" };
   const absolute = result?.key === loadKey ? result.absolute : requested;
+  const gitDiff = result?.key === loadKey ? result.gitDiff : null;
   useEffect(() => {
     if (!file || !requested) return;
     let cancelled = false;
-    const finish = (loaded: Loaded, absolute = requested) => {
-      if (!cancelled) setResult({ key: loadKey, loaded, absolute });
+    const finish = (loaded: Loaded, absolute = requested, gitDiff: FileDiff | null = null) => {
+      if (!cancelled) setResult({ key: loadKey, loaded, absolute, gitDiff });
     };
     if (!workspaceId) { finish({ state: "no_workspace" }); return; }
+    const shouldLookupGitDiff = Boolean(
+      (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
+    );
     void (async () => {
       try {
         const { target: granted, absolute } = file.fromChat
@@ -102,12 +143,17 @@ export function FileTab() {
           finish({ state: "media", kind: media, path: granted.path }, absolute);
           return;
         }
-        const text = await loadTextFile(workspaceId, granted.path);
-        if (text.binary) finish({ state: "binary" }, absolute);
-        else if (text.too_large || text.text === null) finish({ state: "too_large" }, absolute);
-        else finish({ state: "ready", text: text.text, path: granted.path, version: text.version, encoding: text.encoding, eol: text.eol }, absolute);
+        const [text, diskDiff] = await Promise.all([
+          loadTextFile(workspaceId, granted.path),
+          shouldLookupGitDiff ? loadGitDiff(workspaceId, granted.path, absolute, file) : Promise.resolve(null),
+        ]);
+        if (text.binary) finish({ state: "binary" }, absolute, diskDiff);
+        else if (text.too_large || text.text === null) finish({ state: "too_large" }, absolute, diskDiff);
+        else finish({ state: "ready", text: text.text, path: granted.path, version: text.version, encoding: text.encoding, eol: text.eol }, absolute, diskDiff);
       } catch {
-        finish({ state: "unavailable" });
+        // A deleted file cannot be read from disk, but git still holds its deletion diff.
+        const deletedDiff = shouldLookupGitDiff ? await loadGitDiff(workspaceId, null, requested, file) : null;
+        finish({ state: "unavailable" }, requested, deletedDiff);
       }
     })();
     return () => { cancelled = true; };
@@ -122,6 +168,81 @@ export function FileTab() {
     setReload((value) => value + 1);
   };
 
+  const hasToolDiff = Boolean(file?.diff?.length);
+  const hasGitDiff = Boolean(gitDiff?.hunks.length);
+  const useGitDiff = hasGitDiff && (Boolean(file?.preferGitDiff) || !hasToolDiff);
+  const hasChange = hasToolDiff || hasGitDiff;
+  const changes = useMemo(() => file?.diff ?? [], [file?.diff]);
+  const sameFile = new Set(changes.map((change) => change.path.trim().replace(/\\/g, "/").toLowerCase())).size <= 1;
+  const chosenView = manualView?.nonce === nonce ? manualView.view : hasChange ? "change" : "file";
+  const shown = chosenView === "change" && hasChange ? "change" : "file";
+  const readyText = loaded.state === "ready" ? loaded.text : null;
+  const activeTarget = resolveActiveComposerTarget();
+  const targetComments = useFileCommentsStore((state) => (activeTarget ? state.byTarget[activeTarget] ?? NO_FILE_COMMENTS : NO_FILE_COMMENTS));
+  const displayPath = useMemo(() => {
+    const cleanAbs = absolute.replace(/\\/g, "/");
+    const root = (file?.folder ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (root && isInsideFolder(cleanAbs, root)) return cleanAbs.slice(root.length + 1);
+    return file?.path || cleanAbs;
+  }, [absolute, file?.folder, file?.path]);
+  const fileKey = normalizeCommentFileKey(absolute || file?.path || "");
+  const fileComments = useMemo(
+    () => targetComments.filter((item) => normalizeCommentFileKey(item.filePath) === fileKey || normalizeCommentFileKey(item.displayPath) === normalizeCommentFileKey(displayPath)),
+    [targetComments, fileKey, displayPath],
+  );
+  const reviewConfig: DiffReviewConfig | undefined = useMemo(() => {
+    if (!file) return undefined;
+    return {
+      displayPath,
+      comments: fileComments,
+      onAddComment: (input) => {
+        const target = resolveActiveComposerTarget();
+        if (!target) return;
+        useFileCommentsStore.getState().addComment(target, {
+          filePath: absolute || file.path,
+          displayPath,
+          folder: file.folder,
+          ...input,
+        });
+      },
+      onUpdateComment: (commentId, comment) => {
+        const target = resolveActiveComposerTarget();
+        if (target) useFileCommentsStore.getState().updateComment(target, commentId, comment);
+      },
+      onRemoveComment: (commentId) => {
+        const target = resolveActiveComposerTarget();
+        if (target) useFileCommentsStore.getState().removeComment(target, commentId);
+      },
+    };
+  }, [file, absolute, displayPath, fileComments]);
+  const gitDisplayHunks = useMemo(
+    () => (useGitDiff && gitDiff ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks) : null),
+    [useGitDiff, gitDiff, readyText],
+  );
+  const toolFullHunks = useMemo(
+    () => (!useGitDiff && sameFile && readyText !== null && changes.length
+      ? expandFullFileHunks(changes.flatMap((change) => editHunks(change, readyText)), readyText)
+      : null),
+    [useGitDiff, sameFile, readyText, changes],
+  );
+  const toolExpanded = Boolean(toolFullHunks && toolFullHunks.length === 1 && toolFullHunks[0].header === "");
+  const changeScrollKey = JSON.stringify([loadKey, readyText !== null, useGitDiff, file?.line ?? null]);
+
+  useLayoutEffect(() => {
+    if (shown !== "change") {
+      scrolledKeyRef.current = null;
+      return;
+    }
+    const body = bodyRef.current;
+    if (!body || scrolledKeyRef.current === changeScrollKey) return;
+    const target = (file?.line ? body.querySelector<HTMLElement>(`[data-new-line="${file.line}"]`) : null)
+      ?? body.querySelector<HTMLElement>('[data-first-change="true"]');
+    if (!target) return;
+    scrolledKeyRef.current = changeScrollKey;
+    const offset = target.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    body.scrollTop = Math.max(0, offset - Math.round(body.clientHeight * 0.25));
+  }, [shown, changeScrollKey, file?.line, gitDisplayHunks, toolFullHunks]);
+
   if (!file) {
     return <div data-testid="side-file-tab" className="h-full">
       <Notice message={t("ide_side_panel.file.empty")} />
@@ -134,11 +255,9 @@ export function FileTab() {
   const cut = clean.lastIndexOf("/");
   const name = clean.slice(cut + 1) || clean;
   const folder = cut < 0 ? "" : clean.slice(0, cut + 1);
-  const hasChange = Boolean(file.diff?.length);
-  const changes = file.diff ?? [];
-  const added = changes.reduce((sum, change) => sum + change.added, 0);
-  const removed = changes.reduce((sum, change) => sum + change.removed, 0);
-  const shown = view === "change" && hasChange ? "change" : "file";
+  const added = useGitDiff ? (gitDiff?.added ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.added, 0) : 0;
+  const removed = useGitDiff ? (gitDiff?.removed ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.removed, 0) : 0;
+  const setView = (next: "file" | "change") => setManualView({ nonce, view: next });
   const language = loaded.state === "ready" && loaded.text.length <= HIGHLIGHT_MAX_CHARS ? fileLanguage(name) : "";
   const tabButton = (id: "file" | "change", label: string) => <button type="button" role="tab" aria-selected={shown === id}
     onClick={() => setView(id)}
@@ -172,17 +291,31 @@ export function FileTab() {
         <RefreshCw aria-hidden className="h-3.5 w-3.5" />
       </button>
     </header>
-    <div className="min-h-0 flex-1 overflow-auto scrollbar-jarvis" data-testid="side-file-body" data-view={shown}>
+    <div ref={bodyRef} className="min-h-0 flex-1 overflow-auto scrollbar-jarvis" data-testid="side-file-body" data-view={shown}>
       {shown === "change"
         ? <div data-testid="side-file-change">
-          {changes.map((change, index) => <div key={`${change.path}:${index}`}>
-            {/* One edit names one file; a patch over several names each above its lines. */}
-            {changes.length > 1 && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
-            <DiffView hunks={editHunks(change, changes.length === 1 && loaded.state === "ready" ? loaded.text : null)} />
-            {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-              {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
-            </p>}
-          </div>)}
+          {useGitDiff && gitDiff && gitDisplayHunks
+            ? <>
+              <DiffView hunks={gitDisplayHunks} review={reviewConfig} />
+              {gitDiff.truncated && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                {t("ide_side_panel.explorer.truncated")}
+              </p>}
+            </>
+            : toolExpanded && toolFullHunks
+              ? <>
+                <DiffView hunks={toolFullHunks} review={reviewConfig} />
+                {changes.some((change) => change.truncated > 0) && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                  {fill(t("ide_side_panel.file.change_truncated"), { count: String(changes.reduce((sum, change) => sum + change.truncated, 0)) })}
+                </p>}
+              </>
+              : changes.map((change, index) => <div key={`${change.path}:${index}`}>
+                {/* One edit names one file; a patch over several names each above its lines. */}
+                {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
+                <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} review={sameFile ? reviewConfig : undefined} />
+                {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                  {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
+                </p>}
+              </div>)}
         </div>
         : loaded.state === "loading"
           ? <div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>
@@ -215,7 +348,7 @@ export function FileTab() {
             </div>}>
               <FileEditor key={loaded.path} workspaceId={workspaceId} path={loaded.path} text={loaded.text}
                 version={loaded.version} encoding={loaded.encoding} eol={loaded.eol} line={file.line}
-                onSaved={saved} onReload={readAgain} />
+                onSaved={saved} onReload={readAgain} review={reviewConfig ? { displayPath, onAddComment: reviewConfig.onAddComment } : undefined} />
             </Suspense>
             : <Notice message={loaded.state === "unavailable" && named
               // A bare name was looked for in the thread's folder and the home folder, and is in neither.

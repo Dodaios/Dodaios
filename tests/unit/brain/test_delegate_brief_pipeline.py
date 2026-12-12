@@ -104,7 +104,7 @@ async def test_a_team_threads_brief_passes_the_same_check(briefs_on, tmp_path) -
     tool = _tool(team)
     weak = {
         "target": "team_thread",
-        "task": "Make the upload better somehow.\n1. Open client.py.\n2. Run `pytest`.\n3. Commit.",
+        "task": "As discussed, fix the upload in client.py.",
         "options": {"cwd": str(tmp_path)},
     }
     first = await tool.execute(weak, _ctx())

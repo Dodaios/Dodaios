@@ -14,6 +14,12 @@ def plugin(name):
     return load_catalog().by_id(name)
 
 
+def _synthetic_native(plugin_id: str):
+    return plugin("slack").model_copy(
+        update={"id": plugin_id, "native_tool": plugin_id, "mcp_server": None}
+    )
+
+
 class FakeMcp:
     def __init__(self, *, tools=None, fail=False, hang=False):
         self.tools = tools if tools is not None else [{"name": "read_resource"}]
@@ -92,10 +98,14 @@ async def test_native_uses_authenticated_resource_read(monkeypatch, status, payl
         lambda **kwargs: original(**kwargs, transport=httpx.MockTransport(handle)),
     )
     if status == 200 and "files" in payload:
-        await verification.verify_connection(plugin("google_drive"), Tokens(access="t"))
+        await verification.verify_connection(
+            _synthetic_native("google_drive"), Tokens(access="t")
+        )
     else:
         with pytest.raises(verification.ConnectionVerificationError):
-            await verification.verify_connection(plugin("google_drive"), Tokens(access="t"))
+            await verification.verify_connection(
+                _synthetic_native("google_drive"), Tokens(access="t")
+            )
     assert requests[0].method == "GET"
     assert requests[0].url.path == "/drive/v3/files"
     assert requests[0].headers["Authorization"] == "Bearer t"
@@ -138,14 +148,14 @@ async def test_slack_verifies_with_side_effect_free_auth_test(monkeypatch, paylo
 
 @pytest.mark.asyncio
 async def test_unknown_verifier_fails_closed():
-    spec = plugin("gmail").model_copy(update={"id": "unknown", "native_tool": "unknown"})
+    spec = plugin("slack").model_copy(update={"id": "unknown", "native_tool": "unknown"})
     with pytest.raises(verification.ConnectionVerificationError, match="no supported"):
         await verification.verify_connection(spec, Tokens(access="t"))
 
 
 @pytest.mark.asyncio
 async def test_unknown_declared_hook_cannot_bypass_verification():
-    spec = plugin("gmail").model_copy(update={"verification_hook": "unimplemented"})
+    spec = plugin("slack").model_copy(update={"verification_hook": "unimplemented"})
     with pytest.raises(verification.ConnectionVerificationError, match="unsupported"):
         await verification.verify_connection(spec, Tokens(access="t"))
 
@@ -167,11 +177,11 @@ async def test_rest_probe_really_calls_provider_and_rejects_denial(monkeypatch):
         lambda *a, **k: original(*a, **k, transport=httpx.MockTransport(handle)),
     )
     with pytest.raises(verification.ConnectionVerificationError) as caught:
-        await verification.verify_connection(plugin("outlook"), Tokens(access="t"))
+        await verification.verify_connection(plugin("figma"), Tokens(access="t"))
     assert "private-token" not in str(caught.value)
     assert len(calls) == 1
     assert calls[0].method == "GET"
-    assert calls[0].url.path == "/v1.0/me/messages"
+    assert calls[0].url.path == "/v1/me"
 
 
 @pytest.mark.asyncio
@@ -247,7 +257,7 @@ async def test_native_failure_is_classified_auth_vs_capability(
     """Only a refused credential rejects the grant; the rest is degraded capability."""
     _fake_http(monkeypatch, status, {"error": "private-provider-token"})
     with pytest.raises(verification.ConnectionVerificationError) as caught:
-        await verification.verify_connection(plugin("google_drive"), Tokens(access="t"))
+        await verification.verify_connection(_synthetic_native("google_drive"), Tokens(access="t"))
     assert caught.value.reason == reason
     assert caught.value.rejected is rejected
     assert "private-provider-token" not in str(caught.value)
@@ -281,7 +291,7 @@ async def test_rest_probe_status_is_classified(monkeypatch, status, rejected):
         ),
     )
     with pytest.raises(verification.ConnectionVerificationError) as caught:
-        await verification.verify_connection(plugin("outlook"), Tokens(access="t"))
+        await verification.verify_connection(plugin("figma"), Tokens(access="t"))
     assert caught.value.rejected is rejected
 
 
@@ -319,7 +329,7 @@ async def test_mcp_status_inside_an_exception_group_is_classified(monkeypatch, s
 @pytest.mark.asyncio
 async def test_missing_or_flagged_token_is_an_auth_failure():
     with pytest.raises(verification.ConnectionVerificationError) as caught:
-        await verification.verify_connection(plugin("gmail"), Tokens(access="t", needs_reauth=True))
+        await verification.verify_connection(plugin("slack"), Tokens(access="t", needs_reauth=True))
     assert caught.value.rejected
 
 

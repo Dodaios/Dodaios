@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from loguru import logger
 
-from dodaios.agentic_ide.git_ops import GitError
+from dodaios.agentic_ide.git_ops import GitError, local_only, require_remote_access
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READ_TIMEOUT_S = 15.0
@@ -211,6 +211,8 @@ class ScmStatus:
     detached: bool = False
     unborn: bool = False
     upstream: str = ""
+    local_only: bool = False
+    push_remote: str = ""
     ahead: int = 0
     behind: int = 0
     #: ``merge`` | ``rebase`` | ``cherry-pick`` | ``revert`` | ``bisect`` | ""
@@ -373,6 +375,8 @@ def read_status(folder: str | Path) -> ScmStatus:
     status.operation = _operation(root)
     remotes = _read(["remote"], root)
     status.remotes = [line.strip() for line in (remotes or "").splitlines() if line.strip()]
+    status.local_only = local_only(root)
+    status.push_remote = _push_remote(root, status.branch, status.remotes)
     stashes = _read(["stash", "list", "--format=%gd"], root)
     status.stashes = len([line for line in (stashes or "").splitlines() if line.strip()])
     if not status.unborn:
@@ -597,10 +601,24 @@ def _remotes(root: Path) -> list[str]:
     return [line.strip() for line in (_read(["remote"], root) or "").splitlines() if line.strip()]
 
 
+def _push_remote(root: Path, branch: str, remotes: list[str]) -> str:
+    """Use Git's own push-remote selection, including triangular workflows."""
+    if not remotes:
+        return ""
+    if branch:
+        result = _read(
+            ["for-each-ref", "--format=%(push:remotename)", f"refs/heads/{branch}"], root
+        )
+        if result and result.strip():
+            return result.strip() if result.strip() in remotes else ""
+    return "origin" if "origin" in remotes else remotes[0]
+
+
 def fetch(
     folder: str | Path, *, remote: str = "", prune: bool = False, all_remotes: bool = False
 ) -> None:
     root = repository_root(folder)
+    require_remote_access(root)
     args = ["fetch"]
     if prune:
         args.append("--prune")
@@ -618,6 +636,7 @@ def pull(folder: str | Path, *, rebase: bool = False, remote: str = "", branch: 
     then show under Merge Changes, the same as in a terminal.
     """
     root = repository_root(folder)
+    require_remote_access(root)
     if not _current_branch(root):
         raise GitError("Check out a branch before pulling.", code="detached")
     args = ["pull", "--rebase" if rebase else "--no-rebase"]
@@ -638,9 +657,11 @@ def push(
     remote: str = "",
     force: bool = False,
     tags: bool = False,
+    reviewed_branch: str = "",
 ) -> str:
     """Push the current branch; the first push (or ``remote``) sets the upstream."""
     root = repository_root(folder)
+    require_remote_access(root)
     branch = _current_branch(root)
     if not branch:
         raise GitError("Check out a branch before pushing.", code="detached")
@@ -648,17 +669,31 @@ def push(
     if not remotes:
         raise GitError("This repository has no remote to push to.", code="no_remote")
     upstream = _upstream(root)
+    if reviewed_branch:
+        # Send just the reviewed ref. A configured push refspec could otherwise send more.
+        if branch != reviewed_branch or not remote or remote not in remotes or remote.startswith("-"):
+            raise GitError("Review the branch and destination again.", code="changed")
+        ref = f"refs/heads/{branch}"
+        options = [] if upstream else ["--set-upstream"]
+        _ok(
+            ["push", *options, remote, f"{ref}:{ref}"],
+            root,
+            what="push",
+            timeout=_NETWORK_TIMEOUT_S,
+            code="network",
+        )
+        return f"{remote}/{branch}"
     args = ["push"]
     if force:
         args.append("--force-with-lease")
     if tags:
         args.append("--follow-tags")
+    target = _remote_name(root, remote) if remote else _push_remote(root, branch, remotes)
+    if not target or target.startswith("-"):
+        raise GitError("The configured push remote is unavailable.", code="no_remote")
     if upstream and not remote:
         _ok(args, root, what="push", timeout=_NETWORK_TIMEOUT_S, code="network")
-        return upstream
-    target = (
-        _remote_name(root, remote) if remote else ("origin" if "origin" in remotes else remotes[0])
-    )
+        return upstream if upstream.startswith(target + "/") else f"{target}/{branch}"
     _ok(
         [*args, "--set-upstream", target, branch],
         root,
@@ -671,6 +706,7 @@ def push(
 
 def push_tags(folder: str | Path, *, remote: str = "") -> None:
     root = repository_root(folder)
+    require_remote_access(root)
     remotes = _remotes(root)
     if not remotes:
         raise GitError("This repository has no remote to push to.", code="no_remote")

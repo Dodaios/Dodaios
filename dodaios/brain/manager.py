@@ -324,13 +324,8 @@ _MAIN_BRAIN_FALLBACK_PROVIDER_ORDER: tuple[str, ...] = (
     "litellm",
 )
 
-# Human-readable display names for each brain provider id. Used to tell the
-# answering LLM which provider/model it is embodying this turn (the system
-# prompt never carried this before, so a "which model are you?" question got a
-# guessed answer that defaulted to "Gemini" — forensic 2026-06-20, voice session
-# 15:15: Grok was live and answering, yet Jarvis claimed to be Gemini). Kept
-# self-contained in the brain layer (no UI-catalog import — that would invert the
-# layer dependency) and defensive: an unmapped id degrades to a readable label.
+# Keep provider labels independent of the UI catalog so the brain can identify
+# the actual model answering the current turn even on a headless installation.
 _PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "claude-api": "Anthropic Claude",
     "openai": "OpenAI GPT",
@@ -2172,8 +2167,12 @@ _CORE_CONTRACT = (
     "never supply its answer yourself; say what was blocked and why.\n"
     "Research and fresh facts (news, prices, weather): search_web, never cli_*; cli_* "
     "and plugin tools act on the user's own accounts; evergreen knowledge needs no tool. "
-    "Work for one of your agents: delegate_to_agent; spawn_worker only for heavy "
-    "background work the user asked for.\n"
+    "Clear code, UI, bugfix, or feature requests for the user's project (including "
+    "annotated bug/UI screenshots): delegate directly to a coding agent without waiting "
+    "for 'spawn an agent' (never auto-spawn for pure questions, small talk, explicit "
+    "thinking out loud, or sensitive external actions). Work for one of your team "
+    "agents: delegate_to_agent; spawn_worker only for heavy background work the user "
+    "asked for.\n"
     "Dodaios's own settings (wake phrase, voice, providers, language, restart) are yours "
     "to change: its command tools such as `brain-switch` or `wake-word-set`, "
     "`set_config_value` for a plain key, `cli_jarvisctl` as the fallback."
@@ -5759,11 +5758,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if target_bus is None:
             return
 
-        async def _on_tools_changed(ev: BrainToolsChanged) -> None:
-            log.info("BrainToolsChanged received (reason=%s); refreshing tools", ev.reason)
-            await self.refresh_tools_async()
+        from dodaios.brain.manager_parts.tools_debounce import make_debounced_tools_handler
 
-        target_bus.subscribe(BrainToolsChanged, _on_tools_changed)
+        target_bus.subscribe(BrainToolsChanged, make_debounced_tools_handler(self.refresh_tools_async))
         target_bus.subscribe(AnnouncementRequested, self._on_cu_tool_completion)
 
         async def _on_secret_configured(ev: SecretConfigured) -> None:

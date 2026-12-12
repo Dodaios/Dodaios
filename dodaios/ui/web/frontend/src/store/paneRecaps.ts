@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { fetchTerminalRecaps, type TerminalRecap } from "@/lib/agenticIdeApi";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
@@ -24,8 +25,29 @@ import { sessionTitle } from "@/components/agentic/sessionTitle";
 const RECAP_POLL_MS = 8000;
 /** Spread so several windows never fire on the same tick (AP-33). */
 const RECAP_JITTER_MS = 1500;
+const MAX_CACHED_WORKSPACES = 16;
 
 type RecapsByName = Record<string, TerminalRecap>;
+
+function recapsEqual(a: RecapsByName | undefined, b: RecapsByName): boolean {
+  if (!a) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysB) {
+    const prev = a[key];
+    const next = b[key];
+    if (
+      !prev ||
+      prev.recap !== next.recap ||
+      prev.source !== next.source ||
+      prev.name !== next.name
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 interface PaneRecapsState {
   /** The workspace the last answer was for, and its titles by pane name. */
@@ -52,11 +74,26 @@ export const usePaneRecapsStore = create<PaneRecapsState>((set) => ({
       const byName: RecapsByName = {};
       for (const row of answer.terminals) byName[row.name] = row;
       const id = answer.workspace_id;
-      set((state) => ({
-        workspaceId: id,
-        byName,
-        byWorkspace: { ...state.byWorkspace, [id]: byName },
-      }));
+      set((state) => {
+        if (state.workspaceId === id && recapsEqual(state.byName, byName)) {
+          return state;
+        }
+        const nextByWorkspace: Record<string, RecapsByName> = {
+          ...state.byWorkspace,
+          [id]: byName,
+        };
+        const wsKeys = Object.keys(nextByWorkspace);
+        if (wsKeys.length > MAX_CACHED_WORKSPACES) {
+          for (const oldKey of wsKeys.slice(0, wsKeys.length - MAX_CACHED_WORKSPACES)) {
+            if (oldKey !== id) delete nextByWorkspace[oldKey];
+          }
+        }
+        return {
+          workspaceId: id,
+          byName,
+          byWorkspace: nextByWorkspace,
+        };
+      });
     } catch {
       /* keep the last titles; the next tick tries again */
     }
@@ -84,10 +121,19 @@ function frontWorkspace(): string | undefined {
 
 function schedule(): void {
   if (timer !== null) window.clearTimeout(timer);
+  timer = null;
+  if (watchers <= 0 || isWindowPaused() || document.hidden) return;
   timer = window.setTimeout(tick, RECAP_POLL_MS + Math.random() * RECAP_JITTER_MS);
 }
 
 function tick(): void {
+  if (isWindowPaused() || document.hidden) {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    return;
+  }
   if (isSectionOnScreen("agentic-ide")) {
     void usePaneRecapsStore.getState().load(frontWorkspace());
   }
@@ -114,9 +160,20 @@ export function usePaneRecapPoll(): void {
       const offSection = useEventStore.subscribe((state, previous) => {
         if (state.activeSection === "agentic-ide" && previous.activeSection !== "agentic-ide") tick();
       });
+      const offActivity = subscribeWindowActivity(() => {
+        if (isWindowPaused() || document.hidden) {
+          if (timer !== null) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+        } else if (watchers > 0 && timer === null) {
+          tick();
+        }
+      });
       unsubscribe = () => {
         offWorkspace();
         offSection();
+        offActivity();
       };
     }
     return () => {

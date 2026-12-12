@@ -319,6 +319,7 @@ def test_the_shell_uninstaller_names_every_credential_service() -> None:
     ("definition", "expected"),
     [
         ("AppName", branding.LAUNCHER_ENTRY_NAME),
+        ("AppUserModelId", branding.WINDOWS_APP_USER_MODEL_ID),
         ("GuiExeName", branding.WINDOWS_BRANDED_LAUNCHER_FILE_NAME),
         ("CliExeName", f"{branding.CLI_COMMAND_NAME}.exe"),
         ("LegacyCliExeName", f"{branding.LEGACY_CLI_COMMAND_NAMES[0]}.exe"),
@@ -347,6 +348,11 @@ def test_the_windows_installer_retires_the_earlier_shortcuts_and_keeps_its_ident
     # The setup's product name is what the SignPath artifact configuration
     # checks (docs/code-signing-policy.md): it stays until that pin moves.
     assert "VersionInfoProductName={#SignedProductName}" in script
+    # Start-Menu and Desktop shortcuts carry the exact same AppUserModelID as
+    # the Electron window so Windows merges pinned and running taskbar icons.
+    icons = script.split("\n[Icons]\n", 1)[1].split("\n[", 1)[0]
+    assert 'AppUserModelID: "{#AppUserModelId}"' in icons
+    assert icons.count('AppUserModelID: "{#AppUserModelId}"') == 2
     policy = _read("docs/code-signing-policy.md")
     signed = re.search(r'#define SignedProductName "([^"]+)"', script)
     assert signed is not None and f'product-name="{signed.group(1)}"' in policy

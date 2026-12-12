@@ -75,6 +75,7 @@ class _SendState:
     routine_run: bool
     author: dict[str, str] | None
     background_result: bool
+    reply_to: dict[str, Any] | None = None
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
     # The reservation: written once, by the reservation phase, never rebound afterwards.
@@ -247,6 +248,7 @@ class SendMixin(_HostBase):
         routine_run: bool = False,
         author: dict[str, str] | None = None,
         background_result: bool = False,
+        reply_to: dict[str, Any] | None = None,
     ) -> str:
         """Persist the person's message and start the turn. Returns turn_id.
 
@@ -299,6 +301,7 @@ class SendMixin(_HostBase):
             routine_run,
             author,
             background_result,
+            reply_to,
         )
         if await self._send_admit(st):
             return ""
@@ -314,6 +317,9 @@ class SendMixin(_HostBase):
         except BaseException:
             if self._running.get(session_id) is st.run:
                 self._running.pop(session_id, None)
+            from dodaios.core.power_awake import release_turn_awake
+
+            release_turn_awake(st.turn_id)
             st.run.ready.set()
             raise
         st.run.ready.set()
@@ -536,6 +542,9 @@ class SendMixin(_HostBase):
             raise ValueError("empty message")
         # What the turn receives; ``text`` stays what the person typed so the
         # timeline shows their sentence rather than a page of extracted PDF.
+        from dodaios.agent_chat.reply_context import normalize_reply_to
+
+        st.reply_to = normalize_reply_to(st.reply_to)
         st.prompt_text = st.text
         st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
 
@@ -582,6 +591,13 @@ class SendMixin(_HostBase):
                 st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
                 if st.display_text is None:
                     st.display_text = st.text
+        if st.reply_to:
+            from dodaios.agent_chat.reply_context import compose_reply_prompt
+
+            st.prompt_text = compose_reply_prompt(st.prompt_text, st.reply_to)
+            st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
+            if st.display_text is None:
+                st.display_text = st.text
 
     async def _send_attach_pictures(self, st: _SendState) -> None:
         """Pictures go to the model or the CLI directly, and the lead chat registers them."""
@@ -597,15 +613,21 @@ class SendMixin(_HostBase):
             # file path stays in the text for the CLI's tools. A turn in a
             # provider cloud, or Codex on a connected computer, cannot take
             # this computer's picture: it keeps the description instead.
-            if plain_chat.native_images_reach(
-                st.selected_runner or _s.session_runner(st.session),
-                str(getattr(st.session, "computer_id", "") or ""),
-            ):
+            runner = st.selected_runner or _s.session_runner(st.session)
+            computer_id = str(getattr(st.session, "computer_id", "") or "")
+            if plain_chat.native_images_reach(runner, computer_id):
                 found = await asyncio.to_thread(
                     plain_chat.image_paths, st.session.cwd, st.attached, limit=None
                 )
                 st.images = tuple(str(path) for path in found)
                 native_pictures = bool(st.images)
+            elif plain_chat.acp_images_reach(runner, computer_id):
+                # ACP agents receive image blocks only if they advertise
+                # ``promptCapabilities.image``; keep descriptions/notes intact.
+                found = await asyncio.to_thread(
+                    plain_chat.image_paths, st.session.cwd, st.attached, limit=None
+                )
+                st.images = tuple(str(path) for path in found)
         if native_pictures:
             st.attached = _s._seen_directly(st.session.cwd, st.attached, st.images)
             st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
@@ -616,21 +638,27 @@ class SendMixin(_HostBase):
             st.images = tuple(str(path) for path in found)
             if st.images:
                 st.prompt += "\n\n" + plain_chat.IMAGES_NOTE
+        st.visual_references = []
         if st.session.surface == "jarvis":
+            from dodaios.agent_chat.side_threads import conversation_of
+            from dodaios.core.image_references import register_chat_parent
+
+            canonical_id = conversation_of(self, st.session_id)
+            if canonical_id != st.session_id:
+                register_chat_parent(st.session_id, canonical_id)
             # Pictures of earlier messages keep their IDs, so the task the
             # person confirms a message after the screenshot still carries it.
             await asyncio.to_thread(self._refresh_picture_handoffs, st.session)
-        st.visual_references = []
-        if st.attached and st.session.surface == "jarvis":
-            st.visual_references = _s.chat_attachments.handoff_references(st.attached)
-            image_context = await asyncio.to_thread(
-                _s.chat_attachments.handoff_context,
-                st.session.cwd,
-                st.attached,
-                session_id=st.session_id,
-            )
-            if image_context:
-                st.prompt += "\n\n" + image_context
+            if st.attached:
+                st.visual_references = _s.chat_attachments.handoff_references(st.attached)
+                image_context = await asyncio.to_thread(
+                    _s.chat_attachments.handoff_context,
+                    st.session.cwd,
+                    st.attached,
+                    session_id=st.session_id,
+                )
+                if image_context:
+                    st.prompt += "\n\n" + image_context
 
     async def _send_screen_reference(self, st: _SendState) -> None:
         """With Screen Context on, "this" in a typed lead message is what is on screen."""
@@ -720,6 +748,9 @@ class SendMixin(_HostBase):
 
         self._preparing.pop(session_id, None)
         self._running[session_id] = st.run
+        from dodaios.core.power_awake import acquire_turn_awake
+
+        acquire_turn_awake(st.turn_id)
 
     # ------------------------------------------------- send: announce the turn
 
@@ -765,6 +796,9 @@ class SendMixin(_HostBase):
             finally:
                 if self._running.get(session_id) is st.run:
                     self._running.pop(session_id, None)
+                from dodaios.core.power_awake import release_turn_awake
+
+                release_turn_awake(st.turn_id)
                 st.run.ready.set()
                 from dodaios.core.tool_read_only import set_chat_read_only
 
@@ -839,6 +873,9 @@ class SendMixin(_HostBase):
                 session_id, st.incoming.message_id, "delivered", turn_id=st.turn_id
             )
         else:
+            from dodaios.agent_chat.reply_context import reply_receipt
+
+            receipt = reply_receipt(st.reply_to)
             await self._emit(
                 session_id,
                 _s.make_event(
@@ -854,6 +891,7 @@ class SendMixin(_HostBase):
                         ),
                         **({"origin": _s.BACKGROUND_ORIGIN} if st.background_result else {}),
                         **({"author": dict(st.author)} if st.author else {}),
+                        **({"reply_to": receipt} if receipt else {}),
                         **(
                             {"tool_choices": [row.model_dump(mode="json") for row in st.selected]}
                             if st.selected
@@ -882,6 +920,15 @@ class SendMixin(_HostBase):
                     },
                 ),
             )
+            fresh = self.store.get_session(session_id)
+            if fresh is not None:
+                st.session = _s.replace(
+                    st.session,
+                    title=fresh.title,
+                    message_count=fresh.message_count,
+                    preview=fresh.preview,
+                    cli_title=fresh.cli_title,
+                )
         st.turn_started_emitted = True
         await self._emit(
             session_id,
@@ -1010,6 +1057,8 @@ class SendMixin(_HostBase):
             ),
             history_start=st.history_start,
         )
+        if getattr(st.session, "pending_handover", ""):
+            self.store.update_session(session_id, pending_handover="")
 
     # ------------------------------------------------- send: the turn task
 
@@ -1034,6 +1083,15 @@ class SendMixin(_HostBase):
             if completion is not None
             else st.handle
         )
+        fast_ack = self._start_fast_ack(st)
+        if fast_ack is not None:
+            upstream_emit = run_handle.emit
+
+            async def _emit_with_fast_ack(event: dict[str, Any]) -> None:
+                fast_ack.on_event(event)
+                await upstream_emit(event)
+
+            run_handle = _s.replace(run_handle, emit=_emit_with_fast_ack)
 
         async def run_attempt(active_handle: TurnHandle, run_prompt: str) -> None:
             await self._send_attempt(st, active_handle, run_prompt)
@@ -1096,7 +1154,45 @@ class SendMixin(_HostBase):
                 ),
             )
         finally:
+            if fast_ack is not None:
+                await fast_ack.close()
             await self._send_turn_cleanup(st, origin, origin_token)
+
+    def _start_fast_ack(self, st: _SendState) -> Any:
+        """Start a fast confirmation bubble for direct Dodaios Chat turns."""
+        if not st.lead_contract or st.background_result:
+            return None
+        from dodaios.agent_chat.fast_ack import FastAckGuard, should_fast_ack
+
+        sample = st.display_text if st.display_text is not None else st.text
+        if not should_fast_ack(sample):
+            return None
+        from dodaios.agent_chat.runner_brain import brain_manager
+
+        async def _emit_ack(line: str) -> None:
+            await self._emit(
+                st.session_id,
+                _s.make_event(
+                    "assistant_text",
+                    {
+                        "turn_id": st.turn_id,
+                        "message_id": f"fast-ack-{st.turn_id[:12]}",
+                        "text": line,
+                        "fast_ack": True,
+                    },
+                ),
+            )
+
+        guard = FastAckGuard(
+            text=sample,
+            language=st.output_language or "",
+            emit_ack=_emit_ack,
+            cancel_event=st.run.cancel,
+            brain=brain_manager(),
+            agent_brand=self._assistant_name(),
+        )
+        guard.start()
+        return guard
 
     def _send_turn_origin(self, st: _SendState) -> _s.ChatTurn:
         """Who or what caused this turn, as the trace and the completion hooks read it."""
@@ -1269,10 +1365,17 @@ class SendMixin(_HostBase):
             # conversation and only when it differs from what that
             # conversation was last handed ([rsi] repo_index).
             repo_note = ""
+            coding_note = ""
             if not side_threads.is_side_thread(self, st.session_id):
                 from dodaios.rsi.repo_cards import cli_note
 
                 repo_note = cli_note(st.session_id, st.text)
+                if st.lead_pre is not None and not active_handle.continuation:
+                    from dodaios.agentic_ide.default_selection import coding_agents_health_note
+
+                    coding_note = await asyncio.to_thread(
+                        coding_agents_health_note, service=self, troubled_only=True
+                    )
             background = "\n\n".join(
                 note
                 for note in (
@@ -1280,6 +1383,7 @@ class SendMixin(_HostBase):
                     side_threads.context_note(self, st.session_id),
                     side_threads.running_note(self, st.session_id),
                     repo_note,
+                    coding_note,
                 )
                 if note
             )
@@ -1327,6 +1431,42 @@ class SendMixin(_HostBase):
         except Exception:  # noqa: BLE001  # broad-except: the move waits on; the next send makes it
             _s.log.exception("agent chat: waiting move of %s failed", session_id)
 
+    async def _capture_turn_checkpoint(self, st: _SendState, cwd: str) -> None:
+        """Best-effort per-turn git checkpoint on coding threads with a local cwd."""
+        if st.session.surface != "agent" or not cwd or st.run.detached:
+            return
+        try:
+            from dodaios.agentic_ide.turn_checkpoints import capture_turn_checkpoint
+
+            checkpoint = await asyncio.to_thread(
+                capture_turn_checkpoint, cwd, st.session_id, st.turn_id
+            )
+            if checkpoint is None:
+                return
+            await self._emit(
+                st.session_id,
+                _s.make_event(
+                    "checkpoint_created",
+                    {
+                        "turn_id": checkpoint.turn_id,
+                        "ref": checkpoint.ref,
+                        "commit": checkpoint.commit,
+                        "files_changed": checkpoint.files_changed,
+                    },
+                ),
+            )
+        except Exception:  # noqa: BLE001 — checkpoint failure must never break turn cleanup
+            _s.log.exception("agent chat: turn checkpoint failed for %s", st.turn_id)
+
+    def _clear_turn_requests(self, session_id: str) -> None:
+        """Close requests only while the ending turn still owns the session."""
+        for aid in self.pending_approvals(session_id):
+            fut = self._approvals.pop(aid, None)
+            self._approval_session.pop(aid, None)
+            if fut is not None and not fut.done():
+                fut.set_result("cancel")
+        self._cancel_questions(session_id)
+
     async def _send_turn_cleanup(
         self, st: _SendState, origin: _s.ChatTurn, origin_token: Token[_s.ChatTurn | None]
     ) -> None:
@@ -1338,9 +1478,16 @@ class SendMixin(_HostBase):
 
             await stop_chat_browser(session_id)
         if self._running.get(session_id) is st.run:
+            # After the first await a new turn may already own the session's cards.
+            self._clear_turn_requests(session_id)
             self._running.pop(session_id, None)
+        from dodaios.core.power_awake import release_turn_awake
+
+        release_turn_awake(turn_id)
         await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
+        checkpoint_cwd = (stored_session.cwd if stored_session else st.session.cwd) or ""
+        await self._capture_turn_checkpoint(st, checkpoint_cwd)
         st.set_chat_read_only(
             session_id,
             bool(stored_session and stored_session.permission_mode in ("plan", "read-only")),
@@ -1351,24 +1498,31 @@ class SendMixin(_HostBase):
             # The summary of a long conversation is written now, in the
             # background, so the next turn does not wait for it.
             _s.lead_compaction.schedule_after_turn(self, st.session)
-        for aid in self.pending_approvals(session_id):
-            fut = self._approvals.pop(aid, None)
-            self._approval_session.pop(aid, None)
-            if fut is not None and not fut.done():
-                fut.set_result("cancel")
-        self._cancel_questions(session_id)
+        await self._send_turn_finish_hooks(st, origin)
+
+    async def _send_turn_finish_hooks(self, st: _SendState, origin: _s.ChatTurn) -> None:
+        if st.run.detached:
+            return
+        session_id = st.session_id
+        turn_id = st.turn_id
         if (
             st.kit.turn_prompts
             and origin.direct_user
             and st.control_runner is None
             and not st.native_goal
-            and not st.run.detached
         ):
             try:
                 await self._open_turn_prompts(session_id, turn_id, st.runner)
-            except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
+            except Exception:  # broad-except: a missing card leaves the reply readable
                 _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+        try:
+            await self._open_turn_drafts(session_id, turn_id)
+        except Exception:  # broad-except: a missing draft card leaves the reply readable
+            _s.log.exception("agent chat: end-of-turn draft card failed for %s", turn_id)
         if hasattr(self, "_controls"):
             await self._controls.turn_completed(
                 session_id, turn_id, origin.user_text, origin.direct_user, st.read_only
             )
+        from dodaios.agent_chat import send_queue
+
+        send_queue.wake(self, session_id)

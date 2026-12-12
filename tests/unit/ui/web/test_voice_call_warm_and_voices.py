@@ -139,3 +139,61 @@ def test_picking_a_live_voice_rewrites_the_profile(app, monkeypatch) -> None:
         body = client.put("/api/voice/voices", json={"voice": "quartz"}).json()
     assert body["applies"] == "next_call"
     assert saved and saved[0].voice == "quartz"
+
+
+def test_voice_path_defaults_to_realtime_when_retired_mode_field_is_absent() -> None:
+    modern_cfg = SimpleNamespace(
+        voice=SimpleNamespace(),
+        brain=SimpleNamespace(realtime=SimpleNamespace(provider="gemini-live")),
+    )
+    assert routes._voice_path(modern_cfg, None) == ("realtime", "gemini-live")
+    modern_live = SimpleNamespace(
+        voice=SimpleNamespace(),
+        brain=SimpleNamespace(realtime=SimpleNamespace(provider="openai-live-subscription")),
+    )
+    assert routes._voice_path(modern_live, None) == ("live", "openai-live-subscription")
+
+
+def test_gemini_subscription_voices_read_and_write_google_call_options(
+    app, monkeypatch
+) -> None:
+    from dodaios.core import google_access
+
+    saved: list[google_access.CallOptions] = []
+    nudged: list[bool] = []
+    app.state.config = SimpleNamespace(
+        voice=SimpleNamespace(),
+        brain=SimpleNamespace(realtime=SimpleNamespace(provider="gemini-live")),
+        google=SimpleNamespace(
+            live_access="subscription",
+            live_voice="Fola",
+            live_interruptions=True,
+            live_speed=1.1,
+            live_thinking_model="",
+            live_instructions="",
+        ),
+    )
+    monkeypatch.setattr(google_access, "set_call_options", lambda opts: saved.append(opts))
+    monkeypatch.setattr(
+        "dodaios.speech.google_call_standby.standby.nudge",
+        lambda immediate=False: nudged.append(bool(immediate)),
+    )
+    with TestClient(app) as client:
+        listed = client.get("/api/voice/voices").json()
+        assert listed["path"] == "realtime"
+        assert listed["provider"] == "gemini-live"
+        assert listed["current"] == "Fola"
+        assert listed["applies"] == "next_call"
+        assert [v["id"] for v in listed["voices"]] == list(google_access.VOICES)
+        assert client.put("/api/voice/voices", json={"voice": "Puck"}).status_code == 422
+        updated = client.put("/api/voice/voices", json={"voice": "Arlo"}).json()
+    assert updated == {
+        "ok": True,
+        "path": "realtime",
+        "provider": "gemini-live",
+        "voice": "Arlo",
+        "applies": "next_call",
+    }
+    assert saved and saved[0].voice == "Arlo" and saved[0].interruptions is True
+    assert app.state.config.google.live_voice == "Arlo"
+    assert nudged == [True]

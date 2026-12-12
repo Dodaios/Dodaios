@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useThreadActionsHost } from "@/store/threadActionsHost";
+import { ThreadActions } from "./ThreadActions";
 import { Check, ChevronDown, FolderGit2, GitBranch, Loader2 } from "lucide-react";
 import type { ContextReading } from "@/components/agentchat/reduce";
 import type { AgentChatProvider } from "@/lib/agentChatApi";
@@ -10,6 +13,7 @@ import { useEventStore } from "@/store/events";
 import { fill, useT } from "@/i18n";
 import { ThreadContextRing } from "./ThreadContextRing";
 import { ThreadFolderChip } from "./ThreadFolderChip";
+import { RemoteCopy } from "../RemoteCopy";
 import { ThreadMachineChip } from "./ThreadMachineChip";
 import { ThreadPlanUsage } from "./ThreadPlanUsage";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSearch, ThreadPopover } from "./ThreadPopover";
@@ -21,20 +25,32 @@ const BUTTON = "flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs 
 
 /** The repository state behind a folder, refreshed when the folder changes and on demand. */
 export function useGitInfo(folder: string): { info: GitRepoInfo | null; loading: boolean; refresh: () => void } {
-  const [info, setInfo] = useState<GitRepoInfo | null>(null);
+  // Instance-scoped SWR cache keeps the branch chip painted on frame 1 when
+  // switching between threads across folders/worktrees without leaking state across mounts.
+  const cacheRef = useRef<Map<string, GitRepoInfo>>(new Map());
+  const [reading, setReading] = useState<{ folder: string; info: GitRepoInfo | null }>({ folder: "", info: null });
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
-    if (!folder) { setInfo(null); return; }
+    if (!folder) { setReading({ folder: "", info: null }); return; }
     const controller = new AbortController();
     setLoading(true);
     inspectGit(folder, controller.signal)
-      .then((next) => { if (!controller.signal.aborted) setInfo(next); })
-      .catch(() => { if (!controller.signal.aborted) setInfo(null); })
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        cacheRef.current.set(folder, next);
+        setReading({ folder, info: next });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        cacheRef.current.delete(folder);
+        setReading({ folder, info: null });
+      })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [folder, nonce]);
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
+  const info = !folder ? null : reading.folder === folder ? reading.info : (cacheRef.current.get(folder) ?? null);
   return { info, loading, refresh };
 }
 
@@ -50,6 +66,8 @@ function sameRepo(a: string, b: string): boolean {
  * spent, and how full its context window is.
  */
 export function ThreadBranchBar({
+  caption = false,
+  remoteSessionId = "",
   folder,
   project,
   projects,
@@ -67,12 +85,15 @@ export function ThreadBranchBar({
   platform = "",
   contextSessionId = "",
   context,
+  contextBreakdownSupported = true,
   cloudRepo = "",
   onCloudRepo,
   cloudBranch = "",
   onCloudBranch,
   pendingMove = "",
 }: {
+  caption?: boolean;
+  remoteSessionId?: string;
   /** The thread's folder — the project's for a new thread. */
   folder: string;
   project: IdeProject | null;
@@ -99,6 +120,8 @@ export function ThreadBranchBar({
   contextSessionId?: string;
   /** The newest context reading of the thread's events. */
   context?: ContextReading;
+  /** Whether the runner supports headless per-category context breakdown. */
+  contextBreakdownSupported?: boolean;
   /** GitHub repository slug (owner/repo) targeted in cloud mode. */
   cloudRepo?: string;
   onCloudRepo?: (repo: string) => void;
@@ -110,6 +133,7 @@ export function ThreadBranchBar({
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
+  const host = useThreadActionsHost();
   const { info, loading, refresh } = useGitInfo(folder);
   const [menu, setMenu] = useState<"branch" | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -120,6 +144,8 @@ export function ThreadBranchBar({
 
   const repo = Boolean(info?.is_repo);
   const isCloud = isCloudTarget(computerId);
+  const [review, setReview] = useState(false);
+  useEffect(() => setReview(false), [remoteSessionId, computerId]);
   const effectiveCloudRepo = (cloudRepo || info?.github_repo || "").trim();
 
   // Fetch remote GitHub branches when targeting a GitHub repo in cloud mode.
@@ -211,9 +237,18 @@ export function ThreadBranchBar({
   // Hangs under the composer card: tucked 16 px beneath it, narrower by the
   // card's corner radius on each side, its own corners rounded at the bottom.
   return <div className="relative mx-auto -mt-4 flex w-[calc(100%-2.75rem)] select-none items-center gap-2 rounded-b-2xl border border-t-0 border-border bg-sidebar pb-1 pe-2 ps-1 pt-5" data-testid="thread-branch-bar">
+    {caption && host && folder && project && createPortal(
+      <ThreadActions key={folder} folder={folder} projectPath={project.path} info={info} refresh={refresh} locked={locked || switching} />,
+      host,
+    )}
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
       <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked}
         provider={provider} pendingMove={pendingMove} className={BUTTON} />
+      {remoteSessionId && computerId && !isCloud && <>
+        <button type="button" className={BUTTON} title={t("computers.remote_files")} aria-label={t("computers.remote_files")}
+          onClick={() => setReview(true)}><FolderGit2 className="size-3.5" /></button>
+        {review && <RemoteCopy key={remoteSessionId} owner={{ session_id: remoteSessionId, computer_id: computerId }} onClose={() => setReview(false)} />}
+      </>}
       <ThreadFolderChip folder={folder} project={project} projects={projects} info={info} draft={draft}
         onProject={onProject} onConnect={onConnect} className={BUTTON}
         isCloud={isCloud} cloudRepo={effectiveCloudRepo} onCloudRepo={onCloudRepo} />
@@ -228,7 +263,7 @@ export function ThreadBranchBar({
       </button>}
     </div>
     <ThreadPlanUsage platform={platform} className={BUTTON} />
-    {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} className={BUTTON} />}
+    {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} breakdownSupported={contextBreakdownSupported} className={BUTTON} />}
     {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
       className={cn(BUTTON, "shrink-0", checkout === "worktree" && "bg-secondary text-foreground")}
       title={t("ide_threads.worktree_toggle_title")}

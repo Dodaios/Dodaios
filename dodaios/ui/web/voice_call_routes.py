@@ -373,7 +373,16 @@ def _voice_path(cfg: Any, pipeline: Any) -> tuple[str, str]:
         if not mode:
             mode = str(status.get("configured_mode") or "")
     if not mode:
-        mode = str(getattr(getattr(cfg, "voice", None), "mode", "") or "pipeline")
+        configured_mode = str(getattr(getattr(cfg, "voice", None), "mode", "") or "").strip()
+        if configured_mode:
+            mode = configured_mode
+        else:
+            realtime = getattr(getattr(cfg, "brain", None), "realtime", None)
+            mode = (
+                "realtime"
+                if str(getattr(realtime, "provider", "") or "").strip()
+                else "pipeline"
+            )
     if mode != "realtime":
         return "tts", ""
     if not provider:
@@ -424,6 +433,17 @@ def voice_voices(request: Request) -> dict[str, Any]:
             "current": current, "default": "", "applies": "next_call",
         }
     if path == "realtime":
+        from dodaios.core.google_access import VOICES, call_options, subscription_selected
+
+        if subscription_selected(cfg):
+            return {
+                "path": path,
+                "provider": provider,
+                "voices": [{"id": name, "label": name} for name in VOICES],
+                "current": call_options(cfg).voice,
+                "default": "",
+                "applies": "next_call",
+            }
         from dodaios.brain.model_catalog import REALTIME_VOICES
         from dodaios.ui.web.provider_routes import _current_realtime_selection
 
@@ -484,6 +504,42 @@ async def voice_voices_set(body: VoiceChoice, request: Request) -> dict[str, Any
             "voice": voice, "applies": "next_call",
         }
     if path == "realtime":
+        from dodaios.core.google_access import (
+            VOICES,
+            call_options,
+            set_call_options,
+            subscription_selected,
+        )
+
+        if subscription_selected(cfg):
+            if voice not in VOICES:
+                raise HTTPException(status_code=422, detail="unknown-voice")
+            from dataclasses import replace
+
+            updated = replace(call_options(cfg), voice=voice)
+            try:
+                set_call_options(updated)
+            except (OSError, ValueError) as exc:
+                log.warning("Gemini subscription voice not saved (%s)", type(exc).__name__)
+                raise HTTPException(status_code=500, detail="settings-not-saved") from exc
+            google = getattr(cfg, "google", None)
+            if google is not None:
+                google.live_voice = updated.voice
+            try:
+                from dodaios.speech.google_call_standby import standby
+
+                standby.nudge(immediate=True)
+            except Exception as exc:  # broad-except: standby refresh is best-effort
+                log.debug(
+                    "Google standby refresh after voice save skipped (%s)", type(exc).__name__
+                )
+            return {
+                "ok": True,
+                "path": path,
+                "provider": provider,
+                "voice": updated.voice,
+                "applies": "next_call",
+            }
         from dodaios.ui.web.provider_routes import RealtimeOptionsBody, set_realtime_options
 
         await set_realtime_options(provider, RealtimeOptionsBody(voice=voice), request)

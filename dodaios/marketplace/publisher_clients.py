@@ -63,6 +63,9 @@ ClientSource = Literal["publisher", "own", "catalog", "missing"]
 # GitHub is the "Personal Jarvis" OAuth App owned by the PersonalJarvis
 # organisation: Device Flow enabled, non-expiring user tokens, no client secret
 # (the device flow never sends one).
+# GitLab is the shared non-confidential PKCE application on gitlab.com:
+# loopback PKCE on http://127.0.0.1:3126/oauth/callback with `api` scope, no
+# client secret, no broker required.
 # Google is the "Personal Jarvis" Desktop client: loopback PKCE on the plugins'
 # fixed 127.0.0.1 ports. Its token endpoint still refuses a code exchange or
 # refresh without the client secret, so the family uses a token broker below.
@@ -72,12 +75,17 @@ ClientSource = Literal["publisher", "own", "catalog", "missing"]
 # Figma is the "Personal Jarvis" Figma OAuth app: loopback PKCE on
 # http://127.0.0.1:3127/oauth/callback. Its token and refresh endpoints take
 # the client secret in a Basic header, so the family uses a token broker.
+# X is the shared confidential OAuth 2.0 app: loopback PKCE on
+# http://127.0.0.1:43891/oauth/callback. Its token and refresh endpoints take
+# the client secret in a Basic header, so the family uses a token broker.
 SHIPPED_PUBLIC_CLIENT_IDS: dict[str, str] = {
     "figma": "QnSTQR5QK5hAOjxBmp6sIY",
     "github": "Ov23liaA2KfHbfVOelcx",
+    "gitlab": "eb412713df7e5147c42a07edcfc3ace45d1268d736897250d45fefb179ba9a45",
     "google": "940985062784-4t8h10q3ggt6b1317ajjb9u0eriop2m7.apps.googleusercontent.com",
     "microsoft": "1986efcb-f871-4ffa-8df7-64c04dd3ab56",
     "slack": "11871821947191.12101850377302",
+    "x": "VzZDdXczS1FXLXdQMDlzUE5wSkg6MTpjaQ",
 }
 
 
@@ -97,7 +105,7 @@ class TokenBroker:
     redirect_uri: str | None = None
 
 
-_BROKER_BASE = "https://token.personaljarvis.ai/oauth"
+_BROKER_BASE = "https://token.dodaios.ai/oauth"
 
 # Token brokers for shipped clients whose provider requires a client secret.
 # The broker is a small project-run Cloudflare Worker (source: the website
@@ -120,6 +128,7 @@ SHIPPED_TOKEN_BROKERS: dict[str, TokenBroker] = {
         token_url=f"{_BROKER_BASE}/slack/token",
         redirect_uri=f"{_BROKER_BASE}/slack/callback",
     ),
+    "x": TokenBroker(token_url=f"{_BROKER_BASE}/x/token"),
 }
 
 

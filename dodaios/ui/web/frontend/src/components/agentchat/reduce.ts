@@ -1,18 +1,24 @@
+import type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
+export type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
 import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
+import { hideDraftBlocks } from "./draftFence";
 import { hideMeetingPass } from "./meetingPass";
 import { receiptOf, type ToolReceipt } from "./toolReceipt";
 export type { ToolReceipt } from "./toolReceipt";
 import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActivity";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
+import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
+export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
-import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
+import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
+import { parseReplyTo, type ReplyToMeta } from "./replyTo";
 
-export { userAttachments, type UserAttachment };
+export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
 /**
  * Fold the agent-chat event log into the timeline the column renders.
@@ -48,6 +54,10 @@ export interface TextBlock {
    * message (`chronology.ts`). Absent on a block from before the field existed.
    */
   tsMs?: number;
+  /** Optional runner-declared phase (`"commentary"` = interim narration, not final output). */
+  phase?: "commentary";
+  /** Quoted earlier message when a steered user message replied to one. */
+  replyTo?: ReplyToMeta;
 }
 
 export interface ReasoningBlock {
@@ -83,67 +93,6 @@ export interface ApprovalState {
   edited?: ApprovalEdits;
 }
 
-/** One prepared answer on an agent's question card. */
-export interface QuestionOption {
-  label: string;
-  description: string;
-}
-
-/** How a question is answered: one option, any number of them, or own words. */
-export type QuestionKind = "single" | "multi" | "text";
-
-/** One question of a card. Option 0 is the agent's recommendation when `recommendedCount` > 0. */
-export interface QuestionItem {
-  question: string;
-  options: QuestionOption[];
-  recommendationReason: string;
-  /** `single` on older events. */
-  kind: QuestionKind;
-  /** The person may type their own answer (always true for `text`). */
-  allowCustom: boolean;
-  /** How many leading options are recommended: up to all but one for `multi`, else 1; 0 when none is. */
-  recommendedCount: number;
-}
-
-/**
- * What one question resolved to. `source`: `person`, `timeout` (nobody
- * answered in time), `skipped` (the agent was left to decide), `declined`
- * (the person skipped this one question), `message` (answered from the chat
- * composer), `moved_on` (the person wrote about something else), `cancelled`,
- * `unattended`, or `closed` (the turn ended without an answer).
- */
-export interface QuestionAnswerState {
-  /** What the agent reads; a multi answer holds one label per line. */
-  text: string;
-  optionIndex: number | null;
-  source: string;
-  /** The picked options of a multi answer. */
-  optionIndices?: number[];
-}
-
-/**
- * An agent's question card (dodaios/agent_chat/questions.py): a short series
- * the person answers one by one. Open questions take their recommendation
- * when nobody answers before `expiresMs`, which every answer pushes back.
- */
-export interface QuestionState {
-  questionId: string;
-  /** The agent asking, for the card's title; empty on older events. */
-  asker: string;
-  questions: QuestionItem[];
-  /** One slot per question; `null` while unanswered. */
-  answers: (QuestionAnswerState | null)[];
-  expiresMs: number | null;
-  /** The card no longer takes answers (resolved, or the turn ended). */
-  closed: boolean;
-  /**
-   * An end-of-turn card (dodaios/agent_chat/turn_prompts.py): the agent already
-   * stopped, and the answers go to it as the next message. It stays open after
-   * its turn ended and closes when the person starts another turn instead.
-   */
-  deferred?: boolean;
-}
-
 /** The tool an agent asks its question with — bare or behind an MCP prefix. */
 export const QUESTION_TOOL = "society_ask_user";
 /** Claude Code's own question tool, answered on the same card. */
@@ -152,36 +101,6 @@ export const CLAUDE_QUESTION_TOOL = "AskUserQuestion";
 export function isQuestionTool(name: string): boolean {
   return name === QUESTION_TOOL || name.endsWith(`__${QUESTION_TOOL}`) || name === CLAUDE_QUESTION_TOOL;
 }
-
-/**
- * An agent's secure credential field (dodaios/agent_chat/credential_requests.py).
- * The person pastes a secret that goes straight to the agent's vault; no event
- * ever carries the value. `status` is `null` until the person saves or declines.
- * Older event logs can also contain `timeout` or `cancelled` resolutions.
- */
-export interface CredentialState {
-  requestId: string;
-  asker: string;
-  /**
-   * `token`: one secret value. `login`: a website username and password
-   * (society/login_tool.py). `plugin` / `cli`: connect a service
-   * (society/connect_tool.py); then `env` is the plugin id or CLI name.
-   */
-  kind: CredentialKind;
-  /** The sign-in page of a `login` card. */
-  url: string;
-  env: string;
-  label: string;
-  description: string;
-  placeholder: string;
-  replace: boolean;
-  /** What a `token` field holds (`api_key`, `private_key` …); "" when the agent did not say. */
-  secretKind: string;
-  expiresMs: number | null;
-  status: string | null;
-}
-
-export type CredentialKind = "token" | "login" | "plugin" | "cli";
 
 /** The tool an agent asks for a credential with — bare or behind an MCP prefix. */
 export const CREDENTIAL_TOOL = "society_request_credential";
@@ -196,10 +115,8 @@ function credentialKind(raw: unknown): CredentialKind {
   return raw === "login" || raw === "plugin" || raw === "cli" ? raw : "token";
 }
 
-/** The call shows a card the person answers: a question or a credential field. */
 export function hasPersonCard(block: ToolBlock): boolean {
-  // An open approval is a card of its own too, so it stands off the rail.
-  return Boolean(block.question || block.credential || (block.approval && block.approval.decision === null));
+  return Boolean(block.question || block.credential || block.draft || (block.approval && block.approval.decision === null));
 }
 
 /** The call's card still waits for the person. */
@@ -231,6 +148,7 @@ export interface ToolBlock {
   question?: QuestionState;
   /** The secure credential field this call shows, when the agent asked for a secret. */
   credential?: CredentialState;
+  draft?: DraftState;
   /** When the call was made; a result without its own duration is timed from here. */
   startedMs: number;
   /** The sub-agent this call spawned, when the runner reported one (`subagent_*` events). */
@@ -306,6 +224,8 @@ export interface UserItem {
   teamEvent?: TeamEvent;
   /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
   memories?: readonly string[];
+  /** Earlier message the person explicitly replied to from the hover action bar. */
+  replyTo?: ReplyToMeta;
   tsMs: number;
 }
 
@@ -332,6 +252,8 @@ function teamEventOf(prompt: string): TeamEvent | undefined {
   const match = TEAM_FRAME.exec(prompt);
   return match ? TEAM_EVENTS[match[1]] : undefined;
 }
+
+export type { WaitingAgent };
 
 export interface TurnItem {
   type: "turn";
@@ -365,12 +287,16 @@ export interface TurnItem {
    * its seat to the next message and the result arrives in a turn of its own.
    */
   background?: string[];
+  /** Structured ids/names for `background` so parked waits can be deduplicated. */
+  backgroundAgents?: WaitingAgent[];
   /**
    * What a running turn waits on (`background_wait`): the agent ended its
    * message and the CLI wakes it again once its background tasks finish, or
    * the turn is held open until the agents it sent out report back.
    */
   waitingOn?: string[];
+  /** Structured ids/names for `waitingOn` so multi-turn waits can be deduplicated. */
+  waitingAgents?: WaitingAgent[];
   /** What runs beside the agent right now (`background_tasks`), also while it still writes. */
   backgroundTasks?: BackgroundTask[];
   /**
@@ -389,6 +315,8 @@ export interface TurnItem {
    * the assistant wrote that link into its words.
    */
   codingThreads?: CodingThreadRef[];
+  /** Per-turn git checkpoint saved when this turn finished (`checkpoint_created`). */
+  checkpoint?: { ref: string; commit: string; filesChanged: number };
 }
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
@@ -462,6 +390,8 @@ export const SIDE_THREAD_FINISHED = "side_thread_finished";
 export const ASIDE_ASKED = "aside_asked";
 /** `/clear` in a coding thread: the event its conversation starts over at, and the line that says so. */
 export const CONVERSATION_CLEARED = "conversation_cleared";
+/** In-place mid-thread runner/model switch divider event (`mid_thread_switch.py`). */
+export const RUNNER_SWITCHED = "runner_switched";
 export const ASIDE_ANSWERED = "aside_answered";
 export const ASIDE_DISMISSED = "aside_dismissed";
 
@@ -670,10 +600,11 @@ function updateQuestion(
 
 /** Attach a question to its tool row: the open ask call, else a row of its own. */
 /** A text block whose question block, if any, is hidden behind its card. */
-function textBlock(id: string, raw: string, tsMs?: number): TextBlock {
-  const text = hideMeetingPass(hideAskBlocks(raw));
+function textBlock(id: string, raw: string, tsMs?: number, phase?: "commentary"): TextBlock {
+  const text = hideMeetingPass(hideDraftBlocks(hideAskBlocks(raw)));
   const at = tsMs ? { tsMs } : {};
-  return text === raw ? { kind: "text", id, text, ...at } : { kind: "text", id, text, raw, ...at };
+  const tag = phase ? { phase } : {};
+  return text === raw ? { kind: "text", id, text, ...at, ...tag } : { kind: "text", id, text, raw, ...at, ...tag };
 }
 
 /**
@@ -855,16 +786,6 @@ function mapToolDeep(
     }
   }
   return null;
-}
-
-function parseEdited(raw: unknown): ApprovalEdits | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: ApprovalEdits = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const row = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-    if (row) out[key] = { before: str(row.before), after: str(row.after) };
-  }
-  return Object.keys(out).length ? out : null;
 }
 
 /** A row whose approval was never answered, closed as `expired` — its sub-agent's rows too. */
@@ -1058,7 +979,7 @@ const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed
  */
 const TURN_CONTENT_KINDS: ReadonlySet<string> = new Set([
   "assistant_text", "reasoning", "tool_call", "tool_result", "subagent_started",
-  "approval_required", "question_required", "credential_required", "plan_ready",
+  "approval_required", "question_required", "credential_required", "draft_required", "plan_ready",
 ]);
 
 function withOrphanTurn(tl: Timeline, ev: AgentChatEvent, seq: number, turnId: string): Timeline {
@@ -1111,7 +1032,8 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       ) };
 
     case "memories_used": return withAttachedMemories(base, turnId, p.lines);
-    case "user_message":
+    case "user_message": {
+      const replyTo = parseReplyTo(p.reply_to);
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.
       if (p.steered === true && turnId && findTurn(base.items, turnId) >= 0) {
@@ -1122,6 +1044,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             kind: "text", id: `${STEER_PREFIX}${seq || ev.ts_ms}`,
             text: typeof p.typed === "string" ? p.typed : str(p.text),
             ...(userAttachments(p.attachments).length > 0 ? { attachments: userAttachments(p.attachments) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             ...(ev.ts_ms ? { tsMs: ev.ts_ms } : {}),
           }],
         }));
@@ -1137,6 +1060,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(p.origin === "background" ? { origin: "background" as const } : {}),
             ...(messageAuthor(p.author) ? { author: messageAuthor(p.author) } : {}),
             ...(teamEventOf(str(p.text)) ? { teamEvent: teamEventOf(str(p.text)) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             // `typed` is the person's own sentence; `text` is the composed
             // prompt, which with files also holds the note and the file blocks
             // written for the model. Files sent without a sentence leave
@@ -1150,6 +1074,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           },
         ],
       };
+    }
 
     case "turn_started":
       return {
@@ -1179,24 +1104,20 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const id = str(p.message_id, "live");
       const delta = str(p.text);
       if (!delta) return base;
+      const phase = p.phase === "commentary" ? "commentary" : undefined;
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
-          (b) => b.kind === "text" && b.id === id,
-          (ex) => textBlock(id, (ex?.raw ?? ex?.text ?? "") + delta, ex?.tsMs ?? ev.ts_ms),
-        ),
+        upsertBlock<TextBlock>(closeLiveReasoning(turn, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => textBlock(id, (ex?.raw ?? ex?.text ?? "") + delta, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase)),
       );
     }
 
     case "assistant_text": {
       const id = str(p.message_id, "live");
       const text = str(p.text);
+      const phase = p.phase === "commentary" ? "commentary" : undefined;
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
-          (b) => b.kind === "text" && b.id === id,
-          (ex) => (ex && (ex.raw ?? ex.text) === text ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms)),
-        ),
+        upsertBlock<TextBlock>(closeLiveReasoning(turn, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => (ex && (ex.raw ?? ex.text) === text && ex.phase === (phase ?? ex.phase) ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase))),
       );
     }
 
@@ -1465,7 +1386,15 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "background_wait": {
       const tasks = Array.isArray(p.tasks) ? p.tasks.map((task) => str(task)).filter(Boolean) : [];
-      return updateTurn(base, turnId, (turn) => ({ ...turn, waitingOn: tasks }));
+      const agents = waitingAgentsFrom(p.agents);
+      return updateTurn(base, turnId, (turn) => ({
+        ...turn,
+        waitingOn: tasks,
+        waitingAgents: agents,
+        ...(turn.status !== "running" && turn.background !== undefined
+          ? { background: tasks, backgroundAgents: agents }
+          : {}),
+      }));
     }
 
     case "background_tasks":
@@ -1684,7 +1613,12 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         error: str(p.error, "") || turn.error || null,
         errorDetails: str(p.error_details, "") || (str(p.error, "") ? null : turn.errorDetails ?? null),
         ...(Array.isArray(p.background) && p.background.length > 0
-          ? { background: (p.background as unknown[]).map((name) => str(name)) }
+          ? {
+              background: (p.background as unknown[]).map((name) => str(name)),
+              ...(waitingAgentsFrom(p.background_agents)
+                ? { backgroundAgents: waitingAgentsFrom(p.background_agents) }
+                : {}),
+            }
           : {}),
         };
       });
@@ -1712,6 +1646,15 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         turn.plan ? { ...turn, plan: { ...turn.plan, decision: str(p.decision) || "keep" } } : turn,
       );
 
+    case "draft_required": {
+      const block = draftBlockFrom(p as Record<string, unknown>, ev.ts_ms);
+      return block ? updateTurn(base, turnId, (turn) => upsertBlock<ToolBlock>(turn, (b) => b.kind === "tool" && b.callId === block.callId, () => block)) : base;
+    }
+    case "draft_resolved": {
+      const items = settleTimelineDraft(base, p as Record<string, unknown>);
+      return items ? { ...base, items } : base;
+    }
+
     case "session_updated":
       return { ...base, ...(typeof p.provider === "string" || p.vendor_session === "" ? { context: undefined } : {}), sessionPatch: { ...p } };
 
@@ -1729,6 +1672,28 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         ...(base.control ? { control: base.control } : {}),
         lastSeq: base.lastSeq,
         items: [line, ...waiting],
+      };
+    }
+
+    case RUNNER_SWITCHED: {
+      const fromRunner = str(p.from_runner);
+      const toRunner = str(p.to_runner);
+      const line: NoticeItem = {
+        type: "notice",
+        id: `n-${seq || ev.ts_ms}`,
+        kind: RUNNER_SWITCHED,
+        text: str(p.text),
+        agentName: "",
+        agentId: "",
+        status: "",
+        tsMs: ev.ts_ms,
+        data: { ...p },
+        resolved: "",
+      };
+      return {
+        ...base,
+        ...(fromRunner && toRunner && fromRunner !== toRunner ? { context: undefined } : {}),
+        items: [...base.items, line],
       };
     }
 
@@ -1774,7 +1739,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         );
         if (index < 0) return base;
         const line = base.items[index] as NoticeItem;
-        return { ...base, items: replaceAt(base.items, index, { ...line, text, data: { ...line.data, text } }) };
+        return { ...base, items: replaceAt(base.items, index, { ...line, text, data: { ...line.data, text, ...(typeof p.typed === "string" ? { typed: p.typed } : {}), ...(Array.isArray(p.attachments) ? { attachments: p.attachments } : {}) } }) };
       }
       if (kind === "message_dequeued") {
         // A waiting message started (or could not): its waiting line goes.
@@ -1871,6 +1836,33 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         }
       }
       return appendChatNotice(base, ev);
+    }
+
+    case "checkpoint_created": {
+      const ref = str(p.ref);
+      if (!turnId || !ref) return base;
+      return updateTurn(base, turnId, (turn) => ({
+        ...turn,
+        checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0 },
+      }));
+    }
+
+    case "checkpoint_reverted": {
+      const idx = turnId ? findTurn(base.items, turnId) : -1;
+      const kept = idx >= 0 ? base.items.slice(0, idx + 1) : base.items;
+      const notice: NoticeItem = {
+        type: "notice",
+        id: `n-${seq || ev.ts_ms}`,
+        kind: "checkpoint_reverted",
+        text: "",
+        agentName: "",
+        agentId: "",
+        status: "done",
+        tsMs: ev.ts_ms,
+        data: p as Record<string, unknown>,
+        resolved: "done",
+      };
+      return { ...base, items: [...kept, notice] };
     }
 
     default:

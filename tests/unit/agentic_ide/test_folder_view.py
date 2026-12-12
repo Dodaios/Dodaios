@@ -156,3 +156,7 @@ def test_a_worktree_outside_the_project_folder_is_read(
     monkeypatch.setattr(folder_view, "_worktree_answers", {})
 
     assert folder_view.folder_of(folder_view.view_id(worktree)) == worktree
+
+    # A cached positive answer cannot outlive the connection that granted it.
+    monkeypatch.setattr(folder_view.library, "list_projects", lambda include_archived=False: [])
+    assert folder_view.folder_of(folder_view.view_id(worktree)) is None

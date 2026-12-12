@@ -59,8 +59,9 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-EXPECTED_ROUTE_COUNT = 124
-EXPECTED_ROUTE_DIGEST = "74b76270e1013903a0930730fcf26f205dfd3d2d7f6cc5879f29cffb60262683"
+# Twelve added route groups and ten retired groups relative to the prior base.
+EXPECTED_ROUTE_COUNT = 136
+EXPECTED_ROUTE_DIGEST = "34228a1a9b8920f2d5ab48ae01913a9a0dd10fe3c364fbec11f467e614c6024b"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:

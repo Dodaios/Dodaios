@@ -184,7 +184,7 @@ async def test_a_side_thread_starts_on_a_brief_of_the_conversation(chat):
     side_id = await side_threads.start(chat.svc, chat.sid, _SECOND)
 
     note = side_threads.context_note(chat.svc, side_id)
-    assert "Side thread of your one conversation" in note
+    assert "Side thread of your one Dodaios Chat" in note
     assert "My dog is called Bo." in note and "Bo, noted." in note
     assert _FIRST in note  # the request still being worked on
     assert side_threads.context_note(chat.svc, chat.sid) == ""  # the main thread has none
@@ -506,6 +506,7 @@ async def test_a_reply_language_never_stands_in_for_the_leads_identity(
             + dodaios_harness.FIRST_LINE
             + shape_line
             + dodaios_harness.BRIEF_LINE
+            + dodaios_harness.DRAFT_CARD_LINE
             + card_line
             + "\nRespond in this language: de"
         )

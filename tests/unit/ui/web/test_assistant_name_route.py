@@ -30,10 +30,10 @@ def test_warmup_without_config_answers_503_not_a_fake_name() -> None:
 
 
 def test_resolves_name_from_wake_phrase_when_config_present() -> None:
-    # Arbitrary pinned brand (never the host's live wake-word config).
+    # Assistant identity is fixed to "Dodaios" regardless of wake phrase.
     cfg = SimpleNamespace(
         trigger=SimpleNamespace(wake_word=SimpleNamespace(phrase="Hey Nova"))
     )
     payload = get_assistant_name(_request_with_config(cfg))  # type: ignore[arg-type]
-    assert payload["resolved"] == "Nova"
-    assert payload["default"] == "Assistant"
+    assert payload["resolved"] == "Dodaios"
+    assert payload["default"] == "Dodaios"

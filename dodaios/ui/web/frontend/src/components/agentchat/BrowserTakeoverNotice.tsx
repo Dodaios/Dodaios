@@ -13,9 +13,10 @@ import type { NoticeItem } from "./reduce";
 export function BrowserTakeoverNotice({ item }: { item: NoticeItem }) {
   const t = useT();
   const agentId = String(item.data.agent_id ?? "");
+  const requestId = String(item.data.request_id ?? "");
   const closed = item.resolved !== "";
   return (
-    <div data-message-id={item.id} data-testid="browser-takeover-card" data-state={closed ? "closed" : "open"}
+    <div data-message-id={item.id} data-testid="browser-takeover-card" data-card-ref={requestId || undefined} data-state={closed ? "closed" : "open"}
       className="mx-auto flex max-w-[85%] flex-col gap-2 rounded-lg bg-card px-4 py-3 text-body">
       <span className="font-medium text-foreground">{t("society.chat.browser_takeover_title")}</span>
       <span className="text-muted-foreground">{item.text}</span>

@@ -35,6 +35,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import attachments as chat_attachments
 from dodaios.agent_chat import (
+    draft_cards,
     lead_compaction,
     plan_review,
     seat_outcomes,
@@ -42,6 +43,7 @@ from dodaios.agent_chat import (
     token_efficiency,
     turn_errors,
     turn_prompts,
+    voice_chat_cards,
 )
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge
 from dodaios.agent_chat.approval_defer import DEFER_NOTICE, Deferred, DeferredApprovals
@@ -239,7 +241,8 @@ def _questions_left_open(
     }
 
 
-DECISIONS: tuple[str, ...] = ("allow", "allow_always", "deny")
+DECISIONS: tuple[str, ...] = ("allow", "allow_always", "save_draft", "deny")
+DRAFT_ACTIONS: tuple[str, ...] = draft_cards.DRAFT_ACTIONS
 #: Where a rule from the approval card lives: the agent's own rules or this chat.
 RULE_SCOPES: tuple[str, ...] = ("agent", "chat")
 #: How far an agent rule from the card reaches: this action, or the whole app.
@@ -334,12 +337,20 @@ def resolve_runner(
 
 def session_runner(session: Any) -> str:
     """:func:`resolve_runner` for a stored chat session (its runtime included)."""
-    return resolve_runner(
+    runner = resolve_runner(
         session.provider,
         surface=session.surface,
         runtime=str(getattr(session, "runtime", "") or ""),
         account_id=str(getattr(session, "account_id", "") or ""),
     )
+    target = getattr(session, "computer_id", "")
+    if session.surface == "agent" and target and not supports_cli_runner(runner):
+        from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+        if not is_cloud_target(target):
+            # A seat change must never dispatch a placed turn through a local API.
+            return "unknown"
+    return runner
 
 
 #: Seats whose CLI takes a message with files into its running turn: Claude
@@ -399,6 +410,7 @@ def _attachment_receipts(attached: list[Any]) -> list[dict[str, Any]]:
             "kind": item.kind,
             "described_by": item.described_by,
             "note": item.note,
+            **({"image_ref": item.image_ref} if getattr(item, "image_ref", "") else {}),
         }
         for item in attached
     ]
@@ -693,6 +705,7 @@ class AgentChatService(
         bus: Callable[[], Any | None] | None = None,
     ) -> None:
         self.store = store
+        self._register_image_parent_resolver()
         self._assistant_name = assistant_name or (lambda: DEFAULT_ASSISTANT_NAME)
         self._default_cwd = default_cwd or (lambda: str(Path.home()))
         # The app bus, resolved late (the server builds this service before
@@ -727,6 +740,7 @@ class AgentChatService(
         self._questions: dict[str, _OpenQuestion] = {}
         self._question_tasks: set[asyncio.Task[None]] = set()
         # Credential cards (credential_requests.py): the value never enters a chat event.
+        voice_chat_cards.register_handlers()
         self._credentials = CredentialRequests(
             self._emit,
             self._running_turn_id,
@@ -802,6 +816,24 @@ class AgentChatService(
         self._retire_cli_seats()
         self._seal_orphaned_turns()
         self._restart_recovery_task: Any = None
+
+    def _register_image_parent_resolver(self) -> None:
+        """Let ``dodaios.core.image_references`` resolve side threads without inverting layers."""
+        import weakref
+
+        from dodaios.core.image_references import register_chat_parent_resolver
+
+        svc_ref = weakref.ref(self)
+
+        def _resolve_parent(session_id: str) -> str:
+            live = svc_ref()
+            if live is None:
+                return ""
+            from dodaios.agent_chat.side_threads import parent_of
+
+            return parent_of(live, session_id)
+
+        register_chat_parent_resolver(_resolve_parent)
 
     def _load_approval_memory(self) -> None:
         """Read the saved "always" choices and narrow rules into their bags."""

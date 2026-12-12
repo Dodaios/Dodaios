@@ -218,6 +218,7 @@ from dodaios.ui.web.agent_chat_routes.selection import (  # noqa: E402,F401
 )
 from dodaios.ui.web.agent_chat_routes.sessions import (  # noqa: E402,F401
     _cli_title,
+    _decorate_session_title,
     _team_sessions,
     _title_chats,
     create_session,

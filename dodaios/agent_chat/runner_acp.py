@@ -380,10 +380,16 @@ def _plan(
     resume: str | None,
     client_version: str,
 ) -> Any:
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
     from dodaios.agent_chat.runner_cli import _PLAN_PREAMBLE, CliPlan, _with_identity
     from dodaios.agent_runtimes import native_gate
 
-    text = _PLAN_PREAMBLE + prompt if plan_mode else prompt
+    guided = (
+        prompt
+        if DRAFT_PROTOCOL in prompt or prompt.lstrip().startswith("/")
+        else f"{DRAFT_PROTOCOL}\n\n{prompt}"
+    )
+    text = _PLAN_PREAMBLE + guided if plan_mode else guided
     acp = AcpTurn(
         turn_id=handle.turn_id,
         cwd=str(launch.cwd),
@@ -396,6 +402,14 @@ def _plan(
         native_always=native_gate.always_for(handle.session.session_id),
         # The whole answers, for the text OpenClaw's stream cut short.
         reply_texts=lambda: gateway.turn_replies(failure),
+        runner=(
+            f"{handle.session.runtime}-cli"
+            if getattr(handle.session, "runtime", "")
+            else f"{turn.route.provider}-cli"
+        ),
+        context_model=turn.route.model,
+        context_window=turn.route.context_window,
+        usage_snapshot=lambda: gateway.turn_usage(failure),
         client_version=client_version,
         report_session=launch.vendor_session,
         session_meta=launch.session_meta,

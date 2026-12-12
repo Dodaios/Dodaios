@@ -101,11 +101,15 @@ class CuratedModel:
     #: The model's family on a CLI that offers several vendors' models; the
     #: picker ranks each family on its own.
     vendor: str = ""
+    #: Optional per-model default effort when it differs from the provider's.
+    default_effort: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"id": self.id, "label": self.label}
         if self.efforts is not None:
             d["efforts"] = list(self.efforts)
+        if self.default_effort:
+            d["default_effort"] = self.default_effort
         if self.note:
             d["note"] = self.note
         if self.vendor:

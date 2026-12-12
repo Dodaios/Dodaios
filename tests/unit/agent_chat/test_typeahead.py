@@ -268,6 +268,52 @@ def test_a_checkout_lists_what_git_would_show(folder: Path):
     assert paths.index("src/") < paths.index("src/main.py")
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_include_ignored_finds_built_assets_without_polluting_default_typeahead(folder: Path):
+    """Clicked chat paths can resolve files under gitignored build/dist dirs."""
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / ".gitignore").write_text("dodaios/ui/web/dist/\nnode_modules/\n", encoding="utf-8")
+    asset = folder / "dodaios" / "ui" / "web" / "dist" / "assets" / "ThreadTree-wQvvjHd6.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("console.log(1)", encoding="utf-8")
+    dep = folder / "node_modules" / "pkg" / "ThreadTree-wQvvjHd6.js"
+    dep.parent.mkdir(parents=True)
+    dep.write_text("ignored dep", encoding="utf-8")
+    (folder / "src").mkdir()
+    (folder / "src" / "main.py").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "add", "src"], cwd=folder, check=True)
+
+    # Composer '@' typeahead keeps build outputs hidden by default.
+    assert typeahead.file_suggestions(folder, "ThreadTree-wQvvjHd6.js") == []
+
+    # Clicked chat file resolution opts into ignored build outputs, still skipping node_modules.
+    found = typeahead.file_suggestions(folder, "ThreadTree-wQvvjHd6.js", include_ignored=True)
+    assert [row.value for row in found] == ["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]
+
+    via_suggest = typeahead.suggest(
+        runner="api",
+        cwd=folder,
+        trigger="@",
+        query="ThreadTree-wQvvjHd6.js",
+        surface="agent",
+        include_ignored=True,
+    )
+    assert [row["value"] for row in via_suggest["items"]] == [
+        "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"
+    ]
+
+
+def test_include_ignored_finds_dist_in_non_git_folder(folder: Path):
+    """In a non-git folder, include_ignored still enters dist/ and build/."""
+    bundle = folder / "dist" / "assets" / "app-abc123.js"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("export {}", encoding="utf-8")
+
+    assert typeahead.file_suggestions(folder, "app-abc123.js") == []
+    found = typeahead.file_suggestions(folder, "app-abc123.js", include_ignored=True)
+    assert [row.value for row in found] == ["dist/assets/app-abc123.js"]
+
+
 def test_the_walk_is_cached_per_folder(folder: Path, monkeypatch: pytest.MonkeyPatch):
     (folder / "a.txt").write_text("x", encoding="utf-8")
     assert [i.value for i in typeahead.file_suggestions(folder, "")] == ["a.txt"]
@@ -456,3 +502,79 @@ def test_a_society_lookup_without_a_runtime_is_empty_not_an_error(tmp_path, monk
 
     monkeypatch.setattr(ta, "_society_runtime", boom)
     assert ta.teammates("x") == [] and ta.connected_capabilities() == []
+
+
+def test_nonblocking_claude_probe_returns_disk_fallback_immediately(
+    account: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """HTTP typeahead must never block on a cold CLI probe; disk fallback answers at once."""
+    import threading
+
+    gate = threading.Event()
+    started = threading.Event()
+
+    def _slow_ask(runner: str, cwd: Path | None):
+        started.set()
+        gate.wait(timeout=2.0)
+        typeahead.remember_cli_commands(
+            runner, cwd, [{"name": "goal", "description": "Set a goal"}], from_probe=True
+        )
+
+    _skill(folder / ".claude" / "skills", "deploy", "Ship it")
+    monkeypatch.setattr(typeahead, "_ask_cli", _slow_ask)
+    try:
+        res = typeahead.suggest(
+            runner="claude-cli", cwd=folder, trigger="/", surface="agent", nonblocking=True
+        )
+        values = [item["value"] for item in res["items"]]
+        assert "deploy" in values
+        assert started.wait(timeout=1.0)
+    finally:
+        gate.set()
+
+
+def test_nonblocking_stale_walk_returns_immediately_without_blocking(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """After the fresh walk TTL expires, nonblocking @ serves stale entries immediately."""
+    (folder / "alpha.py").write_text("x", encoding="utf-8")
+    clock = {"now": 100.0}
+    monkeypatch.setattr(typeahead.time, "monotonic", lambda: clock["now"])
+    first = typeahead.file_suggestions(folder, "", nonblocking=True)
+    assert [i.value for i in first] == ["alpha.py"]
+
+    # Advance past fresh TTL but inside stale-while-revalidate window.
+    clock["now"] += typeahead._WALK_TTL_S + 5.0
+    scheduled: list[Path] = []
+    monkeypatch.setattr(
+        typeahead, "_schedule_folder_refresh", lambda f, k: scheduled.append(f)
+    )
+    second = typeahead.file_suggestions(folder, "", nonblocking=True)
+    assert [i.value for i in second] == ["alpha.py"]
+    assert scheduled == [folder]
+
+
+def test_definition_cache_avoids_repeated_disk_scans(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Disk skill/command definitions are cached so repeated / lookups hit RAM."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    _skill(folder / ".agents" / "skills", "fast-skill", "Fast")
+
+    calls = {"n": 0}
+    real_skill_dirs = typeahead._skill_dirs
+
+    def _counting_skill_dirs(base: Path, *, depth: int = 2):
+        calls["n"] += 1
+        return real_skill_dirs(base, depth=depth)
+
+    monkeypatch.setattr(typeahead, "_skill_dirs", _counting_skill_dirs)
+    first = typeahead.suggest(runner="kimi-cli", cwd=folder, trigger="/", surface="agent")
+    first_calls = calls["n"]
+    assert first_calls > 0
+    assert any(r["value"] == "fast-skill" for r in first["items"])
+
+    second = typeahead.suggest(runner="kimi-cli", cwd=folder, trigger="/", surface="agent")
+    assert calls["n"] == first_calls
+    assert any(r["value"] == "fast-skill" for r in second["items"])

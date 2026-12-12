@@ -48,11 +48,33 @@ describe("pictures in the agent's own words", () => {
   const shown: TurnBlock = { kind: "text", id: "m2", text: "The chart:\n\n![Build times](</api/outputs/s/files/chart.png/download?disposition=inline>)" };
   const pickedUp: TurnBlock = { ...picture, id: "media-def" };
 
-  it("show a picture the answer sets in itself larger than one the chat only picked up", () => {
+  it("keep both explicit and picked-up pictures compact in coding threads", () => {
     render(<ThreadTimeline items={[turn([shown, pickedUp])]} sessionId="s1" bottomInset={0} />);
-    const [own, found] = [...document.querySelectorAll("[data-testid=chat-media]")].map((media) => media.closest(".prose")?.className ?? "");
-    expect(own).toContain("max-h-[360px]");
-    expect(own).not.toContain("max-h-48");
+    const media = [...document.querySelectorAll("[data-testid=chat-media]")];
+    expect(media).toHaveLength(2);
+    for (const entry of media) expect(entry.getAttribute("data-layout")).toBe("compact");
+    const [own, found] = media.map((entry) => entry.closest(".prose")?.className ?? "");
+    expect(own).toContain("max-h-[200px]");
     expect(found).toContain("max-h-48");
+  });
+
+  it("groups consecutive media blocks into one horizontal thumbnail strip", () => {
+    const blocks: TurnBlock[] = [
+      { kind: "text", id: "m1", text: "Generated assets:" },
+      { kind: "text", id: "media-1", text: "![Logo A](</api/outputs/s/files/a.png/download?disposition=inline>)" },
+      { kind: "text", id: "media-2", text: "![Logo B](</api/outputs/s/files/b.png/download?disposition=inline>)" },
+      { kind: "text", id: "media-3", text: "![Logo C](</api/outputs/s/files/c.png/download?disposition=inline>)" },
+    ];
+    render(<ThreadTimeline items={[turn(blocks)]} sessionId="s1" bottomInset={0} />);
+    const strip = screen.getByTestId("chat-media-strip");
+    expect(strip.querySelectorAll("img")).toHaveLength(3);
+  });
+
+  it("keeps expanded work-log screenshots compact instead of 440px tall", () => {
+    render(<ThreadTimeline items={[turn([viewed, picture, answer])]} sessionId="s1" bottomInset={0} />);
+    fireEvent.click(screen.getByTestId("thread-worked-for"));
+    const preview = screen.getByTestId("thread-line-picture").querySelector("img");
+    expect(preview?.className).toContain("max-h-48");
+    expect(preview?.className).not.toContain("max-h-[440px]");
   });
 });

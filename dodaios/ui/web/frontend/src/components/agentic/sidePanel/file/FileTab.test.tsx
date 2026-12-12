@@ -6,7 +6,9 @@ import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { openPathBeside } from "@/components/agentic/threads/openPathBeside";
 import { useIdeChatStore } from "@/store/ideChat";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
+import { useFileCommentsStore } from "./fileComments";
 import { getDraft, setDraft } from "./fileDrafts";
 import { FileTab, fileLanguage } from "./FileTab";
 
@@ -44,6 +46,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   editorProps.mockClear();
   useSideFileStore.setState({ file: null, nonce: 0 });
+  useFileCommentsStore.setState({ byTarget: {}, focusNonce: {} });
+  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
   useIdeChatStore.setState({ workspace: { id: "w1", name: "Repo", path: "C:/Repo" } });
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -147,10 +151,11 @@ describe("the side panel's File tab", () => {
     act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff }));
     render(<FileTab />);
     expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
-    // Once the file is read, the added line carries its number in the file.
-    await waitFor(() => expect(screen.getByText("@@ -2,0 +2,1 @@")).toBeTruthy());
+    // Once the file is read, the whole file renders continuously with the added line numbered.
+    await waitFor(() => expect(screen.getByText("import os")).toBeTruthy());
     const row = screen.getByText("print('new')").closest("[data-kind]");
     expect(row?.getAttribute("data-kind")).toBe("add");
+    expect(row?.getAttribute("data-first-change")).toBe("true");
     expect(row?.textContent).toContain("2");
     // A long changed line wraps in the panel, like the file does, instead of scrolling sideways.
     expect(screen.getByText("print('new')").className).toContain("whitespace-pre-wrap");
@@ -198,6 +203,221 @@ describe("the side panel's File tab", () => {
     act(() => useSideFileStore.getState().show({ path: "C:/demo/a.bin", folder: "", diff: null }));
     render(<FileTab />);
     await waitFor(() => expect(screen.getByText(/This file is not text/)).toBeTruthy());
+  });
+
+  it("opens a clicked chat file on Change when git reports modifications, and lets you flip to File", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("one\nTWO\nthree\n", { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "src/app.py",
+          status: "modified",
+          binary: false,
+          added: 1,
+          removed: 1,
+          truncated: false,
+          hunks: [{
+            header: "@@ -1,3 +1,3 @@",
+            lines: [
+              { kind: "ctx", text: "one", old_no: 1, new_no: 1 },
+              { kind: "del", text: "two", old_no: 2, new_no: null },
+              { kind: "add", text: "TWO", old_no: null, new_no: 2 },
+              { kind: "ctx", text: "three", old_no: 3, new_no: 3 },
+            ],
+          }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, { commits: ["1517ad4449"], sinceMs: 1_700_000_000_000 }));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-change");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
+    expect(screen.getByText("two").closest("[data-kind]")?.getAttribute("data-kind")).toBe("del");
+    expect(screen.getByText("TWO").closest("[data-kind]")?.getAttribute("data-kind")).toBe("add");
+    expect(screen.getByText("+1")).toBeTruthy();
+    expect(screen.getByText("−1")).toBeTruthy();
+    // Commit and turn-start hints travel to the backend diff route for landed changes.
+    const diffUrl = fetchMock.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/diff?"));
+    expect(diffUrl).toContain("commits=1517ad4449");
+    expect(diffUrl).toContain("since_ms=1700000000000");
+    // Flipping to File shows the editable file.
+    fireEvent.click(screen.getByRole("tab", { name: "File" }));
+    await screen.findByTestId("side-file-editor");
+  });
+
+  it("stays on File with no Change tab when a clicked chat file is unchanged in git", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "README.md", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("# Docs\n", { path: "README.md" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1", path: "README.md", status: "unchanged", binary: false,
+          added: 0, removed: 0, truncated: false, hunks: [],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("README.md", "C:/Repo"));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+    expect(screen.queryByRole("tab")).toBeNull();
+  });
+
+  it("still shows a deleted chat file's red diff when disk read fails", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ detail: "That file is unavailable." }, 404);
+      if (url.includes("/api/agentic-ide/git/diff?")) {
+        return answer({
+          workspace_id: "", path: "src/old.py", status: "deleted", binary: false,
+          added: 0, removed: 1, truncated: false,
+          hunks: [{ header: "@@ -1,1 +0,0 @@", lines: [{ kind: "del", text: "bye", old_no: 1, new_no: null }] }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/old.py", "C:/Repo"));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-change");
+    expect(screen.getByText("bye").closest("[data-kind]")?.getAttribute("data-kind")).toBe("del");
+  });
+
+  it("numbers multiple tool edits to the same file without repeating its path header", async () => {
+    const multi: DiffFile[] = [
+      { path: "C:/demo/app.py", added: 1, removed: 0, created: false, truncated: 0, lines: [{ kind: "add", text: "first_new" }] },
+      { path: "C:/demo/app.py", added: 1, removed: 0, created: false, truncated: 0, lines: [{ kind: "add", text: "second_new" }] },
+    ];
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("top\nfirst_new\nmid\nsecond_new\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff: multi }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("top")).toBeTruthy());
+    expect(screen.getByText("mid")).toBeTruthy();
+    expect(screen.getByText("first_new").closest("[data-kind]")?.getAttribute("data-new-line")).toBe("2");
+    expect(screen.getByText("second_new").closest("[data-kind]")?.getAttribute("data-new-line")).toBe("4");
+    expect(screen.queryByText("C:/demo/app.py")).toBeNull();
+  });
+
+  it("shows the complete file in Change view for a git diff and scrolls to the first changed line", async () => {
+    const fileLines = Array.from({ length: 40 }, (_, i) => (i === 24 ? "CHANGED_25" : `line_${i + 1}`)).join("\n") + "\n";
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile(fileLines, { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "src/app.py",
+          status: "modified",
+          binary: false,
+          added: 1,
+          removed: 1,
+          truncated: false,
+          hunks: [{
+            header: "@@ -24,3 +24,3 @@",
+            lines: [
+              { kind: "ctx", text: "line_24", old_no: 24, new_no: 24 },
+              { kind: "del", text: "line_25", old_no: 25, new_no: null },
+              { kind: "add", text: "CHANGED_25", old_no: null, new_no: 25 },
+              { kind: "ctx", text: "line_26", old_no: 26, new_no: 26 },
+            ],
+          }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo"));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("line_1")).toBeTruthy());
+    expect(screen.getByText("line_40")).toBeTruthy();
+    const firstChanged = screen.getByText("line_25").closest("[data-kind]");
+    expect(firstChanged?.getAttribute("data-first-change")).toBe("true");
+  });
+
+  it("lets the user add an inline line comment via the gutter + button and stages it for the composer", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("import os\nprint('new')\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("import os")).toBeTruthy());
+    const triggers = screen.getAllByTestId("diff-line-comment-trigger");
+    fireEvent.mouseDown(triggers[1], { button: 0 });
+    fireEvent.mouseUp(window);
+    const input = await screen.findByTestId("inline-comment-input");
+    fireEvent.change(input, { target: { value: "Use logger instead of print" } });
+    fireEvent.click(screen.getByTestId("inline-comment-submit"));
+    expect(await screen.findByTestId("inline-comment-card")).toBeTruthy();
+    expect(screen.getByText("Use logger instead of print")).toBeTruthy();
+    const staged = useFileCommentsStore.getState().byTarget.s1;
+    expect(staged).toHaveLength(1);
+    expect(staged[0]).toMatchObject({
+      displayPath: "app.py",
+      startLine: 2,
+      endLine: 2,
+      comment: "Use logger instead of print",
+    });
+  });
+
+  it("prefers git diff over fallback tool diff when preferGitDiff is set, and falls back when git is unchanged", async () => {
+    const staleToolDiff: DiffFile[] = [{
+      path: "src/app.py", added: 6, removed: 2, created: false, truncated: 0,
+      lines: [{ kind: "add", text: "truncated" }],
+    }];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("full\n", { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "src/app.py",
+          status: "modified",
+          binary: false,
+          added: 21,
+          removed: 1,
+          truncated: false,
+          hunks: [{
+            header: "@@ -1,2 +1,22 @@",
+            lines: [
+              { kind: "del", text: "old line", old_no: 1, new_no: null },
+              { kind: "add", text: "new full line", old_no: null, new_no: 1 },
+            ],
+          }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, {
+      diff: staleToolDiff,
+      commits: ["ea65985b70"],
+      preferGitDiff: true,
+    }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("+21")).toBeTruthy());
+    expect(screen.getByText("−1")).toBeTruthy();
+    expect(screen.getByText("new full line")).toBeTruthy();
+
+    // When git reports no diff (e.g. unlanded external worktree), fallback tool diff stays visible.
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("full\n", { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1", path: "src/app.py", status: "unchanged", binary: false,
+          added: 0, removed: 0, truncated: false, hunks: [],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, {
+      diff: staleToolDiff,
+      preferGitDiff: true,
+    }));
+    await waitFor(() => expect(screen.getByText("+6")).toBeTruthy());
+    expect(screen.getByText("truncated")).toBeTruthy();
   });
 });
 

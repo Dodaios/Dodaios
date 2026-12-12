@@ -7,6 +7,7 @@ import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agentic
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
+import { isWindowPaused } from "@/lib/windowActivity";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { ChatLibraryError, deleteProject, openProject, openProjectIn, patchProject, reorderProjects, revealProject } from "@/lib/chatLibraryApi";
@@ -17,20 +18,22 @@ import { IDE_SECTIONS } from "@/lib/ideSections";
 import { TEAM_DRAFT, useIdeThreadsStore } from "@/store/ideThreads";
 import { useTeamThreads, type TeamThreadRow } from "@/lib/teamThreadsApi";
 import { openSubagentOf, useThreadSubagentsStore } from "@/store/threadSubagents";
+import { IdeProjectTree } from "../IdeProjectTree";
 import { ProjectMenu, type ProjectMenuActions } from "./ProjectMenu";
 import { ThreadRowMenu } from "./ThreadRowMenu";
-import { TerminalsGroup } from "../TerminalsGroup";
 import { SubagentFoldToggle, ThreadTreeSubagents } from "./ThreadTreeSubagents";
 import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
-import { CloudMark, StartedByBadge } from "./StartedByBadge";
+import { EnvironmentStrip, type EnvironmentFilter } from "./EnvironmentStrip";
+import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
 import { TeamThreadIcon } from "./ThreadStartIcons";
+import { ThreadTitleText } from "./ThreadTitleText";
 import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 /**
@@ -113,11 +116,14 @@ export function ThreadTree() {
   const locale = useRunLocale();
   const projects = useIdeProjectsStore((state) => state.projects);
   const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
+  const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   // The coding view reads the projects only while it is on screen; until then the list reads them.
   useIdeProjectsFeed();
   // A thread row is "the one on screen" only while the main area shows threads.
   const onCoding = useEventStore((state) => IDE_SECTIONS.includes(state.activeSection));
-  const onStage = useIdeThreadsStore((state) => state.layout) === "threads" && onCoding;
+  const layout = useIdeThreadsStore((state) => state.layout);
+  const isGrid = layout === "grid";
+  const onStage = !isGrid && onCoding;
   // Its button stands in the sidebar's head.
   const searchOpen = useThreadSearchStore((state) => state.open);
   const setSearchOpen = useThreadSearchStore((state) => state.setOpen);
@@ -132,11 +138,25 @@ export function ThreadTree() {
   // Whatever the list opens or starts shows in the main area, from any page.
   const act = useIdeThreadsStore.getState;
   const openThread = (sessionId: string, projectId: string) => { act().openThread(sessionId, projectId); showCodingThreads(); };
-  const newThread = (projectId: string) => { act().newThread(projectId); showCodingThreads(); };
+  const newThread = (projectId: string, target?: string) => {
+    const computerId = target ?? (envFilter === "local" ? "" : envFilter === "all" || paired ? undefined : envFilter);
+    if (computerId !== undefined) {
+      // Clear the old selection first. setDraft on a live thread would move it.
+      const chat = useThreadChatStore.getState();
+      chat.newChat();
+      void useThreadChatStore.getState().setDraft({ computerId, cloudRepo: "", cloudBranch: "" });
+    }
+    act().newThread(projectId);
+    showCodingThreads();
+  };
   const openTeam = (teamId: string, projectId: string) => { act().openTeam(teamId, projectId); showCodingThreads(); };
   const newTeam = (projectId: string) => { act().newTeam(projectId); showCodingThreads(); };
-  // Answered by the coding view itself, so it comes on screen first.
-  const connectProject = () => { showCodingThreads(); useIdeProjectsStore.getState().connectProject(); };
+  // Answered by the coding view itself, so it comes on screen first while keeping the active layout.
+  const connectProject = () => {
+    if (act().layout === "grid") showCodingGrid();
+    else showCodingThreads();
+    useIdeProjectsStore.getState().connectProject();
+  };
   const teams = useTeamThreads().data;
   const forgetThread = useIdeThreadsStore((state) => state.forgetThread);
   const archived = useIdeThreadsStore((state) => state.archived);
@@ -171,21 +191,47 @@ export function ThreadTree() {
   const projectMenuAnchor = useRef<HTMLElement | null>(null);
   const [renamingProject, setRenamingProject] = useState<{ id: string; name: string } | null>(null);
   const [projectBusy, setProjectBusy] = useState<string | null>(null);
+  const [envFilter, setEnvFilter] = useState<EnvironmentFilter>("all");
+  const [paired, setPaired] = useState(false);
+  useEffect(() => {
+    if (!projectsLoaded) return;
+    const url = new URL(window.location.href);
+    const projectId = url.searchParams.get("pairedProject");
+    if (!projectId) return;
+    const threadId = url.searchParams.get("pairedThread");
+    url.searchParams.delete("pairedProject");
+    url.searchParams.delete("pairedThread");
+    window.history.replaceState(window.history.state, "", url);
+    if (projects.some((p) => p.id === projectId && !p.archived && !p.scratch)) {
+      if (threadId) openThread(threadId, projectId);
+      else newThread(projectId, "");
+    } else {
+      pushToast("error", t("ide_threads.environments.thread_failed"));
+    }
+  }, [projectsLoaded, projects]);
 
   useEffect(() => {
     const store = useThreadChatStore.getState();
     if (!store.catalog || store.catalogStale) void store.loadCatalog();
     void store.loadSessions();
     // A window nobody looks at reads nothing; the next look is at most one interval away.
-    const timer = window.setInterval(() => { if (!document.hidden) void useThreadChatStore.getState().loadSessions(); }, onCoding ? POLL_MS : IDLE_POLL_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !isWindowPaused()) void useThreadChatStore.getState().loadSessions();
+    }, onCoding ? POLL_MS : IDLE_POLL_MS);
     return () => window.clearInterval(timer);
   }, [onCoding]);
 
   const visible = useMemo(() => projects.filter((project) => !project.archived && !project.scratch), [projects]);
   // A team thread's members are read inside their team, not as threads of their own.
+  const envSessions = useMemo(() => {
+    const base = sessions.filter((session) => !session.team_id);
+    if (envFilter === "all") return base;
+    if (envFilter === "local") return base.filter((session) => !session.computer_id);
+    return base.filter((session) => session.computer_id === envFilter);
+  }, [sessions, envFilter]);
   const grouped = useMemo(
-    () => threadsByProject(sessions.filter((session) => !session.team_id), visible, projectOf, threadOrder),
-    [sessions, visible, projectOf, threadOrder],
+    () => threadsByProject(envSessions, visible, projectOf, threadOrder),
+    [envSessions, visible, projectOf, threadOrder],
   );
   const teamsOf = useMemo(() => {
     const map = new Map<string, TeamThreadRow[]>();
@@ -209,6 +255,11 @@ export function ThreadTree() {
     }
     return map;
   }, [catalog]);
+  const titleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of sessions) map.set(row.session_id, threadTitle(row));
+    return map;
+  }, [sessions]);
   // With a terminal agent in front of it, no thread is the one on screen.
   const paneOpen = useIdeThreadsStore((state) => state.pane !== null);
   const openSessionId = onStage && !paneOpen ? selection.sessionId ?? activeSessionId : null;
@@ -520,10 +571,11 @@ export function ThreadTree() {
             ? <AgentMark agent={mark.agent} label={mark.label} variant="plain" size="sm" />
             : <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />}
           {session.started_by && <StartedByBadge startedBy={session.started_by} testId={`thread-${tag}started-by-${session.session_id}`} />}
+          {session.forked_from && <ForkedBadge sourceTitle={titleById.get(session.forked_from)} secondary={Boolean(session.started_by)} testId={`thread-${tag}forked-${session.session_id}`} />}
         </span>
         {/* The full name shows over the name only: on the whole row it came
             up over the pull request card as well. */}
-        <span title={threadTitle(session)} className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
+        <ThreadTitleText session={session} className="min-w-0 flex-1" />
         {/* Marks on the right, one column each: its flag, its pull requests, where it works (worktree, cloud), what it is doing. */}
         <ThreadFlagMark sessionId={session.session_id} />
         <ThreadPullRequests
@@ -769,11 +821,19 @@ export function ThreadTree() {
   const menuSession = menu ? sessions.find((session) => session.session_id === menu.sessionId) ?? null : null;
   const menuThreads = menu ? (grouped.get(menu.projectId) ?? []).filter((thread) => !(thread.session_id in archived) && !(thread.session_id in pinned)) : [];
   // Pinned projects lead the folders.
-  const folders = [...visible.filter((project) => project.pinned), ...visible.filter((project) => !project.pinned)];
+  const folders = useMemo(
+    () => [...visible.filter((project) => project.pinned), ...visible.filter((project) => !project.pinned)],
+    [visible],
+  );
 
   return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
+    {!isGrid && <EnvironmentStrip selected={envFilter} onSelect={setEnvFilter} onPairedChange={setPaired}
+      onRemoteThreadCreated={(draft) => newThread(draft.project_id, draft.env_id)} />}
+    {/* Both Chat threads and Grid workspaces stay mounted so switching between
+        Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
+    <div data-testid="sidebar-chat-list" hidden={isGrid || paired} className={cn((isGrid || paired) && "hidden")}>
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
     {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {
@@ -816,9 +876,23 @@ export function ThreadTree() {
         </p>}
       </div>
     </div>
+    </div>
 
-    {/* The terminal grid's workspaces, folded away until asked for. */}
-    <TerminalsGroup />
+    <div data-testid="sidebar-grid-list" hidden={!isGrid} className={cn(!isGrid && "hidden")}>
+      <SectionLabel label={t("ide_threads.projects")}>
+        {activeWorkspaceId && <button type="button" data-testid="sidebar-grid-options"
+          aria-label={t("sidebar.workspace_options")} title={t("sidebar.workspace_options")}
+          onClick={() => { showCodingGrid(); useIdeProjectsStore.getState().openWorkspaceOptions(activeWorkspaceId); }}
+          className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
+          <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+        </button>}
+        <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
+          className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
+          <FolderPlus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+      </SectionLabel>
+      <IdeProjectTree onStage={onCoding && isGrid} />
+    </div>
 
     <ProjectMenu anchor={projectMenuAnchor} point={projectMenu?.point ?? null}
       project={projectMenu ? visible.find((project) => project.id === projectMenu.projectId) ?? null : null}

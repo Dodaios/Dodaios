@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
-import { Code2 } from "lucide-react";
+import { Code2, Folder } from "lucide-react";
 import type { TokenSpan } from "@/components/agentchat/typeahead";
 import { AgentMark } from "@/components/agentic/AgentMark";
+import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { splitMagicWords } from "@/lib/magicWords";
+import type { FileMention, FileMentionSpan } from "./fileMentions";
 import type { MentionSpan } from "./threadMentions";
 
 /** The coding agent behind a mentioned thread, for its logo. */
@@ -29,18 +31,37 @@ export function ThreadMentionPill({ text, provider, agentOf }: { text: string; p
 }
 
 /**
+ * A file dragged from chat output into the sentence: its file-type icon in the
+ * `@` slot and its name in the accent colour, matching `FileRefChip` with zero
+ * added width so the textarea caret stays pixel-aligned.
+ */
+export function FileMentionInline({ text, file }: { text: string; file: FileMention }) {
+  return <span data-testid="file-mention" className="text-accent">
+    <span className="relative text-transparent">{text.slice(0, 1)}
+      <span aria-hidden className="absolute inset-0 flex items-center justify-center">
+        {file.folder
+          ? <Folder className="h-3.5 w-3.5 text-muted-foreground" />
+          : <FileTypeIcon path={file.path} className="h-3.5 w-3.5" />}
+      </span>
+    </span>{text.slice(1)}
+  </span>;
+}
+
+/**
  * `text` with the words the agent acts on drawn in their colours: commands
  * (a slash command, a skill, a picked file) in the command blue, and, when
  * `magic` is on, Claude Code's magic words ("ultrathink", "ultracode") in the
- * rainbow. Other threads named in it show as pills. Only colour and
- * decoration change — no weight, size or spacing — so the composer can lay
- * this under its textarea and every glyph lines up.
+ * rainbow. Other threads named in it show as pills, and dragged output files
+ * show with their file-type icon and accent name. Only colour and decoration
+ * change — no weight, size or spacing — so the composer can lay this under
+ * its textarea and every glyph lines up.
  */
-export function MagicWordText({ text, magic = true, commands = [], mentions = [], agentOf }: {
+export function MagicWordText({ text, magic = true, commands = [], mentions = [], fileMentions = [], agentOf }: {
   text: string;
   magic?: boolean;
   commands?: readonly TokenSpan[];
   mentions?: readonly MentionSpan[];
+  fileMentions?: readonly FileMentionSpan[];
   agentOf?: MentionAgent;
 }) {
   const parts: ReactNode[] = [];
@@ -54,8 +75,9 @@ export function MagicWordText({ text, magic = true, commands = [], mentions = []
     }
   };
   const spans = [
-    ...commands.map((span) => ({ start: span.start, end: span.end, mention: null })),
-    ...mentions.map((span) => ({ start: span.start, end: span.end, mention: span.mention })),
+    ...commands.map((span) => ({ start: span.start, end: span.end, mention: null as MentionSpan["mention"] | null, file: null as FileMention | null })),
+    ...mentions.map((span) => ({ start: span.start, end: span.end, mention: span.mention, file: null as FileMention | null })),
+    ...fileMentions.map((span) => ({ start: span.start, end: span.end, mention: null as MentionSpan["mention"] | null, file: span.file })),
   ].sort((a, b) => a.start - b.start);
   let at = 0;
   for (const span of spans) {
@@ -64,7 +86,9 @@ export function MagicWordText({ text, magic = true, commands = [], mentions = []
     const words = text.slice(span.start, span.end);
     parts.push(span.mention
       ? <ThreadMentionPill key={parts.length} text={words} provider={span.mention.provider} agentOf={agentOf} />
-      : <span key={parts.length} className="text-info" data-testid="command-word">{words}</span>);
+      : span.file
+        ? <FileMentionInline key={parts.length} text={words} file={span.file} />
+        : <span key={parts.length} className="text-info" data-testid="command-word">{words}</span>);
     at = span.end;
   }
   plain(text.slice(at));

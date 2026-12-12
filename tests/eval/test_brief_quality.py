@@ -80,10 +80,19 @@ def test_the_kit_tells_the_writer_what_the_request_leaves_open(case, notes_app, 
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
-def test_the_old_kind_of_brief_goes_back_with_the_right_findings(case, notes_app, briefs_on):
+def test_the_old_kind_of_brief_finds_all_issues_and_blocks_only_structural_hazards(
+    case, notes_app, briefs_on
+):
     decision = gate.review(_order(case, case["weak"], notes_app, "weak-" + case["id"]))
-    assert decision.send is False
-    assert _revise_codes(decision) >= set(case["weak_finds"]), decision.remarks()
+    all_codes = {f.code for f in decision.findings}
+    assert all_codes >= set(case["weak_finds"]), decision.remarks()
+    structural = set(case.get("weak_revise", []))
+    if structural:
+        assert decision.send is False
+        assert _revise_codes(decision) >= structural, decision.remarks()
+    else:
+        assert decision.send is True
+        assert _revise_codes(decision) == set(), decision.remarks()
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])

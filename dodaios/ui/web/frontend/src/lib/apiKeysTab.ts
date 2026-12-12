@@ -21,14 +21,21 @@ export const MISSION_BILLING_ANCHOR = "mission-billing";
 
 let requested: string | null = null;
 let requestedAnchor: string | null = null;
+let requestedProvider: string | null = null;
 
 /**
- * Ask the API Keys page to show `tab` (`null` means its default tab), and
- * optionally to bring the setting whose element id is `anchor` into view.
+ * Ask the API Keys page to show `tab` (`null` means its default tab),
+ * optionally bring the setting whose element id is `anchor` into view, and
+ * optionally select `providerId` (a family id or member provider id).
  */
-export function requestApiKeysTab(tab: string | null, anchor: string | null = null): void {
+export function requestApiKeysTab(
+  tab: string | null,
+  anchor: string | null = null,
+  providerId: string | null = null,
+): void {
   requested = tab;
   requestedAnchor = anchor;
+  requestedProvider = providerId;
   window.dispatchEvent(new CustomEvent<string | null>(APIKEYS_TAB_EVENT, { detail: tab }));
 }
 
@@ -37,6 +44,18 @@ export function takeApiKeysAnchor(anchor: string): boolean {
   if (requestedAnchor !== anchor) return false;
   requestedAnchor = null;
   return true;
+}
+
+/** The provider another part of the app asked to focus, if any. */
+export function requestedApiKeysProvider(): string | null {
+  return requestedProvider;
+}
+
+/** The provider another part of the app asked to focus; the tab takes it once. */
+export function takeRequestedApiKeysProvider(): string | null {
+  const provider = requestedProvider;
+  requestedProvider = null;
+  return provider;
 }
 
 /** The tab another part of the app asked for, if any. */
@@ -55,6 +74,7 @@ export function takeRequestedApiKeysTab(): string | null {
 export function clearApiKeysTabRequest(): void {
   requested = null;
   requestedAnchor = null;
+  requestedProvider = null;
 }
 
 /**

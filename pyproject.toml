@@ -21,6 +21,8 @@ license = "Apache-2.0"
 license-files = [
     "LICENSE",
     "NOTICE",
+    "external-licenses/THIRD_PARTY_NOTICES.txt",
+    "external-licenses/inventory.json",
     "docs/legal/LICENSE-MIT-5.7.0.txt",
     "third_party/*/LICENSE",
     "third_party/*/NOTICE*",
@@ -661,7 +663,7 @@ whatsapp = "dodaios.channels.whatsapp:WhatsAppChannel"
 # Codex app-server realtime surface is experimental, has no turn-boundary or
 # tool events, and never held a dependable call. The ChatGPT plan keeps voice
 # through GPT-Live on the ChatGPT subscription (openai-live-subscription).
-openai-realtime = "dodaios.plugins.realtime.openai_realtime:OpenAIRealtimeProvider"
+openai-realtime = "dodaios.plugins.realtime.openai_live:OpenAILiveProvider"
 openai-live = "dodaios.plugins.realtime.openai_live:OpenAILiveProvider"
 openai-live-subscription = "dodaios.plugins.realtime.openai_subscription_live:OpenAISubscriptionLiveProvider"
 gemini-live = "dodaios.plugins.realtime.gemini_live:GeminiLiveProvider"
@@ -675,7 +677,7 @@ grok-realtime = "dodaios.plugins.realtime.grok_realtime:GrokRealtimeProvider"
 # Self-hosted endpoint speaking the same realtime protocol — the local option
 # this tier lacked entirely. Keyless; only ever used when explicitly selected
 # with a server URL configured.
-local-realtime = "dodaios.plugins.realtime.openai_realtime:LocalRealtimeProvider"
+local-realtime = "dodaios.plugins.realtime.local_voice:LocalVoiceProvider"
 # The Jarvis-owned local voice engine (ADR-0037): a child worker in its own
 # environment, set up from the Local voice card. Keyless, never an ambient
 # fallback; replaces local-realtime at cutover (P5).

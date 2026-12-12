@@ -1,6 +1,8 @@
 // Dedicated /ws/audio client for browser-owned voice. Separate from the
 // JSON-only WSClient: this socket carries raw mono PCM16 in both directions.
 
+import { browserRealtimeSupportIssue, RealtimeAudioSupportError } from "./realtimeAudioSupport";
+export { browserRealtimeSupportIssue, RealtimeAudioSupportError, type BrowserRealtimeSupportIssue } from "./realtimeAudioSupport";
 import { LevelMeter } from "./levelMeter";
 import { awaitLocalStartup, awaitMicrophone, LOCAL_AUDIO_READY_TIMEOUT_MS, RealtimeStartError } from "./realtimeAudioStartup";
 export { RealtimeStartError, realtimeStartFailure, type RealtimeStartFailure } from "./realtimeAudioStartup";
@@ -92,11 +94,6 @@ const REMOTE_SILENCE_HANGOVER_FRAMES = 21;
 const STARTUP_PREROLL_SECONDS = 30;
 
 export { BrowserSpeechFallback, type BrowserSpeechOutcome } from "./browserSpeechFallback";
-
-export type BrowserRealtimeSupportIssue =
-  | "secure_context"
-  | "microphone_unavailable"
-  | "audio_worklet_unavailable";
 
 /** Direct browser media for GPT-Live, or signalling-only for legacy PCM peers.
  * API Live uses a session.started datachannel acknowledgement. Subscription
@@ -234,30 +231,6 @@ export class RealtimeWebRtcTransport {
   }
 }
 
-export class RealtimeAudioSupportError extends Error {
-  constructor(readonly issue: BrowserRealtimeSupportIssue) {
-    super(`Browser Realtime Voice is unavailable: ${issue}`);
-    this.name = "RealtimeAudioSupportError";
-  }
-}
-
-/** Return the first browser capability that prevents microphone streaming. */
-export function browserRealtimeSupportIssue(): BrowserRealtimeSupportIssue | null {
-  if (typeof window === "undefined" || window.isSecureContext === false) {
-    return "secure_context";
-  }
-  if (
-    typeof navigator === "undefined" ||
-    typeof navigator.mediaDevices?.getUserMedia !== "function"
-  ) {
-    return "microphone_unavailable";
-  }
-  if (typeof AudioContext !== "function" || typeof AudioWorkletNode !== "function") {
-    return "audio_worklet_unavailable";
-  }
-  return null;
-}
-
 /** Stateful linear PCM16 resampler used for provider audio playback.
  *
  * Realtime providers currently emit 24 kHz PCM, while AudioContext commonly
@@ -380,11 +353,14 @@ export class RealtimeAudioClient {
   private timedEpoch = 0;
   private playbackGeneration = 0;
   private lastTimedAudioEnd = -1;
+  private outputSampleRate = 24_000;
+  private binaryTimelineMs = 0;
   private readonly deviceTimeline = new DevicePlaybackTimeline();
   private readonly speechTimeline = new TimedSpeechTracker();
 
   private flushPlayback(): void {
     this.playbackGeneration += 1;
+    this.binaryTimelineMs = 0;
     this.deviceTimeline.clear();
     this.speechTimeline.clear();
     this.playbackNode?.port.postMessage({ type: "flush", generation: this.playbackGeneration });
@@ -1151,6 +1127,7 @@ export class RealtimeAudioClient {
 
   private setOutputRate(value: unknown): void {
     const providerRate = typeof value === "number" && value > 0 ? value : 24_000;
+    this.outputSampleRate = providerRate;
     const contextRate = this.ctx?.sampleRate ?? 48_000;
     this.playbackResampler = new StreamingPcm16Resampler(providerRate, contextRate);
   }
@@ -1164,10 +1141,16 @@ export class RealtimeAudioClient {
     this.browserSpeech.cancel();
     clearSpeechPlayback();
     if (!this.playbackResampler) this.setOutputRate(24_000);
+    let span = timing;
+    if (!span && this.timedOutput && pcm.byteLength >= 2) {
+      const durMs = (pcm.byteLength / 2) * 1000 / this.outputSampleRate;
+      span = { startMs: this.binaryTimelineMs, endMs: this.binaryTimelineMs + durMs };
+      this.binaryTimelineMs = span.endMs;
+    }
     const converted = this.playbackResampler?.process(pcm) ?? pcm;
     if (converted.byteLength === 0) return;
     const packet = this.timedOutput && this.ctx ? this.marker.arrive(converted.byteLength * 500 / this.ctx.sampleRate) : undefined;
-    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...timing }, [converted]);
+    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...span }, [converted]);
     this.lastPcmAt = performance.now();
     if (!this.options.browserAudio) this.cb.onAudio?.();
   }

@@ -564,7 +564,7 @@ class SelfChangeRegistry:
         active = [
             c for c in self.store.list(states=tuple(ACTIVE_STATES), limit=5000) if c.author != OWNER
         ]
-        return sorted(active, key=lambda c: (self.store.applied_ms(c.id), c.seq))
+        return sorted(active, key=lambda c: self.store.first_application(c.id)[1])
 
     def learned_ids(self) -> tuple[str, ...]:
         """Ids of the learned changes in effect (what a fingerprint lists)."""

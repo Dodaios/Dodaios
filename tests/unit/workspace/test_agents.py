@@ -160,6 +160,8 @@ def test_launch_command_is_bare_binary() -> None:
     assert agy is not None
     assert agy.executable == "agy"
     assert agy.launch_command == "agy"
+    assert agy.launch_args == ("--settings", '{"altScreenMode":"always"}')
+    assert agy.win_shim is not None
     assert agy.file_reference == "at"
     assert agy.account is None
     assert agy.trust is not None and agy.trust.scalar is True

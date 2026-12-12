@@ -269,7 +269,7 @@ async def _resume_ssh_detached(
         timeout_s=_TURN_TIMEOUT_S,
     )
     remote_folder = str(state.get("remote_folder") or "")
-    if remote_folder and computer_id:
+    if remote_folder and computer_id and not proc.detached and not proc.host_lost:
         moved = Placement(
             remote_folder=remote_folder,
             offload_snapshot=state.get("offload_snapshot"),

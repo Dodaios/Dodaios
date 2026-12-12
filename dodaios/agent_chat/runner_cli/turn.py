@@ -189,21 +189,7 @@ _ALREADY_SENT: Final[str] = (
 
 
 def _merge_cli_outcome(first: _Outcome, second: _Outcome) -> _Outcome:
-    usage = dict(first.usage)
-    for key, value in second.usage.items():
-        usage[key] = usage.get(key, 0) + value
-    cost: float | None = None
-    if first.cost_usd is not None or second.cost_usd is not None:
-        cost = (first.cost_usd or 0.0) + (second.cost_usd or 0.0)
-    return _Outcome(
-        second.status,
-        second.error,
-        usage,
-        cost,
-        second.vendor_session or first.vendor_session,
-        second.limit,
-        second.tool_error,
-    )
+    return first.merged_with(second)
 
 
 #: The thread notice that says a turn moved to the next subscription.
@@ -536,22 +522,31 @@ def _apply_standing(
 def _frame_coding_prompt(
     user_text: str, runner: str, handle: TurnHandle, *, new_conversation: bool
 ) -> str:
-    """Apply coding-thread prompt guides and standing rules around ``user_text``."""
+    """Apply coding-thread prompt guides and standing rules once per vendor conversation."""
     from dodaios.agent_chat.surface_kits import kit_for
     from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
 
     framed = user_text
     if (
-        runner not in _CLAUDE_CODE_RUNNERS
+        new_conversation
+        and runner not in _CLAUDE_CODE_RUNNERS
         and kit_for(handle.session.surface).turn_prompts
         and not framed.lstrip().startswith("/")
     ):
-        # No mid-turn channel to ask on: the agent asks at the end of its turn
-        # and the chat shows the block as a question card (turn_prompts). The
-        # thread also draws pictures, which a terminal CLI cannot know.
+        # Sent once per vendor conversation (first turn and after resume-loss), so
+        # resumed follow-up turns stay clean instead of re-prepending protocol text.
+        from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
         from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
-        framed = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + framed
+        framed = (
+            PROGRESS_GUIDE
+            + ASK_PROTOCOL
+            + VISUALS_GUIDE
+            + "\n\n"
+            + DRAFT_PROTOCOL
+            + "\n\n"
+            + framed
+        )
     return _apply_standing(runner, framed, handle, new_conversation=new_conversation)
 
 
@@ -568,6 +563,15 @@ async def _prepare_handover_prompt(
     from dodaios.agent_chat import context_handover
 
     session = handle.session
+    pending = str(getattr(session, "pending_handover", "") or "").strip()
+    if (
+        pending
+        and not resume
+        and not identity
+        and not getattr(handle, "continuation", False)
+        and not (raw_prompt or "").lstrip().startswith("/")
+    ):
+        return f"{pending}\n\n{raw_prompt}" if raw_prompt else pending
     if not context_handover.should_hand_over_cli(
         session,
         handle.history,
@@ -658,9 +662,10 @@ async def run_cli_turn(
     t0 = time.perf_counter()
     session = handle.session
     resume = await _turn_resume(handle, runner, identity)
-    from dodaios.agent_chat.task_recovery import ToolRecovery, blocks_automatic_recovery
+    from dodaios.agent_chat.task_recovery import ToolRecovery
 
     recovery = ToolRecovery()
+    saw_assistant_output = False
     original_emit = handle.emit
     original_ask = handle.request_approval
     # Capture the clean user query before lead framing, language notes, or
@@ -671,6 +676,9 @@ async def run_cli_turn(
     lead_record = _rc._lead_record(handle, user_text) if identity else None
 
     async def observe(event: dict[str, Any]) -> None:
+        nonlocal saw_assistant_output
+        if event.get("kind") in {"text_delta", "assistant_message"}:
+            saw_assistant_output = True
         recovery.observe(event)
         if lead_record is not None:
             lead_record.observe(event)
@@ -698,8 +706,11 @@ async def run_cli_turn(
             continuation=handle.continuation,
             output_language=getattr(handle, "output_language", ""),
         )
-    elif getattr(handle, "output_language", "") and not user_text.startswith("/goal"):
-        user_text += reply_language_line(session.surface, handle.output_language)
+    else:
+        if identity and session.surface == "society" and not user_text.lstrip().startswith("/"):
+            user_text += dodaios_harness.DRAFT_CARD_LINE
+        if getattr(handle, "output_language", "") and not user_text.startswith("/goal"):
+            user_text += reply_language_line(session.surface, handle.output_language)
     ident: dodaios_harness.Identity | None = None
     ref = approval_ref(session.session_id)
     # A society agent's seat: its own briefing is the identity (not Jarvis'
@@ -725,27 +736,7 @@ async def run_cli_turn(
             with_file=(runner in _CLAUDE_CODE_RUNNERS),
             prompt_override=prompt_override,
         )
-        if bridge is not None:
-            from dodaios.agent_chat.approval_bridge import ChatGrant
-            from dodaios.society.surface import requires_explicit_approval
-
-            bridge.arm(
-                ref,
-                ChatGrant(
-                    session_id=session.session_id,
-                    turn_id=handle.turn_id,
-                    stance=handle.stance or bridge_stance(runner, session),
-                    always_allowed=always_allowed if always_allowed is not None else set(),
-                    ask=handle.request_approval,
-                    force_ask=(
-                        lambda name, args: requires_explicit_approval(
-                            session.session_id, name, args
-                        )
-                    )
-                    if session.surface == "society"
-                    else lambda _name, _args: False,
-                ),
-            )
+        _arm_approval_bridge(bridge, ref, runner, handle, always_allowed)
     raw_prompt = user_text
     from dodaios.agent_chat import thread_moves
 
@@ -761,6 +752,9 @@ async def run_cli_turn(
     # A Jarvis CLI seat carries the vault block in the identity or the message.
     # A coding thread (no identity) does not, and is not watched.
     memory_watch = _cli_memory_watch(identity, handle)
+    from dodaios.agent_chat.turn_host_client import TurnHandedOver
+
+    keep_identity_file = False
     try:
         outcome = await _rc._run_cli_once(
             handle, user_text, runner, resume, identity=ident, bridge=bridge
@@ -809,35 +803,31 @@ async def run_cli_turn(
                 ),
                 recovery,
             )
-        receipt_hint = recovery.hint() if identity else None
-        if (
-            (
-                (outcome.status == "error" and _tool_abort_is_recoverable(outcome.error))
-                or (outcome.status in {"done", "error"} and receipt_hint is not None)
-            )
-            and not recovery.declined
-            and not recovery.blocked
-            and not blocks_automatic_recovery(outcome.error)
-            and not handle.tools_disabled
-            and not handle.cancel.is_set()
-        ):
-            # Print-mode Grok/agy abort the process after a cancelled tool
-            # instead of thinking again. Resume the same vendor session once
-            # with the error in front so the model can work around it.
-            log.info(
-                "agent chat %s: recovering from cancelled/failed tool (%s)",
-                handle.turn_id,
-                (outcome.error or "")[:180],
-            )
-            recovered = await _rc._run_cli_once(
+        if outcome.status == "error" and not handle.cancel.is_set():
+            from dodaios.agent_chat.network_resume import continue_after_network_drop
+
+            outcome = await continue_after_network_drop(
                 handle,
-                _keep_going_prompt(user_text, outcome.error, receipt_hint=receipt_hint),
+                outcome,
                 runner,
-                outcome.vendor_session or resume,
-                identity=ident,
-                bridge=bridge,
+                started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
+                run_again=lambda prompt, conversation: _rc._run_cli_once(
+                    handle, prompt, runner, conversation, identity=ident, bridge=bridge
+                ),
+                user_text=user_text,
+                resume=resume,
             )
-            outcome = _merge_cli_outcome(outcome, recovered)
+        outcome = await _recover_tool_abort(
+            handle,
+            outcome,
+            user_text=user_text,
+            runner=runner,
+            resume=resume,
+            identity=identity,
+            ident=ident,
+            bridge=bridge,
+            recovery=recovery,
+        )
         if outcome.status == "error" and not handle.cancel.is_set():
             outcome = await _continue_on_next_seat(
                 handle,
@@ -864,6 +854,15 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
+    except asyncio.CancelledError:
+        if not handle.cancel.is_set() and _rc._survives_restart(handle, ident):
+            # App shutdown while the CLI stays alive in the turn host: keep the
+            # system-prompt file until the reattached turn finishes.
+            keep_identity_file = True
+        raise
+    except TurnHandedOver:
+        keep_identity_file = True
+        raise
     finally:
         _close_cli_memory_watch(memory_watch)
         _rc._LEAD_RECORD.reset(record_token)
@@ -872,7 +871,7 @@ async def run_cli_turn(
         ACCOUNT_OVERRIDE.reset(account_token)
         if bridge is not None and identity:
             bridge.disarm(ref)
-        if ident is not None:
+        if ident is not None and not keep_identity_file:
             dodaios_harness.remove_identity_file(ident.path)
     from dodaios.agent_chat.memories_used import drain_memories_used
 
@@ -894,6 +893,50 @@ async def run_cli_turn(
         # A turn that answered in text only is known now; a tool call was written at once.
         lead_record.finish()
     return outcome.vendor_session
+
+
+async def _recover_tool_abort(
+    handle: TurnHandle,
+    outcome: _Outcome,
+    *,
+    user_text: str,
+    runner: str,
+    resume: str | None,
+    identity: bool,
+    ident: dodaios_harness.Identity | None,
+    bridge: Any | None,
+    recovery: Any,
+) -> _Outcome:
+    """Resume once after a print-mode CLI aborts on a cancelled or failed tool."""
+    from dodaios.agent_chat.task_recovery import blocks_automatic_recovery
+
+    receipt_hint = recovery.hint() if identity else None
+    recoverable = (outcome.status == "error" and _tool_abort_is_recoverable(outcome.error)) or (
+        outcome.status in {"done", "error"} and receipt_hint is not None
+    )
+    if (
+        not recoverable
+        or recovery.declined
+        or recovery.blocked
+        or blocks_automatic_recovery(outcome.error)
+        or handle.tools_disabled
+        or handle.cancel.is_set()
+    ):
+        return outcome
+    log.info(
+        "agent chat %s: recovering from cancelled/failed tool (%s)",
+        handle.turn_id,
+        (outcome.error or "")[:180],
+    )
+    recovered = await _rc._run_cli_once(
+        handle,
+        _keep_going_prompt(user_text, outcome.error, receipt_hint=receipt_hint),
+        runner,
+        outcome.vendor_session or resume,
+        identity=ident,
+        bridge=bridge,
+    )
+    return _merge_cli_outcome(outcome, recovered)
 
 
 def _lead_record(handle: TurnHandle, user_text: str) -> Any:
@@ -969,20 +1012,55 @@ async def _hosted_failover(
     *,
     started_work: Callable[[], bool],
     resume: str | None,
+    is_identity: bool = False,
+    bridge: Any | None = None,
 ) -> tuple[_Outcome, TurnHandle]:
     """Run seat failover and model fallback for a failed hosted turn."""
     if outcome.status != "error" or handle.cancel.is_set():
         return outcome, handle
     user_text = _hosted_user_text(handle)
+
+    async def _run_failover_once(
+        active_handle: TurnHandle, prompt: str, conversation: str | None
+    ) -> _Outcome:
+        ident: dodaios_harness.Identity | None = None
+        if is_identity:
+            ident = await dodaios_harness.build_identity(
+                session_id=active_handle.session.session_id,
+                turn_id=active_handle.turn_id,
+                user_text=user_text,
+                history=active_handle.history,
+                resume=conversation,
+                with_file=(runner in _CLAUDE_CODE_RUNNERS),
+            )
+        try:
+            return await _rc._run_cli_once(
+                active_handle, prompt, runner, conversation, identity=ident, bridge=bridge
+            )
+        finally:
+            if ident is not None:
+                dodaios_harness.remove_identity_file(ident.path)
+
+    from dodaios.agent_chat.network_resume import continue_after_network_drop
+
+    outcome = await continue_after_network_drop(
+        handle,
+        outcome,
+        runner,
+        started_work=started_work,
+        run_again=lambda prompt, conversation: _run_failover_once(handle, prompt, conversation),
+        user_text=user_text,
+        resume=resume,
+    )
+    if outcome.status != "error" or handle.cancel.is_set():
+        return outcome, handle
     outcome = await _continue_on_next_seat(
         handle,
         outcome,
         runner,
         turn_seats,
         started_work=started_work(),
-        run_again=lambda prompt, conversation: _rc._run_cli_once(
-            handle, prompt, runner, conversation, identity=None, bridge=None
-        ),
+        run_again=lambda prompt, conversation: _run_failover_once(handle, prompt, conversation),
         user_text=user_text,
         resume=resume,
     )
@@ -994,61 +1072,346 @@ async def _hosted_failover(
         runner,
         turn_seats,
         started_work=started_work,
-        run_again=lambda moved, prompt, conversation: _rc._run_cli_once(
-            moved, prompt, runner, conversation, identity=None, bridge=None
-        ),
+        run_again=_run_failover_once,
         user_text=user_text,
         resume=resume,
     )
 
 
-async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
-    """Carry on a thread turn whose CLI kept running in the turn host.
+class ReplayAcpIO:
+    """No-op ``AcpIO`` for replaying lines a restarted app already handled."""
+
+    async def write(self, frame: dict[str, Any]) -> None:
+        del frame
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        del event
+
+    async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+        del call_id, name, args, summary
+        return "cancel"
+
+
+async def replay_hosted_object(
+    obj: dict[str, Any],
+    *,
+    plan: CliPlan,
+    state: Any,
+    translate: Any,
+    replay_acp_io: ReplayAcpIO,
+    title_tracker: Any,
+    keep_conversation: Any,
+    sync_title: Any,
+    note_settled: Any,
+    on_acp_result: Any,
+) -> None:
+    """Rebuild translator or ACP state for one already-acknowledged stdout object."""
+    if plan.acp is not None:
+        await plan.acp.on_message(obj, replay_acp_io)
+        keep_conversation()
+        await sync_title()
+        if plan.acp.saw_result:
+            on_acp_result()
+        note_settled()
+    elif obj.get("type") not in ("control_request", "control_response"):
+        translate(obj, state)
+        keep_conversation()
+        note_settled()
+    else:
+        title_tracker.on_replay_control(obj, state)
+
+
+def hosted_spawn_args(plan: CliPlan) -> tuple[str | None, str]:
+    """Return ``(initial_stdin, close_stdin_on)`` for spawning ``plan`` in the turn host."""
+    if plan.acp is not None:
+        return plan.acp.opening_frame(), "acp_prompt"
+    stdin = (plan.control_init or "") + plan.stdin_text if plan.stdin_text is not None else None
+    close_on = "result" if plan.keep_stdin and plan.shape == "claude" else ""
+    return stdin, close_on
+
+
+def _temp_cleanup_path(plan: CliPlan) -> str:
+    """Path of a per-turn temp config file owned by ``plan.after_turn``, if any."""
+    import functools
+
+    cb = plan.after_turn
+    if isinstance(cb, functools.partial) and cb.func is dodaios_harness.remove_identity_file:
+        if cb.args and isinstance(cb.args[0], Path):
+            return str(cb.args[0])
+    return ""
+
+
+def hosted_turn_meta(
+    handle: TurnHandle,
+    runner: str,
+    plan: CliPlan,
+    cwd: Path,
+    started_at: float,
+    *,
+    identity: dodaios_harness.Identity | None = None,
+) -> dict[str, Any]:
+    """What a hosted turn needs to be carried on after an app restart."""
+    from dodaios.core.protocols import current_chat_turn
+    from dodaios.tasks.context import client_timezone
+
+    meta: dict[str, Any] = {
+        "session_id": handle.session.session_id,
+        "turn_id": handle.turn_id,
+        "surface": str(getattr(handle.session, "surface", "") or ""),
+        "runner": runner,
+        "model": str(getattr(handle.session, "model", "") or ""),
+        "shape": plan.shape,
+        "keep_stdin": plan.keep_stdin,
+        "control": plan.control_init is not None,
+        "vendor_session": plan.vendor_session,
+        "discover": plan.discover is not None,
+        "codex_home": plan.env.get("CODEX_HOME", ""),
+        "claude_config_dir": plan.env.get("CLAUDE_CONFIG_DIR", ""),
+        "seats": dict(_TURN_SEATS.get() or {}),
+        "cwd": str(cwd),
+        "started_at": started_at,
+        "identity": identity is not None,
+    }
+    if identity is not None and identity.path is not None:
+        meta["identity_path"] = str(identity.path)
+    temp_mcp = _temp_cleanup_path(plan)
+    if temp_mcp:
+        meta["temp_mcp_path"] = temp_mcp
+    output_lang = str(getattr(handle, "output_language", "") or "")
+    if output_lang:
+        meta["output_language"] = output_lang
+    stance = str(getattr(handle, "stance", "") or "")
+    if stance:
+        meta["stance"] = stance
+    tz = client_timezone.get()
+    if tz:
+        meta["timezone"] = tz
+    origin = current_chat_turn.get()
+    if origin is not None and origin.session_id == handle.session.session_id:
+        meta["turn_origin"] = {
+            "user_text": origin.user_text,
+            "direct_user": origin.direct_user,
+            "trace_id": origin.trace_id,
+            "span_id": origin.span_id,
+            "parent_span_id": origin.parent_span_id,
+            "origin": origin.origin,
+        }
+    if plan.acp is not None:
+        meta["acp"] = plan.acp.to_hosted_meta()
+    return meta
+
+
+def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
+    shape = str(meta.get("shape") or "text")
+    codex_home = str(meta.get("codex_home") or "")
+    claude_config_dir = str(meta.get("claude_config_dir") or "")
+    resume = str(meta.get("vendor_session") or "") or None
+    acp_meta = meta.get("acp")
+    acp = None
+    if isinstance(acp_meta, dict):
+        from dodaios.agent_runtimes.acp import AcpTurn
+
+        acp = AcpTurn.from_hosted_meta(turn_id, acp_meta)
+    env: dict[str, str] = {}
+    if codex_home:
+        env["CODEX_HOME"] = codex_home
+    if claude_config_dir:
+        env["CLAUDE_CONFIG_DIR"] = claude_config_dir
+    native_title = None
+    record_title = None
+    if acp is None and shape == "codex" and not bool(meta.get("identity")):
+        from dodaios.agent_chat.runner_cli.codex import _codex_title_hooks
+
+        native_title, record_title = _codex_title_hooks(
+            env, str(meta.get("model") or ""), None
+        )
+    return CliPlan(
+        argv=[],
+        env=env,
+        stdin_text=None,
+        shape="acp" if acp is not None else (shape if shape in _SHAPES else "text"),
+        vendor_session=resume,
+        keep_stdin=bool(meta.get("keep_stdin")),
+        # Only its presence matters from here on: control requests are answered.
+        control_init="" if meta.get("control") else None,
+        discover=_kimi_session_after if meta.get("discover") else None,
+        acp=acp,
+        native_title=native_title,
+        record_title=record_title,
+    )
+
+
+def _arm_approval_bridge(
+    bridge: Any | None,
+    ref: str,
+    runner: str,
+    handle: TurnHandle,
+    always_allowed: set[str] | None,
+) -> None:
+    if bridge is None:
+        return
+    from dodaios.agent_chat.approval_bridge import ChatGrant
+    from dodaios.society.surface import requires_explicit_approval
+
+    session = handle.session
+    bridge.arm(
+        ref,
+        ChatGrant(
+            session_id=session.session_id,
+            turn_id=handle.turn_id,
+            stance=handle.stance or bridge_stance(runner, session),
+            always_allowed=always_allowed if always_allowed is not None else set(),
+            ask=handle.request_approval,
+            force_ask=(
+                lambda name, args: requires_explicit_approval(session.session_id, name, args)
+            )
+            if getattr(session, "surface", "") == "society"
+            else lambda _name, _args: False,
+        ),
+    )
+
+
+def _hosted_is_identity(meta: dict[str, Any], session: Any) -> bool:
+    if "identity" in meta:
+        return bool(meta.get("identity"))
+    if getattr(session, "surface", "") != "jarvis":
+        return False
+    from dodaios.agent_chat.surface_kits import kit_for
+
+    jarvis_kit = kit_for("jarvis")
+    return bool(jarvis_kit.brain_runner and jarvis_kit.cli_seats)
+
+
+def _enter_hosted_identity_context(
+    handle: TurnHandle,
+    meta: dict[str, Any],
+    runner: str,
+    *,
+    is_identity: bool,
+    bridge: Any | None,
+    always_allowed: set[str] | None,
+) -> tuple[Any, Any, Any, str]:
+    """Restore ChatTurn, timezone, tool_context, and approval bridge before the first await."""
+    session = handle.session
+    ref = approval_ref(session.session_id)
+    if not is_identity:
+        return None, None, None, ref
+    from dodaios.core.protocols import ChatTurn, current_chat_turn
+    from dodaios.tasks.context import client_timezone
+
+    raw_origin_val = meta.get("turn_origin")
+    raw_origin: dict[str, Any] = raw_origin_val if isinstance(raw_origin_val, dict) else {}
+    origin = ChatTurn(
+        session.session_id,
+        handle.turn_id,
+        str(raw_origin.get("user_text") or _hosted_user_text(handle)),
+        bool(raw_origin.get("direct_user", True)),
+        str(raw_origin.get("trace_id") or handle.trace_id),
+        span_id=str(raw_origin.get("span_id") or handle.turn_id),
+        parent_span_id=str(raw_origin.get("parent_span_id") or ""),
+        origin=str(raw_origin.get("origin") or "chat"),
+    )
+    origin_token = current_chat_turn.set(origin)
+    tz_token = client_timezone.set(str(meta["timezone"])) if meta.get("timezone") else None
+    tool_context = register_turn(session.session_id)
+    _arm_approval_bridge(bridge, ref, runner, handle, always_allowed)
+    return origin_token, tz_token, tool_context, ref
+
+
+def _exit_hosted_identity_context(
+    session_id: str,
+    proc: Any,
+    meta: dict[str, Any],
+    *,
+    is_identity: bool,
+    bridge: Any | None,
+    ref: str,
+    origin_token: Any,
+    tz_token: Any,
+    tool_context: Any,
+) -> None:
+    from dodaios.core.protocols import current_chat_turn
+    from dodaios.tasks.context import client_timezone
+
+    unregister_turn(session_id, tool_context)
+    if tz_token is not None:
+        client_timezone.reset(tz_token)
+    if origin_token is not None:
+        current_chat_turn.reset(origin_token)
+    if bridge is not None and is_identity:
+        bridge.disarm(ref)
+    if not getattr(proc, "detached", False) and not getattr(proc, "handed_over", False):
+        for key in ("identity_path", "temp_mcp_path"):
+            path_str = str(meta.get(key) or "")
+            if path_str:
+                dodaios_harness.remove_identity_file(Path(path_str))
+
+
+def _hydrate_hosted_handle(handle: TurnHandle, meta: dict[str, Any]) -> TurnHandle:
+    if meta.get("output_language") and not getattr(handle, "output_language", ""):
+        handle = _rc.replace(handle, output_language=str(meta["output_language"]))
+    if meta.get("stance") and not getattr(handle, "stance", ""):
+        handle = _rc.replace(handle, stance=str(meta["stance"]))
+    return handle
+
+
+def _hosted_started_work(handle: TurnHandle) -> bool:
+    return any(
+        ev.get("kind") == "tool_call"
+        and str((ev.get("payload") or {}).get("turn_id") or "") == handle.turn_id
+        for ev in (getattr(handle, "history", ()) or ())
+    )
+
+
+async def resume_hosted_cli_turn(
+    handle: TurnHandle,
+    proc: Any,
+    *,
+    bridge: Any | None = None,
+    always_allowed: set[str] | None = None,
+) -> str | None:
+    """Carry on a thread or lead turn whose CLI kept running in the turn host.
 
     The app restarted while the turn ran; the CLI did not. ``proc`` is the
     reattached :class:`~dodaios.agent_chat.turn_host_client.HostedCli` (or a
     spooled one that ended meanwhile). Its ``meta`` holds what the plan said
     at spawn; the lines the old app already handled rebuild the translator,
     every later one is emitted, and the turn ends with its real outcome.
+    For lead-assistant turns (``identity``), this also restores ``tool_context``
+    and arms ``ChatApprovalBridge`` before reading so MCP callbacks from the
+    detached CLI route cleanly in the new app process.
     Returns the vendor session id to persist, like :func:`run_cli_turn`.
     """
     meta = dict(getattr(proc, "meta", {}) or {})
     runner = str(meta.get("runner") or "")
-    shape = str(meta.get("shape") or "text")
     started_at = float(meta.get("started_at") or time.time())
     codex_home = str(meta.get("codex_home") or "")
     resume = str(meta.get("vendor_session") or "") or None
-    plan = CliPlan(
-        argv=[],
-        env={"CODEX_HOME": codex_home} if codex_home else {},
-        stdin_text=None,
-        shape=shape if shape in _SHAPES else "text",
-        vendor_session=resume,
-        keep_stdin=bool(meta.get("keep_stdin")),
-        # Only its presence matters from here on: control requests are answered.
-        control_init="" if meta.get("control") else None,
-        discover=_kimi_session_after if meta.get("discover") else None,
-    )
+    plan = _hosted_plan_from_meta(handle.turn_id, meta)
+    session = handle.session
+    is_identity = _hosted_is_identity(meta, session)
+    handle = _hydrate_hosted_handle(handle, meta)
     log.info(
         "agent chat %s: carrying on a %s turn the turn host kept running (%.0f s old)",
         handle.turn_id,
         runner,
         max(0.0, time.time() - started_at),
     )
-    started_work = any(
-        ev.get("kind") == "tool_call"
-        and str((ev.get("payload") or {}).get("turn_id") or "") == handle.turn_id
-        for ev in (getattr(handle, "history", ()) or ())
-    )
+    started_work = _hosted_started_work(handle)
     original_emit = handle.emit
 
     async def observe(event: dict[str, Any]) -> None:
         nonlocal started_work
-        if event.get("kind") == "tool_call":
+        if event.get("kind") in {"tool_call", "text_delta", "assistant_message"}:
             started_work = True
         await original_emit(event)
 
     handle = _rc.replace(handle, emit=observe)
+    # Restore trusted turn context and approval bridge BEFORE the first await
+    # so an in-flight MCP callback from the detached CLI sees them immediately.
+    origin_token, tz_token, tool_context, ref = _enter_hosted_identity_context(
+        handle, meta, runner, is_identity=is_identity, bridge=bridge, always_allowed=always_allowed
+    )
     turn_seats = await asyncio.to_thread(
         _hosted_turn_seats, meta, runner, handle.session, codex_home
     )
@@ -1064,8 +1427,10 @@ async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
             started_at=started_at,
             placement=None,
             tree=None,
-            bridge=None,
+            bridge=bridge,
             timeout_s=_TURN_TIMEOUT_S,
+            title_prompt=_hosted_user_text(handle),
+            is_identity=is_identity,
         )
         outcome, handle = await _hosted_failover(
             handle,
@@ -1074,10 +1439,23 @@ async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
             turn_seats,
             started_work=lambda: started_work,
             resume=resume,
+            is_identity=is_identity,
+            bridge=bridge,
         )
     finally:
         _TURN_SEATS.reset(seats_token)
         ACCOUNT_OVERRIDE.reset(account_token)
+        _exit_hosted_identity_context(
+            session.session_id,
+            proc,
+            meta,
+            is_identity=is_identity,
+            bridge=bridge,
+            ref=ref,
+            origin_token=origin_token,
+            tz_token=tz_token,
+            tool_context=tool_context,
+        )
     await handle.emit(
         make_event(
             "turn_finished",

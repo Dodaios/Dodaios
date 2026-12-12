@@ -1943,19 +1943,33 @@ class OrbBusBridge:
     def _on_mic_level(self, level: float) -> None:
         """Forward the live mic loudness to the active surface's bars.
 
-        The level comes from ``dodaios.audio.mic_level`` (the VAD feeds it from
-        the audio already captured for STT — no second stream). It is forwarded
-        only when (a) NO TTS output is currently playing — Jarvis's voice owns
-        the bars while it speaks, and the state label is unreliable because
-        continue-listening flips to LISTENING mid-playback — and (b) the coarse
-        state is LISTENING, a wake candidate is previewing, or a dictation is
-        recording. Works for whichever surface is current.
+        The level comes from ``dodaios.audio.mic_level`` (the VAD / realtime
+        input stream feeds it from the audio already captured for STT — no
+        second stream). It is forwarded only when (a) NO TTS output is
+        currently playing — Jarvis's voice owns the bars while it speaks, and
+        the state label is unreliable because continue-listening flips to
+        LISTENING mid-playback — and (b) the coarse state is LISTENING,
+        CONNECTING, WAITING_FOR_COMPLETION, THINKING, a wake candidate is
+        previewing, or a dictation is recording. Works for whichever surface is
+        current.
+
+        Allowing THINKING prioritizes the user's voice over the thinking sweep:
+        while the user is silent during THINKING, the squelched level stays at
+        0 and ``renderer.visual_mode`` keeps showing the thinking sweep; when
+        the user speaks mid-thought, audible samples immediately switch the bar
+        to the speaking equalizer, and after ``AUDIBLE_HOLD_S`` of silence it
+        returns to the thinking sweep until Jarvis starts speaking.
 
         The dictation clause is what makes the level indicator move while you
         dictate: the dictation session feeds the very same ``mic_level`` channel,
         but it never enters a voice state, so without it every sample was
         dropped and the equalizer stood still on a visible bar."""
-        if time.monotonic() - self._last_tts_level_t < self._TTS_OWNS_BARS_S:
+        from dodaios.audio import level_tap
+
+        if (
+            time.monotonic() - self._last_tts_level_t < self._TTS_OWNS_BARS_S
+            or level_tap.playback_active()
+        ):
             return  # TTS is making sound → it drives the bars, not the silent mic
         candidate_listening = self._wake_candidate_active and self._last_state in {
             "IDLE",
@@ -1963,7 +1977,12 @@ class OrbBusBridge:
             "PAUSED",
         }
         if (
-            self._last_state not in {"LISTENING", "CONNECTING"}
+            self._last_state not in {
+                "LISTENING",
+                "CONNECTING",
+                "WAITING_FOR_COMPLETION",
+                "THINKING",
+            }
             and not candidate_listening
             and not self._dictation_active
         ):

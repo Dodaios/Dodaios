@@ -688,3 +688,111 @@ async def test_an_edited_waiting_message_survives_a_restart_with_its_new_words()
     _, queue_id = await send_or_queue(chat, "thread-1", "before")
     await send_queue.edit_waiting(chat, "thread-1", queue_id, "after")
     assert saved[queue_id]["text"] == "after"
+async def test_queued_notice_carries_attachment_receipts_and_keeps_them_on_edit():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    attachments = [
+        {
+            "name": "shot.png",
+            "reference": "@.jarvis/drops/shot.png",
+            "kind": "image",
+            "detail": "huge extracted body that should not bloat the notice",
+            "described_by": "vision",
+            "note": "",
+        }
+    ]
+    _, queue_id = await send_or_queue(chat, "thread-1", "check the red box", attachments)
+    notice = chat.notices[-1][1]
+    assert notice["kind"] == "message_queued"
+    assert notice["queue_id"] == queue_id
+    assert notice["text"] == "check the red box"
+    assert notice["typed"] == "check the red box"
+    assert notice["attachments"] == [
+        {
+            "name": "shot.png",
+            "reference": "@.jarvis/drops/shot.png",
+            "kind": "image",
+            "described_by": "vision",
+            "note": "",
+        }
+    ]
+
+    # Editing text — including clearing it while an attachment stays — preserves receipts.
+    assert await send_queue.edit_waiting(chat, "thread-1", queue_id, "")
+    edited = chat.notices[-1][1]
+    assert edited["edited"] is True
+    assert edited["text"] == "shot.png"
+    assert edited["typed"] == ""
+    assert edited["attachments"] == notice["attachments"]
+
+
+async def test_clear_drops_waiting_deliveries_and_stops_drain():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    dropped: list[str] = []
+
+    async def deliver() -> str:
+        return "turn-never"
+
+    queue_id = await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "queued followup",
+        deliver=deliver,
+        on_drop=dropped.append,
+    )
+    assert queue_id
+    assert await send_queue.clear(chat, "thread-1", reason="interrupted") == 1
+    assert dropped == ["interrupted"]
+    assert send_queue.queue_state(chat, "thread-1")["items"] == []
+    assert not getattr(chat, "_society_send_queues", {})
+    assert chat.notices[-1][1] == {
+        "kind": "message_dequeued",
+        "queue_id": queue_id,
+        "status": "removed",
+    }
+
+
+async def test_deleted_session_drains_and_drops_even_when_paused():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    dropped: list[str] = []
+
+    async def deliver() -> str:
+        return "turn-never"
+
+    await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "paused followup",
+        deliver=deliver,
+        on_drop=dropped.append,
+    )
+    send_queue.pause(chat, "thread-1")
+    # Simulate session deletion while paused and busy.
+    chat.store.get_session = lambda _sid: None
+    await _until(lambda: dropped == ["closed"] and not getattr(chat, "_society_send_queues", {}))
+    assert dropped == ["closed"]
+
+
+async def test_shutdown_owns_the_queue_when_the_wake_wins(monkeypatch):
+    chat = BusyChat()
+    chat.busy.add("society:scout")
+    polling = asyncio.Event()
+
+    async def finish_on_wake(pending):
+        polling.set()
+        try:
+            await pending.wake.wait()
+        except asyncio.CancelledError:
+            # Model a completed wait racing shutdown on older event loops.
+            if not pending.detaching:
+                raise
+        chat.busy.clear()
+
+    monkeypatch.setattr(send_queue, "_wait_poll", finish_on_wake)
+    await send_or_queue(chat, "society:scout", "keep for later")
+    await asyncio.wait_for(polling.wait(), timeout=2)
+    await asyncio.wait_for(send_queue.detach_all(chat), timeout=2)
+    assert chat.sent == []
+    assert not chat._society_send_queues

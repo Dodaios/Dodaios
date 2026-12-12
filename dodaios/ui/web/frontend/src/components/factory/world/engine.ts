@@ -18,6 +18,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { releaseWebglContext } from "@/hooks/useWebglSurface";
 
 import { recall, remember } from "../data/memory";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import type { FactoryOrder } from "../data/orders";
 import type { Say } from "../line/plateArt";
 import { CollisionWorld, type SpatialAuditReport } from "../physics/collisionWorld";
@@ -155,6 +156,9 @@ export class FactoryEngine {
   private last = 0;
   private time = 0;
   private awake = true;
+  private readonly unsubscribeWindowActivity: () => void;
+  private lastActivityAt = performance.now();
+  private readonly noteActivity = () => { this.lastActivityAt = performance.now(); };
   private disposed = false;
   private still: boolean;
   private inputEnabled = true;
@@ -172,7 +176,7 @@ export class FactoryEngine {
     this.still = options.still;
 
     this.renderer = new WebGLRenderer({ antialias: this.spec.antialias, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio, 1.5));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
@@ -275,8 +279,12 @@ export class FactoryEngine {
     this.fit();
     this.stepAll(0.016);
     this.emitHud(true);
-    this.last = performance.now();
-    this.frame = requestAnimationFrame(this.loop);
+    this.unsubscribeWindowActivity = subscribeWindowActivity(() => this.syncLoop());
+    host.addEventListener("pointermove", this.noteActivity);
+    host.addEventListener("pointerdown", this.noteActivity);
+    host.addEventListener("wheel", this.noteActivity);
+    window.addEventListener("keydown", this.noteActivity);
+    this.syncLoop();
   }
 
   // -------------------------------------------------------------- public API
@@ -296,7 +304,18 @@ export class FactoryEngine {
 
   setAwake(awake: boolean): void {
     this.awake = awake;
-    if (awake) this.last = performance.now();
+    this.syncLoop();
+  }
+
+  private syncLoop(): void {
+    if (this.disposed || !this.awake || isWindowPaused()) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    } else if (!this.frame) {
+      this.last = performance.now();
+      this.noteActivity();
+      this.frame = requestAnimationFrame(this.loop);
+    }
   }
 
   setStill(still: boolean): void {
@@ -480,14 +499,12 @@ export class FactoryEngine {
   }
 
   private readonly loop = (now: number): void => {
-    if (this.disposed) return;
+    this.frame = 0;
+    if (this.disposed || !this.awake || isWindowPaused()) return;
     this.frame = requestAnimationFrame(this.loop);
-    if (!this.awake) {
-      this.last = now;
-      return;
-    }
     const elapsed = now - this.last;
-    if (elapsed < 1000 / this.frameCap - 1.5) return;
+    const cap = now - this.lastActivityAt > 3000 ? Math.min(this.frameCap, 20) : this.frameCap;
+    if (elapsed < 1000 / cap - 1.5) return;
     this.last = now;
     const dt = Math.min(0.05, elapsed / 1000);
     this.frameTimes.push(elapsed);
@@ -616,6 +633,11 @@ export class FactoryEngine {
     if (!this.discard) remember({ ...recall(), followed: this.followed });
     this.disposed = true;
     cancelAnimationFrame(this.frame);
+    this.unsubscribeWindowActivity();
+    this.host.removeEventListener("pointermove", this.noteActivity);
+    this.host.removeEventListener("pointerdown", this.noteActivity);
+    this.host.removeEventListener("wheel", this.noteActivity);
+    window.removeEventListener("keydown", this.noteActivity);
     window.removeEventListener("keydown", this.keyHandler);
     this.resize?.disconnect();
     this.picker.dispose();

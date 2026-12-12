@@ -16,6 +16,8 @@ Single source of truth: the frontend receives these lists through
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from typing import Final
 
 # The universal ordering — every provider ladder is a sub-sequence of this.
@@ -102,6 +104,66 @@ def effort_levels(provider: str) -> tuple[str, ...]:
 def default_effort(provider: str) -> str:
     """The level a fresh session on ``provider`` starts with."""
     return _LADDERS.get((provider or "").strip().lower(), _FALLBACK_LADDER)[1]
+
+
+_CLAUDE_OPUS_GEN_RE: Final[re.Pattern[str]] = re.compile(r"\bclaude-opus-(\d+)\b")
+
+
+def model_family_default_effort(model: str) -> str:
+    """Family-level default effort for vendors whose discovery omits per-model defaults.
+
+    Matches by model family rather than exact version so newer releases in the
+    same line (e.g. ``claude-fable-5-3``, ``claude-opus-6``) inherit the right
+    default automatically without a table update. Returns ``""`` when no family
+    override applies (caller falls back to the provider's default).
+    """
+    slug = (model or "").strip().lower()
+    if not slug:
+        return ""
+    if "claude-fable" in slug:
+        return "medium"
+    opus_match = _CLAUDE_OPUS_GEN_RE.search(slug)
+    if opus_match and int(opus_match.group(1)) >= 5:
+        return "xhigh"
+    return ""
+
+
+def default_effort_for_model(
+    provider: str,
+    model: str,
+    ladder: Sequence[str] | None = None,
+    *,
+    explicit: str = "",
+) -> str:
+    """Resolve the concrete default effort for ``(provider, model)``.
+
+    Priority order:
+    1. ``explicit`` — live per-model default from a CLI catalog (Codex
+       ``defaultReasoningEffort``, Grok ``reasoning_effort`` / ``default: true``)
+       or a curated model override.
+    2. :func:`model_family_default_effort` — family default for vendors whose
+       discovery omits per-model defaults (e.g. Claude Opus 5+ -> ``xhigh``,
+       Claude Fable -> ``medium``).
+    3. :func:`default_effort` — the provider's own default level.
+
+    The winning candidate is snapped onto ``ladder`` (or the provider ladder
+    when ``ladder`` is ``None``) so an unsupported level never leaks into the
+    UI. Returns ``""`` when the model has no effort knob or when the provider
+    is an aggregator whose default genuinely varies by upstream model
+    (OpenRouter, LiteLLM, local servers).
+    """
+    effective = effort_levels(provider) if ladder is None else ladder
+    offered = [lvl for lvl in effective if lvl]
+    if not offered:
+        return ""
+    candidate = (
+        (explicit or "").strip().lower()
+        or model_family_default_effort(model)
+        or default_effort(provider)
+    )
+    if not candidate:
+        return ""
+    return candidate if candidate in offered else snap_to_ladder(candidate, offered)
 
 
 def effort_note(

@@ -113,6 +113,10 @@ class DeferredApprovals:
 
     # ------------------------------------------------------------------ grants
 
+    def grant_once(self, session_id: str, name: str, args: dict[str, Any]) -> None:
+        """Record a one-shot grant for an already-confirmed outbound draft call."""
+        self._grants[(session_id, call_key(name, args))] = time.monotonic() + GRANT_TTL_S
+
     def take_grant(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
         """Whether this exact call was approved on a card that had been set aside."""
         now = time.monotonic()
@@ -145,7 +149,13 @@ class DeferredApprovals:
         new_args: dict[str, Any],
     ) -> None:
         svc = self._service
-        approved = decision in ("allow", "allow_always")
+        approved = decision in ("allow", "allow_always", "save_draft")
+        resolved_decision = (
+            "save_draft"
+            if decision == "save_draft"
+            else ("allow" if approved else "deny")
+        )
+        visible_changed = {k: v for k, v in changed.items() if not k.startswith("_")}
         try:
             await svc._emit(
                 item.session_id,
@@ -154,9 +164,9 @@ class DeferredApprovals:
                     {
                         "turn_id": item.turn_id,
                         "approval_id": item.approval_id,
-                        "decision": "allow" if approved else "deny",
+                        "decision": resolved_decision,
                         "deferred": True,
-                        **({"edited": changed} if approved and changed else {}),
+                        **({"edited": visible_changed} if approved and visible_changed else {}),
                     },
                 ),
             )

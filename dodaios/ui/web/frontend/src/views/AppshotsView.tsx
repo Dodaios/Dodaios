@@ -219,8 +219,8 @@ function LatestPreview({
 export function AppshotsView() {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
-  const lastAppshotEvent = useEventStore(
-    (s) => s.events.find((event) => event.name === "AppshotTaken")?.id ?? "",
+  const lastAppshotEvent = useEventStore((s) =>
+    s.events.length === 0 ? "" : (s.lastAppshotTakenEvent?.id ?? ""),
   );
   const [settings, setSettings] = useState<AppshotSettings | null>(null);
   const [latest, setLatest] = useState<AppshotMeta | null>(null);

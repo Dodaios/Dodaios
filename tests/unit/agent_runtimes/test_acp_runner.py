@@ -408,6 +408,7 @@ def _run_live(
     env: dict[str, str] | None = None,
     mode: str = "bypass",
     cancel_after: float | None = None,
+    cancel_on_work: bool = False,
     ask_delay: float = 0.0,
 ) -> tuple[list[dict[str, Any]], Path]:
     """One turn against the fake agent; returns its events and frame log."""
@@ -434,9 +435,14 @@ def _run_live(
 
     monkeypatch.setattr(runner_acp, "plan_runtime_turn", fake_plan)
     events: list[dict[str, Any]] = []
+    cancel = asyncio.Event()
 
     async def emit(event: dict[str, Any]) -> None:
         events.append(event)
+        # A cold worker can take longer than a timer to reach initialize.
+        # Only an open session can receive the cancellation frame under test.
+        if cancel_on_work and event["kind"] == "text_delta":
+            cancel.set()
 
     async def ask(call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
         await asyncio.sleep(ask_delay)
@@ -448,7 +454,7 @@ def _run_live(
             turn_id="t-live",
             emit=emit,
             request_approval=ask,
-            cancel=asyncio.Event(),
+            cancel=cancel,
         )
         if cancel_after is not None:
             asyncio.get_running_loop().call_later(cancel_after, handle.cancel.set)
@@ -471,7 +477,7 @@ def _methods(frames: Path) -> list[str]:
 def test_stop_asks_the_runtime_to_cancel_before_killing_it(monkeypatch, tmp_path):
     """An OpenClaw run lives in its Gateway: killing the bridge alone never stops it."""
     started = time.monotonic()
-    events, frames = _run_live(monkeypatch, tmp_path, "SLOW please", cancel_after=1.5)
+    events, frames = _run_live(monkeypatch, tmp_path, "SLOW please", cancel_on_work=True)
     assert _finished(events)["status"] == "cancelled"
     assert "session/cancel" in _methods(frames)
     assert time.monotonic() - started < 15
@@ -480,7 +486,7 @@ def test_stop_asks_the_runtime_to_cancel_before_killing_it(monkeypatch, tmp_path
 def test_a_runtime_that_ignores_cancel_is_still_ended(monkeypatch, tmp_path):
     monkeypatch.setattr(rc, "_ACP_CANCEL_GRACE_S", 0.5)
     events, frames = _run_live(
-        monkeypatch, tmp_path, "SLOW", env={"FAKE_ACP_IGNORE_CANCEL": "1"}, cancel_after=1.0
+        monkeypatch, tmp_path, "SLOW", env={"FAKE_ACP_IGNORE_CANCEL": "1"}, cancel_on_work=True
     )
     assert _finished(events)["status"] == "cancelled"
     assert "session/cancel" in _methods(frames)
@@ -655,3 +661,210 @@ def test_an_answer_after_a_retried_failure_stays_done(monkeypatch, tmp_path):
     gateway._LAST_FAILURES[signal] = "ChatGPT rejected this request (HTTP 400)."
     events = _turn(monkeypatch, tmp_path, "hello", provider_failure=signal)[1]
     assert _finished(events)["status"] == "done"
+
+
+def test_acp_separates_reasoning_blocks_and_flushes_text_before_thoughts():
+    turn = AcpTurn(turn_id="t-acp", cwd=".", prompt_text="hi")
+    emitted: list[dict[str, Any]] = []
+
+    class _StubIO:
+        async def write(self, _frame: dict[str, Any]) -> None:
+            return None
+
+        async def emit(self, ev: dict[str, Any]) -> None:
+            emitted.append(ev)
+
+        async def ask(
+            self, _cid: str, _name: str, _args: dict[str, Any], _summary: str
+        ) -> str:
+            return "allow"
+
+    io = _StubIO()
+
+    async def _run() -> None:
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "Step 1."},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "thinking", "text": "Internal thought."},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_thought_chunk",
+                    "content": {"type": "text", "text": " More."},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "Final answer."},
+                }
+            },
+            io,
+        )
+        await turn._flush_thought(io)
+        await turn._flush_text(io)
+
+    asyncio.run(_run())
+    assistant_blocks = [e["payload"] for e in emitted if e["kind"] == "assistant_text"]
+    reasoning_blocks = [e["payload"] for e in emitted if e["kind"] == "reasoning"]
+    assert [b["text"] for b in assistant_blocks] == ["Step 1.", "Final answer."]
+    assert assistant_blocks[0]["message_id"] != assistant_blocks[1]["message_id"]
+    assert [b["text"] for b in reasoning_blocks] == ["Internal thought. More."]
+
+
+def test_acp_session_info_update_persists_and_emits_cli_title(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from dodaios.agent_chat.events import make_event
+    from dodaios.agent_chat.store import AgentChatStore
+
+    store = AgentChatStore(tmp_path / "chat.sqlite")
+    session = store.create_session(
+        provider="antigravity",
+        model="gemini-4-carbon",
+        effort="low",
+        cwd=str(tmp_path),
+        permission_mode="skip-permissions",
+        surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "fix button"}))
+    session = store.get_session(session.session_id)
+    assert session is not None
+
+    def fake_plan_agy(**kwargs: Any) -> rc.CliPlan:
+        env = dict(os.environ)
+        env["FAKE_ACP_STORE"] = str(tmp_path / "acp.json")
+        env["FAKE_ACP_TITLE"] = "Fix Login Button"
+        return rc.CliPlan(
+            argv=[sys.executable, str(_AGENT)],
+            env=env,
+            stdin_text=None,
+            shape="acp",
+            vendor_session=None,
+            keep_stdin=True,
+            acp=AcpTurn(
+                turn_id="",
+                cwd=str(tmp_path),
+                prompt_text=kwargs["prompt"],
+                auto_allow=True,
+                idle_limit=False,
+            ),
+        )
+
+    from dodaios.agent_chat.runner_cli import plans as rc_plans
+
+    monkeypatch.setitem(rc_plans._PLANNERS, "agy-cli", fake_plan_agy)
+    monkeypatch.setattr(rc, "read_agy_models_for_turn", lambda model: [])
+    events: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    async def ask(call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+        return "allow"
+
+    handle = TurnHandle(
+        session=session,
+        turn_id="t-title",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+        control_service=SimpleNamespace(store=store),
+    )
+    asyncio.run(rc.run_cli_turn(handle, "fix button", "agy-cli"))
+    updated = store.get_session(session.session_id)
+    assert updated is not None
+    assert updated.cli_title == "Fix Login Button"
+    assert any(
+        e["kind"] == "session_updated" and e["payload"].get("cli_title") == "Fix Login Button"
+        for e in events
+    )
+
+
+def test_acp_session_info_update_ignores_placeholders_and_harness_tags() -> None:
+    turn = AcpTurn(turn_id="t-info", cwd=".", prompt_text="hi")
+    turn._on_session_info({"title": "New Session"})
+    assert turn.cli_title == ""
+    turn._on_session_info({"title": "<jarvis_turn_settings>\nReasoning effort: high"})
+    assert turn.cli_title == ""
+    turn._on_session_info({"title": "  Fix  ACP  Title  "})
+    assert turn.cli_title == "Fix ACP Title"
+    # A later placeholder must not clobber a valid title.
+    turn._on_session_info({"title": "New Session"})
+    assert turn.cli_title == "Fix ACP Title"
+
+
+def test_acp_tool_update_preserves_structured_diff_blocks_for_tool_diff() -> None:
+    import asyncio
+    import json
+
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    turn = AcpTurn(turn_id="t-diff", cwd=".", prompt_text="edit")
+    emitted: list[dict[str, Any]] = []
+
+    class _StubIO:
+        async def emit(self, event: dict[str, Any]) -> None:
+            emitted.append(event)
+
+        async def ask(
+            self, _cid: str, _name: str, _args: dict[str, Any], _summary: str
+        ) -> str:
+            return "allow"
+
+    io = _StubIO()
+
+    async def _run() -> None:
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-1",
+                    "title": "Edit app.py",
+                    "kind": "edit",
+                    "rawInput": {"path": "src/app.py"},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "tc-1",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "diff",
+                            "path": "src/app.py",
+                            "oldText": "x = 1\n",
+                            "newText": "x = 2\n",
+                        }
+                    ],
+                }
+            },
+            io,
+        )
+
+    asyncio.run(_run())
+    results = [e["payload"] for e in emitted if e["kind"] == "tool_result"]
+    assert len(results) == 1
+    parsed = json.loads(results[0]["output"])
+    assert parsed == {"diffs": [{"path": "src/app.py", "oldText": "x = 1\n", "newText": "x = 2\n"}]}

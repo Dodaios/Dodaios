@@ -160,3 +160,29 @@ def test_refresh_default_reader_is_noop_off_win32(monkeypatch: pytest.MonkeyPatc
 
     assert changed == {}
     assert os.environ["JARVIS__TTS__PROVIDER"] == "cartesia"
+
+
+def test_refresh_heals_all_live_subscription_and_auth_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every scalar LiveConfig field mirrored by the drift guard must heal at boot."""
+    from dodaios.core.live_config import LiveConfig
+
+    expected = {f"JARVIS__LIVE__{field.upper()}" for field in LiveConfig.model_fields}
+    assert expected <= set(config._PERSISTED_PROVIDER_ENV_KEYS)
+
+    monkeypatch.setenv("JARVIS__LIVE__AUTH_MODE", "chatgpt_subscription")
+    monkeypatch.setenv("JARVIS__LIVE__SUBSCRIPTION_BACKEND_MODEL", "stale-model")
+    monkeypatch.setenv("JARVIS__LIVE__SUBSCRIPTION_VOICE", "cove")
+    reg = {
+        "JARVIS__LIVE__AUTH_MODE": "api_key",
+        "JARVIS__LIVE__SUBSCRIPTION_BACKEND_MODEL": "fresh-model",
+        "JARVIS__LIVE__SUBSCRIPTION_VOICE": "ember",
+    }
+
+    changed = config.refresh_persisted_env_from_user_registry(read=reg.get)
+
+    assert os.environ["JARVIS__LIVE__AUTH_MODE"] == "api_key"
+    assert os.environ["JARVIS__LIVE__SUBSCRIPTION_BACKEND_MODEL"] == "fresh-model"
+    assert os.environ["JARVIS__LIVE__SUBSCRIPTION_VOICE"] == "ember"
+    assert changed == reg

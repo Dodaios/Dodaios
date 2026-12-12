@@ -18,7 +18,39 @@ import numpy as np
 
 from dodaios.voice_engine import models as store
 from dodaios.voice_engine.audio import STT_RATE, resample, silence
-from dodaios.voice_engine.bench.stats import error_rates
+import re
+import unicodedata
+from collections.abc import Sequence
+
+_PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
+
+
+def _normalize_text(text: str) -> str:
+    text = unicodedata.normalize("NFC", text).casefold()
+    text = _PUNCT.sub(" ", text)
+    return " ".join(text.split())
+
+
+def _edit_distance(a: Sequence[str], b: Sequence[str]) -> int:
+    previous = list(range(len(b) + 1))
+    for i, left in enumerate(a, 1):
+        current = [i]
+        for j, right in enumerate(b, 1):
+            substitution = previous[j - 1] + (left != right)
+            current.append(min(previous[j] + 1, current[j - 1] + 1, substitution))
+        previous = current
+    return previous[-1]
+
+
+def error_rates(reference: str, hypothesis: str) -> tuple[float, float]:
+    """(character error rate, word error rate) after normalisation."""
+    ref = _normalize_text(reference)
+    hyp = _normalize_text(hypothesis)
+    ref_chars = ref.replace(" ", "")
+    hyp_chars = hyp.replace(" ", "")
+    cer = _edit_distance(ref_chars, hyp_chars) / max(1, len(ref_chars))
+    wer = _edit_distance(ref.split(), hyp.split()) / max(1, len(ref.split()))
+    return cer, wer
 from dodaios.voice_engine.engine import EngineConfig, EngineModels
 
 Progress = Callable[[str, float], None]

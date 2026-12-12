@@ -11,6 +11,7 @@ from typing import Any
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_chat.context_window import window_from_result
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import (
     normalize_permission,
@@ -30,6 +31,11 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_finished,
     make_subagent_started,
     parse_launch_receipt,
+)
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
+    usage_context_tokens,
 )
 
 
@@ -118,6 +124,90 @@ class _CursorState:
     tool_calls: set[str] = field(default_factory=set)
     spawn_calls: set[str] = field(default_factory=set)
     started_at: dict[str, float] = field(default_factory=dict)
+    model: str = ""
+    assistant_messages: int = 0
+    usage_steps: int = 0
+    usage_tracker: LiveUsageTracker | None = None
+
+
+def _cursor_tracker(st: _CursorState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(
+            turn_id=st.turn_id, runner="cursor-cli", context_model=st.model
+        )
+    elif st.model and not st.usage_tracker.context_model:
+        st.usage_tracker.context_model = st.model
+    return st.usage_tracker
+
+
+def _cursor_context_numbers(
+    raw_usage: dict[str, Any],
+    norm: dict[str, int],
+    st: _CursorState,
+    *,
+    ctx_win: int | None,
+    cumulative: bool,
+) -> tuple[int, int | None]:
+    if ctx_win is None:
+        raw_win = raw_usage.get("context_window") or raw_usage.get("contextWindow")
+        if isinstance(raw_win, int | float) and raw_win > 0:
+            ctx_win = int(raw_win)
+    explicit_ctx = raw_usage.get("context_used") or raw_usage.get("context_tokens")
+    if (
+        isinstance(explicit_ctx, int | float)
+        and not isinstance(explicit_ctx, bool)
+        and explicit_ctx > 0
+    ):
+        return int(explicit_ctx), ctx_win
+    if not cumulative or st.assistant_messages <= 1:
+        return usage_context_tokens(norm, explicit_total=raw_usage.get("total_tokens")), ctx_win
+    # Multi-step cumulative ``result.usage`` is a turn sum, not window fullness.
+    return 0, ctx_win
+
+
+def _cursor_usage_events(
+    raw_usage: Any,
+    st: _CursorState,
+    *,
+    step_id: str = "",
+    model: str = "",
+    model_usage: Any = None,
+    cumulative: bool = False,
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_usage, dict):
+        return []
+    norm = normalize_usage(raw_usage, input_includes_cache=False)
+    if not norm:
+        return []
+    tracker = _cursor_tracker(st)
+    resolved_model, ctx_win = window_from_result(
+        model_usage, model or st.model, runner="cursor-cli"
+    )
+    ctx_used, ctx_win = _cursor_context_numbers(
+        raw_usage, norm, st, ctx_win=ctx_win, cumulative=cumulative
+    )
+    active_model = resolved_model or model or st.model
+    if cumulative:
+        ev = tracker.note_cumulative_usage(
+            norm,
+            model=active_model,
+            context_used=(ctx_used if tracker.context_used <= 0 and ctx_used > 0 else None),
+            context_window=ctx_win,
+        )
+    else:
+        st.usage_steps += 1
+        ev = tracker.note_step_usage(
+            step_id or f"cursor-step-{st.usage_steps}",
+            norm,
+            model=active_model,
+            context_used=ctx_used or None,
+            context_window=ctx_win,
+        )
+    st.usage.update(tracker.real_usage)
+    return [ev] if ev is not None else []
+
+
+_CURSOR_REASONING_TYPES = frozenset({"think", "thinking", "thought", "reasoning"})
 
 
 def _cursor_message_text(message: Any) -> str:
@@ -135,6 +225,26 @@ def _cursor_message_text(message: Any) -> str:
             if text:
                 parts.append(text)
     return "".join(parts)
+
+
+def _cursor_message_reasoning(message: Any) -> str:
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        btype = str(block.get("type") or "").strip().lower()
+        if btype in _CURSOR_REASONING_TYPES:
+            thought = str(
+                block.get("thinking") or block.get("text") or block.get("reasoning") or ""
+            )
+            if thought.strip():
+                parts.append(thought)
+    return "\n\n".join(parts)
 
 
 def _cursor_tool_payload(tool_call: Any) -> tuple[str, dict[str, Any], Any]:
@@ -247,6 +357,135 @@ def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str,
     return out
 
 
+def _cursor_thinking_events(
+    obj: dict[str, Any], sid: Any, st: _CursorState
+) -> list[dict[str, Any]]:
+    text = str(obj.get("text") or obj.get("thinking") or "")
+    subtype = str(obj.get("subtype") or "").strip().lower()
+    if subtype == "delta" and text:
+        out = [make_event("reasoning_delta", {"turn_id": st.turn_id, "text": text})]
+        usage_ev = _cursor_tracker(st).note_stream_text(text)
+        if usage_ev is not None:
+            out.append(usage_ev)
+        return out
+    if text.strip():
+        out = [
+            make_event(
+                "reasoning",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": str(obj.get("id") or sid or uuid.uuid4().hex),
+                    "text": text,
+                    "duration_ms": None,
+                },
+            )
+        ]
+        usage_ev = _cursor_tracker(st).note_stream_text(text)
+        if usage_ev is not None:
+            out.append(usage_ev)
+        return out
+    return []
+
+
+def _cursor_assistant_events(
+    obj: dict[str, Any], sid: Any, st: _CursorState
+) -> list[dict[str, Any]]:
+    # Partial-output duplicates: a pre-tool flush carries ``model_call_id``
+    # and a final flush has no ``timestamp_ms``. Complete messages (the
+    # default without ``--stream-partial-output``) have neither extra
+    # field and are the ones we keep.
+    if "model_call_id" in obj or "timestamp_ms" in obj:
+        return []
+    st.assistant_messages += 1
+    out: list[dict[str, Any]] = []
+    mid = str(sid or uuid.uuid4().hex)
+    message = obj.get("message")
+    msg_model = str(message.get("model") or "") if isinstance(message, dict) else ""
+    if msg_model:
+        st.model = msg_model
+    raw_usage = (
+        message.get("usage")
+        if isinstance(message, dict) and isinstance(message.get("usage"), dict)
+        else obj.get("usage")
+    )
+    out.extend(_cursor_usage_events(raw_usage, st, step_id=mid, model=msg_model))
+    reasoning = _cursor_message_reasoning(message)
+    if reasoning.strip():
+        out.append(
+            make_event(
+                "reasoning",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": mid,
+                    "text": reasoning,
+                    "duration_ms": None,
+                },
+            )
+        )
+    text = _cursor_message_text(message)
+    if not text.strip():
+        if reasoning.strip():
+            usage_ev = _cursor_tracker(st).note_stream_text(reasoning)
+            if usage_ev is not None:
+                out.append(usage_ev)
+        return out
+    st.emitted_text = True
+    st.result_text = text
+    st.status, st.error = "done", None
+    out.append(
+        make_event(
+            "assistant_text",
+            {"turn_id": st.turn_id, "message_id": mid, "text": text},
+        )
+    )
+    usage_ev = _cursor_tracker(st).note_stream_chars(len(text) + len(reasoning))
+    if usage_ev is not None:
+        out.append(usage_ev)
+    return out
+
+
+def _cursor_result_events(
+    obj: dict[str, Any], sid: Any, st: _CursorState
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if sid:
+        st.vendor_session = str(sid)
+    out.extend(
+        _cursor_usage_events(
+            obj.get("usage") or obj.get("token_usage"),
+            st,
+            model=str(obj.get("model") or st.model),
+            model_usage=obj.get("modelUsage"),
+            cumulative=True,
+        )
+    )
+    ctx_ev = _cursor_tracker(st).finish_context_event()
+    if ctx_ev is not None:
+        out.append(ctx_ev)
+    is_error = bool(obj.get("is_error")) or str(obj.get("subtype") or "") != "success"
+    result = str(obj.get("result") or "")
+    if result.strip():
+        st.result_text = result
+        if not st.emitted_text:
+            st.emitted_text = True
+            out.append(
+                make_event(
+                    "assistant_text",
+                    {
+                        "turn_id": st.turn_id,
+                        "message_id": str(sid or uuid.uuid4().hex),
+                        "text": result,
+                    },
+                )
+            )
+    if is_error:
+        st.status = "error"
+        st.error = result or "Cursor CLI reported an error"
+    else:
+        st.status, st.error = "done", None
+    return out
+
+
 def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
     """One Cursor print-mode stream-json object -> agent-chat events.
 
@@ -254,66 +493,24 @@ def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[st
     ``assistant`` messages (complete between tool calls), ``tool_call``
     started/completed, terminal ``result``. Session id rides on every line.
     """
-    out: list[dict[str, Any]] = []
     kind = str(obj.get("type") or "")
     sid = obj.get("session_id")
     if sid and not st.vendor_session:
         st.vendor_session = str(sid)
-
     if kind in {"system", "user"}:
-        return out
-
-    if kind == "assistant":
-        # Partial-output duplicates: a pre-tool flush carries ``model_call_id``
-        # and a final flush has no ``timestamp_ms``. Complete messages (the
-        # default without ``--stream-partial-output``) have neither extra
-        # field and are the ones we keep.
-        if "model_call_id" in obj:
-            return out
-        if "timestamp_ms" in obj:
-            return out
-        text = _cursor_message_text(obj.get("message"))
-        if not text.strip():
-            return out
-        st.emitted_text = True
-        st.result_text = text
-        st.status, st.error = "done", None
-        mid = str(sid or uuid.uuid4().hex)
-        out.append(
-            make_event(
-                "assistant_text",
-                {"turn_id": st.turn_id, "message_id": mid, "text": text},
-            )
+        if kind == "system" and isinstance(obj.get("model"), str) and obj["model"]:
+            st.model = obj["model"]
+        return []
+    if kind == "usage":
+        return _cursor_usage_events(
+            obj.get("usage") or obj, st, model=str(obj.get("model") or st.model)
         )
-        return out
-
+    if kind == "thinking":
+        return _cursor_thinking_events(obj, sid, st)
+    if kind == "assistant":
+        return _cursor_assistant_events(obj, sid, st)
     if kind == "tool_call":
         return _cursor_tool_events(obj, st)
-
     if kind == "result":
-        if sid:
-            st.vendor_session = str(sid)
-        is_error = bool(obj.get("is_error")) or str(obj.get("subtype") or "") != "success"
-        result = str(obj.get("result") or "")
-        if result.strip():
-            st.result_text = result
-            if not st.emitted_text:
-                st.emitted_text = True
-                out.append(
-                    make_event(
-                        "assistant_text",
-                        {
-                            "turn_id": st.turn_id,
-                            "message_id": str(sid or uuid.uuid4().hex),
-                            "text": result,
-                        },
-                    )
-                )
-        if is_error:
-            st.status = "error"
-            st.error = result or "Cursor CLI reported an error"
-        else:
-            st.status, st.error = "done", None
-        return out
-
-    return out
+        return _cursor_result_events(obj, sid, st)
+    return []

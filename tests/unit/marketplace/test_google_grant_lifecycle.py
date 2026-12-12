@@ -57,9 +57,25 @@ def _recording_transport(seen: list[httpx.Request]) -> httpx.MockTransport:
 
 
 def _gmail() -> PluginSpec:
-    spec = load_catalog().by_id("gmail")
+    spec = load_catalog().by_id("google_cloud")
     assert spec is not None
-    return spec
+    auth = spec.auth.model_copy(update={"revocation_url": "https://oauth2.googleapis.com/revoke"})
+    return spec.model_copy(update={"id": "gmail", "auth": auth})
+
+
+def _google_sibling_catalog():
+    from dodaios.marketplace.catalog import PluginCatalog
+
+    base = _gmail()
+    return PluginCatalog(
+        version=1,
+        schema_version="test",
+        plugins=[
+            base.model_copy(update={"id": "gmail"}),
+            base.model_copy(update={"id": "google_drive"}),
+            base.model_copy(update={"id": "google_calendar"}),
+        ],
+    )
 
 
 # --------------------------------------------------------------------------
@@ -74,8 +90,9 @@ def test_google_revocation_endpoints_are_project_wide() -> None:
 
 
 @pytest.mark.asyncio
-async def test_disconnecting_one_google_plugin_keeps_the_shared_grant() -> None:
+async def test_disconnecting_one_google_plugin_keeps_the_shared_grant(monkeypatch) -> None:
     """Revoking Gmail's token would end Drive's grant too, so it is skipped."""
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
     store = TokenStore(InMemoryBackend())
     store.save("gmail", _google_tokens(refresh="gmail-rt"))
     store.save("google_drive", _google_tokens(refresh="drive-rt"))
@@ -90,7 +107,8 @@ async def test_disconnecting_one_google_plugin_keeps_the_shared_grant() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_last_google_plugin_revokes_the_grant() -> None:
+async def test_the_last_google_plugin_revokes_the_grant(monkeypatch) -> None:
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
     store = TokenStore(InMemoryBackend())
     store.save("gmail", _google_tokens())
     seen: list[httpx.Request] = []
@@ -105,8 +123,9 @@ async def test_the_last_google_plugin_revokes_the_grant() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_flagged_sibling_still_protects_the_grant() -> None:
+async def test_a_flagged_sibling_still_protects_the_grant(monkeypatch) -> None:
     """A reconnect flag can be wrong and self-heals; never destroy its grant."""
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
     store = TokenStore(InMemoryBackend())
     store.save("gmail", _google_tokens())
     store.save(
@@ -129,7 +148,8 @@ async def test_a_flagged_sibling_still_protects_the_grant() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_sibling_from_another_google_project_does_not_block_revocation() -> None:
+async def test_a_sibling_from_another_google_project_does_not_block_revocation(monkeypatch) -> None:
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
     store = TokenStore(InMemoryBackend())
     store.save("gmail", _google_tokens())
     store.save("google_drive", _google_tokens(client_id=OTHER_PROJECT_CLIENT))
@@ -144,8 +164,12 @@ async def test_a_sibling_from_another_google_project_does_not_block_revocation()
 
 
 @pytest.mark.asyncio
-async def test_a_legacy_sibling_without_a_bound_client_is_matched_by_family() -> None:
-    """Grants stored before the client id was persisted share by family."""
+async def test_a_legacy_sibling_without_a_bound_client_is_matched_by_family(monkeypatch) -> None:
+    """An old install still running the original seed shares its unbound grants."""
+    monkeypatch.setattr(
+        "dodaios.marketplace.catalog_data.load_seed_catalog", _google_sibling_catalog
+    )
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
     store = TokenStore(InMemoryBackend())
     store.save("gmail", _google_tokens())
     store.save("google_drive", Tokens(access="at", refresh="legacy-rt"))
@@ -207,6 +231,8 @@ async def test_disconnect_route_keeps_the_other_google_plugins_connected(monkeyp
         calls.append("revoke")
         return "revoked"
 
+    monkeypatch.setattr("dodaios.marketplace.catalog_data.load_catalog", _google_sibling_catalog)
+    monkeypatch.setattr(marketplace_routes, "load_catalog", _google_sibling_catalog)
     monkeypatch.setattr(marketplace_routes, "TokenStore", lambda: store)
     monkeypatch.setattr(marketplace_routes, "_refresh_plugin_in_live_registry", lambda _p: None)
     monkeypatch.setattr("dodaios.marketplace.revoke.revoke_tokens", _no_network)
@@ -350,14 +376,14 @@ async def test_list_plugins_serves_the_grant_end(monkeypatch) -> None:
 
     store = TokenStore(InMemoryBackend())
     store.save(
-        "gmail",
+        "google_cloud",
         Tokens(access="at", extra={"refresh_expires_at": "2026-10-09T12:00:00+00:00"}),
     )
     monkeypatch.setattr(marketplace_routes, "TokenStore", lambda: store)
 
     payload = await marketplace_routes.list_plugins(Response())
-    gmail = next(p for p in payload["plugins"] if p["id"] == "gmail")
-    drive = next(p for p in payload["plugins"] if p["id"] == "google_drive")
+    gcloud = next(p for p in payload["plugins"] if p["id"] == "google_cloud")
+    slack = next(p for p in payload["plugins"] if p["id"] == "slack")
 
-    assert gmail["refresh_expires_at"] == "2026-10-09T12:00:00+00:00"
-    assert drive["refresh_expires_at"] is None
+    assert gcloud["refresh_expires_at"] == "2026-10-09T12:00:00+00:00"
+    assert slack["refresh_expires_at"] is None

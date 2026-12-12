@@ -7,8 +7,7 @@ uncommitted edits and conversations included — so the agents carry on in tmux
 on the server while the PC is off, and the next start shows them running there.
 
 Bounded by the quit sequence's timeout: a quit is never held open for long,
-and a move that could not finish leaves the pane where it was (the placement
-is recorded only after the move completed).
+and the result is available on next start, including any unconfirmed moves.
 
 A Windows computer is never a target: it has no tmux, so its panes end with
 the app's SSH connection (``dodaios.computers.remote_terminal``). Neither is a
@@ -17,8 +16,11 @@ computer the user switched off: nothing connects to it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -44,58 +46,114 @@ def target() -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def set_target(computer_id: str | None) -> None:
-    path = _path()
+def _save(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"computer_id": computer_id or None}), encoding="utf-8")
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=".offload-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(data, file)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
-def _is_windows(computer_id: str) -> bool:
-    """From the last check's facts: no network call while the app quits."""
+def set_target(computer_id: str | None) -> None:
+    _save(_path(), {"computer_id": computer_id or None})
+
+
+def last_run() -> dict[str, Any] | None:
+    """Only counts and the target are stored. No paths, prompts or SSH errors."""
+    try:
+        record = json.loads(_path().with_name("last_offload.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        logger.debug("Agentic IDE: no prior transfer result")
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("Agentic IDE: unreadable offload outcome: {}", exc)
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def finish_before_shutdown(loop: asyncio.AbstractEventLoop, wait_s: float) -> None:
+    """Finish the opt-in move on the owning event loop before closing any PTYs."""
+    if not target():
+        return
+    from dodaios.agentic_ide.session import get_registry
+
+    async def transfer() -> None:
+        await offload_before_quit(get_registry(), timeout_s=max(1.0, wait_s - 10.0))
+
+    try:
+        job = asyncio.run_coroutine_threadsafe(transfer(), loop)
+        try:
+            job.result(timeout=wait_s)
+        except TimeoutError:
+            job.cancel()
+            raise
+    except Exception as exc:  # noqa: BLE001  # broad-except: desktop teardown must still close PTYs
+        logger.warning("Agentic IDE: offload before quit did not finish: {}", exc)
+
+
+def _can_offload(computer_id: str) -> bool:
     from dodaios.computers.store import ComputerStore
 
     computer = ComputerStore().get(computer_id)
-    facts = computer.facts if computer is not None else None
-    return facts is not None and facts.os_id == "windows"
+    return bool(
+        computer
+        and computer.enabled
+        and computer.health.status != "provisioning"
+        and not (computer.facts and computer.facts.os_id == "windows")
+    )
 
 
-def _is_switched_off(computer_id: str) -> bool:
-    from dodaios.computers.store import ComputerStore
-
-    computer = ComputerStore().get(computer_id)
-    return computer is not None and not computer.enabled
-
-
-async def offload_before_quit(registry: Any) -> list[str]:
-    """Move every workspace with a locally running agent. Returns their ids."""
+async def offload_before_quit(registry: Any, *, timeout_s: float = 170.0) -> list[str]:
+    """Move running local panes within one budget, counting confirmed workspaces only."""
     computer_id = target()
     if not computer_id:
         return []
-    if _is_windows(computer_id):
-        # No tmux there: a pane lives exactly as long as this app's SSH channel,
-        # so moving it at quit would end the agent instead of saving it.
-        logger.warning(
-            "Agentic IDE: not moving panes on quit — {} runs Windows, where they would stop",
-            computer_id,
-        )
-        return []
-    if _is_switched_off(computer_id):
-        logger.warning("Agentic IDE: not moving panes on quit — {} is switched off", computer_id)
+    pending = [
+        (workspace, [t for t in workspace.terminals if t.pty_id and not t.computer_id])
+        for workspace in list(registry.sessions)
+    ]
+    pending = [(ws, terms) for ws, terms in pending if terms]
+    if not pending:
         return []
     moved: list[str] = []
-    for workspace in list(registry.sessions):
-        running_here = [
-            term for term in workspace.terminals if term.pty_id and not term.computer_id
-        ]
-        if not running_here:
-            continue
+    try:
+        if not _can_offload(computer_id):
+            logger.warning("Agentic IDE: unavailable quit target {}", computer_id)
+            return []
+        async with asyncio.timeout(timeout_s):
+            for workspace, terms in pending:
+                try:
+                    result = await registry.place_workspace(
+                        workspace.id, computer_id=computer_id, running_only=True
+                    )
+                    if all(
+                        term.key in result["moved"]
+                        and term.computer_id == computer_id
+                        and term.pty_id
+                        for term in terms
+                    ):
+                        moved.append(workspace.id)
+                except Exception as exc:  # noqa: BLE001 - attempt independent workspaces too
+                    logger.warning(
+                        "Agentic IDE: moving {} before quit failed: {}", workspace.id, exc
+                    )
+    except TimeoutError:
+        logger.warning("Agentic IDE: reached quit transfer deadline")
+    finally:
         try:
-            await registry.place_workspace(workspace.id, computer_id=computer_id)
-        except Exception as exc:  # noqa: BLE001 - one workspace failing must not block the rest
-            logger.warning("Agentic IDE: moving {} before quit failed: {}", workspace.name, exc)
-            continue
-        moved.append(workspace.id)
-        logger.info("Agentic IDE: moved {} to {} before quitting", workspace.name, computer_id)
+            await asyncio.to_thread(
+                _save,
+                _path().with_name("last_offload.json"),
+                {
+                    "computer_id": computer_id,
+                    "at": time.time(),
+                    "moved": len(moved),
+                    "unconfirmed": len(pending) - len(moved),
+                },
+            )
+        except OSError as exc:
+            logger.warning("Agentic IDE: cannot save quit transfer outcome: {}", exc)
     return moved

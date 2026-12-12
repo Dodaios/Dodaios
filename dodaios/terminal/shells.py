@@ -11,9 +11,16 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
+import time
 from dataclasses import dataclass
+from typing import Any
 
 from dodaios.platform import detect_platform
+
+_SHELLS_CACHE_LOCK = threading.Lock()
+_SHELLS_CACHE: tuple[tuple[Any, ...], float, tuple[ShellInfo, ...]] | None = None
+_SHELLS_CACHE_TTL_S = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,15 +155,44 @@ def discover_shells() -> list[ShellInfo]:
 
     Dispatches on ``detect_platform()`` (AD-6): Windows iterates the four
     untouched Windows factories (AD-7); macOS/Linux return ``_unix_shells()``.
+    Cached for 60s keyed by platform, PATH/SHELL env, and probe function identities.
     """
-    if detect_platform() == "win32":
+    global _SHELLS_CACHE
+    platform = detect_platform()
+    cache_key = (
+        platform,
+        os.environ.get("PATH", ""),
+        os.environ.get("SHELL", ""),
+        os.environ.get("ProgramFiles", ""),
+        os.environ.get("SystemRoot", ""),
+        id(shutil.which),
+        id(os.path.isfile),
+        id(detect_platform),
+        id(_powershell_7),
+        id(_windows_powershell),
+        id(_cmd),
+        id(_git_bash),
+        id(_unix_shells),
+    )
+    now = time.monotonic()
+    with _SHELLS_CACHE_LOCK:
+        if (
+            _SHELLS_CACHE is not None
+            and _SHELLS_CACHE[0] == cache_key
+            and now - _SHELLS_CACHE[1] < _SHELLS_CACHE_TTL_S
+        ):
+            return list(_SHELLS_CACHE[2])
+    if platform == "win32":
         results: list[ShellInfo] = []
         for factory in (_powershell_7, _windows_powershell, _cmd, _git_bash):
             info = factory()
             if info is not None:
                 results.append(info)
-        return results
-    return _unix_shells()
+    else:
+        results = _unix_shells()
+    with _SHELLS_CACHE_LOCK:
+        _SHELLS_CACHE = (cache_key, time.monotonic(), tuple(results))
+    return results
 
 
 def default_shell() -> ShellInfo | None:

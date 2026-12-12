@@ -333,19 +333,32 @@ class SessionsMixin(_HostBase):
     def turns_a_restart_would_end(self) -> list[str]:
         """Sessions whose running turn dies with this process.
 
-        A thread turn's CLI runs in the turn host, and a cloud or detached SSH
-        turn runs remotely: the next process carries them on. Every other chat
-        runs its turn in this process: a restart closes it as failed, and the
-        person has to send the message again.
+        Thread and lead-assistant CLI turns run in the turn host, and cloud or
+        detached SSH turns run remotely: the next process carries them on.
+        Every other chat (in-process brain/API and society turns) runs in this
+        process: a restart closes it as failed, and the person has to send the
+        message again.
         """
         from dodaios.agent_chat import turn_host_client
 
         hosted = turn_host_client.host_available()
+        live_client = getattr(turn_host_client, "_client", None)
+        known_live = (
+            turn_host_client.live_turn_ids()
+            if hosted and live_client is not None and getattr(live_client, "connected", False)
+            else None
+        )
         out: list[str] = []
         for sid in dict.fromkeys(self.running_session_ids()):
-            if hosted and self._may_be_hosted(sid):
+            if sid in self._preparing:
+                out.append(sid)
+                continue
+            if sid in self._held_for_reattach:
                 continue
             run = self._running.get(sid)
+            if hosted and self._may_be_hosted(sid, run.turn_id if run is not None else ""):
+                if known_live is None or (run is not None and run.turn_id in known_live):
+                    continue
             if run is not None and self._is_remote_persistent_turn(sid, run.turn_id):
                 continue
             out.append(sid)

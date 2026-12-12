@@ -6,7 +6,7 @@ import { GitApiError, KEEP_CHECKOUT, type GitRepoInfo } from "@/lib/gitApi";
 
 const git = vi.hoisted(() => ({
   inspectGit: vi.fn(), commitAll: vi.fn(), pushBranch: vi.fn(), fetchRemotes: vi.fn(), openPullRequest: vi.fn(),
-  mergeBack: vi.fn(), removeWorktree: vi.fn(), pruneWorktrees: vi.fn(), prepareGit: vi.fn(),
+  generatePullRequestCopy: vi.fn(), mergeBack: vi.fn(), removeWorktree: vi.fn(), pruneWorktrees: vi.fn(), prepareGit: vi.fn(),
 }));
 vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
 vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
@@ -61,6 +61,37 @@ describe("GitPanelDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pull request" }));
     await waitFor(() => expect(git.openPullRequest).toHaveBeenCalledWith("/code/app", { draft: true }));
     expect(await screen.findByRole("button", { name: "Open link" })).toBeTruthy();
+  });
+
+  it("generates AI PR title and body and submits edited body", async () => {
+    git.generatePullRequestCopy.mockResolvedValue({
+      ok: true,
+      title: "feat: login flow",
+      body: "## Summary\n- Add login form",
+      used_ai: true,
+    });
+    git.openPullRequest.mockResolvedValue({ url: "https://example.invalid/pr/2" });
+    panel();
+
+    fireEvent.click(await screen.findByTestId("pr-generate-ai-copy"));
+    await waitFor(() =>
+      expect(git.generatePullRequestCopy).toHaveBeenCalledWith("/code/app", "feature/login", "main"),
+    );
+
+    const titleInput = screen.getByTestId("pr-title-input") as HTMLInputElement;
+    const bodyInput = screen.getByTestId("pr-body-input") as HTMLTextAreaElement;
+    expect(titleInput.value).toBe("feat: login flow");
+    expect(bodyInput.value).toBe("## Summary\n- Add login form");
+
+    fireEvent.change(bodyInput, { target: { value: "## Summary\n- Add login form\n- Add tests" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pull request" }));
+    await waitFor(() =>
+      expect(git.openPullRequest).toHaveBeenCalledWith("/code/app", {
+        draft: false,
+        title: "feat: login flow",
+        body: "## Summary\n- Add login form\n- Add tests",
+      }),
+    );
   });
 
   it("asks a second time before removing a worktree with uncommitted work", async () => {

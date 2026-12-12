@@ -5,6 +5,7 @@ Endpoints (all under ``/api/agentic-ide/git``)::
     GET  /inspect             Branch, changes, ahead/behind, branches, worktrees
     GET  /changes             Changed files under a folder, with line counts
     GET  /diff                One file's change against the last commit
+    GET  /file-stats          Added/removed line counts across working tree and named commits
     GET  /overview            A workspace's branches with merged-into, PR and CI state
     GET  /session-status      GitHub branch, pull request and CI status per pane
     GET  /done-gate           The agent done gate's last verdict per pane (local files only)
@@ -130,6 +131,7 @@ class CommitRequest(FolderRequest):
 
 class PullRequestRequest(FolderRequest):
     title: str = Field("", max_length=300)
+    body: str = Field("", max_length=20000)
     draft: bool = False
 
 
@@ -158,6 +160,7 @@ class DeleteBranchRequest(BranchRequest):
 class BranchPullRequestRequest(WorkspaceRequest):
     branch: str = Field("", max_length=300, description="Branch to open it from; current if empty")
     title: str = Field("", max_length=300)
+    body: str = Field("", max_length=20000)
     draft: bool = False
 
 
@@ -200,12 +203,28 @@ def _thread_folder(folder: str) -> Path:
 
 @router.get("/diff", summary="How one file under a folder differs from the last commit")
 def folder_file_diff(
-    folder: str = Query(..., min_length=1), path: str = Query(..., min_length=1)
+    folder: str = Query(..., min_length=1),
+    path: str = Query(..., min_length=1),
+    commits: str = Query(""),
+    since_ms: int = Query(0, ge=0),
 ) -> dict:
     try:
-        return asdict(git_changes.file_diff(_thread_folder(folder), path))
+        return asdict(
+            git_changes.file_diff(_thread_folder(folder), path, commits=commits, since_ms=since_ms)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/file-stats", summary="Added and removed line counts for changed files under a folder")
+def folder_file_stats(
+    folder: str = Query(..., min_length=1),
+    commits: str = Query(""),
+    since_ms: int = Query(0, ge=0),
+) -> dict:
+    return asdict(
+        git_changes.folder_file_stats(_thread_folder(folder), commits=commits, since_ms=since_ms)
+    )
 
 
 @router.get("/overview", summary="Branches of a workspace's repository with PR and CI state")
@@ -686,10 +705,35 @@ def fetch_remotes(req: FolderRequest) -> dict:
 @router.post("/pull-request", summary="Open a pull request for the current branch")
 def open_pull_request(req: PullRequestRequest) -> dict:
     try:
-        url = git_ops.create_pull_request(req.folder, title=req.title, draft=req.draft)
+        url = git_ops.create_pull_request(
+            req.folder, title=req.title, body=req.body, draft=req.draft
+        )
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "url": url}
+
+
+class GeneratePrCopyRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    branch: str = Field(default="")
+    base: str = Field(default="")
+
+
+@router.post(
+    "/pull-request/generate",
+    summary="Generate a PR title and description from branch diff",
+)
+async def generate_pull_request_copy(req: GeneratePrCopyRequest, request: Request) -> dict:
+    from dodaios.agentic_ide.git_ai_copy import generate_pr_copy, make_brain_completer
+
+    brain = getattr(getattr(request.app, "state", None), "brain_manager", None)
+    result = await generate_pr_copy(
+        req.folder,
+        base=req.base,
+        branch=req.branch,
+        llm_complete=make_brain_completer(brain),
+    )
+    return result.to_dict()
 
 
 # The Git tab's actions. Each names an open workspace, never a path: the folder
@@ -774,7 +818,7 @@ def delete_branch(req: DeleteBranchRequest, request: Request = None) -> dict:  #
 def _create_pull_request(folder: Path, req: BranchPullRequestRequest) -> str:
     """Push the branch if needed and open its pull request. Returns the URL."""
     return github_pulls.open_for_branch(
-        folder, branch=req.branch, title=req.title, draft=req.draft
+        folder, branch=req.branch, title=req.title, body=req.body, draft=req.draft
     )
 
 
@@ -829,3 +873,30 @@ def prune_worktrees(req: FolderRequest) -> dict:
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True}
+
+
+class ProjectScriptRunRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    action_id: str = Field(default="")
+    mode: str = Field(default="action")
+
+
+@router.get("/project-scripts", summary="Read dodaios.json (or t3.json fallback) scripts")
+def get_project_scripts(folder: str) -> dict:
+    from dodaios.agentic_ide.project_scripts import load_project_scripts
+
+    return load_project_scripts(_thread_folder(folder)).to_dict()
+
+
+@router.post("/project-scripts/run", summary="Run a configured project script or worktree setup")
+def run_project_script(req: ProjectScriptRunRequest) -> dict:
+    from dodaios.agentic_ide.project_scripts import run_project_action, run_worktree_setup
+
+    if req.mode == "setup":
+        return run_worktree_setup(_thread_folder(req.folder)).to_dict()
+    if not req.action_id.strip():
+        raise HTTPException(status_code=422, detail="action_id is required")
+    try:
+        return run_project_action(_thread_folder(req.folder), req.action_id.strip()).to_dict()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

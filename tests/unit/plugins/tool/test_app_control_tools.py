@@ -124,7 +124,7 @@ async def test_describe_snapshot_structure(monkeypatch, configured_keys):
     for p in out["providers"]["brain"]:
         assert isinstance(p["configured"], bool)
         assert "secret" not in p and "secret_keys" not in p
-    assert out["settings"]["assistant_name"] == "Jarvis"
+    assert out["settings"]["assistant_name"] == "Dodaios"
 
 
 # ----------------------------------------------------------------------

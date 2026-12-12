@@ -26,7 +26,6 @@ export type HubTabId =
   | "settings"
   | "shortcuts"
   | "appshots"
-  | "pets"
   | "designs"
   | "notifications"
   | "trust"
@@ -37,7 +36,8 @@ export type HubTabId =
   | "apikeys"
   | "computers"
   | "costs"
-  | "feedback";
+  | "feedback"
+  | "plugins";
 
 export type HubEntry =
   | { kind: "tab"; id: HubTabId }
@@ -110,8 +110,14 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
       { kind: "tab", id: "computers" },
       { kind: "tab", id: "agent-instructions" },
       { kind: "link", id: "memory", labelKey: "design.settings.memory", icon: WikiIcon },
-      { kind: "tab", id: "pets" },
       { kind: "tab", id: "trust" },
+    ],
+  },
+  {
+    id: "extensions",
+    labelKey: "nav.extensions",
+    entries: [
+      { kind: "tab", id: "plugins" },
     ],
   },
 ];
@@ -158,7 +164,6 @@ export function resolveHubTab(
     case "computers":
     case "appshots":
     case "shortcuts":
-    case "pets":
     case "designs":
     case "notifications":
     case "trust":
@@ -166,7 +171,11 @@ export function resolveHubTab(
     case "costs":
     case "feedback":
     case "apikeys":
+    case "plugins":
       return { content: active, highlight: active, page: null };
+    case "mcps":
+    case "skills":
+      return { content: "plugins", highlight: "plugins", page: null };
     case "voice-shortcuts":
       return { content: "shortcuts", highlight: "shortcuts", page: null };
     case "telephony":
