@@ -22,7 +22,7 @@ it("reads the current checkout on demand and opens the selected commit", async (
   });
   render(<ThreadCommits folder="/checkout" visible row="" revision={1} />);
   expect(graph).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByTestId("overview-commits"));
+  fireEvent.click(await screen.findByTestId("overview-commits"));
   fireEvent.click(await screen.findByText("Fix tests"));
   expect(graph).toHaveBeenCalledWith(folderViewId("/checkout"), "current", 0, 5, expect.anything());
   expect(await screen.findByText("test.py")).toBeTruthy();
@@ -37,12 +37,12 @@ it("saves hours as minutes and keeps drafts local to their thread", async () => 
   });
   vi.stubGlobal("fetch", fetcher);
   const view = render(<ThreadLoop sessionId="a" visible row="" />);
-  fireEvent.click(screen.getByTestId("overview-loop"));
+  fireEvent.click(await screen.findByTestId("overview-loop"));
   fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Review" } });
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
   fireEvent.click(screen.getByText("Start loop"));
   await waitFor(() => expect(requests).toEqual([{ operation: "save", minutes: 120, prompt: "Review" }]));
   view.rerender(<ThreadLoop key="b" sessionId="b" visible row="" />);
-  fireEvent.click(screen.getByTestId("overview-loop"));
+  fireEvent.click(await screen.findByTestId("overview-loop"));
   expect((await screen.findByRole("textbox") as HTMLTextAreaElement).value).toBe("");
 });

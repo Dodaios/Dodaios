@@ -1,19 +1,20 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, GitCommitHorizontal, Repeat2, RefreshCw } from "lucide-react";
-import { useT } from "@/i18n";
+import { useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { folderViewId } from "@/store/panelWorkspace";
 import { DiffDialog, type DiffSource } from "../sidePanel/git/scm/DiffDialog";
 import { scmApi, type CommitDetails, type GraphCommit } from "../sidePanel/git/scm/scmApi";
 import "../sidePanel/git/scm/scm.css";
 
-const key = (name: string) => "ide_threads.overview." + name;
+const key = (name: string) => "thread_overview." + name;
 const button = "rounded-md bg-secondary px-2.5 py-1.5 text-xs hover:bg-secondary/70 disabled:opacity-50";
 const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm focus:ring-1 focus:ring-ring";
 const inset = "mx-2 mb-1.5 flex flex-col gap-2 rounded-lg border border-border p-2 text-xs text-muted-foreground";
 type Props = { visible: boolean; row: string };
 
 export function ThreadCommits({ folder, revision, visible, row }: Props & { folder: string; revision: number }) {
+  const ready = useLocaleChunk("thread_overview");
   const t = useT();
   const locale = t("trace_report.locale");
   const [open, setOpen] = useState(false);
@@ -50,6 +51,7 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
     return () => { live = false; };
   }, [id, selected, refresh]);
 
+  if (!ready) return null;
   return <>
     <button type="button" className={row} data-testid="overview-commits" disabled={!id} aria-expanded={open}
       onClick={() => setOpen(!open)}>
@@ -107,6 +109,7 @@ type Loop = { state: string; prompt: string; minutes: number; next: number };
 type Operation = "save" | "pause" | "resume" | "remove";
 
 export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: string }) {
+  const ready = useLocaleChunk("thread_overview");
   const t = useT();
   const url = "/api/agent-chat/sessions/" + encodeURIComponent(sessionId) + "/loop";
   const [open, setOpen] = useState(false);
@@ -159,6 +162,7 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
   const active = loop?.state === "scheduled" || loop?.state === "running";
   const suffix = (minutes: number) => minutes % 1440 === 0 ? 1440 : minutes % 60 === 0 ? 60 : 1;
   const label = (minutes: number) => minutes / suffix(minutes) + " " + t(key("unit_" + suffix(minutes)));
+  if (!ready) return null;
   return <>
     <button type="button" data-testid="overview-loop" className={row} aria-expanded={open} disabled={!sessionId}
       onClick={() => setOpen(!open)}>

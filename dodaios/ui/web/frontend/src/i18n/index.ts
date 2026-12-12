@@ -238,6 +238,7 @@ export type LocaleChunk =
   | "onboarding"
   | "appshot_editor"
   | "providers"
+  | "thread_overview"
   | "pane_review"
   | "custom_cli"
   | "memory"
@@ -361,6 +362,13 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/custom_cli/es.json"),
     zh: () => import("./locales/custom_cli/zh.json"),
     pt: () => import("./locales/custom_cli/pt.json"),
+  },
+  thread_overview: {
+    en: () => import("./locales/thread_overview/en.json"),
+    de: () => import("./locales/thread_overview/de.json"),
+    es: () => import("./locales/thread_overview/es.json"),
+    pt: () => import("./locales/thread_overview/pt.json"),
+    zh: () => import("./locales/thread_overview/zh.json"),
   },
   pane_review: {
     en: () => import("./locales/pane_review/en.json"),
