@@ -86,14 +86,25 @@ def _head(name: str, found: LoopRead | None) -> dict[str, Any]:
     }
 
 
+def news_ms(row: Mapping[str, Any]) -> int:
+    """When an entry last changed: when it began, or when it ended if that came later.
+
+    An entry keeps its place in time (``at_ms``) when it ends, so the person
+    finds it where it was; what is new since their last look counts the ending
+    too, so a change the assistant took back by itself is never news nobody
+    is told.
+    """
+    return max(row["at_ms"], row.get("ended_ms") or 0)
+
+
 def _since(rows: Mapping[str, list[dict[str, Any]]], since_ms: int | None) -> dict[str, Any] | None:
-    """What is newer than the person's last look, per track; ``None`` on a first look."""
+    """What began or ended after the person's last look, per track; ``None`` on a first look."""
     if since_ms is None:
         return None
     return {
         "since_ms": since_ms,
         **{
-            name: sum(1 for row in listed if row["at_ms"] > since_ms)
+            name: sum(1 for row in listed if news_ms(row) > since_ms)
             for name, listed in rows.items()
         },
     }

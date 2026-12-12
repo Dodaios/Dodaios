@@ -1,6 +1,6 @@
 /**
  * Frozen ice rim, snow-ice crust, and hanging crystalline icicles framing
- * prompt input composers whenever the built-in Winter design is active.
+ * prompt input composers.
  *
  * Purely decorative (`aria-hidden`, `pointer-events: none`), using per-instance
  * `useId()` gradient ids so multiple composers on screen never collide.

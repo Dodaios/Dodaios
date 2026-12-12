@@ -458,6 +458,10 @@
         "progress": "Bisher {counted} von {span} Läufen, mit einem Median von {value}.",
         "progress_none": "Bisher {counted} von {span} Läufen.",
         "result": "Der Median über {counted} Läufe lag bei {value}."
+      },
+      "row": {
+        "runs": "{counted} von {span} Läufen",
+        "proposals": "{counted} von {span} Vorschlägen"
       }
     },
     "record": {

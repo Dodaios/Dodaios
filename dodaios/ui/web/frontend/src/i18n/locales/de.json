@@ -10951,6 +10951,7 @@
     "started_by_lead": "Von {name} gestartet",
     "started_by_agent": "Von einem Dodaios-Agenten gestartet",
     "runs_in_cloud": "Läuft in der Cloud des Anbieters",
+    "open_cloud_session": "In {cloud} öffnen",
     "pr_state_open": "Offen",
     "pr_state_draft": "Entwurf",
     "pr_state_queued": "In der Merge-Queue",
@@ -12601,10 +12602,6 @@
       "paper": {
         "name": "Papier",
         "description": "Warmes cremefarbenes Papier mit brauner Tinte, ohne Animation."
-      },
-      "winter": {
-        "name": "Winter",
-        "description": "Frostiges Eisblau und frischer Schnee mit sanft fallenden Flocken."
       }
     }
   },
