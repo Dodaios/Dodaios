@@ -238,6 +238,32 @@ def content_markdown(blocks: list[Any], receipts: dict[str, str]) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
+def _rewrite_media_value(value: Any, kind: str, normalizer: MediaNormalizer) -> str:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value) if value.lstrip().startswith(("{", "[")) else None
+        except ValueError:  # Malformed JSON falls through to text normalization.
+            parsed = None
+        processed = normalizer.structured(parsed, scan_text=True) if parsed is not None else None
+        if parsed is not None:
+            rewritten = json.dumps(processed, ensure_ascii=False)
+        elif kind == "tool_result":
+            rewritten = normalizer.structured(value, scan_text=True)
+        else:
+            rewritten = normalizer.text(value)
+        content = processed.get("content") if isinstance(processed, dict) else processed
+        if (
+            kind == "assistant_text"
+            and isinstance(content, list)
+            and all(isinstance(block, dict) and "type" in block for block in content)
+            and (normalizer.receipts or normalizer.errors)
+        ):
+            rewritten = content_markdown(content, normalizer.receipts)
+    else:
+        rewritten = json.dumps(normalizer.structured(value, scan_text=True), ensure_ascii=False)
+    return str(rewritten)
+
+
 class MediaNormalizer:
     def __init__(
         self,
@@ -262,6 +288,7 @@ class MediaNormalizer:
         self.outputs_root = outputs_root.resolve()
         self.scope = scope
         self.receipts: dict[str, str] = {}
+        self.archived: set[str] = set()
         self.errors: list[str] = []
         self._resolved: dict[str, str] = {}
 
@@ -305,10 +332,12 @@ class MediaNormalizer:
             name = "media" + suffix
             os.replace(staged, files / name)
             write_marker(run, kind="chat_media", title="Chat media")
-        return (
+        url = (
             f"/api/outputs/{run.name}/files/tasks/chat/artifacts/files/{name}"
             "/download?disposition=inline"
         )
+        self.archived.add(url)
+        return url
 
     def _inside(self, file: Path) -> bool:
         return any(file.is_relative_to(root) for root in self.roots)
@@ -559,18 +588,20 @@ def normalize_media_event(
     if kind not in {"assistant_text", "tool_result", "user_message"} or payload.get("is_error"):
         return [event]
     tool_name = tool_name or str(payload.get("name") or "")
-    # A tool that only looked at something shows nothing, except the picture a
-    # capture tool returned itself: the screenshot the agent just took.
+    # Ordinary reads stay private. Explicit image activity and screen captures
+    # can show bytes the tool returned, never a path that appeared in its text.
     looked = kind == "tool_result" and is_inspection_tool(tool_name)
     capture = looked and is_capture_tool(tool_name)
-    if looked and not capture:
+    activity = payload.get("image_mode") if kind == "tool_result" else None
+    inspecting = activity == "inspect"
+    if looked and not capture and not inspecting:
         return [event]
     normalizer = MediaNormalizer(
         cwd,
         outputs_root,
         scope,
         prose=kind != "tool_result",
-        binary_only=capture,
+        binary_only=capture or inspecting,
         extra_roots=extra_roots,
     )
     if kind == "user_message":
@@ -608,29 +639,17 @@ def normalize_media_event(
         return result
     field = "text" if kind == "assistant_text" else "output"
     value = payload.get(field, "")
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value) if value.lstrip().startswith(("{", "[")) else None
-        except ValueError:  # Malformed JSON falls through to text normalization.
-            parsed = None
-        processed = normalizer.structured(parsed, scan_text=True) if parsed is not None else None
-        if parsed is not None:
-            rewritten = json.dumps(processed, ensure_ascii=False)
-        elif kind == "tool_result":
-            rewritten = normalizer.structured(value, scan_text=True)
-        else:
-            rewritten = normalizer.text(value)
-        content = processed.get("content") if isinstance(processed, dict) else processed
-        if (
-            kind == "assistant_text"
-            and isinstance(content, list)
-            and all(isinstance(block, dict) and "type" in block for block in content)
-            and (normalizer.receipts or normalizer.errors)
-        ):
-            rewritten = content_markdown(content, normalizer.receipts)
-    else:
-        rewritten = json.dumps(normalizer.structured(value, scan_text=True), ensure_ascii=False)
+    rewritten = _rewrite_media_value(value, kind, normalizer)
     result = [{**event, "payload": {**payload, field: rewritten}}]
+    if activity:
+        # Only bytes archived by THIS event. A URL in tool text is not proof
+        # of access. Inspection stays in the activity, never in the answer.
+        images = [url for url, mime in normalizer.receipts.items()
+                  if url in normalizer.archived and mime.startswith("image/")]
+        if images:
+            result[0]["payload"]["image_urls"] = images
+        if inspecting:
+            normalizer.receipts.clear()
     # Explicit Markdown in assistant prose is already rendered in place.
     inline = (
         set(re.findall(r"\]\(<?([^)>]+)>?\)", rewritten)) if kind == "assistant_text" else set()

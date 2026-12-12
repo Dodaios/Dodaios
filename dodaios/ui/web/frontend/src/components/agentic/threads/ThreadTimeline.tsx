@@ -1,3 +1,4 @@
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
@@ -946,15 +947,16 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const lang = t("trace_report.locale");
   const running = turn.status === "running";
   const inline = prompts === "inline";
-  const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
+  const images = useImageActivity(turn);
+  const pictures = useMemo(() => callPictures(images.visible), [images.visible]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   // Keep credential fields mounted while the surrounding work folds at turn end.
   // The pasted value lives only in the field, so a remount would discard it.
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
   const rows = useMemo(
-    () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) =>
+    () => buildThreadRows(images.visible, { t, lang, status: turn.status, plans }).filter((row) =>
       !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && row.block.credential)),
-    [turn.blocks, t, lang, turn.status, pictures, plans],
+    [images.visible, t, lang, turn.status, pictures, plans],
   );
   const answer = answerText(turn);
   const menuRef = useAnswerMenu(turn.id, answer, turn.status === "running");
@@ -983,7 +985,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       : workedFor || t("thread_turn.worked");
   const closing = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
-      : answer || onlyCompaction ? workedFor : timed("no_answer");
+      : answer || images.generated || onlyCompaction ? workedFor : timed("no_answer");
   const renderRows = (list: readonly ThreadRow[]) => joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true }).map((row) =>
     row.kind === "stretch" ? <StretchView key={row.id} stretch={row} running={running} />
       : row.kind === "agents" ? <SubagentRun key={row.id} blocks={row.blocks} turn={turn} /> : renderRow(row));
@@ -1020,9 +1022,10 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const textRows = rows.filter((row) => row.kind === "text");
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
-        : !answer ? timed("no_answer") : "";
+        : !answer && !images.generated ? timed("no_answer") : "";
     return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
-      <ChatThought turn={turn} answering={textRows.length > 0} />
+      <ChatThought turn={turn} answering={textRows.length > 0 || images.generated} />
+      {images.strip}
       {textRows.map(renderRow)}
       {!running && <>
         <ActionLinkCards turn={turn} />
@@ -1062,6 +1065,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
+    {images.strip}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {running
       ? waitingOn.length > 0
@@ -1074,7 +1078,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <ChangedFiles turn={turn} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
-          {folded && !answer && <span>{t("thread_turn.no_answer")}</span>}
+          {folded && !answer && !images.generated && <span>{t("thread_turn.no_answer")}</span>}
           {receipt && <span className="inline-flex items-center gap-1.5 tabular-nums">
             {((!folded && closing) || (folded && !answer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
             {receipt}

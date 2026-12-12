@@ -8285,6 +8285,11 @@
     "subtitle_document": "External link"
   },
   "chat_media": {
+    "inspecting": "Inspecting image",
+    "generating": "Creating image",
+    "draft": "Preview",
+    "inspected": "Inspected image",
+    "created": "Created image",
     "unavailable": "This media cannot be loaded or played. You can still open the file.",
     "expand": "Enlarge {file}",
     "open_file": "Open file",
