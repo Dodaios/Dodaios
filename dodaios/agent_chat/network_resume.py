@@ -130,7 +130,7 @@ async def _try_tcp_connect(host: str, port: int, timeout_s: float) -> bool:
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout_s)
         return True
-    except (OSError, TimeoutError):
+    except (OSError, TimeoutError):  # Offline is an expected probe result during recovery.
         return False
     finally:
         if writer is not None:

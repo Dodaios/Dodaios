@@ -848,7 +848,7 @@ https://polyhaven.com/a/boulder_01
 https://polyhaven.com/license
 surfaces.json records the individual sources and SHA-256 digests.
 
-Package records SHA256 a4dcb93ed847b742756e57c833452dfe73e2695045dd040b49641e75fd0be935
+Package records SHA256 f1d9bdc28dfc6de7ebb60590b8a895fb208e3c8dbfdbb1213c8c675e6266a036
 ======== SHA256 0028aa4763a8a0b09ca4c68d585263474cf9aaa6ec69ffbef3a31a9eccdd3b91
 pypi:oauthlib@3.3.1
 --------
@@ -4808,7 +4808,7 @@ modified, and redistributed under the following conditions:
    they desire.
 
 ======== SHA256 1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5
-npm:dompurify@3.4.17
+npm:dompurify@3.5.1
 pypi:pathspec@1.1.1
 --------
 Mozilla Public License Version 2.0
@@ -12882,7 +12882,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ======== SHA256 2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef
-npm:ws@8.21.0
+npm:ws@8.23.2
 --------
 Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
 Copyright (c) 2013 Arnout Kazemier and contributors
@@ -27904,7 +27904,7 @@ npm:@mediapipe/tasks-vision@0.10.17
 npm:baseline-browser-mapping@2.11.26
 npm:browser-fs-access@0.29.1
 npm:chevrotain@11.0.3
-npm:dompurify@3.4.17
+npm:dompurify@3.5.1
 npm:draco3d@1.5.7
 npm:flatbuffers@25.9.23
 npm:long@5.3.2
@@ -28794,7 +28794,7 @@ VC\atlmfc\lib\mfcmifc80.dll
 VC\atlmfc\lib\amd64\mfcmifc80.dll
 
 ======== SHA256 5803fa925ae1703b9c752921c95a321570e6cabf06fcf2de895ddaf1687cebef
-npm:dompurify@3.4.17
+npm:dompurify@3.5.1
 --------
 /*! @license DOMPurify VERSION | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/VERSION/LICENSE */
 
@@ -51867,7 +51867,7 @@ Public License instead of this License.  But first, please read
 <http://www.gnu.org/philosophy/why-not-lgpl.html>.
 
 ======== SHA256 aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1
-npm:cross-spawn@7.0.6
+npm:cross-spawn@7.1.2
 --------
 The MIT License (MIT)
 

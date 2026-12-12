@@ -140,8 +140,8 @@
     "dodaios/ui/pets/builtin/toasty/acts.png": "39adb09c6331506c78bb10e55dd99ccfd5394c407675328283487aea2ca95582",
     "dodaios/ui/pets/builtin/toasty/sheet.png": "9402ce15c0ff70457b20fcb75f1fde466c3b58e583afd58db94466815fb91c5a",
     "dodaios/ui/pets/template/template.png": "379cf8411e9d3b404a6467b09c4bc5995d143b89c7e313e24e3def44460aa737",
-    "dodaios/ui/web/frontend/package-lock.json": "cdeebf31056977ddfb6af8096dc4d5fac8f5593f6e5715fe78decea8cb13dd33",
-    "dodaios/ui/web/frontend/package.json": "0e095938bbb81b892d2dee2239f988fe325e7b3c8091336a0ee7d26ecf636cc7",
+    "dodaios/ui/web/frontend/package-lock.json": "861c75782c49229fefdebe9c238c119c78f6600ee61ce0281f08c331a0df3bc0",
+    "dodaios/ui/web/frontend/package.json": "1f5e3c013ba201288cd7e2683363d1947953a5448fa60e5e302e8bcae2064132",
     "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "f2c2d5516d64cb5e19bdfbe098221d9cd4b8861a3eac3e0e11f00a9997ce7378",
     "dodaios/ui/web/frontend/public/dodaios-gigi-256.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
     "dodaios/ui/web/frontend/public/dodaios-gigi.ico": "8c14535b043038ba822d944f41f2d0378a2e1bbfa841078ce5c0754c026f958c",
@@ -440,7 +440,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
-    "external-licenses/config.json": "5e3483ea68135a95f1b7344492148caae4866b888338a8cf26bcd7825bc4754f",
+    "external-licenses/config.json": "6b127f84e64dc2d26409cd59e7b1955e588c348823cc27fa660144aeb54f1540",
     "external-licenses/sources/CC-BY-4.0.txt": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "600ca4e25fe11762b75a97e714707fab48bb778374e92d24c6ca068791661c11",
     "external-licenses/sources/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
@@ -4810,16 +4810,16 @@
       ],
       "url": "https://registry.npmjs.org/cross-env/-/cross-env-7.0.3.tgz"
     },
-    "npm:cross-spawn@7.0.6": {
+    "npm:cross-spawn@7.1.2": {
       "documents": {
         "package/LICENSE": "aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1"
       },
-      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
       "license": "MIT",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json"
       ],
-      "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
+      "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz"
     },
     "npm:cssesc@3.0.0": {
       "documents": {
@@ -5473,18 +5473,18 @@
       ],
       "url": "https://registry.npmjs.org/dom-accessibility-api/-/dom-accessibility-api-0.5.16.tgz"
     },
-    "npm:dompurify@3.4.17": {
+    "npm:dompurify@3.5.1": {
       "documents": {
         "package/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
         "package/LICENSE-MPL": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
         "package/src/license_header": "5803fa925ae1703b9c752921c95a321570e6cabf06fcf2de895ddaf1687cebef"
       },
-      "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+      "integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
       "license": "(MPL-2.0 OR Apache-2.0)",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json"
       ],
-      "url": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz"
+      "url": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz"
     },
     "npm:draco3d@1.5.7": {
       "documents": {
@@ -9828,16 +9828,16 @@
       ],
       "url": "https://registry.npmjs.org/why-is-node-running/-/why-is-node-running-2.3.0.tgz"
     },
-    "npm:ws@8.21.0": {
+    "npm:ws@8.23.2": {
       "documents": {
         "package/LICENSE": "2b29dcfe0d6471f7e8c92c5fb38c9f93edee10330937055440192f1832b1ecef"
       },
-      "integrity": "sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==",
+      "integrity": "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==",
       "license": "MIT",
       "scopes": [
         "dodaios/ui/web/frontend/package-lock.json"
       ],
-      "url": "https://registry.npmjs.org/ws/-/ws-8.21.0.tgz"
+      "url": "https://registry.npmjs.org/ws/-/ws-8.23.2.tgz"
     },
     "npm:xml-name-validator@5.0.0": {
       "documents": {
@@ -16621,7 +16621,7 @@
         "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
       ]
     },
-    "npm:dompurify@3.4.17": {
+    "npm:dompurify@3.5.1": {
       "declared": "(MPL-2.0 OR Apache-2.0)",
       "reasons": [
         "Review terms: (MPL-2.0 OR Apache-2.0)"

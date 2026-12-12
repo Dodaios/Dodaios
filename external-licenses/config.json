@@ -80,7 +80,7 @@
         "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
       ]
     },
-    "npm:dompurify@3.4.17": {
+    "npm:dompurify@3.5.1": {
       "declared": "(MPL-2.0 OR Apache-2.0)",
       "reasons": [
         "Review terms: (MPL-2.0 OR Apache-2.0)"
