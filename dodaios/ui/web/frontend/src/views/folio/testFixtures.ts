@@ -56,6 +56,7 @@ export function readingOverview(): FolioOverview {
     lessons: [],
     record: [],
     goals: [],
+    waiting_goals: [],
   };
 }
 
@@ -108,6 +109,7 @@ export function firstVisitOverview(): FolioOverview {
     lessons: [],
     record: [],
     goals: [],
+    waiting_goals: [],
   };
 }
 
@@ -573,6 +575,8 @@ function goals(now: number): FolioGoal[] {
       id: "g-level",
       kind: "level",
       subject: "2",
+      metric: "clean_runs",
+      direction: "at_least",
       target: 3,
       span: 5,
       baseline: { counted: 5, value: 2 },
@@ -584,6 +588,8 @@ function goals(now: number): FolioGoal[] {
       id: "g-source",
       kind: "source",
       subject: "idea",
+      metric: "bad_proposals",
+      direction: "at_most",
       target: 1,
       span: 4,
       unit: "proposals",
@@ -596,6 +602,8 @@ function goals(now: number): FolioGoal[] {
       id: "g-nudges",
       kind: "nudges",
       subject: "",
+      metric: "median_nudges",
+      direction: "at_most",
       target: 1,
       span: 5,
       baseline: { counted: 5, value: 3 },
@@ -609,6 +617,8 @@ function goals(now: number): FolioGoal[] {
       id: "g-first",
       kind: "level",
       subject: "1",
+      metric: "clean_runs",
+      direction: "at_least",
       target: 3,
       span: 5,
       baseline: { counted: 0, value: 0 },
@@ -668,6 +678,7 @@ export function workingOverview(now = Date.now()): FolioOverview {
     lessons: lessons(now),
     record: record(now),
     goals: goals(now),
+    waiting_goals: [],
   };
 }
 

@@ -69,6 +69,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_goal_grammar.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +86,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Goals composed from the grammar over the kernel's metric registry (#2354).
+_GRAMMAR = "tests/unit/folio/test_folio_goal_grammar.py"
 
 
 @dataclass(frozen=True)
@@ -281,6 +284,124 @@ MUTANTS: tuple[Mutant, ...] = (
         "MAX_OPEN: Final[int] = 3",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "at most 2 goals are open per project",
+    ),
+    Mutant(
+        "composed-past-two",
+        "goals",
+        "goals.py",
+        '    if room <= 0:\n        return {"code": "full", "open": MAX_OPEN}\n',
+        '    if room < 0:\n        return {"code": "full", "open": MAX_OPEN}\n',
+        (f"{_GRAMMAR}::test_a_seal_checks_again_and_two_open_goals_still_hold",),
+        "a composed goal needs a free slot: at most 2 goals open or waiting",
+    ),
+    Mutant(
+        "composed-unknown-of",
+        "goals",
+        "goals.py",
+        "if said.subject not in SUBJECTS or said.of not in known(said.subject, runs, proposals):",
+        "if said.subject not in SUBJECTS:",
+        (f"{_GRAMMAR}::test_the_grammar_has_no_subject_for_the_assistants_own_permissions",),
+        "a composed goal's subject is one the record knows, never the assistant's own",
+    ),
+    Mutant(
+        "composed-unregistered-metric",
+        "goals",
+        "goals.py",
+        "    metric = metrics.get(said.metric)\n    if metric is None:\n",
+        '    metric = metrics.get(said.metric) or metrics.REGISTRY["clean_runs"]\n'
+        "    if metric is None:\n",
+        (f"{_GRAMMAR}::test_a_composed_goal_with_an_unregistered_metric_is_refused",),
+        "a composed goal's metric is one of the registry's",
+    ),
+    Mutant(
+        "composed-already-met",
+        "goals",
+        "goals.py",
+        'if _reached(said.metric, baseline["value"], said.target):',
+        'if _reached(said.metric, baseline["value"], said.target) and False:',
+        (f"{_GRAMMAR}::test_a_composed_goal_outside_the_band_is_refused",),
+        "a composed goal is not already met by its baseline",
+    ),
+    Mutant(
+        "composed-out-of-reach",
+        "goals",
+        "goals.py",
+        'if beyond or abs(said.target - baseline["value"]) > band:',
+        "if beyond:",
+        (f"{_GRAMMAR}::test_a_composed_goal_outside_the_band_is_refused",),
+        "a composed goal's target lies within the band its baseline allows",
+    ),
+    Mutant(
+        "composed-duplicate",
+        "goals",
+        "goals.py",
+        "if any(other.key() == said.key() for other in taken):",
+        "if any(other.key() == said.key() for other in taken if other.subject == 'x'):",
+        (f"{_GRAMMAR}::test_a_duplicate_composed_goal_is_refused",),
+        "a composed goal is no duplicate of an open, waiting or lately ended goal",
+    ),
+    Mutant(
+        "composed-skips-the-seal",
+        "goals",
+        "goals.py",
+        "    if mode <= 1:\n",
+        "    if mode < 1:\n",
+        (f"{_GRAMMAR}::test_a_composed_goal_waits_for_the_seal_in_mode_1",),
+        "in mode 1 a composed goal waits for the person's seal",
+    ),
+    Mutant(
+        "seal-unchecked",
+        "goals",
+        "goals.py",
+        "    room, taken, ended = _room(store, project, now, leave=item_id)\n    reason = refusal(",
+        "    reason = None and refusal(",
+        (f"{_GRAMMAR}::test_a_seal_checks_again_and_two_open_goals_still_hold",),
+        "a seal checks the composed goal again against the record as it is now",
+    ),
+    Mutant(
+        "composed-without-guardrails",
+        "goals",
+        "goals.py",
+        "rails = [GUARDS[kind]] if kind in GUARDS else list(guards)",
+        "rails = [GUARDS[kind]] if kind in GUARDS else []",
+        (
+            f"{_SCENARIOS}::test_a_guardrail_trips_on_a_composed_goal",
+            f"{_GRAMMAR}::test_a_composed_goal_opens_in_mode_2_as_a_bet",
+        ),
+        "a composed goal carries the guardrails its metric implies",
+    ),
+    Mutant(
+        "composed-cell-blind",
+        "goals",
+        "goals.py",
+        "        return cell_name(proposal) == said.of\n",
+        "        return True\n",
+        (
+            f"{_SCENARIOS}::test_a_guardrail_trips_on_a_composed_goal",
+            f"{_GRAMMAR}::test_a_composed_goal_is_judged_like_any_other",
+        ),
+        "a goal about a cell counts that cell's runs only",
+    ),
+    Mutant(
+        "no-seat-fails",
+        "goals",
+        "goals.py",
+        "    except CapacityDeferred as exc:\n",
+        "    except KeyError as exc:\n",
+        (f"{_GRAMMAR}::test_with_no_free_seat_nothing_is_composed_and_nothing_fails",),
+        "with no free seat nothing is composed and nothing fails",
+    ),
+    Mutant(
+        "registry-counts-corrected-clean",
+        "goals",
+        "metrics.py",
+        'return sum(1 for run in items if run.state == "merged" and not run.data.get("corrected"))',
+        'return sum(1 for run in items if run.state == "merged")',
+        (
+            f"{_GRAMMAR}::test_each_metric_counts_what_its_name_says",
+            f"{_SCENARIOS}::test_goals_end_as_the_doc_says",
+        ),
+        "a clean run merged as built: the registry counts what its name says",
     ),
     # ------------------------------------------------------------ lessons
     Mutant(

@@ -224,6 +224,9 @@ describe("normalizeOverview", () => {
         project: "kiln",
         kind: "level",
         subject: "1",
+        // An older backend names no metric and no direction.
+        metric: "",
+        direction: "at_least",
         target: 3,
         span: 5,
         unit: "runs",

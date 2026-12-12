@@ -462,6 +462,54 @@
       "row": {
         "runs": "{counted} of {span} runs",
         "proposals": "{counted} of {span} proposals"
+      },
+      "composed": {
+        "mark": "composed by {name}",
+        "name": "{metric}: {about}",
+        "about": {
+          "project": "the whole project",
+          "level": "level-{level} work",
+          "cell": "{kind} at level {level}, {source}",
+          "folder": "changes under {of}"
+        },
+        "text": {
+          "at_least": "{metric}: at least {target} of the next {span}.",
+          "at_most": "{metric}: at most {target} of the next {span}.",
+          "median": "{metric}: a median of at most {target} over the next {span} runs."
+        },
+        "baseline": {
+          "count": "When it was set: {value} of the last {counted}.",
+          "median": "When it was set: a median of {value} over the last {counted} runs."
+        },
+        "progress": {
+          "count": "So far {value} of {counted}; {span} are counted in all.",
+          "median": "{counted} of {span} runs so far, with a median of {value}.",
+          "none": "Nothing is counted yet."
+        },
+        "result": {
+          "count": "{metric}: {value} of {counted}.",
+          "median": "The median over {counted} runs was {value}."
+        },
+        "guards": "Must not get worse meanwhile: {metric}.",
+        "waiting": "waits for you to set it",
+        "why": "{name} composed this goal itself from the counts of its own work, and it was checked against the record. It starts only once you set it.",
+        "seal": "Set this goal",
+        "seal_title": "From now on this goal counts. Its target and guardrails never change after that.",
+        "discard": "Not this one"
+      },
+      "refused": {
+        "full": "Two goals are already open or waiting here.",
+        "subject_unknown": "Its subject is not one this project knows.",
+        "metric_unregistered": "Its measure is not in the registry.",
+        "unit": "That measure does not count what this subject holds.",
+        "direction": "Its direction does not match its measure.",
+        "guardrail_unregistered": "One of its guardrails is not a measure of the same kind.",
+        "window": "Its window is too short or too long.",
+        "too_few": "Too little has ended yet to start from.",
+        "already_met": "The record already meets it.",
+        "out_of_reach": "It is too far from where the record stands.",
+        "duplicate": "A goal like it is open, waits, or ended a short while ago.",
+        "not_waiting": "It no longer waits."
       }
     },
     "record": {
@@ -567,6 +615,17 @@
       "collapse_all": "Collapse all",
       "expand_all": "Expand all",
       "viewed": "Viewed"
+    },
+    "metric": {
+      "clean_runs": "Runs merged unchanged",
+      "corrected_runs": "Runs merged after your changes",
+      "median_nudges": "Follow-up orders per run (median)",
+      "declined_runs": "Runs declined",
+      "failing_check_runs": "Runs with checks failing on the pull request",
+      "median_settle_hours": "Hours until a run ends (median)",
+      "bad_proposals": "Proposals declined or discarded",
+      "discarded_proposals": "Proposals discarded",
+      "started_proposals": "Proposals started"
     }
   }
 }

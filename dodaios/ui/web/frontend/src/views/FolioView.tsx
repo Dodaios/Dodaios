@@ -31,6 +31,7 @@ import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
 import { CharterPage } from "./folio/Charter";
 import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
+import { ComposedGoalDetail, WaitingGoalDetail } from "./folio/ComposedGoal";
 import { GoalDetail, SourceDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
@@ -379,7 +380,10 @@ function Detail({
     case "past":
       return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
     case "goal":
+      if (item.goal.kind === "composed") return <ComposedGoalDetail key={item.key} goal={item.goal} locale={locale} />;
       return <GoalDetail key={item.key} goal={item.goal} locale={locale} />;
+    case "waiting_goal":
+      return <WaitingGoalDetail key={item.key} waiting={item.waiting} actions={actions} locale={locale} />;
     case "cell":
       return <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
     case "source":

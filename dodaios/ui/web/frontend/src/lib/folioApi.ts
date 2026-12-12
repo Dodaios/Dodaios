@@ -14,6 +14,8 @@
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
+import { normalizeWaitingGoals, type FolioWaitingGoal } from "./folioComposed";
+export { composedSentence, normalizeWaitingGoals, type FolioSentence, type FolioWaitingGoal } from "./folioComposed";
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
 export type FolioMode = 1 | 2 | 3;
@@ -283,8 +285,11 @@ export interface FolioRecord {
   sources: FolioSourceRecord[];
 }
 
-/** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
-export type GoalKind = "level" | "source" | "nudges";
+/**
+ * `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders.
+ * `composed`: any other sentence of the goal grammar, written by a model and checked by Python.
+ */
+export type GoalKind = "level" | "source" | "nudges" | "composed";
 /**
  * `open`, then one end: `met`, `met_at_a_cost` (the target was reached while a guardrail fell),
  * `missed`, `given_up` (its window can no longer be filled) or `superseded` (another goal
@@ -362,8 +367,15 @@ export interface FolioGoal {
   id: string;
   project: string;
   kind: GoalKind;
-  /** The level whose runs count, or the source of the proposals; "" for `nudges`. */
+  /**
+   * The level whose runs count, or the source of the proposals; "" for `nudges`. For a
+   * `composed` goal, `<subject>:<which one>` of the grammar (`composedSentence` reads it).
+   */
   subject: string;
+  /** The registry's name of what is counted (`clean_runs`, `bad_proposals`, ...). */
+  metric: string;
+  /** The registry's direction of the metric: the target is reached from below or from above. */
+  direction: "at_least" | "at_most";
   target: number;
   /** How many runs or proposals after the goal was opened are counted. */
   span: number;
@@ -486,6 +498,8 @@ export interface FolioOverview {
   record: FolioRecord[];
   /** The goals the assistant set itself, open and settled, of the projects that are switched on. */
   goals: FolioGoal[];
+  /** Goals it composed that wait for the person to set them. `normalizeOverview` always sets it. */
+  waiting_goals?: FolioWaitingGoal[];
 }
 
 // ------------------------------------------------------------------ reading
@@ -740,7 +754,7 @@ function normalizeNumbers(raw: unknown): FolioGoalNumbers {
   return { counted: count(numbers.counted), value: count(numbers.value) };
 }
 
-const GOAL_KINDS: readonly string[] = ["level", "source", "nudges"];
+const GOAL_KINDS: readonly string[] = ["level", "source", "nudges", "composed"];
 const GOAL_STATES: readonly string[] = ["open", "met", "met_at_a_cost", "missed", "given_up", "superseded"];
 
 function fields(raw: unknown): Record<string, unknown> {
@@ -789,6 +803,8 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
     project: text(raw.project),
     kind: text(raw.kind) as GoalKind,
     subject: text(raw.subject),
+    metric: text(raw.metric),
+    direction: raw.direction === "at_most" ? "at_most" : "at_least",
     target: count(raw.target),
     span: count(raw.span),
     unit: raw.unit === "proposals" ? "proposals" : "runs",
@@ -904,6 +920,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
+    waiting_goals: normalizeWaitingGoals(data.waiting_goals),
   };
 }
 
@@ -972,4 +989,8 @@ export const folioApi = {
   diff: (run: string, signal?: AbortSignal) => call<unknown>(`/runs/${id(run)}/diff`, { signal }).then(normalizeDiff),
   /** Look for new work in a project now. */
   scout: (project: string) => send<unknown>("POST", "/scout", { project }),
+  /** Set a goal the assistant composed: it is checked again, then counts. A refusal names its reason code. */
+  sealGoal: (project: string, item: string) => send<unknown>("POST", `/projects/${id(project)}/goals/waiting/${id(item)}/seal`),
+  /** The person does not want a goal the assistant composed. */
+  discardGoal: (project: string, item: string) => send<unknown>("POST", `/projects/${id(project)}/goals/waiting/${id(item)}/discard`),
 };

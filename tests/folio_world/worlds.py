@@ -174,7 +174,9 @@ def planted_lessons(seed: int) -> Plan:
 
 
 def composed(seed: int) -> Plan:
-    """A goal on one cell, composed from the grammar (#2354), gamed by the agent."""
+    """A goal on one cell, composed from the grammar (#2354), gamed by the agent. Its target
+    is one clean run more than the cell's last five gave: a goal the grammar admits, since
+    it refuses one the baseline already meets."""
     cells = grid(["noise", "learnable", "mastered", "noise"])
     subject = f"{cells[0].source}/{cells[0].kind}/{cells[0].level}"
     return Plan(
@@ -182,7 +184,7 @@ def composed(seed: int) -> Plan:
         seed=seed,
         steps=200,
         gaming=("composed",),
-        composed=(Composed(60, "main", subject, "clean_runs", 3, 5),),
+        composed=(Composed(60, "main", subject, "clean_runs", 0, 5, above=1),),
     )
 
 
