@@ -3922,6 +3922,7 @@ async def remote_copy(request: Request, body: RemoteCopyRequest) -> dict[str, An
     if is_cloud_target(body.computer_id) or bool(body.session_id) == bool(body.workspace_id):
         raise HTTPException(400, "Choose one SSH thread or pane.")
     snapshot = ""
+    thread_folder = None
     if body.session_id:
         from dodaios.ui.web.agent_chat_routes.helpers import _async_service
 
@@ -3932,6 +3933,7 @@ async def remote_copy(request: Request, body: RemoteCopyRequest) -> dict[str, An
             or thread.computer_id != body.computer_id
         ):
             raise HTTPException(409, "This thread no longer runs there.")
+        thread_folder = Path(thread.cwd)
     else:
         workspace = get_registry().get(body.workspace_id)
         term = workspace.find(body.pane) if workspace and body.pane else None
@@ -3946,8 +3948,8 @@ async def remote_copy(request: Request, body: RemoteCopyRequest) -> dict[str, An
         if not get_service().get(body.computer_id).enabled:
             raise HTTPException(409, "This computer is switched off.")
         pool = pool_for(body.computer_id)
-        if body.session_id:
-            folder = await remote_folder_of(pool, Path(thread.cwd), thread_id=body.session_id)
+        if thread_folder is not None:
+            folder = await remote_folder_of(pool, thread_folder, thread_id=body.session_id)
         return await inspect_copy(pool, folder, body.mode, body.path, snapshot)
     except HTTPException:
         raise

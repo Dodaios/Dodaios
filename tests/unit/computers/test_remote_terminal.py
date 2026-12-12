@@ -233,3 +233,35 @@ async def test_several_panes_re_attach_once_each_after_a_drop(
         assert screen.closed == []
         assert pool.write(terminal, "still-here")
         await screen.wait_for("echo:still-here")
+
+
+async def test_read_only_file_browser_over_real_sftp(pool, tmux_server):
+    from dodaios.agentic_ide import remote, remote_inspect
+
+    home = await pool.home()
+    folder = home + "/" + remote.REMOTE_ROOT + "/sample"
+    root = tmux_server.sftp_root / folder.lstrip("/")
+    root.mkdir(parents=True)
+    (root / "sub").mkdir()
+    (root / ".env").write_text("hidden", encoding="utf-8")
+    (root / "sub" / "file.txt").write_text("read this", encoding="utf-8")
+    found = await remote_inspect.inspect_copy(pool, folder, "list")
+    assert found["entries"] == [{"name":"sub", "directory":True}]
+    data = await remote_inspect.inspect_copy(pool, folder, "file", "sub/file.txt")
+    assert data == {"text":"read this", "truncated":False}
+    for path in ["../other", "/absolute", ".git/config", ".env", "sub/../file", "C:/file"]:
+        with pytest.raises(ValueError):
+            await remote_inspect.inspect_copy(pool, folder, "file", path)
+
+
+async def test_retire_leaves_tmux_alive_and_rejects_stale_connections(pool, tmux_server):
+    from dodaios.computers.service import ComputerError
+
+    screen = Screen()
+    tid = await _spawn(pool, screen)
+    await pool.confirm_running(tid)
+    pool.retire()
+    assert tmux_session_name("abc123") in tmux_server.tmux.alive
+    assert not pool.has(tid)
+    with pytest.raises(ComputerError, match="retired"):
+        await pool.connection()

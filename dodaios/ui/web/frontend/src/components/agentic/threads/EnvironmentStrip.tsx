@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Laptop, Plus, RefreshCw, Server } from "lucide-react";
-import { fill, useT } from "@/i18n";
+import { fill, useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { pairedServersApi } from "@/lib/computersApi";
 import { openExternalUrl } from "@/lib/openExternal";
@@ -259,6 +259,7 @@ function HostOverview({ host, onCreated }: {
   onCreated?: (result: RemoteThreadResult) => void;
 }) {
   const t = useT();
+  useLocaleChunk("computers");
   const [overview, setOverview] = useState<EnvironmentOverview | null>(null);
   const [project, setProject] = useState("");
   const [busy, setBusy] = useState(false);

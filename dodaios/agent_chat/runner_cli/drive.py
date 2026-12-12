@@ -622,7 +622,7 @@ async def _run_cli_once(
         is_identity=identity is not None,
     )
     if (
-        moved is not None and not getattr(proc, "detached", False)
+        placement is not None and moved is not None and not getattr(proc, "detached", False)
         and not getattr(proc, "host_lost", False)
     ):
         from dodaios.agent_chat import remote_thread_sync

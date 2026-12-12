@@ -816,3 +816,48 @@ async def test_a_failing_progress_listener_never_fails_the_copy(
     placement = await remote.push_code(LocalPool(server), project, progress=broken)
 
     assert (Path(placement.remote_folder) / "app.py").is_file()
+
+
+async def test_concurrent_threads_never_reset_another_checkout(project, thread_sync):
+    one, two = _Turn(), _Turn()
+    one.session = types.SimpleNamespace(session_id="one")
+    two.session = types.SimpleNamespace(session_id="two")
+    first = await thread_sync.send_folder(one, "vps-1", project)
+    a = Path(first.remote_folder)
+    (a / "app.py").write_text("private change\n", encoding="utf-8")
+    second = await thread_sync.send_folder(two, "vps-1", project)
+    assert first.remote_folder != second.remote_folder
+    assert (a / "app.py").read_text(encoding="utf-8") == "private change\n"
+    assert (Path(second.remote_folder) / "app.py").read_bytes() == (project / "app.py").read_bytes()
+    assert first.remote_folder == await remote.remote_folder_of(
+        LocalPool(a.parent.parent), project, thread_id="one"
+    )
+
+
+async def test_failed_local_delivery_preserves_marker(project, tmp_path, copies, monkeypatch):
+    server = tmp_path / "host"
+    server.mkdir()
+    pool = LocalPool(server)
+    sent = await remote.push_code(pool, project)
+    there = Path(sent.remote_folder)
+    (there / "app.py").write_text("returned later\n", encoding="utf-8")
+
+    async def fail(*_args):
+        raise remote.MoveError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remote, "_apply_turn_work", fail)
+        with pytest.raises(remote.MoveError, match="disk full"):
+            await remote.pull_unreturned(pool, project, "worker")
+    assert _git(there, "rev-parse", remote.SYNCED_REF) == sent.offload_snapshot
+    assert (await remote.pull_unreturned(pool, project, "worker")).applied
+    assert (project / "app.py").read_text(encoding="utf-8") == "returned later\n"
+
+
+async def test_failed_recovery_prevents_replacement(project, thread_sync, monkeypatch):
+    async def fail(*_args, **_kwargs):
+        raise remote.MoveError("cannot recover")
+
+    monkeypatch.setattr(remote, "pull_unreturned", fail)
+    with pytest.raises(remote.MoveError, match="cannot recover"):
+        await thread_sync.send_folder(_Turn(), "vps-1", project)

@@ -6,7 +6,7 @@ import asyncio
 import re
 import shlex
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from dodaios.agentic_ide.remote import REMOTE_ROOT, SECRET_PATTERNS, is_secret_name
 from dodaios.computers.remote_terminal import SshPtyPool
@@ -14,6 +14,11 @@ from dodaios.computers.remote_terminal import SshPtyPool
 _LIMIT = 128 * 1024
 _ENTRIES = 500
 Mode = Literal["list", "file", "changes"]
+
+
+class _Entry(TypedDict):
+    name: str
+    directory: bool
 
 
 def _allowed(part: str) -> bool:
@@ -58,11 +63,11 @@ async def inspect_copy(
                 ):
                     raise ValueError("Not a workspace file")
             if mode == "list":
-                rows = []
+                rows: list[_Entry] = []
                 async for entry in sftp.scandir(str(current)):
                     if entry.attrs.type not in {FILEXFER_TYPE_DIRECTORY, FILEXFER_TYPE_REGULAR}:
                         continue
-                    if not _allowed(entry.filename):
+                    if not isinstance(entry.filename, str) or not _allowed(entry.filename):
                         continue
                     rows.append(
                         {
@@ -79,7 +84,7 @@ async def inspect_copy(
                     raise ValueError("Choose a regular file")
                 async with sftp.open(str(current), "rb") as handle:
                     data = await handle.read(_LIMIT + 1)
-                if b"\x00" in data:
+                if not isinstance(data, bytes) or b"\x00" in data:
                     raise ValueError("Binary preview unavailable")
                 return {
                     "text": data[:_LIMIT].decode("utf-8", "replace"),

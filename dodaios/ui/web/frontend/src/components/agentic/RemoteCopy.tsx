@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUp, FileText, Folder, GitCompare, RefreshCw, X } from "lucide-react";
-import { useT } from "@/i18n";
+import { useLocaleChunk, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 export type RemoteOwner = { computer_id: string } & (
@@ -15,6 +15,7 @@ const ACTION = "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5
 
 /** Read the copy on the agent's computer. Nothing here mutates the client checkout. */
 export function RemoteCopy({ owner, onClose }: { owner: RemoteOwner; onClose: () => void }) {
+  useLocaleChunk("computers");
   const t = useT();
   const [location, go] = useState<Location>(ROOT);
   const [revision, refresh] = useState(0);

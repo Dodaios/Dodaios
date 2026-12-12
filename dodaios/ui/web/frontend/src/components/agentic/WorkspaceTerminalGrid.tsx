@@ -1,3 +1,4 @@
+import { loadLocaleChunk } from "@/i18n";
 import { RemoteCopy, type RemoteOwner } from "./RemoteCopy";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgenticTerminal } from "./AgenticTerminal";
@@ -372,6 +373,10 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
   // "Run on <computer>" / "Bring back": the pane's agent moves with its folder
   // and conversation; the pane reconnects to wherever it runs now.
   const computers = useComputerChoices();
+  const hasRemote = session.terminals.some((term) => Boolean(term.computer_id));
+  useEffect(() => {
+    if (hasRemote) void loadLocaleChunk("computers");
+  }, [hasRemote]);
   const [remoteOwner, setRemoteOwner] = useState<RemoteOwner | null>(null);
   const [placing, setPlacing] = useState<string | null>(null);
   // A whole-workspace move (sidebar menu) restarted every pane in its new

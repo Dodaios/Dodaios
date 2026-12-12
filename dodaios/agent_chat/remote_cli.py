@@ -290,7 +290,7 @@ def placement_note(computer: Any, remote_cwd: str, *, tools_connected: bool = Fa
     details = [
         part
         for part in (
-            getattr(facts, "hostname", None) and f"host name {facts.hostname}",
+            facts and getattr(facts, "hostname", None) and f"host name {facts.hostname}",
             getattr(facts, "os_name", None),
         )
         if part
