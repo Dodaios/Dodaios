@@ -451,6 +451,7 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         ("/api/agentic-ide",),
         (
             ("dodaios.ui.web.agentic_ide_view_routes", "router"),
+            ("dodaios.ui.web.agentic_ide_placement_routes", "router"),
             ("dodaios.ui.web.agentic_ide_routes", "router"),
         ),
         on_load="agentic_ide",

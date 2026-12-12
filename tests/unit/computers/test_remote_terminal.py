@@ -265,3 +265,39 @@ async def test_retire_leaves_tmux_alive_and_rejects_stale_connections(pool, tmux
     assert not pool.has(tid)
     with pytest.raises(ComputerError, match="retired"):
         await pool.connection()
+
+
+async def test_remote_copy_route_rejects_stale_placement_and_uses_owned_folder(
+    pool, tmux_server, computer_service, monkeypatch,
+):
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+
+    from dodaios.agentic_ide import remote, session
+    from dodaios.ui.web import agentic_ide_placement_routes
+
+    app = FastAPI()
+    app.include_router(agentic_ide_placement_routes.router)
+    folder = (await pool.home()) + "/" + remote.REMOTE_ROOT + "/sample"
+    root = tmux_server.sftp_root / folder.lstrip("/")
+    root.mkdir(parents=True)
+    (root / "test.txt").write_text("only this copy", encoding="utf-8")
+    pane = SimpleNamespace(
+        placing="", computer_id=pool.computer_id, remote_folder=folder, offload_snapshot="",
+    )
+    workspace = SimpleNamespace(find=lambda _name: pane)
+    monkeypatch.setattr(session, "get_registry", lambda: SimpleNamespace(get=lambda _: workspace))
+    monkeypatch.setattr(remote_terminal, "pool_for", lambda _: pool)
+    monkeypatch.setattr("dodaios.computers.service.get_service", lambda: computer_service)
+    body = {"computer_id": pool.computer_id, "workspace_id":"ws", "pane":"pane:test",
+            "mode":"file", "path":"test.txt"}
+    url = "/api/agentic-ide/remote-copy"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),base_url="http://test"
+    ) as client:
+        assert (await client.post(url, json=body)).json()["text"] == "only this copy"
+        assert (await client.post(url, json={**body, "path":"../other"})).status_code == 409
+        pane.computer_id = "another"
+        assert (await client.post(url, json=body)).status_code == 409

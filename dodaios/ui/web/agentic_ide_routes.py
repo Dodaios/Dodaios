@@ -149,7 +149,6 @@ from dodaios.agentic_ide.session import (
 from dodaios.agentic_ide.terminal_input import classify_terminal_input, is_terminal_report_only
 from dodaios.core import presence
 from dodaios.core.workspace_view import WORKSPACE_VIEWS, view_from_legacy_chat_flag
-from dodaios.ui.web.agentic_ide_placement_routes import router as placement_router
 
 from .control_auth import person_at_window
 from .surface_security import credentials_valid, is_loopback_request
@@ -157,7 +156,6 @@ from .surface_security import credentials_valid, is_loopback_request
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agentic-ide", tags=["agentic-ide"])
-router.include_router(placement_router)
 
 #: How long a fan-out waits for panes it just opened to start their agents.
 #: Shorter than the shared fleet budget on purpose: this one is spent inside an

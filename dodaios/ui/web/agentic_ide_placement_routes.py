@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-router = APIRouter()
+router = APIRouter(prefix="/api/agentic-ide", tags=["agentic-ide"])
 
 
 class RemoteCopyRequest(BaseModel):
