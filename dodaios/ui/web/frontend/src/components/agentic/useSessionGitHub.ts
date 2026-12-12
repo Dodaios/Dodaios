@@ -4,12 +4,7 @@ import { requestConnect, spreadDelay } from "@/lib/connectBudget";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
 
-export type Publication = "dirty" | "local" | "push" | "diverged" | "no_pr" | "draft" | "open" | "queued" | "closed" | "main" | "unknown";
-
 export interface SessionGitHubStatus {
-  publication?: Publication | "";
-  main_sync?: "current" | "behind" | "unknown";
-  shared_checkout?: boolean;
   repo: string;
   branch: string;
   url: string;
@@ -331,13 +326,11 @@ function isSettledThread(activity: ThreadGitHubActivity | undefined, board: Boar
   if (!status) return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
   const rows = [status, ...(status.others ?? [])];
   if (rows.some((row) => LIVE_PR_STATES.has(row.state))) return false;
-  if (rows.some((row) => row.publication === "dirty")) return false;
   // When GitHub is offline/unavailable for an idle old thread, stop hammering
   // per-thread HTTP requests until the thread updates again.
   if (rows.some((row) => row.available === false)) {
     return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
   }
-  if (rows.some((row) => row.publication && row.publication !== "unknown")) return false;
   const hasPr = rows.some((row) => row.number !== null && row.state !== "branch");
   return hasPr || Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
 }

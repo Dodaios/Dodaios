@@ -551,8 +551,6 @@ export function ThreadTree() {
         <ThreadTitleText session={session} className="min-w-0 flex-1" />
         {/* Marks on the right, one column each: its flag, its pull requests, where it works (worktree, cloud), what it is doing. */}
         <ThreadFlagMark sessionId={session.session_id} />
-      </button>
-      <div className="flex shrink-0 items-center gap-2 pr-2">
         <ThreadPullRequests
           sessionId={session.session_id}
           running={Boolean(session.running)}
@@ -572,7 +570,7 @@ export function ThreadTree() {
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : <StatusMark status={status} />}
         </span>
-      </div>
+      </button>
       {/* A thread in its provider's cloud says so at the far right; a click opens
           the session in that cloud's web app. It stands outside the row's button,
           so the click opens the cloud page and not the thread. */}

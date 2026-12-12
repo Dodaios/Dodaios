@@ -256,13 +256,7 @@ def test_multiple_panes_share_requests_and_errors_are_unknown(monkeypatch):
         status,
         "ranked_branches",
         lambda record: [
-            SimpleNamespace(
-                folder="worktree",
-                branch=TARGET.branch,
-                created_at=0,
-                unproven=False,
-                checked_out=False,
-            )
+            SimpleNamespace(folder="worktree", branch=TARGET.branch, created_at=0, unproven=False)
         ],
     )
     monkeypatch.setattr(
@@ -303,11 +297,7 @@ def _session(monkeypatch, branches, answers, unproven=()):
         "ranked_branches",
         lambda record: [
             SimpleNamespace(
-                folder="worktree",
-                branch=branch,
-                created_at=0,
-                unproven=branch in unproven,
-                checked_out=False,
+                folder="worktree", branch=branch, created_at=0, unproven=branch in unproven
             )
             for branch in branches
         ],
@@ -709,7 +699,11 @@ def test_settled_thread_board_is_not_re_read_every_ten_seconds(boards):
     }
     boards.answer = lambda records: {record.pane: dict(merged) for record in records}
     stamp = [10]
-    rec = [status.PaneBranchRecord("thread", "s1", "folder", events_stamp=lambda: stamp[0])]
+    rec = [
+        status.PaneBranchRecord(
+            "thread", "s1", "folder", events_stamp=lambda: stamp[0]
+        )
+    ]
     status.board("thread:s1", rec)
     _settle(lambda: not status._boards["thread:s1"].reading)
     assert len(boards.reads) == 1
@@ -730,59 +724,3 @@ def test_settled_thread_board_is_not_re_read_every_ten_seconds(boards):
     assert answer["refreshing"]
     boards.release.set()
     _settle(lambda: len(boards.reads) == 2 and not status._boards["thread:s1"].reading)
-
-
-@pytest.mark.parametrize(
-    "state,remote,local,dirty,base,expected",
-    [
-        ("MERGED", None, HEAD, False, "main", "main"),
-        ("MERGED", HEAD, HEAD, True, "main", "dirty"),
-        ("MERGED", HEAD, OTHER, False, "main", "push"),
-        ("MERGED", HEAD, HEAD, False, "develop", "unknown"),
-        ("CLOSED", HEAD, HEAD, False, "main", "closed"),
-        ("OPEN", HEAD, HEAD, False, "main", "open"),
-        ("", HEAD, HEAD, False, "main", "no_pr"),
-        ("", None, HEAD, False, "main", "local"),
-        ("", HEAD, HEAD, None, "main", "unknown"),
-    ],
-)
-def test_publication(monkeypatch, tmp_path, state, remote, local, dirty, base, expected):
-    target = status.Checkout(TARGET.repo, TARGET.branch, local, dirty=dirty)
-    data = payload(*([pr(state=state, baseRefName=base)] if state else []), head=remote)
-    data["data"]["repository"]["main"] = {"target": {"oid": "c" * 40}}
-    monkeypatch.setattr(status, "_git", lambda folder, *args: HEAD if args[-1] == HEAD else "")
-    row = status.parse_status(target, data, time.time())
-    assert status._publication(row, target, tmp_path, data) == expected
-    assert row.main_sync == "unknown"
-
-
-def test_publication_uses_only_the_owned_worktree(tmp_path):
-    def git(*args):
-        result = status.git_overview._out(list(args), tmp_path)
-        assert result is not None
-        return result.strip()
-
-    git("init", "-b", "main")
-    git("remote", "add", "origin", "https://github.com/owner/repo.git")
-    git(
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=t@example.org",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "base",
-    )
-    tree = tmp_path / "linked tree"
-    git("worktree", "add", "-b", TARGET.branch, str(tree))
-    (tmp_path / "unrelated").touch()
-    target = status.checkout(tmp_path, TARGET.branch)
-    assert target and target.dirty is False
-    data = payload(head=None)
-    data["data"]["repository"]["main"] = {"target": {"oid": target.head}}
-    row = status.parse_status(target, data, time.time())
-    assert status._publication(row, target, tmp_path, data) == "main"
-    assert row.main_sync == "current"
-    (tree / "new").touch()
-    assert status.checkout(tmp_path, TARGET.branch).dirty is True
