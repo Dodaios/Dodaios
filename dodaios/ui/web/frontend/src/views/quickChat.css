@@ -198,6 +198,10 @@ html:has(.quick-chat[data-browser]) {
   45%, 100% { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
+  /* The global 1ms transition on inherited visibility can blur the composer
+     just after the bar returns focus. Show the whole panel in one frame. */
+  .quick-chat .quick-chat-panel,
+  .quick-chat .quick-chat-panel * { transition-property: none; }
   .quick-chat[data-phase], .quick-chat[data-phase] :is(.quick-chat-panel, .quick-chat-pill) {
     animation-duration: 1ms;
     animation-delay: 0ms;
