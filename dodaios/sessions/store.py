@@ -737,10 +737,13 @@ class SessionStore:
         with self._lock:
             cur = self._c.execute(
                 """
-                SELECT * FROM voice_turns
-                WHERE TRIM(user_text) != ''
-                  AND (? IS NULL OR session_id = ?)
-                ORDER BY started_ms DESC, idx DESC, id DESC
+                SELECT t.* FROM voice_turns t
+                JOIN voice_sessions s ON s.id = t.session_id
+                WHERE TRIM(t.user_text) != ''
+                  AND (? IS NULL OR t.session_id = ?)
+                -- Clock ties span calls. Turn indexes only order turns within one call.
+                ORDER BY t.started_ms DESC, s.started_ms DESC, s.rowid DESC,
+                         t.idx DESC, t.rowid DESC
                 LIMIT 1
                 """,
                 (session_id, session_id),

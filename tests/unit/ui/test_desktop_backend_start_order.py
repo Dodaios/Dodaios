@@ -180,7 +180,6 @@ _BOOT_PHASES = [
     "wire_overlay_and_window",
     "setup_workflows",
     "setup_mcp",
-    "setup_conductor",
     "define_service_bootstraps",
     "start_voice_and_backend_tasks",
     "run_loop",
@@ -299,14 +298,6 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
         WorkflowStore=lambda _path: _FakeWorkflowStore(),
         ensure_seed_workflows=lambda _store: _async_zero(),
     )
-    _install_fake_module(
-        monkeypatch,
-        "conductor",
-        ConductorStore=lambda: object(),
-        Runner=lambda _store: object(),
-        Scheduler=lambda _store, _runner: object(),
-        ensure_seed_jobs=lambda _store: _async_zero(),
-    )
 
     app = DesktopApp.__new__(DesktopApp)
     app.cfg = _cfg(tmp_path)
@@ -316,8 +307,6 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     app._shutdown_done = False
     app._workflow_store = None
     app._workflow_scheduler = None
-    app._conductor_store = None
-    app._conductor_scheduler = None
 
     async def _speech(*_args: Any, **_kwargs: Any) -> None:
         events.append("speech")
