@@ -181,17 +181,9 @@ class BackendBoot:
                 )
 
     def start_prefetch(self) -> None:
-        """Start the wake/TTS import prefetch, audio device settle and wake-model prefetch."""
-        app = self.app
-        from dodaios.speech.warmup_prefetch import (
-            start_tts_import_prefetch,
-            start_wake_import_prefetch,
-        )
+        """Warm independent audio devices and TTS imports off the boot path."""
+        from dodaios.speech.warmup_prefetch import start_tts_import_prefetch
 
-        start_wake_import_prefetch()
-        # Same idea for the default TTS SDK (google-genai). This is disjoint
-        # from the wake import and remains a logged no-op for another provider
-        # or a headless host without the optional dependency.
         start_tts_import_prefetch()
         # Background providers import their SDK when their actual consumer
         # needs it. Warming every installed SDK here competes with voice and
@@ -202,20 +194,6 @@ class BackendBoot:
         from dodaios.audio.device_init import start_audio_device_prefetch
 
         start_audio_device_prefetch()
-
-        # Wake-model prefetch overlaps the heavy backend build and is adopted by
-        # the later provider warm-up. It is a no-op when voice is disabled and
-        # must never make the visible desktop startup load-bearing.
-        # ``app_cfg`` lets it skip itself on a host whose wake engine never
-        # builds a Whisper to adopt the weights (vosk_kws, custom_onnx, OWW):
-        # there the load was ~50 s of cold disk for nothing, in front of the
-        # models the user is actually waiting for (BUG-214).
-        try:
-            from dodaios.plugins.stt import start_wake_model_prefetch
-
-            start_wake_model_prefetch(app.cfg.stt, app_cfg=app.cfg)
-        except Exception:  # noqa: BLE001, S110 — prefetch never blocks boot
-            pass
 
     def build_server(self) -> None:
         """Import the heavy modules and build the WebServer in a worker thread."""
@@ -1282,58 +1260,6 @@ class BackendBoot:
         loop.create_task(_start_enabled_mcps())
         loop.create_task(_bootstrap_workflows(), name="workflow-bootstrap")
         loop.create_task(_bootstrap_conductor(), name="conductor-bootstrap")
-
-        # One-shot: provision the Vosk wake model if missing, off the boot
-        # path (AP-26). Runs behind the live wake listener (this whole
-        # function already waited on ``app._wake_model_loaded`` above), so
-        # a fresh install that skipped/failed the installer prefetch still
-        # app-heals without editing jarvis.toml. Never fatal — the wake
-        # word degrades honestly until the model lands.
-        async def _provision_wake_model() -> None:
-            try:
-                from dodaios.core.config import load_config
-                from dodaios.speech import wake_model_fetch as _wmf
-
-                cfg = load_config()
-                lang = _wmf.resolve_wake_language(cfg)
-                if _wmf.vosk_model_present(lang):
-                    return
-                landed = await asyncio.to_thread(_wmf.ensure_vosk_model, lang)
-                if landed is None:
-                    return
-                # The matching-language model just landed. Re-resolve the
-                # wake plan and live-switch the running detector to
-                # vosk_kws so the user's word works immediately — no
-                # restart (mirrors the settings PUT live-apply). A
-                # headless/absent pipeline just means it applies on the
-                # next voice start.
-                import importlib.util as _ilu
-
-                from dodaios.core.runtime_refs import get_speech_pipeline
-                from dodaios.speech.wake_phrase import resolve_wake_plan
-
-                pipeline = get_speech_pipeline()
-                if pipeline is not None and hasattr(pipeline, "set_wake_plan"):
-                    plan = resolve_wake_plan(
-                        cfg.trigger.wake_word,
-                        local_whisper_available=(_ilu.find_spec("faster_whisper") is not None),
-                        language=lang,
-                    )
-                    if plan.engine == "vosk_kws":
-                        pipeline.set_wake_plan(plan)
-                        from loguru import logger as _wmf_ok
-
-                        _wmf_ok.info(
-                            "Wake model for '{}' provisioned off-boot; "
-                            "live-switched detector to vosk_kws.",
-                            lang,
-                        )
-            except Exception:  # noqa: BLE001 — a background probe never crashes boot
-                from loguru import logger as _wmf_log
-
-                _wmf_log.opt(exception=True).debug("Off-boot wake-model provision skipped.")
-
-        loop.create_task(_provision_wake_model(), name="wake-model-provision")
 
     def start_voice_and_backend_tasks(self) -> None:
         """Arm the wake listener first, then the realtime warm and the heavy backend task."""

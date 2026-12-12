@@ -10,10 +10,8 @@
     },
     "name": {
       "pill": "Nombre",
-      "title": "¡Hola! ¿Cómo quieres llamarme?",
-      "lede": "Elige el nombre que quieras. También es mi palabra de activación: dilo en voz alta y te escucho. Puedes cambiarlo cuando quieras en Ajustes.",
-      "label": "Nombre del asistente",
-      "placeholder": "Escribe un nombre…"
+      "title": "Conoce a Dodaios",
+      "lede": "Di «Dodaios» para iniciar una conversación. Puedes activar la detección local en el paso de voz o usar el atajo de llamada."
     },
     "connect": {
       "pill": "Conectar",

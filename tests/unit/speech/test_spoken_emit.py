@@ -147,7 +147,7 @@ class _DroppingPlayer:
 
 
 def _make_speak_pipeline(bus: EventBus) -> SpeechPipeline:
-    pipeline = SpeechPipeline(tts=_OneShotTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=_OneShotTTS(), bus=bus)
     pipeline._player = _CompletingPlayer()  # type: ignore[assignment]
     pipeline._latency_tracker = None
 

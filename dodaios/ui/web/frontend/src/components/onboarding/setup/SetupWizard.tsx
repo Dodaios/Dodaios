@@ -17,9 +17,7 @@ import { useKeybinds, validateCombo } from "@/hooks/useHotkey";
 import { useWakeWord } from "@/hooks/useWakeWord";
 import { fill, setUiLanguage, useT, useUiLanguage, type UiLanguage } from "@/i18n";
 import { backendMessage } from "@/lib/backendMessage";
-import { deriveAssistantName } from "@/lib/deriveAssistantName";
 import { cn } from "@/lib/utils";
-import { useEventStore } from "@/store/events";
 import { formatCombo, validationText } from "@/views/settings/KeybindRow";
 import { useChordCapture } from "@/views/settings/useChordCapture";
 import { GuidePetFigure } from "../pet/GuidePet";
@@ -223,68 +221,18 @@ function BackAction({ onClick }: { onClick: () => void }) {
 
 /* ------------------------------------------------------------------ steps */
 
-/**
- * "What would you like to call me?" The name is the wake word: saving it
- * renames the assistant everywhere (bylines, the voice, the sidebar).
- */
 function NameStep({ onContinue }: { onContinue: () => void }) {
   const t = useT();
-  const { config, saveWakeWord } = useWakeWord();
-  const saved = deriveAssistantName(config?.phrase ?? "");
-  const [typed, setTyped] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const value = typed ?? saved;
-  const name = deriveAssistantName(value);
-
-  async function submit() {
-    if (!name) return;
-    if (name !== saved) {
-      setSaving(true);
-      setError(null);
-      try {
-        // A custom wake model belongs to the old word; a new word starts on auto.
-        const engine = config?.engine && config.engine !== "custom_onnx" ? config.engine : "auto";
-        await saveWakeWord({ phrase: value.trim(), engine });
-      } catch (e) {
-        setError((e as Error).message);
-        setSaving(false);
-        return;
-      }
-      setSaving(false);
-    }
-    onContinue();
-  }
-
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-    >
+    <>
       <StepHead title={t("first_run.name.title")} lede={t("first_run.name.lede")} />
-      <input
-        autoFocus
-        value={value}
-        onChange={(event) => setTyped(event.target.value)}
-        placeholder={t("first_run.name.placeholder")}
-        aria-label={t("first_run.name.label")}
-        maxLength={40}
-        spellCheck={false}
-        autoComplete="off"
-        data-testid="setup-name-input"
-        className="mt-5 h-12 w-full rounded-lg border border-border-strong bg-input px-4 text-lg text-foreground placeholder:text-foreground-faint focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      />
-      {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
       <StepFooter>
-        <Button type="submit" disabled={!name || saving} data-testid="onboarding-primary">
-          {saving && <Loader2 aria-hidden className="animate-spin" />}
+        <Button onClick={onContinue} data-testid="onboarding-primary">
           {t("first_run.continue")}
           <ArrowRight aria-hidden />
         </Button>
       </StepFooter>
-    </form>
+    </>
   );
 }
 
@@ -465,12 +413,10 @@ function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: ()
   const t = useT();
   const { config, setWakeActivation } = useWakeWord();
   const autostart = useAutostart();
-  const assistantName = useEventStore((s) => s.assistantName);
   const [listening, setListening] = useState<boolean | null>(null);
   const [wakeNote, setWakeNote] = useState<string | null>(null);
   const [startAtLogin, setStartAtLogin] = useState<boolean | null>(null);
   const phrase = config?.phrase.trim() ?? "";
-  const name = deriveAssistantName(phrase) || assistantName;
   const on = listening ?? Boolean(config?.enabled && phrase);
   const loginOn = startAtLogin ?? Boolean(autostart.config?.enabled);
 
@@ -519,12 +465,13 @@ function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: ()
       <div className="mt-5 divide-y divide-border overflow-hidden rounded-lg border border-border bg-popover">
         <SettingRow
           testId="setup-voice-wake"
-          title={phrase ? fill(t("first_run.voice.wake_title"), { phrase: `Hey ${name}` }) : t("first_run.voice.no_word")}
-          detail={on ? t("first_run.voice.wake_on") : t("first_run.voice.wake_off")}
+          title={phrase ? fill(t("first_run.voice.wake_title"), { phrase }) : t("first_run.voice.no_word")}
+          detail={config?.wake_available === false ? t("settings_view.wake_word.msg.model_missing")
+            : on ? t("first_run.voice.wake_on") : t("first_run.voice.wake_off")}
           control={
             <Switch
               checked={on}
-              disabled={!phrase}
+              disabled={!phrase || (!on && config?.wake_available === false)}
               onCheckedChange={(v) => void toggleListening(v)}
               aria-label={t("first_run.voice.wake_switch")}
               data-testid="setup-voice-wake-switch"

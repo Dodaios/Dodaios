@@ -208,7 +208,10 @@ _INSTALLER_FILES = {
     "dodaios/__main__.py",
     "dodaios/setup/prefetch.py",
     "dodaios/setup/model_report.py",
-    "dodaios/speech/wake_model_fetch.py",
+    "dodaios/core/wake_model.py",
+    "dodaios/plugins/wake/dodaios_provider.py",
+    "dodaios/assets/wakeword/dodaios.npz",
+    "dodaios/assets/wakeword/dodaios.sha256",
     "tests/unit/install/test_install_sh_stage1.py",
     ".github/workflows/sign-installer.yml",
 }

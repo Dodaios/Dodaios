@@ -99,9 +99,7 @@ values rather than guessing from an alias. In the catalog reviewed on
 entry's provider enum contains no Deepgram ID.
 
 `worker_allowed` and IDs such as `jarvis-agent-switch` use stable internal
-terminology. In user-facing app and spoken text, the agent name follows the
-assistant name derived from the wake word, such as `Nova-Agent`, with
-`Assistant-Agent` as the fallback when no name is available.
+terminology. The agent appears as `Dodaios-Agent` in the app.
 
 ## Understand Availability and Safety
 

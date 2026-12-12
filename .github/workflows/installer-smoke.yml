@@ -132,7 +132,7 @@ jobs:
           echo "----- changed files since $base -----"
           echo "$changed"
           echo "-------------------------------------"
-          if echo "$changed" | grep -qE '^(install/installer\.py|install/install\.sh|tests/unit/install/test_install_sh_stage1\.py|pyproject\.toml|requirements\.txt|dodaios/__main__\.py|dodaios/setup/prefetch\.py|dodaios/setup/model_report\.py|dodaios/speech/wake_model_fetch\.py|\.github/workflows/installer-smoke\.yml)$'; then
+          if echo "$changed" | grep -qE '^(install/installer\.py|install/install\.sh|tests/unit/install/test_install_sh_stage1\.py|pyproject\.toml|requirements\.txt|dodaios/__main__\.py|dodaios/setup/prefetch\.py|dodaios/setup/model_report\.py|dodaios/core/wake_model\.py|dodaios/plugins/wake/dodaios_provider\.py|dodaios/assets/wakeword/dodaios\.(npz|sha256)|\.github/workflows/installer-smoke\.yml)$'; then
             echo "run-fresh=true" >> "$GITHUB_OUTPUT"
             echo "fresh-install smoke RUNS."
           else

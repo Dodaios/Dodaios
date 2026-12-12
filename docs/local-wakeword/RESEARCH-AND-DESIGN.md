@@ -1,200 +1,154 @@
-# Local Lightweight Wake-Word — Research & Design Report
+# Dodaios wake model v1
 
-> Historical design record from 2026-05, when the project was called Personal
-> Jarvis. Dodaios ships no default wake word; the user always picks their own.
+The application recognizes one word, **Dodaios**. The CPU detector accepts
+little-endian signed 16-bit mono audio at 16 kHz. It keeps 15,520 samples
+(970 ms), evaluates every 60 ms and requires two consecutive scores of at
+least 0.85. It suppresses repeat triggers for two seconds. A missing or
+damaged asset leaves Call available. No recognition step sends audio to a
+service or downloads models. Speech after activation follows the configured
+conversation provider.
 
-**Date:** 2026-05-24
-**Author:** Autonomous research + implementation session (4 research Jarvis-Agents + main agent synthesis)
-**Status:** Design accepted → implementation in progress on branch `feat/lightweight-local-wakeword`
+## Model and data
 
----
+The front end uses a 25 ms Hann window, 15 ms frame step, 512-point real
+FFT and 32 triangular mel bands. The network has three temporal convolution
+layers (48, 64 and 64 channels), each with ReLU and max pooling, then one
+linear output and sigmoid. The export verifies the NumPy scores against
+the trained network on 128 windows. The package stores only numeric arrays
+and a SHA-256 digest. The digest guards against accidental damage.
+Training uses AdamW with binary cross-entropy, batch size 128 and 18 epochs
+from random initialization. No pretrained features, weights, transcripts,
+microphone recordings or third-party speech corpora are inputs.
 
-## 1. Mandate & Constraints
+| Split | Synthetic voice variants | Source clips | Purpose |
+| --- | --- | ---: | --- |
+| Train | m1, m2, m4, m5, m7, f1, f2, f4 | 2,848 | 32,768 seeded windows with speech, pitch and speed variation, reflections, changes in gain and microphone response, noise and interfering speech |
+| Development | m3, f3 | 712 | Export debugging and noise robustness checks |
+| Test | m6, f5, croak, whisper | 864 | Held out until the detector, weights and decision rule were fixed |
 
-Replace the heavy local Whisper model that currently runs permanently as a wake-word
-backstop with a **lightweight, locally-bundled wake-word detector** that ships natively
-with the app (no multi-GB download as a precondition).
+The voice suffixes are disjoint across splits. Each uses German, US English,
+Spanish and Italian pronunciation rules in the same formant synthesizer.
+There are three spellings of the target for pronunciation variation. Test
+negatives include near words such as “Dorian”, “Adiós” and “Daios”, and
+unrelated phrases. Some negative words occur in more than one split.
+There is no shared waveform across speakers. The CI fixture
+`tests/fixtures/dodaios-wake.npz` uses only the first target, close word
+and unrelated phrase for development voice de+f3, padded by 4,000 and
+6,400 zero samples and scaled by 12,000 before conversion to PCM16.
 
-**Two hard constraints (non-negotiable):**
+## Reproduction
 
-1. ❌ **No continuous audio stream to any cloud** — wake detection must run on the
-   user's own device. Cloud (incl. a VPS the user does not physically sit at) is a
-   privacy risk and is out.
-2. ❌ **No heavy hardware requirement** — no GPU, no multi-GB model. Must run on a weak
-   laptop / 1-vCPU box. The model must be small enough to bundle natively.
+The reference run used Windows x64, CPython 3.12.12, CPU, one OpenBLAS
+thread, three PyTorch threads. Run from the repository root in an isolated
+environment. The dependency installation is the only step needing internet
+access. The generated files in this example go into a new scratch directory.
+Run each synthesis command as a fresh process. To reproduce the reference
+bytes, use the same OS, numerical libraries and CPU implementation.
 
----
+```sh
+python -m pip install numpy==2.1.3 scipy==1.18.0 torch==2.6.0 espeakng-loader==0.2.4
+mkdir wake-run
+python scripts/wake/corpus.py train wake-run/train.npz
+python scripts/wake/corpus.py dev wake-run/dev.npz
+python scripts/wake/corpus.py test wake-run/test.npz
+python -m scripts.wake.train wake-run/train.npz wake-run/dodaios.npz
+```
 
-## 2. Executive Summary (TL;DR)
+The Python scripts set the synthesis, clip selection and training seeds.
+Set `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=3` before training.
+Two independent synthesis and training runs on the reference host gave
+the same input and weight hashes. The hashes below are SHA-256.
 
-- **The wake word was never the heavy part.** `openWakeWord` — already in the project —
-  is CPU-only, ships a pretrained `hey_jarvis` model, and the *entire* stack
-  (melspectrogram + embedding + hey_jarvis classifier) is **~3.5 MB of ONNX**. A
-  Raspberry Pi 3 core runs 15–20 such models in real time.
-- **The actual heavyweight is `RollingWhisperWake`** — a second, parallel wake backstop
-  built on local `faster-whisper` (~1 GB, `device="cuda"`). That, plus the faster-whisper
-  VAD-stability probe, is what imposes the GPU/RAM/download burden.
-- **Decision:** make `openWakeWord` the sole lightweight local wake detector, bundle its
-  ONNX models in-repo (no runtime download), and remove `faster-whisper` from the default
-  path entirely (it becomes an opt-in power-user extra). This satisfies both hard
-  constraints for the self-hosted Python runtime (desktop *and* audio-equipped VPS).
-- **Browser-WASM wake (for true VPS-over-browser users) is a documented follow-up**, not
-  this session's deliverable, because the frontend currently has **no microphone capture
-  at all** — building it is a separate, larger project. The full blueprint is captured in
-  §7 so it can be picked up cleanly later.
+```text
+662bce6aab3f099893ed9f51e84ea19e5843e18661e56a1f88416e2ab7a35cff  train.npz
+1b25a46a1a08111282c80e0ce3f2f99cd73854006a72e83f0c9291df69f319c3  dev.npz
+7ccd6be77f92c397ce1a08210f4aa727d7fe9f1aa2b596c69d27e9c7ae23c77a  test.npz
+b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e  dodaios.npz
+```
 
----
+Compare the generated weights with `dodaios/assets/wakeword/dodaios.npz`.
+For a new version, replace both the weights and digest together and rerun
+the tests. Evaluation loads the packaged weights. Use the project's release
+wheel (or build the frontend and run `python -m build --wheel`). In another
+empty environment install just NumPy 2.1.3 and that wheel with `--no-deps`.
+Run the following with its interpreter from the repository root. The
+isolated flag excludes the checkout and user packages. The smoke test
+also denies socket connections, DNS and datagram sends through an audit
+hook, checks the installed entry point and replays the CI fixture.
 
-## 3. Research Findings
+```sh
+python -I scripts/wake/offline_smoke.py tests/fixtures/dodaios-wake.npz
+python -I scripts/wake/evaluate.py wake-run/test.npz --minutes 60
+```
 
-### 3.1 Landscape of on-device wake-word approaches
+## Held-out evaluation
 
-| Option | Stack size | CPU-only | Cloud? | Browser (WASM) | Python | Code lic. | Model lic. | "hey jarvis"? | Verdict |
-|---|---|---|---|---|---|---|---|---|---|
-| **openWakeWord** | ~3.5 MB | ✅ | none | community only | ✅ | Apache-2.0 | **CC-BY-NC-SA** | ✅ pretrained | **Pick (Python)** |
-| livekit-wakeword | ~8 MB | ✅ | none | ❌ | ✅ | Apache-2.0 | **Apache-2.0** | train (minutes) | Clean-license upgrade path |
-| sherpa-onnx KWS | ~18–38 MB | ✅ | none | KWS-WASM unconfirmed | ✅ | Apache-2.0 | Apache-2.0 | via keyword list | Strong, heavier |
-| Picovoice Porcupine | ~1 MB | ✅ | **monthly phone-home + AccessKey** | ✅ (mature) | ✅ | Apache-2.0 | proprietary | "Jarvis" builtin | ❌ phone-home/account |
-| @ricky0123/vad-web | 2.3 MB (VAD) | ✅ | none | ✅ mature | — | ISC | MIT | (VAD, not wake) | **Pick (browser VAD)** |
-| TF.js speech-commands | ~4 MB | ✅ | CDN fetch | ✅ | ❌ | Apache-2.0 | Apache-2.0 | ❌ 18 fixed words | Wrong vocabulary |
-| Web Speech API (default) | — | — | **streams to Google** | ✅ | ❌ | — | — | n/a | ❌ violates constraint 1 |
-| Web Speech API (Chrome 139 on-device) | **4 GB** | ✅ | none | Chrome-only | ❌ | — | — | scan | ❌ violates constraint 2 |
-| Mycroft Precise / Snowboy / Howl | small | ✅ | none | partial | ✅ | Apache/MPL | mixed | ❌ | ❌ abandoned |
+The installed wheel and source checkout produced identical reports on
+the reference host. Each condition contains 384 target utterances, 320
+similar-word negatives and 160 unrelated negatives.
 
-### 3.2 Supply-chain / repo due-diligence
+| Test voice | Clean detections | Detections with 10 dB noise |
+| --- | ---: | ---: |
+| m6 | 96/96 | 96/96 |
+| f5 | 96/96 | 96/96 |
+| croak | 96/96 | 95/96 |
+| whisper | 0/96 | 5/96 |
+| All | 288/384 (75.0%) | 292/384 (76.0%) |
 
-| Package | Stars | Last release | License | Verdict |
-|---|---|---|---|---|
-| `@ricky0123/vad-web` | 2.0k | Nov 2025 | ISC / MIT models | ✅ **SAFE** — 211k dl/mo, 90/100 security, no install scripts, single dep |
-| `snakers4/silero-vad` | 9.1k | Feb 2026 | MIT / MIT | ✅ **SAFE** — gold standard, zero telemetry |
-| `k2-fsa/sherpa-onnx` | 12.4k | May 2026 | Apache-2.0 / Apache-2.0 | ✅ **SAFE** — most active, fully offline |
-| `dscripka/openWakeWord` | 2.3k | Feb 2025 | Apache-2.0 / **CC-BY-NC-SA** | ⚠️ **CAUTION** — NC model license, 15-mo commit gap, bus-factor 1. Custom-trained models are fine. |
-| `Picovoice/porcupine` | 4.8k | Dec 2025 | Apache-2.0 / proprietary | ⚠️ **CAUTION** — AccessKey + monthly validation phone-home |
-| `dnavarrom/openwakeword_wasm` | 4 | never | none visible | ❌ **AVOID** — anonymous maintainer, binary tarball in git, 0 users. *Build the WASM pattern yourself instead.* |
-| `@linto-ai/webvoicesdk` | 36 | — | **AGPL-3.0** | ❌ **AVOID** — viral copyleft, ~0 adoption |
-| `@tensorflow-models/speech-commands` | — | **Mar 2021** | Apache-2.0 | ❌ **AVOID** — abandoned 4+ yrs, TFJS-3 lock, wrong vocab |
+| Negative set | Clean false activations | False activations with 10 dB noise |
+| --- | ---: | ---: |
+| Similar words | 3/320 (0.94%) | 7/320 (2.19%) |
+| Unrelated speech | 0/160 | 0/160 |
 
-**License note:** openWakeWord's *pretrained* models are CC-BY-NC-SA 4.0 (non-commercial).
-For a non-commercial OSS project this is acceptable but must be disclosed. If Jarvis ever
-goes commercial, migrate the model to `livekit-wakeword` (Apache-2.0 on code *and* models;
-train a `hey_jarvis.onnx` in minutes via its automated synthetic-TTS pipeline — drop-in
-compatible with the openWakeWord ONNX format).
+No false activations occurred in a separate hour of continuous generated
+background noise. The synthetic whisper variant failed almost entirely.
+The small difference between clean and noisy detections does not show
+that noise helps. No evaluation clips were used to fit the model or
+adjust its decision threshold.
 
-### 3.3 Prior art (how privacy-first assistants do it)
+The same utterances were replayed clean and with additive noise at a
+10 dB signal-to-noise ratio. Each clip starts with fresh detector state.
+A hit means at least one confirmed activation anywhere in the clip.
+The continuous stream rotates through broadband noise, low-pass noise
+with hum, clicks and modulated tones. It uses the two-second cooldown
+in audio time. A short synthetic run cannot establish a household
+false-activation rate. Variants from one synthesizer are correlated and
+do not represent individual human speakers. Microphones, accents, natural
+speech and real rooms remain unvalidated. Testing with human voices
+would require separately consented data.
 
-Home Assistant (Wyoming protocol), Willow (ESP-SR on-chip), Rhasspy, OpenVoiceOS all use
-the same pattern: **wake fires on-device, and not a single audio byte leaves the device
-until after the wake event.** The wake service emits a fire-and-forget `detection` event;
-only the *following* utterance is forwarded to STT. This is exactly Jarvis's current
-local model — wake + VAD local, only the post-wake utterance crosses to cloud STT (Groq).
+## Provenance and redistribution
 
-### 3.4 Jarvis codebase reality (integration recon)
-
-- **All microphone capture is Python-backend** (`sounddevice`/WASAPI, `dodaios/audio/capture.py`).
-  The React frontend has **zero** `getUserMedia`/`AudioContext`/`AudioWorklet` — it is a
-  pure event/text terminal. The `/ws` WebSocket carries **JSON only**, no audio frames.
-- Two wake detectors run in parallel (`pipeline.py:_run_parallel_wake`):
-  `OpenWakeWordProvider` (light, ONNX, threshold 0.15) + `RollingWhisperWake` (heavy,
-  local faster-whisper). Both gated by one flag `cfg.trigger.wake_word_enabled`
-  (`desktop_app.py:1187-1188`).
-- `faster-whisper` is loaded in **three** places: the `RollingWhisperWake` backstop,
-  the VAD-stability probe (`pipeline.py:_stt_probe_async`), and as the (now-unused-by-default)
-  utterance-STT fallback. Post-wake utterance STT already goes to **Groq cloud**
-  (`build_stt_from_config` → `groq-api`).
-- Cleanest seam for a *future* browser wake: browser fires → `{action:"wake_detected"}`
-  over `/ws` → backend publishes `WakeWordDetected` → `pipeline.py:_call_event.set()`
-  (the state loop already listens). Files: `server.py:_route_incoming`, `config.py`
-  (`wake_source`), `pipeline.py:_wake_listening_enabled`, `frontend/schema/ws.ts`.
-
----
-
-## 4. Design Decision
-
-**Build a faster-whisper-free "lightweight local wake" default path.**
-
-- `openWakeWord` becomes the **sole** local wake detector by default.
-- Its three ONNX models are **bundled in-repo** (`dodaios/assets/wakeword/`, ~3.5 MB) and
-  loaded from disk — no runtime auto-download, works offline on first boot.
-- A new config switch gates the heavy faster-whisper path. When off (the new default):
-  - `RollingWhisperWake` is **not** constructed,
-  - the faster-whisper VAD-stability probe is **disabled** (Silero VAD endpoints on its
-    own `silence_ms` timer — the probe was only a music-bleed optimisation),
-  - **no `FasterWhisperProvider` is instantiated at all** → no CUDA, no ~1 GB download.
-- The heavy path stays available as an **opt-in power-user extra** (set the switch true)
-  so the maintainer's existing low-volume-wake backstop is not lost.
-
-This satisfies both hard constraints for any self-hosted Python runtime (desktop or
-audio-equipped VPS/laptop): wake is local + tiny + CPU-only; nothing streams to cloud
-before wake; the post-wake utterance still goes to cloud STT (Groq), which is the
-user-approved status quo.
-
-### Trade-off (honest)
-
-Dropping `RollingWhisperWake` removes the low-volume "safety net" for very quiet wakes
-(BUG-009 history). openWakeWord alone at threshold 0.15 is the documented, data-driven
-sweet spot. The maintainer can re-enable the heavy backstop via the opt-in switch.
-
----
-
-## 5. Implementation Plan (TDD)
-
-1. **Bundled-model loading** — `OpenWakeWordProvider` resolves bundled local ONNX paths
-   (melspec + embedding + hey_jarvis) before falling back to package auto-download.
-   *Tests:* path resolution returns bundled files; graceful fallback when absent.
-2. **Config switch** — `TriggerConfig.heavy_local_whisper: bool = False`.
-   *Tests:* default is False; pydantic round-trips; `extra="allow"` safe.
-3. **Pipeline faster-whisper-optional** — `SpeechPipeline` accepts `stt=None`; when None,
-   no probe, no RollingWhisperWake, `_stt`-dependent paths guarded.
-   *Tests:* constructing with `stt=None, enable_whisper_wake=False` instantiates no
-   FasterWhisperProvider; `_on_vad_probe` is a no-op; warmup skips `_stt._ensure_model`.
-4. **Wiring in `desktop_app.py`** — only build `FasterWhisperProvider` when
-   `cfg.trigger.heavy_local_whisper`; pass `stt=None` otherwise; `enable_whisper_wake`
-   follows the same switch.
-5. **Regression guard** — existing `tests/unit/speech/test_wake_threshold.py` stays green.
-
----
-
-## 6. Files Touched
-
-- `dodaios/assets/wakeword/*.onnx` (new, bundled models)
-- `dodaios/plugins/wake/openwakeword_provider.py` (local model paths)
-- `dodaios/core/config.py` (`TriggerConfig.heavy_local_whisper`)
-- `dodaios/speech/pipeline.py` (faster-whisper optional)
-- `dodaios/ui/desktop_app.py` (conditional construction)
-- `tests/unit/speech/`, `tests/unit/plugins/wake/` (new tests)
-
----
-
-## 7. Follow-up: Browser-WASM Wake (not this session)
-
-For a true browser/VPS user with no server-side mic, build client-side wake so no audio
-leaves the user's device. Blueprint from the research:
-
-- **Stack:** `@ricky0123/vad-web` (✅ VAD) + self-built openWakeWord WASM via
-  `onnxruntime-web` (do **not** depend on `dnavarrom/openwakeword_wasm`; follow the Deep
-  Core Labs reference). Models served as static assets (~11 MB, cached in IndexedDB).
-- **Pipeline:** `getUserMedia` (HTTPS/localhost) → `AudioWorkletNode` → resample to
-  16 kHz (libsamplerate-js; AudioContext is 48 kHz on Windows) → mel/embedding/classifier.
-- **Headers:** `onnxruntime-web` threading needs cross-origin isolation
-  (`COOP: same-origin` + `COEP: require-corp`, or `coi-serviceworker`).
-- **Handoff:** wake fires client-side → Silero VAD gates the one following utterance →
-  send only that segment over a new **binary** WS (current `/ws` is JSON-only and would
-  crash on binary frames) → backend feeds it into `_handle_utterance`.
-- **Pitfalls:** 1.28 s cold-start gap; melspec `(value/10)+2` normalisation; copy ONNX
-  output buffers immediately; AGC/echo-cancellation on in getUserMedia; pause on hidden tab.
-
----
-
-## 8. Sources
-
-openWakeWord: https://github.com/dscripka/openWakeWord ·
-hey_jarvis card: https://github.com/dscripka/openWakeWord/blob/main/docs/models/hey_jarvis.md ·
-livekit-wakeword: https://github.com/livekit/livekit-wakeword ·
-sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx ·
-Porcupine: https://github.com/Picovoice/porcupine ·
-@ricky0123/vad: https://github.com/ricky0123/vad ·
-silero-vad: https://github.com/snakers4/silero-vad ·
-Deep Core Labs WASM: https://deepcorelabs.com/open-wake-word-on-the-web/ ·
-Home Assistant wake: https://www.home-assistant.io/voice_control/about_wake_word/ ·
-ONNX Runtime Web: https://onnxruntime.ai/docs/tutorials/web/deploy.html ·
-COOP/COEP: https://web.dev/articles/coop-coep
+- The prompt lists, procedural noise, augmentation logic, architecture,
+  training code, CI clips and trained parameters originate in this change.
+  They are distributed with Dodaios under the repository's
+  [Apache License 2.0](../../LICENSE), to the extent rights apply.
+  Commercial use and distribution are permitted. Retain the license and
+  applicable notices and mark modified files. No trademark grant is implied.
+- [eSpeak NG 1.52.0](https://github.com/espeak-ng/espeak-ng/tree/1.52.0)
+  uses its bundled algorithmic formant voices. No MBROLA voice, cloned
+  speaker or additional voice model is used. It runs only in the separate
+  corpus process via [espeakng-loader](https://github.com/thewh1teagle/espeakng-loader)
+  0.2.4 (MIT wrapper). The synthesizer is GPL-3.0-or-later. Commercial
+  execution is allowed. Redistribution of the synthesizer itself requires
+  compliance with the GPL, including corresponding source obligations.
+  Neither the library nor its voice or dictionary files ship in the app.
+  The rights assessment for generated speech relies on
+  [GPLv3 section 2](https://www.gnu.org/licenses/gpl-3.0.html#section2)
+  and the [original synthesizer author's output clarification](https://sourceforge.net/p/espeak/discussion/538920/thread/c6944a60/).
+  The audio is synthesized from project prompts. It contains no copy of
+  the program or a separately licensed recorded voice. This is the basis
+  for using and distributing the generated audio and learned weights,
+  including commercially. It is not a separate license grant from the
+  fork's contributors.
+- [Python](https://docs.python.org/3/license.html) (PSF-2.0) and
+  [NumPy](https://github.com/numpy/numpy/blob/v2.1.3/LICENSE.txt)
+  (BSD-3-Clause) are existing runtime dependencies.
+  [SciPy](https://github.com/scipy/scipy/blob/main/LICENSE.txt)
+  (BSD-3-Clause) resamples the training audio and
+  [PyTorch](https://github.com/pytorch/pytorch/blob/v2.6.0/LICENSE)
+  (BSD-style) trains the network. These two tools are unnecessary for
+  detection. The licenses allow commercial use and redistribution with
+  their respective copyright, permission and disclaimer notices. Retain
+  bundled library notices when redistributing binaries and respect the
+  BSD non-endorsement conditions. The model contains none of those binaries.

@@ -1,46 +1,13 @@
-"""Single source of truth for the configurable wake-word vocabulary.
-
-Pure stdlib at import time — no eager ``dodaios.*`` or third-party imports — so the
-matcher module (``wake_phrase``), the Pydantic config (``core/config.py``), and
-the tests can all import this without dragging in ``faster_whisper``,
-``sounddevice``, or the openWakeWord runtime. Vosk path lookup loads only the
-stdlib-backed directory helpers, lazily.
-
-Why this module exists:
-- ``WAKE_ENGINES`` is the SoT for the five-layer enum (Python ↔ TOML ↔ Pydantic
-  ↔ TS ↔ UI). The TS mirror (``frontend/src/constants/wakeEngines.ts``) is held
-  in lockstep by ``tests/unit/speech/test_wake_engine_parity.py``.
-- The product ships NO named wake model and never resolves a phrase against a
-  pretrained one (design 2026-07-07): every phrase goes through the generic
-  engine chain in ``wake_phrase.resolve_wake_plan`` (user-trained custom .onnx
-  -> any-word Vosk KWS -> local-Whisper transcript match -> honest degrade).
-"""
+"""Shared wake vocabulary and transcript normalization helpers."""
 
 from __future__ import annotations
 
-import os
 import re
 import unicodedata
-from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Five-layer enum — keep in lockstep with frontend/src/constants/wakeEngines.ts
-# ---------------------------------------------------------------------------
-#: ``auto``        — resolve the best engine for the phrase automatically.
-#: ``openwakeword``— neural pretrained model (CPU, instant, fixed vocabulary).
-#: ``vosk_kws``    — per-language Vosk grammar keyword spotting (any phrase,
-#:                   CPU-only, identical on every OS; needs the per-language
-#:                   Vosk model directory — see ``resolve_vosk_model_path``).
-#: ``stt_match``   — local-Whisper transcript match (any phrase, needs whisper).
-#: ``custom_onnx`` — a user-supplied/trained .onnx model (CPU, any phrase).
-WAKE_ENGINES: tuple[str, ...] = ("auto", "openwakeword", "vosk_kws", "stt_match", "custom_onnx")
-
-DEFAULT_WAKE_PHRASE = ""  # empty = neutral pre-onboarding default; user must opt in
-
-# (JARVIS_WAKE_PATTERN — the strict legacy "hey + jarv-stem" regex — was
-# removed 2026-07-07 with the last special-cased wake word. Every phrase now
-# compiles to the same generic fuzzy matcher; BUG-009's bare-core-word guard
-# lives in WakeMatcher.require_known_prefix for prefixed phrases.)
+WAKE_ENGINES: tuple[str, ...] = ("dodaios",)
+DEFAULT_WAKE_PHRASE = "Dodaios"
+PRODUCTION_WAKE_THRESHOLD = 0.85
 
 # Known Whisper silence/noise hallucination boilerplate (YouTube end cards,
 # broadcaster subtitle credits, ad outros). Single definition here (leaf
@@ -139,11 +106,7 @@ WAKE_PREFIXES: frozenset[str] = frozenset(
     {"hey", "hi", "ok", "okay", "hello", "hallo", "yo", "hej"}
 )
 
-# Quick-pick phrases the Settings UI could offer as one-click suggestions.
-# Permanently empty (design 2026-07-07): the shipped product advertises no
-# wake name and bundles no named model. Users type a phrase of their choice;
-# every phrase resolves through the generic engine chain.
-INSTANT_WAKE_PHRASES: tuple[str, ...] = ()
+INSTANT_WAKE_PHRASES: tuple[str, ...] = (DEFAULT_WAKE_PHRASE,)
 
 _NORMALISE_RE = re.compile(r"[^0-9a-zäöüß]+")  # i18n-allow
 _MATCH_NORMALISE_RE = re.compile(r"[^0-9a-z]+")
@@ -219,125 +182,3 @@ def sound_fold(token: str) -> str:
             continue
         out.append(ch)
     return "".join(out)
-
-
-# (match_known_oww_model / resolve_oww_model_path were removed 2026-07-07:
-# the product neither bundles a named wake model nor probes the openwakeword
-# package's pretrained third-party models. Custom .onnx paths come straight
-# from the user's config; everything else is generic.)
-
-
-# ---------------------------------------------------------------------------
-# Vosk model directory resolution (vosk_kws engine)
-# ---------------------------------------------------------------------------
-
-
-def _vosk_models_root(data_dir: str | None = None) -> Path:
-    """Per-install Vosk model store: ``<data>/wake_models/vosk/<lang>/``.
-
-    Explicit fetch paths and the memory-data override take precedence over the
-    runtime data directory. Verification, prefetch and wake-plan selection all
-    use this resolver so they agree even outside the install directory.
-    """
-    base = data_dir or os.environ.get("JARVIS__MEMORY__DATA_DIR")
-    if not base:
-        from dodaios.core.instance import resolve_data_dir
-        from dodaios.core.paths import repo_root
-
-        base = str(resolve_data_dir(repo_root()))
-    return Path(base) / "wake_models" / "vosk"
-
-
-def _is_vosk_model_dir(cand: Path) -> bool:
-    """True when ``cand`` itself is an extracted Vosk model.
-
-    ``am/`` or ``conf/model.conf`` marks the current layout; a root-level
-    ``final.mdl`` marks the legacy flat layout (vosk-model-small-pt-0.3),
-    which the Vosk runtime still loads.
-    """
-    return (
-        (cand / "am").is_dir()
-        or (cand / "conf" / "model.conf").is_file()
-        or (cand / "final.mdl").is_file()
-    )
-
-
-def _vosk_model_dir(cand: Path) -> Path | None:
-    """The extracted model dir inside a language folder, or None.
-
-    A folder counts as a model when it carries one of the
-    ``_is_vosk_model_dir`` markers (top-level or one level down, so both an
-    extracted ``vosk-model-small-de-0.15/`` inside the lang folder and a
-    flattened layout resolve).
-    """
-    if _is_vosk_model_dir(cand):
-        return cand
-    for sub in sorted(p for p in cand.iterdir() if p.is_dir()):
-        if _is_vosk_model_dir(sub):
-            return sub
-    return None
-
-
-def resolve_vosk_model_path(language: str | None) -> str | None:
-    """Absolute path to an extracted Vosk model dir for ``language``, or None.
-
-    ``language`` is a BCP-47-ish code ("de", "de-DE", "auto", None). A
-    concrete language looks up its own folder; ``auto``/None falls back to
-    the FIRST language folder present (a single-language install just works).
-    """
-    root = _vosk_models_root()
-    if not root.is_dir():
-        return None
-    lang = (language or "").strip().lower().split("-")[0]
-    candidates: list[Path] = []
-    if lang and lang != "auto":
-        candidates.append(root / lang)
-    else:
-        candidates.extend(sorted(p for p in root.iterdir() if p.is_dir()))
-    for cand in candidates:
-        if cand.is_dir():
-            found = _vosk_model_dir(cand)
-            if found is not None:
-                return str(found)
-    return None
-
-
-def resolve_vosk_model_paths(primary_language: str | None = None) -> list[str]:
-    """Every installed Vosk model dir, primary language (if any) first.
-
-    Why ALL models (live forensic 2026-07-11): a wake phrase and the speaker
-    language routinely diverge — "Hey Jarvis" is an ENGLISH name spoken by a
-    GERMAN speaker, so the language-matched de model garbles the name
-    ("hey [unk]", real wakes eaten) while the installed en model spells it
-    natively. Running the grammar over every installed model and letting
-    whichever confirms fire covers both sides; the per-model verify keeps its
-    calibrated precision gates. Order matters only for tie-breaking/logs —
-    the primary (speaker-language) model leads.
-    """
-    root = _vosk_models_root()
-    if not root.is_dir():
-        return []
-    out: list[str] = []
-    primary = resolve_vosk_model_path(primary_language)
-    if primary is not None:
-        out.append(primary)
-    for lang_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        found = _vosk_model_dir(lang_dir)
-        if found is not None and str(found) not in out:
-            out.append(str(found))
-    return out
-
-
-__all__ = [
-    "WAKE_ENGINES",
-    "DEFAULT_WAKE_PHRASE",
-    "WAKE_PREFIXES",
-    "INSTANT_WAKE_PHRASES",
-    "normalize_phrase",
-    "normalize_phrase_for_match",
-    "phrase_core",
-    "phrase_core_for_match",
-    "sound_fold",
-    "resolve_vosk_model_path",
-    "resolve_vosk_model_paths",
-]

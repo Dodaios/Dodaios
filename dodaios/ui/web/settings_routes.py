@@ -1,16 +1,13 @@
 """REST API for user-facing app settings that the live runtime must honour.
 
 Covers the Reply Language pin (desktop "Languages" view → Reply Language) and
-the custom Wake Word (desktop "Settings" → Wake Word panel).
+local wake detection (desktop "Settings" → Wake Word panel).
 
 Endpoints:
     GET /api/settings/reply-language  → {"language": ..., "options": [...]}
     PUT /api/settings/reply-language  → switch the live BrainManager + persist
-    GET /api/settings/wake-word       → {phrase, engine, custom_model_path,
-                                         fuzzy_match_ratio, engines,
-                                         instant_phrases, local_whisper_available}
-    PUT /api/settings/wake-word       → persist to jarvis.toml [trigger.wake_word]
-                                         (+ resolved-plan preview); restart required
+    GET /api/settings/wake-word       → fixed detector and activation state
+    POST /api/settings/wake-word/activation → update listening
     GET /api/settings/keybinds/held   → live modifier keys currently held
                                          ({available, tokens, reason})
 
@@ -38,7 +35,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
 from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
-from dodaios.speech.local_models import FASTER_WHISPER_PACKAGE
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 
 from .error_text import LOG_HINT
@@ -793,14 +789,6 @@ def put_stt_language(body: SttLanguageBody, request: Request) -> dict[str, objec
             cfg.stt.language = lang  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001 — frozen model is not an error
             log.debug("in-memory cfg.stt.language update skipped: %s", exc)
-
-    # TWO different things have to change, and only one of them used to.
-    # ``_live_apply_wake_plan`` re-arms the WAKE detector; the recogniser that
-    # transcribes what you actually SAY is a separate object built once at
-    # startup. Reporting the wake result as "applied" meant the route answered
-    # "done" while every following utterance was still transcribed in the old
-    # language until the app was restarted.
-    applied_wake = _live_apply_wake_plan(request, log_tag="stt-language")
     applied_recognizer = _live_apply_stt_language(request, lang)
 
     return {
@@ -811,7 +799,7 @@ def put_stt_language(body: SttLanguageBody, request: Request) -> dict[str, objec
         # Only ask for a restart when the RECOGNISER could not be swapped — that
         # is the part the user is actually waiting on.
         "restart_required": not applied_recognizer,
-        "wake_reloaded": applied_wake,
+        "wake_reloaded": False,  # Local detection is independent of STT language.
     }
 
 
@@ -831,165 +819,6 @@ def _live_apply_stt_language(request: Request, language: str) -> bool:
     except Exception as exc:  # noqa: BLE001 — a settings click must never 500
         log.warning("stt-language live switch failed: %s", exc)
         return False
-
-
-def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
-    """Re-resolve the wake plan against the CURRENT config and live-apply it.
-
-    Makes "switch language -> it works" TRUE without a restart: re-resolve the
-    wake word against the newly-effective language and live-apply it to the
-    running voice pipeline (a Vosk model is acoustically language-specific, so
-    the language is what decides whether the wake fires at all). If the
-    matching-language model is not on disk yet, apply the best available plan
-    now (multilingual stt_match) and provision the model in the background,
-    then re-apply so it upgrades to the fast vosk_kws path. Best-effort
-    throughout; a headless/down pipeline just applies on the next voice start.
-    Shared by stt-language and wake-language PUT routes (thread-safe).
-    Returns True when a live pipeline took the plan.
-    """
-    applied_live = False
-    try:
-        from dodaios.speech import wake_model_fetch as _wmf
-        from dodaios.speech.wake_phrase import resolve_wake_plan
-
-        live_cfg = _config(request)
-        wake_lang = _wmf.resolve_wake_language(live_cfg)
-
-        def _resolve_plan() -> object:
-            return resolve_wake_plan(
-                live_cfg.trigger.wake_word,
-                local_whisper_available=_local_whisper_available(),
-                language=wake_lang,
-            )
-
-        def _apply_plan(plan: object) -> bool:
-            pipeline = getattr(request.app.state, "speech_pipeline", None)
-            if pipeline is not None and hasattr(pipeline, "set_wake_plan"):
-                pipeline.set_wake_plan(plan)
-                return True
-            return False
-
-        applied_live = _apply_plan(_resolve_plan())
-
-        if not _wmf.vosk_model_present(wake_lang):
-
-            def _provision_then_reapply() -> None:
-                try:
-                    landed = _wmf.ensure_vosk_model(wake_lang)
-                    if landed is not None:
-                        _apply_plan(_resolve_plan())
-                except Exception as exc:  # noqa: BLE001 — background best-effort
-                    log.debug("%s background provision skipped: %s", log_tag, exc)
-
-            threading.Thread(target=_provision_then_reapply, daemon=True).start()
-    except Exception as exc:  # noqa: BLE001 — never fail the language save on a live hiccup
-        log.warning("%s wake live-apply skipped: %s", log_tag, exc)
-    return applied_live
-
-
-# ----------------------------------------------------------------------
-# Wake-word language — the language the user SPEAKS their wake word in. An
-# INDEPENDENT setting (maintainer mandate 2026-07-21): it must never follow the
-# app display language ([ui].language) or force the general recognition
-# language ([stt].language). "auto" keeps the legacy cascade (stt -> ui ->
-# default) so untouched installs keep their sensible onboarding default; a
-# concrete code pins the wake model's language for good. Persisted to
-# [trigger.wake_word] language and resolved by resolve_wake_language.
-# ----------------------------------------------------------------------
-
-_WAKE_LANGUAGES: tuple[str, ...] = ("auto", "de", "en", "es", "pt")
-
-
-class WakeLanguageBody(BaseModel):
-    language: str = Field(..., min_length=1)
-    persist: bool = Field(default=True, description="Persist as boot default in jarvis.toml")
-
-
-@router.get("/wake-language")
-def get_wake_language(request: Request) -> dict[str, object]:
-    from dodaios.speech.wake_model_fetch import resolve_wake_language
-
-    cfg = _config(request)
-    ww = getattr(getattr(cfg, "trigger", None), "wake_word", None)
-    pinned = str(getattr(ww, "language", "auto") or "auto").strip().lower()
-    if pinned not in _WAKE_LANGUAGES:
-        pinned = "auto"
-    return {
-        "language": pinned,
-        # What the runtime actually resolves right now (the cascade result) —
-        # lets a client show the effective language while the pin is "auto".
-        "effective_language": resolve_wake_language(cfg),
-        "options": list(_WAKE_LANGUAGES),
-    }
-
-
-@router.put("/wake-language")
-def put_wake_language(body: WakeLanguageBody, request: Request) -> dict[str, object]:
-    lang = (body.language or "").strip().lower()
-    if lang not in _WAKE_LANGUAGES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown wake language {body.language!r} (allowed: {list(_WAKE_LANGUAGES)})",
-        )
-
-    persisted = False
-    if body.persist:
-        try:
-            from dodaios.core import config_writer
-            from dodaios.core.config import resolve_config_path
-
-            config_writer.set_wake_language(lang, path=resolve_config_path())
-            persisted = True
-        except Exception as exc:  # noqa: BLE001 — persist is best-effort
-            log.warning("wake-language persist failed: %s", exc)
-
-    # Best-effort in-memory update so the live-apply below (and any later cfg
-    # read) already sees the new pin pre-restart.
-    cfg = _config(request)
-    ww = getattr(getattr(cfg, "trigger", None), "wake_word", None)
-    if ww is not None:
-        try:
-            ww.language = lang
-        except Exception as exc:  # noqa: BLE001 — frozen model is not an error
-            log.debug("in-memory wake_word.language update skipped: %s", exc)
-
-    applied_live = _live_apply_wake_plan(request, log_tag="wake-language")
-
-    return {
-        "ok": True,
-        "language": lang,
-        "persisted": persisted,
-        "applied_live": applied_live,
-        "restart_required": not applied_live,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Wake word (custom-wake-word feature). GET current + options; PUT to switch.
-# Persisted to jarvis.toml [trigger.wake_word] and live-applied when the desktop
-# voice pipeline is running. See docs/local-wakeword/CUSTOM-WAKE-WORD-DESIGN.md.
-# ---------------------------------------------------------------------------
-
-
-class WakeWordBody(BaseModel):
-    # Optional tuning fields default to None (NOT a concrete value): the UI does
-    # not always send them, and a concrete default here would make set_wake_word
-    # write that value on every save, silently clobbering a hand-edited
-    # jarvis.toml (e.g. resetting fuzzy_match_ratio 0.8 -> 0.5). With None, the
-    # PUT handler omits the field and set_wake_word's None-guard preserves the
-    # existing toml value (idempotent round-trip).
-    phrase: str = Field(..., min_length=1, max_length=64)
-    engine: str = Field(default="auto")
-    custom_model_path: str | None = Field(default=None)
-    # READ-COMPAT ONLY, runtime-ignored since 2026-07-10: the user-facing
-    # Sensitivity slider was removed (every wake path now always runs at its
-    # calibrated-reliable maximum-speed value, identically on every OS). The
-    # field stays accepted so an old client / CLI body with a stray
-    # ``sensitivity`` value does not 422 — it is simply dropped, never
-    # persisted, never floored.
-    sensitivity: float | None = Field(default=None, ge=0.0, le=1.0)
-    fuzzy_match_ratio: float | None = Field(default=None, ge=0.5, le=1.0)
-    persist: bool = Field(default=True, description="Persist to jarvis.toml")
 
 
 def _config(request: Request):
@@ -1039,19 +868,14 @@ def _local_microphone_capture_ready(request: Request) -> bool:
 #: ``settings_view.wake_word.hint.<code>``); the parity test
 #: ``tests/unit/ui/test_backend_message_codes.py`` keeps both sides in step.
 WAKE_MESSAGE_CODES: tuple[str, ...] = (
-    "no_phrase",
-    "not_in_vocab",
+    "model_missing",
     "no_microphone",
     "mic_quiet",
     "ready",
     "activation_not_persisted",
-    "model_ready",
-    "model_download_failed",
 )
 WAKE_HINT_CODES: tuple[str, ...] = (
-    "type_phrase",
-    "download_or_hotkey",
-    "pick_real_word",
+    "use_shortcut",
     "connect_mic",
     "speak_louder",
     "allow_mic_dialog",
@@ -1123,367 +947,21 @@ def _blocked_mic_level_result(
     }
 
 
-def _local_whisper_available() -> bool:
-    import importlib.util
-
-    return importlib.util.find_spec("faster_whisper") is not None
-
-
-def _local_wake_model_name() -> str:
-    """Configured faster-whisper wake checkpoint, with the packaged default."""
-    try:
-        from dodaios.core.config import load_config
-
-        cfg = load_config()
-        name = str(getattr(getattr(cfg, "stt", None), "wake_model", "base") or "base")
-        return name.strip() or "base"
-    except Exception:  # noqa: BLE001 — recovery install must keep a safe default
-        return "base"
-
-
-def _local_wake_model_cached(name: str) -> bool:
-    """Read-only cache probe; never downloads while a status route is polling."""
-    try:
-        from dodaios.setup.model_report import _whisper_cached
-
-        return bool(_whisper_cached(name))
-    except Exception:  # noqa: BLE001 — an uncertain cache is not ready
-        return False
-
-
-def _download_local_wake_model(name: str) -> None:
-    """Download the same checkpoint and cache layout the main installer uses."""
-    from dodaios.setup.prefetch import _download_whisper_model
-
-    _download_whisper_model(name)
-
-
-def _local_speech_ready() -> bool:
-    """True only when both the engine package and its wake model are usable."""
-    return _local_whisper_available() and _local_wake_model_cached(
-        _local_wake_model_name()
-    )
-
-
-# --- Local-speech (any-phrase wake) opt-in install --------------------------
-# ``faster-whisper`` powers the ``stt_match`` wake path — the ONLY local way to
-# detect an arbitrary, user-invented wake phrase. It is a torch-FREE opt-in
-# package (ctranslate2 CPU wheels, cross-platform) that the cloud-first base
-# install deliberately omits. Historically it was dropped from
-# every extra (2026-05-18, "Groq Whisper API is the new default"), so a fresh
-# install could not use a custom wake word at all and silently degraded to the
-# bundled "Hey Rhasspy" model. This endpoint pulls the package from INSIDE the
-# app and downloads its configured wake checkpoint so any wake word works
-# everywhere without dropping to a shell — the §3 "recoverable in-app"
-# contract. The spec is pinned to the [local-voice] extra in pyproject.toml so
-# the two never drift.
-# Aliased, not re-typed: the local-provider catalog owns this string next to the
-# models it powers, so the wake-word install and the voice-input install can
-# never end up asking pip for two different engines.
-_LOCAL_SPEECH_PACKAGE = FASTER_WHISPER_PACKAGE
-
-_local_speech_install_lock = threading.Lock()
-# state ∈ {"idle", "running", "done", "error"}; message is the last pip detail.
-_local_speech_install: dict[str, str] = {"state": "idle", "message": ""}
-
-
-def _run_local_speech_install() -> None:
-    """Install the engine and wake checkpoint on a daemon worker thread."""
-    import importlib
-
-    from dodaios.setup.dependencies import install_pip_package
-
-    # only_binary: this runs on an END USER's machine — pip must never fall
-    # back to a source build (av needs FFmpeg dev libs, ctranslate2 a
-    # toolchain). No wheel for this Python/OS → fail fast with the honest
-    # classify_pip_failure diagnosis instead (BUG-059).
-    if _local_whisper_available():
-        ok, message = True, "Local speech engine already installed."
-    else:
-        ok, message = install_pip_package(_LOCAL_SPEECH_PACKAGE, only_binary=True)
-    # Let this same process's find_spec see the freshly-installed package. Once
-    # its model is cached, the status endpoint reapplies the wake plan live when
-    # a desktop speech pipeline is present.
-    importlib.invalidate_caches()
-    if ok:
-        model_name = _local_wake_model_name()
-        try:
-            _download_local_wake_model(model_name)
-            message = f"Local speech engine and wake model '{model_name}' are ready."
-        except Exception as exc:  # noqa: BLE001 — surface an honest retry state
-            ok = False
-            message = f"Could not download wake model '{model_name}': {exc}"
-    with _local_speech_install_lock:
-        _local_speech_install["state"] = "done" if ok else "error"
-        _local_speech_install["message"] = message
-    log.info("local-speech install finished: ok=%s msg=%s", ok, message[:200])
-
-
-@router.post("/wake-word/enable-local-speech")
-def enable_local_speech(request: Request) -> dict[str, object]:
-    """Install faster-whisper plus its wake model so any wake word works.
-
-    Idempotent and non-blocking: returns immediately with a ``state`` the UI
-    polls via the status endpoint. A second call while a run is in flight does
-    not start a duplicate install.
-    """
-    if _local_speech_ready():
-        return {
-            "state": "done",
-            "already": True,
-            "available": True,
-            "message": "Local speech pack already installed.",
-        }
-    with _local_speech_install_lock:
-        if _local_speech_install["state"] == "running":
-            return {
-                "state": "running",
-                "available": False,
-                "message": _local_speech_install["message"],
-            }
-        _local_speech_install["state"] = "running"
-        _local_speech_install["message"] = f"Installing {_LOCAL_SPEECH_PACKAGE}"
-    threading.Thread(
-        target=_run_local_speech_install,
-        name="local-speech-install",
-        daemon=True,
-    ).start()
-    return {"state": "running", "available": False, "message": "Install started."}
-
-
-@router.get("/wake-word/enable-local-speech/status")
-def enable_local_speech_status(request: Request) -> dict[str, object]:
-    """Report the local-speech install progress + whether the pack is present."""
-    available = _local_speech_ready()
-    with _local_speech_install_lock:
-        state = _local_speech_install["state"]
-        message = _local_speech_install["message"]
-    # Ready but this process never ran the installer (e.g. installed manually,
-    # or by a prior app run) → report done so the UI is truthful.
-    if available and state in ("idle", "running"):
-        state = "done"
-    elif state == "done" and not available:
-        # A successful downloader exit is not enough if the cache cannot be
-        # opened afterwards. Keep the UI in a retryable, honest state.
-        state = "error"
-        message = "The local speech install finished, but its wake model is not readable."
-    applied_live = False
-    if available:
-        try:
-            from dodaios.speech.wake_model_fetch import resolve_wake_language
-            from dodaios.speech.wake_phrase import resolve_wake_plan
-
-            cfg = _config(request)
-            pipeline = getattr(request.app.state, "speech_pipeline", None)
-            if (
-                cfg is not None
-                and getattr(getattr(cfg, "trigger", None), "wake_word", None) is not None
-                and pipeline is not None
-                and hasattr(pipeline, "set_wake_plan")
-            ):
-                plan = resolve_wake_plan(
-                    cfg.trigger.wake_word,
-                    local_whisper_available=True,
-                    language=resolve_wake_language(cfg),
-                )
-                pipeline.set_wake_plan(plan)
-                applied_live = True
-        except Exception as exc:  # noqa: BLE001 — install status must never 500
-            log.warning("local-speech wake live-apply skipped: %s", exc)
-    return {
-        "state": state,
-        "message": message,
-        "available": available,
-        "applied_live": applied_live,
-        "restart_required": available and not applied_live,
-    }
-
-
 @router.get("/wake-word")
 def get_wake_word(request: Request) -> dict[str, object]:
-    from dodaios.core.config import WakeWordConfig
-    from dodaios.core.wake_constants import INSTANT_WAKE_PHRASES, WAKE_ENGINES
-
-    cfg = _config(request)
-    ww = None
-    enabled = False
-    if cfg is not None and getattr(cfg, "trigger", None) is not None:
-        ww = getattr(cfg.trigger, "wake_word", None)
-        enabled = bool(getattr(cfg.trigger, "wake_word_enabled", False))
-    if ww is None:
-        ww = WakeWordConfig()
-    return {
-        "phrase": ww.phrase,
-        "engine": ww.engine,
-        "custom_model_path": ww.custom_model_path,
-        "fuzzy_match_ratio": ww.fuzzy_match_ratio,
-        # The independent wake-word language pin ("auto" = legacy cascade).
-        "language": str(getattr(ww, "language", "auto") or "auto"),
-        "engines": list(WAKE_ENGINES),
-        "instant_phrases": list(INSTANT_WAKE_PHRASES),
-        "local_whisper_available": _local_whisper_available(),
-        # The activation master switch: True = always-on wake word (needs a local
-        # model), False = Call shortcut only.
-        "enabled": enabled,
-    }
-
-
-@router.put("/wake-word")
-async def put_wake_word(body: WakeWordBody, request: Request) -> dict[str, object]:
-    from types import SimpleNamespace
-
-    from dodaios.core.wake_constants import WAKE_ENGINES
-    from dodaios.speech.wake_phrase import resolve_wake_plan
-
-    engine = body.engine.strip().lower()
-    if engine not in WAKE_ENGINES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unknown wake engine '{body.engine}'. Allowed: {', '.join(WAKE_ENGINES)}.",
-        )
-
-    # Sensitivity is read-compat only (2026-07-10): accept it so an old
-    # client/CLI body does not 422, but never persist or floor it — every
-    # wake path always runs at its calibrated-reliable maximum-speed value.
-    if body.sensitivity is not None:
-        log.debug(
-            "wake-word PUT carried a legacy 'sensitivity' value (%s) — ignored.",
-            body.sensitivity,
-        )
-
-    # Preview the resolved plan so the UI can tell the user immediately whether
-    # the chosen phrase will work as-is or degrade (e.g. no local Whisper).
-    # Use the SAME concrete language resolver the runtime wake plan and the model
-    # download use (wake_word.language pin → stt.language → ui.language →
-    # default), never raw "auto" — a Vosk model is acoustically
-    # language-specific, so selection and provisioning must agree on the language.
-    from dodaios.speech.wake_model_fetch import resolve_wake_language
-
-    #
-    # The preview never decides whether the phrase is saved: the setup wizard's
-    # first step saves the name through here, and a failure in this preview
-    # must not end that save with an HTTP 500 (issue #1734).
-    _wake_lang = ""
-    plan = None
-    try:
-        _wake_lang = resolve_wake_language(_config(request))
-        plan = resolve_wake_plan(
-            SimpleNamespace(
-                phrase=body.phrase,
-                engine=engine,
-                custom_model_path=body.custom_model_path,
-                fuzzy_match_ratio=body.fuzzy_match_ratio,
-            ),
-            local_whisper_available=_local_whisper_available(),
-            language=_wake_lang,
-        )
-    except Exception:  # noqa: BLE001 - the save goes on; the log keeps the cause
-        log.exception(
-            "Resolving the wake plan for the new phrase failed; the phrase is saved "
-            "and the voice picks it up on the next start."
-        )
-
-    # Best-effort in-memory cfg update so a later cfg read agrees pre-restart.
-    # Only the fields the client actually sent (non-None) are applied, mirroring
-    # the persistence path — an omitted optional field keeps its existing value.
-    cfg = _config(request)
-    if cfg is not None and getattr(cfg, "trigger", None) is not None:
-        ww = getattr(cfg.trigger, "wake_word", None)
-        updates: dict[str, object] = {"phrase": body.phrase, "engine": engine}
-        if body.custom_model_path is not None:
-            updates["custom_model_path"] = body.custom_model_path
-        if body.fuzzy_match_ratio is not None:
-            updates["fuzzy_match_ratio"] = body.fuzzy_match_ratio
-        for key, value in updates.items():
-            try:
-                setattr(ww, key, value)
-            except Exception as exc:  # noqa: BLE001 — frozen model is not an error
-                log.debug("in-memory wake_word.%s update skipped: %s", key, exc)
-
-    persisted = False
-    if body.persist:
-        try:
-            from dodaios.core import config_writer
-
-            config_writer.set_wake_word(
-                body.phrase,
-                engine=engine,
-                custom_model_path=body.custom_model_path,
-                fuzzy_match_ratio=body.fuzzy_match_ratio,
-            )
-            persisted = True
-        except Exception as exc:  # noqa: BLE001
-            log.warning("wake-word persist failed: %s", exc)
-
-    # Live-apply to the running voice pipeline so the new wake word works
-    # immediately — no app restart. This is the fix for "only Hey Jarvis works":
-    # the wake model/matcher were previously wired once at startup, so a UI save
-    # only took effect on the next boot. Best-effort: a headless/down pipeline
-    # just means it applies on next start.
-    applied_live = False
-    pipeline = getattr(request.app.state, "speech_pipeline", None)
-    if plan is not None and pipeline is not None and hasattr(pipeline, "set_wake_plan"):
-        try:
-            pipeline.set_wake_plan(plan)
-            applied_live = True
-        except Exception as exc:  # noqa: BLE001 — never fail the save on a live-apply hiccup
-            log.warning("wake-word live-apply failed (persisted; applies on restart): %s", exc)
-
-    # Out-of-vocabulary check AT SAVE TIME. The probe already existed but its
-    # only caller was the self-test button, so a user whose phrase is missing
-    # from the model's lexicon had a wake that can NEVER fire and found out by
-    # chance. Reported, never enforced: the probe fails open, the union of
-    # installed models may still hear the phrase, and blocking a save on a
-    # lexicon guess is exactly the AP-27 trap (a spelling rule deciding whether
-    # a wake word is allowed to exist).
-    phrase_in_vocab: bool | None = None
-    if plan is not None and plan.engine == "vosk_kws":
-        try:
-            from dodaios.core.wake_constants import resolve_vosk_model_path
-
-            model_path = resolve_vosk_model_path(_wake_lang)
-            if model_path:
-                from dodaios.plugins.wake.vosk_kws_provider import (
-                    vosk_model_supports_phrase,
-                )
-
-                phrase_in_vocab = await asyncio.to_thread(
-                    vosk_model_supports_phrase, model_path, body.phrase
-                )
-                if phrase_in_vocab is False:
-                    log.info(
-                        "wake-word saved but %r is not in the %s model's "
-                        "vocabulary — that phrase cannot fire on this engine.",
-                        body.phrase,
-                        _wake_lang,
-                    )
-        except Exception:  # noqa: BLE001 — a probe hiccup must never fail a save
-            phrase_in_vocab = None
+    """The detector and vocabulary are fixed. Only listening is configurable."""
+    from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE
+    from dodaios.core.wake_model import wake_model_verified
 
     return {
-        "ok": True,
-        "phrase": body.phrase,
-        "engine": engine,
-        "resolved_engine": plan.engine if plan is not None else "none",
-        "degraded": plan.degraded if plan is not None else True,
-        # False when no local model matches the user's word: the wake word is off
-        # and the Call shortcut is the activation.
-        "wake_available": plan.wake_available if plan is not None else False,
-        # None = not applicable / not probed. False is a WARNING, not a
-        # rejection: the phrase saved, but this engine's lexicon has no entry
-        # for it, so the UI should say so instead of leaving the user guessing.
-        "phrase_in_vocab": phrase_in_vocab,
-        "message": plan.message if plan is not None else "",
-        # Stable code + fill-in values for ``message`` so the UI can show it in
-        # the user's language (``WAKE_PLAN_MESSAGE_CODES``); ``message`` stays.
-        "message_code": plan.message_code if plan is not None else "",
-        "message_params": dict(plan.message_params) if plan is not None else {},
-        "persisted": persisted,
-        # When live-applied, the running pipeline already swapped the detector;
-        # no restart needed. Otherwise it takes effect on the next voice start.
-        "applied_live": applied_live,
-        "restart_required": not applied_live,
+        "phrase": DEFAULT_WAKE_PHRASE,
+        "engine": "dodaios",
+        "wake_available": wake_model_verified(),
+        "enabled": bool(
+            getattr(getattr(_config(request), "trigger", None), "wake_word_enabled", False)
+        ),
     }
+
 
 
 class WakeActivationBody(BaseModel):
@@ -1519,26 +997,11 @@ def _ask_microphone_for_wake_switch(request: Request, *, enabled: bool) -> dict[
 
 @router.post("/wake-word/activation")
 def set_wake_activation(body: WakeActivationBody, request: Request) -> dict[str, object]:
-    """Turn the always-on wake word ON/OFF — the "how do you activate the assistant"
-    master switch (product rule 2026-07-04).
+    """Persist the listening opt-in independently of microphone permission."""
+    from dodaios.core.wake_model import wake_model_verified
 
-    ``True`` = always-on wake word, which REQUIRES a local model matching the
-    user's own word (see ``resolve_wake_plan``); ``False`` = Call shortcut only.
-    This was previously settable only by hand-editing jarvis.toml (default
-    False), so a fresh downloader could never enable their wake word in-app.
-
-    Persisted to ``[trigger] wake_word_enabled`` and applied to the running voice
-    pipeline when available. Headless/voice-disabled processes keep the setting
-    for their next voice start.
-
-    Switching ON is the user's gesture, so on macOS it is the just-in-time moment
-    for the microphone: the response gains ``permission`` (``{outcome, reason,
-    can_open_settings}``). The switch is saved and applied either way; without a
-    grant the wake loop waits (nothing is heard until it is allowed); a refused
-    permission reaches the app as one toast through ``PermissionNeeded``, and the
-    answer here is for callers that read it (the CLI, agents). Every existing key
-    is kept.
-    """
+    if body.enabled and not wake_model_verified():
+        raise HTTPException(status_code=503, detail="model_missing")
     # The ask comes FIRST so the OS dialog appears while the rest of the route
     # works. This handler is a plain ``def`` (a worker thread), so the blocking
     # ``ensure`` with ``wait_s=0`` is the right form: it never waits for the answer.
@@ -1595,75 +1058,26 @@ def set_wake_activation(body: WakeActivationBody, request: Request) -> dict[str,
     }
 
 
-@router.post("/wake-word/download-model")
-async def download_wake_model(request: Request) -> dict[str, object]:
-    """Provision (or repair) the per-language Vosk wake model in-app.
-
-    Recoverable-in-app contract: a user whose Vosk model is
-    absent/dead gets a working reliable wake engine without editing jarvis.toml.
-    Never 500s on a fetch failure — returns a clear message and the runtime lazy
-    net (``BackendBoot.heavy_backend``'s one-shot provision) remains the backstop.
-    """
-    from dodaios.speech import wake_model_fetch as wmf
-
-    cfg = _config(request)
-    language = wmf.resolve_wake_language(cfg)
-    out = await asyncio.to_thread(wmf.ensure_vosk_model, language)
-    present = wmf.vosk_model_present(language)
-    return {
-        "ok": out is not None,
-        "present": present,
-        "message": (
-            "Wake model ready." if present
-            else "Could not download the wake model right now; it will retry "
-                 "automatically. The wake word uses the fallback path until then."
-        ),
-        "message_code": "model_ready" if present else "model_download_failed",
-    }
-
-
 @router.post("/wake-word/self-test")
 async def wake_word_self_test(request: Request) -> dict[str, object]:
-    """Readiness check for the configured wake word — the "Test wake word" button.
-
-    Answers, honestly and without a second mic stream (which would fight the
-    running pipeline), the three questions that decide whether a spoken wake will
-    actually fire: (1) is the right-LANGUAGE local model armed, (2) is the word in
-    that model's vocabulary (the silent out-of-vocabulary drop, live 'Hey
-    Billionar'), and (3) is the mic delivering signal. Each is a reused building
-    block (``resolve_wake_plan`` preview, ``vosk_model_supports_phrase``,
-    ``measure_mic_dbfs``), so this route can never disagree with the runtime.
-    Never 500s. A green result plus a language-matched model is a real guarantee
-    the word will wake — the acoustic mismatch that a wrong-language model causes
-    is exactly what (1) surfaces.
-    """
+    """Check the packaged detector and microphone level without uploading audio."""
     from dodaios.audio.capture import MicrophoneAccessError
-    from dodaios.core.wake_constants import resolve_vosk_model_path
+    from dodaios.core.wake_model import wake_model_verified
     from dodaios.speech.diagnose import measure_mic_dbfs
-    from dodaios.speech.wake_model_fetch import resolve_wake_language
     from dodaios.speech.wake_phrase import resolve_wake_plan
 
-    cfg = _config(request)
-    ww = getattr(cfg.trigger, "wake_word", None)
-    phrase = str(getattr(ww, "phrase", "") or "").strip()
-    language = resolve_wake_language(cfg)
-    plan = resolve_wake_plan(
-        ww,
-        local_whisper_available=_local_whisper_available(),
-        language=language,
-    )
+    plan = resolve_wake_plan()
+    available = wake_model_verified()
+    phrase = plan.phrase
 
     def _blocked(
-        phrase_in_vocab: bool | None, request_result: object | None = None
+        request_result: object | None = None
     ) -> dict[str, object]:
         return {
             "ok": False,
             "phrase": phrase,
             "engine": plan.engine,
-            "language": language,
-            "wake_available": bool(plan.wake_available),
-            "degraded": bool(plan.degraded),
-            "phrase_in_vocab": phrase_in_vocab,
+            "wake_available": available,
             "max_dbfs": -120.0,
             "mic_ok": False,
             "no_device": False,
@@ -1678,56 +1092,25 @@ async def wake_word_self_test(request: Request) -> dict[str, object]:
             "microphone", feature="wake_word", interactive=True, wait_s=60.0
         )
         if not asked.granted:
-            return _blocked(None, asked)
-
-    # Vocabulary check only makes sense for the grammar (vosk_kws) engine.
-    phrase_in_vocab: bool | None = None
-    if plan.engine == "vosk_kws":
-        model_path = resolve_vosk_model_path(language)
-        if model_path:
-            try:
-                from dodaios.plugins.wake.vosk_kws_provider import (
-                    vosk_model_supports_phrase,
-                )
-
-                phrase_in_vocab = await asyncio.to_thread(
-                    vosk_model_supports_phrase, model_path, phrase
-                )
-            except Exception:  # noqa: BLE001 — never fail the check on a probe hiccup
-                phrase_in_vocab = None
+            return _blocked(asked)
 
     try:
         max_dbfs = await measure_mic_dbfs(duration_s=2.0)
     except MicrophoneAccessError as exc:
         # The grant was lost between the ask and the capture: a permission answer,
         # not "no microphone".
-        return _blocked(phrase_in_vocab, getattr(exc, "result", None))
+        return _blocked(getattr(exc, "result", None))
     except Exception:  # noqa: BLE001 — treat a failed measurement as no device
         max_dbfs = -120.0
     if not _local_microphone_capture_ready(request):
-        return _blocked(phrase_in_vocab)
+        return _blocked()
     mic_ok = max_dbfs > -40.0
     no_device = max_dbfs <= -119.9
-
-    # Human-readable verdict + the single most useful next step.
-    ok = bool(plan.wake_available) and phrase_in_vocab is not False and mic_ok
-    # ``message_code`` / ``hint_code`` (+ ``message_params``) are the stable
-    # keys the desktop UI translates (``WAKE_SELF_TEST_CODES``); the English
-    # ``message`` / ``hint`` stay for the CLI and API callers.
-    message_params: dict[str, str] = {
-        "phrase": phrase, "engine": str(plan.engine), "language": str(language)
-    }
-    if not phrase:
-        message, hint = "No wake word set.", "Type a wake phrase first."
-        message_code, hint_code = "no_phrase", "type_phrase"
-    elif not plan.wake_available:
-        message, hint = plan.message, "Download the local model or use the hotkey."
-        message_code, hint_code = plan.message_code, "download_or_hotkey"
-        message_params = {**message_params, **dict(plan.message_params)}
-    elif phrase_in_vocab is False:
-        message = f"'{phrase}' is not in the {language} model's vocabulary."
-        hint = "Pick a real word of your language, or use a different phrase."
-        message_code, hint_code = "not_in_vocab", "pick_real_word"
+    ok = available and mic_ok
+    message_params = {"phrase": phrase, "engine": plan.engine}
+    if not available:
+        message, hint = "Wake model unavailable.", "Use the Call shortcut."
+        message_code, hint_code = "model_missing", "use_shortcut"
     elif no_device:
         message, hint = "No microphone detected.", "Connect/enable a mic."
         message_code, hint_code = "no_microphone", "connect_mic"
@@ -1735,10 +1118,7 @@ async def wake_word_self_test(request: Request) -> dict[str, object]:
         message, hint = "Mic signal is very quiet.", "Speak louder or raise input gain."
         message_code, hint_code = "mic_quiet", "speak_louder"
     else:
-        message = (
-            f"Ready: '{phrase}' on engine '{plan.engine}' "
-            f"(language '{language}'). Say it to wake."
-        )
+        message = "Dodaios model and microphone ready."
         hint = ""
         message_code, hint_code = "ready", ""
 
@@ -1746,10 +1126,7 @@ async def wake_word_self_test(request: Request) -> dict[str, object]:
         "ok": ok,
         "phrase": phrase,
         "engine": plan.engine,
-        "language": language,
-        "wake_available": bool(plan.wake_available),
-        "degraded": bool(plan.degraded),
-        "phrase_in_vocab": phrase_in_vocab,
+        "wake_available": available,
         "max_dbfs": max_dbfs,
         "mic_ok": mic_ok,
         "no_device": no_device,

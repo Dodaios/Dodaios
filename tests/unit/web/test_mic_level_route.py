@@ -276,7 +276,6 @@ def test_wake_self_test_names_its_sentences_with_stable_codes(monkeypatch):
     """Every self-test answer carries ``message_code`` / ``hint_code`` the UI
     translates, next to the unchanged English sentences."""
     import dodaios.speech.diagnose as d
-    from dodaios.speech.wake_phrase import WAKE_PLAN_MESSAGE_CODES
     from dodaios.ui.web.settings_routes import WAKE_HINT_CODES, WAKE_MESSAGE_CODES
 
     async def fake_measure(duration_s=3.0):
@@ -288,9 +287,9 @@ def test_wake_self_test_names_its_sentences_with_stable_codes(monkeypatch):
     body = TestClient(app).post("/api/settings/wake-word/self-test").json()
 
     assert body["message"]
-    assert body["message_code"] in (*WAKE_MESSAGE_CODES, *WAKE_PLAN_MESSAGE_CODES)
+    assert body["message_code"] in WAKE_MESSAGE_CODES
     assert body["hint_code"] in (*WAKE_HINT_CODES, "")
-    assert body["message_params"]["phrase"] == "Hey Nova"
+    assert body["message_params"]["phrase"] == "Dodaios"
 
 
 def test_macos_wake_self_test_denied_hint_has_a_code(monkeypatch):

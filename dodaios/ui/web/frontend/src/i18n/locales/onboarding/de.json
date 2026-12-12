@@ -10,10 +10,8 @@
     },
     "name": {
       "pill": "Name",
-      "title": "Hey! Wie möchtest du mich nennen?",
-      "lede": "Such dir einen Namen aus. Er ist auch mein Weckwort: Sag ihn laut, und ich höre zu. Du kannst ihn jederzeit in den Einstellungen ändern.",
-      "label": "Name des Assistenten",
-      "placeholder": "Namen eingeben…"
+      "title": "Lerne Dodaios kennen",
+      "lede": "Sag „Dodaios“, um ein Gespräch zu starten. Du kannst die lokale Erkennung bei der Spracheinrichtung einschalten oder das Tastenkürzel für Anrufe nutzen."
     },
     "connect": {
       "pill": "Verbinden",

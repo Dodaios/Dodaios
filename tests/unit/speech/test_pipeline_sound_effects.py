@@ -38,7 +38,7 @@ class _RecordingPlayer:
 
 
 def _make_pipeline(sound_effects: object) -> SpeechPipeline:
-    pipe = SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipe = SpeechPipeline(tts=_FakeTTS(), bus=None)
     pipe._player = _RecordingPlayer()  # type: ignore[assignment]
     ui = SimpleNamespace() if sound_effects is _MISSING else SimpleNamespace(
         sound_effects=sound_effects

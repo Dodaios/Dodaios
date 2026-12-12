@@ -10,10 +10,8 @@
     },
     "name": {
       "pill": "Name",
-      "title": "Hey! What would you like to call me?",
-      "lede": "Pick any name you like. It is also my wake word: say it out loud, and I'm listening. You can change it anytime in Settings.",
-      "label": "Assistant name",
-      "placeholder": "Type a name…"
+      "title": "Meet Dodaios",
+      "lede": "Say “Dodaios” to start a conversation. You can turn on local detection in the voice step or use the Call shortcut."
     },
     "connect": {
       "pill": "Connect",
