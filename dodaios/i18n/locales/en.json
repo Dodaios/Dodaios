@@ -689,7 +689,8 @@
       "failed": "The run failed: {reason}",
       "held": "The run was put back: {reason}",
       "declined": "The agent changed nothing and said why: {reason}",
-      "declined_silent": "The agent changed nothing and gave no reason."
+      "declined_silent": "The agent changed nothing and gave no reason.",
+      "prototype_kept": "The prototype stays on branch {branch}. It is never merged."
     },
     "choice": {
       "sealed": "Started because you approved it.",
@@ -709,6 +710,16 @@
     "note": {
       "refused": "Not merged yet. The reason is written in the journal of this run.",
       "waits_for_checks": "Approved. It merges as soon as its checks pass."
+    },
+    "bet": {
+      "prototype_title": "Prototype: {title}",
+      "prototype_why": "A bet you approved at its case. It is built on a branch of its own and never merged.",
+      "trial_title": "Trial: {title}",
+      "trial_why": "A bet you took to a trial. It merges behind the switch {switch}, off for everyone but you.",
+      "removal_title": "Remove: {title}",
+      "removal_why": "Its trial reached {count} of {at_least} in {days} days, so the removal it carried since its case runs now.",
+      "restore_title": "Restore: {title}",
+      "restore_why": "You took the removal of this bet back."
     }
   },
   "proactive": {

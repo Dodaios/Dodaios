@@ -2,8 +2,9 @@
 
 Every policy sees exactly what Folio's loop sees. What the person sealed starts
 first; then the policy picks among the proposals ``Folio._free`` admits (mode,
-level, size, rests, the daily cap), so a baseline differs from Folio's rule
-only in the choice itself.
+level, size, rests, the daily cap) and the person's shares of self-started work
+leave (``bets.within_shares``), so a baseline differs from Folio's rule only in
+the choice itself.
 
 * :func:`.driver.production`: ``Folio._next()``, the rule on the branch under test.
 * :func:`uniform`: one admissible proposal by lot, every one equally likely.
@@ -21,7 +22,7 @@ import random
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from dodaios.folio import record
+from dodaios.folio import bets, record
 from dodaios.folio.choice import Candidate, Choice
 
 if TYPE_CHECKING:
@@ -42,12 +43,12 @@ def admitted(world: World) -> tuple[Choice | None, list[Candidate]]:
     for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
         project = projects.get(proposal.project)
         if project is not None:
-            return Choice(proposal, project, "sealed"), []
+            return Choice(proposal, bets.run_project(proposal, project), "sealed"), []
     stamp = world.clock()
     free = [
         candidate
         for place, project in enumerate(projects.values())
-        for candidate in folio._free(project, place, stamp)
+        for candidate in bets.within_shares(store, folio._free(project, place, stamp), stamp)
     ]
     return None, free
 
