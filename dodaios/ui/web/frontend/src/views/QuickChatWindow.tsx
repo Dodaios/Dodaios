@@ -63,10 +63,12 @@ export default function QuickChatWindow() {
   }, [connected, sessionId]);
 
   // Keep the conversation mounted through a collapse, including its draft.
-  const reveal = useCallback(() => {
-    setPhase("opening");
-    focusChatComposer();
-  }, []);
+  const reveal = useCallback(() => setPhase("opening"), []);
+  // The host can request a reveal between frames. Focus only after React
+  // has made the mounted textarea visible again.
+  useLayoutEffect(() => {
+    if (phase === "opening") focusChatComposer();
+  }, [phase]);
   const collapse = useCallback(() => setPhase("closing"), []);
   useLayoutEffect(() => {
     const restore = () => {
