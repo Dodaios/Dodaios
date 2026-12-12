@@ -58,13 +58,17 @@ describe("EffortPicker fast mode", () => {
     expect(rows.map((row) => row.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "true", "false"]);
     expect(rows[3].textContent).toContain("agent_chat.speed_off");
     expect(rows[4].textContent).toContain("agent_chat.speed_paid");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const confirm = vi.spyOn(window, "confirm");
     fireEvent.click(rows[4]);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("agent_chat.speed_extra"));
+    expect(screen.getByRole("dialog").textContent).toContain("agent_chat.speed_extra");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(onPickSpeed).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("thread-effort-picker"));
     fireEvent.click(screen.getAllByRole("option")[4]);
+    fireEvent.click(screen.getByRole("button", { name: "agent_chat.speed_accept_paid" }));
     expect(onPickSpeed).toHaveBeenCalledWith("fast");
+    expect(confirm).not.toHaveBeenCalled();
     expect(onPick).not.toHaveBeenCalled();
   });
 
@@ -72,6 +76,18 @@ describe("EffortPicker fast mode", () => {
     const trigger = picker(claude, "claude-opus-5-5", "fast");
     expect(trigger.querySelector("[data-testid='thread-speed-bolts']")?.getAttribute("data-bolts")).toBe("1");
     expect(trigger.textContent).toContain("agent_chat.effort_high");
+  });
+
+  it("explains allowance usage before enabling a tier and leaves effort alone", () => {
+    const onPickSpeed = vi.fn();
+    const onPick = vi.fn();
+    fireEvent.click(picker(codex, "gpt-6-astra", "", onPick, onPickSpeed));
+    fireEvent.click(screen.getByText("Ultrafast"));
+    expect(screen.getByRole("dialog").textContent).toContain("agent_chat.speed_usage");
+    expect(onPickSpeed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "agent_chat.speed_enable" }));
+    expect(onPickSpeed).toHaveBeenCalledWith("ultrafast");
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("names Codex's tiers and draws two bolts for Ultrafast", () => {

@@ -1,4 +1,4 @@
-import { acceptSpeed, useSpeeds } from "@/components/agentchat/ComposerSpeed";
+import { useSpeedConsent, useSpeeds } from "@/components/agentchat/ComposerSpeed";
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
@@ -244,6 +244,7 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
     () => (provider && onPickSpeed && !draft.computerId ? (provider.speed_picker ? fresh : speedsOf(provider, liveModels, draft.model).filter((row) => row.cost)) : []),
     [provider, liveModels, draft.model, draft.computerId, onPickSpeed, fresh],
   );
+  const consent = useSpeedConsent(speeds, draft, (id) => onPickSpeed?.(id));
   const hasEffort = !(levels.length === 0 || (levels.length === 1 && levels[0] === ""));
   const cloudEffortUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_effort === false;
   if (!draft.speed && (cloudEffortUnsupported || (!hasEffort && speeds.length === 0))) return null;
@@ -280,11 +281,11 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
       isChecked={(value) => (value.startsWith(SPEED) ? value === SPEED + speed : value === draft.effort)}
       onChange={(value) => {
         if (!value.startsWith(SPEED)) return onPick(value);
-        const id = value.slice(SPEED.length);
-        if (!id || acceptSpeed(speeds.find((tier) => tier.id === id), t)) onPickSpeed?.(id);
+        consent.request(value.slice(SPEED.length));
       }}
       fallbackLabel={hasEffort ? effortLabel(draft.effort, t) : t("agent_chat.speed_group")} triggerHint={false}
       triggerPrefix={bolts ? <Bolts count={bolts} testId="thread-speed-bolts" /> : undefined} className={TRIGGER} />
+    {consent.dialog}
   </>;
 }
 
