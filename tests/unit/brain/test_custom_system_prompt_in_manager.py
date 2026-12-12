@@ -39,8 +39,9 @@ def _isolate_data_dir(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 def test_default_persona_block_present_without_custom() -> None:
     prompt = _manager()._build_system_prompt()
-    # A signature phrase from the packaged DODAIOS_PERSONA.md persona block.
-    assert "Coding-Agent Orchestrator" in prompt
+    introduction = persona_loader.default_persona_prompt().split("\n\n", 1)[0]
+    assert introduction.startswith("You are Dodaios,")
+    assert introduction in prompt
 
 
 def test_custom_prompt_replaces_default_persona_block() -> None:
@@ -50,4 +51,4 @@ def test_custom_prompt_replaces_default_persona_block() -> None:
     prompt = _manager()._build_system_prompt()
     assert "XYZZY-CUSTOM" in prompt
     # The packaged persona block is no longer injected once a custom one is set.
-    assert "Coding-Agent Orchestrator" not in prompt
+    assert persona_loader.default_persona_prompt().split("\n\n", 1)[0] not in prompt

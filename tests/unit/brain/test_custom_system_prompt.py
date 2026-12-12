@@ -30,7 +30,8 @@ def test_default_persona_prompt_is_the_packaged_block() -> None:
     default = persona_loader.default_persona_prompt()
     assert default == persona_loader.load_persona_prompt()
     # Sanity: it is the real Dodaios Orchestrator persona, not an empty fallback.
-    assert "Coding-Agent Orchestrator" in default
+    assert default.startswith("You are Dodaios,")
+    assert "coding-agent orchestrator" in default.casefold()
 
 
 def test_save_custom_then_effective_returns_custom() -> None:
