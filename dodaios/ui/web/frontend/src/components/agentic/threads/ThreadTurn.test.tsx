@@ -90,4 +90,47 @@ describe("a thread turn in an agent chat", () => {
     expect(screen.getByTestId("thread-subagent-row").tagName).toBe("DIV");
     expect(screen.queryByRole("button", { name: /Open sub-agent/ })).toBeNull();
   });
+
+  it("reads aloud only the final visible answer, never reasoning or folded interim prose", async () => {
+    const sent: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      if (body.text) sent.push(body.text);
+      return new Response(new Blob(["audio"], { type: "audio/mpeg" }), { status: 200 });
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class MockAudio {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() { /* noop */ }
+    } as unknown as typeof Audio;
+    try {
+      render(<ThreadTurn turn={turn([
+        thought("r1", "Internal reasoning step one."),
+        { kind: "text", id: "pre1", text: "Checking CodeQL alerts now." },
+        tool("c1", "gh api alerts"),
+        thought("r2", "Internal reasoning step two."),
+        { kind: "text", id: "pre2", text: "Inspecting the open pull requests." },
+        tool("c2", "gh pr list"),
+        { kind: "text", id: "final", text: "All checks are green and ready." },
+      ])} prompts="inline" />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("thread-read-aloud"));
+      });
+      expect(sent).toEqual(["All checks are green and ready."]);
+    } finally {
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
+  });
 });
