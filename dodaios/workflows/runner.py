@@ -660,16 +660,16 @@ class WorkflowRunner:
                 "Create a bot via @BotFather."
             )
 
-        # Chat ID: step > config > error
+        # Chat ID: step > config > error; parse_mode always respects config.
         chat_id = step.chat_id.strip() if step.chat_id else ""
         parse_mode = "Markdown"
-        if not chat_id:
-            try:
-                cfg = load_config()
+        try:
+            cfg = load_config()
+            if not chat_id:
                 chat_id = cfg.integrations.telegram.chat_id.strip()
-                parse_mode = cfg.integrations.telegram.parse_mode or "Markdown"
-            except Exception:  # noqa: BLE001 — no config = the error below
-                log.debug("telegram_send: config chat_id unavailable", exc_info=True)
+            parse_mode = cfg.integrations.telegram.parse_mode or "Markdown"
+        except Exception:  # noqa: BLE001 — no config falls back to step chat_id / Markdown
+            log.debug("telegram_send: config unavailable", exc_info=True)
         if not chat_id:
             raise RuntimeError(
                 "Telegram chat ID not set — either specify 'chat_id' in "

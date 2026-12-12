@@ -230,13 +230,19 @@ def _routine_fields(task: StandingTask) -> dict[str, Any]:
     }
 
 
-async def _create_routine(task: StandingTask, services: tuple[Any, Any, Any, Any]) -> str:
+async def seat_for_checks(runtime: Any, lead: Any) -> dict[str, Any]:
+    """Select the subscription or lead seat for unattended lead checks and triggers."""
     from dodaios.agent_chat.proactive_checks import _seat_for_checks
+
+    return dict(await _seat_for_checks(runtime, lead))
+
+
+async def _create_routine(task: StandingTask, services: tuple[Any, Any, Any, Any]) -> str:
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.routines import build_task_spec, create_routine
 
     runtime, task_store, scheduler, lead = services
-    seat = await _seat_for_checks(runtime, lead)
+    seat = await seat_for_checks(runtime, lead)
     spec = build_task_spec(
         lead,
         **_routine_fields(task),
@@ -970,20 +976,127 @@ def _inside(path: str, folder: str) -> bool:
         return False
 
 
+#: Mutating tools that carry ``risk_tier="safe"`` for voice convenience, never
+#: read-only in unattended watch or ritual-gathering runs.
+_NEVER_LOOK_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "type_text", "move_mouse", "click_element", "drag", "scroll", "hotkey",
+        "navigate", "remember", "update_soul", "start_preview_server",
+        "reset_orb_position", "show_on_screen", "result_card", "show_result_card",
+        "society_browser", "run_shell", "open_app", "reminders",
+    }
+)
+
+#: Core Dodaios tools that are strictly read-only (fallback when the live tool
+#: gateway is not running, e.g. unit tests or pre-boot).
+_CORE_READ_ONLY_TOOLS: Final[frozenset[str]] = frozenset(
+    {
+        "search_web", "watchdog_status", "contact_lookup", "whoami",
+        "describe_app_settings", "wiki_recall", "wiki-recall", "recall",
+        "memory_search", "society_status", "work_board", "costs_summary",
+        "list_jobs", "get_job", "list_artifacts", "product_help",
+    }
+)
+
+#: Core Dodaios multi-action tools whose read-only actions are decided by their
+#: own ``risk_tier_for_args(args) == "safe"`` (fallback when no gateway is up).
+_CORE_DYNAMIC_READ_TOOLS: Final[dict[str, tuple[str, str]]] = {
+    "gmail": ("dodaios.plugins.tool.gmail_rest", "GmailRestTool"),
+    "google_calendar": ("dodaios.plugins.tool.google_calendar_rest", "GoogleCalendarRestTool"),
+    "google_drive": ("dodaios.plugins.tool.drive_rest", "DriveRestTool"),
+    "slack": ("dodaios.plugins.tool.slack_rest", "SlackRestTool"),
+    "home_assistant": ("dodaios.plugins.tool.home_assistant_rest", "HomeAssistantRestTool"),
+    "youtube_music": ("dodaios.plugins.tool.youtube_music_rest", "YouTubeMusicRestTool"),
+    "standing_task": ("dodaios.brain.standing_task_tool", "StandingTaskTool"),
+    "project": ("dodaios.brain.project_tool", "ProjectTool"),
+}
+
+
+def _dodaios_wire_name(name: str) -> str | None:
+    """Return the bare Dodaios tool/command name if ``name`` targets Dodaios' own tools."""
+    from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, own_cli_tool
+
+    bare = str(name or "").strip()
+    if not bare:
+        return None
+    if bare.startswith(CLI_TOOL_PREFIX):
+        return own_cli_tool(bare)
+    for server in TOOLS_SERVER_NAMES:
+        prefix = f"{server}__"
+        if bare.startswith(prefix):
+            return bare[len(prefix) :] or None
+    if "__" in bare:
+        return None
+    return bare
+
+
+def dodaios_read_only_call(name: str, args: dict[str, Any] | None = None) -> bool:
+    """Whether ``name(args)`` is a read-only call to Dodaios' own tools or commands."""
+    wire = _dodaios_wire_name(name)
+    if not wire:
+        return False
+    canon = wire.lower().replace("-", "_")
+    if canon in _NEVER_LOOK_ONLY_TOOLS:
+        return False
+    call_args = dict(args or {})
+
+    # 1. App command registry: plain GET commands that are not marked dangerous.
+    try:
+        from dodaios.commands.registry import get_registry
+
+        command = next((cmd for cmd in get_registry() if cmd.id == wire), None)
+    except Exception:  # broad-except: an unreadable registry lets nothing through
+        log.debug("standing tasks: command registry unreadable", exc_info=True)
+        command = None
+    if command is not None:
+        return command.method.upper() == "GET" and not command.dangerous
+
+    # 2. Live SupervisorToolGateway catalog (authoritative when running).
+    try:
+        from dodaios.mcp.dodaios_tools_server import is_read_only_tool
+
+        live_verdict = is_read_only_tool(wire, call_args)
+    except Exception:  # broad-except: unreadable gateway falls back to static core tools
+        log.debug("standing tasks: tool gateway unreadable", exc_info=True)
+        live_verdict = None
+    if live_verdict is not None:
+        return live_verdict
+
+    # 3. Core Dodaios tools fallback when no gateway is booted (e.g. unit tests).
+    if wire in _CORE_READ_ONLY_TOOLS or canon in _CORE_READ_ONLY_TOOLS:
+        return True
+    target = _CORE_DYNAMIC_READ_TOOLS.get(canon)
+    if target is not None:
+        import importlib
+
+        mod_name, cls_name = target
+        try:
+            cls = getattr(importlib.import_module(mod_name), cls_name)
+            return str(cls.risk_tier_for_args(None, call_args)) == "safe"
+        except Exception:  # broad-except: unsure means not read-only
+            log.debug("standing tasks: risk_tier_for_args failed for %s", wire, exc_info=True)
+            return False
+    return False
+
+
 def run_may(name: str, args: dict[str, Any], *, autonomy: str, folder: str) -> bool:
     """Whether a call that asked for an approval may run in a run nobody watches.
 
-    Looking is what every level is for. A level above ``watch`` may also write
-    files inside the run's own folder (a draft, a table: "inside Dodaios").
-    Everything else stays refused, whatever the level: a call reaches a card
-    only when the chat's mode, a hard limit or the person's own rule wanted a
-    person to decide.
+    Looking is what every level is for — both the CLI's built-in read tools and
+    read-only calls to Dodaios' own tools/commands. A level above ``watch`` may
+    also write files inside the run's own folder (a draft, a table: "inside
+    Dodaios"). Everything else stays refused, whatever the level: a call
+    reaches a card only when the chat's mode, a hard limit or the person's own
+    rule wanted a person to decide.
     """
     bare = str(name or "").strip()
+    call_args = dict(args or {})
     if bare in _LOOKING_TOOLS:
         return True
+    if dodaios_read_only_call(bare, call_args):
+        return True
     if autonomy != "watch" and bare in _FILE_WRITING_TOOLS:
-        return _inside(str((args or {}).get("file_path") or (args or {}).get("path") or ""), folder)
+        return _inside(str(call_args.get("file_path") or call_args.get("path") or ""), folder)
     return False
 
 

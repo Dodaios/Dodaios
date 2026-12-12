@@ -77,12 +77,9 @@ class WatchdogStatusTool:
     risk_tier: str = "safe"
     is_action_tool: bool = False
     description: str = (
-        "Run one action a watchdog finding offers: 'id' is the finding id from the notice or "
-        "watchdog_status, 'action' one of those listed on it: nudge (ask a silent turn for "
-        "status), stop_turn, close_turn, requeue (run interrupted work again, once), "
-        "mark_interrupted, resume_project / rescope_project / close_project, dismiss. "
-        "set_judge / set_checks with 'enabled' switch the optional progress judge "
-        "(subscription or local models only, off by default) or the checks."
+        "Read-only status of the watchdog: whether it is running, current settings, "
+        "open stuck/drifting findings (with their ids and available actions), repairs "
+        "done in the last 24 hours, recent log entries, and event routing counts."
     )
     schema: dict[str, Any] = {"type": "object", "properties": {}}
 

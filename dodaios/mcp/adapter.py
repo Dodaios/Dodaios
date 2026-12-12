@@ -292,9 +292,11 @@ class MCPToolAdapter:
         start_ns = time.time_ns()
         try:
             raw = await self._client.call_tool(self._mcp_tool_name, args)
+            output, artifacts = _extract_mcp_result(raw)
             return ToolResult(
                 success=True,
-                output=_normalize_mcp_result(raw),
+                output=output,
+                artifacts=artifacts,  # type: ignore[arg-type]
             )
         except Exception as e:  # noqa: BLE001
             log.warning(
@@ -306,27 +308,59 @@ class MCPToolAdapter:
             return ToolResult(success=False, output=None, error=str(e))
 
 
-def _normalize_mcp_result(raw: Any) -> Any:
-    """Normalize an MCP CallToolResult into a JSON-serializable value."""
+def _image_artifact_from_item(item: Any) -> dict[str, str] | None:
+    """Return a Dodaios image artifact dict if ``item`` is an MCP ImageContent."""
+    if isinstance(item, dict):
+        kind = item.get("type")
+        data = item.get("data")
+        mime = item.get("mimeType") or item.get("mime") or "image/png"
+    else:
+        kind = getattr(item, "type", None)
+        data = getattr(item, "data", None)
+        mime = getattr(item, "mimeType", None) or getattr(item, "mime", None) or "image/png"
+    if kind != "image" or not isinstance(data, str) or not data:
+        return None
+    if not isinstance(mime, str) or not mime.startswith("image/"):
+        return None
+    return {"type": "image", "mime": mime, "data": data}
+
+
+def _extract_mcp_result(raw: Any) -> tuple[Any, tuple[dict[str, str], ...]]:
+    """Extract JSON-serializable output and image artifacts from an MCP CallToolResult."""
     if raw is None or isinstance(raw, (str, int, float, bool, list, dict)):
-        return raw
-    # mcp.types.CallToolResult: .content (list[TextContent|...]) + .isError
+        return raw, ()
+    # mcp.types.CallToolResult: .content (list[TextContent|ImageContent|...]) + .isError
     content = getattr(raw, "content", None)
     if content is not None:
         out: list[Any] = []
+        artifacts: list[dict[str, str]] = []
         for item in content:
+            image_artifact = _image_artifact_from_item(item)
+            if image_artifact is not None:
+                artifacts.append(image_artifact)
+                continue
             text = getattr(item, "text", None)
             if text is not None:
                 out.append(text)
             else:
-                # ImageContent/EmbeddedResource etc. — serialize flat
+                # EmbeddedResource etc. — serialize flat
                 dump = getattr(item, "model_dump", None)
                 out.append(dump() if callable(dump) else repr(item))
-        return out[0] if len(out) == 1 else out
+        if not out and artifacts:
+            count = len(artifacts)
+            label = "1 image attached." if count == 1 else f"{count} images attached."
+            return label, tuple(artifacts)
+        return (out[0] if len(out) == 1 else out), tuple(artifacts)
     dump = getattr(raw, "model_dump", None)
     if callable(dump):
-        return dump()
-    return repr(raw)
+        return dump(), ()
+    return repr(raw), ()
+
+
+def _normalize_mcp_result(raw: Any) -> Any:
+    """Normalize an MCP CallToolResult into a JSON-serializable value."""
+    output, _artifacts = _extract_mcp_result(raw)
+    return output
 
 
 # ----------------------------------------------------------------------

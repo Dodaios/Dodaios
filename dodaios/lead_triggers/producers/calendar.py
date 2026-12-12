@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
+from urllib.parse import quote
 
 from ..event import TriggerEvent
 from .base import Api, Poll, ProviderError
@@ -55,8 +56,9 @@ class CalendarProducer:
         calendars = await self._calendars()
         events: list[TriggerEvent] = []
         for calendar_id, name in calendars:
+            encoded_id = quote(calendar_id, safe="")
             response = await self._api.get(
-                f"{_BASE}/calendars/{calendar_id}/events",
+                f"{_BASE}/calendars/{encoded_id}/events",
                 {"updatedMin": updated_min, "showDeleted": "true", "maxResults": 100},
             )
             if response.status_code in (404, 410):  # a calendar that went away
@@ -70,8 +72,9 @@ class CalendarProducer:
         soon_seen = [str(i) for i in cursor.get("soon_seen") or []]
         window_end = moment + timedelta(minutes=self._soon)
         for calendar_id, name in calendars:
+            encoded_id = quote(calendar_id, safe="")
             response = await self._api.get(
-                f"{_BASE}/calendars/{calendar_id}/events",
+                f"{_BASE}/calendars/{encoded_id}/events",
                 {"timeMin": _iso(moment), "timeMax": _iso(window_end), "singleEvents": "true",
                  "orderBy": "startTime", "maxResults": 25},
             )
