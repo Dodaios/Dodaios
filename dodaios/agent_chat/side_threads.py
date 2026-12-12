@@ -103,6 +103,7 @@ class _Side:
     tool_choices: list[str] | None
     brief: str
     started: float
+    reply_to: dict[str, Any] | None = None
     watcher: asyncio.Task[None] | None = None
 
 
@@ -199,6 +200,7 @@ async def start(
     attachments: list[dict[str, Any]] | None = None,
     *,
     tool_choices: list[str] | None = None,
+    reply_to: dict[str, Any] | None = None,
 ) -> str:
     """Answer ``text`` beside the running turn of ``parent_id``; returns the side thread's id.
 
@@ -232,17 +234,27 @@ async def start(
     allowed = getattr(svc, "_always_allowed", None)
     if isinstance(allowed, dict):
         allowed[side_id] = svc.always_allowed(parent_id)
+    from dodaios.agent_chat.reply_context import normalize_reply_to, reply_receipt
+
+    norm_reply = normalize_reply_to(reply_to)
     brief = await asyncio.to_thread(_brief, svc, parent_id, exclude_side_id=side_id)
-    entry = _Side(parent_id, text, attachments, tool_choices, brief, time.monotonic())
+    entry = _Side(parent_id, text, attachments, tool_choices, brief, time.monotonic(), norm_reply)
     _live(svc)[side_id] = entry
     try:
-        turn_id = await svc.send(side_id, text, attachments, tool_choices=tool_choices)
+        send_kwargs: dict[str, Any] = {"tool_choices": tool_choices}
+        if norm_reply:
+            send_kwargs["reply_to"] = norm_reply
+        turn_id = await svc.send(side_id, text, attachments, **send_kwargs)
     except BaseException:
         _live(svc).pop(side_id, None)
         _forget_allowed(svc, side_id)
         svc.store.delete_session(side_id)
         raise
-    await svc.post_notice(parent_id, {"kind": STARTED, "side_id": side_id, "text": display})
+    receipt = reply_receipt(norm_reply)
+    notice_payload: dict[str, Any] = {"kind": STARTED, "side_id": side_id, "text": display}
+    if receipt:
+        notice_payload["reply_to"] = receipt
+    await svc.post_notice(parent_id, notice_payload)
     entry.watcher = asyncio.create_task(
         _watch(svc, side_id, turn_id), name=f"side-thread-{side_id[-12:]}"
     )
@@ -469,8 +481,11 @@ async def move_to_main(svc: Any, parent_id: str, side_id: str) -> str:
         {"kind": FINISHED, "side_id": side_id, "status": "moved",
          "text": str(row.get("request") or _short(_display(entry.text, entry.attachments)))},
     )
+    move_kwargs: dict[str, Any] = {"tool_choices": entry.tool_choices}
+    if entry.reply_to:
+        move_kwargs["reply_to"] = entry.reply_to
     turn_id, _queue_id = await send_or_queue(
-        svc, parent_id, entry.text, entry.attachments, tool_choices=entry.tool_choices
+        svc, parent_id, entry.text, entry.attachments, **move_kwargs
     )
     return "sent" if turn_id else "queued"
 

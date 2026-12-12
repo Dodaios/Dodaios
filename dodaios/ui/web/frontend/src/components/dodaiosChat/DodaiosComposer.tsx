@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUp, AudioLines, Plus } from "lucide-react";
+import { ArrowUp, AudioLines, Plus, Reply, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
@@ -27,10 +27,19 @@ import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
 import type { ProviderOption } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
+import { toReplyPayload, type ReplyReference } from "./DodaiosMessageActions";
 
 export interface DodaiosComposerProps {
   autoFocus?: boolean;
   className?: string;
+  /** Earlier chat message currently quoted for inline reply. */
+  replyTo?: ReplyReference | null;
+  /** Dismiss the active inline reply preview bar. */
+  onClearReply?: () => void;
+  /** Restore the inline reply preview if sending failed. */
+  onRestoreReply?: (ref: ReplyReference) => void;
+  /** Incremented by the chat view when Reply is clicked so the textarea focuses. */
+  focusSignal?: number;
 }
 
 /**
@@ -44,7 +53,14 @@ export interface DodaiosComposerProps {
  *  - Reasoning effort selector
  *  - Send button
  */
-export function DodaiosComposer({ autoFocus = false, className }: DodaiosComposerProps) {
+export function DodaiosComposer({
+  autoFocus = false,
+  className,
+  replyTo = null,
+  onClearReply,
+  onRestoreReply,
+  focusSignal = 0,
+}: DodaiosComposerProps) {
   const t = useT();
   const store = useAgentChatApi();
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
@@ -78,6 +94,10 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
   useEffect(() => {
     if (autoFocus) textareaRef.current?.focus();
   }, [autoFocus]);
+
+  useEffect(() => {
+    if (focusSignal > 0) textareaRef.current?.focus();
+  }, [focusSignal]);
 
   // Auto-resize textarea cleanly up to max-height.
   useEffect(() => {
@@ -121,17 +141,22 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
     rememberSentPreviews(held.previews);
 
     const prevText = value;
+    const activeReply = replyTo;
     setValue("");
     setAttachError("");
+    if (activeReply) onClearReply?.();
 
-    const result = await send(content, held.attachments);
+    const result = activeReply
+      ? await send(content, held.attachments, [], undefined, undefined, toReplyPayload(activeReply))
+      : await send(content, held.attachments);
     if (result === "failed" || (result === undefined && store.getState().lastError)) {
       setValue(prevText);
       restoreHeldFiles(store, activeSessionId ?? "", held);
+      if (activeReply) onRestoreReply?.(activeReply);
     } else {
       releaseHeldFiles(held);
     }
-  }, [value, files, send, store, activeSessionId]);
+  }, [value, files, send, store, activeSessionId, replyTo, onClearReply, onRestoreReply]);
 
   const dictation = useComposerDictation(setValue, () => void onSend());
 
@@ -247,6 +272,11 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
   const canSend = connected && files.analyzing === 0 && hasDraft;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && replyTo && onClearReply) {
+      event.preventDefault();
+      onClearReply();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (dictation.awaitingText) {
@@ -273,6 +303,41 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-accent/70 bg-card/95 text-sm font-medium text-foreground"
         >
           {t("agent_chat.attach_drop_hint")}
+        </div>
+      )}
+
+      {replyTo && (
+        <div
+          data-testid="dodaios-composer-reply"
+          className="dodaios-composer-reply flex items-center gap-2.5 px-3.5 py-2"
+        >
+          <span className="h-7 w-[2.5px] shrink-0 rounded-full bg-foreground/45" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <Reply className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+              <span>
+                {replyTo.author === "user" ? "Replying to yourself" : "Replying to Dodaios"}
+              </span>
+            </div>
+            <div
+              data-testid="dodaios-composer-reply-excerpt"
+              className="truncate text-xs text-foreground/85"
+            >
+              {replyTo.excerpt}
+            </div>
+          </div>
+          {onClearReply && (
+            <button
+              type="button"
+              onClick={onClearReply}
+              aria-label="Cancel reply"
+              title="Cancel reply"
+              data-testid="dodaios-composer-reply-dismiss"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            </button>
+          )}
         </div>
       )}
 

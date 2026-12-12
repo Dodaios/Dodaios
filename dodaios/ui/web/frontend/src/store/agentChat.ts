@@ -47,12 +47,14 @@ import {
   type ApprovalRuleChoice,
   type ApprovalRuleRequest,
   type ChatAttachment,
+  type ReplyToPayload,
   type SendDelivery,
   type CuratedModel,
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
 import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
+import { replyMetaFromPayload } from "@/components/agentchat/replyTo";
 import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
@@ -224,7 +226,7 @@ export interface AgentChatStore {
   preloadSession: (sessionId: string) => void;
   removeSession: (sessionId: string) => Promise<void>;
   /** Send the sentence, with whatever files the composer is holding for it. */
-  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery) => Promise<void | "sent" | "failed" | "stale">;
+  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery, replyTo?: ReplyToPayload | null) => Promise<void | "sent" | "failed" | "stale">;
   /** Stop the running turn; `via` names the control that asked, for the log. */
   cancel: (via?: string) => Promise<void>;
   /**
@@ -1283,7 +1285,7 @@ export function createAgentChatStore(
         void get().loadSessions();
       },
 
-      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery) => {
+      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery, replyTo) => {
         const content = text.trim();
         // A message may be files alone — dropping a screenshot and pressing
         // Enter is a complete gesture — but never nothing at all.
@@ -1308,7 +1310,7 @@ export function createAgentChatStore(
         lane.pending += 1;
         // The message shows in the chat now, not when the backend has
         // prepared its turn and the socket brought it back a second later.
-        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now()) : null;
+        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo)) : null;
         set({ busy: true, lastError: null, ...(outgoing ? { outbox: [...(get().outbox ?? []), outgoing] } : {}) });
         // Serialize transport admission, not agent execution. A second send
         // shares an unfinished session creation and reaches the server in order.
@@ -1354,7 +1356,7 @@ export function createAgentChatStore(
           const sid = lane.sessionId;
           await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           await stopping.get(sid);
-          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery);
+          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery, replyTo);
           // A message steered into the running turn, answered beside it or
           // waiting in a queue is drawn there, never as a message of its own.
           if (outgoing && (sent.ritual || sent.steered || sent.queued || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);

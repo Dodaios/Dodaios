@@ -290,3 +290,83 @@
 .dodaios-composer-textarea::placeholder {
   color: hsl(var(--muted-foreground));
 }
+
+/* Inline message hover action cluster (react, reply, more) beside each chat bubble */
+.dodaios-msg-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.dodaios-msg-line:hover .dodaios-msg-actions,
+.dodaios-msg-line:focus-within .dodaios-msg-actions,
+[data-message-id]:hover .dodaios-msg-actions,
+.dodaios-msg-actions-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dodaios-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  color: hsl(var(--foreground) / 0.72);
+  background: transparent;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dodaios-msg-action-btn:hover,
+.dodaios-msg-action-btn:focus-visible {
+  background-color: hsl(var(--secondary) / 0.9);
+  color: hsl(var(--foreground));
+  outline: none;
+}
+
+.dodaios-msg-popover {
+  backdrop-filter: blur(8px);
+}
+
+/* Composer top reply preview bar */
+.dodaios-composer-reply {
+  border-bottom: 1px solid hsl(var(--border) / 0.6);
+  background-color: hsl(var(--secondary) / 0.42);
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+/* Quoted reply chip rendered above a sent user bubble */
+.dodaios-reply-quote {
+  max-width: min(64%, 500px);
+  border-radius: 0.875rem;
+  border: 1px solid hsl(var(--border) / 0.55);
+  border-left: 2.5px solid hsl(var(--foreground) / 0.38);
+  background-color: hsl(var(--secondary) / 0.48);
+  padding: 0.375rem 0.7rem;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+button.dodaios-reply-quote:hover {
+  background-color: hsl(var(--secondary) / 0.78);
+  border-color: hsl(var(--border-strong, var(--border)));
+}
+
+/* Subtle highlight pulse when jumping to a quoted message */
+@keyframes dodaios-reply-flash {
+  0% {
+    box-shadow: 0 0 0 0 hsl(var(--foreground) / 0);
+  }
+  25% {
+    box-shadow: 0 0 0 2px hsl(var(--foreground) / 0.32);
+  }
+  100% {
+    box-shadow: 0 0 0 0 hsl(var(--foreground) / 0);
+  }
+}
+
+.dodaios-reply-target-flash .dodaios-assistant-bubble,
+.dodaios-reply-target-flash .dodaios-user-bubble {
+  animation: dodaios-reply-flash 1.3s ease-out;
+}

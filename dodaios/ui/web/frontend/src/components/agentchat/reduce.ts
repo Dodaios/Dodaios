@@ -11,8 +11,9 @@ export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
+import { parseReplyTo, type ReplyToMeta } from "./replyTo";
 
-export { userAttachments, type UserAttachment };
+export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
 /**
  * Fold the agent-chat event log into the timeline the column renders.
@@ -50,6 +51,8 @@ export interface TextBlock {
   tsMs?: number;
   /** Optional runner-declared phase (`"commentary"` = interim narration, not final output). */
   phase?: "commentary";
+  /** Quoted earlier message when a steered user message replied to one. */
+  replyTo?: ReplyToMeta;
 }
 
 export interface ReasoningBlock {
@@ -314,6 +317,8 @@ export interface UserItem {
   teamEvent?: TeamEvent;
   /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
   memories?: readonly string[];
+  /** Earlier message the person explicitly replied to from the hover action bar. */
+  replyTo?: ReplyToMeta;
   tsMs: number;
 }
 
@@ -1128,7 +1133,8 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       ) };
 
     case "memories_used": return withAttachedMemories(base, turnId, p.lines);
-    case "user_message":
+    case "user_message": {
+      const replyTo = parseReplyTo(p.reply_to);
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.
       if (p.steered === true && turnId && findTurn(base.items, turnId) >= 0) {
@@ -1139,6 +1145,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             kind: "text", id: `${STEER_PREFIX}${seq || ev.ts_ms}`,
             text: typeof p.typed === "string" ? p.typed : str(p.text),
             ...(userAttachments(p.attachments).length > 0 ? { attachments: userAttachments(p.attachments) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             ...(ev.ts_ms ? { tsMs: ev.ts_ms } : {}),
           }],
         }));
@@ -1154,6 +1161,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(p.origin === "background" ? { origin: "background" as const } : {}),
             ...(messageAuthor(p.author) ? { author: messageAuthor(p.author) } : {}),
             ...(teamEventOf(str(p.text)) ? { teamEvent: teamEventOf(str(p.text)) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             // `typed` is the person's own sentence; `text` is the composed
             // prompt, which with files also holds the note and the file blocks
             // written for the model. Files sent without a sentence leave
@@ -1167,6 +1175,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           },
         ],
       };
+    }
 
     case "turn_started":
       return {

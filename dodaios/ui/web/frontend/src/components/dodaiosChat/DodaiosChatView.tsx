@@ -28,6 +28,13 @@ import { useHomeStore } from "@/store/home";
 
 import "./DodaiosChat.css";
 import { DodaiosComposer } from "./DodaiosComposer";
+import {
+  DodaiosMessageActionsProvider,
+  loadStoredReactions,
+  saveStoredReactions,
+  type ReactionMap,
+  type ReplyReference,
+} from "./DodaiosMessageActions";
 import { withoutSuppressedDodaiosNotices } from "./dodaiosNotices";
 import {
   DodaiosMessageRow,
@@ -300,6 +307,82 @@ function DodaiosChatContent() {
   );
 
   const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
+  const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
+  const [focusSignal, setFocusSignal] = useState(0);
+  const [reactions, setReactions] = useState<ReactionMap>(() => loadStoredReactions(activeSessionId));
+
+  useEffect(() => {
+    setReplyTo(null);
+    setReactions(loadStoredReactions(activeSessionId));
+  }, [activeSessionId]);
+
+  const handleReply = useCallback((ref: ReplyReference) => {
+    setReplyTo(ref);
+    setFocusSignal((n) => n + 1);
+  }, []);
+
+  const handleClearReply = useCallback(() => {
+    setReplyTo(null);
+  }, []);
+
+  const handleRestoreReply = useCallback((ref: ReplyReference) => {
+    setReplyTo(ref);
+  }, []);
+
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      setReactions((prev) => {
+        const current = prev[messageId] ?? [];
+        const nextList = current.includes(emoji)
+          ? current.filter((item) => item !== emoji)
+          : [...current, emoji];
+        const next: ReactionMap = { ...prev };
+        if (nextList.length === 0) {
+          delete next[messageId];
+        } else {
+          next[messageId] = nextList;
+        }
+        saveStoredReactions(activeSessionId, next);
+        return next;
+      });
+    },
+    [activeSessionId],
+  );
+
+  const handleJumpToMessage = useCallback(
+    (messageId: string) => {
+      const container = columnRef.current;
+      if (!container || !messageId) return;
+      const nodes = container.querySelectorAll<HTMLElement>("[data-message-id]");
+      let target: HTMLElement | null = null;
+      for (const node of nodes) {
+        if (node.dataset.messageId === messageId) {
+          target = node;
+          break;
+        }
+      }
+      if (!target) return;
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      target.classList.remove("dodaios-reply-target-flash");
+      void target.offsetWidth;
+      target.classList.add("dodaios-reply-target-flash");
+      window.setTimeout(() => target?.classList.remove("dodaios-reply-target-flash"), 1400);
+    },
+    [columnRef],
+  );
+
+  const actionsContext = useMemo(
+    () => ({
+      onReply: handleReply,
+      reactions,
+      onToggleReaction: handleToggleReaction,
+      onJumpToMessage: handleJumpToMessage,
+    }),
+    [handleJumpToMessage, handleReply, handleToggleReaction, reactions],
+  );
+
   const lastItem = items[items.length - 1];
   const hasContent = items.length > 0;
 
@@ -353,6 +436,7 @@ function DodaiosChatContent() {
     >
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
         <PictureLayoutContext.Provider value="compact">
+        <DodaiosMessageActionsProvider value={actionsContext}>
         <div
           ref={columnRef}
           data-select-all
@@ -396,13 +480,19 @@ function DodaiosChatContent() {
             />
           )}
         </div>
+        </DodaiosMessageActionsProvider>
         </PictureLayoutContext.Provider>
       </ScrollArea>
 
       <div className="dodaios-chat-column relative px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="dodaios-scroll-end" />}
         <CallSlot />
-        <DodaiosComposer />
+        <DodaiosComposer
+          replyTo={replyTo}
+          onClearReply={handleClearReply}
+          onRestoreReply={handleRestoreReply}
+          focusSignal={focusSignal}
+        />
       </div>
     </div>
   );
