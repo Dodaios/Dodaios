@@ -13,7 +13,7 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 ASSETS = set(
     "woff woff2 otf ttf eot svg png webp jpg jpeg ico icns glb gltf bin r16 bloom gif "
-    "mp4 wav mp3 ogg flac webm onnx tflite gguf safetensors wasm dll dylib so pyd exe "
+    "mp4 wav mp3 ogg flac webm onnx npz tflite gguf safetensors wasm dll dylib so pyd exe "
     "zip tar gz whl rar 7z jar pdf".split()
 )
 

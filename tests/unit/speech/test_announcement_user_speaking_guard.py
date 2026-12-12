@@ -77,7 +77,7 @@ class FakePlayer:
 
 
 def _make_pipeline(tts: FakeTTS, bus: EventBus, player: FakePlayer) -> SpeechPipeline:
-    pipeline = SpeechPipeline(tts=tts, bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts, bus=bus)
     pipeline._player = player  # type: ignore[assignment]
     return open_classic_voice_session(pipeline)
 

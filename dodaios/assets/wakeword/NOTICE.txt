@@ -1,18 +1,8 @@
-openWakeWord feature extraction models, David Scripka and contributors
-https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1
+Dodaios offline wake detector, model v1
 
-Unmodified release assets (SHA-256)
-embedding_model.onnx
-70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f
-melspectrogram.onnx
-ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f
+The bundled dodaios.npz contains the numeric weights of a model trained from
+random initialization on synthetic speech. No pretrained feature extractors
+are required. The training scripts are in scripts/wake/ and the protocol,
+evaluation limits and data provenance are in docs/local-wakeword/RESEARCH-AND-DESIGN.md.
 
-The project distinguishes Apache-2.0 code from pre-trained models under
-Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
-https://github.com/dscripka/openWakeWord#license
-https://creativecommons.org/licenses/by-nc-sa/4.0/
-
-Whether the model terms apply to these two shared feature extractors
-remains a separate question. See https://github.com/dscripka/openWakeWord/issues/338
-and the license texts in external-licenses/THIRD_PARTY_NOTICES.txt.
-No commercial permission is asserted. No named wake classifier is included.
+SHA-256: b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e

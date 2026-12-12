@@ -1504,12 +1504,12 @@ export function createAgentChatStore(
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
-        // Cleared threads and live title updates invalidate cached lists and notify sibling stores.
         const titleChanged = isTitlePatch(event.kind, tl.sessionPatch);
-        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED || titleChanged) {
+        const questionChanged = event.kind === "question_required" || event.kind === "question_resolved";
+        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED || titleChanged || questionChanged) {
           invalidateAgentChatSessions();
           if (!titleChanged) void st.loadSessions();
-          if (event.kind === "turn_finished" || event.kind === CONVERSATION_CLEARED || titleChanged) tellPeers(peer, (other) => other.refresh());
+          if (event.kind !== "user_message" || titleChanged) tellPeers(peer, (other) => other.refresh());
         }
       },
 
