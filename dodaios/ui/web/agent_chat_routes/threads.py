@@ -563,6 +563,13 @@ async def _announce_move(
     )
 
 
+def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
+    if existing.surface == "society" and ":routine:" in session_id:
+        raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
+    if existing.surface == "society" and svc.is_running(session_id):
+        raise HTTPException(status_code=409, detail="Agent chat is working")
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -571,10 +578,7 @@ async def patch_session(
     existing = svc.store.get_session(session_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="session not found")
-    if existing.surface == "society" and ":routine:" in session_id:
-        raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
-    if existing.surface == "society" and svc.is_running(session_id):
-        raise HTTPException(status_code=409, detail="Agent chat is working")
+    _check_session_edit(svc, session_id, existing)
     fields: dict[str, Any] = {}
     if body.title is not None:
         fields["title"] = body.title.strip()[:120]

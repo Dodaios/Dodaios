@@ -11334,6 +11334,7 @@
       "next": "Próxima execução",
       "retry": "Repetição indisponível. Tentar de novo",
       "save_error": "Não foi possível alterar a repetição. Verifique o estado e tente novamente.",
+      "loop_server": "O servidor ainda não carregou a repetição. Ela estará disponível na próxima inicialização.",
       "edited_files": "Ficheiros editados",
       "show_todos": "Mostrar a lista de tarefas",
       "background_tasks": "Tarefas em segundo plano",

@@ -11334,6 +11334,7 @@
       "next": "Next run",
       "retry": "Loop unavailable. Retry",
       "save_error": "Couldn’t change the loop. Check its status and try again.",
+      "loop_server": "This server hasn’t loaded the loop feature yet. It will be available after the next app launch.",
       "edited_files": "Edited files",
       "show_todos": "Show the to-do list",
       "background_tasks": "Background tasks",

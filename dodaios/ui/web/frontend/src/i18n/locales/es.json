@@ -11334,6 +11334,7 @@
       "next": "Próxima ejecución",
       "retry": "Bucle no disponible. Reintentar",
       "save_error": "No se pudo cambiar el bucle. Comprueba su estado e inténtalo de nuevo.",
+      "loop_server": "El servidor aún no ha cargado los bucles. Estarán disponibles al volver a abrir la aplicación.",
       "edited_files": "Archivos editados",
       "show_todos": "Mostrar la lista de tareas",
       "background_tasks": "Tareas en segundo plano",

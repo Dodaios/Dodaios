@@ -86,7 +86,13 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
               className="flex gap-2 text-left hover:text-foreground" onClick={() => setDiff({
                 title: file.path + " (" + selected.slice(0, 7) + ")", path: file.path,
                 load: () => scmApi.commitFile(id, selected, file.path, file.original),
-              })}><code>{file.letter}</code><span className="truncate">{file.path}</span></button>)}
+              })}><code className="shrink-0">{file.letter}</code>
+              <span className="min-w-0">
+                <span className="block truncate text-foreground">{file.path.split("/").pop()}</span>
+                {file.path.includes("/") && <span className="block truncate" dir="rtl">
+                  <bdi dir="ltr">{file.path.slice(0, file.path.lastIndexOf("/"))}</bdi>
+                </span>}
+              </span></button>)}
           </>}
         </div>}
       </div>)}
@@ -112,6 +118,7 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const [retry, refresh] = useState(0);
+  const [unsupported, setUnsupported] = useState(false);
   useEffect(() => {
     if (!visible || !sessionId || pending) return;
     const controller = new AbortController();
@@ -119,6 +126,9 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
     const load = async () => {
       try {
         const response = await fetch(url, { signal, cache: "no-store" });
+        if (signal.aborted) return;
+        setUnsupported(response.status === 404);
+        if (response.status === 404) window.clearInterval(timer);
         if (!response.ok) throw Error();
         const data = await response.json();
         if (!signal.aborted) { setLoop(data.loop); setError(false); }
@@ -126,8 +136,8 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
         if (!signal.aborted) setError(true);
       }
     };
-    void load();
     const timer = window.setInterval(load, 30000);
+    void load();
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [url, pending, visible, sessionId, retry]);
 
@@ -158,6 +168,7 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
       <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} />
     </button>
     {open && <div className={inset}>
+      {unsupported && <p>{t(key("loop_server"))}</p>}
       {error ? <button type="button" className={button} onClick={() => refresh(retry + 1)}>{t(key("retry"))}</button>
       : loop === undefined ? t(key("loading"))
       : !loop || editing ? <form className="flex flex-col gap-2" onSubmit={event => { event.preventDefault(); void change("save"); }}>

@@ -34,6 +34,7 @@ def find_dev_instance(repo_root: Path, cdp_port: int | None = None) -> DevInstan
     try:
         meta = json.loads(running_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        # No usable discovery record means no running instance was found.
         return None
     pid = int(meta.get("pid", 0))
     port = int(meta.get("port", 0))
@@ -57,6 +58,7 @@ def _pid_alive(pid: int) -> bool:
 
         return bool(psutil.pid_exists(pid))
     except ImportError:
+        # Without process inspection, let the connection attempt decide.
         return True
 
 
@@ -65,6 +67,7 @@ def _read_cdp_port(data_dir: Path) -> int:
     try:
         return int(active.read_text(encoding="utf-8").splitlines()[0].strip())
     except (OSError, ValueError, IndexError):
+        # Zero signals that the debug endpoint is unavailable.
         return 0
 
 
@@ -86,10 +89,12 @@ def http_json(
             raw = resp.read().decode("utf-8", errors="replace")
             return resp.status, json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
+        # Preserve the HTTP status and body for the caller.
         body = exc.read().decode("utf-8", errors="replace")
         try:
             return exc.code, json.loads(body)
         except ValueError:
+            # Plain text error bodies are valid diagnostics too.
             return exc.code, {"error": body}
 
 
@@ -159,6 +164,7 @@ def check_dev_ui_view(
     try:
         import websocket  # type: ignore[import-untyped]
     except ImportError:
+        # Report the missing optional dependency in the check result.
         return "", console_errors, ["websocket-client package not installed for CDP"], 0.0
 
     ws_url = _discover_page_ws(dev.cdp_http)

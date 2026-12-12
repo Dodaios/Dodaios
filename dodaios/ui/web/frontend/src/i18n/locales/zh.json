@@ -11334,6 +11334,7 @@
       "next": "下次运行",
       "retry": "循环不可用，点击重试",
       "save_error": "无法修改循环。请检查状态后重试。",
+      "loop_server": "服务器尚未加载循环功能。下次启动应用后即可使用。",
       "edited_files": "已编辑的文件",
       "show_todos": "显示待办清单",
       "background_tasks": "后台任务",

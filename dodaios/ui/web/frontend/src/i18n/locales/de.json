@@ -11334,6 +11334,7 @@
       "next": "Nächster Lauf",
       "retry": "Schleife nicht verfügbar. Erneut versuchen",
       "save_error": "Änderung fehlgeschlagen. Prüfe den Status und versuche es erneut.",
+      "loop_server": "Der Server hat die Schleifenfunktion noch nicht geladen. Sie ist beim nächsten App-Start verfügbar.",
       "edited_files": "Bearbeitete Dateien",
       "show_todos": "Aufgabenliste anzeigen",
       "background_tasks": "Hintergrundaufgaben",

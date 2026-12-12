@@ -146,6 +146,7 @@ async def run_live_real(
                 try:
                     await asyncio.wait_for(turn_done.wait(), timeout=timeout_s)
                 except TimeoutError:
+                    # Keep partial output and elapsed time in the report on timeout.
                     pass
                 total_ms = (time.perf_counter() - t0) * 1000.0
                 ttfa_ms = (

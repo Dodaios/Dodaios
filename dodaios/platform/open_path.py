@@ -769,6 +769,7 @@ def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
     try:
         resolved = candidate.resolve()
     except OSError:
+        # An unresolved candidate must never be offered for opening.
         return None
     if resolved.exists() and (resolved.is_file() or resolved.is_dir()):
         return resolved
