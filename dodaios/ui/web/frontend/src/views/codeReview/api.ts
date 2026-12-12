@@ -20,7 +20,10 @@ export type Thread = {
   path: string; line: number | null; originalLine: number | null; diffSide: string;
   isResolved: boolean; isOutdated: boolean; comments: Connection<Note>;
 };
+export type Commit = { oid: string; messageHeadline: string; author: { name: string } | null; committedDate?: string; timestamp?: number; url?: string };
 export type Detail = Row & {
+  history?: { totalCount: number; nodes: { commit: Commit }[] };
+  githubMain?: boolean | null; localMain?: boolean | null;
   login: string; body: string; state: string; headRefName: string; baseRefName: string;
   headRefOid: string; baseRefOid: string; additions: number; deletions: number;
   changedFiles: number; mergeStateStatus: string; viewerDidAuthor: boolean; viewerCanUpdate: boolean;
@@ -53,7 +56,7 @@ export function parseRef(raw: string): Ref | null {
     ? { repo: match[1], number: Number(match[2]) } : null;
 }
 
-async function read<T>(path: string, params: Record<string, string | number>, post?: object): Promise<T> {
+export async function read<T>(path: string, params: Record<string, string | number>, post?: object): Promise<T> {
   const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
   const result = await fetch(ROOT + path + "?" + query, post ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(post),

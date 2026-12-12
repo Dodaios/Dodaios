@@ -6,7 +6,7 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.agentic_ide import github_link
+from dodaios.agentic_ide import github_link, review_work
 from dodaios.agentic_ide.github_link import GitHubError
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.http_pool import SyncHttpClientPool
@@ -41,6 +41,11 @@ query($owner:String!, $name:String!, $number:Int!) {
     pullRequest(number:$number) {
       id number title body state isDraft createdAt updatedAt author { login }
       headRefName baseRefName headRefOid baseRefOid additions deletions changedFiles
+      mergeCommit { oid }
+      history: commits(first:100) {
+        totalCount pageInfo { endCursor hasNextPage }
+        nodes { commit { oid messageHeadline committedDate author { name } url } }
+      }
       mergeable mergeStateStatus reviewDecision viewerDidAuthor viewerCanUpdate
       viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest { mergeMethod }
       mergeQueueEntry { position }
@@ -114,13 +119,31 @@ def detail(token: str, repo: str, number: int) -> dict[str, Any]:
     pr = repository.pop("pullRequest", None)
     if not pr:
         raise GitHubError("Pull request unavailable.", code="repo_missing")
+    merge = (pr.get("mergeCommit") or {}).get("oid", "") if pr["state"] == "MERGED" else ""
+    head = pr["headRefOid"]
+    target = repository["nameWithOwner"]
     return {
+        "localMain": review_work.pr_local_main(target, head, merge),
+        "githubMain": github_main(token, target, merge or head),
         **pr,
         "repo": repository["nameWithOwner"],
         "repository": repository,
         "login": data["viewer"]["login"],
         "partial": bool(result.get("errors")),
     }
+
+
+def github_main(token: str, repo: str, sha: str) -> bool | None:
+    """Compare with the live GitHub main branch, never the cached origin/main."""
+    if not sha or not github_link.REPO_RE.fullmatch(repo):
+        return None
+    try:
+        answer = _rest(token, f"{repo}/compare/main...{sha}?per_page=1")
+    except GitHubError as exc:
+        logger.debug("Review main comparison unavailable: {}", exc.code)
+        return None
+    return {"identical": True, "behind": True, "ahead": False,
+            "diverged": False}.get(answer.get("status"))
 
 
 def _revision(token: str, repo: str, number: int, head: str, base: str) -> dict[str, Any]:
