@@ -63,6 +63,8 @@ export function ComposerSpeed() {
     ariaLabel={t("agent_chat.speed_group")}
     triggerPrefix={<Zap aria-hidden className="h-3.5 w-3.5" />}
     triggerHint={false}
+    iconOnly={!draft.speed}
+    panelMinWidth={200}
     value={draft.speed || "standard"}
     fallbackLabel={draft.speed ? t("agent_chat.speed_unavailable") : off}
     groups={[{ id: "speed", label: t("agent_chat.speed_group"), options: [
@@ -74,6 +76,6 @@ export function ComposerSpeed() {
       if (value === "standard") void setDraft({ speed: "" });
       else if (acceptSpeed(tiers.find((row) => row.id === value), t)) void setDraft({ speed: value });
     }}
-    className={`shrink-0 rounded-lg px-1.5 py-1 text-xs ${selected ? "text-accent" : "text-muted-foreground"}`}
+    className={`h-8 w-auto max-w-[108px] shrink-0 gap-1 rounded-lg bg-transparent px-1.5 py-0 text-xs hover:bg-secondary ${selected ? "text-accent" : "text-muted-foreground"}`}
   />;
 }
