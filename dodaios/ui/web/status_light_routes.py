@@ -178,8 +178,68 @@ def _browsers() -> list[dict[str, Any]]:
         return []
 
 
+def _task_artifacts(
+    request: Request, visible_jobs: dict[str, Any],
+) -> dict[str, list[dict[str, str]]]:
+    """List existing task deliverables through the same sandbox as Outputs."""
+    import os
+    import re
+    from urllib.parse import quote
+
+    from fastapi import HTTPException
+
+    from .outputs_routes import _is_deliverable_relpath, _resolve_output_dir
+
+    links: dict[str, list[dict[str, str]]] = {}
+    remaining = 1000  # One status read never walks an unbounded archive.
+    for job in visible_jobs.values():
+        if job.kind != "mission_task" or remaining <= 0:
+            continue
+        mission_id = str(job.meta.get("mission_id") or "")
+        task_id = str(job.meta.get("task_id") or "")
+        if (not re.fullmatch(r"[0-9a-fA-F-]{6,64}", mission_id)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id)):
+            continue
+        slug = f"mission_{mission_id[:13]}"
+        try:
+            directory = _resolve_output_dir(request, slug)
+            task_root = directory / "tasks" / task_id[:13] / "artifacts" / "files"
+            if not task_root.resolve().is_relative_to(directory) or not task_root.is_dir():
+                continue
+            pending = [task_root]
+            found: list[dict[str, str]] = []
+            while pending and remaining > 0 and len(found) < 16:
+                with os.scandir(pending.pop()) as entries:
+                    for entry in entries:
+                        remaining -= 1
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(task_root / entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            path = task_root / entry.path
+                            parts = path.relative_to(directory).parts
+                            if _is_deliverable_relpath(parts):
+                                relative = "/".join(parts)
+                                found.append({
+                                    "label": "/".join(parts[4:]),
+                                    "href": (
+                                        f"/api/outputs/{slug}/files/"
+                                        f"{quote(relative, safe='/')}/download"
+                                    ),
+                                })
+                        if remaining <= 0 or len(found) >= 16:
+                            break
+            links[job.id] = found
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                log.warning("status light: task archive unavailable: %s", exc.detail)
+        except OSError:
+            log.warning("status light: task artifact listing unavailable", exc_info=True)
+    return links
+
+
 async def compute(request: Request) -> dict[str, Any]:
     from dodaios.brain.seat_health import get_seat_health
+    from dodaios.core.redact import redact_secrets
     from dodaios.core.status_light import build_status_light
     from dodaios.orchestrator import jobs
 
@@ -219,6 +279,7 @@ async def compute(request: Request) -> dict[str, Any]:
         log.warning("status light: jobs unavailable", exc_info=True)
         open_jobs = []
         recent_jobs = []
+        visible_jobs = {}
         dependency_map = {}
         dependency_states = {}
         parent_map = {}
@@ -242,6 +303,15 @@ async def compute(request: Request) -> dict[str, Any]:
         parent_jobs=parent_map,
         progress=progress_map,
     )
+    artifact_links = (
+        await asyncio.to_thread(_task_artifacts, request, visible_jobs) if visible_jobs else {}
+    )
+
+    for row in (*light["running"], *light["jobs"]):
+        job = visible_jobs.get(row.get("job_id", ""))
+        if job is not None:
+            row["summary"] = redact_secrets(str(job.summary or ""))[:600]
+            row["artifact_links"] = artifact_links.get(job.id, [])
     return _name_seats(_name_coding_agents(light))
 
 

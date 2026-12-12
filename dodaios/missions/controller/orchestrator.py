@@ -1711,6 +1711,9 @@ class Controller(
                 answer = readonly_answer(diff_text, log_text, prompt=mission_prompt)
                 if answer:
                     self._task_answers.setdefault(mission_id, []).append(answer)
+                    from .dependency_context import save_task_answer
+
+                    await asyncio.to_thread(save_task_answer, mission_dir, step.task_id, answer)
                 return TaskOutcome.APPROVED
 
             if verdict.verdict == "reject":

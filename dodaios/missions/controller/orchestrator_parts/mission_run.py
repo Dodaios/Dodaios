@@ -65,9 +65,15 @@ class _MissionRunMixin(_HostBase):
                 )
                 outcome = _o.TaskOutcome.ERROR
             else:
+                from dodaios.missions.controller.dependency_context import with_dependency_context
+
+                execution_step = await _o.asyncio.to_thread(
+                    with_dependency_context, step, mission_id=mission_id,
+                    mission_dir=mission_dir, task_id_by_slug=task_id_by_slug,
+                )
                 mission_jobs.record_task_started(mission_id, step.task_id)
                 outcome = await self._run_task_with_critic_loop(
-                    mission_id=mission_id, mission_prompt=prompt, step=step,
+                    mission_id=mission_id, mission_prompt=prompt, step=execution_step,
                     mission_dir=mission_dir, reflections=reflections, sem=sem,
                     restore_dir=restore_dirs.get(step.task_id),
                     review_only=step.task_id in review_only_task_ids,

@@ -54,6 +54,8 @@ it("shows only artifact links served by the artifact routes", () => {
     counts: { running: 0, needs_you: 0 }, running: [], needs_you: [], trouble: [], findings: [], tone: "calm",
     jobs: [{ ...row("result", "completed"), artifact_links: [
       { label: "Report", href: "/api/outputs/work/files/tasks/a/artifacts/files/report.pdf/download" },
+      { label: "Encoded", href: "/api/outputs/work/files/tasks/a/artifacts/files/report%20one.pdf/download" },
+      { label: "Traversal", href: "/api/outputs/work/files/tasks/a/artifacts/files/%2e%2e/secret/download" },
       { label: "External", href: "https://example.com/result" },
       { label: "Other route", href: "/api/settings/reset" },
     ] }],
@@ -62,6 +64,20 @@ it("shows only artifact links served by the artifact routes", () => {
   fireEvent.click(screen.getByRole("button", { name: "Task activity" }));
   fireEvent.click(screen.getByRole("button", { name: /result Completed/ }));
   expect(screen.getByRole("link", { name: "Report" }).getAttribute("href")).toBe("/api/outputs/work/files/tasks/a/artifacts/files/report.pdf/download");
+  expect(screen.getByRole("link", { name: "Encoded" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Traversal" })).toBeNull();
   expect(screen.queryByRole("link", { name: "External" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Other route" })).toBeNull();
+});
+
+
+it("keeps an older running job visible alongside bounded recent history", () => {
+  useStatusLightStore.setState({ light: {
+    counts: { running: 1, needs_you: 0 }, running: [row("older", "running")],
+    needs_you: [], trouble: [], findings: [], tone: "calm", jobs: [row("recent", "done")],
+  } as StatusLightData, error: false });
+  render(<WorkspaceTaskActivity />);
+  fireEvent.click(screen.getByRole("button", { name: "Task activity" }));
+  expect(screen.getByTestId("task-older")).toBeTruthy();
+  expect(screen.getByTestId("task-recent")).toBeTruthy();
 });

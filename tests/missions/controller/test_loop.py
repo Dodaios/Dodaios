@@ -1706,3 +1706,39 @@ async def test_worker_prompt_carries_the_worker_contract(
     prompt = worker.spawn_calls[0]["prompt"]
     assert WORKER_CONTRACT in prompt
     assert "test.html" in prompt
+
+@pytest.mark.asyncio
+async def test_dependency_handoff_uses_only_completed_prerequisite_artifacts(
+    manager: MissionManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upstream = Step(slug="upstream", prompt="source")
+    downstream = Step(slug="downstream", prompt="dependent", dependencies=("upstream",),
+                      approval_risk="external", allowed_tools="Read")
+    plan = MissionPlan(steps=[downstream, upstream], n_workers=2)
+    controller = _make_controller(manager=manager, tmp_path=tmp_path,
+                                  critic=FakeCriticRunner(), decomposer_plan=plan)
+    received: list[Step] = []
+
+    async def run_step(**kwargs: Any) -> str:
+        step = kwargs["step"]
+        received.append(step)
+        if step.slug == "upstream":
+            archive = kwargs["mission_dir"] / "tasks" / step.task_id[:13] / "artifacts/files"
+            archive.mkdir(parents=True)
+            (archive / "research.md").write_text("Verified prerequisite findings", encoding="utf-8")
+            other = kwargs["mission_dir"] / "tasks/unrelated/artifacts/files"
+            other.mkdir(parents=True)
+            (other / "private.md").write_text("unrelated confidential result", encoding="utf-8")
+        return TaskOutcome.APPROVED
+
+    monkeypatch.setattr(controller, "_run_task_with_critic_loop", run_step)
+    mission_id = await manager.dispatch(prompt="pass prerequisite findings")
+    assert await controller.run_mission(mission_id) == MissionState.APPROVED
+    assert [step.slug for step in received] == ["upstream", "downstream"]
+    handed = received[1]
+    assert "Verified prerequisite findings" in handed.prompt
+    assert "research.md" in handed.prompt
+    assert "unrelated confidential result" not in handed.prompt
+    assert handed.allowed_tools == "Read"
+    assert handed.approval_risk == "external"
+    assert downstream.prompt == "dependent"

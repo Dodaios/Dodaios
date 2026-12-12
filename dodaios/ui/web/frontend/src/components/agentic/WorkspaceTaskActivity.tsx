@@ -11,9 +11,12 @@ type TaskRow = StatusRow & {
 
 /** Only app routes may be opened from a task record. Never turn a file path into a link. */
 function safeArtifactHref(href: string): string | null {
+  let decoded: string;
+  try { decoded = decodeURIComponent(href); } catch { return null; }
   const outputFile = /^\/api\/outputs\/[^/]+\/files\/tasks\/[^/]+\/artifacts\/files\/.+\/download$/;
   const orderArtifact = /^\/api\/agent-chat\/factory\/orders\/[^/]+\/artifacts\/[^/]+$/;
-  if ((!outputFile.test(href) && !orderArtifact.test(href)) || href.includes("\\") || /[?#%]/.test(href)) return null;
+  if ((!outputFile.test(decoded) && !orderArtifact.test(decoded)) || decoded.includes("\\")
+    || /[?#]/.test(href) || decoded.includes("%") || decoded.split("/").some((part) => part === "." || part === "..")) return null;
   return href;
 }
 
@@ -27,7 +30,9 @@ export function WorkspaceTaskActivity() {
   const [selected, setSelected] = useState<string | null>(null);
   const history = light?.jobs as TaskRow[] | undefined;
   const live = (light?.running ?? []).filter((row): row is TaskRow => row.kind === "job");
-  const jobs = history ?? live;
+  const jobs = history ? [...history, ...live.filter((row) => !history.some(
+    (item) => (item.job_id || item.id) === (row.job_id || row.id),
+  ))] : live;
   const byId = new Map(jobs.map((job) => [job.job_id || job.id, job]));
 
   return <div className="absolute right-3 top-3 z-40" data-testid="workspace-task-activity">
@@ -70,6 +75,7 @@ export function WorkspaceTaskActivity() {
                 </span>)}
               </div>}
               {selected === id && <div className="mt-3 space-y-2 border-t border-border pt-2 text-xs">
+                {job.summary && <p className="break-words">{job.summary}</p>}
                 {job.error && <p className="break-words text-destructive">{job.error}</p>}
                 <div><h3 className="font-medium">{t("task_activity.log")}</h3>
                   {job.events?.length ? <ol className="mt-1 space-y-1">{job.events.map((event, index) =>

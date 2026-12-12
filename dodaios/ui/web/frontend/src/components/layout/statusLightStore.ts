@@ -33,6 +33,7 @@ export interface StatusRow {
   dependency_states?: Record<string, string>;
   runner?: string;
   progress?: string;
+  summary?: string;
   error?: string;
   events?: { id?: string; message?: string }[];
   artifact_links?: { label: string; href: string }[];
