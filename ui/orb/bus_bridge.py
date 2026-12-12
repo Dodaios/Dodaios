@@ -546,7 +546,7 @@ class OrbBusBridge:
             if prompt_setter is not None:
                 prompt_setter(self._publish_prompt_mode_toggle)
             self._seed_prompt_mode()
-            # The bar's pen asks for a fresh typed chat. Same marshal.
+            # The bar opens the assistant's compact chat. Same marshal.
             compose_setter = getattr(self._orb, "set_on_compose", None)
             if compose_setter is not None:
                 compose_setter(self._publish_compose)
@@ -677,11 +677,7 @@ class OrbBusBridge:
         self._marshal_publish(coro, label="prompt-mode-pause")
 
     def _publish_compose(self) -> None:
-        """Called from the surface's UI thread when the bar's pen is clicked.
-
-        Same marshal as ``_publish_mute_toggle``. The DesktopApp raises the
-        window and the frontend opens a new chat (``ComposeRequested``).
-        """
+        """Ask the desktop shell to open or focus the bar's chat window."""
         coro = self._bus.publish(ComposeRequested(source="jarvis_bar"))
         self._marshal_publish(coro, label="compose")
 

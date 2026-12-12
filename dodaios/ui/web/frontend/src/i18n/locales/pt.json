@@ -331,6 +331,9 @@
     "nav_forward": "Avançar",
     "sidebar_show": "Mostrar a barra lateral",
     "sidebar_hide": "Ocultar a barra lateral",
+    "main_chat": "Chat principal",
+    "main_chat_open": "Abrir o chat na janela principal",
+    "main_chat_failed": "Não foi possível abrir a janela principal. Tente novamente.",
     "nav_home": "Início"
   },
   "nav": {

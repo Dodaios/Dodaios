@@ -76,6 +76,7 @@ def _fake_webview(created: list[_FakeWindow], *, fail: bool = False) -> ModuleTy
         if fail:
             raise WebViewException("runtime window creation unsupported")
         window = _FakeWindow(title, url)
+        window.options = kwargs
         window.frameless = kwargs.get("frameless", False)
         window.resizable = kwargs.get("resizable", True)
         created.append(window)
@@ -148,6 +149,64 @@ def test_open_detached_creates_titled_solo_window(monkeypatch, platform, view) -
     assert len(window.events.loaded) == 1  # injection hook
     assert len(window.events.closed) == 1  # deregistration hook
     assert app.published == [(owner, True)]
+
+
+@pytest.mark.asyncio
+async def test_bar_chat_reuses_one_compact_window_off_loop(monkeypatch) -> None:
+    import sys
+
+    from dodaios.core.events import ComposeRequested
+    from dodaios.ui.desktop_boot import BackendBoot
+
+    app = _app(monkeypatch)
+    created: list[_FakeWindow] = []
+    webview = _fake_webview(created)
+    webview.screens = [SimpleNamespace(width=1920, height=1080)]
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    boot = BackendBoot(app)
+    threads = []
+    original = app.open_detached_window
+
+    def record(view):
+        threads.append(threading.get_ident())
+        return original(view)
+
+    monkeypatch.setattr(app, "open_detached_window", record)
+    for _ in range(2):
+        await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
+    assert threading.get_ident() not in threads
+    assert len(created) == 1
+    assert "?view=quick-chat&solo=1" in created[0].url
+    options = created[0].options
+    assert (options["width"], options["height"]) == (424, 476)
+    assert options["on_top"] is True
+    assert options["min_size"] == (340, 360)
+    assert options["x"] == (1920 - 424) // 2
+    assert options["y"] + options["height"] < 1080
+    assert app._window.shown == 0
+
+
+@pytest.mark.asyncio
+async def test_bar_chat_falls_back_to_main_when_window_creation_fails(monkeypatch) -> None:
+    import sys
+
+    from dodaios.core.events import ComposeRequested
+    from dodaios.ui.desktop_boot import BackendBoot
+
+    app = _app(monkeypatch)
+    monkeypatch.setitem(sys.modules, "webview", _fake_webview([], fail=True))
+    boot = BackendBoot(app)
+    boot.heavy = SimpleNamespace(ComposeRequested=ComposeRequested)
+    published = []
+
+    async def publish(event):
+        published.append(event.source)
+        await boot._on_compose_requested(event)
+
+    boot.server = SimpleNamespace(bus=SimpleNamespace(publish=publish))
+    await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
+    assert published == ["bar_fallback"]
+    assert app._window.shown == 1
 
 
 def test_open_detached_is_idempotent_and_focuses(monkeypatch) -> None:

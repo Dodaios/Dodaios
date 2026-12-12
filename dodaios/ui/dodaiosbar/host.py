@@ -409,8 +409,7 @@ def _wire_surface_events(surface: Any) -> None:
         lambda kind, payload: emit("feedback", kind=kind, payload=payload),
     )
     _call(surface, "set_on_show_window", lambda: emit("show_window"))
-    # The bar's pen: raising the window (and the new chat) happens in the
-    # parent, where the bus and the window live.
+    # The parent owns the chat window and the event bus.
     _call(surface, "set_on_compose", lambda: emit("compose"))
     _wire_drop_forwarding()
 

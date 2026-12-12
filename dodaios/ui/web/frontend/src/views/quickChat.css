@@ -1,0 +1,16 @@
+/* No sidebar or floating pet badge to clear above the first message. */
+.quick-chat [data-select-all] {
+  padding: 1rem;
+  gap: 1rem;
+}
+
+.quick-chat .call-dock {
+  padding: 0.5rem 0.75rem 0.75rem;
+}
+
+.quick-chat [data-testid="chat-stage"][data-empty="true"] > .flex-1 {
+  min-height: 0;
+  overflow-y: auto;
+  justify-content: safe center;
+  padding: 1rem;
+}

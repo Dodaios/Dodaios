@@ -161,6 +161,8 @@ const AppshotEditorWindow = React.lazy(() =>
 installSelectAllScope();
 
 const toolView = new URLSearchParams(window.location.search).get("view");
+const isQuickChat = toolView === "quick-chat" && useEventStore.getState().solo;
+const QuickChatWindow = React.lazy(() => import("./views/QuickChatWindow"));
 const isEditorWindow = toolView === "appshot-editor";
 const CallTranscriptWindow = React.lazy(() => import("./views/CallTranscriptWindow"));
 
@@ -174,7 +176,7 @@ function renderApp(): void {
             resetKey="root"
             onRecover={() => window.location.reload()}
           >
-            <AuthGate quiet={isEditorWindow || toolView === "call-transcript"}>
+            <AuthGate quiet={isQuickChat || isEditorWindow || toolView === "call-transcript"}>
               {isEditorWindow ? (
                 <React.Suspense
                   fallback={
@@ -183,6 +185,8 @@ function renderApp(): void {
                 >
                   <AppshotEditorWindow />
                 </React.Suspense>
+              ) : isQuickChat ? (
+                <React.Suspense fallback={null}><QuickChatWindow /></React.Suspense>
               ) : toolView === "call-transcript" ? (
                 <React.Suspense fallback={null}><CallTranscriptWindow /></React.Suspense>
               ) : (

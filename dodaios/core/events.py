@@ -744,7 +744,7 @@ class VoiceSpeakerMuteChanged(Event):
 
 @dataclass(frozen=True, slots=True)
 class ComposeRequested(Event):
-    """A surface asked for a fresh typed conversation (the bar's pen control)."""
+    """A surface requested typed chat. The bar uses its own compact window."""
     source: str = ""
 
 

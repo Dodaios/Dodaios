@@ -8,6 +8,7 @@ const {
   app,
   ipcMain,
   nativeImage,
+  screen,
   shell,
 } = require("electron");
 const crypto = require("node:crypto");
@@ -310,6 +311,17 @@ function setWindowZoom(factor, view = null) {
   return zoomWebContents(targetWebContentsForView(view), factor);
 }
 
+function quickChatBounds() {
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const width = Math.min(424, area.width);
+  const height = Math.min(476, area.height);
+  return {
+    width, height, minWidth: 340, minHeight: 360, frame: false, alwaysOnTop: true,
+    x: area.x + Math.floor((area.width - width) / 2),
+    y: area.y + Math.max(0, area.height - height - 60),
+  };
+}
+
 function openDetachedWindow(view, title, urlPath) {
   if (!view || typeof view !== "string") {
     return { ok: false, reason: "unknown_view" };
@@ -317,7 +329,7 @@ function openDetachedWindow(view, title, urlPath) {
   const existing = detachedWindows.get(view);
   const fullUrl = new URL(urlPath || `/?view=${encodeURIComponent(view)}&solo=1`, APP_URL).href;
   if (existing && !existing.isDestroyed()) {
-    if (urlPath) {
+    if (urlPath && view !== "quick-chat") {
       existing.loadURL(fullUrl).catch(() => {});
     }
     if (existing.isMinimized()) existing.restore();
@@ -328,6 +340,7 @@ function openDetachedWindow(view, title, urlPath) {
   const child = new BrowserWindow({
     width: 1120,
     height: 760,
+    ...(view === "quick-chat" ? quickChatBounds() : {}),
     title: title || `${WINDOW_TITLE} — ${view}`,
     backgroundColor: THEME_BG,
     autoHideMenuBar: true,

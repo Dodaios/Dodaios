@@ -34,7 +34,12 @@ from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
 from dodaios.i18n import catalog as i18n_catalog
-from dodaios.ui.section_windows import section_window
+from dodaios.ui.section_windows import (
+    EDITOR_MIN_SIZE,
+    detached_window_options,
+    detached_window_size,
+    section_window,
+)
 
 if TYPE_CHECKING:
     from dodaios.ui.desktop_background import BackgroundStatus
@@ -103,6 +108,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 DETACHABLE_VIEWS: dict[str, str] = {
     "appshot-editor": "Appshot Editor",
     "call-transcript": "Call Transcript",
+    "quick-chat": "Chat",
     # The Jarvis X annotation editor. Never a section of the main window: it
     # opens from a capture's thumbnail card or the library, always on one
     # item (``&item=<id>``), and ONE editor window is reused — opening another
@@ -986,27 +992,6 @@ def window_restores_maximized(title: str) -> bool:
         return _placement_restores_maximized(hwnd, user32)
     except Exception:  # noqa: BLE001 - unknown state: restore as before
         return False
-
-
-def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int, int]:
-    """Opening size of a detached window.
-
-    The appshot editor opens in compact proportions: about two fifths of
-    the screen's width and a little under half its height, centred — a tool
-    window in front of the app, never one that looks like the app shrunk. It
-    never goes below the size its whole toolbar needs. Every other view keeps
-    the compact default.
-    """
-    if view != "appshot-editor" or not screen:
-        return 1100, 750
-    screen_w, screen_h = screen
-    width = min(screen_w, max(_EDITOR_MIN_SIZE[0], int(screen_w * 0.4)))
-    height = min(screen_h, max(_EDITOR_MIN_SIZE[1], int(screen_h * 0.46)))
-    return width, height
-
-
-#: The smallest appshot editor window that still shows every toolbar button.
-_EDITOR_MIN_SIZE = (900, 600)
 
 
 def _primary_screen_size(webview_module: Any) -> tuple[int, int] | None:
@@ -4118,13 +4103,10 @@ class DesktopApp:
             import webview  # noqa: PLC0415 — [desktop] extra, never module-level
 
             title = self._detached_title(view)
-            width, height = detached_window_size(view, _primary_screen_size(webview))
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
-                width=width,
-                height=height,
-                min_size=(800, 520),
+                **detached_window_options(view, _primary_screen_size(webview)),
                 resizable=True,
                 frameless=sys.platform != "darwin" and view != "call-transcript",
                 easy_drag=False,
@@ -4225,7 +4207,7 @@ class DesktopApp:
                 f"{self._url()}/?view={view}&solo=1",
                 width=width,
                 height=height,
-                min_size=_EDITOR_MIN_SIZE,
+                min_size=EDITOR_MIN_SIZE,
                 resizable=True,
                 # The warm path needs the same Cocoa controls as a cold open.
                 frameless=sys.platform != "darwin",
