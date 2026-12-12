@@ -40,6 +40,14 @@ def _include_own_work_routes(app: FastAPI) -> None:
     # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
     app.state.folio = None
     app.include_router(folio_router)
+    _include_work_resume_route(app)
+
+
+def _include_work_resume_route(app: FastAPI) -> None:
+    """Mount the work summary endpoints without growing the setup method."""
+    from ..work_resume_routes import router
+
+    app.include_router(router)
 
 
 class AppSetupMixin(_HostBase):
@@ -104,6 +112,7 @@ class AppSetupMixin(_HostBase):
         from ..deck_routes import router as deck_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
+        from ..devin_routes import router as devin_router
         from ..diagnostics_routes import router as diagnostics_router
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
@@ -115,7 +124,6 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
-        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router

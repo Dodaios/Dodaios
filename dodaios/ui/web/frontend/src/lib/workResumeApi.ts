@@ -1,0 +1,136 @@
+// Thin client for the work summary REST API
+// (dodaios/ui/web/work_resume_routes.py). Shapes mirror
+// dodaios/work_resume/service.py one-to-one; nothing here decides behaviour.
+
+export type FrontState = "needs_you" | "interrupted" | "running" | "open" | "finished";
+export type FrontKind = "coding" | "team" | "conversation" | "terminal" | "routine";
+export type QuickTab = "recent" | "progress" | "finished" | "all";
+
+export interface WorkFront {
+  key: string;
+  kind: FrontKind;
+  title: string;
+  project: string;
+  state: FrontState;
+  reason: string;
+  line: string;
+  last_activity_ms: number;
+  open: {
+    session_id?: string;
+    team_id?: string;
+    workspace_id?: string;
+    history_id?: string;
+    name?: string;
+    mission_id?: string;
+  };
+  resumable: boolean;
+  resume_via: "chat" | "team" | "pane" | "";
+  cost: "included" | "billed" | "unknown";
+  scheduled_resume_at: number | null;
+  provider: string;
+  concluded_ms: number;
+}
+
+export interface WorkSummary {
+  sections: Record<FrontState | "recently_finished", WorkFront[]>;
+  all: WorkFront[];
+  counts: Record<FrontState, number>;
+  unreadable: string[];
+  last_visit_ms: number;
+}
+
+export interface ResumeAllPreview {
+  count: number;
+  included: number;
+  billed: number;
+  unknown_cost: number;
+  scheduled_out: number;
+  unresumable: number;
+  fronts: WorkFront[];
+}
+
+export interface ResumeAllResult {
+  ok: boolean;
+  resumed?: number;
+  failed?: { key: string; error?: string; detail?: string }[];
+  scheduled_out?: number;
+  unresumable?: number;
+}
+
+export interface WorkResumeSettings {
+  ai_front_lines: {
+    enabled: boolean;
+    provider: string;
+    model: string;
+    billing: string;
+  };
+}
+
+async function json<T>(res: Response, what: string): Promise<T> {
+  if (!res.ok) {
+    let detail = `${what}-failed`;
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      /* keep the generic detail */
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+const post = (url: string, body?: unknown) =>
+  fetch(url, {
+    method: "POST",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+export function fetchWorkSummary(): Promise<WorkSummary> {
+  return fetch("/api/work-resume/summary", { cache: "no-store" }).then((r) => json<WorkSummary>(r, "summary-failed"));
+}
+
+export function fetchWorkTile(): Promise<{ count: number; needs_you: boolean }> {
+  return fetch("/api/work-resume/tile", { cache: "no-store" }).then((r) => json(r, "tile-failed"));
+}
+
+export function fetchWorkQuick(tab: QuickTab): Promise<{ tab: QuickTab; fronts: WorkFront[]; unreadable: string[] }> {
+  return fetch(`/api/work-resume/quick?tab=${tab}`, { cache: "no-store" }).then((r) => json(r, "quick-failed"));
+}
+
+export function fetchWorkNotice(): Promise<{ show: boolean; counts: Partial<Record<FrontState, number>> }> {
+  return fetch("/api/work-resume/notice", { cache: "no-store" }).then((r) => json(r, "notice-failed"));
+}
+
+export function concludeFront(key: string): Promise<{ ok: boolean }> {
+  return post("/api/work-resume/fronts/conclude", { key }).then((r) => json(r, "conclude-failed"));
+}
+
+export function reopenFront(key: string): Promise<{ ok: boolean }> {
+  return post("/api/work-resume/fronts/reopen", { key }).then((r) => json(r, "reopen-failed"));
+}
+
+export function resumeFront(key: string): Promise<{ ok: boolean }> {
+  return post("/api/work-resume/fronts/resume", { key }).then((r) => json(r, "resume-failed"));
+}
+
+export function fetchResumeAllPreview(): Promise<ResumeAllPreview> {
+  return fetch("/api/work-resume/resume-all", { cache: "no-store" }).then((r) => json(r, "resume-all-failed"));
+}
+
+export function resumeAllFronts(): Promise<ResumeAllResult> {
+  return post("/api/work-resume/resume-all", { confirm: true }).then((r) => json(r, "resume-all-failed"));
+}
+
+export function fetchWorkResumeSettings(): Promise<WorkResumeSettings> {
+  return fetch("/api/work-resume/settings", { cache: "no-store" }).then((r) => json(r, "settings-failed"));
+}
+
+export function putWorkResumeSettings(aiFrontLines: boolean): Promise<WorkResumeSettings> {
+  return fetch("/api/work-resume/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ai_front_lines: aiFrontLines }),
+  }).then((r) => json(r, "settings-failed"));
+}

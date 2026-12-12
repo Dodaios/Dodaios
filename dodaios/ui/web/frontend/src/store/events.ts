@@ -139,7 +139,11 @@ export type SectionId =
   | "factory"
   // Trust & privacy: what runs without asking (standing rules, revocable),
   // what is known and where it goes. A Settings-hub page.
-  | "trust";
+  | "trust"
+  // Work summary: every front the person left open — threads, teams,
+  // conversations, panes, routine runs — grouped by front state, with
+  // Concluir/Reabrir and Resume (docs/features/work-resume/spec.md).
+  | "work-resume";
 
 export const SECTION_IDS = [
   "chats",
@@ -189,6 +193,7 @@ export const SECTION_IDS = [
   "folio",
   "factory",
   "trust",
+  "work-resume",
 ] as const satisfies readonly SectionId[];
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -312,6 +317,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   folio: "Folio",
   factory: "Factory",
   trust: "Trust and privacy",
+  "work-resume": "Work summary",
 };
 // The i18n keys of the labels live beside this file: one table, moved out to keep this module in bounds.
 export { SECTION_LABEL_KEYS } from "./sectionLabelKeys";

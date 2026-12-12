@@ -9,7 +9,7 @@
  * A second hand-written list anywhere would be the classic drift trap (AP-4):
  * a section added here would silently never appear on the deck.
  */
-import { Bell, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
+import { Bell, History, KeyRound, Palette, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import {
   AgentsIcon,
   NodesIcon,
@@ -157,6 +157,14 @@ export const NAV_GROUPS: NavItem[][] = [
       labelKey: "nav.factory",
       icon: FactoryIcon,
       fallbackLabel: "Factory",
+    },
+    // Work summary — every front left open, grouped by what needs the person
+    // (docs/features/work-resume/spec.md).
+    {
+      id: "work-resume",
+      labelKey: "nav.work_resume",
+      icon: History,
+      fallbackLabel: "Work summary",
     },
     // The compact catalog opens on Plugins; direct section navigation selects
     // its corresponding tab and keeps this shared row highlighted.

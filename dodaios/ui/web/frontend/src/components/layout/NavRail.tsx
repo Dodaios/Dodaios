@@ -12,6 +12,8 @@ import { AssistantRow, openAssistantConversation } from "@/components/layout/Ass
 import { RAIL_BUTTON, RAIL_BUTTON_ON, RAIL_GLYPH } from "@/components/layout/railStyles";
 
 import { useRailNotices } from "./railNotices";
+import { ResumeTile } from "@/components/workresume/ResumeTile";
+import { FirstOpenNotice } from "@/components/workresume/FirstOpenNotice";
 
 // Logos, faces and the reconnect sign-in: fetched when the first notice shows.
 const RailNoticeTiles = lazy(() => import("./RailNoticeTiles"));
@@ -142,7 +144,13 @@ export function NavRail({ railed = false }: {
           })}
         </ul>
       </nav>
+      {/* The work summary's door: always there, badge = fronts not Finished. */}
+      <div className="flex flex-col items-center gap-1.5">
+        <Divider />
+        <ResumeTile />
+      </div>
       <RailNotices />
+      <FirstOpenNotice />
     </div>
   );
 }
