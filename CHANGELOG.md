@@ -9,7 +9,17 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The assistant now uses the name Dodaios in chat, calls and exports. Your wake phrase still activates voice.
+- The built-in marketplace now focuses on developer tools. Older built-in marketing, music and productivity entries no longer appear in the default catalog. Custom local and community entries are preserved.
+- Voice calls use the current live sessions. If you previously used the retired realtime engine, select a supported live provider in voice settings.
+
 ### Added
+
+- Review pull requests, inspect local commits and schedule recurring prompts from the coding workspace.
+- Run Aurora Harbor from the source checkout as a separate viewer. See [the setup guide](Harbor/Harbor.md) for the required Unreal Engine editor and build tools.
+- Review editable message drafts in chat and navigate local image attachments in a gallery.
 
 - Move a coding thread between this computer and SSH computers while it works, and keep the agent's own conversation instead of starting over from a summary (#2393)
 - Add the learning book: one page for everything the assistant learned and changed across its four learning loops, filtered by loop and paged without loss (#2369, #2387)
