@@ -19,13 +19,28 @@ NEW_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAInew personal-jarvis@test"
 OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
+def _shell_env(home: Path) -> dict[str, str]:
+    env = {
+        "HOME": str(home),
+        "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
+    }
+    if os.name == "nt":
+        # The shell and each utility must see the same path. On Windows,
+        # a drive-qualified HOME can be translated differently in a child.
+        env.update(HOME=".", USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
+        if "SystemRoot" in os.environ:
+            env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
 def _run(home: Path) -> None:
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
-        env={
-            "HOME": str(home),
-            "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
-        },
+        cwd=home,
+        env=_shell_env(home),
+        # Do not inherit the Windows test runner's redirected file handles.
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
         check=True,
         encoding="utf-8",
         creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -51,3 +66,16 @@ def test_planting_twice_adds_the_key_once(tmp_path: Path) -> None:
     _run(tmp_path)
 
     assert _lines(tmp_path) == [NEW_KEY]
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b""])
+def test_existing_key_is_preserved_with_any_line_ending(tmp_path: Path, ending: bytes) -> None:
+    folder = tmp_path / ".ssh"
+    folder.mkdir()
+    target = folder / "authorized_keys"
+    original = NEW_KEY.encode() + ending
+    target.write_bytes(original)
+
+    _run(tmp_path)
+
+    assert target.read_bytes() == original
