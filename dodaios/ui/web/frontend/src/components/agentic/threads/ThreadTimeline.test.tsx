@@ -674,6 +674,27 @@ describe("model fallback line", () => {
   });
 });
 
+describe("network resume notices", () => {
+  it("renders waiting and resumed notices as quiet status pills", () => {
+    const waiting: NoticeItem = {
+      type: "notice", id: "net-1", kind: "network_waiting", text: "Connection lost — waiting for internet to return before continuing…",
+      agentName: "", agentId: "", status: "", tsMs: 1, resolved: "",
+      data: { kind: "network_waiting", runner: "claude-cli", attempt: 1 },
+    };
+    const resumed: NoticeItem = {
+      ...waiting, id: "net-2", kind: "network_resumed", text: "Internet connection is back — continuing automatically.",
+      data: { kind: "network_resumed", runner: "claude-cli", offline_seconds: 12 },
+    };
+    render(<ThreadTimeline items={[turn([{ kind: "text", id: "a", text: "Working..." }]), waiting, resumed]} sessionId="s1" bottomInset={0} />);
+    const waitEl = screen.getByTestId("network-waiting-notice");
+    const resumeEl = screen.getByTestId("network-resumed-notice");
+    expect(waitEl.getAttribute("role")).toBe("status");
+    expect(resumeEl.getAttribute("role")).toBe("status");
+    expect(waitEl.textContent).toContain("waiting for internet");
+    expect(resumeEl.textContent).toContain("continuing automatically");
+  });
+});
+
 describe("a picture sent with a message", () => {
   it("opens in full on a click", () => {
     const sent = { type: "user" as const, id: "u1", text: "look at this", tsMs: 1,

@@ -8097,6 +8097,8 @@
     "compacted_from": "对话已从 {before} tokens 压缩",
     "cleared": "对话已清空",
     "runner_switched": "已从 {from} 切换到 {to}",
+    "network_waiting": "连接已断开 — 正在等待网络恢复…",
+    "network_resumed": "网络已恢复 — 正在自动继续",
     "compaction_failed": "无法压缩对话",
     "compaction_hint": "上下文窗口已满：智能体总结了到目前为止的对话，并基于该总结继续工作。",
     "compaction_manual_hint": "应你的要求，智能体总结了到目前为止的对话，并基于该总结继续工作。",

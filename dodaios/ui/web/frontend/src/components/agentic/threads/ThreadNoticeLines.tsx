@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { ArrowLeftRight, MoveRight, RotateCcw } from "lucide-react";
+import { ArrowLeftRight, MoveRight, RotateCcw, Wifi, WifiOff } from "lucide-react";
 import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
 import { RUNNER_SWITCHED, type NoticeItem, type TimelineItem } from "@/components/agentchat/reduce";
@@ -50,6 +50,10 @@ export const THREAD_MOVED_KIND = "thread_moved";
 
 export const CHECKPOINT_REVERTED_KIND = "checkpoint_reverted";
 
+/** Thread notices emitted while waiting for internet connectivity and upon auto-resume (`network_resume.py`). */
+export const NETWORK_WAITING_KIND = "network_waiting";
+export const NETWORK_RESUMED_KIND = "network_resumed";
+
 /**
  * Drop notices that belong outside the thread transcript.
  * Queued follow-ups live exclusively in the composer's QueuedMessages tray.
@@ -65,6 +69,9 @@ export function quietNoticeLine(item: NoticeItem): ReactElement | null {
   if (item.kind === RUNNER_SWITCHED) return <RunnerSwitchedLine item={item} />;
   if (item.kind === THREAD_MOVED_KIND) return <ThreadMovedLine item={item} />;
   if (item.kind === CHECKPOINT_REVERTED_KIND) return <CheckpointRevertedLine item={item} />;
+  if (item.kind === NETWORK_WAITING_KIND || item.kind === NETWORK_RESUMED_KIND) {
+    return <NetworkResumeLine item={item} />;
+  }
   return null;
 }
 
@@ -159,6 +166,33 @@ export function ThreadMovedLine({ item }: { item: NoticeItem }) {
       <span className="min-w-0 max-w-[85%] text-balance rounded-2xl border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
         <MoveRight aria-hidden className={cn("me-1.5 inline h-3 w-3 align-[-2px]", failed ? "text-warning" : "text-accent")} />
         {threadMovedText(item, t)}
+      </span>
+      <span aria-hidden className="h-px flex-1 bg-border/80" />
+    </div>
+  );
+}
+
+/** Quiet inline divider pill when a turn pauses offline or resumes automatically once internet returns. */
+export function NetworkResumeLine({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const waiting = item.kind === NETWORK_WAITING_KIND;
+  const label = waiting
+    ? (t("thread_turn.network_waiting") || item.text)
+    : (t("thread_turn.network_resumed") || item.text);
+  return (
+    <div
+      data-testid={waiting ? "network-waiting-notice" : "network-resumed-notice"}
+      role="status"
+      className="flex items-center gap-3 py-1 text-xs text-muted-foreground"
+    >
+      <span aria-hidden className="h-px flex-1 bg-border/80" />
+      <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
+        {waiting ? (
+          <WifiOff aria-hidden className="h-3 w-3 shrink-0 text-warning" />
+        ) : (
+          <Wifi aria-hidden className="h-3 w-3 shrink-0 text-accent" />
+        )}
+        <span className="truncate">{label}</span>
       </span>
       <span aria-hidden className="h-px flex-1 bg-border/80" />
     </div>

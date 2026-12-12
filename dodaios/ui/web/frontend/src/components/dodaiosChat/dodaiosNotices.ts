@@ -26,6 +26,8 @@ const PRESERVED_NOTICE_KINDS: ReadonlySet<string> = new Set([
   AGENT_RESULT_KIND,
   "reminder_due",
   "proactive_insight",
+  "network_waiting",
+  "network_resumed",
 ]);
 
 /**

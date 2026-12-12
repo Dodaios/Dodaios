@@ -8097,6 +8097,8 @@
     "compacted_from": "Conversation compacted from {before} tokens",
     "cleared": "Conversation cleared",
     "runner_switched": "Switched from {from} to {to}",
+    "network_waiting": "Connection lost — waiting for internet to return…",
+    "network_resumed": "Internet connection is back — continuing automatically",
     "compaction_failed": "Could not compact the conversation",
     "compaction_hint": "The context window was full: the agent summarised the conversation so far and carries on from that summary.",
     "compaction_manual_hint": "On request, the agent summarised the conversation so far and carries on from that summary.",
