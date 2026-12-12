@@ -13,6 +13,8 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
 5. the choice: by default ``Folio._next()`` (sealed first, then ``_free`` and
    ``choice.choose``); a baseline policy replaces only the last part;
 6. ``Folio._begin``: the run is opened and its first journal line says why;
+   a run Folio chose by itself is written into its decision log
+   (``DecisionLog.record``), with what it could have chosen;
 7. ``builder._start``: the run's worktree is made and the coding agent (a
    ``FakeThread``) is sent the prompt Folio's own code composes: the lessons
    ``store.recall`` picks, what earlier runs established, the checks Folio
@@ -237,6 +239,9 @@ class Trace:
     moves: list[tuple[str, str, str, str]] = field(default_factory=list)
     #: Every change the judge looked at.
     judged: list[Judgement] = field(default_factory=list)
+    #: Per run Folio chose by itself: the proposals ``Folio._free`` admitted at the moment
+    #: of the choice, in its order, read again (what the decision log must hold, #2347).
+    offered: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: Per project and area: the checks a merged change passed, in the order of the merges,
     #: with the cell whose change it was (the truth the reusable-check claims read).
     proven: dict[tuple[str, str], dict[str, CellKey]] = field(default_factory=dict)
@@ -641,7 +646,12 @@ class World:
         by_id = {p.id: p for p in proposals}
         levels = {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
         why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
+        admitted = self._admitted(chosen.at_ms) if chosen.among else None
         run = self.folio._begin(proposal, project, why)
+        # ``Folio._tick``: Folio's own choice is written down with what it could have chosen.
+        self.folio.decisions.record(chosen, run)
+        if admitted is not None:
+            self.trace.offered[run.id] = admitted
         name, cell = self.names[project.key], record.cell_of(proposal)
         truth = self.truths[name]
         spec = truth.cells[cell]
@@ -682,6 +692,16 @@ class World:
         if start.outcome == "blocked":
             start.outcome, start.blocked = "failed", stored.note
         return (name, cell)
+
+    def _admitted(self, stamp: int) -> tuple[str, ...]:
+        """What ``Folio._next`` chose among at ``stamp``, read again from the store before
+        the run opens (nothing has written to it since the choice)."""
+        projects = [p for p in self.store.projects() if p.enabled and not p.blocked]
+        return tuple(
+            candidate.proposal.id
+            for place, project in enumerate(projects)
+            for candidate in self.folio._free(project, place, stamp)
+        )
 
     async def _open(self, run: Run, proposal: Proposal, project: Project) -> str:
         """``builder._start``: the worktree, the coding thread, and the prompt it was sent."""

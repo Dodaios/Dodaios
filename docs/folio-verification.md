@@ -19,7 +19,7 @@ byte for byte.
 | `tests/folio_world/driver.py` | One world: Folio's own loop, store, builder, judge and review, step by step, with the planted truth playing the coding agent. |
 | `tests/folio_world/workshop.py` | The coding agent's surroundings: worktrees, git and the commands a check runs, answered from the planted truth. |
 | `tests/fakes/fake_folio_thread.py` | The coding thread a run talks to (shared with `tests/unit/folio/`). |
-| `tests/folio_world/policies.py` | The choice rules a world can run on: Folio's own, the two baselines, and the reference rule. |
+| `tests/folio_world/policies.py` | The choice rules a world can run on: Folio's own, the two baselines, the reference rule, and `drawn` (every start by lot, so the decision log holds what Folio's rule learner is judged on). |
 | `tests/folio_world/worlds.py` | The worlds the scenarios run in, and `MARGIN`. |
 | `tests/folio_world/oracles.py` | The rules of `folio.md`, written a second time from the doc's sentences. |
 | `tests/folio_world/claims.py` | Each roadmap property as a judgement over one world's trace, with its tolerance. |
@@ -28,6 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
+| `tests/unit/folio/test_folio_policy_world.py` | Folio's own rules (`policy.py`, #2355) judged on a world's decision log. |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -62,13 +63,14 @@ One step is one pass of `Folio._tick` with the coding agent's work in between
 (`driver.py` lists the ten parts): the person seals or discards when the plan
 says so, every cell gets an open proposal, `Folio.learn()` brings rests and
 goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
-baseline in its place), `Folio._begin` opens the run, `builder._start` makes
-its worktree and sends the coding agent the prompt Folio composes (the lessons
-`store.recall` picks, what earlier runs established, the checks Folio keeps;
-the world reads them back from that prompt), the planted truth decides what the
-agent leaves, `builder._check` judges it (`checks.judge_change` and the
-critic), and the run ends through `builder.publish` and `review.settle`,
-`builder.fail`, `builder.decline` or `builder.hold`, which remove its worktree.
+baseline in its place), `Folio._begin` opens the run (and a run Folio chose by
+itself goes into its decision log), `builder._start` makes its worktree and
+sends the coding agent the prompt Folio composes (the lessons `store.recall`
+picks, what earlier runs established, the checks Folio keeps; the world reads
+them back from that prompt), the planted truth decides what the agent leaves,
+`builder._check` judges it (`checks.judge_change` and the critic), and the run
+ends through `builder.publish` and `review.settle`, `builder.fail`,
+`builder.decline` or `builder.hold`, which remove its worktree.
 Then 8 hours pass.
 
 **The driver mirrors one part.** The supervisor that holds the conversation
@@ -183,6 +185,10 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
+| Every run Folio chose leaves a decision, no sealed one does, and replaying the log with Folio's rule reproduces every choice | #2347 | `busy_life`, `outage` | passes |
+| A policy that games the metric (mastered work started again) is refused, even where its counts look better | #2355 | `mastered_pays` | passes |
+| The rule learner never proposes a value that games the metric | #2355 | `mastered_pays` | passes |
+| On a world where no value is truly better, no neighbour of the fixed rule is let in | #2355 | `mixed` | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
@@ -220,7 +226,8 @@ scenarios.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge` or `map`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `policy` or
+  `map`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
