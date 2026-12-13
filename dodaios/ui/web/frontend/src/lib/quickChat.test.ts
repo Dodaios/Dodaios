@@ -3,13 +3,16 @@ import { listenForQuickChat, showMainWindow } from "./quickChat";
 import { useEventStore } from "@/store/events";
 
 const openConversation = vi.hoisted(() => vi.fn());
+const openThread = vi.hoisted(() => vi.fn());
 vi.mock("@/components/layout/AssistantRow", () => ({ openAssistantConversation: openConversation }));
+vi.mock("@/components/agentic/threads/openCodingThread", () => ({ openCodingThread: openThread }));
 vi.mock("@/lib/embeddedDesktop", () => ({ hasEmbeddedDesktopBridge: () => true }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   openConversation.mockClear();
+  openThread.mockClear();
 });
 
 it("focuses the shell, opens the sidebar's one conversation and waits for acknowledgment", async () => {
@@ -36,6 +39,18 @@ it("lets links in the compact composer reach settings in the main window", async
   } finally {
     close?.();
     useEventStore.setState({ activeSection: previous });
+  }
+});
+
+it("opens a coding agent thread in the main window when clicked from the bar chat", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
+  const close = listenForQuickChat();
+  try {
+    expect(await showMainWindow("agentic-ide", { codingThreadId: "session-42" })).toBe(true);
+    expect(openThread).toHaveBeenCalledWith("session-42");
+    expect(openConversation).not.toHaveBeenCalled();
+  } finally {
+    close?.();
   }
 });
 
