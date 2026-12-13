@@ -23,7 +23,7 @@
  * components/VoiceIndicator.tsx). Transcribing is neutral: the microphone is
  * closed and nothing is being heard any more.
  */
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Square } from "lucide-react";
 
 import { useT } from "@/i18n";
@@ -66,7 +66,7 @@ export function formatElapsed(ms: number): string {
  * right follows the live level at once and rises softly into it; the bar
  * leaving on the left fades out under the edge mask.
  */
-function Waveform() {
+const Waveform = memo(function Waveform() {
   const rowRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
@@ -93,7 +93,7 @@ function Waveform() {
     const tick = (now: number) => {
       const dt = Math.min(100, Math.max(0, now - lastFrame));
       lastFrame = now;
-      const level = readVoiceInputLevel(now);
+      const level = readVoiceInputLevel();
       // Hold the loudest sample of each step, so a short syllable between two
       // steps still shows up as a bar instead of being skipped.
       peak = Math.max(peak, level);
@@ -141,13 +141,12 @@ function Waveform() {
           <span
             key={i}
             className="h-full w-[2px] shrink-0 origin-center rounded-full bg-success"
-            style={{ transform: `scaleY(${REST})` }}
           />
         ))}
       </span>
     </span>
   );
-}
+});
 
 export interface DictationButtonProps {
   dictating: boolean;
