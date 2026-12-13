@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [7.0.0] — 2026-12-13
+
 ### Upgrade notes
 
 - The assistant now uses the name Dodaios in chat, calls and exports. If wake listening is enabled, the offline detector responds to "Dodaios". Changing versions does not turn listening on.
