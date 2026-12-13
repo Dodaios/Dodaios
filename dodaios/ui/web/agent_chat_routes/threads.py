@@ -286,8 +286,8 @@ async def get_session(
         None, ge=1, description="Only events before this sequence number (for paging backwards)."
     ),
 ) -> dict[str, Any]:
-    svc = _r._service(request)
-    session = svc.store.get_session(session_id)
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     if session.surface in ("jarvis", "society"):
@@ -332,7 +332,7 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     )
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
@@ -367,7 +367,7 @@ async def get_context_window(
     from dodaios.agent_chat.thread_sessions import split_fork
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)

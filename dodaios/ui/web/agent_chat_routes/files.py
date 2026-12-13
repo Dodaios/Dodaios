@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -270,7 +271,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
     if svc is None:
         await ws.close(code=1011, reason="agent chat not ready")
         return
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         await ws.close(code=4404, reason="session not found")
         return
@@ -295,8 +296,17 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)
         d["pending_questions"] = svc.pending_questions(session_id)
-        await ws.send_json({"type": "snapshot", "session": d, "events": events})
+        # A long history can be many megabytes. Keep the same text frame as
+        # send_json, without serializing every tool result on the serving loop.
+        snapshot = await asyncio.to_thread(
+            json.dumps,
+            {"type": "snapshot", "session": d, "events": events},
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        await ws.send_text(snapshot)
         last_seq = events[-1]["seq"] if events else after
+        del snapshot, events
 
         async def _reader() -> None:
             # The client sends nothing meaningful; reading detects the close.

@@ -11,6 +11,7 @@ the executor fetches transcript confidence + wake age and decides whether
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import logging
 import time
@@ -617,6 +618,21 @@ class ToolExecutor:
             },
         )
 
+    @staticmethod
+    async def _allows_read(tool: Tool, args: dict[str, Any]) -> bool:
+        from dodaios.core.tool_read_only import allows_read
+
+        if getattr(tool, "policy_reads_catalog", False) is True:
+            return await asyncio.to_thread(allows_read, tool, args)
+        return allows_read(tool, args)
+
+    async def _evaluate_policy(self, tool: Tool, args: dict[str, Any]) -> Any:
+        # A first app action can build the entire OpenAPI catalog. Preserve
+        # the same decision and exception path without stalling every socket.
+        if getattr(tool, "policy_reads_catalog", False) is True:
+            return await asyncio.to_thread(self._evaluator.evaluate, tool, args)
+        return self._evaluator.evaluate(tool, args)
+
     async def _execute_gated(
         self,
         tool: Tool,
@@ -633,9 +649,7 @@ class ToolExecutor:
         t_start = time.perf_counter()
 
         if (config_snapshot or {}).get("chat_read_only"):
-            from dodaios.core.tool_read_only import allows_read
-
-            if not allows_read(tool, args):
+            if not await self._allows_read(tool, args):
                 await self._bus.publish(ActionDenied(
                     trace_id=tid,
                     call_id=trail["id"],
@@ -660,7 +674,7 @@ class ToolExecutor:
 
         # 1. Evaluate
         try:
-            decision = self._evaluator.evaluate(tool, args)
+            decision = await self._evaluate_policy(tool, args)
         except ActionBlocked as exc:
             trail["blocked"] = True
             await self._bus.publish(ActionDenied(
@@ -978,7 +992,7 @@ class ToolExecutor:
         if amendment is not None and needs_confirm:
             new_args, edit_changes = amendment
             try:
-                self._evaluator.evaluate(tool, new_args)
+                await self._evaluate_policy(tool, new_args)
             except ActionBlocked as exc:
                 await self._bus.publish(ActionDenied(
                     trace_id=tid,

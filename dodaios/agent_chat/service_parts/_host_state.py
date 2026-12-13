@@ -45,6 +45,7 @@ class AgentChatHostState:
     _credentials: CredentialRequests
     _default_cwd: Callable[[], str]
     _deny_feedback: dict[tuple[str, str], str]
+    _event_listeners: list[Callable[[str, dict[str, Any]], None]]
     _held_for_reattach: set[str]
     _mirrored_voice_turns: set[str]
     _narrow_rules: dict[str, list[dict[str, str]]]
@@ -58,6 +59,7 @@ class AgentChatHostState:
     _subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]]
     _tool_always: dict[str, set[str]]
     _unanswered: dict[tuple[str, str, str], str]
+    _vault_owners: dict[str, str | None]
     _voice_call_chats: dict[str, str]
     store: AgentChatStore
 

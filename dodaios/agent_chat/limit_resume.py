@@ -173,20 +173,50 @@ def retry_prompt(provider_label: str, model_label: str) -> str:
 # ------------------------------------------------------------- eligibility
 
 
-def observe_turn_finished(service: Any, session_id: str, event: dict[str, Any]) -> None:
+def observe_turn_finished(
+    service: Any,
+    session_id: str,
+    event: dict[str, Any],
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> None:
     """A finished turn may arm a pending resume. Never raises into the chat."""
     try:
-        _observe(service, session_id, event)
+        _observe(service, session_id, event, loop=loop)
     except Exception:  # noqa: BLE001  # broad-except: a resume offer must never cost the turn it describes
         log.debug("limit resume: could not observe %s", session_id, exc_info=True)
 
 
-def _observe(service: Any, session_id: str, event: dict[str, Any]) -> None:
+def _schedule_observe_task(
+    target_loop: asyncio.AbstractEventLoop,
+    coro_factory: Any,
+    *,
+    threadsafe: bool,
+) -> None:
+    def _spawn() -> None:
+        task = target_loop.create_task(coro_factory())
+        task.add_done_callback(_log_consider_failure)
+
+    if threadsafe:
+        target_loop.call_soon_threadsafe(_spawn)
+    else:
+        _spawn()
+
+
+def _observe(
+    service: Any,
+    session_id: str,
+    event: dict[str, Any],
+    *,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> None:
     payload = event.get("payload") or {}
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:  # no running loop (sync caller, tests): nothing armed
-        return
+    threadsafe = loop is not None
+    if loop is None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # no running loop (sync caller, tests): nothing armed
+            return
     turn_id = str(payload.get("turn_id") or "")
     # A waiting auto-retry absorbs every finished turn of its conversation:
     # the try's own outcome advances the loop, and a refused turn of the
@@ -197,10 +227,11 @@ def _observe(service: Any, session_id: str, event: dict[str, Any]) -> None:
         except Exception:  # noqa: BLE001  # broad-except: the read must not break the chat
             row = None
         if rty.is_retry(row):
-            task = loop.create_task(
-                _retry_turn_finished(service, session_id, row, payload)
+            _schedule_observe_task(
+                loop,
+                lambda: _retry_turn_finished(service, session_id, row, payload),
+                threadsafe=threadsafe,
             )
-            task.add_done_callback(_log_consider_failure)
             return
     if str(payload.get("status") or "") == "cancelled":
         return
@@ -209,10 +240,11 @@ def _observe(service: Any, session_id: str, event: dict[str, Any]) -> None:
         return  # an answered turn: nothing to resume
     if not enabled():
         return
-    task = loop.create_task(
-        _consider(service, session_id, str(payload.get("turn_id") or ""), error)
+    _schedule_observe_task(
+        loop,
+        lambda: _consider(service, session_id, str(payload.get("turn_id") or ""), error),
+        threadsafe=threadsafe,
     )
-    task.add_done_callback(_log_consider_failure)
 
 
 def _log_consider_failure(task: asyncio.Task[None]) -> None:

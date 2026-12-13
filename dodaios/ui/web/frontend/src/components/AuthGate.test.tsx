@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthGate } from "./AuthGate";
 import { useI18nStore } from "@/i18n";
 
+vi.mock("@/hooks/usePets", () => ({
+  useActivePet: () => null,
+}));
+
 function response(status: number): Response {
   return { ok: status >= 200 && status < 300, status } as Response;
 }
@@ -49,6 +53,22 @@ describe("AuthGate", () => {
 
     expect(screen.getByText("Starting up…")).toBeTruthy();
     expect(screen.queryByText("Application")).toBeNull();
+  });
+
+  it("releases the splash without animation frames only after access settles", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    let answer!: (result: Response) => void;
+    const pending = new Promise<Response>((resolve) => { answer = resolve; });
+    vi.stubGlobal("fetch", vi.fn(() => pending));
+    render(<AuthGate><div>Application</div></AuthGate>);
+    await act(async () => { vi.advanceTimersByTime(4000); });
+    expect(document.getElementById("jarvis-boot-splash")).toBeTruthy();
+    expect(screen.queryByText("Application")).toBeNull();
+    await act(async () => { answer(response(200)); });
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    expect(document.getElementById("jarvis-boot-splash")).toBeNull();
+    expect(screen.getByText("Application")).toBeTruthy();
   });
 
   it("renders the application when the session cookie is authorized", async () => {

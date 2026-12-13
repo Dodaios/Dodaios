@@ -2463,6 +2463,13 @@ class DesktopApp:
 
             return NullOverlay()
         if style == "jarvis_bar":
+            if sys.platform == "win32":
+                # Keep pointer events and animation independent of backend GIL stalls.
+                hosted = self._build_hosted_surface(
+                    style, gate_until_voice_ready=gate_until_voice_ready
+                )
+                if hosted is not None:
+                    return hosted
             from dodaios.ui.dodaiosbar import JarvisBarOverlay
 
             # The startup gate is stronger than merely starting withdrawn: early
@@ -2515,7 +2522,12 @@ class DesktopApp:
                 return None
             # The host imports its renderer before it reports ready; give a
             # cold interpreter more room than the 3 s default.
-            surface.start_in_thread(timeout=10.0)
+            # A startup-gated Windows bar warms up alongside voice. The host
+            # receives its initial state before it can reveal the window.
+            if sys.platform == "win32" and style == BAR_STYLE:
+                surface.start_in_thread(timeout=0.0)
+            else:
+                surface.start_in_thread(timeout=10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
             return None
@@ -3027,6 +3039,15 @@ class DesktopApp:
                 )
             last_completed = time.monotonic()
 
+    def _release_voice_boot_waiters(self) -> None:
+        """Skip the wake timeout if no detector will ever send a ready signal."""
+        from dodaios.core import runtime_refs
+
+        gate = getattr(self, "_wake_model_loaded", None)
+        if gate is not None:
+            gate.set()
+        runtime_refs.signal_wake_model_ready()
+
     async def _start_speech_and_orb(
         self,
         loop: asyncio.AbstractEventLoop,
@@ -3051,6 +3072,7 @@ class DesktopApp:
         if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
             from loguru import logger
 
+            self._release_voice_boot_waiters()
             logger.info("Voice stack disabled via JARVIS_VOICE=0.")
             return
 
@@ -3773,48 +3795,10 @@ class DesktopApp:
                     _upgrade_wake_model_bg(), name="wake-model-turbo-upgrade"
                 )
         except Exception as exc:  # noqa: BLE001
-            from loguru import logger
+            from dodaios.ui.desktop_boot import report_voice_init_failure
 
-            # FAIL-LOUD (2026-05-28 "Hey Jarvis silently dead" incident): a
-            # fatal speech-pipeline init crash used to degrade to a SILENT
-            # warning, so voice went dead with no signal at all. Degrading is
-            # still allowed (cloud-first: the app must not die without a mic),
-            # but never silently — ERROR-level log PLUS an audible disconnect
-            # tone so a voice-first user notices immediately. AD-OE6 ("zero
-            # silent drops").
-            logger.opt(exception=exc).error(
-                "VOICE OFFLINE — Speech-Pipeline crashed at startup; "
-                "the wake word will not respond until restart."
-            )
-            try:
-                from dodaios.audio.alerts import play_voice_offline_alert
-
-                loop.create_task(
-                    play_voice_offline_alert(self.cfg.audio.output_device or None),
-                    name="voice-offline-alert",
-                )
-            except Exception:  # noqa: BLE001 — the alert must never crash boot
-                logger.debug("could not schedule voice-offline alert", exc_info=True)
-            # UI un-stick (permanent "Getting ready to listen" bug): the frontend's
-            # startup banner + top-left "STARTING…" status clear ONLY when a
-            # VoiceBootStatus(ready=True) is published. A crash in pipeline
-            # construction here would otherwise publish NO status at all (warm-up
-            # never runs), so the banner sticks forever even though the user can
-            # already type. Voice is genuinely offline, so emit ready=True with an
-            # honest "voice_unavailable" detail to release the UI — text works,
-            # voice does not until restart. Guarded so the un-stick never re-crashes
-            # boot. (A slower, pipeline-independent backstop also lives in the
-            # WebServer's voice-ready watchdog for the warm-up-hang case.)
-            try:
-                from dodaios.core.events import VoiceBootStatus as _VBS
-
-                if bus is not None:
-                    loop.create_task(
-                        bus.publish(_VBS(ready=True, detail="voice_unavailable")),
-                        name="voice-offline-ready-signal",
-                    )
-            except Exception:  # noqa: BLE001 — the un-stick must never crash boot
-                logger.debug("could not publish voice-unavailable ready signal", exc_info=True)
+            self._release_voice_boot_waiters()
+            report_voice_init_failure(self, loop, bus, exc)
 
     def _install_focus_route(self, server: WebServer) -> None:
         """Replaces the placeholder ``/api/window/focus`` with a real call.
@@ -4398,8 +4382,9 @@ class DesktopApp:
             "height": 800,
             "min_size": (900, 600),
             "resizable": True,
-            # Keep Cocoa's real close/minimize/zoom controls on every main window.
-            "frameless": sys.platform != "darwin",
+            # Keep native Windows resize hit testing outside the WebView2
+            # client area, and preserve the native controls on macOS.
+            "frameless": sys.platform not in {"darwin", "win32"},
             "easy_drag": False,
             "confirm_close": False,
             "background_color": self._window_background(),
@@ -4417,7 +4402,8 @@ class DesktopApp:
         # A `loaded` hook, not `func`: pywebview forgets DOM handlers on every
         # page load, and the UI reloads itself after each frontend build.
         self._window.events.loaded += lambda w=self._window: self._register_native_drop(w)
-        self._arm_window_frame(self._window)
+        if self._window.frameless:
+            self._arm_window_frame(self._window)
         if sys.platform == "win32":
             self._window.events.shown += self._park_browser_panel_window
 

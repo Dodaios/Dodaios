@@ -175,10 +175,26 @@ def _scripted(source: str, folder: str) -> Iterator[Command]:
             yield Command(text, None)
 
 
-def commands(run: ToolRun, folder: str) -> Iterator[Command]:
+_SHELL_QUOTING = str.maketrans("", "", "'\"\\")
+
+
+def _relevant(command: Any, looking_for: str) -> bool:
+    # A history read can include thousands of long shell invocations. Avoid
+    # filesystem resolution and shell tokenization for unrelated commands.
+    # An outer shell can join quoted/escaped fragments. Scripts and argv
+    # arrays keep their full parser, including escaped script literals.
+    if looking_for and isinstance(command, str) and command.isascii():
+        simple = command.lower().translate(_SHELL_QUOTING)
+        return looking_for in simple or "agent_land.py" in simple
+    return True
+
+
+def commands(run: ToolRun, folder: str, *, looking_for: str = "") -> Iterator[Command]:
     """The command lines one tool call ran; none for a call that ran none."""
     arguments = run.arguments
     command = next((arguments[key] for key in _COMMAND_KEYS if arguments.get(key)), None)
+    if not _relevant(command, looking_for):
+        return
     named = next((found for key in _FOLDER_KEYS if (found := arguments.get(key))), None)
     named = named if isinstance(named, str) else ""
     ran_in = str((Path(folder) / named).resolve()) if named else folder
@@ -266,6 +282,9 @@ def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[
 
     The folder is None where neither the record nor the command line names it.
     """
+    # The non-POSIX lexer below only strips surrounding quotes.
+    if "git" not in command and "agent_land.py" not in command:
+        return []
     chain = _simple_commands(command)
     cwd = Path(folder) if folder else None
     calls = []

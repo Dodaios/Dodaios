@@ -90,6 +90,16 @@ class EventsMixin(_HostBase):
 
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
+    async def _event_vault_owner(self, session_id: str) -> str | None:
+        """Only a cold, non-society chat needs to look up its session on disk."""
+        if session_id.startswith("society:"):
+            return self._vault_owner(session_id)
+        owners = getattr(self, "_vault_owners", {})
+        if session_id in owners:
+            return owners[session_id]
+        async with self._publish_lock(session_id):
+            return await asyncio.to_thread(self._vault_owner, session_id)
+
     def _is_lead_chat(self, session_id: str) -> bool:
         try:
             from dodaios.agent_chat.lead import SURFACE
@@ -125,9 +135,7 @@ class EventsMixin(_HostBase):
             from dodaios.society.surface import agent_id_of
 
             return agent_id_of(session_id)
-        owners: dict[str, str | None] | None = getattr(self, "_vault_owners", None)
-        if owners is None:
-            owners = self._vault_owners = {}
+        owners: dict[str, str | None] = self.__dict__.setdefault("_vault_owners", {})
         if session_id in owners:
             return owners[session_id]
         try:
@@ -143,14 +151,15 @@ class EventsMixin(_HostBase):
 
             owner = LEAD_AGENT_ID
         if len(owners) > 4096:
-            owners.clear()
+            # A worker may still be reading the old dictionary.
+            owners = self._vault_owners = {}
         owners[session_id] = owner
         return owner
 
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
-        owner = self._vault_owner(session_id)
+        owner = await self._event_vault_owner(session_id)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
         payload = event.get("payload") or {}
@@ -173,7 +182,7 @@ class EventsMixin(_HostBase):
             )
             from dodaios.core.paths import repo_root, resolve_outputs_root
 
-            session = self.store.get_session(session_id)
+            session = await asyncio.to_thread(self.store.get_session, session_id)
             if session is not None:
                 try:
                     expanded = await asyncio.to_thread(
@@ -215,16 +224,29 @@ class EventsMixin(_HostBase):
         time: the Dodaios Bar stopped mid-dictation, the key release waited and
         nothing was pasted. The write now runs beside the loop; a lock per
         session keeps the events of a chat in the order they were sent.
-        Transient events (no write) and the rare end-of-turn and error events
-        (they read the store to dedupe and word the error) keep the inline path.
+        Transient events (no write) keep the inline path. Finishing a turn reads
+        its history, which can wait on the same store lock; keep that read and
+        the final commit on a worker too.
         """
-        if _s.is_transient(event) or event.get("kind") in {"turn_finished", "error"}:
-            async with self._publish_lock(session_id):
-                self._publish_event(session_id, event)
-            return
         async with self._publish_lock(session_id):
-            stored = await asyncio.to_thread(self.store.append_event, session_id, event)
-            self._deliver_event(session_id, stored)
+            if event.get("kind") in {"turn_finished", "error"}:
+                loop = asyncio.get_running_loop()
+                # Once submitted, a SQLite write cannot be cancelled. Keep
+                # ordering and fan-out intact even if the caller goes away.
+                task = asyncio.create_task(
+                    asyncio.to_thread(self._persist_event, session_id, event, loop)
+                )
+                try:
+                    result = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    self._finish_publication(session_id, await task)
+                    raise
+                self._finish_publication(session_id, result)
+            elif _s.is_transient(event):
+                self._publish_event(session_id, event)
+            else:
+                stored = await asyncio.to_thread(self.store.append_event, session_id, event)
+                self._deliver_event(session_id, stored)
 
     def _publish_lock(self, session_id: str) -> asyncio.Lock:
         """The lock that keeps one chat's events in order, for the running loop."""
@@ -239,19 +261,31 @@ class EventsMixin(_HostBase):
         return lock
 
     def _publish_event(self, session_id: str, event: dict[str, Any]) -> None:
+        self._finish_publication(session_id, self._persist_event(session_id, event))
+
+    def _persist_event(
+        self, session_id: str, event: dict[str, Any], loop: asyncio.AbstractEventLoop | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         if event.get("kind") == "turn_finished":
             turn_id = str((event.get("payload") or {}).get("turn_id") or "")
             if turn_id and self.store.turn_terminal(session_id, turn_id) is not None:
                 _s.log.warning("agent chat: ignored duplicate completion for turn %s", turn_id)
-                return
-        if event.get("kind") == "turn_finished":
+                return None
             # The raw error, before it is made readable: seat health reads its words.
-            _s.seat_outcomes.observe_turn_finished(self, session_id, event)
-            _s.limit_resume.observe_turn_finished(self, session_id, event)
+            _s.seat_outcomes.observe_turn_finished(self, session_id, event, loop=loop)
+            _s.limit_resume.observe_turn_finished(self, session_id, event, loop=loop)
             event = _s.token_efficiency.annotate_turn_finished(self.store, session_id, event)
         if event.get("kind") in {"turn_finished", "error"}:
             event = self._readable_error(session_id, event)
         stored = self.store.append_event(session_id, event)
+        return event, stored
+
+    def _finish_publication(
+        self, session_id: str, result: tuple[dict[str, Any], dict[str, Any]] | None
+    ) -> None:
+        if result is None:
+            return
+        event, stored = result
         if event.get("kind") == "turn_finished":
             from dodaios.orchestrator import traces
 

@@ -40,6 +40,7 @@ class _FakeWindow:
         self.destroyed = False
         self.shown = 0
         self.restored = False
+        self.frameless = False
         self.evaluated: list[str] = []
         self.events = SimpleNamespace(
             loaded=_List(), closed=_List(), closing=_List(), shown=_List(),
@@ -434,42 +435,49 @@ def test_second_launch_reopens_main_while_a_detached_window_keeps_running(
     assert not secondary.destroyed
 
 
-@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
-def test_ensure_main_window_recreates_and_rehooks(monkeypatch, platform) -> None:
+@pytest.mark.parametrize(
+    ("platform", "frameless"), [("darwin", False), ("win32", False), ("linux", True)],
+)
+def test_ensure_main_window_recreates_and_rehooks(monkeypatch, platform, frameless) -> None:
     import sys
 
     app = _app(monkeypatch)
     monkeypatch.setattr(sys, "platform", platform)
     app._window = None
     created: list[_FakeWindow] = []
+    frame_hooks: list[_FakeWindow] = []
     monkeypatch.setitem(sys.modules, "webview", _fake_webview(created))
+    monkeypatch.setattr(app, "_arm_window_frame", frame_hooks.append)
 
     app._ensure_main_window()
 
     assert len(created) == 1
     assert created[0].title == WINDOW_TITLE
     assert app._window is created[0]
-    assert created[0].frameless is (platform != "darwin")
+    assert created[0].frameless is frameless
     assert created[0].resizable is True
+    assert frame_hooks == ([created[0]] if frameless else [])
     assert app._window_visible is True
     assert len(created[0].events.closing) == 1  # quit contract re-attached
     assert len(created[0].events.closed) == 1  # null-out re-attached
     assert len(created[0].events.loaded) == 2  # drop bridge and authenticated shell restore
 
 
-@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
-def test_main_window_chrome_matches_native_frame(monkeypatch, platform) -> None:
+@pytest.mark.parametrize(
+    ("platform", "frameless"), [("darwin", False), ("win32", False), ("linux", True)],
+)
+def test_main_window_chrome_matches_native_frame(monkeypatch, platform, frameless) -> None:
     import sys
 
     app = _app(monkeypatch)
     monkeypatch.setattr(sys, "platform", platform)
     options = app._main_window_kwargs()
-    assert options["frameless"] is (platform != "darwin")
+    assert options["frameless"] is frameless
     assert options["resizable"] is True
     app._window.frameless = options["frameless"]
     snapshot = app.window_chrome_snapshot()
     assert snapshot["frameless"] is options["frameless"]
-    assert snapshot["controls"] == ("none" if platform == "darwin" else "trailing")
+    assert snapshot["controls"] == ("trailing" if frameless else "none")
 
     app._window = None
     assert app.window_chrome_snapshot()["controls"] == "none"
