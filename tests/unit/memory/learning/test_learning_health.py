@@ -220,3 +220,128 @@ async def test_a_failed_post_is_retried_on_the_next_failure(book, monkeypatch) -
     await loop.review("chat:1")
     await loop.review("chat:1")
     assert len(calls) == 2
+
+
+class _StatusError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int | None = None, body: object = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
+
+
+class _FailingBrain:
+    def __init__(self, exc: BaseException) -> None:
+        self._exc = exc
+
+    async def complete(self, request):
+        if False:  # pragma: no cover - async generator protocol
+            yield request
+        raise self._exc
+
+
+@pytest.mark.parametrize(
+    ("raw_exc", "expected_cause"),
+    [
+        (_StatusError("private provider body sk-leak-401", status_code=401), CAUSE_AUTH),
+        (_StatusError("private provider body sk-leak-403", status_code=403), CAUSE_AUTH),
+        (_StatusError("private provider body sk-leak-402", status_code=402), CAUSE_BILLING),
+        (
+            _StatusError(
+                "private provider body sk-leak-429",
+                status_code=429,
+                body={"error": {"code": "usage_limit_reached"}},
+            ),
+            CAUSE_USAGE_LIMIT,
+        ),
+        (RuntimeError("Not logged in. Please run /login sk-leak-login"), CAUSE_LOGGED_OUT),
+        (
+            __import__("dodaios.agent_runtimes.provider_errors", fromlist=["ProviderRefusal"])
+            .ProviderRefusal(
+                __import__("dodaios.agent_runtimes.provider_errors", fromlist=["Refusal"])
+                .Refusal(429, "usage_limit", "plan allowance used up")
+            ),
+            CAUSE_USAGE_LIMIT,
+        ),
+        (
+            __import__("dodaios.agent_runtimes.provider_errors", fromlist=["ProviderRefusal"])
+            .ProviderRefusal(
+                __import__("dodaios.agent_runtimes.provider_errors", fromlist=["Refusal"])
+                .Refusal(402, "billing", "no credits left")
+            ),
+            CAUSE_BILLING,
+        ),
+        (RuntimeError("temporary overload sk-leak-transient"), CAUSE_TRANSIENT),
+    ],
+)
+async def test_seat_brain_preserves_failure_classification_without_leaking_body(
+    raw_exc: BaseException,
+    expected_cause: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from dodaios.memory.learning.review import ModelReviewer
+    from dodaios.society.seat_brain import SeatBrain, SeatCallFailed
+
+    seat = Seat("openai", "gpt-5.5", "brain")
+    choice = SeatChoice(seat, BILLING_SUBSCRIPTION, "test")
+    brain = SeatBrain(_FailingBrain(raw_exc), seat, secrets={}, caller="learning")
+    reviewer = ModelReviewer(_config(worker="openai"))
+
+    with caplog.at_level(logging.DEBUG):
+        answered, reason = await reviewer._ask(brain, choice, _config(worker="openai"), "prompt")
+
+    assert not answered
+    assert expected_cause in reason
+    assert reviewer.last_failure is not None
+    assert reviewer.last_failure.cause == expected_cause
+    assert reviewer.last_failure.configuration == (expected_cause != CAUSE_TRANSIENT)
+    # AP-34: neither provider body nor secret token may leak into logs or SeatCallFailed text.
+    assert "private provider body" not in caplog.text
+    assert "sk-leak-" not in caplog.text
+    with pytest.raises(SeatCallFailed) as exc_info:
+        async for _ in brain.complete(SimpleNamespace()):
+            pass
+    assert "private provider body" not in str(exc_info.value)
+    assert "sk-leak-" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+
+
+async def test_learning_loop_keeps_turns_and_posts_notice_when_seat_brain_hits_401(
+    book: JarvisNotebook,
+    notices: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from dodaios.memory.learning.review import ModelReviewer
+    from dodaios.society import seat_brain as seat_brain_mod
+    from dodaios.society.seat_brain import SeatBrain
+
+    seat = Seat("openai", "gpt-5.5", "brain")
+    choice = SeatChoice(seat, BILLING_SUBSCRIPTION, "test")
+    monkeypatch.setattr("dodaios.memory.learning.review.seat_choices", lambda cfg: [choice])
+
+    async def fake_seat_brain(config, s, *, caller):
+        return SeatBrain(
+            _FailingBrain(_StatusError("private body sk-leak-loop", status_code=401)),
+            s,
+            secrets={},
+            caller=caller,
+        )
+
+    monkeypatch.setattr(seat_brain_mod, "seat_brain", fake_seat_brain)
+    reviewer = ModelReviewer(_config(worker="openai"))
+    loop = JarvisLearningLoop(book, reviewer)
+    loop.record("chat:1", Turn(user=_FACT))
+
+    with caplog.at_level(logging.DEBUG):
+        for _ in range(loop_module._MAX_FAILURES + 2):
+            await loop.review("chat:1")
+
+    assert loop.pending() == {"chat:1": 1}
+    assert len(notices) == 1
+    assert notices[0]["cause"] == CAUSE_AUTH
+    assert "sk-leak-loop" not in caplog.text
+    assert "private body" not in caplog.text

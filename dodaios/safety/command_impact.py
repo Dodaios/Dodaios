@@ -45,7 +45,9 @@ _REDIRECT = re.compile(r">{1,2}")
 
 # Prefix words that wrap the real command.
 _WRAPPERS = frozenset({
-    "sudo", "time", "nohup", "env", "command", "builtin", "exec", "xargs",
+    "sudo", "doas", "time", "timeout", "nice", "ionice", "nohup", "env",
+    "command", "builtin", "exec", "xargs", "stdbuf", "setsid", "watch",
+    "parallel", "strace",
 })
 
 _DESTRUCTIVE_COMMANDS = frozenset({
@@ -74,7 +76,7 @@ _READ_COMMANDS = frozenset({
     "get-command", "gcm", "get-help", "select-string", "sls", "select-object",
     "select", "measure-object", "measure", "test-path", "resolve-path",
     "write-output", "write-host", "format-table", "ft", "format-list", "fl",
-    "out-string", "compare-object", "sort-object", "where-object", "foreach-object",
+    "out-string", "compare-object", "sort-object", "where-object",
 })
 
 # PowerShell Verb-Noun classification for cmdlets not covered above. The verb
@@ -89,8 +91,16 @@ _READ_VERBS = frozenset({
 # payload and without a script argument they read commands from a pipe.
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh"})
 _POWERSHELLS = frozenset({"powershell", "pwsh"})
-_PS_INLINE = frozenset({"-command", "-c", "-com", "-comm", "-comma", "-comman"})
-_PS_ENCODED = frozenset({"-encodedcommand", "-enc", "-e", "-ec", "-en", "-encoded"})
+_PS_INLINE = frozenset({
+    "-command", "-c", "-co", "-com", "-comm", "-comma", "-comman", "/c", "/command",
+})
+_PS_ENCODED = frozenset({
+    "-encodedcommand", "-enc", "-e", "-ec", "-en", "-enco", "-encod",
+    "-encode", "-encoded", "-encodedc", "-encodedco", "-encodedcom",
+    "-encodedcomm", "-encodedcomma", "-encodedcomman", "/e", "/enc", "/encodedcommand",
+})
+_PS_ENCODED_PREFIX = "-encodedcommand"
+_PS_INLINE_PREFIX = "-command"
 # Interpreters: running a named script file is an ordinary unknown (MODIFY);
 # inline code or code from stdin is opaque (DESTRUCTIVE).
 _INTERPRETERS = frozenset({
@@ -108,9 +118,11 @@ _QUOTES = "'\""
 _MAX_DEPTH = 4
 
 # Subcommand-sensitive commands: "git status" reads, "git reset" destroys.
+# ``config``, ``branch``, ``tag``, and ``remote`` can mutate/delete or configure
+# arbitrary command execution (e.g. ``core.fsmonitor`` / ``core.sshCommand``).
 _GIT_READ = frozenset({
-    "status", "log", "diff", "show", "branch", "remote", "describe", "blame",
-    "shortlog", "tag", "ls-files", "rev-parse", "config",
+    "status", "log", "diff", "show", "describe", "blame",
+    "shortlog", "ls-files", "rev-parse",
 })
 _GIT_DESTRUCTIVE = frozenset({"reset", "clean"})
 
@@ -123,16 +135,39 @@ class CommandImpact:
     commands: tuple[str, ...]  # the classified leading words, for previews
 
 
+def _strip_inline_quotes(token: str) -> str:
+    """Remove shell quoting/backslash escapes used to obfuscate command names."""
+    out: list[str] = []
+    i = 0
+    n = len(token)
+    while i < n:
+        ch = token[i]
+        if ch in _QUOTES:
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n and token[i + 1].isalpha():
+            # Preserve Windows paths like ``C:\Windows\rm.exe`` by only unescaping
+            # single backslash-escaped letters when no drive prefix is present.
+            if not (i >= 2 and token[1] == ":"):
+                out.append(token[i + 1])
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _normalize_word(token: str) -> str:
-    word = token.strip(_QUOTES).lower().replace("\\", "/").rsplit("/", 1)[-1]
+    cleaned = _strip_inline_quotes(token.strip())
+    word = cleaned.lower().replace("\\", "/").rsplit("/", 1)[-1]
     return word.removesuffix(".exe")
 
 
 def _tokens(segment: str) -> tuple[list[str], bool]:
     """Tokens after wrapper words and env assignments, and whether a wrapper led.
 
-    Option tokens right after a wrapper (``sudo -u``, ``xargs -0``) are
-    skipped, so the wrapped command is the one classified.
+    Option tokens right after a wrapper (``sudo -u``, ``xargs -0``,
+    ``timeout 10``) are skipped, so the wrapped command is the one classified.
     """
     tokens = segment.strip().split()
     wrapped = False
@@ -141,7 +176,13 @@ def _tokens(segment: str) -> tuple[list[str], bool]:
         if word in _WRAPPERS:
             wrapped = True
             tokens = tokens[1:]
-            while tokens and tokens[0].startswith("-"):
+            while tokens and (
+                tokens[0].startswith("-")
+                or (
+                    word in {"timeout", "nice", "watch"}
+                    and re.fullmatch(r"[+-]?\d+(?:\.\d+)?[smhd]?", tokens[0])
+                )
+            ):
                 tokens = tokens[1:]
         elif _ENV_ASSIGN.match(tokens[0]):
             tokens = tokens[1:]
@@ -172,6 +213,73 @@ def _payload_after(segment: str, flags: frozenset[str]) -> str | None:
     return None
 
 
+def _shell_c_payload(segment: str) -> str | None:
+    """Extract inline ``-c`` payload, including combined flags (``-lc``, ``-c'...'``)."""
+    parts = segment.split()
+    for i, token in enumerate(parts[1:], start=1):
+        low = token.lower()
+        if low == "--":
+            return None
+        if not low.startswith("-") or low.startswith("--"):
+            continue
+        # Combined short flags such as ``-lc`` / ``-ec`` or attached payload ``-c'rm -rf'``
+        flag_body = low[1:]
+        if "c" in flag_body:
+            idx = flag_body.index("c")
+            if all(ch.isalpha() for ch in flag_body[:idx]):
+                attached = token[1 + idx + 1 :]
+                tail = " ".join(parts[i + 1 :])
+                combined = f"{attached} {tail}".strip() if attached else tail.strip()
+                return combined.strip(_QUOTES)
+    return None
+
+
+def _is_ps_flag(token: str, full_name: str, explicit: frozenset[str]) -> tuple[bool, str]:
+    """Match PowerShell unambiguous prefix/slash/colon-attached flag forms."""
+    low = token.lower()
+    flag, sep, attached = low.partition(":")
+    if flag in explicit:
+        raw_attached = token.partition(":")[2] if sep else ""
+        return True, raw_attached
+    if flag.startswith("/") and len(flag) >= 2:
+        flag = "-" + flag[1:]
+    if flag.startswith("-") and len(flag) >= 2 and full_name.startswith(flag):
+        raw_attached = token.partition(":")[2] if sep else ""
+        return True, raw_attached
+    return False, ""
+
+
+def _interpreter_has_inline_code(args: list[str]) -> bool:
+    for arg in args:
+        if arg == "--":
+            return False
+        if arg in _INLINE_CODE_FLAGS:
+            return True
+        if arg.startswith("--eval=") or arg.startswith("--print="):
+            return True
+        # Combined short flags or attached payload: ``-uc``, ``-c'...'``, ``-e'...'``
+        if arg.startswith("-") and not arg.startswith("--") and len(arg) >= 2:
+            body = arg[1:]
+            for flag_ch in ("c", "e", "r", "p"):
+                if flag_ch in body and all(ch.isalpha() for ch in body[: body.index(flag_ch)]):
+                    return True
+    return False
+
+
+def _ps_nested_level(tokens: list[str], args: list[str], depth: int) -> str | None:
+    for a in tokens[1:]:
+        matched, _ = _is_ps_flag(a, _PS_ENCODED_PREFIX, _PS_ENCODED)
+        if matched:
+            return DESTRUCTIVE
+    for i, a in enumerate(tokens[1:], start=1):
+        matched, attached = _is_ps_flag(a, _PS_INLINE_PREFIX, _PS_INLINE)
+        if matched:
+            tail = " ".join(tokens[i + 1 :])
+            payload = (f"{attached} {tail}".strip() if attached else tail.strip()).strip(_QUOTES)
+            return _classify(payload, depth + 1).level if payload else MODIFY
+    return DESTRUCTIVE if (not args or "-" in args) else None
+
+
 def _nested_level(word: str, segment: str, depth: int) -> str | None:
     """Level of commands hidden inside this segment, or None if there are none."""
     tokens, _ = _tokens(segment)
@@ -179,35 +287,49 @@ def _nested_level(word: str, segment: str, depth: int) -> str | None:
     if word in _EVALUATORS:
         return DESTRUCTIVE
     if word in _SHELLS:
-        payload = _payload_after(segment, frozenset({"-c"}))
+        payload = _shell_c_payload(segment)
         if payload is not None:
             return _classify(payload, depth + 1).level if payload else MODIFY
-        if not args or args[0] in ("-", "-s", "-i"):
-            return DESTRUCTIVE  # reads commands from a pipe: ``curl ... | sh``
-        return None
+        return DESTRUCTIVE if (not args or args[0] in ("-", "-s", "-i")) else None
     if word == "cmd":
         payload = _payload_after(segment, frozenset({"/c", "/k", "/r"}))
         if payload is not None:
             return _classify(payload, depth + 1).level if payload else MODIFY
         return DESTRUCTIVE if not args else None
     if word in _POWERSHELLS:
-        if any(a in _PS_ENCODED for a in args):
-            return DESTRUCTIVE
-        payload = _payload_after(segment, _PS_INLINE)
-        if payload is not None:
-            return _classify(payload, depth + 1).level if payload else MODIFY
-        if not args or "-" in args:
-            return DESTRUCTIVE
-        return None
+        return _ps_nested_level(tokens, args, depth)
     if word in _INTERPRETERS:
-        if not args or any(a in _INLINE_CODE_FLAGS for a in args):
-            return DESTRUCTIVE
-        return None
+        return DESTRUCTIVE if (not args or _interpreter_has_inline_code(args)) else None
     if word == "find":
         payload = _payload_after(segment, _FIND_EXEC)
         if payload is not None:
             inner = payload.rstrip(";+\\ ").replace("{}", "")
             return _classify(inner, depth + 1).level if inner.strip() else MODIFY
+    return None
+
+
+def _classify_git(sub: str, segment: str) -> tuple[str, str]:
+    if sub in _GIT_DESTRUCTIVE:
+        return DESTRUCTIVE, f"git {sub}"
+    rest = segment.split()[2:]
+    if sub == "branch" and any(t in {"-D", "--delete"} for t in rest):
+        return DESTRUCTIVE, "git branch -D"
+    if sub == "tag" and any(t in {"-d", "--delete"} for t in rest):
+        return DESTRUCTIVE, "git tag -d"
+    if sub in _GIT_READ:
+        return READ, f"git {sub}"
+    return MODIFY, f"git {sub}".strip()
+
+
+def _classify_find_or_sort(word: str, segment: str) -> tuple[str, str] | None:
+    if word == "find":
+        low_seg = segment.lower()
+        if "-delete" in low_seg:
+            return DESTRUCTIVE, "find -delete"
+        if any(flag in low_seg for flag in ("-fprint", "-fls", "-fprintf")):
+            return MODIFY, "find"
+    if word == "sort" and re.search(r"(?:^|\s)(?:-o|--output(?:=|\s))", segment):
+        return MODIFY, "sort"
     return None
 
 
@@ -222,16 +344,13 @@ def _classify_segment(segment: str, depth: int = 0) -> tuple[str, str]:
         return DESTRUCTIVE, word
 
     if word == "git":
-        if sub in _GIT_DESTRUCTIVE:
-            return DESTRUCTIVE, f"git {sub}"
-        if sub in _GIT_READ:
-            return READ, f"git {sub}"
-        return MODIFY, f"git {sub}".strip()
+        return _classify_git(sub, segment)
     if word == "reg":
         return (DESTRUCTIVE if sub == "delete" else MODIFY), f"reg {sub}".strip()
 
-    if word == "find" and "-delete" in segment.lower():
-        return DESTRUCTIVE, "find -delete"
+    special = _classify_find_or_sort(word, segment)
+    if special is not None:
+        return special
 
     # A wrapper can hide the real command behind its own arguments
     # (``sudo -u bob rm``): any destructive word in a wrapped segment counts.

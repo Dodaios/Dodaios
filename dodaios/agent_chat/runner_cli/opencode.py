@@ -16,6 +16,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -156,6 +157,9 @@ def plan_opencode(
     else:
         argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("opencode", _rc._account_env("opencode"))
+    if identity is not None and not _REMOTE_PLANNING.get():
+        env = dodaios_harness.apply_env(env)
+        env = dodaios_harness.apply_opencode_mcp_env(env, identity.session_id)
     return CliPlan(argv, env, None, "opencode", resume)
 
 

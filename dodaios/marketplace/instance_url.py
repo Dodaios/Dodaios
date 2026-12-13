@@ -12,6 +12,7 @@ connect flow finds out whether the address is real by actually calling it.
 
 from __future__ import annotations
 
+import ipaddress
 from urllib.parse import urlsplit, urlunsplit
 
 # A plain hostname without a scheme is far more likely to be a LAN box reached
@@ -50,6 +51,16 @@ def normalize_instance_url(raw: str) -> str:
         )
     if not parts.hostname:
         raise InstanceUrlError("address is missing a host name")
+
+    try:
+        ip = ipaddress.ip_address(parts.hostname)
+    except ValueError:  # hostname rather than IP literal
+        ip = None
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            raise InstanceUrlError("address must not point at a link-local or unspecified IP")
 
     # Drop whatever page the user happened to copy from, plus any query or
     # fragment: what we need is the server root.

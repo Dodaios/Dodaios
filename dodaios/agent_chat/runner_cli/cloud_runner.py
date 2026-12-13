@@ -28,7 +28,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.runner_cli.base import CliUnavailable
+from dodaios.agent_chat.runner_cli.base import CliUnavailable, _argv_prompt, _json_flag_value
 from dodaios.agent_chat.runner_cli.cloud import (
     cloud_capability,
     cloud_session_url,
@@ -288,22 +288,28 @@ def _build_claude_cloud_argv(
     cloud_env: str,
 ) -> tuple[list[str], str | None, str | None]:
     """Build ``(argv, stdin_text, error)`` for a Claude Cloud create or follow-up turn."""
+    argv = [*prefix]
+    if model:
+        argv += ["--model", model]
+    if effort == "ultracode":
+        argv += [
+            "--effort",
+            "xhigh",
+            "--settings",
+            _json_flag_value(prefix, json.dumps({"ultracode": True})),
+        ]
+    elif effort:
+        argv += ["--effort", effort]
     if resume:
-        return [*prefix, "-p", "--output-format", "json", "--cloud", resume], prompt, None
-    if os.name == "nt" and len(prompt) > _WIN_ARGV_MAX_CHARS:
+        return [*argv, "-p", "--output-format", "json", "--cloud", resume], prompt, None
+    safe_prompt = _argv_prompt(prefix, prompt)
+    if os.name == "nt" and len(safe_prompt) > _WIN_ARGV_MAX_CHARS:
         return (
             [],
             None,
             "This prompt is too long for a new Claude Cloud session on Windows. "
             "Shorten the opening message and send details as a follow-up.",
         )
-    argv = [*prefix]
-    if model:
-        argv += ["--model", model]
-    if effort == "ultracode":
-        argv += ["--effort", "xhigh", "--settings", json.dumps({"ultracode": True})]
-    elif effort:
-        argv += ["--effort", effort]
     if cloud_env:
         if not cloud_env.startswith("ccpool_"):
             return (
@@ -313,7 +319,7 @@ def _build_claude_cloud_argv(
                 "Use the default Claude Cloud target for Anthropic-hosted environments.",
             )
         argv += ["--environment", cloud_env]
-    argv += ["--cloud", prompt]
+    argv += ["--cloud", safe_prompt]
     return argv, None, None
 
 

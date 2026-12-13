@@ -28,6 +28,26 @@ export function opensInATab(url: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(url.trim());
 }
 
+/** Return the normalized href only for http(s) URLs, else null. */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Reject malformed or non-HTTP(S) schemes such as javascript:.
+  }
+  return null;
+}
+
+/** Open `raw` in a new tab only if it is a valid http(s) URL. */
+export function openSafeHttpUrl(raw: string | null | undefined): void {
+  const safe = safeHttpUrl(raw);
+  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+}
+
 function openInThisBrowser(url: string): Window | null {
   if (!opensInATab(url)) return null;
   try {

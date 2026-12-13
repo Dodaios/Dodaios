@@ -29,6 +29,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { BrandedSelect } from "@/components/ui/select";
 import { CliLogo } from "@/components/clis/CliLogo";
+import { openSafeHttpUrl, safeHttpUrl } from "@/lib/openExternal";
 import {
   ActionMenu,
   BackLink,
@@ -575,12 +576,8 @@ function CliDetailPage({
                   <Clock className="h-3.5 w-3.5" />
                   {t("clis_view.history")}
                 </SoftButton>
-                {data.homepage && (
-                  <SoftButton
-                    onClick={() =>
-                      window.open(data.homepage, "_blank", "noopener,noreferrer")
-                    }
-                  >
+                {safeHttpUrl(data.homepage) && (
+                  <SoftButton onClick={() => openSafeHttpUrl(data.homepage)}>
                     <ExternalLink className="h-3.5 w-3.5" />
                     {t("clis_view.documentation")}
                   </SoftButton>
@@ -1029,9 +1026,7 @@ function InstallDialog({
             disabled={spawn.isPending}
             onClick={() => {
               if (selected === "manual") {
-                if (selectedMethod?.command) {
-                  window.open(selectedMethod.command, "_blank", "noopener,noreferrer");
-                }
+                openSafeHttpUrl(selectedMethod?.command);
                 onClose();
                 return;
               }

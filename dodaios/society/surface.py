@@ -996,7 +996,7 @@ async def society_system_extra(cfg: Any, brain: Any, session: Any) -> str:
     # turn started, whoever started it (a typed message never passes the scheduler).
     rt.checkpoints.note_turn_started(agent.agent_id, str(getattr(session, "session_id", "")))
     if getattr(agent, "execution_environment", "local") == "sandbox":
-        return (
+        briefing = (
             f"You are {agent.name}. {agent.description}\n"
             "Execution environment: isolated Linux code sandbox, Python 3.12. "
             "Use society_sandbox for ALL files and commands. No host tools, network, "
@@ -1005,6 +1005,14 @@ async def society_system_extra(cfg: Any, brain: Any, session: Any) -> str:
             "actual results. Give output paths for download in the agent settings. "
             "Do not claim to have accessed the host. Answer in the user's language."
         )
+        try:
+            from dodaios.memory.vault.runtime import agent_block
+
+            shared = agent_block()
+        except Exception:  # broad-except: the user's preferences are optional for an agent
+            log.debug("society sandbox: user preference block unavailable", exc_info=True)
+            shared = ""
+        return f"{briefing}\n\n{shared}" if shared else briefing
     catalog = rt.catalog()
     roster = await rt.roster.list()
     browser = await asyncio.to_thread(rt.browser.status_for, agent)

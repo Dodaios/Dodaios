@@ -23,7 +23,7 @@ import logging
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from dodaios.core import config as cfg_mod
@@ -192,6 +192,19 @@ def get_allowlist() -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
+def _redact_forbidden_value(prefix: str, value: Any) -> Any:
+    """Drop forbidden keys if a config read returns a nested mapping."""
+    if not isinstance(value, dict):
+        return value
+    cleaned: dict[str, Any] = {}
+    for key, item in value.items():
+        child_path = f"{prefix}.{key}" if prefix else str(key)
+        if SelfModRegistry.is_forbidden(child_path):
+            continue
+        cleaned[key] = _redact_forbidden_value(child_path, item)
+    return cleaned
+
+
 @router.get("/config", dependencies=[Depends(require_control_key)])
 def get_config(path: str, request: Request) -> dict[str, Any]:
     if SelfModRegistry.is_forbidden(path):
@@ -205,6 +218,7 @@ def get_config(path: str, request: Request) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 — a read failure must not 500
         log.warning("control: read of %r failed: %s", path, exc)
         value = None
+    value = _redact_forbidden_value(path.strip().strip("."), value)
     return {
         "path": path,
         "value": value,
@@ -451,11 +465,12 @@ async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
 
 
 @router.get("/api-key", dependencies=[Depends(require_control_key_or_session)])
-def get_api_key(request: Request) -> dict[str, Any]:
+def get_api_key(request: Request, response: Response) -> dict[str, Any]:
     key = control_key.get_control_key()
     # Audit every reveal without logging either credential.
     client = getattr(request, "client", None)
     log.info("control: API key revealed to %s", getattr(client, "host", "unknown"))
+    response.headers["Cache-Control"] = "no-store"
     return {"key": key, "masked": control_key.mask_control_key(key)}
 
 
@@ -464,7 +479,7 @@ def get_api_key(request: Request) -> dict[str, Any]:
     dependencies=[Depends(require_control_key_or_session)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
-def rotate_api_key(body: RotateBody) -> dict[str, Any]:
+def rotate_api_key(body: RotateBody, response: Response) -> dict[str, Any]:
     if not body.confirm:
         raise HTTPException(
             status_code=400,
@@ -475,6 +490,7 @@ def rotate_api_key(body: RotateBody) -> dict[str, Any]:
     except RuntimeError as exc:
         # Both stores rejected the new key — the old one is still active.
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
     return {"ok": True, "key": key, "masked": control_key.mask_control_key(key)}
 
 

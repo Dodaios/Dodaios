@@ -212,6 +212,10 @@ class ChatApprovalBridge:
     ) -> str | None:
         """The ``approved_by`` label when the stance decides without a card, else None."""
         name = _bare(tool_name)
+        # Fixed-human tools (admin elevation, plugin install, MCP server mutations)
+        # always require an explicit human confirmation per call, even in bypass.
+        if _requires_fixed_human(tool_name, args or {}):
+            return None
         # Bypass means what it says (maintainer, 2026-11-13): nothing asks in
         # this stance — no hard limit, no saved ask rule, no new recipient.
         # Two exceptions (the person, 2026-11-18): a call that moves money and
@@ -256,7 +260,11 @@ class ChatApprovalBridge:
                 # The person edited the call on the card: the executor runs their
                 # version, after checking it through its own gate again.
                 approval_amendments.put(event.trace_id, args, _changed(before, args))
-            if decision == "allow_always" and self._chat_keeps(grant, event.tool_name):
+            if (
+                decision == "allow_always"
+                and not _requires_fixed_human(event.tool_name, args)
+                and self._chat_keeps(grant, event.tool_name)
+            ):
                 grant.always_allowed.add(_bare(event.tool_name))
             await self._bus.publish(
                 ActionApproved(
@@ -277,15 +285,37 @@ class ChatApprovalBridge:
         )
 
 
+def _requires_fixed_human(tool_name: str, args: dict[str, Any]) -> bool:
+    """True when ``risk_tier`` designates the tool as per-call human-only."""
+    from types import SimpleNamespace
+
+    from dodaios.safety.risk_tier import requires_human_approval
+
+    try:
+        stub: Any = SimpleNamespace(name=_bare(tool_name))
+        return bool(requires_human_approval(stub, args, include_hard_limits=False))
+    except Exception:  # broad-except: fail closed if safety check raises
+        log.warning(
+            "chat approval bridge: fixed-human check failed for %s; failing closed",
+            tool_name,
+            exc_info=True,
+        )
+        return True
+
+
 def _always_asks(tool_name: str, args: dict[str, Any]) -> bool:
     """Money and catastrophic commands ask even in Bypass (``action_policy``)."""
     from dodaios.safety.action_policy import Severity, tool_call_risk
 
     try:
         finding = tool_call_risk(tool_name, args)
-    except Exception:  # noqa: BLE001 — a broken check keeps Bypass as it was
-        log.warning("chat approval bridge: risk check failed for %s", tool_name, exc_info=True)
-        return False
+    except Exception:  # noqa: BLE001 — fail closed so a broken check never silently approves
+        log.warning(
+            "chat approval bridge: risk check failed for %s; failing closed",
+            tool_name,
+            exc_info=True,
+        )
+        return True
     return finding is not None and finding.severity is Severity.CONFIRM
 
 

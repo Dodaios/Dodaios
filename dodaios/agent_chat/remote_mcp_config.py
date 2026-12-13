@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 SUPPORTED_RUNNERS = frozenset(
     {
         "claude-cli",
+        "glm-cli",
         "codex-cli",
         "agy-cli",
         "grok-cli",
@@ -149,7 +150,7 @@ async def configure(
         stack.callback(_project_configs.discard, lease)
     auth = {"Authorization": "Bearer " + token}
     server = {"url": url, "headers": auth}
-    if runner == "claude-cli":
+    if runner in {"claude-cli", "glm-cli"}:
         server["type"] = "http"
     config.env[TOKEN_ENV] = token
     if runner == "codex-cli":
@@ -190,10 +191,10 @@ async def configure(
     files = ConfigFiles(sftp, host)
     stack.push_async_callback(files.aclose)
     suffix = secrets.token_hex(8)
-    if runner in {"claude-cli", "kimi-cli"}:
+    if runner in {"claude-cli", "glm-cli", "kimi-cli"}:
         path = f"{cwd}/.jarvis-mcp-{suffix}.json"
         await files.write(path, json.dumps({"mcpServers": {_SERVER_NAME: server}}))
-        flag = "--mcp-config" if runner == "claude-cli" else "--mcp-config-file"
+        flag = "--mcp-config" if runner in {"claude-cli", "glm-cli"} else "--mcp-config-file"
         config.args = [flag, path]
     elif runner == "agy-cli":
         folder = f"{cwd}/.agents/plugins/jarvis-remote-{suffix}"

@@ -172,7 +172,9 @@ _SHELL_RULES: Final[tuple[tuple[Severity, str, re.Pattern[str], str], ...]] = (
         Severity.CONFIRM,
         "disk_wipe",
         re.compile(
-            r"\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(/|~|\$HOME|/\*|c:\\?)(\s|$)|"
+            r"\brm\s+(?:(?:-[a-z]+|--(?:recursive|force|no-preserve-root))\s+)*"
+            r"(?:-[a-z]*r[a-z]*|--recursive)\b(?:\s+(?:-[a-z]+|--[a-z-]+|--))*\s+"
+            r"(/|~/?\*?|\$\{?HOME\}?/?\*?|/\*|c:\\?)(\s|$)|"
             r"\bformat(\.com)?\s+[a-z]:|\bmkfs(\.\w+)?\b|\bdd\s+.*\bof=/dev/|"
             r"\bdiskpart\b|Remove-Item\s+.*-Recurse.*\s(c:\\?|\$env:USERPROFILE)\s*$|"
             r"\bcipher\s+/w\b",
@@ -184,8 +186,9 @@ _SHELL_RULES: Final[tuple[tuple[Severity, str, re.Pattern[str], str], ...]] = (
         Severity.CONFIRM,
         "credentials",
         re.compile(
-            r"\bcmdkey\s+/list\b|\bsecurity\s+find-(generic|internet)-password\b|"
-            r"Login Data|\\Credentials\\|\.ssh/id_\w+(?!\.pub)|\bmimikatz\b",
+            r"\bcmdkey\s+/list\b|\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain)\b|"
+            r"Login Data|\\Credentials\\|\.ssh/['\"]?id_\w+(?!\.pub)|"
+            r"\.aws/credentials\b|\.netrc\b|\bmimikatz\b",
             re.I,
         ),
         "Reads stored passwords, browser logins or private keys.",

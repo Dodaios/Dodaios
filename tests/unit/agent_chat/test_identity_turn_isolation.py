@@ -145,6 +145,15 @@ def test_the_seats_without_a_flag_for_it_plan_no_unknown_options(
     )
     monkeypatch.setattr(runner_cli, "_agy_catalog_cached", lambda: None)
     with_identity = _plan(getattr(runner_cli, planner), tmp_path, _identity(tmp_path, "lead-1"))
-    without = _plan(getattr(runner_cli, planner), tmp_path, None)
-    assert runner_cli.identity_turn_flags(runner, _identity(tmp_path, "lead-1")) == []
-    assert [a for a in with_identity.argv if a.startswith("--") and a not in without.argv] == []
+    try:
+        without = _plan(getattr(runner_cli, planner), tmp_path, None)
+        assert runner_cli.identity_turn_flags(runner, _identity(tmp_path, "lead-1")) == []
+        known_mcp_flags = {
+            "kimi-cli": ["--mcp-config-file"],
+            "cursor-cli": ["--approve-mcps"],
+        }
+        assert [
+            a for a in with_identity.argv if a.startswith("--") and a not in without.argv
+        ] == known_mcp_flags.get(runner, [])
+    finally:
+        runner_cli._release_plan(with_identity)

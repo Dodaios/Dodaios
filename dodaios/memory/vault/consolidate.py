@@ -230,6 +230,32 @@ def _carry(members: list[Memory]) -> dict[str, str]:
     return kept
 
 
+def _merge_members(vault: MemoryVault, members: list[Memory], text: str) -> bool:
+    keep, others = members[-1], members[:-1]
+    try:
+        result = vault.supersede(
+            keep.id,
+            text,
+            entities=sorted({e for m in members for e in m.entities}),
+            origin="inferred",
+            source={
+                "via": "consolidation",
+                "merged": [m.id for m in members],
+                **_carry(members),
+            },
+        )
+    except (KeyError, ValueError) as exc:
+        log.info("memory consolidation: skipped a merge - %s", exc)
+        return False
+    if result.action != "superseded" or result.memory is None:
+        log.info("memory consolidation: skipped a merge (%s)", result.action)
+        return False
+    new_id = result.memory.id
+    for other in others:
+        vault.invalidate(other.id, reason=f"merged into {new_id}")
+    return True
+
+
 def apply(vault: MemoryVault, groups: list[list[Memory]], merges: list[dict[str, Any]]) -> int:
     """Apply valid merges; returns how many groups were merged."""
     by_id = {m.id: (i, m) for i, group in enumerate(groups) for m in group}
@@ -245,27 +271,9 @@ def apply(vault: MemoryVault, groups: list[list[Memory]], merges: list[dict[str,
         if index in used:
             continue
         members = sorted((by_id[x][1] for x in ids), key=_recorded)
-        keep, others = members[-1], members[:-1]
-        try:
-            result = vault.supersede(
-                keep.id,
-                text,
-                entities=sorted({e for m in members for e in m.entities}),
-                origin="inferred",
-                source={
-                    "via": "consolidation",
-                    "merged": [m.id for m in members],
-                    **_carry(members),
-                },
-            )
-        except (KeyError, ValueError) as exc:
-            log.info("memory consolidation: skipped a merge - %s", exc)
-            continue
-        new_id = result.memory.id if result.memory is not None else keep.id
-        for other in others:
-            vault.invalidate(other.id, reason=f"merged into {new_id}")
-        used.add(index)
-        merged += 1
+        if _merge_members(vault, members, text):
+            used.add(index)
+            merged += 1
     return merged
 
 

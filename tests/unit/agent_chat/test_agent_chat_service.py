@@ -97,7 +97,7 @@ async def test_api_stream_preserves_complete_replies_under_the_short_default(
         await runner_api.run_api_turn(handle, user_text)
         sent = scripted.seen[0]
         assert CONVERSATIONAL_RESPONSE_STYLE in sent.system
-        assert "Respond in this language: es" in sent.system
+        assert runner_api.reply_language_line(session.surface, "es") in sent.system
         assert sent.messages[-1].content == user_text
         assert sent.max_tokens == runner_api.MAX_TOKENS
         assert "".join(e["payload"]["text"] for e in events if e["kind"] == "text_delta") == reply

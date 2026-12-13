@@ -277,6 +277,33 @@ _LOGIN_SLOT_PREFIX: Final[str] = "society_login"
 _SHARED_SECOND_LEVEL: Final[frozenset[str]] = frozenset(
     {"ac", "co", "com", "edu", "gov", "ltd", "net", "ne", "or", "org", "plc"}
 )
+#: Multi-tenant hosting suffixes where each subdomain is an independent site;
+#: collapsing ``app.vercel.app`` to ``*.vercel.app`` would expose credentials
+#: to unrelated tenants on the same platform.
+_MULTI_TENANT_SUFFIXES: Final[frozenset[str]] = frozenset(
+    {
+        "appspot.com",
+        "azurewebsites.net",
+        "cloudfront.net",
+        "deno.dev",
+        "firebaseapp.com",
+        "fly.dev",
+        "github.io",
+        "gitlab.io",
+        "glitch.me",
+        "herokuapp.com",
+        "netlify.app",
+        "onrender.com",
+        "pages.dev",
+        "pythonanywhere.com",
+        "railway.app",
+        "replit.app",
+        "surge.sh",
+        "vercel.app",
+        "web.app",
+        "workers.dev",
+    }
+)
 MAX_LOGIN_FIELD_CHARS: Final[int] = 1024
 
 
@@ -310,9 +337,11 @@ def login_site(raw: Any) -> tuple[str, str]:
         re.fullmatch(r"[a-z0-9-]{1,63}", label) for label in labels
     ):
         raise CredentialError("url must be a website's domain name, not an IP address")
-    shared = labels[-2] in _SHARED_SECOND_LEVEL and len(labels[-1]) == 2
+    shared_cctld = labels[-2] in _SHARED_SECOND_LEVEL and len(labels[-1]) == 2
+    multi_tenant = ".".join(labels[-2:]) in _MULTI_TENANT_SUFFIXES
+    shared = shared_cctld or multi_tenant
     if shared and len(labels) < 3:
-        raise CredentialError("url must name one website, not a whole country domain")
+        raise CredentialError("url must name one website, not a shared platform or country domain")
     keep = 3 if shared else 2
     domain = ".".join(labels[-keep:])
     path = parts.path or "/"

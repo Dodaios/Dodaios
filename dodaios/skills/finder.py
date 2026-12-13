@@ -618,7 +618,7 @@ async def _download_skill_text(raw_url: str) -> str:
     # httpx is in the runtime deps (mcp_routes etc.)
     import httpx
 
-    from dodaios.core.http_guard import https_only_async
+    from dodaios.core.http_guard import public_only_async
     from dodaios.skills.remote import MAX_REMOTE_SKILL_BYTES
 
     too_large = (
@@ -634,7 +634,7 @@ async def _download_skill_text(raw_url: str) -> str:
     async with httpx.AsyncClient(
         follow_redirects=True,
         timeout=httpx.Timeout(15.0),
-        **https_only_async(),
+        **public_only_async(schemes=("https",)),
     ) as client:
         try:
             async with client.stream("GET", raw_url) as resp:

@@ -233,6 +233,51 @@ def _is_plausible_app_name(app_name: str) -> tuple[bool, str, str]:
     )
 
 
+_RISKY_LAUNCH_BINARIES: frozenset[str] = frozenset({
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "csh", "tcsh",
+    "cmd", "powershell", "pwsh", "python", "python3", "python2", "py",
+    "node", "nodejs", "deno", "bun", "perl", "ruby", "php", "lua",
+    "osascript", "wscript", "cscript", "mshta", "rundll32", "regsvr32",
+    "certutil", "regedit", "sudo", "doas",
+})
+_DESTRUCTIVE_LAUNCH_BINARIES: frozenset[str] = frozenset({
+    "rm", "rmdir", "shred", "dd", "mkfs", "fdisk", "parted", "wipefs",
+    "shutdown", "reboot", "poweroff", "halt", "truncate",
+    "del", "erase", "rd", "format", "diskpart",
+})
+_DARK_WEB_LAUNCH_RE = re.compile(
+    r"(?:\.onion\b|\btor(?:\.exe)?\b|\btorsocks\b|\bi2pd?\b)", re.IGNORECASE
+)
+
+
+def _blocked_launch_reason(app_name: str, cli_args: str) -> str | None:
+    """Block dark-web launches directly without importing higher layers."""
+    if _DARK_WEB_LAUNCH_RE.search(f"{app_name} {cli_args}".strip()):
+        return "Blocked by safety policy: dark-web targets are not permitted."
+    return None
+
+
+def _needs_launch_confirmation(app_name: str, cli_args: str) -> bool:
+    """True when launching ``app_name`` with ``cli_args`` should escalate to ``ask``."""
+    if not app_name:
+        return False
+    if _blocked_launch_reason(app_name, cli_args) is not None:
+        return True
+    if "://" in app_name:
+        return False
+    base = os.path.basename(app_name.replace("\\", "/")).lower().removesuffix(".exe")
+    return base in _DESTRUCTIVE_LAUNCH_BINARIES or (
+        base in _RISKY_LAUNCH_BINARIES and bool(cli_args)
+    )
+
+
+def _validate_launch_args(app_name: str, cli_args: str) -> str | None:
+    """Validate non-empty app_name and block dark-web targets before launching."""
+    if not app_name:
+        return "app_name is missing"
+    return _blocked_launch_reason(app_name, cli_args)
+
+
 class OpenAppTool:
     name: str = "open_app"
     risk_tier: str = "monitor"
@@ -266,11 +311,18 @@ class OpenAppTool:
         "required": ["app_name"],
     }
 
+    def risk_tier_for_args(self, args: dict[str, Any]) -> str:
+        """Escalate shells, interpreters, destructive binaries, or dark-web targets to ``ask``."""
+        app_name = str(args.get("app_name") or "").strip()
+        cli_args = str(args.get("arguments") or "").strip()
+        return "ask" if _needs_launch_confirmation(app_name, cli_args) else self.risk_tier
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         app_name = (args.get("app_name") or "").strip()
         cli_args = (args.get("arguments") or "").strip()
-        if not app_name:
-            return ToolResult(success=False, output=None, error="app_name is missing")
+        invalid = _validate_launch_args(app_name, cli_args)
+        if invalid is not None:
+            return ToolResult(success=False, output=None, error=invalid)
 
         # Off the event loop: the gate's layer-3 registry probes block (a
         # subprocess `open -Ra` on macOS, .desktop globs on Linux) and would

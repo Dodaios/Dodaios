@@ -109,6 +109,8 @@ class WriteResult:
     action: str
     memory: Memory | None = None
     reason: str = ""
+    #: True when an ``existing`` memory was newly pinned by this write.
+    pinned_changed: bool = False
 
 
 @dataclass(frozen=True)

@@ -26,6 +26,7 @@ Pitfalls handled:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -166,6 +167,43 @@ def _well_known_candidates(issuer: str) -> list[str]:
     return out
 
 
+def _is_loopback_url(url: str) -> bool:
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # hostname rather than IP literal
+        return False
+
+
+def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -> str:
+    """Ensure a discovered OAuth endpoint uses HTTPS (or loopback HTTP for local servers)."""
+    if not isinstance(url, str) or not url.strip():
+        raise RuntimeError(f"OAuth metadata missing valid {label}")
+    cleaned = url.strip()
+    parts = urlsplit(cleaned)
+    host = (parts.hostname or "").lower()
+    if not host or parts.username is not None or parts.password is not None:
+        raise RuntimeError(f"OAuth {label} has an invalid host")
+    if parts.scheme == "https":
+        if not allow_loopback_http:
+            try:
+                ip = ipaddress.ip_address(host)
+                if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+                    ip = ip.ipv4_mapped
+                if not ip.is_global or ip.is_multicast:
+                    raise RuntimeError(f"OAuth {label} points to a non-public address")
+            except ValueError:
+                if host == "localhost":
+                    raise RuntimeError(f"OAuth {label} points to localhost") from None
+        return cleaned
+    if parts.scheme == "http" and allow_loopback_http and _is_loopback_url(cleaned):
+        return cleaned
+    raise RuntimeError(f"OAuth {label} must use https:// (got {parts.scheme!r})")
+
+
 class HostedMcpDcrHandler:
     """One handler instance per plugin (Notion, Supabase). The instance is
     cheap; recreate per-flow if you prefer — just don't share the
@@ -227,12 +265,16 @@ class HostedMcpDcrHandler:
         if isinstance(resource_scopes, list) and all(isinstance(s, str) for s in resource_scopes):
             self._resource_scopes = resource_scopes
 
+        allow_local = _is_loopback_url(self._config.discovery_url)
         # Step 2: fetch the auth-server metadata. RFC 8414 puts the well-known
         # path BETWEEN host and the issuer's path, so an issuer with a path
         # (Stripe's .../mcp, Asana's .../v2) is NOT at issuer + "/.well-known/...".
         # Try the candidates in order until one returns usable metadata.
+        issuer = _validate_oauth_url(
+            auth_servers[0], label="authorization_servers[0]", allow_loopback_http=allow_local
+        )
         last_status: int | None = None
-        for as_url in _well_known_candidates(auth_servers[0]):
+        for as_url in _well_known_candidates(issuer):
             r2 = await client.get(as_url)
             if r2.status_code == 200:
                 try:
@@ -309,9 +351,30 @@ class HostedMcpDcrHandler:
         await callback_server.start()
         redirect_uri = callback_server.redirect_uri
 
+        allow_local = _is_loopback_url(self._config.discovery_url)
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 meta = await self._discover(client)
+                authorization_endpoint = _validate_oauth_url(
+                    meta.get("authorization_endpoint"),
+                    label="authorization_endpoint",
+                    allow_loopback_http=allow_local,
+                )
+                token_endpoint = _validate_oauth_url(
+                    meta.get("token_endpoint"),
+                    label="token_endpoint",
+                    allow_loopback_http=allow_local,
+                )
+                revocation_endpoint_raw = meta.get("revocation_endpoint")
+                revocation_endpoint = (
+                    _validate_oauth_url(
+                        revocation_endpoint_raw,
+                        label="revocation_endpoint",
+                        allow_loopback_http=allow_local,
+                    )
+                    if revocation_endpoint_raw
+                    else None
+                )
                 registration_endpoint = meta.get("registration_endpoint")
                 if not registration_endpoint:
                     # Fallback: some hosted MCPs publish DCR via a separate URL
@@ -319,6 +382,11 @@ class HostedMcpDcrHandler:
                     registration_endpoint = self._config.fallback_registration_endpoint
                 if not registration_endpoint:
                     raise RuntimeError(f"{self.plugin_id}: no registration_endpoint discovered")
+                registration_endpoint = _validate_oauth_url(
+                    registration_endpoint,
+                    label="registration_endpoint",
+                    allow_loopback_http=allow_local,
+                )
                 supported = meta.get("token_endpoint_auth_methods_supported", ["none"])
                 auth_method = next(
                     (
@@ -365,7 +433,7 @@ class HostedMcpDcrHandler:
             # to their dashboard instead of redirecting back to the loopback.
             params["resource"] = resource
         params["prompt"] = "consent"  # always show consent on first connect
-        authorize_url = meta["authorization_endpoint"] + "?" + urlencode(params, doseq=True)
+        authorize_url = authorization_endpoint + "?" + urlencode(params, doseq=True)
 
         # Park the per-flow state until callback fires.
         self._pending[sid] = _PendingFlow(
@@ -374,12 +442,12 @@ class HostedMcpDcrHandler:
             code_verifier=verifier,
             state=callback_server._expected_state,  # noqa: SLF001
             redirect_uri=redirect_uri,
-            token_endpoint=meta["token_endpoint"],
+            token_endpoint=token_endpoint,
             client_id=client_id,
             client_secret=registered.client_secret,
             token_endpoint_auth_method=registered.auth_method,
             resource=resource,
-            revocation_endpoint=meta.get("revocation_endpoint") or None,
+            revocation_endpoint=revocation_endpoint,
         )
 
         return AuthSession(
@@ -546,12 +614,16 @@ class HostedMcpDcrHandler:
             raise RuntimeError(
                 "refresh: no stored client_id — reconnect required to heal this connection"
             )
+        allow_local = _is_loopback_url(self._config.discovery_url)
         timeout = httpx.Timeout(self._config.timeout_seconds)
         async with httpx.AsyncClient(timeout=timeout) as client:
             if not token_endpoint:
                 # Legacy token without a stored endpoint — rediscover it.
                 meta = await self._discover(client)
                 token_endpoint = meta["token_endpoint"]
+            token_endpoint = _validate_oauth_url(
+                token_endpoint, label="token_endpoint", allow_loopback_http=allow_local
+            )
             refresh_body = {
                 "grant_type": "refresh_token",
                 "refresh_token": current.refresh,

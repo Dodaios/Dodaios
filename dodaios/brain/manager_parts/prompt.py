@@ -395,7 +395,7 @@ class _PromptMixin(_HostBase):
             if prefs_block:
                 parts.append(prefs_block)
         except Exception:  # noqa: BLE001
-            pass
+            log.warning("standing instructions unavailable", exc_info=True)
 
         # How the person wants agents briefed ("I approve every PR myself",
         # "always with tests"), saved with agent-briefs-set. Read fresh each turn;

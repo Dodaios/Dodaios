@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from .models import ActivityItem, Friend
+from .schemas import check_federation_request_host
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +111,10 @@ class FederationPuller:
 
     async def start(self) -> None:
         if self._http is None:
-            self._http = httpx.AsyncClient(timeout=10.0)
+            self._http = httpx.AsyncClient(
+                timeout=10.0,
+                event_hooks={"request": [check_federation_request_host]},
+            )
         self._loop = asyncio.get_running_loop()
         await self._reconcile()
         if self._scheduler is None or self._scheduler.done():

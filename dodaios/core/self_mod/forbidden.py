@@ -63,7 +63,15 @@ FORBIDDEN_PATTERNS: tuple[str, ...] = (
 
 def is_forbidden(path: str) -> bool:
     """True if ``path`` belongs to a protected / self-lockout section."""
-    return any(fnmatch(path, pattern) for pattern in FORBIDDEN_PATTERNS)
+    normalized = path.strip().strip(".")
+    if not normalized:
+        return True
+    for pattern in FORBIDDEN_PATTERNS:
+        if fnmatch(normalized, pattern):
+            return True
+        if pattern.endswith(".*") and normalized == pattern[:-2]:
+            return True
+    return False
 
 
 __all__ = ["FORBIDDEN_PATTERNS", "is_forbidden"]

@@ -284,6 +284,12 @@ _PATH_KEYS: Final[tuple[str, ...]] = (
     "filePath",
     "notebook_path",
     "target_file",
+    "destination",
+    "dest",
+    "dst",
+    "to_path",
+    "new_path",
+    "output_path",
 )
 _NARROW_COMMAND_CHARS: Final[int] = 400
 
@@ -306,6 +312,14 @@ def _absolute(path: str, cwd: str) -> str:
     if not raw.is_absolute() and cwd:
         raw = Path(cwd) / raw
     return os.path.normpath(str(raw))
+
+
+def _resolve_for_match(path: str) -> str:
+    """Resolve symlinks on native absolute paths without prepending cwd to foreign-OS paths."""
+    normalized = os.path.normpath(path)
+    if os.path.isabs(normalized):
+        return os.path.realpath(normalized)
+    return normalized
 
 
 def _holds_home(folder: str, home: str | None = None) -> bool:
@@ -365,9 +379,9 @@ def narrow_matches(rule: dict[str, str], name: str, args: dict[str, Any], cwd: s
         paths = _call_paths(args)
         if not paths:
             return False
-        root = os.path.normcase(os.path.normpath(value))
+        root = os.path.normcase(_resolve_for_match(value))
         for path in paths:
-            full = os.path.normcase(_absolute(path, cwd))
+            full = os.path.normcase(_resolve_for_match(_absolute(path, cwd)))
             try:
                 if os.path.commonpath([root, full]) != root:
                     return False

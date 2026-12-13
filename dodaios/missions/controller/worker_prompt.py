@@ -1,7 +1,10 @@
 """Composes every mission worker prompt: the contract, prior critic feedback, then the step."""
 from __future__ import annotations
 
+import logging
 from typing import Final
+
+log = logging.getLogger(__name__)
 
 WORKER_CONTRACT: Final[str] = (
     "You are a Dodaios mission worker running in the background; no user can "
@@ -34,13 +37,37 @@ SUBAGENT_CONTRACT: Final[str] = (
 )
 
 
+def _user_preferences_block() -> str:
+    """Read-only user standing instructions/preferences from the active vault, if any."""
+    try:
+        from dodaios.memory.vault.runtime import agent_block
+
+        return agent_block().strip()
+    except Exception:  # broad-except: user preferences are optional for a worker turn
+        log.debug("worker prompt: user preference block unavailable", exc_info=True)
+        return ""
+
+
 def compose_worker_prompt(
-    prior_block: str, step_prompt: str, *, contract: str = WORKER_CONTRACT
+    prior_block: str,
+    step_prompt: str,
+    *,
+    contract: str = WORKER_CONTRACT,
+    preferences_block: str | None = None,
 ) -> str:
-    """Contract first, then the (possibly empty) critic-reflection block, then the step."""
+    """Contract first, optional user preferences, critic reflections, then the step."""
+    prefs = (
+        _user_preferences_block()
+        if preferences_block is None
+        else preferences_block.strip()
+    )
+    parts = [contract]
+    if prefs:
+        parts.append(prefs)
     if prior_block and prior_block.strip():
-        return f"{contract}\n\n{prior_block}\n\n{step_prompt}"
-    return f"{contract}\n\n{step_prompt}"
+        parts.append(prior_block)
+    parts.append(step_prompt)
+    return "\n\n".join(parts)
 
 
 __all__ = ["SUBAGENT_CONTRACT", "WORKER_CONTRACT", "compose_worker_prompt"]

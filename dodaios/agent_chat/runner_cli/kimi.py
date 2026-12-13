@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import time
 import uuid
@@ -17,6 +18,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _PLAN_PREAMBLE,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -76,6 +78,12 @@ def plan_kimi(
     argv = [*_rc.kimi_argv_prefix(), "--output-format", "stream-json"]
     if model:
         argv += ["--model", model]
+    after_turn = None
+    if identity is not None and not _REMOTE_PLANNING.get():
+        mcp_path = dodaios_harness.write_kimi_mcp_config(identity.session_id)
+        if mcp_path is not None:
+            argv += ["--mcp-config-file", str(mcp_path)]
+            after_turn = functools.partial(dodaios_harness.remove_identity_file, mcp_path)
     # Print mode is autonomous by Kimi's own design (a headless run has nobody
     # to ask), and Kimi Code refuses ``--auto``, ``--yolo`` and ``--plan`` next
     # to ``--prompt`` ("Cannot combine --prompt with --auto", 0.29). Plan is
@@ -88,8 +96,16 @@ def plan_kimi(
     text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     argv += ["--prompt", _argv_prompt(argv, text)]
     env = _rc._registry_env("kimi", _rc._account_env("kimi"))
+    if identity is not None and not _REMOTE_PLANNING.get():
+        env = dodaios_harness.apply_env(env)
     return CliPlan(
-        argv, env, None, "kimi", resume, discover=None if resume else _kimi_session_after
+        argv,
+        env,
+        None,
+        "kimi",
+        resume,
+        discover=None if resume else _kimi_session_after,
+        after_turn=after_turn,
     )
 
 

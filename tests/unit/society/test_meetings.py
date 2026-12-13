@@ -288,3 +288,21 @@ async def test_a_turn_without_reply_text_fails_the_round(meeting):
     assert snapshot["room"]["state"] == "failed"
     assert [m["speaker"] for m in snapshot["messages"]] == ["user"]
     assert len(svc.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("topic", "expected_lang"),
+    [
+        ("Bonjour, pouvez-vous comparer ces idées aujourd'hui ?", "fr"),  # i18n-allow
+        ("Merhaba, bu fikirleri karşılaştırabilir misiniz?", "tr"),  # i18n-allow
+        ("このアイデアを比較して教えてくれますか？", "ja"),  # i18n-allow
+    ],
+)
+async def test_meeting_preserves_non_supported_conversation_languages(
+    meeting, topic: str, expected_lang: str
+):
+    rt, svc = meeting
+    await rt.meetings.start("team", topic)
+    await asyncio.gather(*rt.meetings._tasks.values())
+    assert len(svc.sent) == 2
+    assert all(call[2]["output_language"] == expected_lang for call in svc.sent)

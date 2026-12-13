@@ -10,6 +10,7 @@ via an asyncio Future, then shuts itself down.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import socket
 from contextlib import suppress
@@ -196,7 +197,7 @@ class OAuthCallbackServer:
             if future is None or future.done():
                 return HTMLResponse(_SUCCESS_HTML)
 
-            if state != self._expected_state:
+            if not hmac.compare_digest(state, self._expected_state):
                 # Not the redirect this flow is waiting for. Anything on the
                 # machine, and any page in the browser, can send a request
                 # here; only the provider's own redirect knows the state, so

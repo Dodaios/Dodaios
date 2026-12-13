@@ -94,10 +94,18 @@ class OpenRouterBrain:
             # reasoning knob are unaffected.
             extra_body = {"reasoning": {"enabled": False}}
         if extra_body is None:
-            async for delta in stream_complete(client, self._model, req):
+            async for delta in stream_complete(
+                client, self._model, req, supports_vision=self.supports_vision
+            ):
                 yield delta
             return
-        stream = stream_complete(client, self._model, req, extra_body=extra_body)
+        stream = stream_complete(
+            client,
+            self._model,
+            req,
+            extra_body=extra_body,
+            supports_vision=self.supports_vision,
+        )
         try:
             first = await anext(stream)
         except StopAsyncIteration:
@@ -116,7 +124,10 @@ class OpenRouterBrain:
             # two identical 400s per delegated voice turn against
             # google/gemini-3.5-flash, whose endpoint requires reasoning).
             async for delta in stream_complete(
-                client, self._model, replace(req, reasoning_effort=None)
+                client,
+                self._model,
+                replace(req, reasoning_effort=None),
+                supports_vision=self.supports_vision,
             ):
                 yield delta
             return

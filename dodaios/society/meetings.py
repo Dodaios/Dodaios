@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
-from dodaios.core.turn_language import resolve_output_language
+from dodaios.core.turn_language import resolve_conversation_language
 
 from .chat_binding import agent_busy, ensure_session
 from .display_name import display_name
@@ -26,6 +26,16 @@ MEETING_PASS = "[[MEETING_PASS]]"  # noqa: S105 — a silence marker, not a cred
 def is_pass(reply: str) -> bool:
     """Whether a reply is the silence marker alone (stray closing punctuation allowed)."""
     return reply.strip().rstrip(".!").rstrip() == MEETING_PASS
+
+
+def _meeting_language(cfg: Any, topic: str) -> str:
+    """Resolve the meeting's conversation language without narrowing FR/TR/JA to English."""
+    resolved = resolve_conversation_language(
+        getattr(getattr(cfg, "brain", None), "reply_language", "auto"),
+        "",
+        topic,
+    )
+    return "" if resolved == "unknown" else resolved
 
 
 class Meetings:
@@ -132,11 +142,7 @@ class Meetings:
                 *({**m, "speaker": names.get(m["speaker"], m["speaker"])} for m in context),
                 {"speaker": "user", "text": room.topic},
             ]
-            language = resolve_output_language(
-                getattr(getattr(cfg, "brain", None), "reply_language", "auto"),
-                "",
-                room.topic,
-            )
+            language = _meeting_language(cfg, room.topic)
             for agent in agents:
                 if await self.runtime.store.kill_switch():
                     await self.runtime.rooms.settle(room.room_id, reason="paused")

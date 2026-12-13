@@ -147,9 +147,11 @@ class _TextClient:
         self.subscription = _TextSubscription(notifications)
         self.interrupts: list[tuple[str, str]] = []
         self.unsubscribed: list[str] = []
+        self.start_kwargs: list[dict[str, object]] = []
         self.closed = False
 
-    async def text_thread_start(self) -> dict[str, object]:
+    async def text_thread_start(self, **kwargs: object) -> dict[str, object]:
+        self.start_kwargs.append(dict(kwargs))
         return {"thread": {"id": "thread-voice"}}
 
     def subscribe(self, thread_id: str) -> _TextSubscription:
@@ -419,3 +421,222 @@ def test_a_native_binary_never_fails_for_a_missing_interpreter(monkeypatch) -> N
 
     monkeypatch.setattr(path_augment, "resolve_node_executable", lambda: None)
     codex_module._ensure_node_reachable({"PATH": ""}, "/usr/local/bin/codex")
+
+
+@pytest.mark.asyncio
+async def test_app_server_forwards_model_and_structured_instructions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression guard for #6.12: _complete_via_app_server must forward
+    self._cli_model and structured-safe instructions when structured_prompts=True."""
+    client = _TextClient(
+        [
+            _notification(
+                "item/completed",
+                threadId="thread-voice",
+                turnId="turn-voice",
+                item={"type": "agentMessage", "text": '["ok"]'},
+            ),
+            _notification(
+                "turn/completed",
+                threadId="thread-voice",
+                turn={"id": "turn-voice", "status": "completed"},
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "dodaios.codex_app_server.CodexAppServerClient",
+        lambda *_a, **_k: client,
+    )
+    brain = CodexBrain(model="gpt-5.6-sol", structured_prompts=True, prefer_subscription=True)
+
+    answer = await _collect(brain._complete_via_app_server(_wiki_request()))
+
+    assert answer == '["ok"]'
+    assert len(client.start_kwargs) == 1
+    started = client.start_kwargs[0]
+    assert started["model"] == "gpt-5.6-sol"
+    base_inst = str(started["base_instructions"])
+    dev_inst = str(started["developer_instructions"])
+    assert "structured" in base_inst.lower()
+    assert "conversational voice assistant" not in base_inst.lower()
+    assert "structured" in dev_inst.lower()
+
+
+@pytest.mark.asyncio
+async def test_app_server_omits_model_and_overrides_for_unpinned_conversational_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _TextClient(
+        [
+            _notification(
+                "item/completed",
+                threadId="thread-voice",
+                turnId="turn-voice",
+                item={"type": "agentMessage", "text": "Hi."},
+            ),
+            _notification(
+                "turn/completed",
+                threadId="thread-voice",
+                turn={"id": "turn-voice", "status": "completed"},
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        "dodaios.codex_app_server.CodexAppServerClient",
+        lambda *_a, **_k: client,
+    )
+    brain = CodexBrain(prefer_subscription=True)
+
+    answer = await _collect(brain._complete_via_app_server(_wiki_request()))
+
+    assert answer == "Hi."
+    assert client.start_kwargs == [{}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_event",
+    [
+        '{"type":"error","message":"Rate limit exceeded"}',
+        '{"type":"turn.failed","error":{"message":"Quota exhausted"}}',
+    ],
+)
+async def test_cli_raises_when_error_or_turn_failed_follows_agent_message(
+    monkeypatch: pytest.MonkeyPatch,
+    error_event: str,
+) -> None:
+    """Regression guard for #6.5: a parsed error/turn.failed event must raise
+    even if an earlier agent_message frame was already collected."""
+    payload = (
+        '{"type":"item.completed","item":{"type":"agent_message","text":"Partial intro..."}}\n'
+        + error_event
+        + "\n"
+    ).encode()
+
+    class _FakeStdin:
+        def write(self, data: bytes) -> None:
+            del data
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdin = _FakeStdin()
+            self.pid = 7777
+            self.returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return payload, b""
+
+        def kill(self) -> None:
+            return None
+
+        async def wait(self) -> int:
+            return self.returncode
+
+    async def _fake_exec(*_args: object, **_kwargs: object) -> _FakeProc:
+        return _FakeProc()
+
+    monkeypatch.setattr(codex_module, "_resolve_codex_binary", lambda: "codex")
+    monkeypatch.setattr(codex_module, "_ensure_node_reachable", lambda _env, _bin: None)
+    monkeypatch.setattr(codex_module.asyncio, "create_subprocess_exec", _fake_exec)
+
+    brain = CodexBrain()
+    with pytest.raises(RuntimeError, match="Codex \\(ChatGPT login\\) failed"):
+        await _collect(brain._complete_via_cli(_wiki_request()))
+
+
+@pytest.mark.asyncio
+async def test_cli_recovers_after_transient_error_when_turn_completed_follows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retryable mid-turn error notifications (e.g. Reconnecting...) followed
+    by a real agent_message and turn.completed must return the completed answer."""
+    payload = (
+        b'{"type":"error","message":"Reconnecting... 1/5"}\n'
+        b'{"type":"item.completed","item":{"type":"agent_message","text":"Recovered answer."}}\n'
+        b'{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}\n'
+    )
+
+    class _FakeStdin:
+        def write(self, data: bytes) -> None:
+            del data
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdin = _FakeStdin()
+            self.pid = 7778
+            self.returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return payload, b""
+
+        def kill(self) -> None:
+            return None
+
+        async def wait(self) -> int:
+            return self.returncode
+
+    async def _fake_exec(*_args: object, **_kwargs: object) -> _FakeProc:
+        return _FakeProc()
+
+    monkeypatch.setattr(codex_module, "_resolve_codex_binary", lambda: "codex")
+    monkeypatch.setattr(codex_module, "_ensure_node_reachable", lambda _env, _bin: None)
+    monkeypatch.setattr(codex_module.asyncio, "create_subprocess_exec", _fake_exec)
+
+    brain = CodexBrain()
+    answer = await _collect(brain._complete_via_cli(_wiki_request()))
+    assert answer == "Recovered answer."
+
+
+def test_ensure_client_passes_timeout_max_retries_and_resolved_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression guard for #6.12: API-key _ensure_client must pass
+    CLIENT_TIMEOUT, max_retries=0, and resolve_provider_endpoint('codex') base_url."""
+    import openai
+
+    from dodaios.core.config import BrainConfig, BrainProviderConfig, JarvisConfig
+    from dodaios.plugins.brain._openai_base import CLIENT_TIMEOUT
+    from tests.fakes.provider_config import install_provider_config
+
+    captured: list[dict[str, Any]] = []
+
+    class _FakeAsyncOpenAI:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.append(dict(kwargs))
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", _FakeAsyncOpenAI)
+    conf = JarvisConfig(
+        brain=BrainConfig(
+            providers={"codex": BrainProviderConfig(base_url="https://proxy.example/p/codex/v1")}
+        )
+    )
+    install_provider_config(monkeypatch, conf)
+
+    CodexBrain()._ensure_client("sk-codex-test")
+    assert captured[-1] == {
+        "api_key": "sk-codex-test",
+        "timeout": CLIENT_TIMEOUT,
+        "max_retries": 0,
+        "base_url": "https://proxy.example/p/codex/v1",
+    }
+
+    install_provider_config(monkeypatch, JarvisConfig())
+    CodexBrain()._ensure_client("sk-codex-default")
+    assert captured[-1] == {
+        "api_key": "sk-codex-default",
+        "timeout": CLIENT_TIMEOUT,
+        "max_retries": 0,
+    }

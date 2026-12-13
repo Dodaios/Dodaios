@@ -19,9 +19,12 @@ empty dict and the complete text as the body. This keeps legacy files working.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import yaml
+
+log = logging.getLogger(__name__)
 
 FRONTMATTER_DELIM = "---"
 
@@ -55,7 +58,11 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         meta = yaml.safe_load(frontmatter_text) or {}
         if not isinstance(meta, dict):
             meta = {"_raw": meta}
-    except yaml.YAMLError:
+    except yaml.YAMLError as exc:
+        log.warning(
+            "frontmatter: invalid YAML frontmatter, ignoring metadata (%s)",
+            type(exc).__name__,
+        )
         meta = {}
     return meta, body
 

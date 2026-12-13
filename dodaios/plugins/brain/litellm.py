@@ -154,26 +154,31 @@ class LiteLLMBrain:
         self._model = (model or "").strip()
         self._client: Any = None
         self._api_key: str | None = None
+        self._refresh_model_capabilities()
+
+    def _refresh_model_capabilities(self) -> None:
+        """Refresh vision, tool, and context-window metadata for ``self._model``."""
+        if not self._model:
+            return
         try:
             from dodaios.brain.model_catalog import model_capabilities, model_context_length
 
-            caps = model_capabilities("litellm", self._model) if self._model else {}
+            caps = model_capabilities("litellm", self._model)
             if caps:
                 if caps.get("vision") is not None:
                     self.supports_vision = bool(caps["vision"])
                 if caps.get("tools") is not None:
                     self.supports_tools = bool(caps["tools"])
-            cached = model_context_length("litellm", self._model) if self._model else None
+            cached = model_context_length("litellm", self._model)
             if cached:
                 self.context_window = cached
         except Exception:  # broad-except: a capability probe must never break construction
-            log.debug("__init__: a capability probe must never break construction", exc_info=True)
-        if self._model:
-            from dodaios.brain import local_context
+            log.debug("litellm: capability probe failed for %s", self._model, exc_info=True)
+        from dodaios.brain import local_context
 
-            seen = local_context.known_window_for_model(self.name, self._model)
-            if seen:
-                self.context_window = seen
+        seen = local_context.known_window_for_model(self.name, self._model)
+        if seen:
+            self.context_window = seen
 
     def can_call_tools(self) -> bool:
         return self.supports_tools
@@ -224,6 +229,7 @@ class LiteLLMBrain:
                 "config, or set a model on the LiteLLM card."
             )
         self._model = chosen
+        self._refresh_model_capabilities()
         return self._model
 
     async def prepare_context_window(self) -> None:

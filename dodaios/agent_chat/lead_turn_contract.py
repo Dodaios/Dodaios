@@ -201,14 +201,16 @@ class LeadPreTurn:
     #: Blocks appended after the message (the skill's instructions, recalled memory).
     blocks: tuple[str, ...] = ()
     skill: str = ""
+    #: True only when :func:`prepare` resolved a leading ``/slug`` to an active skill.
+    explicit: bool = False
 
     def apply(self, prompt: str) -> str:
         """``prompt`` (the message plus whatever the service appended) with the contract applied."""
         out = prompt
-        if self.text != "" and prompt.lstrip().startswith("/"):
+        if self.explicit and self.skill and prompt.lstrip().startswith("/"):
             explicit = explicit_skill(prompt)
             if explicit is not None:
-                out = explicit[1]
+                out = explicit[1] or self.text
         return "\n\n".join(part for part in (out, *self.blocks) if part)
 
 
@@ -223,6 +225,7 @@ async def prepare(text: str, *, carries_recall: bool) -> LeadPreTurn:
     blocks: list[str] = []
     rewritten = text
     skill_name = ""
+    explicit_resolved = False
     if pick is not None:
         block = _skill_block(pick, pick.content if pick.explicit else text)
         if block:
@@ -230,11 +233,17 @@ async def prepare(text: str, *, carries_recall: bool) -> LeadPreTurn:
             skill_name = pick.name
             if pick.explicit:
                 rewritten = pick.content or pick.name
+                explicit_resolved = True
     if not carries_recall:
         recalled = await recall_block(text)
         if recalled:
             blocks.append(recalled)
-    return LeadPreTurn(text=rewritten, blocks=tuple(blocks), skill=skill_name)
+    return LeadPreTurn(
+        text=rewritten,
+        blocks=tuple(blocks),
+        skill=skill_name,
+        explicit=explicit_resolved,
+    )
 
 
 def unbacked_claim_instruction(
