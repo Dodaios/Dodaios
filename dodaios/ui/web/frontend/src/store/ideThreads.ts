@@ -80,6 +80,7 @@ const SEEN_KEY = "jarvis.agenticIde.threadSeen.v1";
 const ARCHIVED_KEY = "jarvis.agenticIde.threadArchived.v1";
 const PINNED_KEY = "jarvis.agenticIde.threadPinned.v1";
 const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
+const ORDER_AT_KEY = "jarvis.agenticIde.threadOrderAt.v1";
 const SPLIT_KEY = "jarvis.agenticIde.threadSplit.v1";
 /** Bounds on the two maps kept in storage — oldest entries go first. */
 const MAX_REMEMBERED = 400;
@@ -182,6 +183,8 @@ interface IdeThreadsState {
   pinned: Record<string, number>;
   /** The manual row order, stored only for projects whose list has been rearranged. */
   threadOrder: Record<string, string[]>;
+  /** When each project's manual order was last saved; prompts newer than this float to the top. */
+  threadOrderAt: Record<string, number>;
   /** Bumped to ask the thread view to focus its composer. */
   focusNonce: number;
   /** What was on screen before the team start form opened; its cancel goes back there. */
@@ -221,7 +224,7 @@ interface IdeThreadsState {
   restoreThread: (sessionId: string) => void;
   /** Keep a thread under "Pinned" at the top of the sidebar, or let it go again. */
   setPinned: (sessionId: string, pinned: boolean) => void;
-  setThreadOrder: (projectId: string, ids: string[] | null) => void;
+  setThreadOrder: (projectId: string, ids: string[] | null, orderedAt?: number) => void;
   /**
    * Show a thread in its own column at `index` among all columns, the main one
    * included. A thread already in a side column moves there; `replace` swaps
@@ -251,6 +254,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   archived: read(ARCHIVED_KEY, parseNumberMap, {}),
   pinned: read(PINNED_KEY, parseNumberMap, {}),
   threadOrder: read(ORDER_KEY, parseThreadOrder, {}),
+  threadOrderAt: read(ORDER_AT_KEY, parseNumberMap, {}),
   focusNonce: 0,
   beforeTeamDraft: null,
   ...read(SPLIT_KEY, parseSplit, { split: [], mainAt: 0 }),
@@ -326,7 +330,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     for (const [projectId, ids] of Object.entries(get().threadOrder)) {
       if (ids.includes(sessionId)) {
         const remaining = ids.filter((id) => id !== sessionId);
-        get().setThreadOrder(projectId, remaining.length ? remaining : null);
+        get().setThreadOrder(projectId, remaining.length ? remaining : null, get().threadOrderAt[projectId] ?? 0);
       }
     }
     const selection = get().selection.sessionId === sessionId
@@ -335,11 +339,14 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     write(SELECTION_KEY, selection);
     set({ projectOf, seen, archived, pinned, selection, ...withoutSplit(get(), sessionId) });
   },
-  setThreadOrder: (projectId, ids) => set((state) => {
+  setThreadOrder: (projectId, ids, orderedAt) => set((state) => {
     const { [projectId]: _previous, ...rest } = state.threadOrder;
+    const { [projectId]: _previousAt, ...restAt } = state.threadOrderAt;
     const threadOrder = ids === null ? rest : { ...rest, [projectId]: ids };
+    const threadOrderAt = ids === null ? restAt : { ...restAt, [projectId]: orderedAt ?? Date.now() };
     write(ORDER_KEY, threadOrder);
-    return { threadOrder };
+    write(ORDER_AT_KEY, threadOrderAt);
+    return { threadOrder, threadOrderAt };
   }),
   archiveThread: (sessionId) => {
     const { [sessionId]: _previous, ...rest } = get().archived;
