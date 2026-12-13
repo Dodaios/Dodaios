@@ -491,6 +491,9 @@ jobs:
           fi
           if ! git diff --cached --quiet; then
             python3 scripts/ci/check_dist_consistency.py --staged --prune
+            python3 -m scripts.packaging.bundle_inventory
+            git add -f -- "$DIST/BUNDLE_SHA256.json"
+            python3 scripts/external_licenses.py --check
             python3 scripts/ci/check_dist_consistency.py --staged
             git diff --cached --shortstat
             git commit -q -m "chore(release): frontend bundle for v$V"

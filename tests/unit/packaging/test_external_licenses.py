@@ -136,3 +136,41 @@ def test_offline_snapshot_rejects_changed_inputs_or_unlocked_archive() -> None:
         licenses.verify({}, {}, index, {}, {"package.json": "new"})
     with pytest.raises(ValueError, match="Archive not in lock"):
         licenses.verify({"pypi:a@1": {}}, {"pypi:a@1": {"expected"}}, index, {}, {})
+
+
+def test_generated_bundle_is_checked_separately_from_source_assets(tmp_path: Path) -> None:
+    from scripts.packaging import bundle_inventory as bundle
+
+    config = {"watch": [], "documents": {}, "samples": {}, "local": []}
+    source = tmp_path / "source.png"
+    source.write_bytes(b"source")
+    dist = tmp_path / bundle.DIST
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("<html></html>", encoding="utf-8")
+    (dist / "style.css.gz").write_bytes(b"compressed")
+    public = tmp_path / "dodaios/ui/web/frontend/public"
+    public.mkdir(parents=True)
+    (public / bundle.NOTICE).write_text("Credits", encoding="utf-8")
+    notice = dist / bundle.NOTICE
+    notice.write_text(
+        bundle.SEPARATOR.join(["Credits", bundle.HEADING, "demo@1.2.3\n\nTerms"]),
+        encoding="utf-8",
+    )
+    paths = [source.name, *(p.relative_to(tmp_path).as_posix() for p in dist.iterdir())]
+    with pytest.raises(ValueError, match="missing"):
+        bundle.verify(tmp_path, paths, {})
+    bundle.write(tmp_path, paths)
+    paths.append(bundle.MANIFEST)
+    with pytest.raises(ValueError, match="demo@1.2.3"):
+        bundle.verify(tmp_path, paths, {})
+    bundle.verify(tmp_path, paths, {"npm:demo@1.2.3": {}})
+    _, _, inputs = inventory.discover(tmp_path, config, paths)
+    assert inputs == {"source.png": hashlib.sha256(b"source").hexdigest()}
+
+    (dist / "style.css.gz").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="digest"):
+        bundle.verify(tmp_path, paths, {"npm:demo@1.2.3": {}})
+    with pytest.raises(ValueError, match="digest"):
+        bundle.verify(tmp_path, [p for p in paths if not p.endswith(".gz")], {})
+    with pytest.raises(ValueError, match="missing"):
+        bundle.verify(tmp_path, [p for p in paths if not p.endswith(bundle.NOTICE)], {})

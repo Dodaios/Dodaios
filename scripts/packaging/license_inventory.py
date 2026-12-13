@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from scripts.packaging.bundle_inventory import DIST
 
 ASSETS = set(
     "woff woff2 otf ttf eot svg png webp jpg jpeg ico icns glb gltf bin r16 bloom gif "
@@ -109,6 +110,8 @@ def discover(root: Path, config: dict, paths: list[str]) -> tuple[dict, dict, di
     inputs: dict = {}
     declarations: dict = {}
     for path in paths:
+        if path.startswith(DIST):
+            continue  # Generated outputs have a separate manifest, verified by external_licenses.
         name = Path(path).name
         if path.startswith("external-licenses/") and path not in config["documents"]:
             continue

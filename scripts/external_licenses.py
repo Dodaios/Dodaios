@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts.packaging import bundle_inventory  # noqa: E402
 from scripts.packaging import license_archives as archives  # noqa: E402
 from scripts.packaging.license_inventory import canonical, digest, discover, tracked  # noqa: E402
 
@@ -237,7 +238,9 @@ def inspect_installed(packages: dict, path: str) -> None:
 
 def run(args: argparse.Namespace) -> int:
     config = json.loads(read(DIRECTORY / "config.json"))
-    packages, constraints, inputs = discover(ROOT, config, tracked(ROOT))
+    paths = tracked(ROOT)
+    packages, constraints, inputs = discover(ROOT, config, paths)
+    bundle_inventory.verify(ROOT, paths, packages)
     inputs["external-licenses/config.json"] = digest(encode(config))
     for path in (DIRECTORY / "sources").glob("*.txt"):
         inputs[path.relative_to(ROOT).as_posix()] = digest(read(path))
