@@ -106,3 +106,36 @@ test("the application menu keeps every default entry except Electron's own zoom"
     assert.equal(roles.includes("appmenu"), platform === "darwin", platform);
   }
 });
+
+
+test("main shell returns to throttling after paint, timeout or navigation", async () => {
+  const { EventEmitter } = require("node:events");
+  const { allowStartupPaint } = require("../startup_paint.js");
+  for (const reason of ["paint", "timeout", "destroyed", "navigation", "failure"]) {
+    const wc = new EventEmitter();
+    const calls = [];
+    let timeout;
+    let done;
+    wc.getURL = () => reason === "navigation" ? "other" : "app";
+    wc.isDestroyed = () => reason === "destroyed";
+    wc.setBackgroundThrottling = (flag) => calls.push(flag);
+    wc.executeJavaScript = () => {
+      if (reason === "failure") return Promise.reject(Error("navigated"));
+      return new Promise((resolve) => { done = resolve; });
+    };
+    allowStartupPaint(wc, (url) => url === "app", (fn, delay) => {
+      assert.equal(delay, 45000);
+      timeout = fn;
+    });
+    if (reason === "destroyed") wc.emit("destroyed");
+    wc.emit("did-finish-load");
+    if (reason === "paint" || reason === "timeout") assert.deepEqual(calls, []);
+    if (reason === "timeout") timeout();
+    if (reason === "navigation" || reason === "destroyed") assert.equal(done, undefined);
+    done?.();
+    await Promise.resolve();
+    assert.deepEqual(calls, reason === "destroyed" ? [] : [true], reason);
+    timeout();
+    assert.equal(calls.length, reason === "destroyed" ? 0 : 1);
+  }
+});

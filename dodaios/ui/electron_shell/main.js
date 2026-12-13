@@ -13,6 +13,7 @@ const {
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { allowStartupPaint } = require("./startup_paint");
 const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
@@ -192,12 +193,14 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
+      backgroundThrottling: false, // restored by allowStartupPaint
     },
   });
   mainWindow.contentView.addChildView(mainView);
   layoutMainView();
 
   const wc = mainView.webContents;
+  allowStartupPaint(wc, sameAppOrigin);
   attachHostTextContextMenu(wc, mainWindow);
 
   // Never allow the host app frame to navigate to untrusted external URLs;
