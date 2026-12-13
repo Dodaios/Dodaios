@@ -153,9 +153,11 @@ async def available(runner: str, model: str, env: dict[str, str]) -> Choices:
         if runner == "codex-cli":
             from dodaios.agent_chat.runner_cli import codex_argv_prefix
 
-            rows = await asyncio.wait_for(
-                _codex_models(codex_argv_prefix(), env, Path.home(), subscription=True), 25
-            )
+            # Executable discovery walks PATH and can stall on a busy disk.
+            # Include it in the same deadline as the subscription query.
+            async with asyncio.timeout(25):
+                argv = await asyncio.to_thread(codex_argv_prefix)
+                rows = await _codex_models(argv, env, Path.home(), subscription=True)
             return _codex(rows, model)
         if runner in {"claude-cli", "grok-cli"}:
             probe = _probe_claude if runner == "claude-cli" else _probe_grok

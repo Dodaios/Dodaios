@@ -306,8 +306,8 @@ async def get_session(
         None, ge=1, le=500, description="Only the newest N events (e.g. a live preview)."
     ),
 ) -> dict[str, Any]:
-    svc = _r._service(request)
-    session = svc.store.get_session(session_id)
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     if session.surface in ("jarvis", "society"):
@@ -316,7 +316,7 @@ async def get_session(
         await close_orphans(svc, session_id)
     ensure = getattr(svc, "ensure_remote_reattach", None)
     if callable(ensure):
-        ensure(session_id)
+        await ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     parked = getattr(svc, "parked_work", None)
@@ -435,7 +435,7 @@ async def get_context_window(
     from dodaios.agent_chat.thread_sessions import split_fork
 
     svc = await _r._async_service(request)
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
