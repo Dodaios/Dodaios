@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Plus } from "lucide-react";
 
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
@@ -136,7 +136,7 @@ export default function FileEditor({
   };
 
   // Follow the app's light/dark switch, as the code editor does.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const sync = () => applyTheme(root.classList.contains("dark"));
     sync();
@@ -145,7 +145,7 @@ export default function FileEditor({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!host.current) return;
     applyTheme(document.documentElement.classList.contains("dark"));
     const model = monaco.editor.createModel(
@@ -236,8 +236,8 @@ export default function FileEditor({
     // The editor is built once for the text it was given; a save keeps it, a reload remounts it.
   }, []);
 
-  // Paint inline green added lines and red deleted-line zones directly inside the editable Monaco editor.
-  useEffect(() => {
+  // Paint inline green added lines and red deleted-line zones before the first frame paints.
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     const model = editor?.getModel();
     if (!editor || !model) return;

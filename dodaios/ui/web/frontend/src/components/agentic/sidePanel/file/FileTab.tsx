@@ -2,7 +2,6 @@ import { usePanelWorkspace } from "@/store/ideChat";
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
-import { CodeBlock } from "@/components/docs/CodeBlock";
 import { MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
 import { viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
 import { loadTextFile, openOutsideFile, type LineEnding, type OpenedPath } from "@/components/agentic/editor/editorApi";
@@ -23,10 +22,8 @@ import { discardDraft } from "./fileDrafts";
 import type { SavedFile } from "./FileEditor";
 
 // The editor engine is several megabytes: it loads the first time a file opens here.
-const FileEditor = lazy(() => import("./FileEditor"));
-
-/** Highlighting a very long file would stall the panel; past this it reads as plain text. */
-const HIGHLIGHT_MAX_CHARS = 200_000;
+const loadFileEditor = () => import("./FileEditor");
+const FileEditor = lazy(loadFileEditor);
 
 const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   py: "python", pyi: "python", ts: "typescript", mts: "typescript", cts: "typescript", tsx: "tsx",
@@ -133,6 +130,8 @@ export function FileTab() {
   const gitDiff = result?.key === loadKey ? result.gitDiff : null;
   useEffect(() => {
     if (!file || !requested) return;
+    // Start loading the editor chunk in parallel with reading the file so it opens with no flash.
+    void loadFileEditor();
     let cancelled = false;
     const finish = (loaded: Loaded, absolute = requested, gitDiff: FileDiff | null = null) => {
       if (!cancelled) setResult({ key: loadKey, loaded, absolute, gitDiff });
@@ -291,7 +290,6 @@ export function FileTab() {
   const added = useGitDiff ? (gitDiff?.added ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.added, 0) : 0;
   const removed = useGitDiff ? (gitDiff?.removed ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.removed, 0) : 0;
   const setView = (next: "file" | "change") => setManualView({ nonce, view: next });
-  const language = loaded.state === "ready" && loaded.text.length <= HIGHLIGHT_MAX_CHARS ? fileLanguage(name) : "";
   const tabButton = (id: "file" | "change", label: string) => <button type="button" role="tab" aria-selected={shown === id}
     onClick={() => setView(id)}
     className={cn("rounded-md px-2 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -378,11 +376,9 @@ export function FileTab() {
           : loaded.state === "media" && workspaceId
             ? <MediaViewer kind={loaded.kind} workspaceId={workspaceId} path={loaded.path} onOpenExternally={() => void openLocalPath(absolute)} />
           : loaded.state === "ready" && workspaceId
-            // The file opens as text that can be changed and saved. While the editor engine loads,
-            // the same text reads highlighted; long lines wrap inside the panel.
-            ? <Suspense fallback={<div data-testid="side-file-text" className="select-text [&_.code-block-body]:text-xs [&_.code-block-body]:leading-5 [&_pre]:text-xs [&_pre]:leading-5 [&_pre]:whitespace-pre-wrap [&_pre]:[overflow-wrap:anywhere]">
-              <CodeBlock language={language} code={loaded.text} chrome={false} markLine={file.line} />
-            </div>}>
+            // The file opens directly in the editable Monaco editor with inline diff colors.
+            // Keep the quiet spinner while the editor chunk finishes loading instead of flashing a plain viewer.
+            ? <Suspense fallback={<div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>}>
               <FileEditor key={loaded.path} workspaceId={workspaceId} path={loaded.path} text={loaded.text}
                 version={loaded.version} encoding={loaded.encoding} eol={loaded.eol}
                 line={activeEditTarget?.line ?? file.line} focusSeq={activeEditTarget?.focusSeq}
