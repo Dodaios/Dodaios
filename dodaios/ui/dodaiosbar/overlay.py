@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from dodaios.ui.dodaiosbar import interaction, renderer, win_layered
+from dodaios.ui.dodaiosbar import interaction, pacing, renderer, win_layered
 
 log = logging.getLogger("dodaios.ui.dodaiosbar")
 
@@ -152,41 +152,12 @@ SHOW_WAKE_THRESHOLD_NS = 250_000_000  # a reveal after 250 ms of silence kicks a
 #    absorb, but the states it protects are unchanged) from compounding into
 #    an even longer visible gap.
 #
-# Idle-static skip: EVERY branch renderer.render() can reach while the coarse
-# mode is "idle" is time-independent (the empty resting pill, the hovered
-# idle pill's static mic glyph, the muted idle pill's static mic glyph — the
-# equalizer bars and the close-X both require an active/listen/speak/think
-# mode, never reached while idle). So once the resting pill's eased size has
-# stopped changing (ease() with factor 0.5 converges to sub-pixel precision
-# within a handful of ticks; 30 is a generous margin) for a given
-# (hover, mute) combination, every further tick would repaint the exact same
-# pixels regardless of hover/mute. Skipped ticks still stamp the heartbeat
-# and re-arm the loop, so the watchdog/self-healing contract is untouched —
-# only the render()/PhotoImage()/itemconfig() work is skipped.
+# Static frames keep a heartbeat without repainting identical pixels.
+# Input preempts the idle timer, and motion always vetoes the skip.
 _IDLE_SETTLE_TICKS = 30
 
-# Silent-active skip (CPU diet, 2026-08-22): the equalizer is deterministic in
-# (t, level) and ``bar_heights`` collapses to a flat row of ``min_h`` strokes
-# the moment the level is zero — so a ``listen``/``speak`` bar with no sound
-# (the wake listener waiting, which is the bar's state for HOURS) repaints the
-# same pixels every tick just like the idle pill does. Those ticks go through
-# the same settle counter: once the eased pill size and display level have
-# converged, the render/PhotoImage/itemconfig work is skipped until sound,
-# playback, a mode flip, hover or mute changes the tick key. Measured before
-# the change: the tk thread alone cost ~6 % of one core while nothing was
-# happening. ``think`` (the travelling sweep) and drop feedback stay
-# time-dependent and are never skipped.
-
-# Adaptive pacing: the nominal target is 40ms (25fps). The bar is a row of
-# five strokes and a sweep — 25 updates/s is visually indistinguishable from
-# the earlier 16ms target on this window style (whose measured DWM ceiling was
-# ~31 updates/s anyway, see above) and costs a little over a third of the
-# wake-ups. The actual next delay is derived from how long THIS tick took, not
-# a blind constant. In the common case (render cost << target) this is
-# indistinguishable from a fixed delay. It only matters after an unusually
-# slow tick, where it schedules the next one sooner instead of adding a full
-# target interval on top of the overrun — this bounds how much a single slow
-# frame can widen the gap to the next one.
+# Active pacing compensates for rendering time. Settled bars can sleep
+# longer until pointer input or a state change requests a fresh frame.
 TARGET_FRAME_MS = 40
 MIN_FRAME_DELAY_MS = 1
 
@@ -492,6 +463,9 @@ class JarvisBarOverlay:
         self._photo: Any = None
         self._image_id: Any = None
         self._ui_queue: queue.Queue = queue.Queue()
+        self._save_position = pacing.save_position
+        self._input_dirty = False
+        self._is_settled_idle = False
         self._started = threading.Event()
         self._running = False
         self._tk_thread_id: int | None = None
@@ -522,7 +496,7 @@ class JarvisBarOverlay:
         self._level_unsub: Callable[[], None] | None = None
         self._on_mute_toggle: Callable[[], None] | None = None
         self._on_prompt_mode_toggle: Callable[[], None] | None = None
-        # Interaction callbacks let the macOS companion host forward actions
+        # Interaction callbacks let the companion host forward actions
         # to the parent process, where the live SpeechPipeline is registered.
         # They stay optional so Windows/Linux keep their existing in-process
         # runtime_refs fallback when no callback is installed.
@@ -639,6 +613,8 @@ class JarvisBarOverlay:
         # _ext_level — safe from the audio/VAD threads with no lock.
         if lv >= AUDIBLE_LEVEL:
             self._last_audible_t = self._last_level_rx_t
+            if self._mode != "idle":
+                self._input_dirty = True
 
     # The bar has no text bubble and no mouth — these stay no-ops so the
     # bridge's duck-typed calls remain safe.
@@ -657,10 +633,12 @@ class JarvisBarOverlay:
         lock-step with reality regardless of where the toggle originated. Plain
         atomic bool write — the frame loop reads it; no Tk marshal needed."""
         self._muted = bool(muted)
+        self._input_dirty = True
 
     def set_language(self, language: str) -> None:
         """The interface language for the control labels (atomic write)."""
         self._language = str(language or "en")
+        self._input_dirty = True
         self._invalidate_static_frame()
 
     def set_prompt_mode(self, enabled: bool, paused: bool = False) -> None:
@@ -674,6 +652,7 @@ class JarvisBarOverlay:
         loop reads them, no Tk marshal needed."""
         self._prompt_mode = bool(enabled)
         self._prompt_mode_paused = bool(paused)
+        self._input_dirty = True
 
     def set_size_scale(self, scale: float) -> None:
         """Live-resize the bar to a new user "Bar size" multiplier.
@@ -736,6 +715,7 @@ class JarvisBarOverlay:
 
     def set_speaker_muted(self, muted: bool) -> None:
         self._speaker_muted = bool(muted)
+        self._input_dirty = True
 
     def set_on_mute_toggle(self, callback: Callable[[], None] | None) -> None:
         self._on_mute_toggle = callback
@@ -966,6 +946,7 @@ class JarvisBarOverlay:
         self._canvas.bind("<B1-Motion>", self._on_motion)
         self._canvas.bind("<ButtonRelease-1>", self._on_release)
         self._canvas.bind("<ButtonPress-3>", self._on_right_click)
+        self._canvas.bind("<Motion>", self._wake_pointer_frame)
         self._canvas.bind("<Enter>", self._on_enter)
         self._canvas.bind("<Leave>", self._on_leave)
 
@@ -1383,30 +1364,39 @@ class JarvisBarOverlay:
     def _schedule_ui_queue(self) -> None:
         if not self._running or self._root is None:
             return
-        while True:
+        worked = False
+        for command in pacing.batch(self._ui_queue):
+            worked = True
             try:
-                fn = self._ui_queue.get_nowait()
-            except queue.Empty:
-                break
-            try:
-                fn()
-            except Exception:  # noqa: BLE001
-                log.exception("JarvisBar UI command failed")
-        self._root.after(20, self._schedule_ui_queue)
+                command()
+            except Exception:  # noqa: BLE001 - keep dispatching after a bad command
+                log.exception("Bar UI command failed")
+            if not self._running or self._root is None:
+                return
+        if worked or (self._is_settled_idle and self._input_dirty):
+            self._wake_pointer_frame()
+        # Bound the first response to an audio or mode change, even at rest.
+        delay = 1 if not self._ui_queue.empty() else (40 if self._is_settled_idle else 20)
+        self._root.after(delay, self._schedule_ui_queue)
+
+    def _next_frame_delay_ms(self, tick_started: float, settled: bool) -> int:
+        """Sleep only while no input or animation needs regular updates."""
+        self._is_settled_idle = settled and not self._hovered
+        if self._is_settled_idle:
+            return pacing.IDLE_FRAME_MS
+        elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
+        return max(MIN_FRAME_DELAY_MS, round(TARGET_FRAME_MS - elapsed_ms))
 
     def _schedule_frame(self) -> None:
         if not self._running or not self._root or not self._canvas or not self._renderer:
             return
         from PIL import ImageTk
 
-        # SELF-HEALING LOOP. This after-loop re-arms ONLY from its own tail, so a
-        # single transient render/Tk error (ImageTk.PhotoImage raising, a TclError
-        # during a window move, a one-off PIL glitch) used to skip the re-arm and
-        # the animation died PERMANENTLY — the Tk mainloop kept running, so the
-        # window stayed visible frozen on its last frame until an app restart
-        # ("JarvisBar stopped moving" forensic). The render body is now wrapped so
-        # one bad frame is dropped, logged, and the next tick is still armed in
-        # `finally`. The loop can no longer be killed by any one exception.
+        # Always re-arm in finally, including on a failed render.
+        self._frame_timer = None
+        self._pointer_wake_pending = False
+        self._input_dirty = False
+        is_settled_static = False
         tick_started = time.perf_counter()
         try:
             now = tick_started
@@ -1427,27 +1417,7 @@ class JarvisBarOverlay:
                 playback_active=playing,
             )
 
-            # Idle-static skip (see _IDLE_SETTLE_TICKS docstring above): every
-            # branch renderer.render() can reach while ``effective_mode ==
-            # "idle"`` is time-INDEPENDENT — the empty resting pill, the
-            # hovered idle pill (only draws the static mic glyph; the close-X
-            # and equalizer bars require an active/listen/speak mode, never
-            # reached here), and the muted idle pill (same static mic glyph)
-            # all draw nothing that depends on ``t``. The only thing that
-            # still moves per tick is the eased pill size/color, which
-            # converges (ease() factor 0.5) well within _IDLE_SETTLE_TICKS
-            # ticks of any (hover, mute) combination changing. So once idle
-            # has been static for that long, EVERY further tick — hovered or
-            # muted or neither — would repaint byte-identical pixels; skip
-            # the render/PhotoImage/itemconfig work entirely. Any change in
-            # mode, hover, or mute resets the counter, so a real transition
-            # (including a hover/mute flip) always renders immediately.
-            # Drag-drop feedback is time-DEPENDENT (a pulsing rim, a tick that
-            # strokes itself on and fades), so it belongs in the tick key AND
-            # must veto the skip outright. Without the veto the confirmation
-            # would never be seen: an idle bar has usually been settled for
-            # long before a file arrives, so the very frames the tick lives in
-            # are exactly the ones the fast path skips.
+            # A static bar skips drawing. An active drop or connection always animates.
             drop_visual = self._current_drop_visual()
             # The "connected" flourish is time-dependent like the drop
             # feedback: it joins the tick key and vetoes the static skip.
@@ -1470,13 +1440,15 @@ class JarvisBarOverlay:
             static_capable = effective_mode == "idle" or (
                 effective_mode in ("listen", "speak") and silent
             )
+            hover_action = self._hover_action()
+            call_ring = self._call_ring_phase()
             tick_key = (
                 effective_mode,
                 self._hovered,
                 self._muted,
                 getattr(self, "_speaker_muted", False),
-                self._hover_action(),
-                self._call_ring_phase(),
+                hover_action,
+                call_ring,
                 drop_visual,
                 silent,
                 getattr(self, "_prompt_mode", False),
@@ -1511,8 +1483,8 @@ class JarvisBarOverlay:
                     hovered=self._hovered,
                     muted=self._muted,
                     speaker_muted=getattr(self, "_speaker_muted", False),
-                    hovered_action=self._hover_action(),
-                    call_ring=self._call_ring_phase(),
+                    hovered_action=hover_action,
+                    call_ring=call_ring,
                     surface_mode=self._mode,
                     prompt_mode=getattr(self, "_prompt_mode", False),
                     prompt_mode_paused=getattr(self, "_prompt_mode_paused", False),
@@ -1580,20 +1552,10 @@ class JarvisBarOverlay:
             # so we stamp even on the failure path. The watchdog reads this to
             # tell alive from silently-dead.
             self._last_frame_ns = time.monotonic_ns()
-            # Adaptive pacing: derive the next delay from how long THIS tick
-            # actually took instead of always adding a flat 16ms on top. In the
-            # common case (tick cost << target) this is indistinguishable from
-            # the old fixed delay; it only shortens the next wait after an
-            # unusually slow tick, so a single slow render can't compound into
-            # an even longer visible gap (see TARGET_FRAME_MS docstring above).
-            elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
-            next_delay_ms = max(MIN_FRAME_DELAY_MS, round(TARGET_FRAME_MS - elapsed_ms))
-            # Re-arm unconditionally so the loop is self-healing. Guard the after()
-            # call itself: if the root was torn down mid-frame, swallow the
-            # TclError and stop re-arming (the window is gone — correct to stop).
+            next_delay_ms = self._next_frame_delay_ms(tick_started, is_settled_static)
             if self._running and self._root is not None:
                 try:
-                    self._root.after(next_delay_ms, self._schedule_frame)
+                    self._frame_timer = self._root.after(next_delay_ms, self._schedule_frame)
                 except Exception:  # noqa: BLE001
                     log.warning(
                         "JarvisBar frame re-arm skipped — watchdog will revive",
@@ -1617,6 +1579,9 @@ class JarvisBarOverlay:
                 # Pre-stamp so a false alarm (a still-live loop) doesn't make us
                 # re-kick every tick; the revived loop immediately re-stamps.
                 self._last_frame_ns = time.monotonic_ns()
+                timer = getattr(self, "_frame_timer", None)
+                if timer is not None:
+                    self._root.after_cancel(timer)
                 self._schedule_frame()
         except Exception:  # noqa: BLE001 — the watchdog must itself never die
             log.debug("JarvisBar frame watchdog check failed", exc_info=True)
@@ -1883,6 +1848,7 @@ class JarvisBarOverlay:
         self._drop_visual = state
         self._drop_visual_t0 = time.perf_counter()
         self._invalidate_static_frame()
+        self._wake_pointer_frame()
 
     def _current_drop_visual(self) -> str:
         """The drop state to render now, expiring a finished confirmation.
@@ -1974,11 +1940,7 @@ class JarvisBarOverlay:
             self._rel_pos = interaction.relative_within(
                 self._x, self._y, work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
             )
-            from dodaios.core.config_writer import DEFAULT_CONFIG_FILE
-
-            interaction.save_jarvisbar_position(
-                DEFAULT_CONFIG_FILE, self._x, self._y, rel=self._rel_pos
-            )
+            self._save_position(self._x, self._y, self._rel_pos)
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar position persist failed", exc_info=True)
 
@@ -2011,11 +1973,25 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             return False
 
+    def _wake_pointer_frame(self, event: Any = None) -> None:
+        """Replace one pending idle timer. Never start a second frame loop."""
+        timer = getattr(self, "_frame_timer", None)
+        if timer is None or getattr(self, "_pointer_wake_pending", False):
+            return
+        if event is not None and time.monotonic_ns() - self._last_frame_ns < 40_000_000:
+            return
+        self._invalidate_static_frame()
+        self._root.after_cancel(timer)
+        self._pointer_wake_pending = True
+        self._frame_timer = self._root.after(1, self._schedule_frame)
+
     def _on_enter(self, _event: Any = None) -> None:
         self._hovered = True
+        self._wake_pointer_frame()
 
     def _on_leave(self, _event: Any = None) -> None:
         self._hovered = False
+        self._wake_pointer_frame()
 
     def _on_right_click(self, _event: Any = None) -> None:
         """Right-click → raise the main desktop window via the injected
@@ -2165,6 +2141,11 @@ class JarvisBarOverlay:
             # "none" → nothing
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar click action failed", exc_info=True)
+        finally:
+            self._wake_pointer_frame()
+
+    def set_position_sink(self, sink: Callable[[int, int, tuple[float, float]], None]) -> None:
+        self._save_position = sink
 
     def _on_reset_double_click(self, _event: Any = None) -> None:
         """Reset the bar to its default place: bottom-centre.
@@ -2174,6 +2155,9 @@ class JarvisBarOverlay:
         anchor is the bar's analogue of the orb's position reset.
         """
         if self._root is None:
+            return
+        if self._tk_thread_id != threading.get_ident():
+            self._enqueue_ui(self._on_reset_double_click)
             return
         try:
             # Reset onto the monitor the bar currently sits on — or, in follow
@@ -2201,10 +2185,6 @@ class JarvisBarOverlay:
             self._rel_pos = interaction.relative_within(
                 self._x, self._y, work=work, bar_w=renderer.WIN_W, bar_h=renderer.WIN_H
             )
-            from dodaios.core.config_writer import DEFAULT_CONFIG_FILE
-
-            interaction.save_jarvisbar_position(
-                DEFAULT_CONFIG_FILE, self._x, self._y, rel=self._rel_pos
-            )
+            self._save_position(self._x, self._y, self._rel_pos)
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar reset failed", exc_info=True)
