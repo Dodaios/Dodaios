@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from dodaios.channels.base import ChannelMessage
@@ -61,6 +61,24 @@ class ChannelChatBridge:
         self._phone_allows = phone_allows or _phone_allows
         self._sent: dict[tuple[str, str], float] = {}
         self._stopped = False
+        self._on_telegram_reply: Callable[[int, str], Awaitable[bool]] | None = None
+        self._handles_telegram_card: Callable[[str], bool] | None = None
+        self._handles_telegram_limit: Callable[[], bool] | None = None
+        self._on_telegram_turn_started: Callable[[str, str, int, str], None] | None = None
+
+    def attach_telegram_bridges(
+        self,
+        *,
+        on_reply: Callable[[int, str], Awaitable[bool]] | None = None,
+        handles_card: Callable[[str], bool] | None = None,
+        handles_limit: Callable[[], bool] | None = None,
+        on_turn_started: Callable[[str, str, int, str], None] | None = None,
+    ) -> None:
+        """Connect interactive Telegram bridges (questions, approvals, limit picker)."""
+        self._on_telegram_reply = on_reply
+        self._handles_telegram_card = handles_card
+        self._handles_telegram_limit = handles_limit
+        self._on_telegram_turn_started = on_turn_started
 
     def start(self) -> None:
         self._stopped = False
@@ -161,6 +179,17 @@ class ChannelChatBridge:
         if svc is not None:
             if text and await self._owner_stop_or_resume(svc, name, msg, text):
                 return
+            if (
+                name == "telegram"
+                and text
+                and not pictures
+                and self._on_telegram_reply is not None
+                and isinstance(msg.metadata.get("telegram_reply_to_message_id"), int)
+            ):
+                if await self._on_telegram_reply(
+                    msg.metadata["telegram_reply_to_message_id"], text
+                ):
+                    return
             if not pictures and await self._answers_open_card(svc, text):
                 return  # the waiting turn goes on and answers this chat itself
             # The owner's own private chat continues the assistant's one
@@ -317,13 +346,42 @@ class ChannelChatBridge:
         language = _language_of(text, fallback=_sender_language(msg))
         report = LeadReport()
         pictures = [(item.name, item.data) for item in msg.media if item.kind == "image"]
+        chat_id_raw = msg.metadata.get("telegram_chat_id")
+        tg_chat_id = (
+            int(chat_id_raw)
+            if name == "telegram" and isinstance(chat_id_raw, int)
+            else None
+        )
 
         async def on_card(card: LeadCard) -> None:
+            if (
+                name == "telegram"
+                and self._handles_telegram_card is not None
+                and self._handles_telegram_card(card.kind)
+            ):
+                return
             await self._update(name, msg, "decisions", _card_line(card, language))
+
+        extra_kwargs: dict[str, Any] = {}
+        if (
+            name == "telegram"
+            and tg_chat_id is not None
+            and self._on_telegram_turn_started is not None
+        ):
+            hook = self._on_telegram_turn_started
+            extra_kwargs["on_turn_started"] = lambda sid, tid: hook(
+                sid, tid, tg_chat_id, language
+            )
 
         try:
             answer = await answer_in_lead(
-                svc, text, source=name, report=report, on_card=on_card, pictures=pictures
+                svc,
+                text,
+                source=name,
+                report=report,
+                on_card=on_card,
+                pictures=pictures,
+                **extra_kwargs,
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("ChannelChatBridge: lead turn for '%s' failed: %s", name, exc)
@@ -334,6 +392,13 @@ class ChannelChatBridge:
         # stays in the lead conversation.
         if answer:
             await self._update(name, msg, "results", enforce(answer, language=language).text)
+        elif (
+            name == "telegram"
+            and report.usage_limited
+            and self._handles_telegram_limit is not None
+            and self._handles_telegram_limit()
+        ):
+            log.debug("ChannelChatBridge: usage limit handled by TelegramLimitBridge")
         else:
             await self._update(name, msg, "failures", _failure_line(report.status, language))
 
@@ -444,27 +509,27 @@ _FAILURES: dict[str, dict[str, str]] = {
         "voice_unreadable": "No entendí el mensaje de voz. Repítelo o escríbemelo, por favor.",  # i18n-allow  # noqa: E501
     },
     "pt": {  # i18n-allow: localized phone lines
-        "error": "Não consegui terminar: houve um erro. Está na app.",
-        "cancelled": "Não consegui terminar: foi parado. Está na app.",
-        "timeout": "Não consegui terminar: demora demais. Continua na app.",
-        "empty": "Não consegui terminar: acabou sem resposta. Está na app.",
-        "not_sent": "Não consegui começar: a mensagem não seguiu. Está na app.",
-        "no_session": "Não consigo chegar à conversa. Tenta na app.",
-        "voice_off": "Agora não consigo ouvir mensagens de voz: o reconhecimento de voz está desligado no computador. Escreve-me, por favor.",  # i18n-allow  # noqa: E501
-        "voice_unreadable": "Não percebi a mensagem de voz. Repete ou escreve-me, por favor.",  # i18n-allow  # noqa: E501
+        "error": "Não consegui terminar: houve um erro. Está no app.",
+        "cancelled": "Não consegui terminar: o turno foi interrompido. Está no app.",
+        "timeout": "Não consegui terminar: está demorando demais. Continua no app.",
+        "empty": "Não consegui terminar: acabou sem resposta. Está no app.",
+        "not_sent": "Não consegui começar: a mensagem não foi enviada. Está no app.",
+        "no_session": "Não consegui acessar a conversa. Tente no app.",
+        "voice_off": "Agora não consigo ouvir mensagens de voz: o reconhecimento de voz está desligado no computador. Pode escrever por aqui.",  # i18n-allow  # noqa: E501
+        "voice_unreadable": "Não entendi o áudio. Pode repetir ou escrever por aqui.",  # i18n-allow  # noqa: E501
     },
 }
 _CARD_APPROVAL: dict[str, str] = {
     "en": "Needs your OK: {summary}\nReply yes or no.",
     "de": "Ich brauche dein OK: {summary}\nAntworte mit ja oder nein.",  # i18n-allow
     "es": "Necesito tu visto bueno: {summary}\nResponde sí o no.",  # i18n-allow
-    "pt": "Preciso da tua autorização: {summary}\nResponde sim ou não.",  # i18n-allow
+    "pt": "Preciso da sua autorização: {summary}\nResponda sim ou não.",  # i18n-allow
 }
 _CARD_QUESTION: dict[str, str] = {
     "en": "A question for you: {summary}{options}\nReply with your answer.",
     "de": "Eine Frage an dich: {summary}{options}\nAntworte einfach hier.",  # i18n-allow
     "es": "Una pregunta para ti: {summary}{options}\nResponde aquí.",  # i18n-allow
-    "pt": "Uma pergunta para ti: {summary}{options}\nResponde aqui.",  # i18n-allow
+    "pt": "Uma pergunta para você: {summary}{options}\nResponda aqui.",  # i18n-allow
 }
 _CARD_TAKEOVER: dict[str, str] = {
     "en": (
@@ -480,8 +545,8 @@ _CARD_TAKEOVER: dict[str, str] = {
         "Abre Dodaios, toma el control del navegador y devuélvemelo."
     ),
     "pt": (  # i18n-allow
-        "O meu navegador precisa de ti no computador: {summary}\n"
-        "Abre o Dodaios, assume o navegador e devolve-o."
+        "O navegador precisa de você no computador: {summary}\n"
+        "Abra o Dodaios, assuma o navegador e devolva depois."
     ),
 }
 _OPTIONS: dict[str, str] = {"en": "Options", "de": "Optionen", "es": "Opciones", "pt": "Opções"}

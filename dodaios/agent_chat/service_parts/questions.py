@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat import service as _s
@@ -331,9 +332,21 @@ class QuestionsMixin(_HostBase):
         open_q.wake.set()
         return True
 
+    def add_question_touch_listener(self, listener: Callable[[str, str], None]) -> None:
+        """Register an in-memory observer called whenever ``touch_question`` fires."""
+        listeners: list[Any] = getattr(self, "_question_touch_listeners", None) or []
+        if listener not in listeners:
+            listeners.append(listener)
+        self._question_touch_listeners = listeners
+
     def touch_question(self, session_id: str, question_id: str) -> bool:
         """The person is answering on the card but has not sent it yet: the
         quiet window starts again, so a careful reader is never cut off."""
+        for listener in list(getattr(self, "_question_touch_listeners", ())):
+            try:
+                listener(session_id, question_id)
+            except Exception:  # noqa: BLE001 — observers never break touch_question
+                _s.log.debug("agent chat: question touch listener failed", exc_info=True)
         open_q = self._open_card(session_id, question_id)
         if open_q is None:
             return False

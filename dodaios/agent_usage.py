@@ -42,6 +42,7 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -1734,6 +1735,33 @@ def read_usage(account: AgentAccount) -> AccountUsage:
         )
 
 
+_USAGE_OBSERVERS_LOCK = threading.Lock()
+_USAGE_OBSERVERS: list[Callable[[AgentAccount, AccountUsage], None]] = []
+
+
+def add_usage_observer(observer: Callable[[AgentAccount, AccountUsage], None]) -> None:
+    """Register a passive observer called after fresh usage readings in ``collect``."""
+    with _USAGE_OBSERVERS_LOCK:
+        if observer not in _USAGE_OBSERVERS:
+            _USAGE_OBSERVERS.append(observer)
+
+
+def remove_usage_observer(observer: Callable[[AgentAccount, AccountUsage], None]) -> None:
+    with _USAGE_OBSERVERS_LOCK:
+        if observer in _USAGE_OBSERVERS:
+            _USAGE_OBSERVERS.remove(observer)
+
+
+def _notify_usage_observers(account: AgentAccount, usage: AccountUsage) -> None:
+    with _USAGE_OBSERVERS_LOCK:
+        observers = list(_USAGE_OBSERVERS)
+    for observer in observers:
+        try:
+            observer(account, usage)
+        except Exception as exc:  # noqa: BLE001 — observers never break usage reads
+            logger.debug("Agent usage: observer raised ({})", exc)
+
+
 def collect(
     accounts: list[AgentAccount],
     *,
@@ -1767,6 +1795,7 @@ def collect(
             if account.platform != "antigravity" or usage.status == "ok":
                 _CACHE.put(account, usage)
             results[account.id] = usage
+            _notify_usage_observers(account, usage)
     return results
 
 
@@ -1778,11 +1807,13 @@ __all__ = [
     "WARNING_PERCENT",
     "AccountUsage",
     "UsageWindow",
+    "add_usage_observer",
     "claude_resets",
     "clear_cache",
     "collect",
     "note_claude_rate_limit",
     "read_usage",
+    "remove_usage_observer",
     "supports_usage",
     "usage_severity",
 ]

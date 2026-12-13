@@ -327,6 +327,8 @@ class LeadReport:
 
     status: str = ""
     turn_id: str = ""
+    error: str = ""
+    usage_limited: bool = False
 
 
 @dataclass(slots=True)
@@ -373,6 +375,7 @@ async def answer_in_lead(
     timeout_s: float = 900.0,
     report: LeadReport | None = None,
     on_card: Callable[[LeadCard], Awaitable[None]] | None = None,
+    on_turn_started: Callable[[str, str], None] | None = None,
     pictures: Sequence[tuple[str, bytes]] = (),
 ) -> str:
     """Send ``text`` into the lead conversation and return the reply text.
@@ -428,6 +431,13 @@ async def answer_in_lead(
                         log.warning("lead thread: card line not sent", exc_info=True)
             elif kind == "turn_finished":
                 status = str(payload.get("status") or "done")
+                err = str(payload.get("error") or "")
+                report.error = err
+                if err:
+                    from dodaios.agent_chat import model_fallback as _mf
+
+                    hit = _mf.detect(err, model=str(getattr(session, "model", "") or ""))
+                    report.usage_limited = hit is not None and hit.kind == "usage"
                 text_out = _joined(parts)
                 report.status = (
                     status if status in ("error", "cancelled") and not text_out
@@ -438,6 +448,8 @@ async def answer_in_lead(
 
         if turn_id:
             report.turn_id = turn_id
+            if on_turn_started is not None:
+                on_turn_started(sid, turn_id)
         while True:
             left = deadline - loop.time()
             if left <= 0:
@@ -454,6 +466,8 @@ async def answer_in_lead(
                         report.status = "not_sent"
                         return ""
                     turn_id = report.turn_id = str(payload["turn_id"])
+                    if on_turn_started is not None:
+                        on_turn_started(sid, turn_id)
                     for early_kind, early_payload in early:
                         if await handle(early_kind, early_payload):
                             return _joined(parts)

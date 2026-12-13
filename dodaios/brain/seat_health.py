@@ -317,6 +317,22 @@ class SeatHealth:
         self._lock = threading.RLock()
         self._seats: dict[tuple[str, str], _Seat] = {}
         self._loaded = path is None
+        self._failure_listeners: list[Callable[[str, str, SeatFailure], None]] = []
+
+    def add_failure_listener(
+        self, listener: Callable[[str, str, SeatFailure], None]
+    ) -> None:
+        """Register an in-memory observer notified after ``record_failure``."""
+        with self._lock:
+            if listener not in self._failure_listeners:
+                self._failure_listeners.append(listener)
+
+    def remove_failure_listener(
+        self, listener: Callable[[str, str, SeatFailure], None]
+    ) -> None:
+        with self._lock:
+            if listener in self._failure_listeners:
+                self._failure_listeners.remove(listener)
 
     # ------------------------------------------------------------ writes
 
@@ -366,7 +382,15 @@ class SeatHealth:
             if notify:
                 seat.notified = True
             self._save_locked()
-            return SeatFailure(cls, until, seat.streak, notify)
+            failure = SeatFailure(cls, until, seat.streak, notify)
+            listeners = list(self._failure_listeners)
+            prov_key, acct_key = seat.provider, seat.account
+        for listener in listeners:
+            try:
+                listener(prov_key, acct_key, failure)
+            except Exception:  # noqa: BLE001 — observers never break failure recording
+                log.debug("seat health: failure listener raised", exc_info=True)
+        return failure
 
     def record_success(
         self, provider: str | None, account: str | None, *, model: str = ""
