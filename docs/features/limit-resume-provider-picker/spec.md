@@ -106,7 +106,8 @@ to providers B and C
 **When** the limit card appears
 **Then** step 1 shows, in this order: one row for provider A and its model marked as spent with the
 return time and the "wait for it to come back" action marked as recommended; for a Devin thread only, the
-auto-retry choice right under it (defined by the devin-queue-auto-retry spec);
+auto-retry choice right under it, which is the recommended one there and already running (defined
+by the devin-queue-auto-retry spec);
 every runnable alternative provider, including B and C, without a cap; and "No, leave it stopped"
 last. No model is asked yet.
 
@@ -157,7 +158,8 @@ cancel with no later re-ask in the same window), with no step 2.
 answered
 **When** the reset time arrives
 **Then** the conversation resumes on the same account that hit the limit, as if "wait" had been
-picked. A half-done choice never moves the conversation and never stalls it.
+picked. A half-done choice never moves the conversation and never stalls it. On a Devin thread,
+silence instead means the auto-retry that is already running (devin-queue-auto-retry AC-01).
 
 ### AC-06 (US-02, US-06) — error: usage unknown or old
 **Given** provider C publishes no usage this build can read, or its reading could not be fetched,
