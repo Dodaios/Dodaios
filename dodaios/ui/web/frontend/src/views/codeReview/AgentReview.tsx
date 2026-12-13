@@ -28,28 +28,28 @@ export function AgentItem({ card, selected, pick, link }: {
   </button>;
 }
 
-export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
-  card: Card; related: Row[]; back: () => void; refresh: () => void; pins: string[]; togglePin: (key: string) => void;
+export function AgentReview({ connected, card, related, back, refresh, pins, togglePin }: {
+  connected: boolean; card: Card; related: Row[]; back: () => void; refresh: () => void; pins: string[]; togglePin: (key: string) => void;
 }) {
   const t = useLabels();
   const label = useText();
   const [section, change] = useState<Section>("summary");
   const [choice, choose] = useState<string>();
-  const thread = useThreadGitHub(card.thread);
-  const terminal = useSessionGitHubPane(card.workspace, card.paneKey);
+  const thread = useThreadGitHub(connected ? card.thread : undefined);
+  const terminal = useSessionGitHubPane(connected ? card.workspace : undefined, card.paneKey);
   const { status, pending } = card.thread ? thread : terminal;
   const owned = [status, ...status?.others ?? []].filter((s) => s?.owned);
   const branch = owned.find((s) => s?.branch)?.branch ?? "";
   const pulls = new Map<string, Ref>();
-  for (const ref of [...related, ...card.pulls]) pulls.set(keyOf(ref), ref);
-  for (const s of owned) if (s?.number && s.published && s.repo) {
+  for (const ref of connected ? [...related, ...card.pulls] : []) pulls.set(keyOf(ref), ref);
+  for (const s of connected ? owned : []) if (s?.number && s.published && s.repo) {
     const ref = { repo: s.repo, number: s.number };
     pulls.set(keyOf(ref), ref);
   }
   const first = [...pulls.values()][0];
   const selected = choice === "local" ? undefined : pulls.get(choice ?? "") ?? first;
   const work = useQuery({ queryKey: ["code-review", "work", card.id, branch],
-    queryFn: () => fetchWork(card, branch), retry: false, staleTime: 30_000, refetchOnWindowFocus: false });
+    queryFn: () => fetchWork(card, branch), retry: false, refetchInterval: selected ? false : 30_000, refetchOnWindowFocus: false });
   const pr = useQuery({ queryKey: ["code-review", "agent-pr", card.id, selected && keyOf(selected)],
     queryFn: () => getDetail(selected!), enabled: Boolean(selected), staleTime: 30_000, retry: false, refetchOnWindowFocus: false });
   const local = work.data ?? {};
@@ -64,9 +64,9 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
       if (!response.ok) return null;
       const verdict = (await response.json()).panes?.[card.paneKey || "thread"];
       return verdict?.matched === "session" ? verdict.verdict : null;
-    }, retry: false, enabled: !selected, staleTime: 30_000,
+    }, retry: false, enabled: !selected || pr.isError, refetchInterval: 30_000,
   });
-  const checks: Check[] = [];
+  const checks: Check[] = [...local.checks ?? []];
   if (gate.data) checks.push({ name: t("gate"), state: gate.data === "DONE" ? "SUCCESS" : gate.data === "FIX" ? "FAILURE" : "PENDING" });
   const controls = <div className="cr-source">
     <ReviewMark agent={card.mark} label={card.agent}/>
@@ -96,7 +96,7 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
       <h2>{card.title || t("untitled")}</h2>
       {(work.isFetching || pr.isFetching || pending) && <LoaderCircle size={16} className="animate-spin"/>}
     </div>
-    <MainStatus checking={checking} local={local.localMain} github={local.githubMain} pr={first?.number ?? (known ? null : undefined)}/>
+    <MainStatus remote={connected && Boolean(first || local.repo)} checking={checking} local={local.localMain} github={local.githubMain} pr={first?.number ?? (known ? null : undefined)}/>
     <Tabs active={section} change={change} commits={checking ? undefined : commits.length} files={checking ? undefined : files.length} checks={checking || gate.isLoading ? undefined : checks.length}>
       {files.length > 0 && <Count added={files.reduce((n, f) => n + (f.added ?? 0), 0)} removed={files.reduce((n, f) => n + (f.removed ?? 0), 0)}/>}
     </Tabs>
@@ -104,10 +104,10 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
       {pr.isError && <p className="cr-empty">{t("offlinePR")} <button className="cr-link" onClick={refresh}>{label("retry")}</button></p>}
       {work.isError && <p role="alert" className="cr-empty">{label("failed")} <button className="cr-link" onClick={refresh}>{label("retry")}</button></p>}
       {section === "summary" && <div className="cr-local">
-        <h3>{t("description")}</h3>
-        <p>{brief || (work.isLoading ? "…" : t("noDescription"))}</p>
+        {brief && <><h3>{t("description")}</h3><p>{brief}</p></>}
         {(local.branch || branch) && <p className="mt-4 flex items-center gap-2 break-all"><GitBranch size={16}/>{local.branch || branch}</p>}
         {commits.length > 0 && <><h3>{t("commits")}</h3><CommitList commits={commits.slice(0, 3)} folder={card.folder}/></>}
+        {checks.length > 0 && <><h3>{t("checks")}</h3><CheckList checks={checks.slice(-3)}/></>}
         {local.pending?.length ? <button className="cr-button mt-5" onClick={() => change("changes")}>{t("uncommitted")} · {local.pending.length}</button> : null}
       </div>}
       {section === "commits" && <CommitList commits={commits} folder={card.folder} more={local.partial}/>}

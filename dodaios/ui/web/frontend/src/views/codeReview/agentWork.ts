@@ -8,7 +8,7 @@ import { chatProviderLabel } from "@/lib/boardInsights";
 import { useT } from "@/i18n";
 import { folderViewId } from "@/store/panelWorkspace";
 import { fetchBranchContents, fetchBranchFileDiff } from "@/components/agentic/sidePanel/git/gitOverviewApi";
-import { errorKey, read, type Commit, type Ref } from "./api";
+import { errorKey, read, type Check, type Commit, type Ref } from "./api";
 
 export type Card = {
   id: string; thread?: string; pane?: string; workspace?: string; paneKey?: string;
@@ -17,11 +17,11 @@ export type Card = {
 };
 type Session = Pick<AgentChatSession, "session_id" | "cwd" | "provider" | "title" | "cli_title" | "updated_ms" | "model" | "computer_id"> & { pulls?: Ref[]; preview?: string };
 type Page = { sessions: Session[]; more: boolean };
-export type LocalFile = { path: string; added: number | null; removed: number | null; status: string };
+export type LocalFile = { commit?: string; path: string; added: number | null; removed: number | null; status: string };
 export type Work = {
   branch?: string; head?: string; repo?: string; commits?: Commit[];
   localMain?: boolean | null; githubMain?: boolean | null; files?: LocalFile[];
-  pending?: LocalFile[]; partial?: boolean; legacy?: boolean;
+  checks?: Check[]; pending?: LocalFile[]; partial?: boolean; legacy?: boolean;
 };
 
 export function useLabels() {
@@ -33,7 +33,7 @@ export function asThread(s: Session): Card {
   return { id: "thread:" + s.session_id, thread: s.session_id, time: s.updated_ms,
     title: s.cli_title || s.title, agent: chatProviderLabel(s.provider), provider: s.provider, mark: s.provider,
     folder: s.cwd, model: s.model, remote: Boolean(s.computer_id), pulls: s.pulls ?? [],
-    description: s.cli_title && s.title !== s.cli_title ? s.title : "" };
+    description: s.preview && s.preview !== s.title ? s.preview : "" };
 }
 
 function asPane(p: WorkspacePaneRow): Card {
@@ -59,7 +59,7 @@ const matches = (c: Card, search: string) => [c.title, c.agent, c.model, c.folde
 export function useCards(search: string) {
   const marks = useThreadMarks();
   const sessions = useThreadChatStore((state) => state.sessions);
-  const titles = useMemo(() => new Map(sessions.map((s) => [s.session_id, s.cli_title || s.title])), [sessions]);
+  const titles = useMemo(() => new Map(sessions.map((s) => [s.session_id, s.cli_title])), [sessions]);
   useEffect(() => {
     // A standalone review can open without the thread sidebar.
     const chat = useThreadChatStore.getState();

@@ -124,6 +124,8 @@ def work(
         result = review_work.snapshot(record, file=file, revision=revision, pending=pending)
     except github_link.GitHubError as exc:
         raise HTTPException(409, exc.code) from None
+    if not file:
+        result["checks"] = review_work.recorded_checks(record)
     if not file and result.get("commits") and result.get("repo"):
         cred = github_link.credential()
         if cred:

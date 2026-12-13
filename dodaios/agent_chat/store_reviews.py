@@ -12,10 +12,10 @@ def review_index(store: AgentChatStore, offset: int, limit: int, search: str) ->
     """Page all coding threads independently of GitHub, including delegated team work."""
     with store._lock:
         rows = store._conn.execute(
-            "SELECT session_id, title, provider, model, cwd, updated_ms, "
+            "SELECT session_id, title, cli_title, preview, provider, model, cwd, updated_ms, "
             "created_ms, computer_id, started_by FROM agent_chat_sessions "
             "WHERE surface='agent' AND (?='' OR instr(dodaios_fold("
-            "title || ' ' || provider || ' ' || model || ' ' || cwd), "
+            "title || ' ' || cli_title || ' ' || provider || ' ' || model || ' ' || cwd), "
             "dodaios_fold(?))>0) ORDER BY updated_ms DESC, session_id LIMIT ? OFFSET ?",
             (search, search, limit + 1, offset),
         ).fetchall()
