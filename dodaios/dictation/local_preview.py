@@ -196,7 +196,8 @@ class _WorkerModel:
         self._cleanup = weakref.finalize(self, _release_abandoned_worker, proc)
         # No new threads during interpreter shutdown. Parent pipe closure is
         # the worker's existing EOF/exit path at process shutdown.
-        self._cleanup.atexit = False  # Writable property despite finalize's slots.
+        # Writable property despite finalize's slots; mypy 2.1 rejects its setter.
+        self._cleanup.atexit = False  # type: ignore[misc]
 
     def transcribe(
         self,

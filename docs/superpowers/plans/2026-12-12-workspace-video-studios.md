@@ -119,3 +119,9 @@ Modify: the existing job/permission integration points identified by Task 1.
   and a fixed-voice-message punctuation regression. Protected voice policy applies.
 - Ruling: save the approved plan now; keep studio implementation behind Task 0.
   This preserves the user's required order and avoids overstating integration.
+- 2026-12-13: User authorized the narrow typing annotation and three locale
+  punctuation corrections. Two workers implemented them independently. Combined
+  affected tests: 141 passed; pinned mypy 2.1.0 and Ruff checks passed.
+- Completed CI logs also expose failures in recovery event assertions, spoken
+  prompt rules, shared prompt expectations, route ordering, signature fixtures
+  and Windows key authorization. These remain unresolved; Task 0 is not complete.

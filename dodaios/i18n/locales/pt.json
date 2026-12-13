@@ -345,7 +345,7 @@
         "open_app_launched": "Iniciado: {app}",
         "open_app_launched_raised": "Iniciado e trazido para a frente: {app}",
         "open_app_not_found": "A aplicação '{app}' não foi encontrada.",
-        "open_app_chrome_profile_picker": "O seletor de perfis do Chrome está aberto — seleciona um perfil ou indica um nome de perfil.",
+        "open_app_chrome_profile_picker": "O seletor de perfis do Chrome está aberto; seleciona um perfil ou indica um nome de perfil.",
         "cu_not_wired": "O controlo do ecrã está desativado neste computador. Ativa-o nas definições com computer_use.enabled e reinicia-me uma vez.",
         "cu_dispatch_ack": "Vou já. Faço isso diretamente no ecrã e aviso-te quando terminar.",
         "cu_awaiting_elevation": "Isto requer permissões de administrador. Confirma o aviso de segurança uma vez e eu continuo.",
