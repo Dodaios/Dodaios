@@ -31,6 +31,7 @@
 
 import re
 import sys
+import sysconfig
 from pathlib import Path
 
 from PyInstaller.utils.hooks import (
@@ -167,6 +168,19 @@ for name in ("TERMS.md", "LICENSE-MIT-5.7.0.txt"):
 datas.append((str(PROJECT_ROOT / "docs" / "licensing.md"), "docs"))
 for name in ("LICENSE", "NOTICE"):
     datas.append((str(PROJECT_ROOT / name), "."))
+# The interpreter has no distribution metadata for the graph collector.
+# Keep the actual build interpreter's notice, including its bundled libraries.
+for python_license in (
+    Path(sys.base_prefix) / "LICENSE.txt",
+    Path(sysconfig.get_path("stdlib")) / "LICENSE.txt",
+):
+    if python_license.is_file():
+        datas.append((str(python_license), "licenses/cpython"))
+        break
+else:
+    print("WARNING: CPython LICENSE.txt missing. Supply the interpreter notice before distribution.")
+for name in ("THIRD_PARTY_NOTICES.txt", "inventory.json"):
+    datas.append((str(PROJECT_ROOT / "external-licenses" / name), "external-licenses"))
 for pattern in ("*/LICENSE", "*/NOTICE*", "*/ThirdPartyNotices.txt"):
     for entry in sorted((PROJECT_ROOT / "third_party").glob(pattern)):
         if entry.is_file():

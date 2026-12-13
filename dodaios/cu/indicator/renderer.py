@@ -313,7 +313,7 @@ def _paint_card(
     if framed:
         painter.fillRect(rect, _CARD_BACKDROP)
     painter.drawImage(picture if picture is not None else rect, thumb)
-    if framed:
+    if framed and picture is not None:
         # A hairline marks where a small picture ends on the backdrop.
         edge = QPen(QColor(255, 255, 255, 56))
         edge.setWidthF(1.0)
@@ -1486,8 +1486,8 @@ class Renderer(QObject):
         for old in list(self._snaps):
             old.land_now()
         # The same appshot never shows twice: its old card makes way.
-        for old in [c for c in self._cards if appshot_id and c.appshot_id == appshot_id]:
-            old.finish_now()
+        for card in [c for c in self._cards if appshot_id and c.appshot_id == appshot_id]:
+            card.finish_now()
         self._card_hint = str(payload.get("hint", "") or "")
         self._take_card_options(payload)
         origin = _flight_origin(payload.get("from"))

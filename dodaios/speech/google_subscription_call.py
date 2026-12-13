@@ -23,16 +23,20 @@ from dodaios.sessions.constants import HANGUP_VOICE_PATTERN
 from dodaios.speech.google_call_captions import CallCaptions
 from dodaios.speech.google_call_hangup import GoogleCallHangup
 from dodaios.speech.google_call_standby import Terms, standby
-from dodaios.speech.google_voice_tools import GoogleVoiceTools
+from dodaios.speech.google_voice_tools import (
+    GoogleVoiceTools,
+    ToolsUnavailableError,
+    current_tools_fingerprint,
+)
 
 log = logging.getLogger(__name__)
 #: Calls whose client is still hanging up; held so the task is not collected.
 _closing: set[asyncio.Task[None]] = set()
 #: Reading the chat's language is a few milliseconds; a busy disk must not hold a call.
 _LANGUAGE_WAIT_S = 1.5
-#: The client needs 2 to 2.5 s after the hang-up before it has written down what
-#: was said (measured). A call whose record takes longer ends without its text.
-_RECORD_WAIT_S = 4.5
+#: The client usually writes its record within ~2 s after hang-up. Waiting much
+#: longer blocks immediate dictation handover even after the microphone is closed.
+_RECORD_WAIT_S = 2.5
 
 
 def _closed(task: asyncio.Task[None]) -> None:
@@ -145,7 +149,7 @@ class _Media:
 async def call_terms(pipe: Any) -> Terms:
     """What a client must be told for a call that started now."""
     language, basis = await _opening_language(pipe)
-    return Terms(language, basis, call_options(pipe._config))
+    return Terms(language, basis, call_options(pipe._config), current_tools_fingerprint())
 
 
 def _cue_seconds() -> float:
@@ -188,7 +192,7 @@ def _tools_of(turns: tuple[Any, ...], used: list[tuple[int, str]]) -> list[tuple
 
 async def _file_turns(
     pipe: Any, call_id: str, language: str, turns: tuple[Any, ...],
-    used: list[tuple[int, str]],
+    used: list[tuple[int, str]], *, voice_name: str = "",
 ) -> None:
     """Publish what was said as this call's turns, like every other live call.
 
@@ -217,6 +221,7 @@ async def _file_turns(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
             user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
             tier="realtime", provider=PROVIDER, model=model,
+            voice=voice_name, voice_provider=PROVIDER,
             tool_calls=tools, **ended,
         ))
 
@@ -278,8 +283,15 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     async def track_playback() -> None:
         while True:
             if ready and desk is not None and desk.talking and not pipe._hangup_event.is_set():
-                await captions.advance(desk.played_seconds * options.speed)
-            await asyncio.sleep(0.08)
+                await captions.advance(
+                    desk.played_seconds * options.speed,
+                    utterance_id=desk.utterance_id,
+                )
+            await asyncio.sleep(0.04)
+
+    async def complete_utterance() -> None:
+        duration = desk.last_utterance_seconds if desk is not None else 0.0
+        await captions.complete(duration * options.speed if duration > 0 else None)
 
     def record(turns: tuple[Any, ...]) -> None:
         if not said.done():
@@ -299,7 +311,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         if state in ("early", "active"):
             if desk is not None:
                 desk.turn = played
-                desk.completed = captions.complete
+                desk.completed = complete_utterance
                 if state == "active":
                     # The client hears the person: kept words go first.
                     desk.open = True
@@ -420,7 +432,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     await pipe._transition(pl._REALTIME_CONNECTING_STATE)
     if pipe._hangup_event.is_set():
         return pl.HANGUP_HOTKEY
-    held = await standby.take(Terms(language, basis, options))
+    held = await standby.take(Terms(language, basis, options, current_tools_fingerprint()))
     desk = await _own_audio(pipe, options.interruptions, held.server if held is not None else None)
     if held is not None and desk is None:
         # The app's audio could not be opened: the client held ready expects it.
@@ -449,6 +461,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             await report("audio_unavailable")
             return pl.HANGUP_ERROR
         await call
+    except ToolsUnavailableError:
+        log.warning("Google subscription call refused: Dodaios tools are not ready")
+        await report("tools_unavailable")
     except (OSError, RuntimeError, ImportError) as exc:
         log.warning("Google subscription call unavailable (%s)", type(exc).__name__)
         await report("unavailable")
@@ -475,7 +490,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 turns = captions.fallback_turns()
             # The chat keeps what the client wrote down (or live captions if no record arrived).
             await captions.settle(turns)
-            await _file_turns(pipe, call_id, language, turns, used)
+            await _file_turns(
+                pipe, call_id, language, turns, used, voice_name=options.voice,
+            )
         if sounded is not None:
             # Played out before the session goes on to open the microphone again.
             await asyncio.gather(sounded, return_exceptions=True)

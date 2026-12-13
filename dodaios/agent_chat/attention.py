@@ -502,6 +502,8 @@ class Attention:
         agent_id = (change.item.agent_id if change.item else "") or await self.agent_for(
             change.session_id
         ) or ""
+        if self._is_archived(agent_id):
+            return None
         transition = "done" if change.what == "done" else "needs_input"
         if transition == "done" and change.session_id != f"{_SOCIETY_PREFIX}{agent_id}":
             # "Finished" is news only for an agent's own chat. The front-page
@@ -608,12 +610,45 @@ class Attention:
         except Exception:  # noqa: BLE001 — the name is cosmetic
             return str(getattr(agent, "name", "") or "")
 
+    def _is_archived(self, agent_id: str) -> bool:
+        """Whether ``agent_id`` belongs to an archived/retired agent.
+
+        Named agents were retired (2026-11-11); their past chats remain on disk,
+        but open cards left in them must not surface as live notices.
+        """
+        if not agent_id:
+            return False
+        from dodaios.society.events import AgentState
+        from dodaios.society.roster import LEAD_AGENT_ID
+
+        if agent_id == LEAD_AGENT_ID:
+            return False
+        rt = self._society()
+        if rt is None:
+            return False
+        cached = getattr(rt, "cached_agent", None)
+        agent = cached(agent_id) if callable(cached) else None
+        if agent is not None and str(getattr(agent, "state", "") or "") == str(AgentState.ARCHIVED):
+            return True
+        roster = getattr(rt, "roster", None)
+        snapshot_fn = getattr(roster, "snapshot", None)
+        if callable(snapshot_fn):
+            snapshot = snapshot_fn()
+            if snapshot:
+                active = {
+                    a.agent_id
+                    for a in snapshot
+                    if str(getattr(a, "state", "") or "") != str(AgentState.ARCHIVED)
+                }
+                return agent_id not in active
+        return False
+
     async def chat_items(self) -> list[AttentionItem]:
         await self.ensure_seeded()
         out: list[AttentionItem] = []
         for item in self.board.items():
             agent_id = await self.agent_for(item.session_id)
-            if agent_id:
+            if agent_id and not self._is_archived(agent_id):
                 out.append(replace(item, agent_id=agent_id))
         return out
 
@@ -629,6 +664,8 @@ class Attention:
 
         out: list[AttentionItem] = []
         for row in await approvals.pending():
+            if self._is_archived(row.agent_id):
+                continue
             proposal = kind_of(row.capability) is not None
             session_id = str(row.action.get("session_id") or "") if proposal else ""
             out.append(AttentionItem(

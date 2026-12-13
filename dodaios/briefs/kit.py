@@ -63,26 +63,22 @@ class Kit:
         return self.profiles[0] if self.profiles else NEUTRAL
 
     def as_dict(self) -> dict[str, Any]:
-        """The kit as the writer reads it: only the parts that hold something."""
+        """The factual kit as the writer reads it: real repo facts, glossary, and effort only.
+
+        Prescriptive style checklists (lenses, vague-word nags, standing-rule lectures)
+        are omitted so frontier writers stay focused on facts rather than boilerplate.
+        """
         out: dict[str, Any] = {}
         if self.kind:
             out["kind_of_work"] = self.kind
         out.update(self.facts.as_dict())
         if self.glossary:
             out["their_words_mean"] = [entry.as_dict() for entry in self.glossary]
-        if self.open_phrases:
-            out["their_words_leave_open"] = [phrase.as_dict() for phrase in self.open_phrases]
-        if self.lenses:
-            out["make_precise"] = [lens.as_dict() for lens in self.lenses]
-        if self.gaps:
-            out["open_points"] = [gap.as_dict() for gap in self.gaps]
-            out["how_to_settle_open_points"] = gaps_module.HOW_TO_SETTLE
         recipients = [profile.as_dict() for profile in self.profiles if profile is not NEUTRAL]
         if recipients:
             out["recipient"] = recipients[0] if len(recipients) == 1 else recipients
         if self.effort is not None:
             out["effort"] = self.effort.as_dict()
-        out["agent_already_knows"] = ALREADY_KNOWN
         return out
 
 

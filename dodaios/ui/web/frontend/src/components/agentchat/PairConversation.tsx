@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Lock, X } from "lucide-react";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { useI18nStore, useT } from "@/i18n";
@@ -30,12 +30,13 @@ export function PairConversationBoundary({ recipient, children }: { recipient: P
     requestAnimationFrame(() => trigger.current?.focus());
   };
   useEffect(() => { setPair(null); }, [recipient.id]);
+  const openPair = useCallback((sender: Participant) => {
+    if (!sender.id || sender.id === "user" || sender.id === recipient.id) return;
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPair([recipient, sender]);
+  }, [recipient]);
   return (
-    <PairContext.Provider value={(sender) => {
-      if (!sender.id || sender.id === "user" || sender.id === recipient.id) return;
-      trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setPair([recipient, sender]);
-    }}>
+    <PairContext.Provider value={openPair}>
       <div className="flex h-full min-h-0 w-full flex-1 flex-col">
         <div hidden={pair !== null} className={pair ? "hidden" : "flex min-h-0 flex-1 flex-col"}>{children}</div>
         {pair && <PairConversation key={JSON.stringify(pair.map((p) => p.id).sort())} pair={pair} onClose={close} />}

@@ -64,6 +64,7 @@ def test_old_template_fixture_really_carries_the_old_values() -> None:
 
 def test_a_new_profile_assumes_no_language_and_no_time_zone(tmp_path: Path) -> None:
     ws = Workspace.ensure(tmp_path / "ws")
+    ws.user_path.write_text(render_user_md(), encoding="utf-8")
     identity = _identity(ws.user_path)
     assert identity["primary_language"] is None
     assert identity["timezone"] is None
@@ -75,6 +76,7 @@ def test_a_new_profile_assumes_no_language_and_no_time_zone(tmp_path: Path) -> N
 
 def test_the_prompt_names_the_first_language_when_no_main_one_is_set(tmp_path: Path) -> None:
     ws = Workspace.ensure(tmp_path / "ws")
+    ws.user_path.write_text(render_user_md(), encoding="utf-8")
     profile = UserProfile.load(ws.user_path)
     profile.append_list("identity", "languages", "pt")
     assert "(Primary: pt)" in profile.render_for_prompt()
@@ -87,7 +89,7 @@ def test_an_older_profile_loses_both_values_on_a_computer_elsewhere(
     root.mkdir()
     (root / USER_MD).write_text(OLD_TEMPLATE, encoding="utf-8")
 
-    Workspace.ensure(root)
+    clear_assumed(root / USER_MD)
 
     identity = _identity(root / USER_MD)
     assert identity["primary_language"] is None

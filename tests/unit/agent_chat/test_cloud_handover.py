@@ -56,7 +56,7 @@ def _turn(text: str = "Fix the login redirect") -> list[dict]:
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, approved_chat_folder):
     monkeypatch.setattr("dodaios.agent_chat.service._claude_cli_installed", lambda: True)
     app = FastAPI()
     app.include_router(agent_chat_routes.router)

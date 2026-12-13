@@ -65,7 +65,9 @@ def test_a_mail_shows_every_field_and_flags_only_the_new_recipient() -> None:
     assert fields["body"]["value"].startswith("Hi Ada")
     assert [i["text"] for i in fields["attachments"]["items"]] == ["q3.xlsx"]
     assert preview["irreversible"] is True
-    assert {k for k, f in fields.items() if f["editable"]} == {"subject", "body"}
+    assert preview["draft"]["is_draft"] is True
+    assert preview["draft"]["can_save_draft"] is True
+    assert {"to", "cc", "subject", "body"}.issubset({k for k, f in fields.items() if f["editable"]})
 
 
 def test_a_calendar_invite_shows_attendees_and_time() -> None:
@@ -81,7 +83,8 @@ def test_a_calendar_invite_shows_attendees_and_time() -> None:
     fields = _fields(preview)
     assert fields["title"]["arg"] == "summary"
     assert [i["new"] for i in fields["attendees"]["items"]] == [False, True]
-    assert {k for k, f in fields.items() if f["editable"]} == {"title", "start", "end"}
+    assert {k for k, f in fields.items() if f["editable"]} == {"title", "start", "end", "attendees"}
+    assert preview["draft"]["is_draft"] is True
     assert "Planning" in preview["compact"]
     assert "x@stranger.example (new)" in preview["compact"]
 
@@ -155,13 +158,22 @@ def test_the_phone_line_is_compact_and_localised() -> None:
 # ------------------------------------------------------------------- edits
 
 
-def test_only_text_fields_can_be_edited_and_recipients_never() -> None:
-    assert editable_keys("gmail", MAIL) == {"subject": "subject", "body": "body"}
-    new, changed = apply_edits("gmail", MAIL, {"subject": "Q3 numbers"})
-    assert new["subject"] == "Q3 numbers" and new["to"] == MAIL["to"]
-    assert changed == {"subject": {"before": "Quarterly numbers", "after": "Q3 numbers"}}
+def test_communication_fields_can_be_edited_with_header_checks_and_commands_never() -> None:
+    keys = editable_keys("gmail", MAIL)
+    assert {"from", "to", "cc", "bcc", "subject", "body"}.issubset(keys)
+    new, changed = apply_edits("gmail", MAIL, {"subject": "Q3 numbers", "cc": "cfo@known.example"})
+    assert new["subject"] == "Q3 numbers" and new["cc"] == "cfo@known.example"
+    assert new["to"] == MAIL["to"]
+    assert changed == {
+        "subject": {"before": "Quarterly numbers", "after": "Q3 numbers"},
+        "cc": {"before": "boss@known.example", "after": "cfo@known.example"},
+    }
+    # Header injection and blank primary recipients are rejected.
     with pytest.raises(EditRejected):
-        apply_edits("gmail", MAIL, {"to": "evil@stranger.example"})
+        apply_edits("gmail", MAIL, {"to": "ada@known.example\r\nBcc: leak@evil.example"})
+    with pytest.raises(EditRejected):
+        apply_edits("gmail", MAIL, {"to": "   "})
+    # Shell commands and file paths are never editable.
     with pytest.raises(EditRejected):
         apply_edits("Bash", {"command": "ls"}, {"command": "rm -rf /"})
     # An unchanged edit is not a change.
@@ -279,17 +291,23 @@ async def test_the_service_applies_an_inline_edit_and_reports_it(tmp_path: Path)
     )
     card = (await _next(q, "approval_required"))["payload"]
     assert card["preview"]["class"] == "mail"
+    # Header injection in recipient edits is rejected.
     with pytest.raises(ValueError):
         svc.resolve_approval(
-            session.session_id, card["approval_id"], "allow", edits={"to": "x@y.z"}
+            session.session_id, card["approval_id"], "allow", edits={"to": "x@y.z\nBcc: bad@y.z"}
         )
     assert svc.resolve_approval(
-        session.session_id, card["approval_id"], "allow", edits={"subject": "Edited"}
+        session.session_id,
+        card["approval_id"],
+        "allow",
+        edits={"subject": "Edited", "cc": "cfo@known.example"},
     )
     assert await asyncio.wait_for(asking, 2) == "allow"
     assert args["subject"] == "Edited"
+    assert args["cc"] == "cfo@known.example"
     resolved = (await _next(q, "approval_resolved"))["payload"]
     assert resolved["edited"]["subject"]["after"] == "Edited"
+    assert resolved["edited"]["cc"]["after"] == "cfo@known.example"
 
 
 async def test_a_new_message_sets_the_card_aside_and_a_later_allow_runs_it(

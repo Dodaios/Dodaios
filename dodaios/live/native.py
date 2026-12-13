@@ -17,6 +17,11 @@ from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.brief_wishes import wishes_rule
 from dodaios.core.paths import user_data_dir
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
+from dodaios.core.speech_sync import (
+    AudioAnchoredCuePlanner,
+    SpeechCue,
+    merge_live_user_transcript,
+)
 from dodaios.core.tool_budget import VOICE_TOOL_BUDGET_S
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
 from dodaios.live.announcements import report_for_call
@@ -36,6 +41,7 @@ from dodaios.live.hangup_control import (
     reject_native_tool_if_hangup_suppressed,
 )
 from dodaios.live.identity import _identity, _memory, recall_memory
+from dodaios.live.playback import SpeechTimingFrame, playback_frame
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.live.runtime import claim, register, unregister
 from dodaios.live.session import LiveVoiceSession
@@ -44,7 +50,11 @@ from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import StartupTimings
 from dodaios.live.tools import LiveTools, take_images
 from dodaios.realtime.audio import StreamingPcm16Resampler
-from dodaios.realtime.protocol import RealtimeSessionConfig, RealtimeUnavailableError
+from dodaios.realtime.protocol import (
+    PHONE_SURFACE,
+    RealtimeSessionConfig,
+    RealtimeUnavailableError,
+)
 
 log = logging.getLogger(__name__)
 _REAL_LIVE_LEDGER = LiveLedger
@@ -217,6 +227,25 @@ def _log_late_probe(task: asyncio.Future) -> None:
         log.info("Native voice readiness probe answered late: %s", task.result())
 
 
+NATIVE_WORKSPACE_RULES = (
+    "Use workspace-orchestrate for coding agents. To assign work to an "
+    "existing agent, resolve, then send to the returned stable IDs. "
+    "For a NEW coding agent — explicitly asked or for a clear "
+    "code, UI, bugfix, or feature change (including annotated screenshots) — call "
+    "workspace-orchestrate create directly (cli, count, prompt) in the "
+    "named or visible workspace or project without calling status first; "
+    "never spawn_worker. Write prompt in English with a concise "
+    "goal and a 'Done when:' check; the coding agent inspects the repo itself. "
+    "It opens as a chat thread; pass mode grid only when the user asked for a "
+    "terminal, a pane or the grid. "
+    "'Agent' alone means a coding agent unless the user clearly means a team "
+    "agent. "
+    "Explicit references override the visible workspace; ask on ambiguity. "
+    "Do not switch the UI to address another workspace. Reuse request_id on "
+    "retries and never replay uncertain delivery. "
+)
+
+
 class NativeLiveVoiceSession(LiveVoiceSession):
     """Reuse native turn mechanics, without the legacy heuristic delegate loop."""
 
@@ -225,6 +254,43 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._native_turn_complete = True
         self._native_config: RealtimeSessionConfig | None = None
         self._sent_memory = ""
+        self._cue_planner = AudioAnchoredCuePlanner()
+        self._active_user_turn: tuple[str, str, int, bool] | None = None
+
+    def _output_transport(self) -> str:
+        return "timed_pcm" if self._surface != PHONE_SURFACE else "raw_pcm"
+
+    async def _emit_speech_cues(self, cues: list[SpeechCue]) -> None:
+        if self._output_transport() != "timed_pcm":
+            return
+        for cue in cues:
+            frame = playback_frame(
+                SpeechTimingFrame,
+                epoch=self._playback_epoch,
+                line_id=cue.line_id,
+                text=cue.text,
+                char_start=cue.char_start,
+                char_end=cue.char_end,
+                start_ms=cue.start_ms,
+                end_ms=cue.end_ms,
+            )
+            if frame is not None:
+                await self._send_json(frame)
+
+    async def _emit_native_audio(self, chunk: Any) -> None:
+        self._active_user_turn = None
+        pcm = bytes(getattr(chunk, "pcm", b"") or b"")
+        if not pcm:
+            return
+        await self._send_binary(pcm)
+        if self._output_transport() == "timed_pcm":
+            rate = int(
+                getattr(chunk, "sample_rate", 0)
+                or getattr(self._provider, "output_sample_rate", 24_000)
+                or 24_000
+            )
+            _start_ms, _end_ms, cues = self._cue_planner.on_audio(pcm, rate)
+            await self._emit_speech_cues(cues)
 
     async def _start(self, message: dict) -> None:
         self._adopt_desktop_session()
@@ -286,17 +352,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     "task_id keeps running in the background and its result is handed to you "
                     "later. Say that it is running, take the next request, never call it again; "
                     "use task_status when the user asks how far a task is or wants one stopped. "
-                    "Use workspace-orchestrate for coding agents. To assign work to an "
-                    "existing agent, resolve, then send to the returned stable IDs. "
-                    "For a NEW coding agent call workspace-orchestrate create (cli, count, "
-                    "prompt) in the named or visible workspace or project; never spawn_worker. "
-                    "It opens as a chat thread; pass mode grid only when the user asked for a "
-                    "terminal, a pane or the grid. "
-                    "'Agent' alone means a coding agent unless the user clearly means a team "
-                    "agent. "
-                    "Explicit references override the visible workspace; ask on ambiguity. "
-                    "Do not switch the UI to address another workspace. Reuse request_id on "
-                    "retries and never replay uncertain delivery. "
+                    + NATIVE_WORKSPACE_RULES
                     + WORKSPACE_INSPECTION_RULE
                     + WORK_STATUS_RULE
                     + ON_SCREEN_RULE
@@ -361,6 +417,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     "output_sample_rate": self._provider.output_sample_rate,
                     "language": self._language,
                     "requires_webrtc_answer": False,
+                    "output_transport": self._output_transport(),
+                    "session_id": self.session_id,
                     "input_muted": self._input_muted,
                 }
             )
@@ -547,7 +605,12 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     "Native voice interrupt failed; flushing playback anyway", exc_info=True
                 )
         self.playback_active = False
-        await self._emit_indicator({"type": "audio_clear"})
+        self._playback_epoch += 1
+        self._cue_planner.on_clear(reset_timeline=True)
+        await self._emit_indicator({
+            "type": "audio_clear",
+            **({"epoch": self._playback_epoch} if self._output_transport() == "timed_pcm" else {}),
+        })
 
     async def handle_audio_frame(self, pcm: bytes) -> None:
         if (
@@ -598,6 +661,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         )
         self._connection = await self._provider.open_session(cfg)
         self._active_model = getattr(self._connection, "model", "") or cfg.model
+        self._cue_planner.on_clear(reset_timeline=True)
+        self._active_user_turn = None
         await self._send_json(
             {
                 "type": "audio_ready",
@@ -607,6 +672,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 "input_sample_rate": self._provider.input_sample_rate,
                 "output_sample_rate": self._provider.output_sample_rate,
                 "requires_webrtc_answer": False,
+                "output_transport": self._output_transport(),
+                "session_id": self.session_id,
                 "reconnected": True,
             }
         )
@@ -703,10 +770,11 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 return
             self._report_started()
             await self._note_speaking()
-            await self._send_binary(event.audio.pcm)
+            await self._emit_native_audio(event.audio)
         elif event.type in {"input_transcript", "output_transcript_delta"}:
             await self._native_transcript(event)
         elif event.type == "tool_call":
+            self._active_user_turn = None
             if await reject_native_tool_if_hangup_suppressed(self, event):
                 return
             # The model is answering the report, starting with a tool.
@@ -724,9 +792,13 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self._thinking = False
             if barge_in:
                 await self._interrupt_reply()
+            elif event.type == "interrupted":
+                self._cue_planner.on_clear(reset_timeline=True)
             await self._emit_indicator({"type": "tts_cancel"})
         elif event.type == "turn_complete":
             self._native_turn_complete = True
+            self._active_user_turn = None
+            await self._emit_speech_cues(self._cue_planner.on_turn_complete())
             self._report_finished(delivered=True)
             self._transcript.finish("assistant")
             await self._note_turn_end()
@@ -789,6 +861,40 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self._reconnect_attempts = 0
         self._update_user_language(text)
 
+    def _prepare_native_user_caption(
+        self, event: Any, text: str, stamp: int,
+    ) -> tuple[str, str]:
+        """Keep multi-chunk and mid-pause user paragraphs inside one live segment."""
+        item_id = str(getattr(event, "item_id", "") or "")
+        is_final = bool(event.is_final)
+        auto_responds = bool(getattr(self._connection, "creates_responses_automatically", True))
+        prev = self._active_user_turn
+        current = self._transcript._current.get("user")
+        seg_id = item_id or str(uuid4())
+        merged = text
+        if prev is not None and current is not None and current.segment_id == prev[0]:
+            prev_seg, prev_item, prev_stamp, prev_final = prev
+            continuing_interim = not prev_final and (
+                not item_id or not prev_item or item_id == prev_item
+            )
+            continuing_chunk = (
+                prev_final
+                and auto_responds
+                and not item_id
+                and not prev_item
+                and (stamp - prev_stamp) <= 2500
+            )
+            if continuing_interim:
+                seg_id = prev_seg
+                merged = merge_live_user_transcript(current.text, text, append_fragment=False)
+            elif continuing_chunk:
+                seg_id = prev_seg
+                merged = merge_live_user_transcript(current.text, text, append_fragment=True)
+        self._active_user_turn = (
+            None if (is_final and not auto_responds) else (seg_id, item_id, stamp, is_final)
+        )
+        return seg_id, merged
+
     async def _native_transcript(self, event: Any) -> None:
         """Project captions, then persist each accepted transcript fragment."""
         assert self._tools is not None and self._ledger is not None
@@ -799,33 +905,61 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         if role == "assistant" and self._hangup_suppress_output:
             return
         stamp = time.monotonic_ns() // 1_000_000
-        event_id = str(uuid4())
+        if role == "user":
+            event_id, caption_text = self._prepare_native_user_caption(event, text, stamp)
+        else:
+            self._active_user_turn = None
+            event_id, caption_text = str(uuid4()), text
         caption = self._transcript.feed(
             session_id=self.session_id, trace_id=self._indicator_trace_id,
-            event_id=event_id, role=role, text=text,
+            event_id=event_id, role=role, text=caption_text,
             start_ms=stamp, end_ms=stamp, snapshot=role == "user",
         )
         if role == "user":
-            await self._note_native_user_transcript(text, caption.segment_id, bool(event.is_final))
+            await self._note_native_user_transcript(
+                caption.text, caption.segment_id, bool(event.is_final),
+            )
         else:
             self._report_started()
-        if role == "assistant" or event.is_final:
+            await self._emit_speech_cues(
+                self._cue_planner.on_transcript(
+                    f"live:{self.session_id}:{caption.segment_id}", caption.text,
+                )
+            )
+        if role == "assistant":
             await asyncio.to_thread(
                 self._ledger.append,
                 TranscriptFragment(self.session_id, event_id, role, text, stamp, stamp),
             )
+        elif event.is_final:
+            snapshot_fn = getattr(self._ledger, "transcript_snapshot", None)
+            if callable(snapshot_fn):
+                await asyncio.to_thread(
+                    snapshot_fn,
+                    TranscriptFragment(
+                        self.session_id, event_id, role, caption.text, caption.start_ms, stamp,
+                    ),
+                )
+            else:
+                await asyncio.to_thread(
+                    self._ledger.append,
+                    TranscriptFragment(self.session_id, str(uuid4()), role, text, stamp, stamp),
+                )
         await self._send_json(
-            {"type": "transcript", "role": role, "text": text, "is_final": event.is_final}
+            {"type": "transcript", "role": role, "text": caption.text if role == "user" else text,
+             "is_final": event.is_final}
         )
         if self._bus is not None:
             await self._bus.publish(caption)
         if role == "user" and event.is_final:
             self._transcript.finish("user")
-            if await self._handle_voice_hangup(text, turn_key=caption.segment_id):
+            if await self._handle_voice_hangup(caption.text, turn_key=caption.segment_id):
                 return
             if not getattr(self._connection, "creates_responses_automatically", True):
                 task = asyncio.create_task(self._request_native_response(
-                    self._conversation_language or self._language, text, self._tools.revision,
+                    self._conversation_language or self._language,
+                    caption.text,
+                    self._tools.revision,
                 ))
                 self._control_tasks.add(task)
                 task.add_done_callback(self._control_tasks.discard)
@@ -978,6 +1112,19 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             return False
         await self._connection.send_text(_spoken_line_prompt(line, kind=kind))
         return True
+
+    async def show_content(self, *, title: str, markdown: str) -> None:
+        """Put content in this call's chat and keep it in the call record."""
+        from dodaios.live.runtime import record_and_publish_shown_content
+
+        await record_and_publish_shown_content(
+            self.session_id,
+            ledger=self._ledger,
+            bus=self._bus,
+            title=title,
+            markdown=markdown,
+            source_layer="live.native",
+        )
 
     async def attach_appshot(self, image: bytes, mime: str, note: str) -> bool:
         """Hand the appshot to the native model as a video frame, silently.

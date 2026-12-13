@@ -1,19 +1,19 @@
+import { getElectronDesktopBridge } from "./electronBrowser";
+
 /**
  * Open an external URL in the user's *real* browser.
  *
- * Why this exists: the desktop app embeds WebView2 (pywebview, `gui:
- * "edgechromium"`). That shell silently drops `window.open(...)` and
- * `target="_blank"` — the new tab never appears. So OAuth-authorize and
- * token-creation pages (plugin "connect") opened to nothing.
- *
- * Design — bridge-first, no fragile shell detection. We always ask the backend
- * to open the URL (`POST /api/settings/open-external`). The backend opens the
- * OS default browser *only when it has a local display* (the desktop install,
- * or a browser tab on the same machine) and reports `{opened: true}`. On a
- * remote/VPS server there is no display, it reports `{opened: false}`, and we
- * fall back to `window.open` so the URL opens in the user's own remote browser.
- * This way the desktop shell always reaches a real browser, and remote browsers
- * keep working — without depending on a shell-detection flag that can be unset.
+ * Why this exists:
+ * 1. Inside the Electron desktop shell, `window.dodaiosDesktop.openExternal`
+ *    calls `shell.openExternal(url)` directly from the foreground Electron
+ *    process, which preserves OS foreground focus and honors the user's
+ *    configured default browser profile (e.g. Chrome `--profile-directory`).
+ * 2. Inside the pywebview (WebView2) shell, `window.open` / `target="_blank"`
+ *    is silently dropped, so we ask the local backend
+ *    (`POST /api/settings/open-external`) to launch the OS default browser.
+ * 3. On a remote/VPS server with no local display, the backend reports
+ *    `{opened: false}` and we fall back to `window.open` so the URL opens in
+ *    the user's own remote browser.
  */
 
 /**
@@ -25,7 +25,7 @@
  * and mail addresses open there.
  */
 export function opensInATab(url: string): boolean {
-  return /^(https?:\/\/|mailto:)/i.test(url.trim());
+  return browserAddress(url) !== null;
 }
 
 /** Return the normalized href only for http(s) URLs, else null. */
@@ -33,7 +33,7 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw.trim());
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    if (!parsed.username && !parsed.password && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
       return parsed.href;
     }
   } catch {
@@ -48,8 +48,22 @@ export function openSafeHttpUrl(raw: string | null | undefined): void {
   if (safe) window.open(safe, "_blank", "noopener,noreferrer");
 }
 
-function openInThisBrowser(url: string): Window | null {
-  if (!opensInATab(url)) return null;
+function browserAddress(raw: string): string | null {
+  const value = raw.trim();
+  if (!/^(https?:\/\/|mailto:)/i.test(value) || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return null;
+    if (url.protocol === "mailto:" && url.pathname) return url.href;
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function openInThisBrowser(raw: string): Window | null {
+  const url = browserAddress(raw);
+  if (!url) return null;
   try {
     return window.open(url, "_blank", "noopener,noreferrer");
   } catch {
@@ -59,12 +73,25 @@ function openInThisBrowser(url: string): Window | null {
 
 /**
  * Open `url` in the user's browser. Resolves true when a browser was
- * reached (backend bridge reported opened, or a fallback tab was created),
+ * reached (Electron desktop shell, backend bridge, or a fallback tab),
  * false otherwise. Never throws.
- * Tries the local bridge first, falls back to a `window.open` tab.
+ * Tries Electron's native `shell.openExternal` bridge first (preserves
+ * foreground focus and default browser profile), then the local backend
+ * bridge, and finally falls back to a `window.open` tab.
  */
 export async function openExternalUrl(url: string): Promise<boolean> {
-  if (!url) return false;
+  const address = browserAddress(url);
+  if (!address) return false;
+  url = address;
+  const desktop = getElectronDesktopBridge();
+  if (desktop && typeof desktop.openExternal === "function") {
+    try {
+      const res = await desktop.openExternal(url);
+      if (res?.ok) return true;
+    } catch {
+      // Electron IPC failed or OS handler errored — fall through to backend bridge.
+    }
+  }
   try {
     const res = await fetch("/api/settings/open-external", {
       method: "POST",

@@ -110,7 +110,7 @@ def who_asks(args: dict[str, Any]) -> tuple[str, str, str]:
         return WRITER_LEAD, str(turn.session_id or ""), words
     return (
         WRITER_VOICE,
-        str(args.get("_dispatch_scope") or ""),
+        str(args.get("_conversation_scope") or args.get("_dispatch_scope") or ""),
         str(args.get(WORDS_KEY) or ""),
     )
 
@@ -189,6 +189,11 @@ async def check(
             read_repository=read_repository,
             abandoned=gave_up if read_repository else None,
         )
+
+    if args.get("_skip_repo_lookup"):
+        # A spoken turn's clock: check the brief on its wording alone without
+        # blocking on repository indexing, git grep, or file peeks.
+        return await asyncio.to_thread(run, False)
 
     try:
         return await asyncio.wait_for(asyncio.to_thread(run, True), PASS_DEADLINE_S)

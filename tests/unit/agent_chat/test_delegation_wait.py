@@ -363,3 +363,44 @@ async def test_a_recorder_that_fails_never_hides_the_leads_words():
     finally:
         rec.set_recorder(None)
     assert _texts(events) == [("assistant_text", "On it.")]
+
+
+async def test_background_wait_includes_structured_agent_ids_and_decrements(monkeypatch):
+    monkeypatch.setattr(delegation_wait, "POLL_SECONDS", 0.001)
+    events: list[dict] = []
+    gate = delegation_wait.DelegationWait(handle(events))
+    done = {"a": False, "b": False}
+
+    async def probe_a():
+        return {"status": "completed", "report": "A done"} if done["a"] else None
+
+    async def probe_b():
+        return {"status": "completed", "report": "B done"} if done["b"] else None
+
+    gate.add(DelegatedWork("coding-thread:job-a", "Agent A", probe_a))
+    gate.add(DelegatedWork("coding-thread:job-b", "Agent B", probe_b))
+
+    task = asyncio.create_task(gate.collect())
+    for _ in range(200):
+        if any(e["kind"] == "background_wait" for e in events):
+            break
+        await asyncio.sleep(0.002)
+
+    done["a"] = True
+    for _ in range(200):
+        waits = [e["payload"] for e in events if e["kind"] == "background_wait"]
+        if len(waits) >= 2:
+            break
+        await asyncio.sleep(0.002)
+
+    done["b"] = True
+    await asyncio.wait_for(task, 2)
+
+    waits = [e["payload"] for e in events if e["kind"] == "background_wait"]
+    assert waits[0]["agents"] == [
+        {"id": "coding-thread:job-a", "name": "Agent A"},
+        {"id": "coding-thread:job-b", "name": "Agent B"},
+    ]
+    assert waits[1]["agents"] == [{"id": "coding-thread:job-b", "name": "Agent B"}]
+    assert waits[-1]["agents"] == []
+    assert waits[-1]["tasks"] == []

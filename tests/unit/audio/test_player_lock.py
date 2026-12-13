@@ -421,22 +421,24 @@ async def test_real_play_chunks_holds_lock_while_streaming(monkeypatch) -> None:
     enter_count = 0
     exit_count = 0
 
-    # Patch the stream-write path so it consumes wall-clock time without
-    # touching PortAudio. _flush_pending in play_chunks eventually calls
-    # asyncio.to_thread(self._write_samples, ...); we make that slow.
-    real_to_thread = asyncio.to_thread
+    # Patch _write_samples directly so it consumes wall-clock time on the
+    # playback worker thread without touching PortAudio.
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
 
-    async def slow_to_thread(func, *args, **kw):
-        nonlocal enter_count, exit_count
-        # Only delay the sample-writer call, not the stream-opener/closer.
-        if func is player._write_samples:
+    def slow_write(*_args, **_kw):
+        nonlocal enter_count, exit_count, active, max_active
+        with lock:
             enter_count += 1
-            await asyncio.sleep(0.03)
+            active += 1
+            max_active = max(max_active, active)
+        threading.Event().wait(0.03)
+        with lock:
+            active -= 1
             exit_count += 1
-            return None
-        return await real_to_thread(func, *args, **kw)
 
-    monkeypatch.setattr("dodaios.audio.player.asyncio.to_thread", slow_to_thread)
+    monkeypatch.setattr(player, "_write_samples", slow_write)
 
     # Two real play_chunks invocations in parallel.
     await asyncio.gather(
@@ -444,11 +446,11 @@ async def test_real_play_chunks_holds_lock_while_streaming(monkeypatch) -> None:
         player.play_chunks(_one_chunk(b"\x02\x00" * 4000)),
     )
 
-    # Each call should have hit the writer at least once and the writer
-    # should have a balanced enter/exit count — that is the symptom of
-    # serial execution.
+    # Each call should have hit the writer at least once, never overlapping,
+    # and with a balanced enter/exit count — serial execution under the lock.
     assert enter_count >= 2
     assert enter_count == exit_count
+    assert max_active == 1
 
 
 async def _gated_chunk(
@@ -478,15 +480,11 @@ async def test_play_chunks_does_not_hold_lock_while_awaiting_first_chunk(
     player, _ = _make_player_with_recorded_inner(monkeypatch)
     writes: list[str] = []
 
-    real_to_thread = asyncio.to_thread
-
-    async def rec_to_thread(func, *args, **kw):
-        if func is player._write_samples:
-            writes.append("preamble-write")
-            return None
-        return await real_to_thread(func, *args, **kw)
-
-    monkeypatch.setattr("dodaios.audio.player.asyncio.to_thread", rec_to_thread)
+    monkeypatch.setattr(
+        player,
+        "_write_samples",
+        lambda *_args, **_kw: writes.append("preamble-write"),
+    )
 
     gate = asyncio.Event()
     # The "answer" produces no audio until the gate opens.
@@ -529,15 +527,11 @@ async def test_play_chunks_should_play_predicate_drops_stale_playback(
     player, _ = _make_player_with_recorded_inner(monkeypatch)
     writes: list[str] = []
 
-    real_to_thread = asyncio.to_thread
-
-    async def rec_to_thread(func, *args, **kw):
-        if func is player._write_samples:
-            writes.append("w")
-            return None
-        return await real_to_thread(func, *args, **kw)
-
-    monkeypatch.setattr("dodaios.audio.player.asyncio.to_thread", rec_to_thread)
+    monkeypatch.setattr(
+        player,
+        "_write_samples",
+        lambda *_args, **_kw: writes.append("w"),
+    )
 
     # Stale: should_play() is False → no audio written.
     await player.play_chunks(

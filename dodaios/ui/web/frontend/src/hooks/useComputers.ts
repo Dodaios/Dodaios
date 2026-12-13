@@ -94,6 +94,7 @@ export function useLocalStatus(enabled = true) {
 export function useUpsertComputer() {
   const qc = useQueryClient();
   return (computer: Computer) => {
+    window.dispatchEvent(new Event("computers-changed"));
     qc.setQueryData<Computer[]>(computerKeys.list(), (rows) => {
       const list = rows ?? [];
       const index = list.findIndex((c) => c.id === computer.id);
@@ -204,6 +205,7 @@ export function useRemoveComputer() {
     mutationFn: ({ id, destroyVm }: { id: string; destroyVm: boolean }) =>
       computersApi.remove(id, destroyVm),
     onSuccess: (_result, { id }) => {
+      window.dispatchEvent(new Event("computers-changed"));
       qc.setQueryData<Computer[]>(computerKeys.list(), (rows) =>
         (rows ?? []).filter((c) => c.id !== id),
       );
@@ -226,23 +228,24 @@ export function useComputerChoiceList(): { computers: Computer[]; loaded: boolea
   const [rows, setRows] = useState<Computer[]>([]);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
-    let alive = true;
-    try {
-      void computersApi
-        .list()
-        .then((list) => {
-          if (alive && Array.isArray(list)) setRows(list);
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (alive) setLoaded(true);
-        });
-    } catch {
-      /* fetch unavailable: no computers */
-      setLoaded(true);
+    let generation = 0;
+    async function refresh() {
+      const current = ++generation;
+      try {
+        const list = await computersApi.list();
+        if (generation === current && Array.isArray(list)) {
+          setRows(list);
+          setLoaded(true);
+        }
+      } catch {
+        // An unavailable catalog cannot prove that the selected computer was removed.
+      }
     }
+    void refresh();
+    window.addEventListener("computers-changed", refresh);
     return () => {
-      alive = false;
+      generation++;
+      window.removeEventListener("computers-changed", refresh);
     };
   }, []);
   return { computers: rows, loaded };

@@ -299,6 +299,17 @@ class SessionRecorder:
         Defensive: swallow every exception — the bus does catch itself,
         but we definitely don't want error-log spam per voice turn.
         """
+        # Fast-path skip when idle: avoid acquiring the lock and hopping onto
+        # the worker thread pool for every non-voice bus event (TerminalOutput,
+        # IDE pane updates, etc.). Guarded by `not self._dispatch_lock.locked()`
+        # so an in-flight VoiceSessionStarted on the worker thread cannot race.
+        if (
+            self._state is None
+            and not self._dispatch_lock.locked()
+            and not isinstance(event, (VoiceSessionStarted, VoiceSessionEnded))
+            and not (isinstance(event, SpeechSpoken) and self._afterglow is not None)
+        ):
+            return
         try:
             async with self._dispatch_lock:
                 await asyncio.to_thread(self._dispatch_serialized, event)
@@ -524,6 +535,12 @@ class SessionRecorder:
             session_id=self._state.record_id,
             voice_mode=VOICE_MODE_REALTIME,
         )
+        lang = str(getattr(event, "language", "") or "").strip()
+        if lang:
+            self._store.update_session_language(
+                session_id=self._state.record_id,
+                language=lang,
+            )
 
     def _on_session_ended(self, event: VoiceSessionEnded) -> None:
         if self._state is None:

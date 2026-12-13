@@ -58,6 +58,11 @@ Kinds (``payload`` keys in brackets):
                         timeout | cancelled | superseded (a later turn shows it again)
 ``plan_ready``         [turn_id, build_mode]           — a coding agent's plan card
 ``plan_resolved``      [turn_id, decision]             decision: build | keep
+``draft_required``     [turn_id, draft_id, kind, channel, tool_name, input, summary,
+                        preview, hard_limit?, checks?] — a standalone outbound draft card
+                        (draft_cards.py) from a ``jarvis-draft`` fence
+``draft_resolved``     [turn_id, draft_id, decision, edited?, url?, note?]
+                        decision: send | save_draft | discard | superseded
 ``subagent_started``   [turn_id, agent_id, description, agent_type, prompt, background,
                         task_id?, thread_id?] — a coding agent spawned a sub-agent;
                         ``agent_id`` is the spawning tool call's id
@@ -92,6 +97,8 @@ Kinds (``payload`` keys in brackets):
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
                         build_mode?, reported?] — ``reported``: the CLI named the model it
                         already runs on (``thread_model.py``); the thread did not switch
+``runner_switched``    [from_runner, to_runner, from_model, to_model, carried_messages] —
+                        in-place mid-thread runner/model switch (``mid_thread_switch.py``)
 ``conversation_cleared`` []                            — ``/clear`` in a coding thread: the
                         conversation starts over here. The events before it stay stored,
                         but no reader gets them any more (``store.list_events``), and the

@@ -80,26 +80,66 @@ def _frontmatter_dump(doc: Doc) -> dict[str, Any]:
     }
 
 
-def _doc_to_summary(doc: Doc) -> dict[str, Any]:
-    """Lean representation for ``GET /api/docs`` — no body, no
-    headings (the frontend loads the TOC from the raw Markdown at render time).
-    """
-    return {
+_DOC_SUMMARY_CACHE: dict[tuple[int, str, Path], dict[str, Any]] = {}
+_REPO_ROOT_MEMO: tuple[int, Path] | None = None
+
+
+def _cached_repo_root() -> Path:
+    global _REPO_ROOT_MEMO
+    fn_id = id(repo_root)
+    if _REPO_ROOT_MEMO is not None and _REPO_ROOT_MEMO[0] == fn_id:
+        return _REPO_ROOT_MEMO[1]
+    root = repo_root()
+    _REPO_ROOT_MEMO = (fn_id, root)
+    return root
+
+
+def _doc_to_summary(doc: Doc, *, root: Path | None = None) -> dict[str, Any]:
+    """Lean representation for ``GET /api/docs`` — cached per Doc revision."""
+    root_path = root if root is not None else _cached_repo_root()
+    key = (id(doc), doc.body_hash, root_path)
+    cached = _DOC_SUMMARY_CACHE.get(key)
+    if cached is not None:
+        return dict(cached)
+    out = {
         **_frontmatter_dump(doc),
-        "path": _safe_display_path(doc.path),
+        "path": _safe_display_path(doc.path, root=root_path),
         "body_hash": doc.body_hash,
         "error": _safe_doc_error(doc.error),
         "heading_count": len(doc.headings),
     }
+    if len(_DOC_SUMMARY_CACHE) >= 512:
+        _DOC_SUMMARY_CACHE.clear()
+    _DOC_SUMMARY_CACHE[key] = out
+    return dict(out)
 
 
-def _safe_display_path(path: Path) -> str:
-    """Return a useful path without exposing a local user directory."""
+_DISPLAY_PATH_CACHE: dict[tuple[Path, Path], str] = {}
+_RESOLVED_ROOT_CACHE: dict[Path, Path] = {}
+
+
+def _safe_display_path(path: Path, *, root: Path | None = None) -> str:
+    """Return a useful path without exposing a local user directory (cached)."""
+    root_raw = root if root is not None else _cached_repo_root()
+    key = (path, root_raw)
+    cached = _DISPLAY_PATH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    root_resolved = _RESOLVED_ROOT_CACHE.get(root_raw)
+    if root_resolved is None:
+        root_resolved = root_raw.resolve()
+        if len(_RESOLVED_ROOT_CACHE) >= 16:
+            _RESOLVED_ROOT_CACHE.clear()
+        _RESOLVED_ROOT_CACHE[root_raw] = root_resolved
     resolved = path.resolve()
     try:
-        return resolved.relative_to(repo_root().resolve()).as_posix()
+        display = resolved.relative_to(root_resolved).as_posix()
     except ValueError:
-        return path.name
+        display = path.name
+    if len(_DISPLAY_PATH_CACHE) >= 512:
+        _DISPLAY_PATH_CACHE.clear()
+    _DISPLAY_PATH_CACHE[key] = display
+    return display
 
 
 def _safe_doc_error(error: str | None) -> str | None:

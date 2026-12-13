@@ -1,7 +1,7 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { loadLocaleChunk } from "@/i18n";
+import { loadDeferredLocalePartition, loadLocaleChunk } from "@/i18n";
 import CodeReviewView from "@/views/codeReview/CodeReviewView";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
@@ -74,7 +74,7 @@ function review(thread: string) {
 }
 
 it("moves the actual sidebar highlight with the review selection and keeps the conversation closed", async () => {
-  await loadLocaleChunk("agent_reviews");
+  await Promise.all([loadLocaleChunk("agent_reviews", "en"), loadDeferredLocalePartition("ide", "en")]);
   useEventStore.setState({ activeSection: "code-review" });
   useIdeThreadsStore.setState({ pinned: { old: 1 } });
   const sessions = useThreadChatStore.getState().sessions;
@@ -159,13 +159,13 @@ it("locates pinned and archived reviews and has a fallback for filtered or detac
   expect(useIdeThreadsStore.getState().archived).toEqual({ news: 1 });
 });
 
-it("groups the list: Pinned, Projects, Terminals — no rows that start things, and no second list of the same threads", () => {
-  useIdeThreadsStore.setState({ pinned: { old: 1 } });
+it("groups the list: Pinned, Projects in Chat mode and switches cleanly to Grid workspaces", () => {
+  useIdeThreadsStore.setState({ pinned: { old: 1 }, layout: "threads" });
   render(<ThreadTree />);
-  const order = ["thread-tree-pinned", "thread-tree-projects", "sidebar-terminals"].map((id) => screen.getByTestId(id));
-  for (let i = 1; i < order.length; i += 1) {
-    expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  }
+  const order = ["thread-tree-pinned", "thread-tree-projects"].map((id) => screen.getByTestId(id));
+  expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(false);
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(true);
   // A "Recent" group listed every thread a second time; it is gone.
   expect(screen.queryByTestId("thread-tree-recent")).toBeNull();
   expect(screen.getByTestId("ide-thread-tree").querySelector('[data-testid^="thread-recent-row-"]')).toBeNull();
@@ -173,6 +173,10 @@ it("groups the list: Pinned, Projects, Terminals — no rows that start things, 
   for (const gone of ["thread-tree-new-thread", "thread-tree-search", "thread-tree-new-team", "thread-tree-voice"]) expect(screen.queryByTestId(gone), gone).toBeNull();
   // Each thread stands once: under its project.
   expect(screen.getAllByText("Review the pull request")).toHaveLength(1);
+  // Switching to Grid keeps both lists mounted and reveals the Grid workspaces without flicker.
+  act(() => { useIdeThreadsStore.setState({ layout: "grid" }); });
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(true);
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
 });
 
 it("opens every folder that has threads until the person shuts it, and remembers a folder shut by hand", () => {
@@ -291,11 +295,16 @@ it("opens a thread in the main area from any page, and marks it only while it is
   expect(screen.getByTestId("thread-row-news").querySelector('[data-status="unseen"]')).toBeTruthy();
 });
 
-it("leaves the terminal grid for the thread view when a thread is clicked", () => {
+it("shows Grid workspaces while in grid layout and leaves grid when a thread is opened", () => {
   act(() => { useEventStore.setState({ activeSection: "agentic-ide-classic" }); useIdeThreadsStore.setState({ layout: "grid" }); });
   render(<ThreadTree />);
-  // While the grid is on screen no thread is "the one on screen".
+  // While the grid is on screen the Grid workspace list is visible and no thread is "the one on screen".
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(false);
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(true);
   expect(screen.getByTestId("thread-tree-projects").querySelector('[aria-current="page"]')).toBeNull();
+  act(() => { useIdeThreadsStore.setState({ layout: "threads" }); });
+  expect(screen.getByTestId("sidebar-chat-list").hidden).toBe(false);
+  expect(screen.getByTestId("sidebar-grid-list").hidden).toBe(true);
   fireEvent.click(opener("thread-row-old"));
   expect(useIdeThreadsStore.getState().layout).toBe("threads");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");

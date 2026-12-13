@@ -11,7 +11,7 @@ import { useEventStore } from "@/store/events";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { EditContextMenu } from "@/components/EditContextMenu";
 import type { AgentChatCatalog, ChatAttachment } from "@/lib/agentChatApi";
-import { WORKSPACE_PATH_TYPE } from "@/components/agentic/paneDrop";
+import { WORKSPACE_PATH_TYPE, setWorkspaceDragPaths } from "@/components/agentic/paneDrop";
 import { NATIVE_DROP_EVENT } from "@/lib/nativeDrop";
 
 /**
@@ -294,6 +294,65 @@ describe("chat composer attachments", () => {
     },
   );
 
+  it("resolves a bare file reference dragged from chat output before attaching it", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes("/api/agent-chat/typeahead")) {
+        return new Response(
+          JSON.stringify({
+            trigger: "@",
+            truncated: false,
+            items: [{
+              value: "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js",
+              label: "ThreadTree-wQvvjHd6.js",
+              hint: "",
+              kind: "file",
+              group: "",
+            }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (String(url).includes("/api/agent-chat/attachments")) {
+        return new Response(
+          JSON.stringify({
+            attachments: [{
+              name: "ThreadTree-wQvvjHd6.js",
+              kind: "code",
+              reference: "@dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js",
+              description: "JS bundle",
+              error: "",
+            }],
+            cwd: "C:/Repo",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    composer();
+    const data = new Map<string, string>();
+    const dt = {
+      ...transfer([]),
+      setData: (type: string, value: string) => { data.set(type, value); },
+      getData: (type: string) => data.get(type) ?? "",
+      get types() { return [...data.keys()]; },
+    } as unknown as DataTransfer;
+    setWorkspaceDragPaths(dt, ["C:/Repo/ThreadTree-wQvvjHd6.js"], {
+      rawPath: "ThreadTree-wQvvjHd6.js",
+      folder: "C:/Repo",
+    });
+
+    const card = screen.getByTestId("agent-composer");
+    await act(async () => {
+      fireEvent.drop(card, { dataTransfer: dt });
+    });
+
+    await waitFor(() => expect(screen.getByTestId("chat-attachment-ThreadTree-wQvvjHd6.js")).toBeDefined());
+    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).includes("/attachments")) as [string, RequestInit];
+    expect((init.body as FormData).get("paths")).toBe("C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js");
+  });
+
   it("uses offered bytes even when a native hint names another local file", async () => {
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
     composer();
@@ -448,6 +507,35 @@ describe("the thumbnail strip", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Enlarge notes.pdf" })).toBeNull();
+  });
+
+  it.each(["thumbnail", "card"] as const)("renders optimistic pending previews immediately (%s)", (look) => {
+    const onRemovePending = vi.fn();
+    render(
+      <ChatAttachmentStrip
+        look={look}
+        attachments={[]}
+        pending={[
+          {
+            id: "pending-1",
+            name: "shot.png",
+            kind: "image",
+            media: "image",
+            previewUrl: "blob:pending-shot",
+          },
+        ]}
+        analyzing={1}
+        onRemove={() => {}}
+        onRemovePending={onRemovePending}
+      />,
+    );
+    const pendingCard = screen.getByTestId("chat-attachment-pending-shot.png");
+    expect(pendingCard.getAttribute("aria-busy")).toBe("true");
+    expect(pendingCard.querySelector("img")?.getAttribute("src")).toBe("blob:pending-shot");
+    expect(screen.queryByTestId("chat-attachment-working")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("chat-attachment-pending-remove-shot.png"));
+    expect(onRemovePending).toHaveBeenCalledWith("pending-1");
   });
 });
 

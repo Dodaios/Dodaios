@@ -9,8 +9,9 @@ import { ToolChoiceIcon } from "../ToolChoiceChips";
 import type { ToolChoice } from "../toolChoices";
 import { ActionCard, type ActionSpec, type SettledSpec } from "./ActionCard";
 import { approvalSummary, approvalTitle, cardInfoOf, detailRows, disclosureText, narrowSentence, outcomeLabel, outcomeTone, ruleSentence, sameWords, savedRuleSentence, sourceLabel, withReadableNames } from "./approvalCopy";
-import { NO_RULE_LIMITS, type ApprovalCardInfo, type ApprovalRuleOffer, type RuleBreadth, type RuleNarrow, type RuleScope } from "./approvalInfo";
+import { isOutboundDraftPreview, NO_RULE_LIMITS, type ApprovalCardInfo, type ApprovalRuleOffer, type RuleBreadth, type RuleNarrow, type RuleScope } from "./approvalInfo";
 import { ApprovalPreviewView, changedEdits, EditedSummary } from "./ApprovalPreviewView";
+import { OutboundDraftCard } from "./OutboundDraftCard";
 import { claimKeyboardTarget, TARGET_PRIORITY } from "./keyboardTarget";
 import { PlanDraftMarks, PlanReviewButton } from "../planReview/PlanReviewButton";
 import { planAnswer, usePlanDraft, usePlanDrafts } from "../planReview/planDraft";
@@ -37,6 +38,9 @@ export const ApprovalActionCard = memo(function ApprovalActionCard({ block, onDe
   const approval = block.approval;
   const info = useMemo(() => withReadableNames(cardInfoOf(block), block, t), [block, t]);
   if (!approval) return null;
+  if (isOutboundDraftPreview(info.preview)) {
+    return <OutboundDraftCard approval={approval} info={info} block={block} onDecide={onDecide} />;
+  }
   return approval.decision === null
     ? <OpenApproval key={approval.approvalId} block={block} approval={approval} info={info} onDecide={onDecide} />
     : <SettledApproval block={block} approval={approval} info={info} />;
@@ -205,6 +209,7 @@ function OpenApproval({ block, approval, info, onDecide }: {
   const disclosure = disclosureText(info, t);
   return <ActionCard
     id={approval.approvalId}
+    cardRef={approval.approvalId}
     testId="thread-approval"
     rootRef={rootRef}
     source={{ icon: <SourceIcon info={info} />, label: sourceLabel(info, t) }}

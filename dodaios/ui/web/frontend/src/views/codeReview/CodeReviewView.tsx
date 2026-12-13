@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Pin, RefreshCw, Search, X } from "lucide-react";
-import { useLocaleChunk, useT, useUiLanguage } from "@/i18n";
+import { loadDeferredLocalePartition, useLocaleChunk, useT, useUiLanguage } from "@/i18n";
 import { usePublishReviewFocus } from "@/store/reviewFocus";
 import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
@@ -200,8 +200,10 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
 }
 
 export default function CodeReviewView() {
+  const lang = useUiLanguage();
   const mine = useInbox("mine");
   const ready = useLocaleChunk("agent_reviews");
+  useEffect(() => { void loadDeferredLocalePartition("ide", lang); }, [lang]);
   return <div className="cr-root" data-testid="code-review">
     {ready ? <Inbox mine={mine}/> : <LoaderCircle className="m-auto animate-spin"/>}
   </div>;

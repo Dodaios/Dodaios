@@ -538,6 +538,7 @@ def _api_system_prompt(
         from dodaios.agent_chat.surface_kits import kit_for
 
         if kit_for(session.surface).turn_prompts:
+            from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
             from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
             from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
             from dodaios.briefs import standing
@@ -549,9 +550,15 @@ def _api_system_prompt(
                 + ASK_PROTOCOL.strip()
                 + "\n\n"
                 + VISUALS_GUIDE
+                + "\n\n"
+                + DRAFT_PROTOCOL
             )
             if standing.opened_by_agent(handle) and not standing.has_rules(system):
                 system += "\n\n" + standing.WORK_ORDER_RULES
+        else:
+            from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
+
+            system += "\n\n" + DRAFT_PROTOCOL
     if handle.output_language:
         system += reply_language_line(session.surface, handle.output_language)
     note = effort_note(provider, effort)
@@ -569,6 +576,9 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     effort = normalize_effort(provider, session.effort)
     t0 = time.perf_counter()
     usage_total: dict[str, int] = {}
+    last_context_used = 0
+    brain_window = 0
+    active_model = str(session.model or "")
 
     try:
         brain = build_brain(provider, session.model)
@@ -586,6 +596,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
             )
         )
         return
+    brain_window, active_model = _api_window_and_model(brain, session)
 
     await _maybe_emit_api_handover(handle, provider, cwd, user_text)
     messages = messages_from_events(handle.history, target_provider=provider, target_runner="api")
@@ -616,13 +627,13 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     )
     status = "done"
     error_text: str | None = None
+    offline_episodes = 0
+    transient_retries = 0
 
     from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
 
     secret = get_jarvis_agent_secret(provider)
     overrides = {provider: secret} if secret else {}
-    offline_episodes = 0
-    transient_retries = 0
 
     try:
         with override_provider_secrets(overrides):
@@ -645,6 +656,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     message_id,
                     text_parts,
                     tool_calls,
+                    last_context_used,
                     offline_episodes,
                     transient_retries,
                 ) = await _stream_round_with_network_retry(
@@ -653,6 +665,9 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     req,
                     provider=provider,
                     usage_total=usage_total,
+                    last_context_used=last_context_used,
+                    brain_window=brain_window,
+                    active_model=active_model,
                     offline_episodes=offline_episodes,
                     transient_retries=transient_retries,
                 )
@@ -770,6 +785,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         status = "cancelled"
         raise
     finally:
+        await _emit_api_final_context(handle, last_context_used, brain_window, active_model)
         await handle.emit(
             make_event(
                 "turn_finished",
@@ -794,9 +810,12 @@ async def _stream_round_with_network_retry(
     *,
     provider: str,
     usage_total: dict[str, int],
+    last_context_used: int,
+    brain_window: int | None,
+    active_model: str,
     offline_episodes: int,
     transient_retries: int,
-) -> tuple[str, str | None, str, list[str], list[dict[str, Any]], int, int]:
+) -> tuple[str, str | None, str, list[str], list[dict[str, Any]], int, int, int]:
     """Stream one API round, waiting for internet and retrying on network drops."""
     from dodaios.agent_chat.network_resume import recover_api_network_error
 
@@ -804,6 +823,7 @@ async def _stream_round_with_network_retry(
         message_id = uuid.uuid4().hex
         text_parts: list[str] = []
         tool_calls: list[dict[str, Any]] = []
+        round_usage: dict[str, int] = {}
         try:
             async for delta in _stream(brain, req, handle.cancel):
                 if delta.content:
@@ -821,20 +841,23 @@ async def _stream_round_with_network_retry(
                 if delta.tool_call:
                     tool_calls.append(dict(delta.tool_call))
                 if delta.usage:
-                    for k, v in delta.usage.items():
-                        usage_total[k] = usage_total.get(k, 0) + int(v or 0)
-                    await handle.emit(
-                        make_event(
-                            "usage_delta",
-                            {"turn_id": handle.turn_id, "usage": dict(usage_total)},
-                        )
+                    last_context_used, usage_ev = _merge_api_delta_usage(
+                        handle.turn_id,
+                        usage_total,
+                        round_usage,
+                        delta.usage,
+                        last_context_used,
+                        brain_window=brain_window,
+                        active_model=active_model,
                     )
+                    await handle.emit(usage_ev)
             return (
                 "done",
                 None,
                 message_id,
                 text_parts,
                 tool_calls,
+                last_context_used,
                 offline_episodes,
                 transient_retries,
             )
@@ -858,6 +881,7 @@ async def _stream_round_with_network_retry(
                     message_id,
                     text_parts,
                     tool_calls,
+                    last_context_used,
                     offline_episodes,
                     transient_retries,
                 )
@@ -868,9 +892,61 @@ async def _stream_round_with_network_retry(
                 message_id,
                 text_parts,
                 tool_calls,
+                last_context_used,
                 offline_episodes,
                 transient_retries,
             )
+
+
+def _api_window_and_model(brain: Any, session: Any) -> tuple[int | None, str]:
+    raw_win = getattr(brain, "context_window", 0)
+    window = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
+    return window, str(getattr(brain, "model", "") or session.model or "")
+
+
+def _merge_api_delta_usage(
+    turn_id: str,
+    usage_total: dict[str, int],
+    round_usage: dict[str, int],
+    delta_usage: dict[str, Any],
+    last_context_used: int,
+    *,
+    brain_window: int | None,
+    active_model: str,
+) -> tuple[int, dict[str, Any]]:
+    from dodaios.agent_chat.usage_telemetry import (
+        is_plausible_context,
+        normalize_usage,
+        usage_context_tokens,
+    )
+
+    for k, v in delta_usage.items():
+        val = int(v or 0)
+        usage_total[k] = usage_total.get(k, 0) + val
+        round_usage[k] = round_usage.get(k, 0) + val
+    # Pass explicit ``total_tokens`` when present so providers like Gemini API
+    # (whose ``input_tokens`` already includes ``cache_read_tokens``) never
+    # double-count cached reads in single-round context occupancy.
+    round_ctx = usage_context_tokens(
+        normalize_usage(round_usage), explicit_total=round_usage.get("total_tokens")
+    )
+    ctx_used = round_ctx if is_plausible_context(round_ctx, brain_window) else last_context_used
+    payload: dict[str, Any] = {"turn_id": turn_id, "usage": dict(usage_total)}
+    if ctx_used > 0:
+        payload["context"] = {"used": ctx_used, "window": brain_window, "model": active_model}
+    return ctx_used, make_event("usage_delta", payload)
+
+
+async def _emit_api_final_context(
+    handle: TurnHandle, used: int, window: int | None, model: str
+) -> None:
+    if used > 0:
+        await handle.emit(
+            make_event(
+                "context_usage",
+                {"turn_id": handle.turn_id, "used": used, "window": window, "model": model},
+            )
+        )
 
 
 def _path_within_cwd(args: dict[str, Any], cwd: Path) -> bool:

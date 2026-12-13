@@ -6,8 +6,9 @@
 # before GitHub squash-merges it. Every tick (a push to main, a finished CI
 # run - pull request or merge queue -, hourly, or by hand):
 #
-#   1. Eligible PRs: same repository, base main, not a draft, head branch
-#      codex/ claude/ agent/ gemini/ cursor/ bot/ — or labelled `auto-merge`.
+#   1. Eligible PRs: same repository, base main, not a draft, and explicitly
+#      labelled `auto-merge` (strict opt-in; branch prefixes alone do not
+#      enroll a PR while it waits for local review and human approval).
 #      `no-auto-merge`, `do-not-merge`, `wip` or `needs-human` opt a PR out.
 #      Forks and Dependabot never qualify (supply-chain bumps stay human).
 #   2. A PR that CONFLICTS with main (or whose CI, or merge-queue run, failed

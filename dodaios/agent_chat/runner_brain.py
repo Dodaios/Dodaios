@@ -650,6 +650,9 @@ async def run_brain_turn(
         except ValueError as exc:
             await finish("error", {}, str(exc))
             return
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
+
+    system_extra = "\n\n".join(filter(None, (system_extra, DRAFT_PROTOCOL)))
     override = build_override(
         session,
         brain,

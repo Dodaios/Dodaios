@@ -34,6 +34,11 @@
 
 /** Marks the server's holding page. Mirrors `HOLDING_MARKER` in spa_build.py. */
 import { requestConnect } from "./connectBudget";
+import {
+  getElectronBrowserBridge,
+  hideAllNativeBrowserSurfaces,
+  isMainDesktopWindow,
+} from "./electronBrowser";
 
 export const HOLDING_MARKER = "jarvis-build-holding";
 
@@ -187,6 +192,16 @@ export function browserSafeReloadDeps(
         sessionStorage.setItem("jarvis:interface-update", "1");
       } catch {
         // Storage can be disabled; the navigation still works.
+      }
+      // Hide any live native Electron WebContentsView before tearing down the
+      // document so it never remains layered over the loading screen during
+      // automatic bundle reloads (even against an older Electron main process).
+      if (getElectronBrowserBridge() && isMainDesktopWindow()) {
+        void Promise.race([
+          hideAllNativeBrowserSurfaces(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 150)),
+        ]).finally(() => window.location.reload());
+        return;
       }
       window.location.reload();
     },

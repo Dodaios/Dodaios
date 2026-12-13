@@ -1,0 +1,372 @@
+/*
+ * Dodaios Chat — calm, conversational single-column chat surface.
+ * Proportions follow a wide centered chat column (~860px) with compact,
+ * borderless left/right chat bubbles so turns have airy messenger rhythm.
+ * Uses only semantic theme tokens so light and dark modes stay balanced.
+ */
+
+.dodaios-chat-root {
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
+
+.dodaios-chat-column {
+  width: 100%;
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* User message bubble — right-aligned, borderless lifted neutral fill */
+.dodaios-user-bubble {
+  width: fit-content;
+  max-width: min(68%, 540px);
+  border-radius: 1.25rem;
+  background-color: hsl(var(--secondary));
+  background-color: color-mix(in srgb, hsl(var(--secondary)) 80%, hsl(var(--foreground)) 14%);
+  border: 0;
+  color: hsl(var(--foreground));
+  padding: 0.625rem 1.05rem;
+  font-size: 0.96875rem;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.dodaios-user-bubble-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
+}
+
+/* Assistant message bubble — left-aligned, borderless soft surface, grouped corners */
+.dodaios-assistant-bubble {
+  width: fit-content;
+  max-width: min(72%, 580px);
+  border-radius: 1.25rem;
+  background-color: hsl(var(--secondary) / 0.82);
+  border: 0;
+  color: hsl(var(--foreground));
+  padding: 0.625rem 1.05rem;
+  overflow-wrap: anywhere;
+}
+
+.dodaios-assistant-bubble[data-group-pos="first"] {
+  border-bottom-left-radius: 0.45rem;
+}
+
+.dodaios-assistant-bubble[data-group-pos="middle"] {
+  border-top-left-radius: 0.45rem;
+  border-bottom-left-radius: 0.45rem;
+}
+
+.dodaios-assistant-bubble[data-group-pos="last"] {
+  border-top-left-radius: 0.45rem;
+}
+
+.dodaios-prose {
+  color: hsl(var(--foreground));
+  font-size: 0.96875rem;
+  line-height: 1.48;
+}
+
+.dodaios-prose p {
+  margin-top: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+
+.dodaios-prose p:first-child {
+  margin-top: 0;
+}
+
+.dodaios-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.dodaios-prose h1,
+.dodaios-prose h2,
+.dodaios-prose h3,
+.dodaios-prose h4 {
+  color: hsl(var(--foreground-strong, var(--foreground)));
+  font-weight: 600;
+  margin-top: 0.95rem;
+  margin-bottom: 0.35rem;
+  line-height: 1.35;
+}
+
+.dodaios-prose h1:first-child,
+.dodaios-prose h2:first-child,
+.dodaios-prose h3:first-child,
+.dodaios-prose h4:first-child {
+  margin-top: 0;
+}
+
+.dodaios-prose ul,
+.dodaios-prose ol {
+  margin-top: 0.45rem;
+  margin-bottom: 0.65rem;
+  padding-left: 1.3rem;
+}
+
+.dodaios-prose ul:last-child,
+.dodaios-prose ol:last-child {
+  margin-bottom: 0;
+}
+
+.dodaios-prose li {
+  margin-top: 0.2rem;
+  margin-bottom: 0.2rem;
+}
+
+.dodaios-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.dodaios-prose img,
+.dodaios-prose video {
+  border-radius: 0.875rem;
+}
+
+/* Live working indicator — bare Dodaios Pet playing its native sprite-sheet animations (zero CSS bob/bounce) */
+.dodaios-working-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.375rem 0.125rem;
+  user-select: none;
+  max-width: 100%;
+}
+
+.dodaios-working-pet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  flex-shrink: 0;
+}
+
+.dodaios-status-label-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* Smooth left-to-right specular shimmer over muted text with a brief rest beat. */
+@keyframes dodaios-status-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  72% {
+    background-position: 0% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@keyframes dodaios-status-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dodaios-status-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+.dodaios-status-shimmer {
+  --dodaios-shimmer-base: hsl(var(--foreground) / 0.44);
+  --dodaios-shimmer-peak: hsl(var(--foreground-strong, var(--foreground)));
+  display: inline-block;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-weight: 450;
+  color: var(--dodaios-shimmer-base);
+  letter-spacing: -0.005em;
+}
+
+.dodaios-status-exit {
+  position: absolute;
+  inset-inline-start: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .dodaios-status-shimmer {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    background-image: linear-gradient(
+      100deg,
+      var(--dodaios-shimmer-base) 0%,
+      var(--dodaios-shimmer-base) 38%,
+      var(--dodaios-shimmer-peak) 50%,
+      var(--dodaios-shimmer-base) 62%,
+      var(--dodaios-shimmer-base) 100%
+    );
+    background-size: 280% 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: dodaios-status-shimmer 2.4s ease-in-out infinite;
+  }
+
+  .dodaios-status-enter {
+    animation:
+      dodaios-status-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      dodaios-status-shimmer 2.4s ease-in-out infinite;
+  }
+
+  .dodaios-status-exit {
+    color: var(--dodaios-shimmer-base);
+    -webkit-text-fill-color: currentColor;
+    background-image: none;
+    animation: dodaios-status-exit 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dodaios-status-shimmer,
+  .dodaios-status-enter,
+  .dodaios-status-exit {
+    animation: none;
+    background-image: none;
+    color: var(--dodaios-shimmer-base);
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .dodaios-status-exit {
+    display: none;
+  }
+}
+
+/* Bottom composer card */
+.dodaios-composer-card {
+  border-radius: 1.125rem;
+  border: 1px solid hsl(var(--border-strong, var(--border)) / 0.7);
+  background-color: hsl(var(--card));
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.dodaios-composer-card:focus-within {
+  border-color: hsl(var(--border-strong, var(--border)));
+}
+
+.dodaios-composer-card[data-dragging="true"] {
+  border-color: hsl(var(--accent));
+}
+
+.dodaios-composer-textarea {
+  width: 100%;
+  resize: none;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: hsl(var(--foreground));
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  padding: 0.875rem 1rem 0.375rem 1rem;
+  min-height: 2.75rem;
+  max-height: 12rem;
+}
+
+.dodaios-composer-textarea::placeholder {
+  color: hsl(var(--muted-foreground));
+}
+
+/* Inline message hover action cluster (react, reply, more) beside each chat bubble */
+.dodaios-msg-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.dodaios-msg-line:hover .dodaios-msg-actions,
+.dodaios-msg-line:focus-within .dodaios-msg-actions,
+[data-message-id]:hover .dodaios-msg-actions,
+.dodaios-msg-actions-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dodaios-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  color: hsl(var(--foreground) / 0.72);
+  background: transparent;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dodaios-msg-action-btn:hover,
+.dodaios-msg-action-btn:focus-visible {
+  background-color: hsl(var(--secondary) / 0.9);
+  color: hsl(var(--foreground));
+  outline: none;
+}
+
+.dodaios-msg-popover {
+  backdrop-filter: blur(8px);
+}
+
+/* Composer top reply preview bar */
+.dodaios-composer-reply {
+  border-bottom: 1px solid hsl(var(--border) / 0.6);
+  background-color: hsl(var(--secondary) / 0.42);
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+/* Quoted reply chip rendered above a sent user bubble */
+.dodaios-reply-quote {
+  max-width: min(64%, 500px);
+  border-radius: 0.875rem;
+  border: 1px solid hsl(var(--border) / 0.55);
+  border-left: 2.5px solid hsl(var(--foreground) / 0.38);
+  background-color: hsl(var(--secondary) / 0.48);
+  padding: 0.375rem 0.7rem;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+button.dodaios-reply-quote:hover {
+  background-color: hsl(var(--secondary) / 0.78);
+  border-color: hsl(var(--border-strong, var(--border)));
+}
+
+/* Subtle highlight pulse when jumping to a quoted message */
+@keyframes dodaios-reply-flash {
+  0% {
+    box-shadow: 0 0 0 0 hsl(var(--foreground) / 0);
+  }
+  25% {
+    box-shadow: 0 0 0 2px hsl(var(--foreground) / 0.32);
+  }
+  100% {
+    box-shadow: 0 0 0 0 hsl(var(--foreground) / 0);
+  }
+}
+
+.dodaios-reply-target-flash .dodaios-assistant-bubble,
+.dodaios-reply-target-flash .dodaios-user-bubble {
+  animation: dodaios-reply-flash 1.3s ease-out;
+}

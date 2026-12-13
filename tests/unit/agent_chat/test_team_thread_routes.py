@@ -43,7 +43,7 @@ ROWS = [
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch, approved_chat_folder) -> TestClient:
     async def seats() -> list[dict]:
         return [dict(row) for row in ROWS]
 
@@ -294,3 +294,10 @@ def test_a_mode_or_role_the_team_does_not_know_is_refused(
     assert start(mode="planner_builder", seats=[
         {"provider": "gemini", "role": "builder"}, {"provider": "openai", "role": "builder"},
     ]) == 409
+
+
+def test_team_cannot_start_outside_the_selected_project(client, tmp_path):
+    response = client.post(
+        "/api/team-threads", json={"task": "Check the folder", "cwd": str(tmp_path.parent)}
+    )
+    assert response.status_code == 403

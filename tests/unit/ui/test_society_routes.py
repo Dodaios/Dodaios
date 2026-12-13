@@ -102,7 +102,7 @@ def test_a_proposal_is_applied_only_by_its_own_route(tmp_path: Path) -> None:
     assert runtime is not None
 
 
-def test_the_lead_wears_the_wake_word_name_and_follows_a_change(tmp_path: Path) -> None:
+def test_the_lead_keeps_its_name_across_a_wake_word_change(tmp_path: Path) -> None:
     app, _ = _app(tmp_path)
     wake = SimpleNamespace(phrase="Hey George")
     app.state.config = SimpleNamespace(trigger=SimpleNamespace(wake_word=wake))
@@ -112,9 +112,9 @@ def test_the_lead_wears_the_wake_word_name_and_follows_a_change(tmp_path: Path) 
             agents = c.get("/api/society/agents").json()["agents"]
             return next(a for a in agents if a["tier"] == "lead")
 
-        assert lead()["name"] == "George"
+        assert lead()["name"] == "Dodaios"
         one = c.get(f"/api/society/agents/{lead()['agent_id']}").json()["agent"]
-        assert one["name"] == "George"
+        assert one["name"] == "Dodaios"
 
         wake.phrase = "Athena"
-        assert lead()["name"] == "Athena"
+        assert lead()["name"] == "Dodaios"

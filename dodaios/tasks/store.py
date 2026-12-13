@@ -95,6 +95,10 @@ class TaskStore:
         await self._conn.execute("PRAGMA foreign_keys = ON")
         schema = SCHEMA_FILE.read_text(encoding="utf-8")
         await self._conn.executescript(schema)
+        await self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_steps_task_kind_seq "
+            "ON task_steps(task_id, kind, seq DESC)"
+        )
         # Migrate legacy DBs whose trigger_type CHECK predates `calendar`
         # (added 2026-09-08). CREATE TABLE IF NOT EXISTS never alters an
         # existing table, so this explicit migration is required.
@@ -525,32 +529,42 @@ class TaskStore:
         no per-task round trip. ``task_ids=None`` covers every task.
         """
         conn = self._require_conn()
-        sql = (
-            "SELECT s.task_id AS task_id, s.payload_json AS payload_json "
-            "FROM task_steps s JOIN ("
-            "  SELECT task_id, MAX(seq) AS seq FROM task_steps"
-            "  WHERE kind = 'log'"
-            "    AND json_extract(payload_json, '$.event') = 'agent_result'"
-            "  GROUP BY task_id"
-            ") latest ON latest.task_id = s.task_id AND latest.seq = s.seq"
+        if task_ids is not None and not task_ids:
+            return {}
+        chunks: _List[Sequence[str] | None] = (
+            [None]
+            if task_ids is None
+            else [task_ids[i : i + 500] for i in range(0, len(task_ids), 500)]
         )
-        params: _List[Any] = []
-        if task_ids is not None:
-            if not task_ids:
-                return {}
-            placeholders = ",".join(["?"] * len(task_ids))
-            sql += f" WHERE s.task_id IN ({placeholders})"  # noqa: S608 — placeholders only
-            params.extend(task_ids)
-        cur = await conn.execute(sql, tuple(params))
-        rows = await cur.fetchall()
-        await cur.close()
         out: dict[str, str] = {}
-        for r in rows:
-            try:
-                text = str(json.loads(r["payload_json"]).get("text") or "")
-            except (ValueError, AttributeError):
-                continue
-            out[str(r["task_id"])] = text[:max_chars]
+        for chunk in chunks:
+            if chunk is None:
+                id_filter = ""
+                params: tuple[Any, ...] = ()
+            else:
+                placeholders = ",".join(["?"] * len(chunk))
+                id_filter = f" AND task_id IN ({placeholders})"
+                params = tuple(chunk)
+            sql = (
+                "SELECT s.task_id AS task_id, s.payload_json AS payload_json "  # noqa: S608
+                "FROM task_steps s JOIN ("
+                "  SELECT task_id, MAX(seq) AS seq FROM task_steps"
+                "  WHERE kind = 'log'"
+                f"{id_filter}"
+                "    AND payload_json LIKE '%agent_result%'"
+                "    AND json_extract(payload_json, '$.event') = 'agent_result'"
+                "  GROUP BY task_id"
+                ") latest ON latest.task_id = s.task_id AND latest.seq = s.seq"
+            )
+            cur = await conn.execute(sql, params)
+            rows = await cur.fetchall()
+            await cur.close()
+            for r in rows:
+                try:
+                    text = str(json.loads(r["payload_json"]).get("text") or "")
+                except (ValueError, AttributeError):
+                    continue
+                out[str(r["task_id"])] = text[:max_chars]
         return out
 
     async def schedule_summary(self, task_id: str) -> dict[str, Any] | None:

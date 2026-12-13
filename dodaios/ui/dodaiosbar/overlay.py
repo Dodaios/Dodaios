@@ -445,6 +445,7 @@ class JarvisBarOverlay:
         # repaint can be skipped once its eased size has stopped moving.
         self._static_tick_key: tuple[str, bool, bool, str] | None = None
         self._static_tick_count = 0
+        self._waker_stop = threading.Event()
         self._root: Any = None
         self._canvas: Any = None
         self._renderer: renderer.JarvisBarRenderer | None = None
@@ -984,6 +985,9 @@ class JarvisBarOverlay:
 
     def stop(self) -> None:
         self._running = False
+        waker_stop = getattr(self, "_waker_stop", None)
+        if waker_stop is not None:
+            waker_stop.set()
         # Release the drop return leg before the Tk root goes: a swap to
         # another surface installs its own sink, and a stale one pointing at a
         # destroyed bar would enqueue onto a dead UI queue.
@@ -1269,6 +1273,7 @@ class JarvisBarOverlay:
         """Force the next animation tick to repaint even when idle settled."""
         self._static_tick_key = None
         self._static_tick_count = 0
+        self._is_settled_idle = False
 
     def _refresh_prepared_frame(self) -> None:
         """Resubmit the hidden pre-render to Tk before reveal becomes visible."""
@@ -1346,6 +1351,9 @@ class JarvisBarOverlay:
             fn()
             return
         self._ui_queue.put(fn)
+        if getattr(self, "_is_settled_idle", False):
+            self._is_settled_idle = False
+            self._static_tick_count = 0
 
     def _schedule_ui_queue(self) -> None:
         if not self._running or self._root is None:
@@ -1382,8 +1390,8 @@ class JarvisBarOverlay:
         self._frame_timer = None
         self._pointer_wake_pending = False
         self._input_dirty = False
-        is_settled_static = False
         tick_started = time.perf_counter()
+        is_settled_static = False
         try:
             now = tick_started
             t = now - self._t0
@@ -1405,23 +1413,11 @@ class JarvisBarOverlay:
 
             # A static bar skips drawing. An active drop or connection always animates.
             drop_visual = self._current_drop_visual()
-            # The "connected" flourish is time-dependent like the drop
-            # feedback: it joins the tick key and vetoes the static skip.
             connect_look = self._timeline().look(self._mode, now)
-            # A stale level (the feed stopped without a zero) renders as
-            # silence, never as frozen dancing bars. getattr default:
-            # ``__new__``-built test/hot-reload instances skip __init__; a
-            # missing stamp reads as "never received".
             level = renderer.effective_ext_level(
                 self._ext_level,
                 now - getattr(self, "_last_level_rx_t", 0.0),
             )
-            # Silent-active skip (see the TARGET_FRAME_MS block above): with no
-            # level and no playback the equalizer is a flat, time-independent
-            # row, so a silent listen/speak bar settles exactly like the idle
-            # pill. The silence flag is part of the tick key so the first
-            # audible sample (or playback starting) resets the counter and
-            # renders immediately.
             silent = level <= 0.0 and not playing
             static_capable = effective_mode == "idle" or (
                 effective_mode in ("listen", "speak") and silent
@@ -1534,9 +1530,6 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001 — one bad frame must never freeze the bar
             log.exception("JarvisBar frame render failed — dropping one frame")
         finally:
-            # Heartbeat first: a dropped-but-rearmed frame is still a LIVING loop,
-            # so we stamp even on the failure path. The watchdog reads this to
-            # tell alive from silently-dead.
             self._last_frame_ns = time.monotonic_ns()
             next_delay_ms = self._next_frame_delay_ms(tick_started, is_settled_static)
             if self._running and self._root is not None:
@@ -1574,7 +1567,12 @@ class JarvisBarOverlay:
         finally:
             if self._running and self._root is not None:
                 try:
-                    self._root.after(WATCHDOG_INTERVAL_MS, self._schedule_frame_watchdog)
+                    wd_ms = (
+                        pacing.WATCHDOG_IDLE_MS
+                        if getattr(self, "_is_settled_idle", False)
+                        else WATCHDOG_INTERVAL_MS
+                    )
+                    self._root.after(wd_ms, self._schedule_frame_watchdog)
                 except Exception:  # noqa: BLE001
                     log.warning("JarvisBar frame watchdog re-arm skipped", exc_info=True)
 
@@ -1635,8 +1633,18 @@ class JarvisBarOverlay:
         return True
 
     def _loop_waker_run(self) -> None:
+        stop_ev = getattr(self, "_waker_stop", None)
         while self._running:
-            time.sleep(LOOP_WAKER_POLL_S)
+            wait_s = (
+                pacing.LOOP_WAKER_IDLE_S
+                if getattr(self, "_is_settled_idle", False)
+                else LOOP_WAKER_POLL_S
+            )
+            if stop_ev is not None:
+                if stop_ev.wait(wait_s):
+                    break
+            else:
+                time.sleep(wait_s)
             try:
                 self._kick_if_asleep()
             except Exception:  # noqa: BLE001 — the waker must outlive any one check
@@ -1689,7 +1697,12 @@ class JarvisBarOverlay:
         finally:
             if self._running and self._root is not None:
                 try:
-                    self._root.after(Z_ORDER_GUARD_INTERVAL_MS, self._schedule_z_order_guard)
+                    z_ms = (
+                        pacing.Z_ORDER_GUARD_IDLE_MS
+                        if getattr(self, "_is_settled_idle", False)
+                        else Z_ORDER_GUARD_INTERVAL_MS
+                    )
+                    self._root.after(z_ms, self._schedule_z_order_guard)
                 except Exception:  # noqa: BLE001
                     log.warning("JarvisBar Z-order guard re-arm skipped", exc_info=True)
 
@@ -1757,7 +1770,12 @@ class JarvisBarOverlay:
         finally:
             if self._running and self._root is not None:
                 try:
-                    self._root.after(CURSOR_MONITOR_POLL_MS, self._schedule_cursor_monitor_guard)
+                    cm_ms = (
+                        pacing.CURSOR_MONITOR_IDLE_MS
+                        if getattr(self, "_is_settled_idle", False)
+                        else CURSOR_MONITOR_POLL_MS
+                    )
+                    self._root.after(cm_ms, self._schedule_cursor_monitor_guard)
                 except Exception:  # noqa: BLE001
                     log.warning("JarvisBar cursor-monitor guard re-arm skipped", exc_info=True)
 

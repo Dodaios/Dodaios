@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
+import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import { useAgentSessionStore as useAgentChatStore, useAgentChatStore as useJarvisChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -113,6 +114,7 @@ describe("composer typeahead", () => {
   let sent: string[];
 
   beforeEach(() => {
+    resetTypeaheadCache();
     window.localStorage.clear();
     useEventStore.setState({ connected: true, wsWarming: false, assistantName: "Jarvis" });
     sent = [];
@@ -143,7 +145,7 @@ describe("composer typeahead", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens the slash list with what the backend read, plain like a CLI's, and picks with Enter without sending", async () => {
+  it("opens the slash list with what the backend read, marks each kind subtly without headings, and picks with Enter without sending", async () => {
     seed(catalog(["/", "@"]));
     composer();
     type("/");
@@ -151,13 +153,18 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(screen.getByTestId("composer-typeahead")).toBeTruthy());
     const rows = screen.getAllByTestId("composer-typeahead-item");
     expect(rows.map((r) => r.textContent)).toEqual([
-      "/commitCommit the work",
-      "/reviewReview the diff",
-      "/github:issueOpen an issue",
+      "/commitCommit the workSkill",
+      "/reviewReview the diffCommand",
+      "/github:issueOpen an issueSkill",
     ]);
-    // A coding thread's list is the CLI's own: no heading per source, no icon per kind.
+    // A coding thread's list keeps no section headings, while each row shows its kind icon and quiet label.
     expect(screen.getByTestId("composer-typeahead").textContent).not.toContain("Plugins");
-    expect(screen.getByTestId("composer-typeahead").querySelector("svg")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-kind").map((el) => el.textContent)).toEqual([
+      "Skill",
+      "Command",
+      "Skill",
+    ]);
+    expect(rows.every((r) => r.querySelector("svg") !== null)).toBe(true);
     // The first entry takes no arguments, so no usage line; the second one does.
     expect(screen.queryByTestId("composer-typeahead-usage")).toBeNull();
     fireEvent.keyDown(box(), { key: "ArrowDown" });
@@ -186,12 +193,16 @@ describe("composer typeahead", () => {
     expect(screen.queryByTestId("composer-typeahead")).toBeNull();
   });
 
-  it("shows a file as its whole path", async () => {
+  it("shows a file as its whole path with a quiet folder or file category label", async () => {
     seed(catalog(["/", "@"]));
     composer();
     type("see @ap");
     await waitFor(() => expect(screen.getAllByTestId("composer-typeahead-item")).toHaveLength(2));
-    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual(["@src/", "@src/app.py"]);
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "@src/Folder",
+      "@src/app.pyFile",
+    ]);
+    expect(screen.getAllByTestId("composer-typeahead-kind").map((el) => el.textContent)).toEqual(["Folder", "File"]);
   });
 
   it("paints a known command and a picked file in the box, and leaves a typo plain", async () => {
@@ -345,6 +356,45 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(screen.getByTestId("node-request-chip").textContent).toBe("Dodaios Slides"));
     expect(box().textContent).toBe("");
     expect(box().getAttribute("data-placeholder")).toBe("What should this presentation be about?");
+  });
+
+  it("prefetches / and @ on idle so subsequent keystrokes open synchronously without Looking...", async () => {
+    seed(catalog(["/", "@"]));
+    composer();
+    // Wait for idle prefetch (180ms) to populate module-level caches.
+    await waitFor(
+      () => {
+        const triggers = fetchMock.mock.calls
+          .filter((c) => String(c[0]).includes("/api/agent-chat/typeahead"))
+          .map((c) => new URL(String(c[0]), "http://x").searchParams.get("trigger"));
+        expect(triggers).toContain("/");
+        expect(triggers).toContain("@");
+      },
+      { timeout: 1000 },
+    );
+    const callsBeforeType = fetchMock.mock.calls.length;
+
+    // Typing "@" now renders items synchronously without any "Looking…" placeholder or new fetch.
+    type("@");
+    expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "@src/Folder",
+      "@src/app.pyFile",
+    ]);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
+
+    // Typing "@app" filters locally in RAM (truncated: false) with zero extra requests.
+    type("@app");
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "@src/app.pyFile",
+    ]);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
+
+    // Typing "/" also renders synchronously from the prefetched cache.
+    type("/");
+    expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-item")).toHaveLength(3);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
   });
 });
 

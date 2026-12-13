@@ -179,13 +179,13 @@ def test_derive_plugin_keywords_includes_name_card_and_tool_nouns():
     # A carded plugin's keyword set is the UNION of: id name token, card
     # keywords, and topical tool nouns; generic verbs are excluded.
     kws = derive_plugin_keywords(
-        "google_calendar",
-        [_Tool("google_calendar/list_events", "List calendar events")],
+        "linear",
+        [_Tool("linear/list_milestones", "List roadmap milestones")],
     )
-    assert "googlecalendar" in kws  # normalized id name token
-    assert "kalender" in kws  # usage-card keyword (lowercased)
-    assert "events" in kws  # auto-derived tool noun
-    assert "calendar" in kws  # auto-derived from the description
+    assert "linear" in kws  # normalized id name token
+    assert "aufgabe" in kws  # usage-card keyword (lowercased)
+    assert "milestones" in kws  # auto-derived tool noun
+    assert "roadmap" in kws  # auto-derived from the description
     assert "list" not in kws  # generic verb stoplisted
 
 

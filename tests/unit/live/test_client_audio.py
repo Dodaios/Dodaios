@@ -189,6 +189,50 @@ async def test_talking_over_the_answer_drops_the_rest_of_it(served):
     assert [event[0] for event in speaker.events] == ["play", "clear"]
 
 
+async def test_barge_in_clear_is_not_blocked_while_previous_answer_drains(monkeypatch):
+    """A ``C`` frame arriving while ``finish`` drains the speaker must run at once."""
+    monkeypatch.setattr(client_audio, "_HELLO_WAIT", 0.05)
+    monkeypatch.setattr(client_audio, "_ANSWER_GAP", 0.08)
+    finish_started = asyncio.Event()
+    release_finish = asyncio.Event()
+    clear_seen = asyncio.Event()
+    events: list[str] = []
+
+    async def play(_pcm: bytes, _rate: int) -> None:
+        events.append("play")
+
+    async def finish() -> None:
+        events.append("finish:start")
+        finish_started.set()
+        await release_finish.wait()
+        events.append("finish:end")
+
+    async def clear() -> None:
+        events.append("clear")
+        clear_seen.set()
+        release_finish.set()
+
+    audio = ClientAudio(play, finish, clear)
+    client = FakeCallClient(await audio.start())
+    try:
+        assert await client.open_speaker() == ACCEPTED
+        await client.say(b"\x01\x00" * 40)
+        await asyncio.wait_for(finish_started.wait(), 2)
+        await client.clear()
+        await asyncio.wait_for(clear_seen.wait(), 1)
+        assert "clear" in events
+        assert events.index("clear") > events.index("finish:start")
+    finally:
+        release_finish.set()
+        await client.close()
+        await audio.close()
+
+
+def test_default_answer_gap_tolerates_brief_mid_sentence_pauses() -> None:
+    """Natural phrasing pauses (< 1 s) must not prematurely end an answer."""
+    assert client_audio._ANSWER_GAP >= 1.0
+
+
 async def test_frames_of_a_kind_the_app_does_not_know_are_skipped(served):
     _audio, speaker, client = served
     await client.open_speaker()
