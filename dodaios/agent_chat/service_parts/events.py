@@ -255,16 +255,28 @@ class EventsMixin(_HostBase):
         time: the Dodaios Bar stopped mid-dictation, the key release waited and
         nothing was pasted. The write now runs beside the loop; a lock per
         session keeps the events of a chat in the order they were sent.
-        Transient events (no write) and the rare end-of-turn and error events
-        (they read the store to dedupe and word the error) keep the inline path.
+        Finishing a turn reads its history, which can wait on the same
+        store lock. Keep that read and the final commit on a worker too.
         """
-        if _s.is_transient(event) or event.get("kind") in {"turn_finished", "error"}:
-            async with self._publish_lock(session_id):
-                self._publish_event(session_id, event)
-            return
         async with self._publish_lock(session_id):
-            stored = await asyncio.to_thread(self.store.append_event, session_id, event)
-            self._deliver_event(session_id, stored)
+            if event.get("kind") in {"turn_finished", "error"}:
+                loop = asyncio.get_running_loop()
+                # Once submitted, a SQLite write cannot be cancelled. Keep
+                # ordering and fan-out intact even if the caller goes away.
+                task = asyncio.create_task(
+                    asyncio.to_thread(self._persist_event, session_id, event, loop)
+                )
+                try:
+                    result = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    self._finish_publication(session_id, await task)
+                    raise
+                self._finish_publication(session_id, result)
+            elif _s.is_transient(event):
+                self._publish_event(session_id, event)
+            else:
+                stored = await asyncio.to_thread(self.store.append_event, session_id, event)
+                self._deliver_event(session_id, stored)
 
     def _publish_lock(self, session_id: str) -> asyncio.Lock:
         """The lock that keeps one chat's events in order, for the running loop."""
@@ -279,27 +291,23 @@ class EventsMixin(_HostBase):
         return lock
 
     def _publish_event(self, session_id: str, event: dict[str, Any]) -> None:
+        self._finish_publication(session_id, self._persist_event(session_id, event))
+
+    def _persist_event(
+        self, session_id: str, event: dict[str, Any], loop: asyncio.AbstractEventLoop | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         if event.get("kind") == "turn_finished":
             turn_id = str((event.get("payload") or {}).get("turn_id") or "")
             if turn_id and self.store.turn_terminal(session_id, turn_id) is not None:
                 _s.log.warning("agent chat: ignored duplicate completion for turn %s", turn_id)
-                return
-        if event.get("kind") == "turn_finished":
+                return None
             # The raw error, before it is made readable: seat health reads its words.
-            _s.seat_outcomes.observe_turn_finished(self, session_id, event)
+            _s.seat_outcomes.observe_turn_finished(self, session_id, event, loop=loop)
             event = _s.token_efficiency.annotate_turn_finished(self.store, session_id, event)
         if event.get("kind") in {"turn_finished", "error"}:
             event = self._readable_error(session_id, event)
         stored = self.store.append_event(session_id, event)
         if event.get("kind") == "turn_finished":
-            from dodaios.orchestrator import traces
-
-            traces.close_turn(
-                str((event.get("payload") or {}).get("turn_id") or ""), event.get("payload") or {}
-            )
-            # Before anyone hears of it: a session list fetched on this event
-            # must already read the turn as over (``reports_running``).
-            run = self._running.get(session_id)
             finished_id = str((event.get("payload") or {}).get("turn_id") or "")
             if finished_id:
                 try:
@@ -311,6 +319,24 @@ class EventsMixin(_HostBase):
                         finished_id,
                         exc,
                     )
+        return event, stored
+
+    def _finish_publication(
+        self, session_id: str, result: tuple[dict[str, Any], dict[str, Any]] | None
+    ) -> None:
+        if result is None:
+            return
+        event, stored = result
+        if event.get("kind") == "turn_finished":
+            from dodaios.orchestrator import traces
+
+            traces.close_turn(
+                str((event.get("payload") or {}).get("turn_id") or ""), event.get("payload") or {}
+            )
+            # Before anyone hears of it: a session list fetched on this event
+            # must already read the turn as over (``reports_running``).
+            run = self._running.get(session_id)
+            finished_id = str((event.get("payload") or {}).get("turn_id") or "")
             if run is not None and run.turn_id == finished_id:
                 run.finished = True
         self._deliver_event(session_id, stored)

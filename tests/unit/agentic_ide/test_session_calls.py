@@ -267,3 +267,23 @@ def test_a_thread_without_a_folder_never_reads_this_process_s_own(repository, mo
     )
 
     assert branches.ranked_branches(record) == []
+
+
+def test_history_prefilter_skips_unrelated_shell_parsing(monkeypatch):
+    parsed = []
+    original = session_calls._unwrapped
+
+    def track(command):
+        parsed.append(command)
+        return original(command)
+
+    monkeypatch.setattr(session_calls, "_unwrapped", track)
+    ignored = run("shell", {"command": "bash -lc 'cat README.md'"})
+    branch = run("shell", {"command": "bash -lc 'git branch topic'"}, "Process exited with code 0")
+    landing = run("shell", {"command": "python scripts/agent_land.py"})
+    record = branches.PaneBranchRecord("pane", "thread", ".")
+    result = branches._read_from(ignored + branch + landing, record)
+    assert [c.branch for c in result.candidates] == ["topic"]
+    assert result.opening_times == (1000.0,)
+    assert result.worked == [(".", 1010.0)]
+    assert not any("README" in item for item in parsed)
