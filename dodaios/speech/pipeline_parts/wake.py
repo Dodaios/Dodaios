@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from dodaios.speech import pipeline as _pl
@@ -510,6 +511,7 @@ class WakeMixin(_HostBase):
 
         async def _fanout(mic: MicrophoneCapture) -> None:
             source_error: BaseException | None = None
+            echo_until = 0.0
             try:
                 async for chunk in mic.stream():
                     # Input mute (Jarvis-scoped): if the user mutes while a wake
@@ -549,6 +551,14 @@ class WakeMixin(_HostBase):
                         _pl._feed_live_mic_level(chunk)
                     if audio_queue.full():
                         audio_queue.get_nowait()
+                    # Mask only the detector input, before catch-up batching.
+                    # Keep time advancing through playback and the output
+                    # device's buffered tail so two word fragments cannot join.
+                    now = _pl.time.monotonic()
+                    if _pl.level_tap.playback_active():
+                        echo_until = now + 0.5
+                    if now < echo_until:
+                        chunk = replace(chunk, pcm=bytes(len(chunk.pcm)))
                     audio_queue.put_nowait(chunk)
             except asyncio.CancelledError:
                 raise

@@ -60,10 +60,30 @@ def predict(x: np.ndarray, params: list[tuple[np.ndarray, np.ndarray]]) -> float
     return float(1 / (1 + np.exp(-np.clip(logit, -50, 50))))
 
 
+def _has_voicing(pcm: np.ndarray) -> bool:
+    """Check for sustained signal and periodic vowels before trusting a match."""
+    # Relative log-mel features can promote a few tiny peaks to full scale.
+    # Require 150 ms above the noise floor, not necessarily contiguous. Remove
+    # DC per 30 ms frame so a microphone offset cannot satisfy either test.
+    frames = pcm[-32 * 480 :].reshape(32, 480)
+    frames = frames - frames.mean(axis=1, keepdims=True)
+    energy = np.sum(frames * frames, axis=1)
+    active = frames[energy >= 480 * (16 / 32768) ** 2]
+    if len(active) < 5:
+        return False
+    # Two adjacent scores share 910 ms of audio. The same noise can fool
+    # both. Look for repetition at voice pitches (67-400 Hz) in at least
+    # three frames. Zero padding keeps the autocorrelation non-circular.
+    power = np.abs(np.fft.rfft(active, 1024)) ** 2
+    corr = np.fft.irfft(power, 1024)
+    return bool(np.count_nonzero(corr[:, 40:241].max(axis=1) >= 0.30 * corr[:, 0]) >= 3)
+
+
 class Detector:
     """One second of audio, evaluated every 60 ms with two-hit confirmation."""
 
-    def __init__(self) -> None:
+    def __init__(self, threshold: float = PRODUCTION_WAKE_THRESHOLD) -> None:
+        self.threshold = threshold
         data = read_wake_model()
         with np.load(io.BytesIO(data), allow_pickle=False) as archive:
             self.params = [(archive[f"w{i}"], archive[f"b{i}"]) for i in range(4)]
@@ -73,11 +93,16 @@ class Detector:
         self.audio = np.zeros(WINDOW, np.float32)
         self.pending = b""
         self.last_score = 0.0
+        self.unvoiced_windows = 0
 
     def score(self, pcm: np.ndarray) -> float:
         if np.max(np.abs(pcm)) < 0.001:
             return 0.0
-        return predict(features(pcm), self.params)
+        score = predict(features(pcm), self.params)
+        if score >= self.threshold and not _has_voicing(pcm):
+            self.unvoiced_windows += 1
+            return 0.0
+        return score
 
     def feed(self, pcm: bytes) -> list[float]:
         """Accept arbitrary fragments of mono 16 kHz signed PCM16."""
@@ -109,11 +134,11 @@ class DodaiosWakeProvider:
         self._scores: asyncio.Queue[float | None] = asyncio.Queue(maxsize=1)
         self._last_trigger = -float("inf")
         self._peak = 0.0
-        self._frames = self._triggers = 0
+        self._frames = self._triggers = self._unvoiced_windows = 0
 
     async def start(self) -> None:
         if self._model is None:
-            self._model = await asyncio.to_thread(Detector)
+            self._model = await asyncio.to_thread(Detector, self._threshold)
 
     async def stop(self) -> None:
         self._model = None
@@ -125,7 +150,12 @@ class DodaiosWakeProvider:
         self._scores.put_nowait(score)
 
     def stats(self) -> dict[str, float]:
-        return {"frames": self._frames, "max_score": self._peak, "triggers": self._triggers}
+        return {
+            "frames": self._frames,
+            "max_score": self._peak,
+            "triggers": self._triggers,
+            "unvoiced_windows": self._unvoiced_windows,
+        }
 
     async def detect(self, chunks: AsyncIterator[AudioChunk]) -> AsyncIterator[str]:
         await self.start()
@@ -135,7 +165,10 @@ class DodaiosWakeProvider:
         model = copy(self._model)
         model.reset()
         async for chunk in chunks:
-            for score in await asyncio.to_thread(model.feed, chunk.pcm):
+            before = model.unvoiced_windows
+            scores = await asyncio.to_thread(model.feed, chunk.pcm)
+            self._unvoiced_windows += model.unvoiced_windows - before
+            for score in scores:
                 self._publish_score(score)
                 self._frames += 1
                 self._peak = max(score, self._peak)

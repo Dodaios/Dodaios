@@ -3,7 +3,14 @@
 The application recognizes one word, **Dodaios**. The CPU detector accepts
 little-endian signed 16-bit mono audio at 16 kHz. It keeps 15,520 samples
 (970 ms), evaluates every 60 ms and requires two consecutive scores of at
-least 0.85. It suppresses repeat triggers for two seconds. A missing or
+least 0.85. Each candidate window also needs 150 ms of signal above
+the activity floor and 90 ms with evidence of periodic voicing. This
+check runs only on candidate scores. The heartbeat counts rejected
+windows as `unvoiced_windows`. Adjacent windows overlap by 910 ms, so
+this counter does not measure individual false activations.
+The idle pipeline masks its own tracked playback and a 500 ms output
+tail on the detector input. External speakers playing the word can still
+activate it. It suppresses repeat triggers for two seconds. A missing or
 damaged asset leaves Call available. No recognition step sends audio to a
 service or downloads models. Speech after activation follows the configured
 conversation provider.
