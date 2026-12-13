@@ -177,6 +177,12 @@ async def test_all_coding_agents_wait_for_internet_and_resume(
         assert "Fix the auth bug" in calls[1][0]
 
     notices = [ev["payload"] for ev in events if ev["kind"] == "notice"]
+    from dodaios.agent_chat.events import is_transient
+
+    progress = [ev for ev in events if ev["kind"] == "network_probe"]
+    assert all(is_transient(ev) and ev["payload"]["turn_id"] == handle.turn_id for ev in progress)
+    scheduled = [ev["payload"] for ev in progress if ev["payload"]["next_check_ms"]]
+    assert [ev["probe"] for ev in scheduled] == [1, 2, 3]
     assert all(n["turn_id"] == handle.turn_id for n in notices)
     assert [n["kind"] for n in notices] == [
         network_resume.NETWORK_WAITING_KIND,
@@ -628,7 +634,10 @@ async def test_brain_retries_only_the_failed_round(
     assert result.text == "Recovered."
     assert len(executions) == 1
     assert requests[1] is requests[2]
-    assert [event["payload"]["kind"] for event in events] == ["network_waiting", "network_resumed"]
+    assert [event["payload"]["kind"] for event in events if event["kind"] == "notice"] == [
+        "network_waiting",
+        "network_resumed",
+    ]
 
 
 async def test_monitor_detaches_before_cancel_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:

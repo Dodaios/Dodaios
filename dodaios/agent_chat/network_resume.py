@@ -184,6 +184,9 @@ async def check_online(*, probe: Callable[[], Awaitable[bool]] | None = None) ->
     return bool(await probe_internet())
 
 
+ProbeProgress = Callable[[int, int], Awaitable[None]]
+
+
 class _ConnectivityMonitor:
     """Shared per-event-loop polling hook so parallel agents share one probe loop."""
 
@@ -191,6 +194,25 @@ class _ConnectivityMonitor:
         self._green_light: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
         self._waiters: int = 0
+        self._changed = asyncio.Event()
+        self._progress: tuple[int, int] | None = None
+
+    def _publish(self, number: int, delay: float = 0) -> None:
+        # The deadline is absolute so late joiners see the same countdown.
+        self._progress = (number, int((time.time() + delay) * 1000) if delay else 0)
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    async def _report(self, callback: ProbeProgress) -> None:
+        # Per waiter: a slow chat must never stall the shared probe or another turn.
+        while True:
+            changed = self._changed
+            if self._progress:
+                try:
+                    await callback(*self._progress)
+                except (OSError, RuntimeError) as exc:
+                    log.debug("Network status unavailable: %s", exc)
+            await changed.wait()
 
     async def wait_for_online(
         self,
@@ -198,6 +220,7 @@ class _ConnectivityMonitor:
         *,
         initial_delay_s: float | None = None,
         max_delay_s: float | None = None,
+        on_probe: ProbeProgress | None = None,
     ) -> float | None:
         """Wait until internet returns (elapsed seconds) or ``cancel`` fires (None)."""
         if cancel.is_set():
@@ -207,6 +230,7 @@ class _ConnectivityMonitor:
         started = time.monotonic()
         self._waiters += 1
         if self._green_light is None or self._task is None or self._task.done():
+            self._progress = None
             self._green_light = asyncio.Event()
             self._task = asyncio.create_task(
                 self._poll_loop(self._green_light, init_delay, max_delay),
@@ -214,6 +238,7 @@ class _ConnectivityMonitor:
             )
         green = self._green_light
         try:
+            reporter = asyncio.create_task(self._report(on_probe)) if on_probe else None
             green_task = asyncio.create_task(green.wait())
             cancel_task = asyncio.create_task(cancel.wait())
             try:
@@ -225,6 +250,9 @@ class _ConnectivityMonitor:
                     return None
                 return max(0.0, time.monotonic() - started)
             finally:
+                if reporter is not None:
+                    reporter.cancel()
+                    await asyncio.gather(reporter, return_exceptions=True)
                 for task in (green_task, cancel_task):
                     if not task.done():
                         task.cancel()
@@ -247,8 +275,12 @@ class _ConnectivityMonitor:
     ) -> None:
         delay = max(0.005, initial_delay_s)
         cap = max(delay, max_delay_s)
+        number = 0
         while not green_light.is_set():
+            number += 1
+            self._publish(number, delay)
             await asyncio.sleep(delay)
+            self._publish(number)
             try:
                 if await check_online():
                     green_light.set()
@@ -372,7 +404,21 @@ async def _wait_for_offline_recovery(
             },
         )
     )
-    elapsed = await wait_for_internet(handle.cancel)
+
+    async def progress(number: int, deadline: int) -> None:
+        await handle.emit(
+            make_event(
+                "network_probe",
+                {
+                    "turn_id": handle.turn_id,
+                    "attempt": attempt,
+                    "probe": number,
+                    "next_check_ms": deadline,
+                },
+            )
+        )
+
+    elapsed = await _loop_monitor().wait_for_online(handle.cancel, on_probe=progress)
     if elapsed is None or handle.cancel.is_set():
         return False
     offline_seconds = max(1, int(round(elapsed)))

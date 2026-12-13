@@ -1,3 +1,4 @@
+import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon, Reply } from "lucide-react";
 
@@ -40,7 +41,6 @@ import {
   MessageReactionChips,
   useDodaiosMessageActions,
 } from "./DodaiosMessageActions";
-import { useT } from "@/i18n";
 import { formatCompactNoticeText, isSuppressedDodaiosNotice } from "./dodaiosNotices";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
@@ -635,9 +635,8 @@ export const DodaiosSideAnswerRow = memo(function DodaiosSideAnswerRow({
 });
 
 function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?: boolean }) {
-  const t = useT();
   if (item.kind === "network_waiting" || item.kind === "network_resumed") {
-    return <p role="status" className="trace-note mx-auto">{t(`thread_turn.${item.kind}`)}</p>;
+    return <NetworkResumeLine item={item} />;
   }
   if (item.kind === "approval_request") {
     return <ApprovalRequestCard item={item} />;

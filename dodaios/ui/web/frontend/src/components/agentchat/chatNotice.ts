@@ -10,6 +10,8 @@ import type { Timeline } from "./reduce";
  */
 export interface NoticeItem {
   inWorkLog?: boolean;
+  probe?: { number: number; deadline: number };
+  pausedEarlier?: boolean;
   type: "notice";
   id: string;
   /** Latest page notice behind a node card that kept its original row. */
@@ -28,9 +30,30 @@ export interface NoticeItem {
   resolved: string;
 }
 
+/** Replace both views of the pause in place. Probes never add transcript rows. */
+export function updateNetworkProbe(base: Timeline, event: AgentChatEvent): Timeline {
+  const p = event.payload;
+  const index = base.items.findIndex((item) => item.type === "turn" && item.id === p.turn_id);
+  const turn = base.items[index];
+  if (turn?.type !== "turn" || turn.status !== "running") return base;
+  const log = turn.networkNotices;
+  const last = log?.at(-1);
+  if (!log || !last || last.kind !== "network_waiting" || last.pausedEarlier) return base;
+  const live = event.kind === "network_probe";
+  if (live && (last.data.attempt !== p.attempt || typeof p.probe !== "number" || typeof p.next_check_ms !== "number")) return base;
+  const notice: NoticeItem = {
+    ...last, pausedEarlier: !live,
+    probe: live ? { number: Number(p.probe), deadline: Number(p.next_check_ms) } : undefined,
+  };
+  const items = base.items.map((item) => item === last ? notice : item);
+  items[index] = { ...turn, networkNotices: [...log.slice(0, -1), notice] };
+  return { ...base, items };
+}
+
 /** Append a timeline notice, or finish an existing call or insight card in its original place. */
 export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timeline {
   const p = event.payload ?? {};
+  if (p.kind === "network_resumed") base = updateNetworkProbe(base, event);
   const field = (key: string) => typeof p[key] === "string" ? p[key] as string : "";
   const notice: NoticeItem = {
     type: "notice", id: `n-${event.seq || event.ts_ms}`, tsMs: event.ts_ms,
