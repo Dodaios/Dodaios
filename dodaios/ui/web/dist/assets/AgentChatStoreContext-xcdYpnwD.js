@@ -1,0 +1,1 @@
+import{r as e,Y as o,j as s}from"./index-CaPXLJQn.js";const r=e.createContext(o);function u({store:t,children:n}){return s.jsx(r.Provider,{value:t,children:n})}function x(){return e.useContext(r)}function C(t){return e.useContext(r)(t)}export{u as A,C as a,x as u};

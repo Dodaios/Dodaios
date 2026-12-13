@@ -1,0 +1,1 @@
+import{u as n,a as e,r as o,p as u,j as c}from"./index-CaPXLJQn.js";import{D as i}from"./DesignBackdrop-BMKMQTvc.js";import"./modulepreload-polyfill-B5Qt9EMX.js";function g(){const a=n(),t=e(r=>r.current),s=e(r=>r.load);return o.useEffect(()=>{u(e.getState().current),s()},[s]),t?c.jsx(i,{background:t.background,dark:a==="dark"}):null}export{g as DesignLayer};
