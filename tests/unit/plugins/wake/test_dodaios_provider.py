@@ -6,9 +6,29 @@ import numpy as np
 import pytest
 
 from dodaios.core.protocols import AudioChunk
+from dodaios.plugins.wake import dodaios_provider
 from dodaios.plugins.wake.dodaios_provider import STRIDE, Detector, DodaiosWakeProvider
 
 FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "dodaios-wake.npz"
+
+
+@pytest.fixture(autouse=True)
+def quiet_output(monkeypatch):
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: False)
+
+
+async def test_playback_rejects_faint_copy_but_allows_speech(monkeypatch):
+    provider = DodaiosWakeProvider()
+    target = clip("target")
+    faint = (target * 0.01).astype("<i2").tobytes()
+    peaks = iter([True, False])
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: next(peaks, False))
+    assert not [word async for word in provider.detect(chunks(faint))]
+    assert provider.stats()["playback_windows"] >= 2
+    assert [word async for word in provider.detect(chunks(faint))] == ["Dodaios"]
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: True)
+    provider = DodaiosWakeProvider()
+    assert [word async for word in provider.detect(chunks(target.tobytes()))] == ["Dodaios"]
 
 
 def clip(name):
