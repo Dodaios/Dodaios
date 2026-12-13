@@ -1268,10 +1268,18 @@ def _notify_shell_of_shortcut(lnk: Path) -> None:
     try:
         import ctypes
 
-        SHCNE_CREATE, SHCNE_UPDATEDIR, SHCNF_PATHW = 0x0002, 0x1000, 0x0005
+        SHCNE_CREATE, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM, SHCNF_PATHW = (
+            0x0002,
+            0x1000,
+            0x2000,
+            0x0005,
+        )
         shell32 = ctypes.windll.shell32
         shell32.SHChangeNotify(
             SHCNE_CREATE, SHCNF_PATHW, ctypes.c_wchar_p(str(lnk)), None
+        )
+        shell32.SHChangeNotify(
+            SHCNE_UPDATEITEM, SHCNF_PATHW, ctypes.c_wchar_p(str(lnk)), None
         )
         shell32.SHChangeNotify(
             SHCNE_UPDATEDIR, SHCNF_PATHW, ctypes.c_wchar_p(str(lnk.parent)), None

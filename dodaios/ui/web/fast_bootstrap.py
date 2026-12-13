@@ -164,6 +164,25 @@ class FastBootstrap:
         local_user = open_access_granted(scope) or guard.issued_session_presented(scope)
         return local_user and guard.origin_is_trusted(scope, required=True)
 
+    async def _try_warming_fastpath(
+        self, scope: dict, receive: Any, send: Any
+    ) -> bool:
+        """Answer stdlib-only onboarding and read-only pet paths during warm-up."""
+        if scope.get("type") != "http" or not self._onboarding_fastpath_allowed(scope):
+            return False
+        path = str(scope.get("path", ""))
+        if path.startswith("/api/onboarding"):
+            from dodaios.setup.onboarding_fastpath import handle as _onboarding_handle
+
+            return await _onboarding_handle(scope, receive, send)
+        if scope.get("method") in ("GET", "HEAD") and (
+            path == "/api/pets" or path.startswith("/api/pets/")
+        ):
+            from dodaios.ui.pets.boot_fastpath import handle as _pets_handle
+
+            return await _pets_handle(scope, receive, send)
+        return False
+
     async def _entry_app(self, scope: dict, receive: Any, send: Any) -> None:
         """Guard warm-up, then delegate directly to the secured full app."""
         if self._ready.is_set() and self._full["app"] is not None:
@@ -230,15 +249,8 @@ class FastBootstrap:
         # through as local open access: a trusted Host (no DNS rebinding) and,
         # for the consent writes, a same-origin page. Anything else falls
         # through to the hold below and is judged by the real app's boundary.
-        if (
-            kind == "http"
-            and scope.get("path", "").startswith("/api/onboarding")
-            and self._onboarding_fastpath_allowed(scope)
-        ):
-            from dodaios.setup.onboarding_fastpath import handle as _onboarding_handle
-
-            if await _onboarding_handle(scope, receive, send):
-                return
+        if await self._try_warming_fastpath(scope, receive, send):
+            return
 
         # A websocket during warming must NOT hold the handshake open: a
         # browser times out a pending WS handshake (tens of seconds) and its

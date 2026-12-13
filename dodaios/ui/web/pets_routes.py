@@ -52,7 +52,7 @@ from starlette.types import Message, Receive
 
 from dodaios.core.config import normalize_pet_id
 from dodaios.core.pet_defaults import DEFAULT_PET_ID
-from dodaios.ui.pets.states import NO_PET_ID, PET_STATES
+from dodaios.ui.pets.states import NO_PET_ID
 
 log = logging.getLogger(__name__)
 
@@ -238,107 +238,15 @@ def _pet_exists(pet_id: str) -> bool:
 
 
 def _pet_json(manifest: Any) -> dict[str, Any]:
-    """One pet as the settings page needs it.
-
-    ``animations`` is resolved for EVERY state (a state the manifest leaves
-    out already carries its fallback's row), so no client has to repeat the
-    fallback table.
-
-    ``kind`` tells the two formats apart: ``"sprite"`` carries the sheet
-    fields, ``"motion"`` a ``motion`` object with a poster and one clip per
-    state (``frame_size`` 0, no animations, no sheet), so a renderer that
-    only knows sheets sees nothing it could misdraw.
-    """
-    if getattr(manifest, "kind", "sprite") == "motion":
-        return _motion_pet_json(manifest)
-    animations: dict[str, dict[str, Any]] = {}
-    for state in PET_STATES:
-        _resolved, spec = manifest.spec_for(state)
-        animations[state] = {
-            "row": spec.row,
-            "frames": spec.frames,
-            "fps": spec.fps,
-            "loop": spec.loop,
-            # 0 / 1 when the row has no accent (every cell on every loop).
-            "accent_frames": int(getattr(spec, "accent_frames", 0)),
-            "accent_every": int(getattr(spec, "accent_every", 1)),
-        }
-    return {
-        "id": manifest.id,
-        "name": manifest.name,
-        "description": manifest.description,
-        "builtin": bool(manifest.builtin),
-        "kind": "sprite",
-        "frame_size": manifest.frame_size,
-        "animations": animations,
-        "sheet_url": f"/api/pets/{manifest.id}/sheet.png",
-    }
-
-
-def _media_url(pet_id: str, name: str) -> str:
-    return f"/api/pets/{pet_id}/media/{name}"
-
-
-def _motion_pet_json(manifest: Any) -> dict[str, Any]:
-    """A motion pet: the poster, framing, and the clip resolved for every state."""
+    """One pet as the settings page needs it (shared with ``boot_fastpath``)."""
     from dodaios.ui.pets import loader
-    from dodaios.ui.pets.motion import DEFAULT_ONE_SHOT_MAX_MS, MOTION_GESTURES
+    from dodaios.ui.pets.boot_fastpath import pet_json as _shared_pet_json
 
-    found = loader.find_pet_dir(manifest.id)
-    revision = (found[0] / loader.MANIFEST_NAME).stat().st_mtime_ns if found else 0
-
-    def clip_json(spec: Any, *, loop: bool, max_ms: int | None, from_state: str) -> dict[str, Any]:
-        framing = spec.framing or manifest.framing
-        return {
-            "clip": spec.file,
-            "label": manifest.label_for(spec.file),
-            "url": f"{_media_url(manifest.id, spec.file)}?v={revision}",
-            "loop": loop,
-            "max_ms": max_ms,
-            "from": from_state,
-            **framing.to_json(),
-        }
-
-    states: dict[str, dict[str, Any]] = {}
-    for state in PET_STATES:
-        resolved, spec = manifest.spec_for(state)
-        states[state] = clip_json(spec, loop=spec.loop, max_ms=spec.max_ms, from_state=resolved)
-    gestures: dict[str, dict[str, Any]] = {}
-    for name in MOTION_GESTURES:
-        spec = manifest.gestures.get(name)
-        if spec is not None:
-            gestures[name] = clip_json(spec, loop=False, max_ms=spec.max_ms, from_state=name)
-    idle_variants = [
-        {
-            "clip": file,
-            "label": manifest.label_for(file),
-            "url": f"{_media_url(manifest.id, file)}?v={revision}",
-            "loop": False,
-            "max_ms": DEFAULT_ONE_SHOT_MAX_MS,
-            "from": "idle",
-            **manifest.framing.to_json(),
-        }
-        for file in manifest.idle_variants
-    ]
-    return {
-        "id": manifest.id,
-        "name": manifest.name,
-        "description": manifest.description,
-        "builtin": False,
-        "kind": "motion",
-        "frame_size": 0,
-        "animations": {},
-        "sheet_url": "",
-        "motion": {
-            "poster_url": f"{_media_url(manifest.id, manifest.poster)}?v={revision}",
-            "frame": manifest.frame,
-            "min_motion_px": manifest.min_motion_px,
-            **manifest.framing.to_json(),
-            "states": states,
-            **({"gestures": gestures} if gestures else {}),
-            **({"idle_variants": idle_variants} if idle_variants else {}),
-        },
-    }
+    folder: Path | None = None
+    if getattr(manifest, "kind", "sprite") == "motion":
+        found = loader.find_pet_dir(manifest.id)
+        folder = found[0] if found else None
+    return _shared_pet_json(folder, manifest)
 
 
 async def _publish_changed(request: Request, pet_id: str, *, source: str) -> None:
