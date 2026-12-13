@@ -14,11 +14,7 @@ install):
 - **No network.** The faster-whisper cache probe uses ``local_files_only`` so it
   never triggers a download while merely *checking*.
 - **Profile-aware optionality.** ``required`` separates the models the DEFAULT
-  voice path needs from optional local models. When the advertised ``[full]``
-  desktop installer asks for a full-profile report, every supported Vosk
-  language and the local Whisper wake model become required, so its completion
-  message cannot hide a partial model download. The cloud/headless report keeps
-  those artifacts optional.
+  voice path needs from optional local transcription models.
 
 Seams (module-level functions) keep the heavy imports lazy and let tests inject
 fakes without a real config, network, or model cache — same style as
@@ -47,11 +43,10 @@ class ModelStatus:
 # --------------------------------------------------------------------------
 # Seams — patched in tests; keep the heavy imports lazy for a light module load.
 # --------------------------------------------------------------------------
-def _wake_backbone_present() -> bool:
-    """The always-on neural wake backbones ship in-repo (dodaios/assets/wakeword)."""
-    import dodaios.assets
+def _wake_model_present() -> bool:
+    from dodaios.core.wake_model import wake_model_verified
 
-    return dodaios.assets.bundled_wakeword_models() is not None
+    return wake_model_verified()
 
 
 def _vad_present() -> bool:
@@ -67,34 +62,8 @@ def _load_config() -> Any:
     return load_config()
 
 
-def _wake_language(cfg: Any) -> str | None:
-    from dodaios.speech.wake_model_fetch import resolve_wake_language
-
-    return resolve_wake_language(cfg)
-
-
-def _supported_wake_languages() -> tuple[str, ...]:
-    from dodaios.speech.wake_model_fetch import VOSK_MODELS
-
-    return tuple(VOSK_MODELS)
-
-
-def _vosk_present(language: str | None, data_dir: str | None) -> bool:
-    from dodaios.speech.wake_model_fetch import vosk_model_present
-
-    return vosk_model_present(language, data_dir=data_dir)
-
-
 def _faster_whisper_available() -> bool:
     return importlib.util.find_spec("faster_whisper") is not None
-
-
-def _neural_wake_runtime_available() -> bool:
-    """True when the neural wake path (openWakeWord on onnxruntime) can run here."""
-    return (
-        importlib.util.find_spec("onnxruntime") is not None
-        and importlib.util.find_spec("openwakeword") is not None
-    )
 
 
 def _silero_runtime_available() -> bool:
@@ -120,15 +89,8 @@ def _whisper_cached(name: str) -> bool:
 
 
 def _whisper_models_needed(cfg: Any) -> list[str]:
-    """The faster-whisper model names the CURRENT config would load at runtime.
-
-    Mirrors ``prefetch._whisper_models_needed``: the wake-match model always,
-    plus the utterance model only when the local provider is selected.
-    """
-    models = [cfg.stt.wake_model]
-    if cfg.stt.provider == "faster-whisper" and cfg.stt.model not in models:
-        models.append(cfg.stt.model)
-    return models
+    """Mirror the configured transcription model, independent of activation."""
+    return [cfg.stt.model] if cfg.stt.provider == "faster-whisper" else []
 
 
 # --------------------------------------------------------------------------
@@ -158,24 +120,13 @@ def voice_model_report(
 
     items: list[ModelStatus] = []
 
-    # 1. Neural wake-word backbone — bundled in-repo, core path.
-    # Decision matrix: a required item FAILS only when the platform COULD run
-    # the neural path but the asset file is missing (partial download); a
-    # platform that cannot run it degrades to the vosk_kws tier — an honest
-    # PASS, never an install failure.
-    wake_ok = bool(_safe(_wake_backbone_present, False))
-    wake_runtime = bool(_safe(_neural_wake_runtime_available, False))
-    if wake_runtime:
-        wake_present = wake_ok
-        wake_detail = (
-            "bundled with the app"
-            if wake_ok
-            else "MISSING from the package - partial download? re-run the installer"
-        )
-    else:
-        wake_present = True
-        wake_detail = "vosk_kws keyword spotting (neural wake runtime unavailable on this platform)"
-    items.append(ModelStatus("wake word (neural)", wake_present, wake_detail, required=True))
+    wake_ok = bool(_safe(_wake_model_present, False))
+    items.append(ModelStatus(
+        "Dodaios wake word",
+        wake_ok,
+        "bundled and verified" if wake_ok else "missing or corrupt - repair the installation",
+        required=True,
+    ))
 
     # 2. End-of-speech detection (Silero VAD) — bundled in-repo, core path.
     # Same matrix: without onnxruntime the runtime falls back to WebRTC VAD or
@@ -198,46 +149,6 @@ def voice_model_report(
         )
     items.append(ModelStatus("end-of-speech detection", vad_present, vad_detail, required=True))
 
-    # 3. Custom-wake model (Vosk, per language). A default/cloud report checks
-    # only the configured language and treats it as optional. The full desktop
-    # installer runs before onboarding, so it must prove every selectable
-    # language is cached instead of silently validating only the English default.
-    if full_profile:
-        supported = _safe(_supported_wake_languages, None)
-        if supported:
-            wake_languages: tuple[str | None, ...] = supported
-        else:
-            wake_languages = ()
-            items.append(
-                ModelStatus(
-                    "custom-wake language catalog",
-                    False,
-                    "MISSING from the package - cannot verify the full voice profile",
-                    required=True,
-                )
-            )
-    else:
-        lang = _safe(lambda: _wake_language(cfg), None) if cfg is not None else None
-        wake_languages = (lang,)
-    for lang in wake_languages:
-        vosk_ok = bool(_safe(partial(_vosk_present, lang, data_dir), False))
-        items.append(
-            ModelStatus(
-                f"custom-wake model '{lang or 'default'}'",
-                vosk_ok,
-                "ready"
-                if vosk_ok
-                else (
-                    "not downloaded yet - re-run the installer or retry in the app"
-                    if full_profile
-                    else "not downloaded yet - the app fetches it on first use"
-                ),
-                required=full_profile,
-            )
-        )
-
-    # 4. Local speech recognition (faster-whisper). It remains optional for the
-    # cloud/headless report, but the advertised full profile promises this path.
     if not bool(_safe(_faster_whisper_available, False)):
         items.append(
             ModelStatus(
@@ -253,14 +164,7 @@ def voice_model_report(
             )
         )
     else:
-        fallback_models = ["base"] if full_profile else []
-        needed = (
-            _safe(lambda: _whisper_models_needed(cfg), fallback_models)
-            if cfg is not None
-            else fallback_models
-        )
-        if full_profile and not needed:
-            needed = fallback_models
+        needed = _safe(lambda: _whisper_models_needed(cfg), []) if cfg is not None else []
         for name in needed:
             cached = bool(_safe(partial(_whisper_cached, name), False))
             items.append(

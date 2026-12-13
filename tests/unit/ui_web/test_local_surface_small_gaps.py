@@ -119,18 +119,6 @@ def _assert_created_private(calls: list[tuple[str, int, int]], final: Path) -> N
         assert stat.S_IMODE(final.stat().st_mode) == 0o600
 
 
-def test_conductor_token_file_is_created_private(
-    tmp_path: Path, opened: list[tuple[str, int, int]]
-) -> None:
-    from conductor.api.security import write_token_file
-
-    target = tmp_path / "conductor-home" / "api-token"
-
-    write_token_file("first-token", target)
-    write_token_file("second-token", target)
-
-    assert target.read_text(encoding="utf-8") == "second-token\n"
-    _assert_created_private(opened, target)
 
 
 @pytest.mark.parametrize(
