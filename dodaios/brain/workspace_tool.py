@@ -255,9 +255,10 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "enum": [VIEW_CHAT, VIEW_GRID],
                 "description": (
-                    "create/open_workspace: how the new agents open. chat (default): chat "
-                    "threads in the Agentic IDE's Chat mode. grid: terminal panes; ONLY when "
-                    "the user explicitly asked for a terminal, a pane or the grid."
+                    "create/open_workspace: how the new agents open. By default (when omitted), "
+                    "opens in whichever view (chat or grid) the user is currently using or "
+                    "used last. Pass 'chat' or 'grid' only when the user explicitly asked for "
+                    "that view."
                 ),
             },
             "model": {

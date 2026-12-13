@@ -29,6 +29,8 @@ from typing import Any
 
 from loguru import logger
 
+from dodaios.core.workspace_view import VIEW_CHAT, WORKSPACE_VIEWS
+
 #: Terminal text size, in pixels. The bounds are not taste — below the floor
 #: xterm's glyphs stop being legible on a normal display, above the ceiling a
 #: pane holds too few columns for a coding agent's output to stay readable.
@@ -39,6 +41,9 @@ FONT_MAX = 20
 FONT_DEFAULT = 15
 
 _FONT_KEY = "terminal_font_size"
+_VIEW_KEY = "ide_view"
+#: Which Agentic-IDE view new agents open in when nothing was chosen yet.
+IDE_VIEW_DEFAULT = VIEW_CHAT
 
 
 def _store_path() -> Path:
@@ -121,6 +126,33 @@ def set_terminal_font_size(value: Any) -> int:
     data[_FONT_KEY] = size
     _save_raw(data)
     return size
+
+
+def normalize_ide_view(value: Any) -> str:
+    """Normalise an Agentic-IDE view name to ``chat`` or ``grid``."""
+    raw = str(value or "").strip().casefold()
+    if raw == "threads":
+        return VIEW_CHAT
+    if raw in WORKSPACE_VIEWS:
+        return raw
+    return IDE_VIEW_DEFAULT
+
+
+def ide_view() -> str:
+    """The Agentic-IDE view the person is using (or used last): ``chat`` or ``grid``."""
+    raw = _load_raw().get(_VIEW_KEY)
+    if not isinstance(raw, str):
+        return IDE_VIEW_DEFAULT
+    return normalize_ide_view(raw)
+
+
+def set_ide_view(value: Any) -> str:
+    """Remember which Agentic-IDE view (``chat`` or ``grid``) the person is in."""
+    view = normalize_ide_view(value)
+    data = _load_raw()
+    data[_VIEW_KEY] = view
+    _save_raw(data)
+    return view
 
 
 def reset() -> None:

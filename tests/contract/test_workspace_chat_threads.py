@@ -32,6 +32,16 @@ from tests.fakes.fake_pty_manager import FakePtyManager
 VOICE = {"reply_surface": "voice", "reply_session_id": "", "lang": "en"}
 
 
+@pytest.fixture(autouse=True)
+def _isolate_ui_prefs(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """Keep contract tests isolated from the developer's real ui_prefs.json."""
+    from dodaios.agentic_ide import ui_prefs
+
+    target = tmp_path_factory.mktemp("ui-prefs") / "ui_prefs.json"
+    monkeypatch.setattr(ui_prefs, "_store_path", lambda: target)
+    return target
+
+
 class ScriptedService(AgentChatService):
     """The real service; every turn runs the next scripted step instead of a CLI."""
 
@@ -214,6 +224,24 @@ async def test_a_new_agent_opens_as_a_chat_thread_not_a_pane(rig: Rig):
     assert rig.service.prompts == [(thread.session_id, "Fix the failing tests")]
     # The thread shows who wrote the task.
     assert rig.service.authors[0]["agent_id"] == "jarvis"
+
+
+async def test_a_new_agent_opens_in_the_grid_when_the_user_is_working_in_grid(rig: Rig):
+    from dodaios.agentic_ide import ui_prefs
+
+    ui_prefs.set_ide_view("grid")
+    try:
+        panes = len(rig.workspace.terminals)
+
+        result = await create(rig)
+
+        assert result["status"] == "created" and result["mode"] == "grid", result
+        assert len(rig.workspace.terminals) == panes + 1
+        assert rig.threads() == []
+        [agent] = result["agents"]
+        assert agent["terminal_id"].startswith("pane:")
+    finally:
+        ui_prefs.reset()
 
 
 async def test_pictures_handed_to_a_thread_show_in_its_message(rig: Rig, monkeypatch):
