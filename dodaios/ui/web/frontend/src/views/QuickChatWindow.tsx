@@ -14,9 +14,10 @@ import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { focusChatComposer } from "@/lib/newChat";
 import { getElectronDesktopBridge } from "@/lib/electronBrowser";
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
-import { showMainWindow } from "@/lib/quickChat";
+import { showMainWindow, type MainWindowOptions } from "@/lib/quickChat";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore, type SectionId } from "@/store/events";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import "./quickChat.css";
 
 /** The native bar owns the collapsed state. Hide this window through its
@@ -139,7 +140,7 @@ export default function QuickChatWindow() {
     };
   }, [phase, collapse]);
 
-  const expand = useCallback(async (section: SectionId) => {
+  const expand = useCallback(async (section: SectionId, options?: MainWindowOptions) => {
     if (!hasEmbeddedDesktopBridge()) {
       window.location.assign("/?view=" + encodeURIComponent(section));
       return;
@@ -147,7 +148,7 @@ export default function QuickChatWindow() {
     setPending(true);
     setFailed(false);
     try {
-      if (await showMainWindow(section)) collapse();
+      if (await showMainWindow(section, options)) collapse();
       else setFailed(true);
     } catch (error) {
       console.warn("Could not open the main conversation", error);
@@ -157,12 +158,17 @@ export default function QuickChatWindow() {
     }
   }, [collapse]);
 
-  // The shared composer's links (e.g. provider settings) need the full app.
+  // The shared composer's links (e.g. provider settings) and inline coding-agent
+  // chips need the full app. Forward the selected coding thread so the main
+  // window opens that exact agent instead of whatever thread it last showed.
   const destination = useEventStore((s) => s.activeSection);
   useEffect(() => {
     if (destination === "chats") return;
+    const codingThreadId = destination === "agentic-ide"
+      ? useIdeThreadsStore.getState().selection.sessionId ?? undefined
+      : undefined;
     useEventStore.getState().setActiveSection("chats");
-    void expand(destination);
+    void expand(destination, codingThreadId ? { codingThreadId } : undefined);
   }, [destination, expand]);
 
   return (

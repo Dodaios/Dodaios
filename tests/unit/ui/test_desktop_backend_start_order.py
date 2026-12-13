@@ -70,6 +70,9 @@ class _FakeBootstrap:
     async def serve(self, _host: str, _port: int) -> None:
         return None
 
+    def set_desktop_config(self, config: Any) -> None:
+        self.config = config
+
     def set_app(self, app: Any) -> None:
         self.app_set = app
 
@@ -378,3 +381,16 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     )
     # The orchestrator runs every phase exactly once, in boot order.
     assert phases == _BOOT_PHASES
+
+
+async def test_disabled_voice_releases_both_boot_waiters(monkeypatch):
+    from dodaios.core import runtime_refs
+
+    releases = []
+    monkeypatch.setenv("JARVIS_VOICE", "off")
+    monkeypatch.setattr(runtime_refs, "signal_wake_model_ready", lambda: releases.append(True))
+    app = DesktopApp.__new__(DesktopApp)
+    app._wake_model_loaded = asyncio.Event()
+    await app._start_speech_and_orb(asyncio.get_running_loop(), None, None, None)
+    assert app._wake_model_loaded.is_set()
+    assert releases == [True]

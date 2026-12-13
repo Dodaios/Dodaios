@@ -233,3 +233,23 @@ async def test_a_reversible_action_leaves_its_undo_in_the_ledger() -> None:
     }
     assert len(heard) == 1, "the undo itself is not offered for undo"
     await asyncio.sleep(0)
+
+
+async def test_catalog_policy_read_keeps_the_serving_loop_free(monkeypatch):
+    import threading
+
+    from dodaios.plugins.tool.app_action import RunAppActionTool
+
+    _, executor = _stack()
+    owner = threading.get_ident()
+    calls = []
+
+    def evaluate(tool, args):
+        calls.append((threading.get_ident(), args))
+        return "decision"
+
+    monkeypatch.setattr(executor._evaluator, "evaluate", evaluate)
+    args = {"action_id": "read"}
+    tool = RunAppActionTool(runtime=object())
+    assert await executor._evaluate_policy(tool, args) == "decision"
+    assert len(calls) == 1 and calls[0][0] != owner and calls[0][1] == args
