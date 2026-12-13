@@ -49,7 +49,7 @@ type Loaded =
   /** A picture, PDF, sound or video, shown as itself from the granted path. */
   | { state: "media"; kind: Exclude<ViewKind, "document">; path: string }
   | { state: "directory"; listing: OpenedPath }
-  | { state: "binary" | "too_large" | "unavailable" | "no_workspace" };
+  | { state: "binary" | "too_large" | "unavailable" | "no_workspace" | "opened_external" };
 
 /**
  * The side panel's File tab: the file a thread's work log pointed at, read
@@ -86,7 +86,17 @@ export function FileTab() {
     const finish = (loaded: Loaded, absolute = requested) => {
       if (!cancelled) setResult({ key: loadKey, loaded, absolute });
     };
-    if (!workspaceId) { finish({ state: "no_workspace" }); return; }
+    if (!workspaceId) {
+      // Even without an open workspace, an explicit folder link from chat can open on this computer.
+      if (file.fromChat && /[\\/]$/.test(requested)) {
+        void openLocalPath(requested).then((opened) =>
+          finish(opened ? { state: "opened_external" } : { state: "no_workspace" }, requested),
+        );
+        return;
+      }
+      finish({ state: "no_workspace" });
+      return;
+    }
     void (async () => {
       try {
         const { target: granted, absolute } = file.fromChat
@@ -94,6 +104,12 @@ export function FileTab() {
           : { target: await openOutsideFile(workspaceId, requested), absolute: requested };
         if (cancelled) return;
         if (granted.kind === "directory") {
+          // A folder opens in the computer's file manager; when there is no
+          // native bridge to hand it to, a chat link falls back to the listing.
+          if (await openLocalPath(absolute)) {
+            finish({ state: "opened_external" }, absolute);
+            return;
+          }
           finish(file.fromChat ? { state: "directory", listing: granted } : { state: "unavailable" }, absolute);
           return;
         }
@@ -152,7 +168,7 @@ export function FileTab() {
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground">
         <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
       </button>}
-      {loaded.state === "directory"
+      {loaded.state === "directory" || loaded.state === "opened_external"
         ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
         : <FileCode2 aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />}
       <span className="flex min-w-0 flex-1 text-sm" title={absolute}>
@@ -186,6 +202,14 @@ export function FileTab() {
         </div>
         : loaded.state === "loading"
           ? <div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          : loaded.state === "opened_external"
+            ? <div className="flex h-full w-full items-center justify-center p-6">
+              <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+                <FolderOpen className="h-8 w-8 text-muted-foreground/70" aria-hidden />
+                <p className="text-sm text-muted-foreground">{t("ide_side_panel.file.opened_external")}</p>
+                <OpenExternallyButton onClick={() => void openLocalPath(absolute)} />
+              </div>
+            </div>
           : loaded.state === "directory"
             ? <div data-testid="side-file-directory">
               {loaded.listing.error

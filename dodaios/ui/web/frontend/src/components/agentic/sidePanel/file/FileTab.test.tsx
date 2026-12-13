@@ -107,7 +107,42 @@ describe("the side panel's File tab", () => {
     expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({ path: file, text: "print('outside')" }));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("button", { name: "note.py" })).toBeTruthy();
-    expect(fetchMock.mock.calls.every(([url]) => url.startsWith("/api/agentic-ide/workspaces/w1/"))).toBe(true);
+    // The folder itself was also offered to the computer's file manager; with
+    // no native bridge in the test that call fails and the listing stays.
+    expect(fetchMock.mock.calls.every(([url]) =>
+      url.startsWith("/api/agentic-ide/workspaces/w1/") || url === "/api/settings/open-path")).toBe(true);
+  });
+
+  it("hands a folder an answer links to to the computer's file manager", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/stuff", kind: "directory", entries: [] }))
+      .mockResolvedValueOnce(answer({ opened: true }))
+      .mockResolvedValueOnce(answer({ opened: true }));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/stuff", folder: "", diff: null, fromChat: true }));
+    render(<FileTab />);
+    expect(await screen.findByText("Opened in the file manager on this computer.")).toBeTruthy();
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/api/settings/open-path");
+    expect(JSON.parse(String(init.body))).toEqual({ path: "C:/demo/stuff" });
+    // The folder's contents are not listed: the file manager has them.
+    expect(screen.queryByTestId("side-file-directory")).toBeNull();
+    // Clicking the button opens the folder in the file manager again.
+    fireEvent.click(screen.getByRole("button", { name: /open/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const [reopenUrl, reopenInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(reopenUrl).toBe("/api/settings/open-path");
+    expect(JSON.parse(String(reopenInit.body))).toEqual({ path: "C:/demo/stuff" });
+  });
+
+  it("opens an explicit chat folder link in the file manager even without a workspace", async () => {
+    useIdeChatStore.setState({ workspace: null });
+    fetchMock.mockResolvedValueOnce(answer({ opened: true }));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/stuff/", folder: "", diff: null, fromChat: true }));
+    render(<FileTab />);
+    expect(await screen.findByText("Opened in the file manager on this computer.")).toBeTruthy();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/settings/open-path");
+    expect(JSON.parse(String(init.body))).toEqual({ path: "C:/demo/stuff/" });
   });
 
   it("keeps what was saved when the view flips to the change and back", async () => {
