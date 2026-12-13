@@ -2,9 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import QuickChatWindow from "./QuickChatWindow";
+import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
+import { useEventStore } from "@/store/events";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 
 const embedded = vi.hoisted(() => vi.fn(() => false));
+const showMain = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/embeddedDesktop", () => ({ hasEmbeddedDesktopBridge: embedded }));
+vi.mock("@/lib/quickChat", () => ({ showMainWindow: showMain }));
 vi.mock("@/hooks/useWebSocket", () => ({ useWebSocket: () => undefined }));
 vi.mock("@/hooks/useVoiceStatus", () => ({ useVoiceStatus: () => undefined }));
 vi.mock("@/hooks/useAssistantNameSeed", () => ({ useAssistantNameSeed: () => undefined }));
@@ -18,6 +23,10 @@ vi.mock("@/components/home/AssistantChat", () => ({
 beforeEach(() => {
   vi.useFakeTimers();
   embedded.mockReturnValue(false);
+  showMain.mockClear();
+  showMain.mockResolvedValue(true);
+  useEventStore.setState({ activeSection: "chats" });
+  useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null }, layout: "threads" });
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
 });
@@ -148,4 +157,15 @@ it("reveals the chat if a hidden host paused the opening animation at its first 
   await act(() => vi.advanceTimersByTimeAsync(370));
   expect(chat.dataset.phase).toBe("open");
   expect(screen.getByRole("textbox")).toBeTruthy();
+});
+
+it("forwards clicked coding agent links to the main window and collapses the bar chat", async () => {
+  embedded.mockReturnValue(true);
+  render(<QuickChatWindow />);
+  await act(async () => {
+    openCodingThread("agent-session-99");
+  });
+  expect(showMain).toHaveBeenCalledWith("agentic-ide", { codingThreadId: "agent-session-99" });
+  expect(useEventStore.getState().activeSection).toBe("chats");
+  expect(screen.getByTestId("quick-chat").dataset.phase).toBe("closing");
 });
