@@ -11,7 +11,8 @@ versioning per [SemVer](https://semver.org/).
 
 ### Upgrade notes
 
-- The assistant now uses the name Dodaios in chat, calls and exports. Your wake phrase still activates voice.
+- The assistant now uses the name Dodaios in chat, calls and exports. If wake listening is enabled, the offline detector responds to "Dodaios". Changing versions does not turn listening on.
+- Chat file links, local attachments and Git actions now require a connected project, an open workspace or a folder you selected in the native folder picker. Picker access lasts until the app exits. Connect an external worktree separately. Chats without a folder use the private chat workspace. Desktop, Documents and Downloads are no longer searched automatically.
 - The built-in marketplace now focuses on developer tools. Older built-in marketing, music and productivity entries no longer appear in the default catalog. Custom local and community entries are preserved.
 - Voice calls use the current live sessions. If you previously used the retired realtime engine, select a supported live provider in voice settings.
 

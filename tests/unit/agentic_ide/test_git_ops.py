@@ -281,11 +281,12 @@ async def test_workspace_may_open_in_a_worktree_of_its_project(
     assert opened.project_id == project.id
 
 
-def test_routes_report_git_errors_with_a_code(repo: Path) -> None:
+def test_routes_report_git_errors_with_a_code(repo: Path, monkeypatch) -> None:
     from fastapi import HTTPException
 
     from dodaios.ui.web import agentic_ide_git_routes as routes
 
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [repo])
     made = routes.prepare_checkout(
         routes.PrepareRequest(folder=str(repo), mode="new_worktree", branch="agent/api")
     )

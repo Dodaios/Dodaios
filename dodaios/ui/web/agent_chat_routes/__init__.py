@@ -112,6 +112,7 @@ from dodaios.ui.web.agent_chat_routes.helpers import (  # noqa: E402,F401
     _validate_computer,
     _validate_cwd,
     _ws_service,
+    chat_default_folder,
     schedule_turn_reattach,
 )
 from dodaios.ui.web.agent_chat_routes.lead import (  # noqa: E402,F401

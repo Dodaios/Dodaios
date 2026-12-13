@@ -660,17 +660,6 @@ def chat_link_path(raw: str) -> str | None:
     return None
 
 
-def _user_file_roots() -> list[Path]:
-    """Folders a bare filename from chat may be found in."""
-    home = Path.home()
-    roots: list[Path] = []
-    for name in ("Downloads", "Desktop", "Documents"):
-        folder = home / name
-        if folder.is_dir():
-            roots.append(folder)
-    return roots
-
-
 def _relative_parts(raw: str) -> list[str] | None:
     """Share relative link validation between folder and file lookups."""
     text = raw.strip()
@@ -700,112 +689,64 @@ def _relative_file_name(raw: str) -> Path | None:
     return Path(*parts)
 
 
-def _resolved_child(root: Path, candidate: Path) -> Path | None:
-    """Return the exact path checked for containment, never the original link."""
-    try:
-        resolved = candidate.resolve(strict=True)
-        resolved.relative_to(root.resolve(strict=True))
-    except (OSError, ValueError, RuntimeError):
-        return None  # Missing targets, link loops and paths outside the root are refused.
-    return resolved
+def _find_named_file(raw: str, roots: tuple[Path, ...]) -> Path | None:
+    """Look up a relative link only at its exact location under approved roots."""
+    from dodaios.platform.approved_paths import approved_path
 
-
-def _find_named_file(raw: str) -> Path | None:
-    """Newest file of this name under Downloads, Desktop or Documents."""
     relative = _relative_file_name(raw)
     if relative is None:
         return None
-    names = [relative]
-    if len(relative.parts) > 1:
-        names.append(Path(relative.name))
-    found: list[Path] = []
-    for root in _user_file_roots():
-        for name in names:
-            candidate = _resolved_child(root, root / name)
-            if candidate is not None and candidate.is_file():
-                found.append(candidate)
-    if not found:
-        return None
-    found.sort(key=lambda path: path.stat().st_mtime, reverse=True)
-    return found[0]
+    found = set()
+    for root in roots:
+        candidate = approved_path(root / relative, (root,))
+        if candidate is not None and candidate.is_file():
+            found.add(candidate)
+    # An ambiguous bare name must not open another project's copy.
+    return next(iter(found)) if len(found) == 1 else None
 
 
-def _refuse_program(target: Path) -> None:
-    if is_program_like(target):
-        raise ChatOpenRejected("refused-program")
+def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...]) -> Path | None:
+    """A working directory narrows a grant and cannot create one."""
+    from dodaios.platform.approved_paths import approved_path
 
-
-def _existing_absolute(native: str) -> Path | None:
-    """Resolve an absolute local path, or None when it is not on this computer."""
-    if native.startswith("~"):
-        try:
-            native = str(Path(native).expanduser())
-        except RuntimeError:
-            return None  # No local home directory for this user.
-    drive = re.match(r"^[A-Za-z]:[\\/]", native) is not None
-    if drive and os.name != "nt":
-        return None
-    path = Path(native)
-    if not path.is_absolute():
-        return None
-    try:
-        target = path.resolve(strict=True)
-    except (OSError, ValueError, RuntimeError):  # Unresolvable targets are refused.
-        return None
-    if target.exists() and (target.is_file() or target.is_dir()):
-        return target
-    return None
-
-
-def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
-    """Resolve a relative path inside *cwd*, refusing upward traversal."""
     local = chat_link_path(cwd)
-    if local is None:
+    parts = _relative_parts(raw)
+    if local is None or parts is None:
         return None
-    base = _existing_absolute(local)
+    base = approved_path(local, roots)
     if base is None or not base.is_dir():
         return None
-    parts = _relative_parts(raw)
-    if parts is None:
-        return None
-    resolved = _resolved_child(base, base.joinpath(*parts))
-    if resolved is not None and (resolved.is_file() or resolved.is_dir()):
-        return resolved
-    return None
+    return approved_path(base.joinpath(*parts), (base,))
 
 
 def prepare_chat_open(
     raw: str,
     *,
+    roots: tuple[Path, ...] = (),
     cwd: str | None = None,
     allow_programs: bool = False,
 ) -> Path:
-    """Existing local file or folder a chat link may open.
+    """Open only the requested file or folder in a caller-approved directory.
 
-    A full path opens that exact file, whatever its type: video, picture,
-    markdown or anything else the system can open. When *cwd* is given, a
-    relative path is resolved inside that directory first. A bare filename is
-    looked up in Downloads, Desktop and Documents. Programs and scripts are
-    refused unless *allow_programs* is True (e.g. revealing in file manager or
-    opening in a text editor).
-
-    Raises :class:`ChatOpenRejected`. A Windows drive path is only accepted
-    on Windows, so resolving it cannot land inside another operating system's
-    working directory.
+    Absolute links never fall back to another folder. A missing or unapproved
+    path has the same response, so probing the route cannot reveal its existence.
+    The program exception for reveal and editors never overrides folder access.
     """
+    from dodaios.platform.approved_paths import approved_path
+
     native = chat_link_path(raw)
-    target = _existing_absolute(native) if native is not None else None
-    if target is None and cwd:
-        target = _existing_in_cwd(raw, cwd)
-    if target is None:
-        named = Path(native).name if native else raw
-        target = _find_named_file(named)
-    if target is None:
-        if native is None and _relative_file_name(raw) is None and not cwd:
+    if native is not None:
+        target = approved_path(native, roots)
+    elif cwd:
+        target = _existing_in_cwd(raw, cwd, roots)
+    else:
+        if _relative_file_name(raw) is None:
             raise ChatOpenRejected("not-a-local-path")
+        target = _find_named_file(raw, roots)
+    if target is None:
         raise ChatOpenRejected("not-found")
-    if not allow_programs:
-        _refuse_program(target)
+    if not allow_programs and is_program_like(target):
+        raise ChatOpenRejected("refused-program")
     return target
 
 

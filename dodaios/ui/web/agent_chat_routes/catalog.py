@@ -164,7 +164,7 @@ async def get_catalog(
 
         if agent_accounts.resolve(account_id) is None:
             raise HTTPException(status_code=400, detail="Unknown subscription account")
-    folder = _r._folder_for(surface, cwd)
+    folder = await asyncio.to_thread(_r._folder_for, surface, cwd)
     if cli_seats:
         with cli_catalog_scope(
             account_id=account_id,
@@ -184,7 +184,7 @@ async def get_catalog(
         # A CLI is still listing its models (``agy models`` can take half a
         # minute): the composer reads the catalog again shortly.
         "models_loading": models_loading,
-        "default_cwd": svc.default_cwd(surface),
+        "default_cwd": await asyncio.to_thread(_r.chat_default_folder, svc, surface),
         "shell": shell,
         # This backend takes a plan's review with its answer (plan_review.py).
         # A window newer than its backend reads the missing flag and keeps the
@@ -328,7 +328,8 @@ async def get_composer_tools(
             model=model,
             query=q,
             category=category,
-            cwd=_r._validate_cwd(cwd) or svc.default_cwd("jarvis"),
+            cwd=await asyncio.to_thread(_r._validate_cwd, cwd)
+            or await asyncio.to_thread(_r.chat_default_folder, svc, "jarvis"),
             stance=stance,
         )
     )
@@ -369,7 +370,9 @@ async def get_typeahead(
     """
     svc = await _r._async_service(request)
     runner = _r.resolve_runner(provider, surface=surface) if provider else "api"
-    folder = _r._validate_cwd(cwd) or svc.default_cwd(surface)
+    folder = await asyncio.to_thread(_r._validate_cwd, cwd) or await asyncio.to_thread(
+        _r.chat_default_folder, svc, surface
+    )
     # A society chat completes its own teammates, capabilities and learned
     # skills, so the list needs to know WHICH agent is typing.
     agent_id = ""

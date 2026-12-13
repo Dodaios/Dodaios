@@ -70,7 +70,7 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
         provider=row.id,
         model=term.model or "",
         effort=term.effort or None,
-        cwd=_r._validate_cwd(term.cwd(workspace.folder)),
+        cwd=await asyncio.to_thread(_r._validate_cwd, term.cwd(workspace.folder)),
         permission_mode=normalize_permission(
             ladder_key("agent", row.runner), term.permission_mode or ""
         ),
@@ -110,8 +110,11 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     runner = _r.resolve_runner(
         source.provider, surface=source.surface, account_id=source.account_id
     )
-    cwd = source.cwd
+    cwd = await asyncio.to_thread(_r._validate_cwd, source.cwd) or await asyncio.to_thread(
+        _r.chat_default_folder, svc, source.surface
+    )
     if body.worktree:
+        await _check_fork_root(cwd)
         name = body.name.strip() or await asyncio.to_thread(
             worktree_fork.suggest_name, cwd, source.title or "thread"
         )
@@ -138,9 +141,18 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     return d
 
 
+async def _check_fork_root(cwd: str) -> None:
+    from dodaios.agentic_ide import fork as worktree_fork
+
+    root = await asyncio.to_thread(worktree_fork.repo_root, cwd)
+    if root is not None:
+        await asyncio.to_thread(_r._validate_cwd, str(root))
+
+
 async def _handover_worktree_cwd(cwd: str, title: str, name: str) -> str:
     from dodaios.agentic_ide import fork as worktree_fork
 
+    await _check_fork_root(cwd)
     chosen = name.strip() or await asyncio.to_thread(
         worktree_fork.suggest_name, cwd, title or "thread"
     )
@@ -234,6 +246,10 @@ async def handover_session(
         handover_placement, source, source_runner, target_runner
     )
 
+    if not is_cloud_target(computer_id):
+        base_cwd = await asyncio.to_thread(_r._validate_cwd, base_cwd) or await asyncio.to_thread(
+            _r.chat_default_folder, svc, source.surface
+        )
     if body.mode == "new_thread":
         cwd = (
             await _handover_worktree_cwd(base_cwd, source.title, body.name)
@@ -602,7 +618,9 @@ async def patch_session(
     current = svc.store.get_session(session_id)
     assert current is not None
     if body.cwd is not None and not kit_for(current.surface).plain:
-        fields["cwd"] = _r._validate_cwd(body.cwd) or svc.default_cwd(current.surface)
+        fields["cwd"] = await asyncio.to_thread(
+            _r._validate_cwd, body.cwd
+        ) or await asyncio.to_thread(_r.chat_default_folder, svc, current.surface)
         if fields["cwd"] != current.cwd:
             # A CLI keeps its conversations per folder: the old id cannot be
             # resumed from the new one.

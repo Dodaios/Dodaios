@@ -44,6 +44,7 @@ class AgentChatHostState:
     _controls: ChatControls
     _credentials: CredentialRequests
     _default_cwd: Callable[[], str]
+    _folder_guard: Callable[[str], None] | None
     _deny_feedback: dict[tuple[str, str], str]
     _held_for_reattach: set[str]
     _legacy_cloud_checked: set[tuple[str, str]]

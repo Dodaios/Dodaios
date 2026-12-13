@@ -2335,20 +2335,28 @@ async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, obj
         reveal_in_folder,
     )
 
+    from pathlib import Path
+
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots
+
     opener = (body.opener or "default").strip()
+
+    def checked_target() -> Path:
+        return prepare_chat_open(
+            body.path,
+            roots=approved_chat_roots(),
+            cwd=body.cwd,
+            allow_programs=opener != "default",
+        )
+
+    try:
+        target = await asyncio.to_thread(checked_target)
+    except ChatOpenRejected as exc:
+        status = 404 if exc.reason == "not-found" else 400
+        raise HTTPException(status_code=status, detail=exc.reason) from exc
     if opener == "default":
-        try:
-            target = prepare_chat_open(body.path, cwd=body.cwd, allow_programs=False)
-        except ChatOpenRejected as exc:
-            status = 404 if exc.reason == "not-found" else 400
-            raise HTTPException(status_code=status, detail=exc.reason) from exc
         opened = await asyncio.to_thread(open_file, target)
     elif opener == "reveal":
-        try:
-            target = prepare_chat_open(body.path, cwd=body.cwd, allow_programs=True)
-        except ChatOpenRejected as exc:
-            status = 404 if exc.reason == "not-found" else 400
-            raise HTTPException(status_code=status, detail=exc.reason) from exc
         opened = await asyncio.to_thread(reveal_in_folder, target)
     else:
         from dodaios.ui.web import outputs_routes
@@ -2358,11 +2366,6 @@ async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, obj
         resolved = await asyncio.to_thread(outputs_routes._resolve_opener, opener)
         if resolved is None:
             raise HTTPException(status_code=409, detail="editor-not-installed")
-        try:
-            target = prepare_chat_open(body.path, cwd=body.cwd, allow_programs=True)
-        except ChatOpenRejected as exc:
-            status = 404 if exc.reason == "not-found" else 400
-            raise HTTPException(status_code=status, detail=exc.reason) from exc
         kind, value = resolved
         opened = await asyncio.to_thread(open_file_with, target, kind, value)
     log.info("open-path: opener=%s opened=%s path=%s", opener, opened, target)

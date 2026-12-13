@@ -322,7 +322,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
                 + ", ".join(m.id for m in permission_modes(ladder))
             ),
         )
-    cwd = _r._folder_for(body.surface, body.cwd)
+    cwd = _r._folder_for(body.surface, body.cwd) or _r.chat_default_folder(svc, body.surface)
     resolved_runner = _r.resolve_runner(
         body.provider, surface=body.surface, account_id=body.account_id
     )

@@ -89,13 +89,15 @@ def test_claude_planner_forks_a_pending_fork_and_resumes_a_plain_id(monkeypatch)
     assert "--fork-session" not in plain and plain[plain.index("--resume") + 1] == UUID
 
 
-def test_fork_records_source_bumps_recency_and_clears_dodaios_started_by(client):
+def test_fork_records_source_bumps_recency_and_clears_dodaios_started_by(
+    client, approved_chat_folder
+):
     http, svc = client
     src = svc.store.create_session(
         provider="antigravity",
         model="gemini-4-neon",
         effort="",
-        cwd="/repo",
+        cwd=str(approved_chat_folder),
         title="Old chat",
         surface="agent",
     )
@@ -222,3 +224,14 @@ def test_store_migrates_old_db_adding_forked_from(tmp_path):
     row = migrated.get_session("legacy-1")
     assert row is not None and row.forked_from == ""
     migrated.close()
+
+
+def test_fork_refuses_a_revoked_working_folder(client, tmp_path, monkeypatch):
+    http, svc = client
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [])
+    source = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=str(tmp_path), surface="agent"
+    )
+    response = http.post(f"/api/agent-chat/sessions/{source.session_id}/fork", json={})
+    assert response.status_code == 403
+    assert [s.session_id for s in svc.store.list_sessions()] == [source.session_id]

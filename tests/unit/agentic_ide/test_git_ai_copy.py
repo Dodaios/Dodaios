@@ -100,6 +100,7 @@ def test_pull_request_routes_forward_body(monkeypatch: pytest.MonkeyPatch, tmp_p
     from dodaios.agentic_ide import git_ops, github_pulls
     from dodaios.ui.web import agentic_ide_git_routes as routes
 
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
     captured_ops: dict[str, object] = {}
 
     def _fake_create_pr(folder, *, title="", body="", draft=False):

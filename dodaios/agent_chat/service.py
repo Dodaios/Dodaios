@@ -702,12 +702,14 @@ class AgentChatService(
         *,
         assistant_name: Callable[[], str] | None = None,
         default_cwd: Callable[[], str] | None = None,
+        folder_guard: Callable[[str], None] | None = None,
         bus: Callable[[], Any | None] | None = None,
     ) -> None:
         self.store = store
         self._register_image_parent_resolver()
         self._assistant_name = assistant_name or (lambda: DEFAULT_ASSISTANT_NAME)
         self._default_cwd = default_cwd or (lambda: str(Path.home()))
+        self._folder_guard = folder_guard
         # The app bus, resolved late (the server builds this service before
         # the brain is up). The brain runner reads its tool events off it and
         # the approval bridge answers the executor on it; without a bus the

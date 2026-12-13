@@ -196,6 +196,11 @@ def create_worktree(folder: str | Path, name: str) -> Worktree:
     if _branch_exists(root, branch):
         raise ForkError(f"A branch called {branch!r} already exists — pick another name.")
     target = root / WORKTREE_DIR / _dir_name(branch)
+    try:
+        if target.resolve().parent != root.resolve(strict=True) / WORKTREE_DIR:
+            raise ForkError("The worktree folder must stay inside the project.")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ForkError("Cannot resolve the worktree folder.") from exc
     if target.exists():
         raise ForkError(f"The folder {target} already exists — pick another name.")
     head = _git(["rev-parse", "--verify", "--quiet", "HEAD"], root)

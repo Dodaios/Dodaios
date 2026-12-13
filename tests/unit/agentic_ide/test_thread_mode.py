@@ -564,8 +564,10 @@ def test_from_terminal_and_handover_decorate_cli_title_and_code(
             return folder
 
     class _FakeRegistry:
+        sessions = [SimpleNamespace(folder=str(tmp_path))]
+
         def _locate(self, name: str, workspace_id: str):
-            return (SimpleNamespace(folder=str(tmp_path)), _FakeTerm())
+            return self.sessions[0], _FakeTerm()
 
     monkeypatch.setattr(ide_session, "get_registry", lambda: _FakeRegistry())
     with TestClient(app) as client:

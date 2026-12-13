@@ -393,6 +393,7 @@ def test_typeahead_route_resolves_the_seat_and_reads_the_folder(
 ):
     import dodaios.ui.web.agent_chat_routes as routes
 
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [folder])
     seen: list[tuple[str, str]] = []
 
     def _resolve(provider: str, *, surface: str = "agent") -> str:

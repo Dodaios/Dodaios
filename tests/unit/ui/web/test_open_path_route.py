@@ -5,10 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.ui.web.settings_routes import router
+
+
+@pytest.fixture(autouse=True)
+def _approved_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
 
 
 def _client(native: bool) -> TestClient:
@@ -152,7 +158,7 @@ def test_relative_chat_link_cannot_leave_its_working_folder(tmp_path: Path) -> N
 def test_chat_working_folder_refuses_network_locations_before_lookup() -> None:
     from dodaios.platform import open_path
 
-    with patch.object(open_path, "_existing_absolute", return_value=None) as lookup:
+    with patch("dodaios.platform.approved_paths.approved_path", return_value=None) as lookup:
         for folder in ("//server/share", r"\\server\share", "file://server/share"):
-            assert open_path._existing_in_cwd("report.txt", folder) is None
+            assert open_path._existing_in_cwd("report.txt", folder, ()) is None
         lookup.assert_not_called()

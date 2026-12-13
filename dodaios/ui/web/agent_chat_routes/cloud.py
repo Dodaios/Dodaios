@@ -52,9 +52,10 @@ async def _cloud_session(request: Request, session_id: str) -> tuple[Any, str, P
     )
     if cloud_capability(runner) is None:
         raise HTTPException(status_code=400, detail="This coding agent has no cloud mode")
-    raw_cwd = Path(session.cwd) if session.cwd else Path.home()
-    cwd = raw_cwd if raw_cwd.is_dir() else Path.home()
-    return session, runner, cwd
+    cwd = await asyncio.to_thread(_r._validate_cwd, session.cwd)
+    if not cwd:
+        cwd = await asyncio.to_thread(_r.chat_default_folder, svc, session.surface)
+    return session, runner, Path(cwd)
 
 
 @router.get("/cloud/environments", openapi_extra={"x-jarvis-readonly": True})

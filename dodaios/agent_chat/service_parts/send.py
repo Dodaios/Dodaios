@@ -275,6 +275,8 @@ class SendMixin(_HostBase):
         session = self.store.get_session(session_id)
         if session is None:
             raise _s.NoSuchSession(session_id)
+        if self._folder_guard is not None and session.surface in {"agent", "jarvis"}:
+            await asyncio.to_thread(self._folder_guard, session.cwd)
         if session.pending_move and not self.is_running(session_id):
             from dodaios.agent_chat import thread_moves
 

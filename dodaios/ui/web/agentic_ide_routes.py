@@ -2239,6 +2239,10 @@ async def open_native_picker(request: Request, req: NativePickRequest) -> Native
         )
     async with _native_picker_lock:
         result = await asyncio.to_thread(native_picker.choose_folder, start=req.start)
+    if result.path and not result.cancelled and not result.error:
+        from dodaios.agentic_ide.thread_folders import remember_picked_folder
+
+        await asyncio.to_thread(remember_picked_folder, result.path)
     return NativePickResponse(path=result.path, cancelled=result.cancelled, error=result.error)
 
 

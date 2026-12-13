@@ -44,6 +44,7 @@ UI can offer the follow-up it has for that code (``dirty`` → "remove anyway?")
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -177,7 +178,7 @@ class RemoveWorktreeRequest(FolderRequest):
 @router.get("/inspect", summary="Git status, branches and worktrees of a folder")
 def inspect_folder(folder: str = Query(..., min_length=1)) -> dict:
     try:
-        return git_ops.inspect(folder).to_dict()
+        return git_ops.inspect(_repository_folder(folder)).to_dict()
     except GitError as exc:
         raise _fail(exc) from exc
 
@@ -199,6 +200,19 @@ def _thread_folder(folder: str) -> Path:
             status_code=403, detail="This folder is not part of a connected project."
         )
     return path
+
+
+def _repository_folder(raw: str, *, main_checkout: bool = False) -> Path:
+    """A grant for one subdirectory does not authorize its parent checkout."""
+    folder = _thread_folder(raw)
+    root = git_ops.repo_root(folder)
+    if root is not None:
+        _thread_folder(str(root))
+        if main_checkout:
+            main_root = git_ops.inspect(root).main_root
+            if main_root:
+                _thread_folder(main_root)
+    return folder
 
 
 @router.get("/diff", summary="How one file under a folder differs from the last commit")
@@ -495,6 +509,7 @@ def open_branch(request: Request, req: OpenBranchRequest) -> dict:
         )
     from dodaios.platform import open_path
 
+    folder = _thread_folder(str(folder))
     if req.target == "folder":
         return {"opened": bool(open_path.open_file(folder)), "path": str(folder)}
     if req.target not in _BRANCH_EDITORS:
@@ -675,7 +690,14 @@ def clone_github_repository(req: CloneRequest) -> dict:
 @router.post("/prepare", summary="Prepare a checkout for a new workspace or agent")
 def prepare_checkout(req: PrepareRequest) -> dict:
     try:
-        return git_ops.prepare(req.folder, req.mode, branch=req.branch, base=req.base).to_dict()
+        prepared = git_ops.prepare(
+            _repository_folder(req.folder, main_checkout=req.mode == "new_worktree"),
+            req.mode,
+            branch=req.branch,
+            base=req.base,
+        )
+        _thread_folder(prepared.folder)
+        return prepared.to_dict()
     except GitError as exc:
         raise _fail(exc) from exc
 
@@ -683,7 +705,7 @@ def prepare_checkout(req: PrepareRequest) -> dict:
 @router.post("/commit", summary="Stage every change and commit it")
 def commit_changes(req: CommitRequest) -> dict:
     try:
-        sha = git_ops.commit_all(req.folder, req.message)
+        sha = git_ops.commit_all(_repository_folder(req.folder), req.message)
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "commit": sha}
@@ -692,7 +714,7 @@ def commit_changes(req: CommitRequest) -> dict:
 @router.post("/push", summary="Push the current branch")
 def push_branch(req: FolderRequest) -> dict:
     try:
-        upstream = git_ops.push(req.folder)
+        upstream = git_ops.push(_repository_folder(req.folder))
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "upstream": upstream}
@@ -701,7 +723,7 @@ def push_branch(req: FolderRequest) -> dict:
 @router.post("/fetch", summary="Fetch every remote")
 def fetch_remotes(req: FolderRequest) -> dict:
     try:
-        git_ops.fetch(req.folder)
+        git_ops.fetch(_repository_folder(req.folder))
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True}
@@ -711,7 +733,7 @@ def fetch_remotes(req: FolderRequest) -> dict:
 def open_pull_request(req: PullRequestRequest) -> dict:
     try:
         url = git_ops.create_pull_request(
-            req.folder, title=req.title, body=req.body, draft=req.draft
+            _repository_folder(req.folder), title=req.title, body=req.body, draft=req.draft
         )
     except GitError as exc:
         raise _fail(exc) from exc
@@ -733,7 +755,7 @@ async def generate_pull_request_copy(req: GeneratePrCopyRequest, request: Reques
 
     brain = getattr(getattr(request.app, "state", None), "brain_manager", None)
     result = await generate_pr_copy(
-        req.folder,
+        str(await asyncio.to_thread(_repository_folder, req.folder)),
         base=req.base,
         branch=req.branch,
         llm_complete=make_brain_completer(brain),
@@ -841,7 +863,7 @@ def open_branch_pull_request(req: BranchPullRequestRequest) -> dict:
 @router.post("/merge", summary="Merge the current branch back into its target")
 def merge_branch(req: MergeRequest) -> dict:
     try:
-        sha = git_ops.merge_back(req.folder, into=req.into)
+        sha = git_ops.merge_back(_repository_folder(req.folder, main_checkout=True), into=req.into)
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "commit": sha}
@@ -853,7 +875,9 @@ def merge_branch(req: MergeRequest) -> dict:
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def remove_worktree(req: RemoveWorktreeRequest, request: Request = None) -> dict:  # type: ignore[assignment]
-    if git_ops.worktree_in_use(req.worktree, _open_folders(_app_state(request))):
+    source = _repository_folder(req.folder, main_checkout=True)
+    target = _thread_folder(req.worktree)
+    if git_ops.worktree_in_use(str(target), _open_folders(_app_state(request))):
         raise HTTPException(
             status_code=422,
             detail={
@@ -864,7 +888,7 @@ def remove_worktree(req: RemoveWorktreeRequest, request: Request = None) -> dict
         )
     try:
         summary = git_ops.remove_worktree(
-            req.folder, req.worktree, force=req.force, delete_branch=req.delete_branch
+            source, str(target), force=req.force, delete_branch=req.delete_branch
         )
     except GitError as exc:
         raise _fail(exc) from exc
@@ -874,7 +898,7 @@ def remove_worktree(req: RemoveWorktreeRequest, request: Request = None) -> dict
 @router.post("/worktrees/prune", summary="Forget worktrees whose folders are gone")
 def prune_worktrees(req: FolderRequest) -> dict:
     try:
-        git_ops.prune_worktrees(req.folder)
+        git_ops.prune_worktrees(_repository_folder(req.folder))
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True}

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-from pathlib import Path
 from typing import Any
 
 from fastapi import (
@@ -156,10 +154,28 @@ def _validate_cwd(raw: str | None) -> str | None:
     text = raw.strip()
     if not text:
         return None
-    p = Path(os.path.expanduser(text))
-    if not p.is_dir():
-        raise HTTPException(status_code=400, detail=f"Not a folder: {text}")
-    return str(p.resolve())
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots
+    from dodaios.platform.approved_paths import approved_path
+
+    folder = approved_path(text, approved_chat_roots(), allow_missing=True)
+    if folder is None:
+        raise HTTPException(403, "Select a connected project or choose an approved folder.")
+    if not folder.is_dir():
+        raise HTTPException(400, "The selected folder is unavailable.")
+    return str(folder)
+
+
+def chat_default_folder(service: Any, surface: str) -> str:
+    """Never use the whole home directory as an implicit file-access grant."""
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots, private_chat_folder
+    from dodaios.platform.approved_paths import approved_path
+
+    try:
+        default = service.default_cwd(surface)
+        target = approved_path(default, approved_chat_roots()) if default else None
+        return str(target) if target is not None and target.is_dir() else private_chat_folder()
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(403, "Choose an approved working folder.") from exc
 
 
 async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
