@@ -254,6 +254,7 @@ export function useWebSocket(): void {
         // composer's own Stop already said so; this covers a recording that
         // ended another way (the length limit, the keyboard shortcut).
         if (env.event_name === "DictationTranscribing") {
+          clearVoiceInputLevel("native");
           useEventStore.getState().markDictationTranscribing();
         }
 
@@ -264,6 +265,7 @@ export function useWebSocket(): void {
         // Always the last event of a dictation. A composer still waiting at
         // this point got no text, and the outcome says why.
         if (env.event_name === "DictationCompleted") {
+          clearVoiceInputLevel("native");
           const store = useEventStore.getState();
           if (store.dictationPhase !== "idle") {
             const { outcome, error } = env.payload as { outcome?: unknown; error?: unknown };
