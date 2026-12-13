@@ -25,15 +25,25 @@ interface RowMeta {
   hunkIndex: number;
   rowIndex: number;
   line: DiffLine;
+  /** 1-based file line number when known, or 0 for unplaced diff lines without line numbers. */
   lineNo: number;
+  hasLineNo: boolean;
   side: "new" | "old";
 }
 
-function lineIdentity(line: DiffLine): { lineNo: number; side: "new" | "old" } | null {
+function lineIdentity(line: DiffLine): { lineNo: number; hasLineNo: boolean; side: "new" | "old" } {
   if (line.kind === "del") {
-    return line.old_no !== null ? { lineNo: line.old_no, side: "old" } : null;
+    return line.old_no !== null
+      ? { lineNo: line.old_no, hasLineNo: true, side: "old" }
+      : { lineNo: 0, hasLineNo: false, side: "old" };
   }
-  return line.new_no !== null ? { lineNo: line.new_no, side: "new" } : null;
+  if (line.new_no !== null) {
+    return { lineNo: line.new_no, hasLineNo: true, side: "new" };
+  }
+  if (line.old_no !== null) {
+    return { lineNo: line.old_no, hasLineNo: true, side: "old" };
+  }
+  return { lineNo: 0, hasLineNo: false, side: "new" };
 }
 
 function buildSnippet(rows: readonly RowMeta[], startIdx: number, endIdx: number): string {
@@ -42,7 +52,7 @@ function buildSnippet(rows: readonly RowMeta[], startIdx: number, endIdx: number
   return rows
     .slice(lo, hi + 1)
     .slice(0, 12)
-    .map((entry) => `${entry.lineNo} | ${entry.line.text}`)
+    .map((entry) => (entry.hasLineNo ? `${entry.lineNo} | ${entry.line.text}` : entry.line.text))
     .join("\n");
 }
 
@@ -56,21 +66,29 @@ function buildSnippet(rows: readonly RowMeta[], startIdx: number, endIdx: number
  * button in the gutter (click for one line, drag or Shift+click for a range)
  * to leave inline comments that stage directly in the active thread composer.
  */
-export function DiffView({ hunks, review }: { hunks: DiffHunk[]; review?: DiffReviewConfig }) {
+export function DiffView({
+  hunks,
+  review,
+  onEditLine,
+}: {
+  hunks: DiffHunk[];
+  review?: DiffReviewConfig;
+  /** Double-clicking a line opens the editable file at that line (when the file can be edited). */
+  onEditLine?: (line: { lineNo: number | null; text: string }) => void;
+}) {
   const t = useT();
   const [draftRange, setDraftRange] = useState<{ startIdx: number; endIdx: number } | null>(null);
   const [dragging, setDragging] = useState<{ anchorIdx: number; currentIdx: number } | null>(null);
   const lastClickedIdxRef = useRef<number | null>(null);
 
-  // Flatten numbered rows so drag/Shift-click range selection works seamlessly across lines.
+  // Flatten all diff rows so drag/Shift-click range selection works seamlessly on numbered and unplaced hunks alike.
   const flatRows: RowMeta[] = [];
   const rowIndexMap = new Map<string, number>();
   hunks.forEach((hunk, hunkIndex) => {
     hunk.lines.forEach((line, rowIndex) => {
       const id = lineIdentity(line);
-      if (!id) return;
       const flatIdx = flatRows.length;
-      flatRows.push({ hunkIndex, rowIndex, line, lineNo: id.lineNo, side: id.side });
+      flatRows.push({ hunkIndex, rowIndex, line, lineNo: id.lineNo, hasLineNo: id.hasLineNo, side: id.side });
       rowIndexMap.set(`${hunkIndex}:${rowIndex}`, flatIdx);
     });
   });
@@ -112,7 +130,13 @@ export function DiffView({ hunks, review }: { hunks: DiffHunk[]; review?: DiffRe
             );
             const showComposerAfter = Boolean(review && draftRange && !dragging && flatIdx === draftRange.endIdx && meta);
             const savedAfter = review && meta
-              ? review.comments.filter((item) => item.endLine === meta.lineNo && item.side === meta.side)
+              ? review.comments.filter((item) => {
+                  if (item.side !== meta.side) return false;
+                  if (meta.hasLineNo) return item.endLine === meta.lineNo;
+                  if (item.endLine !== 0) return false;
+                  const lastSnippetLine = item.codeSnippet.split("\n").pop() ?? "";
+                  return lastSnippetLine === meta.line.text;
+                })
               : [];
 
             return (
@@ -126,6 +150,12 @@ export function DiffView({ hunks, review }: { hunks: DiffHunk[]; review?: DiffRe
                     if (dragging && flatIdx !== undefined) {
                       setDragging((prev) => (prev ? { ...prev, currentIdx: flatIdx } : null));
                     }
+                  }}
+                  onDoubleClick={(event) => {
+                    if (!onEditLine) return;
+                    if ((event.target as HTMLElement | null)?.closest("button, textarea, input, a")) return;
+                    const lineNo = line.new_no ?? line.old_no ?? null;
+                    onEditLine({ lineNo, text: line.text });
                   }}
                   className={cn(
                     "group relative flex",

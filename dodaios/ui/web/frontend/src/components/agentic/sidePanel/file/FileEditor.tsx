@@ -38,6 +38,7 @@ export default function FileEditor({
   encoding,
   eol,
   line,
+  focusSeq,
   onSaved,
   onReload,
   review,
@@ -51,6 +52,8 @@ export default function FileEditor({
   eol: LineEnding;
   /** The line the click pointed at; the editor opens there. */
   line?: number;
+  /** Incremented when an action (like double-clicking a diff line) wants immediate editor focus. */
+  focusSeq?: number;
   onSaved: (saved: SavedFile) => void;
   /** Read the file from disk again, dropping the unsaved text. */
   onReload: () => void;
@@ -173,18 +176,24 @@ export default function FileEditor({
     editorRef.current = editor;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save.current());
     const moveListener = editor.onMouseMove((event) => {
-      const lineNumber = event.target.position?.lineNumber;
+      const lineNumber = event.target.position?.lineNumber ?? event.target.range?.startLineNumber;
       if (!lineNumber) return;
       const top = editor.getTopForLineNumber(lineNumber) - editor.getScrollTop();
-      if (top < 0) { setHoverGutter(null); return; }
-      const left = Math.max(4, editor.getLayoutInfo().contentLeft - 22);
-      setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === top && prev.left === left ? prev : { line: lineNumber, top, left }));
+      const layout = editor.getLayoutInfo();
+      if (top < -16 || top >= layout.height) { setHoverGutter(null); return; }
+      const clampedTop = Math.max(2, top);
+      const left = Math.max(4, layout.contentLeft - 22);
+      setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === clampedTop && prev.left === left ? prev : { line: lineNumber, top: clampedTop, left }));
     });
     const scrollListener = editor.onDidScrollChange(() => setHoverGutter(null));
     if (line && line > 0) {
       const target = Math.min(line, model.getLineCount());
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target);
+    }
+    if (focusSeq) {
+      editor.focus();
+      requestAnimationFrame(() => editorRef.current?.focus());
     }
     return () => {
       moveListener.dispose();
@@ -196,6 +205,19 @@ export default function FileEditor({
     };
     // The editor is built once for the text it was given; a save keeps it, a reload remounts it.
   }, []);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model || !focusSeq) return;
+    if (line && line > 0) {
+      const target = Math.min(line, model.getLineCount());
+      editor.setPosition({ lineNumber: target, column: 1 });
+      editor.revealLineInCenter(target);
+    }
+    editor.focus();
+    requestAnimationFrame(() => editorRef.current?.focus());
+  }, [focusSeq, line]);
 
   const showBar = dirty || status !== "idle";
   return (

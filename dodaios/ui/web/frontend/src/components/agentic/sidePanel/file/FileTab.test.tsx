@@ -362,6 +362,48 @@ describe("the side panel's File tab", () => {
     });
   });
 
+  it("shows the blue comment indicator on unplaced diff hunks without line numbers", async () => {
+    const unplacedDiff: DiffFile[] = [{
+      path: "C:/demo/app.py", added: 1, removed: 1, created: false, truncated: 0,
+      lines: [
+        { kind: "del", text: "removed_line()" },
+        { kind: "add", text: "replaced_later_in_file()" },
+      ],
+    }];
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("completely_different_content()\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff: unplacedDiff }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("replaced_later_in_file()")).toBeTruthy());
+    const triggers = screen.getAllByTestId("diff-line-comment-trigger");
+    expect(triggers).toHaveLength(2);
+    fireEvent.mouseDown(triggers[1], { button: 0 });
+    fireEvent.mouseUp(window);
+    const input = await screen.findByTestId("inline-comment-input");
+    fireEvent.change(input, { target: { value: "Check this unplaced line" } });
+    fireEvent.click(screen.getByTestId("inline-comment-submit"));
+    expect(await screen.findByTestId("inline-comment-card")).toBeTruthy();
+    expect(screen.getByText("Check this unplaced line")).toBeTruthy();
+  });
+
+  it("switches to the focused editable file at the clicked line when double-clicking in Change view", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("import os\nprint('new')\nreturn 0\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("print('new')")).toBeTruthy());
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
+    fireEvent.doubleClick(screen.getByText("print('new')"));
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      line: 2,
+      focusSeq: 1,
+    }));
+  });
+
   it("prefers git diff over fallback tool diff when preferGitDiff is set, and falls back when git is unchanged", async () => {
     const staleToolDiff: DiffFile[] = [{
       path: "src/app.py", added: 6, removed: 2, created: false, truncated: 0,

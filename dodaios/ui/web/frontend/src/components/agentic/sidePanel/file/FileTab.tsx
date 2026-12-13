@@ -89,6 +89,18 @@ async function loadGitDiff(
   }
 }
 
+function findLineInText(text: string, needle: string): number {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const exact = lines.indexOf(needle);
+  if (exact >= 0) return exact + 1;
+  const trimmed = needle.trim();
+  if (trimmed) {
+    const loose = lines.findIndex((candidate) => candidate.trim() === trimmed);
+    if (loose >= 0) return loose + 1;
+  }
+  return 1;
+}
+
 /**
  * The side panel's File tab: the file a thread's work log or answer pointed
  * at, read from disk as it is now, beside the conversation. When the file has
@@ -108,6 +120,7 @@ export function FileTab() {
   const activeWorkspace = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const workspaceId = chatWorkspace ?? activeWorkspace;
   const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
+  const [editTarget, setEditTarget] = useState<{ nonce: number; line: number; focusSeq: number } | null>(null);
   const [reload, setReload] = useState(0);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const scrolledKeyRef = useRef<string | null>(null);
@@ -185,22 +198,22 @@ export function FileTab() {
     if (root && isInsideFolder(cleanAbs, root)) return cleanAbs.slice(root.length + 1);
     return file?.path || cleanAbs;
   }, [absolute, file?.folder, file?.path]);
-  const fileKey = normalizeCommentFileKey(absolute || file?.path || "");
-  const fileComments = useMemo(
-    () => targetComments.filter((item) => normalizeCommentFileKey(item.filePath) === fileKey || normalizeCommentFileKey(item.displayPath) === normalizeCommentFileKey(displayPath)),
-    [targetComments, fileKey, displayPath],
-  );
-  const reviewConfig: DiffReviewConfig | undefined = useMemo(() => {
+  const buildReviewConfig = (targetPath: string, targetDisplayPath: string): DiffReviewConfig | undefined => {
     if (!file) return undefined;
+    const key = normalizeCommentFileKey(targetPath);
+    const displayKey = normalizeCommentFileKey(targetDisplayPath);
+    const comments = targetComments.filter(
+      (item) => normalizeCommentFileKey(item.filePath) === key || normalizeCommentFileKey(item.displayPath) === displayKey,
+    );
     return {
-      displayPath,
-      comments: fileComments,
+      displayPath: targetDisplayPath,
+      comments,
       onAddComment: (input) => {
         const target = resolveActiveComposerTarget();
         if (!target) return;
         useFileCommentsStore.getState().addComment(target, {
-          filePath: absolute || file.path,
-          displayPath,
+          filePath: targetPath,
+          displayPath: targetDisplayPath,
           folder: file.folder,
           ...input,
         });
@@ -214,7 +227,19 @@ export function FileTab() {
         if (target) useFileCommentsStore.getState().removeComment(target, commentId);
       },
     };
-  }, [file, absolute, displayPath, fileComments]);
+  };
+  const reviewConfig: DiffReviewConfig | undefined = useMemo(
+    () => buildReviewConfig(absolute || file?.path || "", displayPath),
+    [file, absolute, displayPath, targetComments],
+  );
+  const activeEditTarget = editTarget?.nonce === nonce ? editTarget : null;
+  const handleEditLine = loaded.state === "ready" && workspaceId
+    ? ({ lineNo, text }: { lineNo: number | null; text: string }) => {
+        const targetLine = lineNo && lineNo > 0 ? lineNo : findLineInText(loaded.text, text);
+        setEditTarget((prev) => ({ nonce, line: targetLine, focusSeq: (prev?.focusSeq ?? 0) + 1 }));
+        setManualView({ nonce, view: "file" });
+      }
+    : undefined;
   const gitDisplayHunks = useMemo(
     () => (useGitDiff && gitDiff ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks) : null),
     [useGitDiff, gitDiff, readyText],
@@ -278,7 +303,7 @@ export function FileTab() {
         {/* The folder gives way first, cut from its left, so the name stays readable. */}
         {folder && <span dir="rtl" className="min-w-0 shrink-[999] truncate text-left text-muted-foreground"><bdi dir="ltr">{folder}</bdi></span>}
         <span className="min-w-0 max-w-full shrink-0 truncate font-medium text-foreground" data-testid="side-file-name">{name}</span>
-        {file.line && shown === "file" && <span className="ml-1.5 shrink-0 text-muted-foreground" data-testid="side-file-line">L{file.line}</span>}
+        {(activeEditTarget?.line ?? file.line) && shown === "file" && <span className="ml-1.5 shrink-0 text-muted-foreground" data-testid="side-file-line">L{activeEditTarget?.line ?? file.line}</span>}
       </span>
       {shown === "change" && <DiffStat added={added} removed={removed} />}
       {hasChange && <div role="tablist" aria-label={t("ide_side_panel.file.views")} className="flex shrink-0 items-center gap-0.5">
@@ -296,14 +321,14 @@ export function FileTab() {
         ? <div data-testid="side-file-change">
           {useGitDiff && gitDiff && gitDisplayHunks
             ? <>
-              <DiffView hunks={gitDisplayHunks} review={reviewConfig} />
+              <DiffView hunks={gitDisplayHunks} review={reviewConfig} onEditLine={handleEditLine} />
               {gitDiff.truncated && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 {t("ide_side_panel.explorer.truncated")}
               </p>}
             </>
             : toolExpanded && toolFullHunks
               ? <>
-                <DiffView hunks={toolFullHunks} review={reviewConfig} />
+                <DiffView hunks={toolFullHunks} review={reviewConfig} onEditLine={handleEditLine} />
                 {changes.some((change) => change.truncated > 0) && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                   {fill(t("ide_side_panel.file.change_truncated"), { count: String(changes.reduce((sum, change) => sum + change.truncated, 0)) })}
                 </p>}
@@ -311,7 +336,11 @@ export function FileTab() {
               : changes.map((change, index) => <div key={`${change.path}:${index}`}>
                 {/* One edit names one file; a patch over several names each above its lines. */}
                 {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
-                <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} review={sameFile ? reviewConfig : undefined} />
+                <DiffView
+                  hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)}
+                  review={sameFile ? reviewConfig : buildReviewConfig(absoluteFilePath(change.path, file.folder), change.path)}
+                  onEditLine={sameFile ? handleEditLine : undefined}
+                />
                 {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                   {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
                 </p>}
@@ -347,7 +376,8 @@ export function FileTab() {
               <CodeBlock language={language} code={loaded.text} chrome={false} markLine={file.line} />
             </div>}>
               <FileEditor key={loaded.path} workspaceId={workspaceId} path={loaded.path} text={loaded.text}
-                version={loaded.version} encoding={loaded.encoding} eol={loaded.eol} line={file.line}
+                version={loaded.version} encoding={loaded.encoding} eol={loaded.eol}
+                line={activeEditTarget?.line ?? file.line} focusSeq={activeEditTarget?.focusSeq}
                 onSaved={saved} onReload={readAgain} review={reviewConfig ? { displayPath, onAddComment: reviewConfig.onAddComment } : undefined} />
             </Suspense>
             : <Notice message={loaded.state === "unavailable" && named
