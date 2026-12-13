@@ -395,3 +395,45 @@ async def test_rebind_preserves_registered_real_app() -> None:
         assert _status(sent) == 222
     finally:
         await bs.stop()
+
+
+@pytest.mark.asyncio
+async def test_desktop_config_releases_only_the_authenticated_read() -> None:
+    from dodaios.core.config import JarvisConfig
+
+    bs = FastBootstrap(session_token=_TOKEN)
+    cookie = await _exchange(bs)
+    cfg = JarvisConfig()
+    pending = asyncio.create_task(_drive(bs.app, _http("/api/config", cookie=cookie)))
+    await asyncio.sleep(0)
+    assert not pending.done()
+    bs.set_desktop_config(cfg)
+    response = await asyncio.wait_for(pending, 2)
+    assert _status(response) == 200
+    assert json.loads(response[-1]["body"]) == cfg.model_dump(mode="json")
+    assert (b"cache-control", b"no-store") in response[0]["headers"]
+    assert _status(await _drive(bs.app, _http("/api/config"))) == 401
+    foreign = _http("/api/config", cookie=cookie)
+    foreign["headers"][1] = (b"origin", b"https://untrusted.invalid")
+    assert _status(await _drive(bs.app, foreign)) == 403
+    other = asyncio.create_task(_drive(bs.app, _http("/api/missions", cookie=cookie)))
+    await asyncio.sleep(0)
+    assert not other.done()
+    bs.set_app(None)
+    assert _status(await other) == 503
+    assert _status(await _drive(bs.app, _http("/api/config", cookie=cookie))) == 503
+
+
+@pytest.mark.asyncio
+async def test_active_renderer_shortens_wait_without_faking_a_frame() -> None:
+    bs = FastBootstrap(session_token=_TOKEN)
+    cookie = await _exchange(bs)
+    waiter = asyncio.create_task(bs.wait_shell_painted(timeout=12))
+    request = asyncio.create_task(_drive(bs.app, _http("/api/config", cookie=cookie)))
+    try:
+        assert not await asyncio.wait_for(waiter, timeout=4)
+        assert not bs._shell_painted.is_set()
+        assert not request.done()
+    finally:
+        bs.set_app(None)
+        await request
