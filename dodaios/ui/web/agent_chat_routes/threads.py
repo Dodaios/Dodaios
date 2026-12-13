@@ -110,9 +110,7 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     runner = _r.resolve_runner(
         source.provider, surface=source.surface, account_id=source.account_id
     )
-    cwd = await asyncio.to_thread(_r._validate_cwd, source.cwd) or await asyncio.to_thread(
-        _r.chat_default_folder, svc, source.surface
-    )
+    cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, source.cwd)
     if body.worktree:
         await _check_fork_root(cwd)
         name = body.name.strip() or await asyncio.to_thread(
@@ -247,8 +245,8 @@ async def handover_session(
     )
 
     if not is_cloud_target(computer_id):
-        base_cwd = await asyncio.to_thread(_r._validate_cwd, base_cwd) or await asyncio.to_thread(
-            _r.chat_default_folder, svc, source.surface
+        base_cwd = await asyncio.to_thread(
+            _r.chat_working_folder, svc, source.surface, base_cwd
         )
     if body.mode == "new_thread":
         cwd = (
@@ -619,8 +617,8 @@ async def patch_session(
     assert current is not None
     if body.cwd is not None and not kit_for(current.surface).plain:
         fields["cwd"] = await asyncio.to_thread(
-            _r._validate_cwd, body.cwd
-        ) or await asyncio.to_thread(_r.chat_default_folder, svc, current.surface)
+            _r.chat_working_folder, svc, current.surface, body.cwd
+        )
         if fields["cwd"] != current.cwd:
             # A CLI keeps its conversations per folder: the old id cannot be
             # resumed from the new one.

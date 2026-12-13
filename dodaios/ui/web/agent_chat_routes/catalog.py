@@ -328,8 +328,7 @@ async def get_composer_tools(
             model=model,
             query=q,
             category=category,
-            cwd=await asyncio.to_thread(_r._validate_cwd, cwd)
-            or await asyncio.to_thread(_r.chat_default_folder, svc, "jarvis"),
+            cwd=await asyncio.to_thread(_r.chat_working_folder, svc, "jarvis", cwd),
             stance=stance,
         )
     )
@@ -370,9 +369,7 @@ async def get_typeahead(
     """
     svc = await _r._async_service(request)
     runner = _r.resolve_runner(provider, surface=surface) if provider else "api"
-    folder = await asyncio.to_thread(_r._validate_cwd, cwd) or await asyncio.to_thread(
-        _r.chat_default_folder, svc, surface
-    )
+    folder = await asyncio.to_thread(_r.chat_working_folder, svc, surface, cwd)
     # A society chat completes its own teammates, capabilities and learned
     # skills, so the list needs to know WHICH agent is typing.
     agent_id = ""

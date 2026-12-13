@@ -165,6 +165,11 @@ def _validate_cwd(raw: str | None) -> str | None:
     return str(folder)
 
 
+def chat_working_folder(service: Any, surface: str, raw: str | None) -> str:
+    """Only an empty selection can use the default. A refused path stays refused."""
+    return _r._validate_cwd(raw) or chat_default_folder(service, surface)
+
+
 def chat_default_folder(service: Any, surface: str) -> str:
     """Never use the whole home directory as an implicit file-access grant."""
     from dodaios.agentic_ide.thread_folders import approved_chat_roots, private_chat_folder

@@ -52,9 +52,7 @@ async def _cloud_session(request: Request, session_id: str) -> tuple[Any, str, P
     )
     if cloud_capability(runner) is None:
         raise HTTPException(status_code=400, detail="This coding agent has no cloud mode")
-    cwd = await asyncio.to_thread(_r._validate_cwd, session.cwd)
-    if not cwd:
-        cwd = await asyncio.to_thread(_r.chat_default_folder, svc, session.surface)
+    cwd = await asyncio.to_thread(_r.chat_working_folder, svc, session.surface, session.cwd)
     return session, runner, Path(cwd)
 
 
