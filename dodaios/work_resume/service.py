@@ -24,6 +24,8 @@ from typing import Any, Final
 
 from dodaios.agent_chat.events import now_ms
 from dodaios.agent_chat.thread_state import ThreadStates
+from dodaios.work_resume.ai_agents import summary_agents
+from dodaios.work_resume.ai_agents import summary_brain as _summary_brain
 from dodaios.work_resume.store import (
     KV_LAST_VISIT,
     KV_NOTICE_MARKER,
@@ -997,12 +999,33 @@ class WorkResumeService:
             }
         }
 
-    def set_ai_front_lines(self, enabled: bool) -> dict[str, Any]:
-        """Flip the opt-in; the disclosure the UI showed is stored with it."""
+    def ai_agents(self) -> list[dict[str, Any]]:
+        """The agents that can write a front line now, each with its fast model.
+
+        Probes subscription logins, so routes call it off the event loop.
+        """
+        return summary_agents(self._state_getter())
+
+    def set_ai_front_lines(self, enabled: bool, agent: str = "") -> dict[str, Any]:
+        """Flip the opt-in; the disclosure the UI showed is stored with it.
+
+        ``agent`` picks which agent writes the lines; its fast model is chosen
+        here, never by the person (owner decision 2026-12-13). Without one the
+        stored agent stays, and a first opt-in falls back to the main brain.
+        """
         store = self.store
         data = store.get_json(KV_SETTINGS)
         if enabled:
-            provider, model, billing = _ai_line_source(self._state_getter())
+            wanted = agent.strip() or str(data.get("ai_provider") or "")
+            if wanted:
+                choice = next((a for a in self.ai_agents() if a["id"] == wanted), None)
+                if choice is None:
+                    raise ValueError(f"The agent {wanted} cannot write front lines right now")
+                provider = str(choice["id"])
+                model = str(choice["model"])
+                billing = str(choice["billing"])
+            else:
+                provider, model, billing = _ai_line_source(self._state_getter())
             if not provider or not model:
                 raise ValueError("No configured summary model is available")
             data.update(
@@ -1152,14 +1175,10 @@ async def _write_ai_front_line(
     try:
         if not provider or not model:
             raise RuntimeError("summary model unavailable")
-        from dodaios.agent_chat.runner_brain import brain_manager
         from dodaios.core.protocols import BrainMessage, BrainRequest
         from dodaios.core.turn_language import resolve_output_language
 
-        manager = brain_manager()
-        if manager is None:
-            raise RuntimeError("summary model unavailable")
-        brain = manager._get_brain(provider, model, scope="work-resume-front-lines")
+        brain, timeout_s = _summary_brain(provider, model)
         config = getattr(service._state_getter(), "config", None)
         brain_config = getattr(config, "brain", None)
         ui_config = getattr(config, "ui", None)
@@ -1196,7 +1215,7 @@ async def _write_ai_front_line(
                     chunks.append(delta.content)
 
         async with semaphore:
-            await asyncio.wait_for(collect(), timeout=12)
+            await asyncio.wait_for(collect(), timeout=timeout_s)
         line = " ".join("".join(chunks).replace("\n", " ").split())[:240]
         if not line:
             raise ValueError("summary model returned an empty line")

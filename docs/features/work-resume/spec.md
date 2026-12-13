@@ -214,7 +214,7 @@ Traceability:
 ### AC-18 (US-06) — happy path
 **Given** the person switches AI front lines on
 **When** they confirm the setting
-**Then** the setting first names the model and provider that will read the thread content (any configured model, local ones included) and says whether it is Included or billed; afterwards front lines say where each front stopped and what is next, each with its age, up to 50 written per day, after which the plain front line is shown
+**Then** the setting first lets the person pick which connected agent writes the lines (a subscription, an API key or a local model) and, for the picked agent, names the model that will read the thread content and says whether it is Included or billed; the model is always that agent's fast model, never one the person picks, so the lines do not spend the allowance their work runs on (owner decision 2026-12-13); afterwards front lines say where each front stopped and what is next, each with its age, up to 50 written per day, after which the plain front line is shown
 
 ### AC-19 (US-06) — error
 **Given** AI front lines are on and the summary model fails or is out of usage

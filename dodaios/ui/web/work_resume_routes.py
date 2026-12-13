@@ -78,6 +78,8 @@ class ResumeAllBody(BaseModel):
 
 class SettingsBody(BaseModel):
     ai_front_lines: bool = False
+    #: Which agent writes the lines; the app picks that agent's fast model.
+    ai_agent: str = Field(default="", max_length=64)
 
 
 # --------------------------------------------------------------------- reads
@@ -177,10 +179,20 @@ def get_settings(request: Request) -> dict[str, Any]:
     return _service(request).settings()
 
 
+@router.get("/ai-agents", openapi_extra={"x-jarvis-readonly": True})
+def get_ai_agents(request: Request) -> dict[str, Any]:
+    """Agents that can write front lines now, each with the fast model it uses.
+
+    A plain ``def``: probing subscription logins spawns CLIs, so it runs in
+    the threadpool rather than on the event loop.
+    """
+    return {"agents": _service(request).ai_agents()}
+
+
 @router.put("/settings", openapi_extra={"x-jarvis-dangerous": True})
 def put_settings(body: SettingsBody, request: Request) -> dict[str, Any]:
     """Flip the AI front-lines opt-in; the page shows the disclosure first."""
     try:
-        return _service(request).set_ai_front_lines(body.ai_front_lines)
+        return _service(request).set_ai_front_lines(body.ai_front_lines, body.ai_agent)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

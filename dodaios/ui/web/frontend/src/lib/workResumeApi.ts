@@ -157,10 +157,23 @@ export function fetchWorkResumeSettings(): Promise<WorkResumeSettings> {
   return fetch("/api/work-resume/settings", { cache: "no-store" }).then((r) => json(r, "settings-failed"));
 }
 
-export function putWorkResumeSettings(aiFrontLines: boolean): Promise<WorkResumeSettings> {
+/** An agent that can write front lines; the app picks its fast model. */
+export interface SummaryAgent {
+  id: string;
+  label: string;
+  model: string;
+  billing: string;
+  subscription: boolean;
+}
+
+export function fetchSummaryAgents(): Promise<{ agents: SummaryAgent[] }> {
+  return fetch("/api/work-resume/ai-agents", { cache: "no-store" }).then((r) => json(r, "ai-agents-failed"));
+}
+
+export function putWorkResumeSettings(aiFrontLines: boolean, aiAgent = ""): Promise<WorkResumeSettings> {
   return fetch("/api/work-resume/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ai_front_lines: aiFrontLines }),
+    body: JSON.stringify({ ai_front_lines: aiFrontLines, ai_agent: aiAgent }),
   }).then((r) => json(r, "settings-failed"));
 }

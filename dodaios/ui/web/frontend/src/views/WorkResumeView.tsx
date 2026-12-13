@@ -13,9 +13,9 @@ import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { openWorkFront } from "@/lib/workResumeNav";
 import {
-  concludeFront, fetchResumeAllPreview, fetchWorkResumeSettings, fetchWorkSummary,
+  concludeFront, fetchResumeAllPreview, fetchSummaryAgents, fetchWorkResumeSettings, fetchWorkSummary,
   putWorkResumeSettings, reopenFront, resumeAllFronts, resumeFront,
-  type FrontState, type WorkFront, type WorkResumeSettings, type WorkSummary,
+  type FrontState, type SummaryAgent, type WorkFront, type WorkResumeSettings, type WorkSummary,
 } from "@/lib/workResumeApi";
 import { useEventStore } from "@/store/events";
 
@@ -161,6 +161,8 @@ export function WorkResumeView() {
   const [aiLines, setAiLines] = useState(false);
   const [aiSource, setAiSource] = useState<WorkResumeSettings["ai_front_lines"] | null>(null);
   const [aiDisclosure, setAiDisclosure] = useState(false);
+  const [aiAgents, setAiAgents] = useState<SummaryAgent[] | null>(null);
+  const [aiAgent, setAiAgent] = useState("");
   const [now] = useState(() => Date.now());
 
   const reload = useCallback((refresh = false) => {
@@ -233,9 +235,21 @@ export function WorkResumeView() {
     }
   }, [pushToast, reload, t]);
 
+  const openAiChooser = useCallback(() => {
+    setAiDisclosure(true);
+    setAiAgents(null);
+    fetchSummaryAgents()
+      .then(({ agents }) => {
+        setAiAgents(agents);
+        const current = agents.find((a) => a.id === aiSource?.provider);
+        setAiAgent(current?.id ?? agents[0]?.id ?? "");
+      })
+      .catch(() => setAiAgents([]));
+  }, [aiSource?.provider]);
+
   const toggleAiLines = useCallback(async () => {
     if (!aiLines) {
-      setAiDisclosure(true);
+      openAiChooser();
       return;
     }
     try {
@@ -245,18 +259,21 @@ export function WorkResumeView() {
     } catch {
       pushToast("error", t("work_resume.action_failed"));
     }
-  }, [aiLines, pushToast, t]);
+  }, [aiLines, openAiChooser, pushToast, t]);
 
   const confirmAiLines = useCallback(async () => {
     setAiDisclosure(false);
     try {
-      const s = await putWorkResumeSettings(true);
+      const s = await putWorkResumeSettings(true, aiAgent);
       setAiLines(s.ai_front_lines.enabled);
       setAiSource(s.ai_front_lines);
-    } catch {
-      pushToast("error", t("work_resume.action_failed"));
+    } catch (exc) {
+      pushToast("error", exc instanceof Error ? exc.message : t("work_resume.action_failed"));
     }
-  }, [pushToast, t]);
+  }, [aiAgent, pushToast, t]);
+
+  const chosenAgent = aiAgents?.find((a) => a.id === aiAgent) ?? null;
+  const agentLabel = (id: string) => aiAgents?.find((a) => a.id === id)?.label ?? id;
 
   const openConfirmAll = useCallback(async () => {
     try {
@@ -296,6 +313,17 @@ export function WorkResumeView() {
               />
               {t("work_resume.ai_lines")}
             </label>
+            {aiLines && aiSource && (
+              <button
+                type="button"
+                onClick={openAiChooser}
+                data-testid="work-resume-ai-agent"
+                title={t("work_resume.ai_lines_agent_change")}
+                className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary"
+              >
+                {agentLabel(aiSource.provider)}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void openConfirmAll()}
@@ -435,12 +463,38 @@ export function WorkResumeView() {
             <h3 className="text-sm font-semibold">{t("work_resume.ai_lines_title")}</h3>
             <p className="mt-2 text-sm text-muted-foreground">{t("work_resume.ai_lines_body")}</p>
             <p className="mt-2 text-xs text-muted-foreground">{t("work_resume.ai_lines_limit")}</p>
-            {aiSource && (
+            <label className="mt-3 block text-xs font-medium" htmlFor="work-resume-ai-agent-select">
+              {t("work_resume.ai_lines_agent")}
+            </label>
+            {aiAgents === null ? (
+              <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t("work_resume.ai_lines_agent_loading")}
+              </p>
+            ) : aiAgents.length === 0 ? (
+              <p className="mt-1 text-xs text-muted-foreground">{t("work_resume.ai_lines_agent_none")}</p>
+            ) : (
+              <select
+                id="work-resume-ai-agent-select"
+                value={aiAgent}
+                onChange={(e) => setAiAgent(e.target.value)}
+                data-testid="work-resume-ai-agent-select"
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
+              >
+                {aiAgents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            <p className="mt-1 text-xs text-muted-foreground">{t("work_resume.ai_lines_agent_hint")}</p>
+            {chosenAgent && (
               <p className="mt-2 break-words text-xs text-muted-foreground">
                 {fill(t("work_resume.ai_lines_disclosure"), {
-                  provider: aiSource.provider,
-                  model: aiSource.model,
-                  billing: t(`work_resume.ai_lines_billing_${aiSource.billing}`),
+                  provider: chosenAgent.label,
+                  model: chosenAgent.model,
+                  billing: t(`work_resume.ai_lines_billing_${chosenAgent.billing}`),
                 })}
               </p>
             )}
@@ -455,6 +509,7 @@ export function WorkResumeView() {
               <button
                 type="button"
                 onClick={() => void confirmAiLines()}
+                disabled={!chosenAgent}
                 data-testid="work-resume-ai-lines-confirm"
                 className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
               >
