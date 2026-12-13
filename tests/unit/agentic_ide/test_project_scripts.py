@@ -101,3 +101,9 @@ def test_config_must_resolve_inside_its_project(tmp_path: Path, link_test_file) 
     link = project / "dodaios.json"
     link_test_file(link, external)
     assert load_project_scripts(project).source is None
+
+
+def test_worktree_setup_never_uses_a_relative_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert run_worktree_setup(".").skipped_reason == "invalid_root"
+    assert run_worktree_setup(tmp_path, source_root=".").skipped_reason == "invalid_root"

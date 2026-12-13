@@ -36,6 +36,10 @@ class TestControlPlaneToolsCatalog:
 
 
 class TestProjectReadAndRunAction:
+    @pytest.fixture(autouse=True)
+    def connected_project(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
+
     def test_project_read_returns_scripts_and_git_summary(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -206,3 +210,13 @@ def test_http_project_calls_are_scoped_to_open_folders(tmp_path, monkeypatch):
         "tool": "dodaios_project_read", "arguments": {"folder": str(project)},
     })
     assert result.status_code == 200 and result.json()["folder"] == str(project.resolve())
+
+
+@pytest.mark.parametrize("tool", ["dodaios_project_read", "dodaios_project_run_action"])
+def test_direct_project_tools_require_a_current_folder_grant(tool, tmp_path, monkeypatch):
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [])
+    result = control_plane_mcp.call_control_plane_tool(
+        tool, {"folder": str(tmp_path), "action_id": "unavailable"}
+    )
+    assert result["ok"] is False
+    assert "approved" in result["error"]

@@ -361,8 +361,12 @@ def run_worktree_setup(
     timeout_s: float = _DEFAULT_TIMEOUT_S,
 ) -> WorktreeSetupResult:
     """Copy configured ``copyFiles`` and execute ``setup`` scripts in a new worktree."""
-    wt = Path(worktree_root).expanduser()
-    src = Path(source_root).expanduser() if source_root is not None else wt
+    wt = Path(worktree_root)
+    src = Path(source_root) if source_root is not None else wt
+    # Setup receives absolute directories from the authorized checkout operation.
+    # An empty, relative or user-relative value must never select the process cwd.
+    if not wt.is_absolute() or not src.is_absolute():
+        return WorktreeSetupResult(skipped_reason="invalid_root")
     cfg = load_project_scripts(wt)
     if cfg.source is None and source_root is not None:
         cfg = load_project_scripts(src)

@@ -15,7 +15,10 @@ def approved_path(
     the current process directory nor a request's working directory grants access.
     """
     try:
-        path = Path(raw).expanduser()
+        path = Path(raw)
+        # Expand only the current user's home. Never look up named accounts.
+        if path.parts[:1] == ("~",):
+            path = Path.home().joinpath(*path.parts[1:])
     except (ValueError, RuntimeError, OSError):
         return None  # Unknown home or malformed path.
     if not path.is_absolute() or ".." in path.parts:

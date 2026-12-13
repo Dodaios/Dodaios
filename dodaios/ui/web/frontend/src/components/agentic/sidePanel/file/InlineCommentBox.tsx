@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Bold, Code, FileDiff, Italic, List, MessageSquareCode, Pencil, Trash2 } from "lucide-react";
 
-import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { formatLineRange, shortCommentFileName, type FileReviewComment } from "./fileComments";
@@ -226,7 +227,17 @@ export function InlineCommentComposer({
               className="min-h-[84px] rounded-md border border-border/50 bg-background/50 px-2.5 py-2 text-xs leading-5 text-foreground"
             >
               {text.trim() ? (
-                <ChatMarkdown text={text} />
+                <ReactMarkdown
+                  skipHtml
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    // A draft shows formatting without opening resources or invoking chat tools.
+                    a: ({ children }) => <span className="underline">{children}</span>,
+                    img: ({ alt }) => <span>{alt}</span>,
+                  }}
+                >
+                  {text}
+                </ReactMarkdown>
               ) : (
                 <span className="text-muted-foreground">{t("ide_side_panel.file_comments.nothing_to_preview")}</span>
               )}

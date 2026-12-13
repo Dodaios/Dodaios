@@ -24,6 +24,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat.thread_visuals import VISUAL_TOKENS
 from dodaios.agentic_ide import git_ops, project_scripts
+from dodaios.agentic_ide.thread_folders import allowed_thread_folder
 
 log = logging.getLogger(__name__)
 
@@ -339,13 +340,9 @@ def project_read(folder: str) -> dict[str, Any]:
     raw = str(folder or "").strip()
     if not raw:
         raise ValueError("'folder' argument is required.")
-    root = Path(raw).expanduser()
-    if not root.is_dir():
-        return {
-            "ok": False,
-            "folder": str(root),
-            "error": f"Folder does not exist: {root}",
-        }
+    root = allowed_thread_folder(raw)
+    if root is None:
+        return {"ok": False, "error": "Folder does not exist or is not approved."}
     cfg = project_scripts.load_project_scripts(root)
     return {
         "ok": cfg.error is None,
@@ -364,13 +361,12 @@ def project_run_action(folder: str, action_id: str) -> dict[str, Any]:
         raise ValueError("'folder' argument is required.")
     if not raw_action:
         raise ValueError("'action_id' argument is required.")
-    root = Path(raw_folder).expanduser()
-    if not root.is_dir():
+    root = allowed_thread_folder(raw_folder)
+    if root is None:
         return {
             "ok": False,
-            "folder": str(root),
             "action_id": raw_action,
-            "error": f"Folder does not exist: {root}",
+            "error": "Folder does not exist or is not approved.",
         }
     try:
         res = project_scripts.run_project_action(root, raw_action)

@@ -555,13 +555,18 @@ def worktree_path(main_root: Path, branch: str) -> Path:
 
 def _new_worktree_target(root: Path, branch: str) -> Path:
     """Create checkouts only in the repository's own worktree directory."""
+    from dodaios.platform.approved_paths import approved_path
+
     try:
-        parent = root.resolve(strict=True) / WORKTREE_DIR
-        resolved_parent = parent.resolve()
-        target = worktree_path(root, branch).resolve()
+        checkout = root.resolve(strict=True)
     except (OSError, RuntimeError, ValueError) as exc:
         raise GitError("Cannot resolve the worktree directory.", code="invalid") from exc
-    if resolved_parent != parent or target.parent != parent:
+    parent = checkout / WORKTREE_DIR
+    proposed = worktree_path(checkout, branch)
+    if proposed.parent != parent:
+        raise GitError("Invalid worktree directory.", code="invalid")
+    target = approved_path(proposed, (checkout,), allow_missing=True)
+    if target is None or target != proposed:
         raise GitError("Invalid worktree directory.", code="invalid")
     return target
 
