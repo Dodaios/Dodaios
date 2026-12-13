@@ -237,6 +237,22 @@ class ClientAudio:
         verdict = await asyncio.to_thread(_holds_connection, self._owner, port, self._port)
         return verdict is False
 
+    async def _next_microphone_frame(self, queue: asyncio.Queue[bytes]) -> bytes:
+        try:
+            async with asyncio.timeout(_MIC_GAP):
+                pcm = await queue.get()
+        except TimeoutError:
+            # A busy loop can wake the timeout and capture together. Give
+            # pending capture callbacks a turn before inserting 100 ms of
+            # synthetic silence in the middle of continuous speech.
+            await asyncio.sleep(0)
+            if queue.empty():
+                return _SILENCE
+            pcm = queue.get_nowait()
+        if self._mic is queue:
+            self._queued_bytes -= len(pcm)
+        return pcm
+
     async def _serve_microphone(self, writer: asyncio.StreamWriter) -> None:
         queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=_MIC_QUEUE)
         self._mic = queue
@@ -245,13 +261,7 @@ class ClientAudio:
         log.info("Call audio: the client takes the microphone from the app")
         try:
             while True:
-                try:
-                    async with asyncio.timeout(_MIC_GAP):
-                        pcm = await queue.get()
-                        if self._mic is queue:
-                            self._queued_bytes -= len(pcm)
-                except TimeoutError:  # nothing was recorded: the line carries silence
-                    pcm = _SILENCE
+                pcm = await self._next_microphone_frame(queue)
                 writer.write(pcm)
                 await writer.drain()
         finally:

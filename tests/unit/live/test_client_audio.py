@@ -138,6 +138,20 @@ async def test_what_was_recorded_before_the_client_listened_is_not_kept(served):
     assert await client.heard_voice() == tone(0.01, 2000)
 
 
+async def test_a_capture_callback_ready_with_the_timeout_precedes_silence(served, monkeypatch):
+    audio, _speaker, _client = served
+    queue = asyncio.Queue()
+    audio._mic = queue
+    monkeypatch.setattr(client_audio, "_MIC_GAP", 0)
+    frame = tone(0.01, 1000)
+    pending = asyncio.create_task(audio._next_microphone_frame(queue))
+    await asyncio.sleep(0)
+    asyncio.get_running_loop().call_soon(audio.feed, frame)
+    assert await pending == frame
+    assert audio._queued_bytes == 0
+    assert await audio._next_microphone_frame(queue) == bytes(3200)
+
+
 async def test_one_second_of_desktop_frames_survives_a_busy_reader(served):
     audio, _speaker, client = served
     await client.open_microphone()
