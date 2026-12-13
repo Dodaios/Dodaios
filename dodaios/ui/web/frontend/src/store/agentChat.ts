@@ -1,6 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
+import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 import { handleAgentChatClose, tryOpenAgentChatSocket } from "./agentChatSocket";
@@ -1292,23 +1293,17 @@ export function createAgentChatStore(
           // `turn_started` cleared the mark, and one set now would keep the
           // finished turn "working" for the whole grace (stop control and
           // spinner up to a minute after the answer).
+          const promptedAt = Date.now();
           const started = Boolean(sent.turn_id) && get().activeSessionId === sid
             && !turnsBefore.has(sent.turn_id)
             && get().timeline.items.some((item) => item.type === "turn" && item.id === sent.turn_id);
-          if (!started) sentAt.set(sid, Date.now());
-          if (get().activeSessionId === sid) {
-            set((state) => {
-              const active = state.activeSession ? aligned(state.activeSession, state.timeline) : null;
-              const sessions = state.sessions.map((row) => row.session_id === sid ? aligned(row, state.timeline) : row);
-              return {
-                activeSession: active,
-                ...(sessions.some((row, index) => row !== state.sessions[index]) ? { sessions } : {}),
-              };
-            });
-          }
+          if (!started) sentAt.set(sid, promptedAt);
+          set((state) => patchPromptedSessions(state, sid, promptedAt, (row) => aligned(row, state.timeline)));
           announceRunning(sid, true);
           if (surface === "jarvis") writeDraft(DRAFT_KEY, st.draft);
-          if (get().activeSessionId === sid) void get().loadSessions();
+          invalidateAgentChatSessions();
+          void get().loadSessions();
+          tellPeers(peer, (other) => other.refresh());
           return isVisible() ? "sent" as const : "stale" as const;
         } catch (err) {
           // The composer puts the words back in the box; the chat does not keep a copy.
@@ -1466,18 +1461,20 @@ export function createAgentChatStore(
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, patch.draft);
         }
         const sid = st.activeSessionId;
+        const prompted = isPromptEvent(event);
+        const promptedAt = prompted ? (event.ts_ms || Date.now()) : 0;
         if (sid && event.kind === "turn_started") sentAt.delete(sid);
         const isPureDelta =
           (event.kind === "text_delta" || event.kind === "reasoning_delta") && !tl.sessionPatch;
         if (sid && !isPureDelta) {
           if (session && session.session_id === sid) {
-            const next = aligned(session, tl);
+            const next = aligned(bumpSessionMessageMs(session, promptedAt), tl);
             if (next !== session) patch.activeSession = next;
           }
           const sessions = st.sessions.map((row) => {
             if (row.session_id !== sid) return row;
             const updated = surface === "agent" && tl.sessionPatch ? { ...row, ...tl.sessionPatch } : row;
-            return aligned(updated, tl);
+            return aligned(bumpSessionMessageMs(updated, promptedAt), tl);
           });
           if (sessions.some((row, index) => row !== st.sessions[index])) patch.sessions = sessions;
         }
@@ -1487,12 +1484,12 @@ export function createAgentChatStore(
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
-        // Reload lists on turn end, clear, user message, or deferred question open/close.
-        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED || event.kind === "question_required" || event.kind === "question_resolved") {
+        // Reload lists on turn end, clear, prompt message, or deferred question open/close.
+        if (event.kind === "turn_finished" || prompted || event.kind === CONVERSATION_CLEARED || event.kind === "question_required" || event.kind === "question_resolved") {
           invalidateAgentChatSessions();
           void st.loadSessions();
           // Notify sibling stores on this surface; one shared request serves them.
-          if (event.kind !== "user_message") tellPeers(peer, (other) => other.refresh());
+          tellPeers(peer, (other) => other.refresh());
         }
       },
 
