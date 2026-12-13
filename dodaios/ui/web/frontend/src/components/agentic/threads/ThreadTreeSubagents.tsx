@@ -63,8 +63,20 @@ export function ThreadTreeSubagents({ rows, openId, threadTitle, onOpen }: {
         {depth > 0 && <span aria-hidden style={{ left: 32 + (depth - 1) * INDENT + 6 }}
           className="pointer-events-none absolute top-0 h-1/2 w-2 rounded-bl-md border-b border-l border-border" />}
         <SubagentMark status={row.status} waiting={row.waiting} />
-        {/* The sidebar is narrow: the name gets the room, the agent type is in the tooltip. */}
+        {/* The sidebar is narrow: the name gets the room, the status sits quietly on the right. */}
         <span className={cn("min-w-0 flex-1 truncate", running && !row.waiting && !selected && "live-tool-shine")}>{row.title}</span>
+        <span data-testid="thread-tree-subagent-status" className={cn(
+          "shrink-0 text-[10.5px] font-normal",
+          row.waiting && running && "text-warning",
+          !row.waiting && running && "text-foreground-secondary",
+          row.status === "done" && "text-success/80",
+          row.status === "failed" && "text-destructive/80",
+          row.status === "stopped" && "text-muted-foreground/70",
+        )}>
+          {row.waiting && running
+            ? t("ide_threads.waiting_approval")
+            : t(`ide_threads.sub_status_${row.status}`)}
+        </span>
       </button>;
     })}
     {hidden > 0 || (all && rows.length > FOLDED_ROWS + 1)

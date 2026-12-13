@@ -287,3 +287,66 @@ def test_subagents_route_deduplicates_concurrent_discovery(tmp_path: Path, monke
     assert calls == 1
     assert r1 == r2
     assert r1["agents"][0]["thread_id"] == CHILD
+
+
+def test_summary_mode_and_single_thread_filter_with_large_output(tmp_path: Path) -> None:
+    from dodaios.agent_chat.subagent_transcripts import clear_rollout_cache
+
+    clear_rollout_cache()
+    _write(
+        tmp_path,
+        CHILD,
+        [
+            _meta(CHILD, PARENT, start=1, path="/root/campus"),
+            _item(1, {"type": "task_started"}, kind="event_msg"),
+            _item(2, {"model": "gpt-6.3-astra"}, kind="turn_context"),
+            _item(
+                3,
+                {
+                    "type": "custom_tool_call",
+                    "name": "render_shot",
+                    "call_id": "big1",
+                    "input": "{}",
+                },
+            ),
+            _item(
+                4,
+                {
+                    "type": "custom_tool_call_output",
+                    "call_id": "big1",
+                    "output": "A" * 100_000,
+                },
+            ),
+            _item(
+                5,
+                {"type": "task_complete", "last_agent_message": "Rendered."},
+                kind="event_msg",
+            ),
+        ],
+    )
+    _write(
+        tmp_path,
+        GRANDCHILD,
+        [
+            _meta(GRANDCHILD, CHILD, start=1, path="/root/campus/sub"),
+            _item(1, {"type": "task_started"}, kind="event_msg"),
+        ],
+    )
+
+    summaries = codex_subagents(
+        PARENT, since_ms=_an_hour_ago_ms(), homes=[tmp_path], include_events=False
+    )
+    assert [(a.thread_id, a.status, a.model, len(a.events)) for a in summaries] == [
+        (CHILD, "done", "gpt-6.3-astra", 0),
+        (GRANDCHILD, "running", "", 0),
+    ]
+    assert summaries[0].summary == "Rendered."
+
+    single = codex_subagents(
+        PARENT, since_ms=_an_hour_ago_ms(), homes=[tmp_path], include_events=True, thread_id=CHILD
+    )
+    assert [a.thread_id for a in single] == [CHILD]
+    assert any(
+        ev["kind"] == "tool_result" and ev["payload"]["call_id"] == "big1"
+        for ev in single[0].events
+    )

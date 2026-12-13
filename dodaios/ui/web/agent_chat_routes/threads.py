@@ -245,9 +245,7 @@ async def handover_session(
     )
 
     if not is_cloud_target(computer_id):
-        base_cwd = await asyncio.to_thread(
-            _r.chat_working_folder, svc, source.surface, base_cwd
-        )
+        base_cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, base_cwd)
     if body.mode == "new_thread":
         cwd = (
             await _handover_worktree_cwd(base_cwd, source.title, body.name)
@@ -330,7 +328,9 @@ async def get_session(
     return {"session": d, "events": events}
 
 
-_SUBAGENT_DISCOVERY_INFLIGHT: dict[tuple[str, str, str], asyncio.Task[list[dict[str, Any]]]] = {}
+_SUBAGENT_DISCOVERY_INFLIGHT: dict[
+    tuple[str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+] = {}
 
 
 @router.get(
@@ -338,7 +338,12 @@ _SUBAGENT_DISCOVERY_INFLIGHT: dict[tuple[str, str, str], asyncio.Task[list[dict[
     summary="The sub-agents a coding agent spawned, read from the CLI's own session files",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
+async def list_subagents(
+    session_id: str,
+    request: Request,
+    summary: bool = False,
+    thread_id: str | None = None,
+) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
     CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
@@ -359,7 +364,8 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
-    key = (runner, parent, account)
+    target = (thread_id or "").strip()
+    key = (runner, parent, account, summary, target)
     task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
     if task is None or task.done():
 
@@ -367,7 +373,12 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
             # Reading session transcripts is file / SQLite work: off the event loop.
             discovered = await asyncio.to_thread(
                 lambda: discover_subagents(
-                    runner, parent, since_ms=since, account_id=account or None
+                    runner,
+                    parent,
+                    since_ms=since,
+                    account_id=account or None,
+                    include_events=not summary,
+                    thread_id=target or None,
                 )
             )
             return [agent.to_dict() for agent in discovered]
@@ -395,9 +406,7 @@ async def _maybe_probe_breakdown(
     needs_probe = detail or (recorded is not None and not recorded.get("window"))
     if not vendor or not needs_probe:
         return None
-    found = await asyncio.to_thread(
-        context_window.find_session_file, vendor, session.account_id
-    )
+    found = await asyncio.to_thread(context_window.find_session_file, vendor, session.account_id)
     if not found:
         return None
     breakdown = await context_window.probe_breakdown(

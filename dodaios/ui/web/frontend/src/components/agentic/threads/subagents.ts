@@ -311,9 +311,25 @@ export interface DiscoveredAgent {
   events: AgentChatEvent[];
 }
 
+export interface FetchDiscoveredOptions {
+  signal?: AbortSignal;
+  /** Return metadata and live status only, omitting full event transcripts. */
+  summary?: boolean;
+  /** Return only the sub-agent matching this vendor thread id. */
+  threadId?: string;
+}
+
 /** The sub-agents a thread's CLI filed on its own; empty for a CLI that streams them. */
-export async function fetchDiscoveredAgents(sessionId: string, signal?: AbortSignal): Promise<DiscoveredAgent[]> {
-  const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents`, { signal });
+export async function fetchDiscoveredAgents(
+  sessionId: string,
+  options?: AbortSignal | FetchDiscoveredOptions,
+): Promise<DiscoveredAgent[]> {
+  const opts: FetchDiscoveredOptions = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+  const params = new URLSearchParams();
+  if (opts.summary) params.set("summary", "true");
+  if (opts.threadId) params.set("thread_id", opts.threadId);
+  const query = params.size ? `?${params.toString()}` : "";
+  const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents${query}`, { signal: opts.signal });
   if (!res.ok) throw new Error(`sub-agents unavailable (${res.status})`);
   const body = (await res.json()) as { agents?: DiscoveredAgent[] };
   return Array.isArray(body.agents) ? body.agents : [];
@@ -329,15 +345,47 @@ function pathTitle(path: string): string {
   return tail.replace(/[_-]+/g, " ").trim();
 }
 
-/** A discovered agent's own steps, folded by the same reducer as the thread. */
+const BLOCKS_CACHE = new WeakMap<AgentChatEvent[], TurnBlock[]>();
+
+/** A discovered agent's own steps, folded by the same reducer as the thread (memoized per event array). */
 function discoveredBlocks(agent: DiscoveredAgent): TurnBlock[] {
+  if (!agent.events.length) return [];
+  const cached = BLOCKS_CACHE.get(agent.events);
+  if (cached) return cached;
   const scratch = "discovered";
   const events: AgentChatEvent[] = [
     { seq: 0, ts_ms: agent.started_ms, kind: "turn_started", payload: { turn_id: scratch } } as AgentChatEvent,
     ...agent.events.map((event) => ({ ...event, seq: 0, payload: { ...event.payload, turn_id: scratch } })),
   ];
   const turn = reduceEvents(EMPTY_TIMELINE, events).items.find((item): item is TurnItem => item.type === "turn");
-  return turn?.blocks ?? [];
+  const blocks = turn?.blocks ?? [];
+  BLOCKS_CACHE.set(agent.events, blocks);
+  return blocks;
+}
+
+/** Combine lightweight summary rows with any full per-agent transcripts already loaded. */
+export function combineDiscoveredAgents(
+  summaries: readonly DiscoveredAgent[],
+  fullByThread: ReadonlyMap<string, DiscoveredAgent>,
+): DiscoveredAgent[] {
+  const seen = new Set<string>();
+  const merged = summaries.map((row) => {
+    seen.add(row.thread_id);
+    const full = fullByThread.get(row.thread_id);
+    if (!full) return row;
+    return {
+      ...row,
+      ...full,
+      status: full.updated_ms >= row.updated_ms ? full.status : row.status,
+      summary: full.summary || row.summary,
+      model: full.model || row.model,
+      events: full.events.length ? full.events : row.events,
+    };
+  });
+  for (const [tid, full] of fullByThread) {
+    if (!seen.has(tid)) merged.push(full);
+  }
+  return merged;
 }
 
 function findThread(blocks: TurnBlock[], threadId: string): boolean {

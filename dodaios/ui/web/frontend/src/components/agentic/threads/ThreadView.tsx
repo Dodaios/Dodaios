@@ -28,7 +28,7 @@ import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
-import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTimeline, type DiscoveredAgent } from "./subagents";
+import { combineDiscoveredAgents, fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTimeline, type DiscoveredAgent } from "./subagents";
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
@@ -48,6 +48,21 @@ const OVERVIEW_GAP_PX = 12;
 const OVERVIEW_MIN_HEIGHT_PX = 160;
 /** Fallback when an older catalog omits `subagent_discovery` on provider rows. */
 const DISCOVERY_FALLBACK_RUNNERS = new Set(["codex-cli", "agy-cli", "opencode-cli", "grok-cli"]);
+/** In-memory cache of discovered sub-agent summaries and loaded transcripts per session. */
+interface DiscoveredSessionCache {
+  summaries: DiscoveredAgent[];
+  full: Map<string, DiscoveredAgent>;
+}
+const DISCOVERED_CACHE = new Map<string, DiscoveredSessionCache>();
+
+function getDiscoveredCache(sessionId: string): DiscoveredSessionCache {
+  let entry = DISCOVERED_CACHE.get(sessionId);
+  if (!entry) {
+    entry = { summaries: [], full: new Map() };
+    DISCOVERED_CACHE.set(sessionId, entry);
+  }
+  return entry;
+}
 
 /**
  * The IDE's thread layout: one conversation with a coding agent at a time.
@@ -107,8 +122,12 @@ export function ThreadView({ onScreen, column }: {
   const setOpenAgent = useCallback((id: string | null) => {
     if (ownSessionId) useThreadSubagentsStore.getState().openAgent(ownSessionId, id);
   }, [ownSessionId]);
-  // Sub-agents the CLI filed on its own (Codex), read for the open thread.
-  const [discovered, setDiscovered] = useState<{ sessionId: string; agents: DiscoveredAgent[] } | null>(null);
+  // Sub-agents the CLI filed on its own (Codex, Antigravity, OpenCode, Grok), cached per session.
+  const [discovered, setDiscovered] = useState<{ sessionId: string; agents: DiscoveredAgent[] } | null>(() => {
+    const id = selection.sessionId;
+    const cached = id ? DISCOVERED_CACHE.get(id) : undefined;
+    return id && cached ? { sessionId: id, agents: combineDiscoveredAgents(cached.summaries, cached.full) } : null;
+  });
   const projectAnchor = useRef<HTMLButtonElement | null>(null);
   // The draft whose first message is on its way: its session belongs to this project.
   const startingIn = useRef<string | null>(null);
@@ -310,25 +329,35 @@ export function ThreadView({ onScreen, column }: {
   const discoversSubagents = Boolean(
     session && (sessionRow?.subagent_discovery ?? DISCOVERY_FALLBACK_RUNNERS.has(sessionRunner)),
   );
+  // Tier 1: instant lightweight summary (`?summary=true`, ~10 KB) for names and live working/done status.
   useEffect(() => {
     const id = selection.sessionId;
     if (!discoversSubagents || !id || !onScreen) {
       setDiscovered((prev) => (prev && prev.sessionId !== id ? null : prev));
       return;
     }
+    const cached = DISCOVERED_CACHE.get(id);
+    if (cached && cached.summaries.length) {
+      setDiscovered({ sessionId: id, agents: combineDiscoveredAgents(cached.summaries, cached.full) });
+    }
     let stopped = false;
     let timer: number | undefined;
     let controller: AbortController | null = null;
     const schedule = () => {
       if (stopped || !running) return;
-      timer = window.setTimeout(load, 4000);
+      timer = window.setTimeout(() => load(false), 3000);
     };
-    const load = () => {
-      if (stopped || controller || (running && (isWindowPaused() || document.hidden))) return;
+    const load = (immediate: boolean) => {
+      if (stopped || controller || (!immediate && running && (isWindowPaused() || document.hidden))) return;
       if (timer !== undefined) window.clearTimeout(timer);
       controller = new AbortController();
-      fetchDiscoveredAgents(id, controller.signal)
-        .then((agents) => { if (!stopped) setDiscovered({ sessionId: id, agents }); })
+      fetchDiscoveredAgents(id, { summary: true, signal: controller.signal })
+        .then((summaries) => {
+          if (stopped) return;
+          const entry = getDiscoveredCache(id);
+          entry.summaries = summaries;
+          setDiscovered({ sessionId: id, agents: combineDiscoveredAgents(entry.summaries, entry.full) });
+        })
         // A failed read leaves the cards the stream reported; the next poll or visit tries again.
         .catch((error: unknown) => {
           if (error instanceof DOMException && error.name === "AbortError") return;
@@ -339,9 +368,9 @@ export function ThreadView({ onScreen, column }: {
           schedule();
         });
     };
-    load();
+    load(true);
     const unsubActivity = running ? subscribeWindowActivity(() => {
-      if (!isWindowPaused() && !document.hidden) load();
+      if (!isWindowPaused() && !document.hidden) load(false);
     }) : undefined;
     return () => {
       stopped = true;
@@ -361,6 +390,51 @@ export function ThreadView({ onScreen, column }: {
   const agents = useMemo(() => listSubagents(items), [items]);
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const agent = agentPath.length ? agentPath[agentPath.length - 1] : null;
+  const openThreadId = agent?.block.subagent?.threadId || "";
+  const openAgentRunning = agent?.status === "running";
+  // Tier 2: on-demand full transcript (`?thread_id=...`) for the single sub-agent currently open.
+  useEffect(() => {
+    const id = selection.sessionId;
+    if (!discoversSubagents || !id || !onScreen || !openThreadId) return;
+    let stopped = false;
+    let timer: number | undefined;
+    let controller: AbortController | null = null;
+    const keepPolling = running || openAgentRunning;
+    const schedule = () => {
+      if (stopped || !keepPolling) return;
+      timer = window.setTimeout(() => load(false), 3000);
+    };
+    const load = (immediate: boolean) => {
+      if (stopped || controller || (!immediate && keepPolling && (isWindowPaused() || document.hidden))) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      controller = new AbortController();
+      fetchDiscoveredAgents(id, { threadId: openThreadId, signal: controller.signal })
+        .then((fetched) => {
+          if (stopped || !fetched.length) return;
+          const entry = getDiscoveredCache(id);
+          for (const item of fetched) entry.full.set(item.thread_id, item);
+          setDiscovered({ sessionId: id, agents: combineDiscoveredAgents(entry.summaries, entry.full) });
+        })
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === "AbortError") return;
+          console.debug("thread sub-agent transcript unavailable", error);
+        })
+        .finally(() => {
+          controller = null;
+          schedule();
+        });
+    };
+    load(true);
+    const unsubActivity = keepPolling ? subscribeWindowActivity(() => {
+      if (!isWindowPaused() && !document.hidden) load(false);
+    }) : undefined;
+    return () => {
+      stopped = true;
+      controller?.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
+      unsubActivity?.();
+    };
+  }, [discoversSubagents, selection.sessionId, onScreen, openThreadId, running, openAgentRunning]);
   const agentItems = useMemo(() => (agent ? subagentTimeline(agent) : []), [agent]);
   const userCount = timeline.items.filter((item) => item.type === "user").length;
 
