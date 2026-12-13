@@ -26,6 +26,7 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
       this.webContents = Object.assign(new EventEmitter(), {
         ipc: new EventEmitter(),
         invalidate: () => {},
+        setBackgroundThrottling: (throttle) => { this.throttled = throttle; },
         send: (name, value, ticket) => origins.push([name, value, ticket]),
       });
     }
@@ -57,9 +58,11 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   assert.deepEqual(events, []);
   win.webContents.ipc.emit("dodaios:bar-ready");
   assert.deepEqual(events, [], "a window handle is not proof of a painted chat");
+  assert.equal(win.throttled, false);
   if (process.platform === "win32") assert.equal(win.options.transparent, false);
   win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
   assert.deepEqual(events, [true]);
+  assert.equal(win.throttled, true);
   assert.equal(win.bounds.x + origins[0][1].x, 120);
   win.hide();
   assert.equal(openBarChat({ ...input, anchor: { ...input.anchor, x: 720 } }).already_open, true);

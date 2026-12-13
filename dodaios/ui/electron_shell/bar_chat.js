@@ -57,6 +57,9 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   function releaseBar() {
     generation++;
     clearTimeout(paintTimeout);
+    if (!win.isDestroyed() && !win.webContents.isDestroyed?.()) {
+      win.webContents.setBackgroundThrottling?.(true);
+    }
     setVisible(false);
   }
   function setVisible(next) {
@@ -71,6 +74,9 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
     if (!win.isVisible() || !visible) {
       const { bounds, origin } = locate(screen, rect, win.getSize());
       win.setBounds(bounds);
+      // A hidden Chromium renderer may suspend animation frames. Let the
+      // initial frame run even when another app owns keyboard focus.
+      win.webContents.setBackgroundThrottling?.(false);
       if (!win.isVisible()) win.show();
       const ticket = ++generation;
       clearTimeout(paintTimeout);
@@ -96,6 +102,7 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   const fallback = setTimeout(reveal, 5000);
   win.webContents.ipc.on("dodaios:bar-ready", () => {
     if (!ready) reveal();
+    else if (!visible && win.isVisible()) win.expandFromBar(current);
   });
   win.webContents.on("did-finish-load", () => {
     inject(win.webContents, false);
@@ -104,6 +111,7 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   win.webContents.ipc.on("dodaios:bar-painted", (_event, ticket) => {
     if (ticket !== generation || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
     clearTimeout(paintTimeout);
+    win.webContents.setBackgroundThrottling?.(true);
     setVisible(true);
   });
   win.on("hide", releaseBar);
