@@ -76,6 +76,24 @@ def _windows_batch_arg_error(binary_name: str, parts: list[str]) -> str | None:
     return None
 
 
+def _split_command(command: str, *, posix: bool | None = None) -> list[str]:
+    """Split a CLI command string into argv tokens.
+
+    On Windows (``posix=False``), ``shlex.split`` preserves backslashes inside
+    paths at the cost of leaving enclosing quotes on tokens (e.g.
+    ``'"Hello world"'``). Strip matching outer single or double quotes when
+    splitting in non-POSIX mode so arguments reach the child cleanly.
+    """
+    use_posix = (sys.platform != "win32") if posix is None else posix
+    parts = shlex.split(command, posix=use_posix)
+    if not use_posix:
+        parts = [
+            a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in ('"', "'") else a
+            for a in parts
+        ]
+    return parts
+
+
 class CliTool:
     def __init__(
         self,
@@ -105,12 +123,12 @@ class CliTool:
                 },
                 "timeout_s": {
                     "type": "number",
-                    "description": "Maximale Laufzeit in Sekunden (default 60).",
+                    "description": "Maximum runtime in seconds (default 60).",
                     "default": DEFAULT_TIMEOUT_S,
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Arbeitsverzeichnis (optional).",
+                    "description": "Working directory (optional).",
                     "default": "",
                 },
             },
@@ -144,7 +162,7 @@ class CliTool:
         cwd = args.get("cwd") or None
 
         if not command:
-            return ToolResult(success=False, output=None, error="command fehlt")
+            return ToolResult(success=False, output=None, error="command is required")
         if not command.split(maxsplit=1)[0] == self._spec.binary_name:
             return ToolResult(
                 success=False,
@@ -156,7 +174,7 @@ class CliTool:
             )
 
         try:
-            parts = shlex.split(command, posix=(sys.platform != "win32"))
+            parts = _split_command(command)
         except ValueError as exc:
             return ToolResult(success=False, output=None, error=f"parse error: {exc}")
         if not parts:
@@ -209,13 +227,13 @@ class CliTool:
                 await proc.wait()
                 self._usage.record_failure(
                     row_id,
-                    error=f"Timeout nach {timeout_s}s",
+                    error=f"Timeout after {timeout_s}s",
                     finished_at_ms=int(time.time() * 1000),
                 )
                 return ToolResult(
                     success=False,
                     output=None,
-                    error=f"Timeout nach {timeout_s}s",
+                    error=f"Timeout after {timeout_s}s",
                 )
         except FileNotFoundError as exc:
             self._usage.record_failure(

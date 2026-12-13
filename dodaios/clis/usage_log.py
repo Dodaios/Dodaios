@@ -88,7 +88,8 @@ class UsageLog:
         cwd: str | None = None,
         started_at_ms: int,
     ) -> int:
-        args_preview = full_command[:200]
+        scrubbed_command = scrub_secrets(full_command)
+        args_preview = scrubbed_command[:200]
         with self._write_cursor() as cur:
             cur.execute(
                 """
@@ -98,7 +99,7 @@ class UsageLog:
                     duration_ms, caller, started_at, finished_at, cwd
                 ) VALUES (?, ?, ?, ?, NULL, 0, 0, NULL, NULL, ?, ?, NULL, ?)
                 """,
-                (trace_id, cli_name, full_command, args_preview, caller, started_at_ms, cwd),
+                (trace_id, cli_name, scrubbed_command, args_preview, caller, started_at_ms, cwd),
             )
             return int(cur.lastrowid or 0)
 

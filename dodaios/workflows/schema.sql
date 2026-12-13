@@ -10,10 +10,11 @@ CREATE TABLE IF NOT EXISTS workflows (
     created_at_ns   INTEGER NOT NULL,
     created_by      TEXT NOT NULL DEFAULT 'user',
     trigger_type    TEXT NOT NULL,          -- 'manual' | 'cron'
-    cron_expression TEXT,                   -- NULL wenn manual
+    cron_expression TEXT,                   -- NULL when manual
+    cron_timezone   TEXT,                   -- NULL when manual ('local' or IANA zone)
     last_run_at_ns  INTEGER,
     last_run_state  TEXT,                   -- 'completed' | 'failed' | NULL
-    next_run_at_ns  INTEGER                 -- fuer cron, sonst NULL
+    next_run_at_ns  INTEGER                 -- for cron, else NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_workflows_enabled

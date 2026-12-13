@@ -13,12 +13,15 @@ owner dropped it), ``expired`` (nobody looked in time), ``silent``.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
+
+log = logging.getLogger(__name__)
 
 KINDS: Final[tuple[str, ...]] = ("meeting_invite", "mail_reply", "ci_failure")
 PREPARED: Final[str] = "prepared"
@@ -80,7 +83,8 @@ class PreparedItem:
 def _item(row: tuple[Any, ...]) -> PreparedItem:
     try:
         body = json.loads(row[6])
-    except ValueError:  # an unreadable body is shown empty, never raised
+    except ValueError as exc:
+        log.warning("prepared items: unreadable body JSON for %s: %s", row[0], exc)
         body = {}
     return PreparedItem(
         id=row[0], kind=row[1], event_id=row[2], source=row[3], thread_key=row[4], title=row[5],

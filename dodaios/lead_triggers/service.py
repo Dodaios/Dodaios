@@ -116,11 +116,15 @@ class TriggerService:
     # ------------------------------------------------------------ persistence
 
     async def settings(self) -> TriggerSettings:
-        try:
-            raw = await self._store.get_meta(META_SETTINGS, "")
-            settings = TriggerSettings.from_dict(json.loads(raw))
-        except ValueError:  # nothing saved yet, or unreadable: the defaults
+        raw = await self._store.get_meta(META_SETTINGS, "")
+        if not raw:
             settings = TriggerSettings()
+        else:
+            try:
+                settings = TriggerSettings.from_dict(json.loads(raw))
+            except ValueError as exc:
+                log.warning("lead triggers: corrupt stored settings, using defaults: %s", exc)
+                settings = TriggerSettings()
         self.agent_address = settings.agent_address
         return settings
 
@@ -132,10 +136,15 @@ class TriggerService:
 
     async def _load(self) -> dict[str, Any]:
         if self._state is None:
-            try:
-                raw = json.loads(await self._store.get_meta(META_STATE, ""))
-            except ValueError:  # a fresh install has no state yet
-                raw = {}
+            raw_text = await self._store.get_meta(META_STATE, "")
+            if not raw_text:
+                raw: Any = {}
+            else:
+                try:
+                    raw = json.loads(raw_text)
+                except ValueError as exc:
+                    log.warning("lead triggers: corrupt stored state, resetting: %s", exc)
+                    raw = {}
             raw = raw if isinstance(raw, dict) else {}
             self._state = {
                 "counts": dict(raw.get("counts") or {}),
@@ -286,8 +295,14 @@ class TriggerService:
             while state["pending"] and settings.policies:
                 batch = state["pending"][:BATCH]
                 events = [TriggerEvent.from_dict(p["event"]) for p in batch]
+                handbacks = [
+                    (str(p.get("handed_back_by") or ""), str(p.get("handback_reason") or ""))
+                    for p in batch
+                ]
                 try:
-                    answer = await self._seat(build_prompt(settings.policies, events))
+                    answer = await self._seat(
+                        build_prompt(settings.policies, events, handbacks=handbacks)
+                    )
                 except Exception:  # noqa: BLE001 - a seat failure waits, never falls back to a key
                     log.info("lead triggers: seat failed, candidates wait", exc_info=True)
                     answer = None

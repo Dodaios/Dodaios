@@ -126,11 +126,15 @@ class MCPRegistry:
         for name, entry in servers_block.items():
             if not isinstance(entry, dict):
                 continue
-            transport = entry.get("transport", "stdio")
             command = entry.get("command")
             url = entry.get("url")
-            if transport == "http":
-                # Remote HTTP servers carry a ``url`` instead of a subprocess
+            raw_transport = entry.get("transport")
+            if raw_transport is None:
+                transport = "http" if url and not command else "stdio"
+            else:
+                transport = str(raw_transport).lower()
+            if transport in ("http", "sse"):
+                # Remote HTTP/SSE servers carry a ``url`` instead of a subprocess
                 # ``command``; without one there is nothing to connect to.
                 if not url:
                     continue
@@ -146,7 +150,7 @@ class MCPRegistry:
                     description=entry.get("description", ""),
                     install_command=install_command,
                     required_auth=list(entry.get("required_auth", [])),
-                    transport=transport,
+                    transport=transport,  # type: ignore[arg-type]
                     mandatory=False,
                     platform_notes=entry.get("platform_notes", ""),
                     url=url,

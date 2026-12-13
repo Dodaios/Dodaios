@@ -57,16 +57,29 @@ def _quote(text: str) -> str:
     return json.dumps(text.replace("<<<", "< < <").replace(">>>", "> > >"), ensure_ascii=False)
 
 
-def build_prompt(policies: Sequence[Policy], events: Sequence[TriggerEvent]) -> str:
+def build_prompt(
+    policies: Sequence[Policy],
+    events: Sequence[TriggerEvent],
+    *,
+    handbacks: Sequence[tuple[str, str]] | None = None,
+) -> str:
     rules = "\n".join(
         f"- [{p.id}] {p.text}" + (f" (only for: {', '.join(p.sources)})" if p.sources else "")
         for p in policies
     )
-    lines = [
-        f"{i}. source={e.source} scope={_quote(e.scope)} sender={_quote(e.sender)} "
-        f"thread={_quote(e.thread_key)} summary={_quote(e.summary)}"
-        for i, e in enumerate(events, 1)
-    ]
+    lines: list[str] = []
+    for i, e in enumerate(events, 1):
+        line = (
+            f"{i}. source={e.source} scope={_quote(e.scope)} sender={_quote(e.sender)} "
+            f"thread={_quote(e.thread_key)} summary={_quote(e.summary)}"
+        )
+        if handbacks and i - 1 < len(handbacks):
+            owner, reason = handbacks[i - 1]
+            if owner:
+                line += f" handed_back_by={_quote(owner)}"
+            if reason:
+                line += f" handback_reason={_quote(reason)}"
+        lines.append(line)
     return f"{INSTRUCTIONS}\n\nPOLICIES\n{rules}\n\n{_FENCE}\n" + "\n".join(lines) + "\nEVENTS>>>"
 
 

@@ -74,14 +74,53 @@ def approval_snapshot() -> dict[str, Any]:
     }
 
 
-def _call_snapshot(task_scope: Any) -> dict[str, Any]:
+def _resolve_call_language(user_text: str) -> str:
+    """Resolve the output language for a CLI-seat tool call through the one resolver."""
+    from dodaios.core.turn_language import (
+        DEFAULT_LOCALE,
+        TURN_LANGUAGE,
+        normalize_language_tag,
+        resolve_output_language,
+    )
+
+    turn_lang = TURN_LANGUAGE.get() or ""
+    reply_language: object = "auto"
+    ui_language: str = DEFAULT_LOCALE
+    try:
+        from dodaios.core.config import load_config
+
+        cfg = load_config()
+        reply_language = getattr(getattr(cfg, "brain", None), "reply_language", "auto")
+        raw_ui = str(getattr(getattr(cfg, "ui", None), "language", "") or "")
+        normalized_ui = normalize_language_tag(raw_ui)
+        if normalized_ui != "unknown":
+            ui_language = normalized_ui
+    except Exception:  # broad-except: unreadable config falls back to turn text / default
+        log.debug("jarvis MCP: config language unavailable", exc_info=True)
+    return resolve_output_language(
+        reply_language,
+        None,
+        user_text,
+        default=ui_language,
+        conversation_language=turn_lang,
+    )
+
+
+def _call_snapshot(task_scope: Any, *, user_text: str = "") -> dict[str, Any]:
     """The snapshot of one call, with what its chat turn was last told.
 
     A granted task already has one trace for all its calls, so one scope.
     """
     from dodaios.agent_chat.tool_context import creation_order
 
-    return approval_snapshot() | (creation_order() if task_scope is None else {})
+    snapshot: dict[str, Any] = {
+        "delivery": "written",
+        "output_language": _resolve_call_language(user_text),
+    }
+    snapshot.update(approval_snapshot())
+    if task_scope is None:
+        snapshot.update(creation_order())
+    return snapshot
 
 
 #: Tools never offered to a chat session, by name. A spawn vehicle would let the
@@ -365,7 +404,7 @@ _MCP_IMAGE_MAX_BYTES: Final[int] = 500_000
 _MCP_MAX_IMAGES: Final[int] = 4
 
 
-def _image_contents(result: Any) -> list[tuple[str, str]]:
+def _image_contents(result: Any, *, allow_on_error: bool = False) -> list[tuple[str, str]]:
     """The image artifacts of a ToolResult as ``(mime, base64)`` pairs.
 
     Tools such as the screenshot tool return the picture as an artifact
@@ -374,7 +413,7 @@ def _image_contents(result: Any) -> list[tuple[str, str]]:
     and never the image (#1072). Anything that is not a well-formed image
     artifact is ignored, and every image is capped to a vision budget.
     """
-    if result is None or not getattr(result, "success", False):
+    if result is None or (not allow_on_error and not getattr(result, "success", False)):
         return []
     artifacts = getattr(result, "artifacts", None)
     if not isinstance(artifacts, (list, tuple)):
@@ -472,43 +511,19 @@ def build_server() -> Any:
                         # Older callers can omit the UUID, but the session/turn
                         # identity still keeps denial effective across retries.
                         trace_id = uuid5(NAMESPACE_URL, f"jarvis:{turn.session_id}:{turn.turn_id}")
+                user_text = turn.user_text if turn else ""
                 request = SupervisorToolRequest(
                     trace_id=trace_id,
                     origin=CHAT_ORIGIN,
-                    user_utterance=turn.user_text if turn else "",
-                    config_snapshot=_call_snapshot(task_scope),
+                    user_utterance=user_text,
+                    config_snapshot=_call_snapshot(task_scope, user_text=user_text),
                 )
                 result = await gateway.execute(name, dict(arguments or {}), request)
         except Exception as exc:  # noqa: BLE001 — a tool failure is data for the model, not a crash
             log.warning("jarvis MCP: %s raised", name, exc_info=True)
             return failed(f"Tool failed: {type(exc).__name__}: {exc}")
         if name == "society_browser":
-            success = bool(getattr(result, "success", False))
-            text = _render(result)
-            if not success:
-                # A partial browser run may already have submitted a form.
-                # Preserve its observed outcome so a planner can inspect the
-                # current page instead of blindly repeating a side effect.
-                # A run that needs the person (an approval nobody answered, a
-                # sign-in, a human check) says what to do next; the planner
-                # gets that instead of a bare "retry".
-                output = getattr(result, "output", None)
-                next_action = output.get("next_action") if isinstance(output, dict) else None
-                text = json.dumps(
-                    {
-                        "ok": False,
-                        "error": getattr(result, "error", None),
-                        "result": output,
-                        "retry": str(
-                            next_action or "Inspect current state before repeating any action."
-                        ),
-                    },
-                    ensure_ascii=False,
-                    default=str,
-                )
-            return types.CallToolResult(
-                content=[types.TextContent(type="text", text=text)], isError=not success
-            )
+            return _format_society_browser_result(types, result)
         content: list[Any] = [types.TextContent(type="text", text=_render(result))]
         content.extend(
             types.ImageContent(type="image", data=data, mimeType=mime)
@@ -522,12 +537,52 @@ def build_server() -> Any:
     return server
 
 
+def _format_society_browser_result(types: Any, result: Any) -> Any:
+    """Render a ``society_browser`` result with bounded failure JSON and image artifacts."""
+    from dodaios.core.bounded_json import bound_json
+
+    success = bool(getattr(result, "success", False))
+    text = _render(result)
+    if not success:
+        # A partial browser run may already have submitted a form. Preserve its
+        # observed outcome so a planner can inspect the current page instead of
+        # blindly repeating a side effect.
+        output = getattr(result, "output", None)
+        next_action = output.get("next_action") if isinstance(output, dict) else None
+        text = bound_json(
+            {
+                "ok": False,
+                "error": getattr(result, "error", None),
+                "result": output,
+                "retry": str(
+                    next_action or "Inspect current state before repeating any action."
+                ),
+            },
+            mcp_max_output_chars(),
+        )
+    browser_content: list[Any] = [types.TextContent(type="text", text=text)]
+    browser_content.extend(
+        types.ImageContent(type="image", data=data, mimeType=mime)
+        for mime, data in _image_contents(result, allow_on_error=True)
+    )
+    return types.CallToolResult(content=browser_content, isError=not success)
+
+
+def is_read_only_tool(wire: str, args: dict[str, Any] | None = None) -> bool | None:
+    """Whether ``wire(args)`` is read-only in the live gateway catalog, else ``None``."""
+    entry = _wire_catalog(offered_tools()).get(wire)
+    if entry is None:
+        return None
+    return _read_only(entry, args)
+
+
 __all__ = [
     "CHAT_APPROVAL_TIMEOUT_S",
     "CHAT_ORIGIN",
     "CHAT_SESSION_REF",
     "approval_snapshot",
     "build_server",
+    "is_read_only_tool",
     "mcp_max_output_chars",
     "offered_tools",
     "tool_rows",

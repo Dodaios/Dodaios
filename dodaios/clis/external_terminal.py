@@ -206,8 +206,14 @@ def _spawn_linux(command: str, workdir: str, title: str | None) -> tuple[bool, s
         if title and name in ("gnome-terminal", "konsole", "xfce4-terminal", "xterm"):
             argv += ["--title" if name != "xterm" else "-T", title]
         # gnome-terminal deprecated ``-e`` and parses ``--`` as "everything
-        # after this is the argv"; the others still want ``-e``.
-        argv += ["--"] if name == "gnome-terminal" else ["-e"]
+        # after this is the argv"; xfce4-terminal uses ``-x`` for multi-token
+        # argv (its ``-e`` takes a single command string); the others want ``-e``.
+        if name == "gnome-terminal":
+            argv += ["--"]
+        elif name == "xfce4-terminal":
+            argv += ["-x"]
+        else:
+            argv += ["-e"]
         argv += payload
         try:
             subprocess.Popen(  # noqa: S603

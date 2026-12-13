@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 from dataclasses import dataclass
 from itertools import pairwise
@@ -213,6 +214,20 @@ def entry_for(
     return stdio_entry(token=token, base_url=base_url, include_key=include_key)
 
 
+_TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _toml_key(key: str) -> str:
+    return key if _TOML_BARE_KEY_RE.fullmatch(key) else json.dumps(key)
+
+
+def _toml_inline_table(mapping: dict[str, Any]) -> str:
+    pairs = ", ".join(
+        f"{_toml_key(str(k))} = {json.dumps(str(v))}" for k, v in mapping.items()
+    )
+    return f"{{ {pairs} }}" if pairs else "{}"
+
+
 def snippet(
     client: str = "claude-desktop",
     *,
@@ -229,10 +244,10 @@ def snippet(
             lines.append(f"command = {json.dumps(entry['command'])}")
             lines.append(f"args = {json.dumps(entry['args'])}")
             if entry.get("env"):
-                lines.append(f"env = {json.dumps(entry['env'])}")
+                lines.append(f"env = {_toml_inline_table(entry['env'])}")
         else:
             lines.append(f"url = {json.dumps(entry['url'])}")
-            lines.append(f"http_headers = {json.dumps(entry['headers'])}")
+            lines.append(f"http_headers = {_toml_inline_table(entry['headers'])}")
         return "\n".join(lines)
     return json.dumps({"mcpServers": {ENTRY_NAME: entry}}, indent=2)
 

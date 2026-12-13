@@ -7,6 +7,7 @@ Pattern identical to ``dodaios.tasks.store`` (lazy init via ``init()``/
 from __future__ import annotations
 
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from typing import Any
 import aiosqlite
 
 from .schema import WORKFLOW_RUN_TERMINAL_STATES, WorkflowDef
+
+log = logging.getLogger(__name__)
 
 SCHEMA_FILE = Path(__file__).parent / "schema.sql"
 
@@ -42,6 +45,12 @@ class WorkflowStore:
         await self._conn.execute("PRAGMA foreign_keys = ON")
         schema = SCHEMA_FILE.read_text(encoding="utf-8")
         await self._conn.executescript(schema)
+        # Additive migration for pre-existing workflow DBs created before cron_timezone.
+        cur = await self._conn.execute("PRAGMA table_info(workflows)")
+        cols = {row["name"] for row in await cur.fetchall()}
+        await cur.close()
+        if "cron_timezone" not in cols:
+            await self._conn.execute("ALTER TABLE workflows ADD COLUMN cron_timezone TEXT")
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -72,6 +81,7 @@ class WorkflowStore:
         trig = wf.trigger
         trigger_type = trig.type
         cron_expr = getattr(trig, "expression", None) if trig.type == "cron" else None
+        cron_tz = getattr(trig, "timezone", None) if trig.type == "cron" else None
         created = wf.created_at_ns or time.time_ns()
         wid = str(wf.id)
 
@@ -79,15 +89,16 @@ class WorkflowStore:
             """
             INSERT INTO workflows
                 (id, name, description, def_json, enabled, created_at_ns,
-                 created_by, trigger_type, cron_expression)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 created_by, trigger_type, cron_expression, cron_timezone)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name            = excluded.name,
                 description     = excluded.description,
                 def_json        = excluded.def_json,
                 enabled         = excluded.enabled,
                 trigger_type    = excluded.trigger_type,
-                cron_expression = excluded.cron_expression
+                cron_expression = excluded.cron_expression,
+                cron_timezone   = excluded.cron_timezone
             """,
             (
                 wid,
@@ -99,6 +110,7 @@ class WorkflowStore:
                 wf.created_by,
                 trigger_type,
                 cron_expr,
+                cron_tz,
             ),
         )
         return wid
@@ -116,7 +128,8 @@ class WorkflowStore:
             return None
         try:
             return WorkflowDef.model_validate_json(row["def_json"])
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Workflow %s has invalid def_json: %s", workflow_id, exc)
             return None
 
     async def list_workflows(self) -> list[dict[str, Any]]:

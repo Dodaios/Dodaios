@@ -49,7 +49,7 @@ class CliCatalog:
 
     def register_custom(self, spec: CliSpec) -> None:
         if spec.source != "custom":
-            raise ValueError("register_custom() akzeptiert nur source='custom'-Specs")
+            raise ValueError("register_custom() only accepts specs with source='custom'")
         customs = self._load_custom_dict()
         customs[spec.name] = _spec_to_json(spec)
         self._write_custom(customs)
@@ -82,12 +82,12 @@ class CliCatalog:
 
     def _load_seed(self) -> dict[str, CliSpec]:
         if not self._seed_path.is_file():
-            log.warning("cli-catalog: seed_catalog.json fehlt unter %s", self._seed_path)
+            log.warning("cli-catalog: seed_catalog.json missing at %s", self._seed_path)
             return {}
         try:
             raw = json.loads(self._seed_path.read_text(encoding="utf-8"))
         except Exception as exc:  # noqa: BLE001
-            log.exception("cli-catalog: seed_catalog.json unlesbar: %s", exc)
+            log.exception("cli-catalog: seed_catalog.json unreadable: %s", exc)
             return {}
         return self._parse_entries(raw.get("entries", []), source="seed")
 
@@ -97,7 +97,7 @@ class CliCatalog:
         try:
             raw = json.loads(self._custom_path.read_text(encoding="utf-8"))
         except Exception as exc:  # noqa: BLE001
-            log.exception("cli-catalog: custom.json unlesbar: %s", exc)
+            log.exception("cli-catalog: custom.json unreadable: %s", exc)
             return {}
         entries = raw if isinstance(raw, list) else raw.get("entries", [])
         return self._parse_entries(entries, source="custom")
@@ -107,9 +107,24 @@ class CliCatalog:
             return {}
         try:
             raw = json.loads(self._custom_path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            return {}
-        entries = raw if isinstance(raw, list) else raw.get("entries", [])
+        except (OSError, json.JSONDecodeError) as exc:
+            log.error("cli-catalog: custom.json unreadable at %s: %s", self._custom_path, exc)
+            raise ValueError(
+                f"Custom CLI catalog at {self._custom_path} is unreadable: {exc}"
+            ) from exc
+        if isinstance(raw, list):
+            entries = raw
+        elif isinstance(raw, dict):
+            entries = raw.get("entries", [])
+        else:
+            log.error(
+                "cli-catalog: custom.json at %s has unexpected root type %s",
+                self._custom_path,
+                type(raw).__name__,
+            )
+            raise ValueError(
+                f"Custom CLI catalog at {self._custom_path} has unexpected root type"
+            )
         return {e.get("name", ""): e for e in entries if isinstance(e, dict) and e.get("name")}
 
     def _parse_entries(self, entries: list[Any], *, source: str) -> dict[str, CliSpec]:
@@ -160,6 +175,7 @@ def _spec_to_json(spec: CliSpec) -> dict[str, Any]:
             "cargo_package": spec.install.cargo_package,
             "script_url": spec.install.script_url,
             "manual_url": spec.install.manual_url,
+            "recommended": spec.install.recommended,
         },
         "auth": {
             "type": spec.auth.type,
@@ -179,6 +195,15 @@ def _spec_to_json(spec: CliSpec) -> dict[str, Any]:
         "icon": spec.icon,
         "category": spec.category,
         "source": "custom",
+        "capabilities": [
+            {
+                "domains": list(c.domains),
+                "verbs": list(c.verbs),
+                "objects": list(c.objects),
+                "description": c.description,
+            }
+            for c in spec.capabilities
+        ],
     }
 
 

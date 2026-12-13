@@ -19,7 +19,7 @@ from typing import Literal
 from uuid import uuid4
 
 from dodaios.clis.spec import CliSpec
-from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS, resolve_executable
 
 log = logging.getLogger(__name__)
 
@@ -194,9 +194,10 @@ class CliInstaller:
         on_line: Callable[[str, str], None] | None,
         on_done: Callable[[InstallJob], None] | None,
     ) -> InstallResult:
+        argv = (resolve_executable(job.command[0]), *job.command[1:])
         try:
             proc = await asyncio.create_subprocess_exec(
-                *job.command,
+                *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -253,7 +254,7 @@ class CliInstaller:
                 res = InstallResult(
                     ok=False, exit_code=None,
                     duration_ms=int(time.time() * 1000) - job.started_at_ms,
-                    error=f"Install-Timeout nach {INSTALL_TIMEOUT_S}s",
+                    error=f"Install timeout after {INSTALL_TIMEOUT_S}s",
                 )
                 job.result = res
                 return res
@@ -267,7 +268,7 @@ class CliInstaller:
                 res = InstallResult(
                     ok=False, exit_code=None,
                     duration_ms=int(time.time() * 1000) - job.started_at_ms,
-                    error="abgebrochen",
+                    error="cancelled",
                 )
                 job.result = res
                 return res
