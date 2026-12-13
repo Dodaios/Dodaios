@@ -1,4 +1,4 @@
-import { EMPTY_TIMELINE, reduceEvents, type SubagentState, type SubagentStatus, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "@/components/agentchat/reduce";
+import { EMPTY_TIMELINE, reduceEvents, type SubagentState, type SubagentStatus, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus, type UserItem } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
 
 /**
@@ -251,7 +251,7 @@ export function subagentTurn(entry: SubagentEntry): TurnItem {
     type: "turn",
     id: `agent:${entry.id}`,
     provider: "",
-    model: "",
+    model: entry.model,
     effort: "",
     runner: "",
     status: TURN_STATUS[entry.status],
@@ -263,6 +263,27 @@ export function subagentTurn(entry: SubagentEntry): TurnItem {
     costUsd: null,
     error: entry.status === "failed" ? firstLine(entry.summary, 300) || null : null,
   };
+}
+
+/**
+ * A sub-agent's conversation as a normal thread timeline: the task prompt as
+ * a user message (when present) followed by the sub-agent's turn.
+ */
+export function subagentTimeline(entry: SubagentEntry): TimelineItem[] {
+  const prompt = entry.prompt.trim();
+  const items: TimelineItem[] = [];
+  if (prompt) {
+    const user: UserItem = {
+      type: "user",
+      id: `prompt:${entry.id}`,
+      text: prompt,
+      attachments: [],
+      tsMs: entry.startedMs,
+    };
+    items.push(user);
+  }
+  items.push(subagentTurn(entry));
+  return items;
 }
 
 /** "23.4k tokens" — a count the way a dense line says it. */
@@ -291,8 +312,8 @@ export interface DiscoveredAgent {
 }
 
 /** The sub-agents a thread's CLI filed on its own; empty for a CLI that streams them. */
-export async function fetchDiscoveredAgents(sessionId: string): Promise<DiscoveredAgent[]> {
-  const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents`);
+export async function fetchDiscoveredAgents(sessionId: string, signal?: AbortSignal): Promise<DiscoveredAgent[]> {
+  const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents`, { signal });
   if (!res.ok) throw new Error(`sub-agents unavailable (${res.status})`);
   const body = (await res.json()) as { agents?: DiscoveredAgent[] };
   return Array.isArray(body.agents) ? body.agents : [];
@@ -374,7 +395,9 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
             prompt: sub.prompt || agent.prompt || "",
             blocks: blocks.length >= sub.blocks.length ? blocks : sub.blocks,
             summary: agent.summary || sub.summary,
-            status: sub.status === "running" && status !== "running" ? status : sub.status,
+            status: (sub.status === "running" && status !== "running")
+              || (sub.status === "stopped" && (status === "done" || status === "failed"))
+              ? status : sub.status,
             finishedMs: sub.finishedMs ?? (status === "running" ? null : agent.updated_ms || null),
           },
         };

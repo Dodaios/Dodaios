@@ -20,6 +20,8 @@ import json
 import logging
 import os
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -38,6 +40,38 @@ _MAX_DEPTH: Final = 4
 _MAX_FILES: Final = 400
 #: The longest tool output a step keeps; the thread shows a preview anyway.
 _MAX_OUTPUT: Final = 8000
+#: Maximum rollout files held in the incremental parse cache.
+_MAX_ROLLOUT_CACHE: Final = 128
+#: Maximum rollout header entries cached across polls.
+_MAX_HEADER_CACHE: Final = 2048
+#: Raw byte markers for rollout lines that can affect sub-agent state or steps.
+_RELEVANT_LINE_MARKERS: Final = (b'"event_msg"', b'"response_item"', b'"turn_context"')
+
+
+@dataclass
+class _RolloutCacheEntry:
+    size: int
+    mtime_ns: int
+    offset: int
+    start: int
+    seen: set[str]
+    status: str
+    last_text: str
+    model: str
+    updated_ms: int
+    events: list[dict[str, Any]]
+
+
+_CACHE_LOCK: Final = threading.Lock()
+_HEADER_CACHE: OrderedDict[str, tuple[int, dict[str, Any] | None]] = OrderedDict()
+_ROLLOUT_CACHE: OrderedDict[str, _RolloutCacheEntry] = OrderedDict()
+
+
+def clear_rollout_cache() -> None:
+    """Clear cached rollout headers and incremental parses (for tests)."""
+    with _CACHE_LOCK:
+        _HEADER_CACHE.clear()
+        _ROLLOUT_CACHE.clear()
 
 
 @dataclass(slots=True)
@@ -149,6 +183,17 @@ def _rollouts_since(homes: Iterable[Path], since_ms: int) -> Iterator[Path]:
 
 
 def _first_line(path: Path) -> dict[str, Any] | None:
+    key = str(path)
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        log.debug("codex rollout unreadable %s: %s", path.name, exc)
+        return None
+    with _CACHE_LOCK:
+        cached = _HEADER_CACHE.get(key)
+        if cached is not None and cached[1] is not None and size >= cached[0]:
+            _HEADER_CACHE.move_to_end(key)
+            return cached[1]
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             line = handle.readline()
@@ -159,7 +204,14 @@ def _first_line(path: Path) -> dict[str, Any] | None:
         obj = json.loads(line)
     except ValueError:  # a non-JSON first line is not a session header
         return None
-    return obj if isinstance(obj, dict) and obj.get("type") == "session_meta" else None
+    meta = obj if isinstance(obj, dict) and obj.get("type") == "session_meta" else None
+    if meta is not None:
+        with _CACHE_LOCK:
+            _HEADER_CACHE[key] = (size, meta)
+            _HEADER_CACHE.move_to_end(key)
+            while len(_HEADER_CACHE) > _MAX_HEADER_CACHE:
+                _HEADER_CACHE.popitem(last=False)
+    return meta
 
 
 def _text_parts(content: Any, *kinds: str) -> str:
@@ -311,20 +363,73 @@ def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
         start = int(payload.get("subagent_history_start_ordinal") or 0)
     except (TypeError, ValueError):  # a missing or bad ordinal means read from the start
         start = 0
-    seen: set[str] = set()
-    last_text = ""
-    status = "running"
     try:
-        handle = path.open("r", encoding="utf-8", errors="replace")
+        stat = path.stat()
     except OSError as exc:
         log.debug("codex rollout unreadable %s: %s", path.name, exc)
         return agent
+
+    key = str(path)
+    cached: _RolloutCacheEntry | None = None
+    with _CACHE_LOCK:
+        hit = _ROLLOUT_CACHE.get(key)
+        if hit is not None and hit.start == start:
+            _ROLLOUT_CACHE.move_to_end(key)
+            if hit.size == stat.st_size and hit.mtime_ns == stat.st_mtime_ns:
+                agent.model = hit.model
+                agent.updated_ms = hit.updated_ms
+                agent.status = hit.status
+                agent.summary = hit.last_text
+                agent.events = list(hit.events)
+                return agent
+            if stat.st_size >= hit.offset:
+                cached = hit
+
+    if cached is not None:
+        offset = cached.offset
+        seen = set(cached.seen)
+        status = cached.status
+        last_text = cached.last_text
+        model = cached.model
+        updated_ms = cached.updated_ms
+        events = list(cached.events)
+    else:
+        offset = 0
+        seen = set()
+        status = "running"
+        last_text = ""
+        model = ""
+        updated_ms = 0
+        events = []
+
+    try:
+        handle = path.open("rb")
+    except OSError as exc:
+        log.debug("codex rollout unreadable %s: %s", path.name, exc)
+        return agent
+
     with handle:
-        for index, line in enumerate(handle):
-            if index == 0 or not line.strip():
+        if offset > 0:
+            handle.seek(offset)
+        else:
+            first = handle.readline()
+            if not first.endswith(b"\n"):
+                return agent
+            offset = handle.tell()
+        while True:
+            raw_line = handle.readline()
+            if not raw_line:
+                break
+            if not raw_line.endswith(b"\n"):
+                # A partial line still being flushed by the CLI will be read on the next poll.
+                break
+            offset += len(raw_line)
+            if not raw_line.strip():
+                continue
+            if not any(marker in raw_line for marker in _RELEVANT_LINE_MARKERS):
                 continue
             try:
-                obj = json.loads(line)
+                obj = json.loads(raw_line.decode("utf-8", errors="replace"))
             except ValueError:  # a torn or partial transcript line is skipped
                 continue
             if not isinstance(obj, dict):
@@ -332,9 +437,18 @@ def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
             ordinal = obj.get("ordinal")
             if isinstance(ordinal, int) and ordinal < start:
                 continue
-            agent.updated_ms = max(agent.updated_ms, _ms(obj.get("timestamp")))
-            if obj.get("type") == "event_msg":
-                event = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+            updated_ms = max(updated_ms, _ms(obj.get("timestamp")))
+            obj_type = obj.get("type")
+            if obj_type == "turn_context":
+                raw_ctx = obj.get("payload")
+                ctx: dict[str, Any] = raw_ctx if isinstance(raw_ctx, dict) else {}
+                ctx_model = str(ctx.get("model") or "").strip()
+                if ctx_model:
+                    model = ctx_model
+                continue
+            if obj_type == "event_msg":
+                raw_event = obj.get("payload")
+                event: dict[str, Any] = raw_event if isinstance(raw_event, dict) else {}
                 etype = str(event.get("type") or "")
                 if etype == "task_started":
                     status = "running"
@@ -349,14 +463,36 @@ def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
                     status = "failed"
                     last_text = str(event.get("message") or last_text)
                 continue
-            if obj.get("type") != "response_item":
+            if obj_type != "response_item":
                 continue
             for event in _step_events(obj, seen):
                 if event["kind"] == "assistant_text":
                     last_text = str(event["payload"]["text"])
-                agent.events.append(event)
+                events.append(event)
+
+    entry = _RolloutCacheEntry(
+        size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        offset=offset,
+        start=start,
+        seen=seen,
+        status=status,
+        last_text=last_text,
+        model=model,
+        updated_ms=updated_ms,
+        events=events,
+    )
+    with _CACHE_LOCK:
+        _ROLLOUT_CACHE[key] = entry
+        _ROLLOUT_CACHE.move_to_end(key)
+        while len(_ROLLOUT_CACHE) > _MAX_ROLLOUT_CACHE:
+            _ROLLOUT_CACHE.popitem(last=False)
+
+    agent.model = model
+    agent.updated_ms = updated_ms
     agent.status = status
     agent.summary = last_text
+    agent.events = list(events)
     return agent
 
 
