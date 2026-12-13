@@ -908,7 +908,10 @@ async def test_an_order_to_a_thread_is_recorded_and_judged_as_a_run(
         # Judged under the factory policy, bound before the send: the folder is
         # no repository, so nothing proves the work, and nothing held the
         # lead's result back.
-        assert [s["step"] for s in store.steps(job_id)] == [
+        steps = [s["step"] for s in store.steps(job_id)]
+        # "evidence" rows are optional: they appear only when the run's scan
+        # pinned a commit the recorder could read evidence for.
+        assert [s for s in steps if not s.startswith("evidence")] == [
             "bound", "turn_started", "turn_finished", "gates", "self_checks", "verdict",
         ]
         assert (run["policy_id"], run["verdict"]) == (DEFAULT.id, "unverified")

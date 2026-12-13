@@ -761,3 +761,78 @@
     transition: none !important;
   }
 }
+
+/* The two-step limit card (LimitResumeCard): provider rows with their quota
+   windows, the model step and the Devin auto-retry progress. */
+.qc-lr-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qc-lr-alt {
+  margin-left: 26px;
+}
+
+.qc-lr-windows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 2px;
+}
+
+.qc-lr-window {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11.5px;
+  color: hsl(var(--muted-foreground));
+}
+
+.qc-lr-window-name {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 10px;
+}
+
+.qc-lr-window-pct {
+  font-variant-numeric: tabular-nums;
+}
+
+.qc-lr-window-when {
+  opacity: 0.85;
+}
+
+.qc-lr-window[data-severity="warn"],
+.qc-lr-window[data-severity="critical"] {
+  color: hsl(var(--warning, var(--muted-foreground)));
+}
+
+.qc-lr-retry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--muted) / 0.4);
+}
+
+.qc-lr-retry-line {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.qc-lr-credit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: hsl(var(--warning, var(--muted-foreground)));
+}
+
+.qc-lr-back {
+  align-self: flex-start;
+  margin-bottom: 4px;
+}

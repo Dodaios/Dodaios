@@ -718,6 +718,8 @@
     "option_wait_desc": "The conversation continues by itself{when}",
     "option_never": "No, stay stopped",
     "option_never_desc": "Nothing runs until you write again",
+    "option_retry": "Retry automatically every 30 s",
+    "option_retry_desc": "Resends the continuation until it goes through; the card shows each try",
     "option_switch_included": "Included in your plan · another provider",
     "option_switch_metered": "Metered billing · another provider",
     "fired": "Usage limit reset — the conversation resumed automatically on {provider} {model}.",

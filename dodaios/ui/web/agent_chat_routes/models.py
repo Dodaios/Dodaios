@@ -212,6 +212,18 @@ class QuestionReplyBody(BaseModel):
     text: str = Field(default="", max_length=20000)
 
 
+class LimitResumePreviewBody(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=80)
+    provider: str = Field(min_length=1, max_length=120)
+    account_id: str = Field(default="", max_length=160)
+
+
+class LimitResumeDecisionBody(BaseModel):
+    pending_id: str = Field(min_length=1, max_length=80)
+    #: ``wait`` | ``never`` | ``switch`` (switch names provider/account/model).
+    decision: dict[str, Any] = Field(default_factory=dict)
+
+
 class PlanBody(BaseModel):
     #: The turn whose plan card this answers.
     turn_id: str

@@ -718,6 +718,8 @@
     "option_wait_desc": "A conversa continua sozinha{when}",
     "option_never": "Não, deixar parada",
     "option_never_desc": "Nada retoma até escrever de novo",
+    "option_retry": "Tentar de novo a cada 30 s",
+    "option_retry_desc": "Reenvia a continuação até passar; o cartão mostra cada tentativa",
     "option_switch_included": "Incluído no plano · outro provedor",
     "option_switch_metered": "Cobrança por uso · outro provedor",
     "fired": "Limite de uso zerado — a conversa retomou sozinha em {provider} {model}.",

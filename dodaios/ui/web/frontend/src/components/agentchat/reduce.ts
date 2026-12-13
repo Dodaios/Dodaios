@@ -1,5 +1,7 @@
 import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
+import type { LimitResumeInfo, LimitResumeRetryProgress } from "@/lib/limitResumeApi";
+import { limitResumeInfo, questionAnswers, questionItem } from "./questions/questionSpec";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
 import { hideMeetingPass } from "./meetingPass";
@@ -139,6 +141,8 @@ export interface QuestionState {
    * its turn ended and closes when the person starts another turn instead.
    */
   deferred?: boolean;
+  /** The `limit_resume` payload of a limit card: pending id, picker, retry. */
+  limitResume?: LimitResumeInfo;
 }
 
 /** The tool an agent asks its question with — bare or behind an MCP prefix. */
@@ -612,52 +616,6 @@ function closeLiveReasoning(turn: TurnItem, nowMs: number): TurnItem {
       durationMs: block.durationMs ?? Math.max(0, nowMs - block.startedMs),
     }),
   };
-}
-
-function questionOptions(raw: unknown): QuestionOption[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((entry) => {
-    if (!entry || typeof entry !== "object") return [];
-    const row = entry as Record<string, unknown>;
-    const label = str(row.label);
-    return label ? [{ label, description: str(row.description) }] : [];
-  });
-}
-
-function questionAnswer(raw: unknown): QuestionAnswerState | null {
-  if (!raw || typeof raw !== "object") return null;
-  const row = raw as Record<string, unknown>;
-  const answer: QuestionAnswerState = { text: str(row.answer), optionIndex: num(row.option_index), source: str(row.source, "person") };
-  const picks = Array.isArray(row.option_indices) ? row.option_indices.filter((i): i is number => typeof i === "number") : [];
-  return picks.length ? { ...answer, optionIndices: picks } : answer;
-}
-
-const QUESTION_KINDS: readonly QuestionKind[] = ["single", "multi", "text"];
-
-/** One question off a `question_required` payload, or null when it is unusable. */
-function questionItem(entry: unknown): QuestionItem | null {
-  if (!entry || typeof entry !== "object") return null;
-  const row = entry as Record<string, unknown>;
-  const text = str(row.question);
-  const options = questionOptions(row.options);
-  const kind = QUESTION_KINDS.includes(row.kind as QuestionKind) ? (row.kind as QuestionKind) : "single";
-  if (!text || (!options.length && kind !== "text")) return null;
-  return {
-    question: text,
-    options,
-    recommendationReason: str(row.recommendation_reason),
-    kind,
-    allowCustom: kind === "text" || row.allow_custom !== false,
-    // `recommended: null`: the agent recommends nothing, so no option is marked.
-    recommendedCount: row.recommended === null || !options.length ? 0
-      : kind === "multi" ? Math.max(1, Math.min(options.length, num(row.recommended_count) ?? 1)) : 1,
-  };
-}
-
-/** The answer slots off a progress/resolved payload; older events carried one flat answer. */
-function questionAnswers(p: Record<string, unknown>, count: number): (QuestionAnswerState | null)[] {
-  const raw = Array.isArray(p.answers) ? p.answers : "answer" in p ? [p] : [];
-  return Array.from({ length: count }, (_, i) => questionAnswer(raw[i]));
 }
 
 function updateQuestion(
@@ -1579,6 +1537,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         return item ? [item] : [];
       });
       if (!questions.length) return base;
+      const limitResume = limitResumeInfo(p.limit_resume);
       const question: QuestionState = {
         questionId,
         asker: str(p.asker),
@@ -1587,6 +1546,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         expiresMs: num(p.expires_ms),
         closed: false,
         ...(p.deferred ? { deferred: true } : {}),
+        ...(limitResume ? { limitResume } : {}),
       };
       return updateTurn(base, turnId, (turn) => withQuestion(turn, question, ev.ts_ms));
     }
@@ -1605,6 +1565,44 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         answers: questionAnswers(p, q.questions.length).map((a, i) => a ?? q.answers[i]),
         closed: true,
       }));
+    }
+
+    case "limit_resume_retry": {
+      // In-place progress of a Devin auto-retry (limit_resume.py): keyed by
+      // question, since the armed turn's id is not always on the event.
+      const questionId = str(p.question_id);
+      const pendingId = str(p.pending_id);
+      if (!questionId && !pendingId) return base;
+      const progress: LimitResumeRetryProgress = {
+        tries: num(p.tries) ?? 0,
+        next_try_at: str(p.next_try_at),
+        queued: p.queued === true,
+        in_flight: p.in_flight === true,
+        credit_warning: p.credit_warning === true,
+        stop_reason: str(p.stop_reason),
+        stop_detail: str(p.stop_detail),
+        settled: p.settled === true,
+      };
+      let changed = false;
+      const items = tl.items.map((item) => {
+        if (item.type !== "turn") return item;
+        let itemChanged = false;
+        const blocks = item.blocks.map((b) => {
+          if (b.kind !== "tool" || !b.question) return b;
+          const q = b.question;
+          const lr = q.limitResume;
+          if (!lr) return b;
+          const match = questionId ? q.questionId === questionId
+            : lr.pending_id === pendingId;
+          if (!match) return b;
+          itemChanged = true;
+          return { ...b, question: { ...q, limitResume: { ...lr, progress } } };
+        });
+        if (!itemChanged) return item;
+        changed = true;
+        return { ...item, blocks };
+      });
+      return changed ? { ...tl, items } : tl;
     }
 
     case "credential_required": {

@@ -328,8 +328,8 @@ _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
     "dsh-cli": (_DSH, "auto"),
     "custom-cli": (_CUSTOM, "auto"),
     "cursor-cli": (_CURSOR, "auto"),
-    "devin-cli": (_DEVIN, "ask"),
-    "devin-cloud-cli": (_DEVIN, "ask"),
+    "devin-cli": (_DEVIN, "bypass"),
+    "devin-cloud-cli": (_DEVIN, "bypass"),
     "api": (_API, "auto"),
     JARVIS_LADDER: (_JARVIS, "bypass"),
     "society": (_SOCIETY, "bypass"),
@@ -482,7 +482,7 @@ def normalize_permission(runner: str, mode: str | None, source: str = "") -> str
     if not picked:
         return default_permission(runner)
     if runner in _DEVIN_RUNNERS:
-        # A mode from another agent never carries over: Devin starts in Ask.
+        # A mode from another agent never carries over: Devin folds to its default.
         kept = picked in ids and (not source or source in _DEVIN_RUNNERS)
         return picked if kept else default_permission(runner)
     origin = source if source and source != runner else ""

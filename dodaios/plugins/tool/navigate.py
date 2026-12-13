@@ -95,6 +95,8 @@ KNOWN: frozenset[str] = frozenset(
         # Trust & privacy: what runs without asking, what is known and where
         # it goes. A Settings-hub page.
         "trust",
+        # Work summary: every open front grouped by what it needs.
+        "work-resume",
     }
 )
 

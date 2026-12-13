@@ -42,6 +42,20 @@ async def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     health = sh.SeatHealth()  # in-memory: no verdicts leak between tests
     monkeypatch.setattr(sh, "get_seat_health", lambda: health)
     monkeypatch.setattr(limit_resume, "_alternatives", lambda *a, **k: [])
+    # The picker's usage reads are network I/O; the card tests only need the
+    # block's shape, so a minimal empty picker stands in for it.
+    monkeypatch.setattr(
+        limit_resume.picker,
+        "build_picker",
+        lambda *a, **k: {
+            "version": 1,
+            "spent_provider": "",
+            "runner": "",
+            "model": "",
+            "other_account": None,
+            "providers": [],
+        },
+    )
     svc = AgentChatService(AgentChatStore(":memory:"), assistant_name=lambda: "Testo")
     svc.store.create_session(
         provider="claude-api",

@@ -30,6 +30,11 @@ class PendingResumeStoreMixin:
             # A damaged options blob must not lose the resume: the card's
             # decision map degrades to "wait", the safe default.
             options = []
+        try:
+            retry_state = json.loads(r["retry_state"] or "{}")
+        except (ValueError, TypeError, KeyError, IndexError):
+            # Same rule: a damaged retry blob degrades to "no retry ran".
+            retry_state = {}
         return {
             "id": str(r["id"]),
             "session_id": str(r["session_id"]),
@@ -43,6 +48,7 @@ class PendingResumeStoreMixin:
             "status": str(r["status"] or "waiting"),
             "question_id": str(r["question_id"] or ""),
             "options": options if isinstance(options, list) else [],
+            "retry_state": retry_state if isinstance(retry_state, dict) else {},
             "created_ms": int(r["created_ms"]),
             "updated_ms": int(r["updated_ms"]),
         }
@@ -54,9 +60,9 @@ class PendingResumeStoreMixin:
             self._conn.execute(
                 "INSERT INTO agent_chat_pending_resumes "
                 "(id, session_id, turn_id, provider, runner, seat, model, "
-                "resets_at, decision, status, question_id, options, "
+                "resets_at, decision, status, question_id, options, retry_state, "
                 "created_ms, updated_ms) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     str(record["id"]),
                     str(record.get("session_id") or ""),
@@ -70,6 +76,9 @@ class PendingResumeStoreMixin:
                     str(record.get("status") or "waiting"),
                     str(record.get("question_id") or ""),
                     json.dumps(record.get("options") or [], ensure_ascii=False),
+                    json.dumps(
+                        record.get("retry_state") or {}, ensure_ascii=False
+                    ),
                     int(record.get("created_ms") or ts),
                     ts,
                 ),
@@ -114,16 +123,21 @@ class PendingResumeStoreMixin:
         return [self._pending_row(r) for r in rows]
 
     def update_pending_resume(self, resume_id: str, **fields: Any) -> None:
-        allowed = {"resets_at", "decision", "status", "question_id"}
+        allowed = {"resets_at", "decision", "status", "question_id", "retry_state"}
         updates = {k: v for k, v in fields.items() if k in allowed}
         if not updates:
             return
         updates["updated_ms"] = now_ms()
+        values = []
+        for k, v in updates.items():
+            if k == "retry_state" and not isinstance(v, str):
+                v = json.dumps(v if isinstance(v, dict) else {}, ensure_ascii=False)
+            values.append(v)
         with self._lock:
             cols = ", ".join(f"{k} = ?" for k in updates)
             self._conn.execute(
                 f"UPDATE agent_chat_pending_resumes SET {cols} WHERE id = ?",  # noqa: S608 — allow-list above
-                (*updates.values(), resume_id),
+                (*values, resume_id),
             )
             self._conn.commit()
 

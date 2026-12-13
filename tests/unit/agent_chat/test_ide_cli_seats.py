@@ -137,8 +137,8 @@ def test_every_cli_runner_has_a_permission_ladder_and_a_typeahead_answer() -> No
         ("cursor-cli", "acceptEdits", "ask"),
         ("devin-cli", "plan", "plan"),
         ("devin-cli", "ask", "ask"),
-        ("devin-cli", "auto", "ask"),
-        ("devin-cli", "bypassPermissions", "ask"),
+        ("devin-cli", "auto", "bypass"),
+        ("devin-cli", "bypassPermissions", "bypass"),
     ],
 )
 def test_a_mode_from_another_ladder_folds_onto_the_new_clis(

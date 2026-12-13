@@ -140,9 +140,9 @@ class _Turn:
 
 
 @pytest.mark.parametrize("runner", ["devin-cli", "devin-cloud-cli"])
-def test_both_entries_offer_devins_own_modes_and_start_in_ask(runner: str) -> None:
+def test_both_entries_offer_devins_own_modes_and_start_in_bypass(runner: str) -> None:
     assert permission_ids(runner) == _MODES
-    assert default_permission(runner) == "ask"
+    assert default_permission(runner) == "bypass"
 
 
 @pytest.mark.parametrize(
@@ -154,8 +154,8 @@ def test_both_entries_offer_devins_own_modes_and_start_in_ask(runner: str) -> No
         ("auto", ""),
     ],
 )
-def test_a_thread_coming_from_another_agent_starts_in_ask(mode: str, source: str) -> None:
-    assert normalize_permission("devin-cli", mode, source=source) == "ask"
+def test_a_thread_coming_from_another_agent_starts_in_bypass(mode: str, source: str) -> None:
+    assert normalize_permission("devin-cli", mode, source=source) == "bypass"
 
 
 def test_the_two_devin_entries_share_one_mode() -> None:

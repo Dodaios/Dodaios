@@ -718,6 +718,8 @@
     "option_wait_desc": "Die Unterhaltung läuft von selbst weiter{when}",
     "option_never": "Nein, gestoppt lassen",
     "option_never_desc": "Es läuft nichts, bis du wieder schreibst",
+    "option_retry": "Alle 30 s automatisch erneut versuchen",
+    "option_retry_desc": "Sendet die Fortsetzung erneut, bis sie durchgeht; die Karte zeigt jeden Versuch",
     "option_switch_included": "In deinem Plan enthalten · anderer Anbieter",
     "option_switch_metered": "Verbrauchsabhängige Abrechnung · anderer Anbieter",
     "fired": "Nutzungslimit zurückgesetzt — die Unterhaltung wurde auf {provider} {model} automatisch fortgesetzt.",

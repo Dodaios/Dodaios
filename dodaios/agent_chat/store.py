@@ -215,6 +215,8 @@ CREATE TABLE IF NOT EXISTS agent_chat_pending_resumes (
     status       TEXT NOT NULL DEFAULT 'waiting',
     question_id  TEXT NOT NULL DEFAULT '',
     options      TEXT NOT NULL DEFAULT '[]',
+    -- Devin auto-retry blob (limit_resume_retry.py).
+    retry_state  TEXT NOT NULL DEFAULT '{}',
     created_ms   INTEGER NOT NULL,
     updated_ms   INTEGER NOT NULL
 );
@@ -493,6 +495,14 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin):
         if "cloud_branch" not in have:
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
+            )
+        pr_cols = {r["name"] for r in self._conn.execute(
+            "PRAGMA table_info(agent_chat_pending_resumes)").fetchall()}
+        if pr_cols and "retry_state" not in pr_cols:
+            # Devin auto-retry state (devin-queue-auto-retry); '{}' = no retry.
+            self._conn.execute(
+                "ALTER TABLE agent_chat_pending_resumes "
+                "ADD COLUMN retry_state TEXT NOT NULL DEFAULT '{}'"
             )
         self._migrate_devin_schema()
 

@@ -718,6 +718,8 @@
     "option_wait_desc": "La conversación continúa sola{when}",
     "option_never": "No, dejarla detenida",
     "option_never_desc": "Nada se ejecuta hasta que escribas de nuevo",
+    "option_retry": "Reintentar automáticamente cada 30 s",
+    "option_retry_desc": "Reenvía la continuación hasta que pase; la tarjeta muestra cada intento",
     "option_switch_included": "Incluido en tu plan · otro proveedor",
     "option_switch_metered": "Facturación por uso · otro proveedor",
     "fired": "Límite de uso restablecido — la conversación se reanudó sola en {provider} {model}.",
