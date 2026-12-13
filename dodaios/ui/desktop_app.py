@@ -2356,6 +2356,13 @@ class DesktopApp:
 
             return NullOverlay()
         if style == "jarvis_bar":
+            if sys.platform == "win32":
+                # Keep pointer events and animation independent of backend GIL stalls.
+                hosted = self._build_hosted_surface(
+                    style, gate_until_voice_ready=gate_until_voice_ready
+                )
+                if hosted is not None:
+                    return hosted
             from dodaios.ui.dodaiosbar import JarvisBarOverlay
 
             # The startup gate is stronger than merely starting withdrawn: early
@@ -2408,7 +2415,12 @@ class DesktopApp:
                 return None
             # The host imports its renderer before it reports ready; give a
             # cold interpreter more room than the 3 s default.
-            surface.start_in_thread(timeout=10.0)
+            # A startup-gated Windows bar warms up alongside voice. The host
+            # receives its initial state before it can reveal the window.
+            if sys.platform == "win32" and style == BAR_STYLE:
+                surface.start_in_thread(timeout=0.0)
+            else:
+                surface.start_in_thread(timeout=10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
             return None
