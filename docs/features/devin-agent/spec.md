@@ -2,7 +2,7 @@
 status: Draft
 owner: "GVRO"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-11-28"
+updated_at: "2026-12-12"
 feature_size: "L"
 ---
 
@@ -52,7 +52,7 @@ Assumptions taken during specification, open to veto:
 ## 2. Goals
 
 - A person who has Devin can work with it inside a Dodaios thread, locally or in the cloud, without opening another app.
-- The person controls when Devin starts and sees the credit risk when stopping Devin Cloud: nothing starts without their message, local Stop ends local work, and cloud Stop cancels the reply with a warning and a link to end the session.
+- The person controls when Devin starts and sees the credit risk when stopping Devin Cloud: nothing starts without their message or an explicit auto-retry choice on a limit card, local Stop ends local work, and cloud Stop cancels the reply with a warning and a link to end the session.
 - Devin behaves like the other coding agents: the same picker, approval cards, stopping, continuing and switching, on every supported operating system, with Devin's own modes deciding what it may do without asking.
 
 ## 3. Non-goals
@@ -129,7 +129,7 @@ Assumptions taken during specification, open to veto:
 
 ### AC-04 (US-01) — domain invariant violation
 
-**Given** the rule that only a message from the person starts Devin's work
+**Given** the rule that only a message from the person or their explicit auto-retry choice on a limit card starts Devin's work
 **When** Dodaios checks whether Devin is installed and signed in, starts, restarts, opens or reopens a thread, or prepares an agent ahead of the first message as it does for other coding agents
 **Then** no Devin conversation and no cloud session is started, loaded, resumed or woken, no test or warm-up prompt is sent to Devin or Devin Cloud, and no credit is used; the only things Dodaios may ask Devin then are whether it is installed and signed in, the account's name, its models, and the status of a cloud session it already knows
 
@@ -167,7 +167,7 @@ Assumptions taken during specification, open to veto:
 
 **Given** a person whose Devin account cannot start a cloud session (no cloud access, no credit left, a payment problem or a usage limit)
 **When** the person sends a task to Devin Cloud
-**Then** the turn ends with Devin's reason in plain language, shown as an account limit rather than a failure, and nothing is retried on its own
+**Then** the turn ends with Devin's reason in plain language, shown as an account limit rather than a failure, and nothing is retried on its own unless the person explicitly chooses the opt-in auto-retry described in devin-queue-auto-retry
 
 ### AC-11 (US-03) — happy path
 
@@ -303,7 +303,7 @@ Throughput and availability: not applicable. Each turn is one person's action on
 - **Abuse cases:**
   - Instructions planted in a repository make Devin run a harmful command: in Ask mode, the default, Devin makes no change and the person sees the command before it runs. The everything mode stays an explicit choice of the person.
   - A repository's own Devin settings start a tool when the session opens, before any approval: the folder must be trusted first (AC-12d).
-  - Spend runs away (warm-up prompts, retries, forgotten or duplicate cloud sessions): nothing starts, wakes or retries a cloud session on its own (AC-04, AC-10), a thread never runs two (AC-11b), and Stop cancels the reply while warning that the cloud session may keep using credit (AC-15, AC-16, AC-16b).
+  - Spend runs away (warm-up prompts, retries, forgotten or duplicate cloud sessions): nothing starts or wakes a cloud session on its own; auto-retry requires the person's explicit choice on the limit card and warns of on-demand credit (AC-04, AC-10, devin-queue-auto-retry AC-07), a thread never runs two (AC-11b), and Stop cancels the reply while warning that the cloud session may keep using credit (AC-15, AC-16, AC-16b).
   - Unpushed or secret local data reaches the cloud: local changes are never sent on their own (AC-09), and a conversation holding local content is sent only after the person chooses it (AC-11c).
   - The sign-in token leaks through the server flow: it is never shown back, logged, stored by Dodaios or left readable by other programs (AC-19).
   - A checkout of a pull request from outside the repository, opened in a thread, makes Devin run its code: the folder trust question (AC-12d) and Devin's Ask default reduce this, as the thread permission does for the other coding agents. Refusing such checkouts outright is the developer preview tool's job and stays out of scope here.

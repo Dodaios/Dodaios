@@ -106,11 +106,13 @@ or Devin reported the request as queued
 **Then** it offers "Retry automatically every 30 s" right under "wait" (the position the
 limit-resume-provider-picker card reserves for it); the recommended answer stays "wait", and an
 unanswered card behaves exactly as before. When the turn ended because Devin queued the request,
-no first try is sent while Devin still holds the original.
+no first try is sent while Devin still holds the original, including when the card is unanswered;
+the reset-time wait does not resend a request Devin still holds.
 
 ### AC-02 (US-01) — happy: retry until it goes through
 **Given** the person picked the retry
-**When** 30 seconds pass after the last try ended
+**When** 30 seconds pass after the person picked retry, after Devin refuses the originally queued
+request, or after the last refused try ended
 **Then** Dodaios sends the continuation to Devin in the same conversation, without a new message
 bubble from the person. When a try is accepted and Devin answers, the auto-retry ends and the card closes
 as "continued after N tries".
@@ -119,8 +121,10 @@ as "continued after N tries".
 **Given** a retry is running
 **When** the person or a remote viewer looks at the conversation
 **Then** the card shows "Retrying · try N · next at HH:MM:SS" with "Stop retrying", and updates after
-each try; failed tries add no error cards or bubbles to the timeline, only the counter changes. An
-older client shows the progress as plain text and its stop choice still works.
+each try; failed tries add no error cards or bubbles to the timeline, only the counter changes. While
+Devin still holds the original request or a queued try, it instead says "Waiting in Devin's queue"
+with the try count and Stop, without claiming a next-send time. An older client shows the progress
+as plain text and its stop choice still works.
 
 ### AC-04 (US-03) — domain invariant: the person's message wins
 **Given** a retry is running
@@ -128,15 +132,17 @@ older client shows the progress as plain text and its stop choice still works.
 count)
 **Then** the retry stops; a local Devin try still in flight is cancelled, and a Devin Cloud try that
 is still working is left to finish and its answer is shown, never sent again; the person's message
-is never refused or held because of the retry; no further continuation is sent after the person's
-message is accepted; and the card closes as "stopped: you wrote".
+is accepted into the thread immediately and delivered to that same Cloud session after its current
+turn completes, without starting a second Cloud turn; no further continuation is sent after the
+person's message is accepted; and the card closes as "stopped: you wrote".
 
 ### AC-05 (US-04) — happy: stop from the card
 **Given** a retry is running
 **When** the person picks "Stop retrying" on the card's progress state
 **Then** no further try is sent (a try already in flight finishes, and its result is shown), the card
 closes as stopped without asking the original question again, and nothing resumes later for that
-stop.
+stop. Stop does not withdraw an original request that Devin already holds in its own queue; any
+later result from it is shown once.
 
 ### AC-06 — domain invariant: one try at a time, no duplicates
 **Given** a retry is running
@@ -157,9 +163,11 @@ and the warning is an extra safeguard on top of it.
 ### AC-08 (US-06) — cross-context: restart-proof
 **Given** a retry was running when the app closed
 **When** the app starts again
-**Then** the retry resumes with its try count kept and its first try at most 30 s after start; before
-that try it checks again that the conversation has not moved on (the person wrote meanwhile, or
-Devin already answered), and no try is sent twice for the same moment.
+**Then** the retry resumes with its try count kept and its first try at most 30 s after start when
+no earlier send remains unconfirmed; before that try it checks again that the conversation has not
+moved on (the person wrote meanwhile, or Devin already answered). If a send was in flight when the
+app closed, no new try is sent until Devin's state is reconciled, so uncertainty cannot duplicate
+the continuation.
 
 ### AC-09 (US-01) — error: a try fails for another reason
 **Given** a retry is running
@@ -173,6 +181,12 @@ again, trust the folder), and no further tries are sent.
 **When** each try is sent
 **Then** it goes only to the same Devin account and the same Devin entry (local or Cloud) the
 conversation already used; the retry never switches provider, model family or account by itself.
+
+### AC-10b (US-01) — domain invariant: the retry keeps its original context
+**Given** a retry is running and the selected Devin entry, account, model family or project folder
+changes without a new message in the thread
+**When** another try would be sent
+**Then** the retry stops with a reason on the card and sends nothing under the changed context.
 
 ### AC-11 — domain invariant: only Devin turns qualify
 **Given** a conversation on another coding agent stopped on its allowance
@@ -189,8 +203,8 @@ not also fire into the same conversation; the auto-retry is the only thing that 
 ### AC-13 — locale parity
 **Given** the supported phrase locales
 **When** the i18n parity suites run
-**Then** every new string (choice label, progress line, stop reasons, credit warning) exists in each
-locale with identical keys and placeholders.
+**Then** every new string (choice label, progress line, "Waiting in Devin's queue", stop and
+context-change reasons, credit warning) exists in each locale with identical keys and placeholders.
 
 ## 6. Non-functional requirements
 
@@ -235,6 +249,9 @@ locale with identical keys and placeholders.
 - [ ] When Devin answers "queued" to a try, does that try count as "went through" (Devin will run it
   later) or as a failure to retry? Default now: queued = in flight, so no new try is sent until Devin
   reports it ran or refused it (AC-06). — owner: Tech Lead, due: before sdd:design
+- [ ] How can the app reconcile an in-flight send after a restart when Devin does not confirm whether
+  it was accepted? Default now: do not resend while acceptance is uncertain (AC-08); the 30 s boot
+  target applies after that uncertainty clears. — owner: Tech Lead, due: before sdd:design
 - [ ] Is "no time cap" still right once its cost is visible? A weekly Devin window can last days,
   which is thousands of real sends from an unattended computer. Default now: no cap (owner decision
   2026-12-12); tries stop on any failure other than allowance/queue (AC-09). — owner: GVRO, due:
