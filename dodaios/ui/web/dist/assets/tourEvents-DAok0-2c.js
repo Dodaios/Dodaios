@@ -1,0 +1,1 @@
+const e="jarvis:tour-start",o="jarvis:setup-replay",r="data-tour-layer";function T(t){var s,n;const a=((n=(s=t.detail)==null?void 0:s.originalEvent)==null?void 0:n.target)??t.target;return a instanceof Element&&a.closest(`[${r}]`)!==null}export{o as S,e as T,r as a,T as i};
