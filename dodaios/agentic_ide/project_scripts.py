@@ -220,8 +220,8 @@ def find_config_file(folder: str | Path) -> tuple[str, Path] | None:
     if not root.is_dir():
         return None
     for name in (PRIMARY_CONFIG_NAME, FALLBACK_CONFIG_NAME):
-        candidate = root / name
-        if candidate.is_file():
+        candidate = _safe_relative_path(root, name)
+        if candidate is not None and candidate.is_file():
             return name, candidate
     return None
 
@@ -291,11 +291,11 @@ def _safe_relative_path(root: Path, rel: str) -> Path | None:
     cleaned = rel.strip().replace("\\", "/")
     if not cleaned or cleaned.startswith("/") or os.path.isabs(cleaned):
         return None
-    resolved_root = root.resolve()
-    candidate = (resolved_root / cleaned).resolve()
     try:
+        resolved_root = root.resolve()
+        candidate = (resolved_root / cleaned).resolve()
         candidate.relative_to(resolved_root)
-    except ValueError:
+    except (OSError, RuntimeError, ValueError):
         log.debug("project_scripts: rejected path %r outside %s", rel, resolved_root)
         return None
     return candidate

@@ -759,7 +759,10 @@ def _existing_absolute(native: str) -> Path | None:
 
 def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
     """Resolve a relative path inside *cwd*, refusing upward traversal."""
-    base = _existing_absolute(cwd)
+    local = chat_link_path(cwd)
+    if local is None:
+        return None
+    base = _existing_absolute(local)
     if base is None or not base.is_dir():
         return None
     parts = _relative_parts(raw)

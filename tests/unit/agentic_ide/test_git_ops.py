@@ -304,3 +304,18 @@ def test_new_worktree_rejects_an_unrelated_destination(repo: Path, tmp_path: Pat
     with pytest.raises(GitError, match="Invalid worktree directory"):
         git_ops.prepare(repo, "new_worktree", branch="agent/review")
     assert not elsewhere.exists()
+
+
+def test_preview_registry_is_local_to_git_metadata(
+    repo: Path, tmp_path: Path, link_test_file
+) -> None:
+    import json
+
+    external = tmp_path / "other.json"
+    external.write_text(
+        json.dumps({"managed_tip": _git(repo, "rev-parse", "main"), "branches": ["testing"]}),
+        encoding="utf-8",
+    )
+    link = repo / ".git" / "dodaios-local-main.json"
+    link_test_file(link, external)
+    assert git_ops._read_active_preview_registry(repo) is None

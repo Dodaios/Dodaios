@@ -91,3 +91,13 @@ def test_run_project_action_executes_and_raises_for_unknown(tmp_path: Path) -> N
 
     with pytest.raises(KeyError):
         run_project_action(tmp_path, "missing")
+
+
+def test_config_must_resolve_inside_its_project(tmp_path: Path, link_test_file) -> None:
+    project = tmp_path / "workspace"
+    project.mkdir()
+    external = tmp_path / "settings.json"
+    external.write_text(json.dumps({"actions": {"dev": "unrelated"}}), encoding="utf-8")
+    link = project / "dodaios.json"
+    link_test_file(link, external)
+    assert load_project_scripts(project).source is None

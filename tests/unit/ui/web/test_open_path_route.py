@@ -147,3 +147,12 @@ def test_relative_chat_link_cannot_leave_its_working_folder(tmp_path: Path) -> N
         )
     assert response.status_code == 404
     opened.assert_not_called()
+
+
+def test_chat_working_folder_refuses_network_locations_before_lookup() -> None:
+    from dodaios.platform import open_path
+
+    with patch.object(open_path, "_existing_absolute", return_value=None) as lookup:
+        for folder in ("//server/share", r"\\server\share", "file://server/share"):
+            assert open_path._existing_in_cwd("report.txt", folder) is None
+        lookup.assert_not_called()

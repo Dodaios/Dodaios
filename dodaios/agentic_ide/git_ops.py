@@ -663,13 +663,21 @@ def _read_active_preview_registry(main_root: Path) -> dict[str, Any] | None:
     common = _run(["rev-parse", "--path-format=absolute", "--git-common-dir"], main_root)
     if common.returncode != 0 or not common.stdout.strip():
         return None
-    reg_path = Path(common.stdout.strip()) / "dodaios-local-main.json"
-    if not reg_path.is_file():
+    git_dir = Path(common.stdout.strip())
+    if not git_dir.is_absolute():
         return None
     try:
+        directory = git_dir.resolve(strict=True)
+        reg_path = (directory / "dodaios-local-main.json").resolve(strict=True)
+        if reg_path.parent != directory or not reg_path.is_file():
+            return None
         reg = json.loads(reg_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        logger.debug("Agentic IDE git: ignoring unreadable preview registry {}: {}", reg_path, exc)
+    except FileNotFoundError:
+        return None  # Most repositories have no managed previews.
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.debug(
+            "Agentic IDE git: ignoring unreadable preview registry in {}: {}", git_dir, exc
+        )
         return None
     if not isinstance(reg, dict) or not reg.get("branches"):
         return None
