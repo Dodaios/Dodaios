@@ -13,12 +13,7 @@ import dodaios.core.config as cfg
 import dodaios.plugins.tts as tts_pkg
 from dodaios.core.config import TTSConfig
 from dodaios.plugins.tts import curated_catalog as cc
-from dodaios.plugins.tts.cartesia_tts import DEFAULT_VOICE_ID_PT, CartesiaTTS
-from dodaios.plugins.tts.cartesia_tts import _normalize_language as cartesia_lang
 from dodaios.plugins.tts.gemini_flash_tts import _sapi5_voice_preferences
-from dodaios.plugins.tts.grok_voice_tts import _normalize_language as grok_lang
-from dodaios.plugins.tts.inworld_tts import DEFAULT_VOICE_PT, InworldTTS
-from dodaios.plugins.tts.inworld_tts import _normalize_language as inworld_lang
 
 
 def _keys(*env_names: str):
@@ -36,53 +31,22 @@ def _keys(*env_names: str):
 # ---- Inworld ---------------------------------------------------------------
 
 
-def test_inworld_pt_turn_picks_the_portuguese_default_voice() -> None:
-    tts = InworldTTS()
-    assert tts._resolve_voice("Olá.", None, "pt-PT") == DEFAULT_VOICE_PT
-    assert DEFAULT_VOICE_PT == "Leonor"
-    assert inworld_lang("pt") == "pt-PT"
 
 
-def test_inworld_pt_voice_is_configurable() -> None:
-    tts = InworldTTS(default_voice_pt="Heitor")
-    assert tts._resolve_voice("Olá.", None, "pt") == "Heitor"
-    assert tts.list_voices("pt-PT") == ["Heitor"]
-    assert "Heitor" in tts.list_voices()
 
 
-def test_inworld_factory_reads_voice_pt_from_subtable(monkeypatch) -> None:
-    monkeypatch.setattr(cfg, "get_secret_any", _keys("INWORLD_API_KEY"))
-    built = tts_pkg.build_tts_from_config(
-        TTSConfig(provider="inworld", inworld={"voice_pt": "Madalena"})
-    )
-    assert isinstance(built, InworldTTS)
-    assert built._resolve_voice("Olá.", None, "pt-PT") == "Madalena"
 
 
 # ---- Cartesia --------------------------------------------------------------
 
 
-def test_cartesia_pt_turn_picks_the_portuguese_voice_and_language() -> None:
-    tts = CartesiaTTS()
-    assert tts._resolve_voice("Olá.", None, "pt-PT") == DEFAULT_VOICE_ID_PT
-    assert cartesia_lang("pt-PT") == "pt"
 
 
-def test_cartesia_factory_reads_voice_id_pt_from_subtable(monkeypatch) -> None:
-    monkeypatch.setattr(cfg, "get_secret_any", _keys("CARTESIA_API_KEY"))
-    built = tts_pkg.build_tts_from_config(
-        TTSConfig(provider="cartesia", cartesia={"voice_id_pt": "PT-PT-UUID"})
-    )
-    assert isinstance(built, CartesiaTTS)
-    assert built._resolve_voice("Olá.", None, "pt-PT") == "PT-PT-UUID"
-    assert built.list_voices("pt") == ["PT-PT-UUID"]
 
 
 # ---- Grok + SAPI5 ----------------------------------------------------------
 
 
-def test_grok_keeps_the_european_subtag() -> None:
-    assert grok_lang("pt-PT") == "pt-pt"
 
 
 @pytest.mark.parametrize(

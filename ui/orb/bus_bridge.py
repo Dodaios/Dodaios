@@ -603,6 +603,10 @@ class OrbBusBridge:
         anchor (ADR-0016 L2). Dispatched onto the Tk thread because
         ``_on_reset_double_click`` mutates Tk widgets."""
         log.info("OrbBridge._on_reset_requested source=%s", event.source)
+        remote_reset = getattr(self._orb, "reset_position", None)
+        if callable(remote_reset):
+            remote_reset()
+            return
         root = getattr(self._orb, "_root", None)
         reset_fn = getattr(self._orb, "_on_reset_double_click", None)
         if root is None or reset_fn is None:

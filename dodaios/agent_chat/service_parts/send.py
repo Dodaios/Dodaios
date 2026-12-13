@@ -1195,6 +1195,9 @@ class SendMixin(_HostBase):
         self, st: _SendState, active_handle: TurnHandle, run_prompt: str
     ) -> None:
         """One attempt of the turn on the runner this send picked."""
+        from dodaios.agent_chat.speed_access import require_speed_runner
+
+        require_speed_runner(st.runner, getattr(active_handle.session, "speed", ""))
         if st.session.surface == "society":
             environment = await _s.society_execution_environment(st.session_id)
             if environment is None and st.runner != "brain":

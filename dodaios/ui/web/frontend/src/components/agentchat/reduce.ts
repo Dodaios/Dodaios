@@ -1,8 +1,14 @@
-import { appendChatNotice } from "./chatNotice";
+import { teamEventOf, type TeamEvent } from "./teamEvent";
+import { appendChatNotice, type NoticeItem } from "./chatNotice";
+export type { NoticeItem } from "./chatNotice";
+import { isNodeInspectionReceipt } from "./nodeInspection";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
 import { hideMeetingPass } from "./meetingPass";
+import { receiptOf, type ToolReceipt } from "./toolReceipt";
+export type { ToolReceipt } from "./toolReceipt";
+import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActivity";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
@@ -215,6 +221,7 @@ export interface PlanState {
 }
 
 export interface ToolBlock {
+  image?: CallImage;
   kind: "tool";
   callId: string;
   name: string;
@@ -233,14 +240,6 @@ export interface ToolBlock {
   subagent?: SubagentState;
   /** The action receipt the gateway attached to a side-effect call (proof, or "no external evidence"). */
   receipt?: ToolReceipt;
-}
-
-/** Proof that a call's side effect happened; `none` = the tool could not show any. */
-export interface ToolReceipt {
-  id: string;
-  state: "backed" | "none";
-  summary: string;
-  link: string;
 }
 
 /** How a sub-agent stands: still working, or how it ended. */
@@ -313,7 +312,7 @@ export interface UserItem {
   tsMs: number;
 }
 
-export type TeamEvent = "update" | "check" | "resumed";
+export type { TeamEvent } from "./teamEvent";
 
 /** One step of setting a turn up on another computer (`setup_step`). */
 export interface SetupStep {
@@ -326,15 +325,6 @@ export interface SetupStep {
   /** The CLI started there (`start`). */
   cli: string;
   atMs: number;
-}
-
-/** The frame the team engine puts on a lead's managing turn (dodaios/society/team_lead.py `_frame`). */
-const TEAM_FRAME = /^\[team (update|goal check|goal resumed) for team /;
-const TEAM_EVENTS: Record<string, TeamEvent> = { update: "update", "goal check": "check", "goal resumed": "resumed" };
-
-function teamEventOf(prompt: string): TeamEvent | undefined {
-  const match = TEAM_FRAME.exec(prompt);
-  return match ? TEAM_EVENTS[match[1]] : undefined;
 }
 
 export interface TurnItem {
@@ -407,29 +397,6 @@ export interface ErrorItem {
   id: string;
   text: string;
   tsMs: number;
-}
-
-/**
- * A system line that is not a turn: the agent society posts a delegated
- * task's result here ("Gmail agent is done: …"), a learned skill, a login
- * request. Stored server-side as a `notice` event, so a reopened chat still
- * shows it.
- */
-export interface NoticeItem {
-  type: "notice";
-  id: string;
-  /** The server's notice kind — "society_result", "learned_skill", … */
-  kind: string;
-  text: string;
-  agentName: string;
-  agentId: string;
-  /** "done" | "blocked" | "" for notices that carry no outcome. */
-  status: string;
-  tsMs: number;
-  /** The raw notice payload — a proposal card reads its kind, summary, reason, payload. */
-  data: Record<string, unknown>;
-  /** A proposal's outcome once the person decided: "applied" | "rejected" | "failed" | "". */
-  resolved: string;
 }
 
 export interface InternalMessageItem {
@@ -1025,7 +992,7 @@ function finishSubagent(sub: SubagentState, status: SubagentStatus, nowMs: numbe
     ...sub, status, summary: summary || sub.summary, activity: "",
     finishedMs: sub.finishedMs ?? nowMs,
     durationMs: sub.durationMs ?? Math.max(0, nowMs - sub.startedMs),
-    blocks: closeLiveBlocks(sub.blocks, nowMs),
+    blocks: closeLiveBlocks(sub.blocks, nowMs).map(clearFrame),
   };
 }
 const BG_RECEIPT = /^(Async agent launched|agentId:)|Created the following subagent:\s*\{[\s\S]*?"conversationId"|(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i;
@@ -1078,14 +1045,6 @@ function withOrphanTurn(tl: Timeline, ev: AgentChatEvent, seq: number, turnId: s
   return { ...tl, items: [...tl.items, turn] };
 }
 
-function receiptOf(raw: unknown): { receipt?: ToolReceipt } {
-  if (!raw || typeof raw !== "object") return {};
-  const r = raw as Record<string, unknown>;
-  const id = str(r.id);
-  if (!id || (r.state !== "backed" && r.state !== "none")) return {};
-  return { receipt: { id, state: r.state, summary: str(r.summary), link: str(r.link) } };
-}
-
 /** Fold one event. Pure; returns `tl` itself when nothing changed. */
 export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const p = ev.payload ?? {};
@@ -1094,6 +1053,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const stamped: Timeline =
     seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
   if (p.voice_transcript) return stamped;
+  if (ev.kind === "assistant_text" && p.media_only === true) {
+    const turn = stamped.items[findTurn(stamped.items, turnId)];
+    if (turn?.type === "turn" && isNodeInspectionReceipt(turn.blocks, str(p.text))) return stamped;
+  }
   const base = withOrphanTurn(stamped, ev, seq, turnId);
   // A sub-agent's own step names the agent; it folds into that agent's conversation.
   const agentId = str(p.agent_id);
@@ -1334,6 +1297,18 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       });
     }
 
+    case "image_preview": {
+      const frame = p.frame;
+      if (seq !== 0 || !previewFrame(frame)) return base;
+      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) => {
+        if (turn.status !== "running") return turn;
+        const index = turn.blocks.findIndex(b => b.kind === "tool" && b.callId === p.call_id);
+        const block = turn.blocks[index];
+        if (block?.kind !== "tool" || !block.image || block.output !== null || block.image.frame === frame) return turn;
+        return { ...turn, blocks: replaceAt(turn.blocks, index, { ...block, image: { ...block.image, frame } }) };
+      });
+    }
+
     case "tool_call": {
       const callId = str(p.call_id);
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
@@ -1345,6 +1320,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               kind: "tool",
               callId,
               name: str(p.name),
+              ...callImage(p),
               input: p.input,
               output: null,
               isError: false,
@@ -1367,6 +1343,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(ex?.credential ? { credential: ex.credential } : {}),
             ...(ex?.subagent ? { subagent: ex.subagent } : {}),
             ...receiptOf(p.receipt),
+            ...callImage(p, ex?.image),
             kind: "tool",
             callId,
             name: ex?.name ?? str(p.name),
@@ -1669,7 +1646,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               // Credential entry belongs to the person, not the turn's lifetime.
               : b,
         // An approval nobody answered stops offering buttons nothing listens to.
-        ).map(expireOpenApproval),
+        ).map(expireOpenApproval).map(clearFrame),
         durationMs: num(p.duration_ms) ?? Math.max(0, ev.ts_ms - turn.startedMs),
         usage:
           p.usage && typeof p.usage === "object" && Object.keys(p.usage as object).length > 0

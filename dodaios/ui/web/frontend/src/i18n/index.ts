@@ -143,6 +143,7 @@ export type LocaleChunk =
   | "self_build"
   | "self_improvement"
   | "learning_book"
+  | "agent_reviews"
   | "folio"
   | "factory"
   | "trust"
@@ -322,6 +323,13 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     pt: () => import("./locales/learning_book/pt.json"),
   },
   // Folio: the proposals, runs and reviews of the build loop, opened from its rail icon.
+  agent_reviews: {
+    en: () => import("./locales/agent_reviews/en.json"),
+    de: () => import("./locales/agent_reviews/de.json"),
+    es: () => import("./locales/agent_reviews/es.json"),
+    zh: () => import("./locales/agent_reviews/zh.json"),
+    pt: () => import("./locales/agent_reviews/pt.json"),
+  },
   folio: {
     en: () => import("./locales/folio/en.json"),
     de: () => import("./locales/folio/de.json"),

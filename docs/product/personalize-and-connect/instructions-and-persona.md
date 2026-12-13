@@ -36,14 +36,9 @@ reply language, or remove safety checks.
 | **Wiki and Memory** | Notes, projects, and facts Dodaios may use as relevant context | **Wiki** and memory features | Standing behavior rules or provider selection |
 | **Provider and model** | The service and model that produce a response | **API Keys & Providers** | Your locally saved persona, instructions, Profile, or Memory |
 
-The `<assistant name>.md` label follows the name in your wake word. If no name
-is available, the page is named `Assistant.md`.
-
-The same wake-word name is the assistant's own name in every chat and voice
-call. With the wake word "Hey George", the assistant introduces itself as
-George; "Dodaios" is the app's name, not the assistant's. To rename
-the assistant, change the wake word. When you correct how the assistant
-presents itself during a live voice call, for example "be less formal", it
+The default assistant name and the wake word are both **Dodaios**.
+When you correct how the assistant presents itself during a live voice
+call, for example "be less formal", it
 records that in its character file right away and follows it from the next
 call on.
 

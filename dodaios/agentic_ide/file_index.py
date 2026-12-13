@@ -5,7 +5,7 @@ agent works far better when the prompt *points* at files — Claude Code's ``@``
 reference and Codex's file mentions both pull a file into context immediately,
 which is the difference between "find the wake word code" (three tool calls of
 searching) and "here it is" (zero). A person speaking cannot dictate
-``dodaios/plugins/wake/vosk_kws_provider.py``; they say "the Vosk wake thing".
+``dodaios/plugins/wake/dodaios_provider.py``; they say "the wake detector".
 This module closes that gap.
 
 Design constraints that shaped it:

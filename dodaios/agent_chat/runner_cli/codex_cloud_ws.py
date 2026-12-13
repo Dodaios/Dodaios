@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.image_activity import native_result, operation
 from dodaios.agent_chat.permissions import normalize_permission
 from dodaios.agent_chat.questions import CANCELLED, SINGLE, TEXT, QuestionOption, QuestionSpec
 from dodaios.agent_chat.runner_cli.cloud_prompts import (
@@ -41,6 +42,8 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_ws")
 
+_TOOL_ITEMS = {"commandExecution", "fileChange", "mcpToolCall", "webSearch",
+               "imageView", "imageGeneration"}
 _DEFAULT_WS_URL: Final[str] = "wss://codex-cloud-backend.chatgpt.com/"
 _WS_OPEN_TIMEOUT_S: Final[float] = 5.0
 _RPC_TIMEOUT_S: Final[float] = 15.0
@@ -170,7 +173,23 @@ def _tool_item_summary(item_type: str, item: dict[str, Any]) -> str:
     return _tool_item_name(item_type, item)
 
 
+def _mcp_output(item: dict[str, Any], is_error: bool) -> tuple[str, bool]:
+    err = item.get("error")
+    if err:
+        return str(err), True
+    res = item.get("result")
+    if isinstance(res, dict) and operation(_tool_item_name("mcpToolCall", item), item):
+        return json.dumps(res, ensure_ascii=False), is_error or bool(res.get("isError"))
+    return (
+        json.dumps(res, ensure_ascii=False)[:4000]
+        if isinstance(res, (dict, list))
+        else str(res or "done")
+    ), is_error
+
+
 def _tool_item_output(item_type: str, item: dict[str, Any]) -> tuple[str, bool]:
+    if item_type in ("imageGeneration", "imageView"):
+        return native_result(item)
     status = str(item.get("status") or "").lower()
     is_error = status in ("failed", "declined", "error")
     if item_type == "commandExecution":
@@ -182,15 +201,7 @@ def _tool_item_output(item_type: str, item: dict[str, Any]) -> tuple[str, bool]:
     if item_type == "fileChange":
         return status or "done", is_error
     if item_type == "mcpToolCall":
-        err = item.get("error")
-        if err:
-            return str(err), True
-        res = item.get("result")
-        return (
-            json.dumps(res, ensure_ascii=False)[:4000]
-            if isinstance(res, (dict, list))
-            else str(res or "done")
-        ), is_error
+        return _mcp_output(item, is_error)
     return str(item.get("text") or status or "done"), is_error
 
 
@@ -634,7 +645,7 @@ class _CodexCloudWsClient:
         if not isinstance(raw_item, dict):
             return
         itype = str(raw_item.get("type") or "")
-        if itype not in ("commandExecution", "fileChange", "mcpToolCall", "webSearch"):
+        if itype not in _TOOL_ITEMS:
             return
         item_id = _string_field(raw_item, "id") or f"ws-item-{uuid.uuid4().hex[:8]}"
         if item_id in self._emitted_tool_ids:
@@ -648,7 +659,8 @@ class _CodexCloudWsClient:
                     "turn_id": self.handle.turn_id,
                     "call_id": item_id,
                     "name": _tool_item_name(itype, raw_item),
-                    "input": raw_item,
+                    "input": ({} if itype == "imageGeneration" else
+                              {k: v for k, v in raw_item.items() if k != "result"}),
                     "summary": _tool_item_summary(itype, raw_item),
                 },
             )
@@ -670,7 +682,7 @@ class _CodexCloudWsClient:
                     )
                 )
             return
-        if itype in ("commandExecution", "fileChange", "mcpToolCall", "webSearch"):
+        if itype in _TOOL_ITEMS:
             await self._handle_item_started(raw_item)
             output, is_error = _tool_item_output(itype, raw_item)
             started = self._tool_started_at.pop(item_id, None)

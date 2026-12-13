@@ -30,6 +30,7 @@ KNOWN: frozenset[str] = frozenset(
         "agents",
         "skills",
         "plugins",
+        "code-review",
         "docs",
         "mcps",
         "sessions",

@@ -152,12 +152,13 @@ export function threadOrderMs(session: Pick<AgentChatSession, "updated_ms" | "la
   return session.last_message_ms || session.updated_ms;
 }
 
-/** Every project's threads, newest first until the person sets a manual order. */
+/** Every project's threads, most recently prompted first; a manual order holds until a thread is prompted again. */
 export function threadsByProject(
   sessions: readonly AgentChatSession[],
   projects: readonly IdeProject[],
   projectOf: Readonly<Record<string, string>>,
   threadOrder: Readonly<Record<string, readonly string[]>> = {},
+  threadOrderAt: Readonly<Record<string, number>> = {},
 ): Map<string, AgentChatSession[]> {
   const out = new Map<string, AgentChatSession[]>();
   for (const session of sessions) {
@@ -168,9 +169,16 @@ export function threadsByProject(
     else out.set(projectId, [session]);
   }
   for (const [projectId, list] of out) {
-    // New threads enter above the saved ones in activity order.
+    // New threads — and any existing thread prompted after the manual order was
+    // saved — enter above the saved ones in most-recently-prompted order.
     const rank = new Map(threadOrder[projectId]?.map((id, index) => [id, index]));
-    list.sort((a, b) => (rank.get(a.session_id) ?? -1) - (rank.get(b.session_id) ?? -1) || threadOrderMs(b) - threadOrderMs(a));
+    const cutoff = threadOrderAt[projectId] ?? 0;
+    const rankOf = (session: AgentChatSession) => {
+      const saved = rank.get(session.session_id);
+      if (saved === undefined) return -1;
+      return threadOrderMs(session) > cutoff ? -1 : saved;
+    };
+    list.sort((a, b) => rankOf(a) - rankOf(b) || threadOrderMs(b) - threadOrderMs(a));
   }
   return out;
 }
@@ -180,11 +188,11 @@ export function threadsByProject(
  * question, then an approval), then work, then news since the last look.
  */
 export function threadStatus(
-  session: Pick<AgentChatSession, "session_id" | "running" | "pending_approvals" | "pending_questions" | "updated_ms">,
+  session: Pick<AgentChatSession, "session_id" | "running" | "pending_approvals" | "pending_questions" | "needs" | "updated_ms">,
   seen: Readonly<Record<string, number>>,
   openSessionId: string | null,
 ): ThreadStatus {
-  if (session.pending_questions && session.pending_questions.length > 0) return "question";
+  if ((session.pending_questions && session.pending_questions.length > 0) || session.needs === "question") return "question";
   if (session.pending_approvals && session.pending_approvals.length > 0) return "approval";
   if (session.running) return "running";
   if (session.session_id !== openSessionId && session.updated_ms > (seen[session.session_id] ?? Number.POSITIVE_INFINITY)) {

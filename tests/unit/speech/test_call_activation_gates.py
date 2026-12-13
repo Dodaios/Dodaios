@@ -34,7 +34,7 @@ class FakeTTS:
 
 
 def _make_pipeline() -> SpeechPipeline:
-    pipe = SpeechPipeline(tts=FakeTTS(), bus=None, enable_whisper_wake=False)
+    pipe = SpeechPipeline(tts=FakeTTS(), bus=None)
     pipe._state = PipelineState.IDLE
     pipe._activation_allowed = lambda: True  # type: ignore[method-assign]
     return pipe
