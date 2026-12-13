@@ -8,6 +8,7 @@ const {
   app,
   ipcMain,
   nativeImage,
+  screen,
   shell,
 } = require("electron");
 const crypto = require("node:crypto");
@@ -272,9 +273,16 @@ function targetWebContentsForView(view) {
 }
 
 function runWindowCommand(action, view = null) {
+  if (view === "quick-chat" && !detachedWindows.has(view)) {
+    return { ok: false, reason: "no_window" };
+  }
   const win = targetWindowForView(view);
   if (!win || win.isDestroyed()) {
     return { ok: false, reason: "no_window" };
+  }
+  if (view === "quick-chat" && action === "minimize") {
+    win.hide();
+    return { ok: true, maximized: false };
   }
   if (action === "minimize") {
     win.minimize();
@@ -310,12 +318,20 @@ function setWindowZoom(factor, view = null) {
   return zoomWebContents(targetWebContentsForView(view), factor);
 }
 
-function openDetachedWindow(view, title, urlPath) {
+function openDetachedWindow(view, title, urlPath, anchor) {
   if (!view || typeof view !== "string") {
     return { ok: false, reason: "unknown_view" };
   }
-  const existing = detachedWindows.get(view);
   const fullUrl = new URL(urlPath || `/?view=${encodeURIComponent(view)}&solo=1`, APP_URL).href;
+  if (view === "quick-chat") {
+    const { openBarChat } = require("./bar_chat");
+    return openBarChat({
+      BrowserWindow, screen, windows: detachedWindows, title, url: fullUrl, anchor, background: THEME_BG,
+      wireActivity: typeof wireWindowActivity === "function" ? wireWindowActivity : undefined,
+      preload: path.join(__dirname, "preload.js"), inject: injectHostTokens, emit: emitProtocolLine,
+    });
+  }
+  const existing = detachedWindows.get(view);
   if (existing && !existing.isDestroyed()) {
     if (urlPath) {
       existing.loadURL(fullUrl).catch(() => {});
@@ -438,7 +454,7 @@ async function startControlServer() {
         mainWindow.setFullScreen(Boolean(body.enabled));
         return { ok: true, fullscreen: mainWindow.isFullScreen() };
       },
-      "POST /window/detach": (body) => openDetachedWindow(body.view, body.title, body.url_path),
+      "POST /window/detach": (body) => openDetachedWindow(body.view, body.title, body.url_path, body.anchor),
       "GET /window/detached": () => ({
         ok: true,
         views: Array.from(detachedWindows.keys()),
