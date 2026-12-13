@@ -327,6 +327,7 @@ function openDetachedWindow(view, title, urlPath, anchor) {
     const { openBarChat } = require("./bar_chat");
     return openBarChat({
       BrowserWindow, screen, windows: detachedWindows, title, url: fullUrl, anchor, background: THEME_BG,
+      wireActivity: typeof wireWindowActivity === "function" ? wireWindowActivity : undefined,
       preload: path.join(__dirname, "preload.js"), inject: injectHostTokens, emit: emitProtocolLine,
     });
   }

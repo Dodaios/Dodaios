@@ -17,7 +17,7 @@ test("the mask begins at the real pill on a left-hand display and stays on scree
 });
 
 test("Keep the native bar until ready, reuse the page on collapse and restore the bar on exit", () => {
-  const windows = new Map(), events = [], loads = [], origins = [];
+  const windows = new Map(), events = [], loads = [], origins = [], activity = [];
   class Window extends EventEmitter {
     constructor(options) {
       super();
@@ -42,6 +42,10 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   }
   const input = {
     BrowserWindow: Window, windows, emit: (event) => events.push(event.visible),
+    wireActivity: (child, contents) => (force) => {
+      assert.equal(contents(), child.webContents);
+      activity.push([force, child.isVisible()]);
+    },
     anchor: { x: 120, y: 860, width: 160, height: 32 }, url: "/?view=quick-chat&solo=1",
     screen: {
       screenToDipRect: (_, rect) => rect,
@@ -63,6 +67,7 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
   assert.deepEqual(events, [true, false], "a stale paint cannot withdraw the bar");
   win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[1][2]);
+  assert.deepEqual(activity, [[true, true], [true, true]]);
   assert.deepEqual(loads, [input.url]);
   win.webContents.emit("render-process-gone");
   assert.deepEqual(events, [true, false, true, false]);

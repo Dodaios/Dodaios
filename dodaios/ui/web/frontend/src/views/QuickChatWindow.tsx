@@ -69,6 +69,15 @@ export default function QuickChatWindow() {
   useLayoutEffect(() => {
     if (phase === "opening") focusChatComposer();
   }, [phase]);
+  useEffect(() => {
+    if (phase !== "opening") return;
+    // A paused or cancelled CSS animation never fires animationend. Always
+    // release its initial transparent frame after the 320 ms transition.
+    const timer = window.setTimeout(() => {
+      setPhase((value) => value === "opening" ? "open" : value);
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
   const collapse = useCallback(() => setPhase("closing"), []);
   useLayoutEffect(() => {
     const restore = (event: Event) => {

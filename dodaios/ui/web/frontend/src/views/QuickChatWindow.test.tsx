@@ -116,3 +116,13 @@ it("recovers a focused desktop chat after a missed expand message", async () => 
     focus.mockRestore();
   }
 });
+
+it("reveals the chat if a hidden host paused the opening animation at its first frame", async () => {
+  embedded.mockReturnValue(true);
+  render(<QuickChatWindow />);
+  const chat = screen.getByTestId("quick-chat");
+  expect(chat.dataset.phase).toBe("opening");
+  await act(() => vi.advanceTimersByTimeAsync(370));
+  expect(chat.dataset.phase).toBe("open");
+  expect(screen.getByRole("textbox")).toBeTruthy();
+});
