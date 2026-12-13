@@ -3,6 +3,7 @@ impact selection, conflict resolution, release cut)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shlex
@@ -1424,7 +1425,25 @@ def test_apply_moves_notes_under_a_dated_section(tmp_path):
         "# Changelog\n\n## [Unreleased]\n\n---\n\n## [1.0.0] — 2026-01-01\n\n- old\n",
         encoding="utf-8",
     )
+    inventory = tmp_path / "external-licenses" / "inventory.json"
+    inventory.parent.mkdir()
+    original = (tmp_path / "uv.lock").read_text(encoding="utf-8")
+    sha = hashlib.sha256(original.encode()).hexdigest()
+    record = {"inputs": {"uv.lock": sha}, "packages": {"example": {"verified": True}}}
+    inventory.write_text(json.dumps(record), encoding="utf-8")
+
+    # A release may not silently bless dependency edits made since the last review.
+    (tmp_path / "uv.lock").write_text(original + "# changed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="inventory"):
+        cut_release.apply("1.1.0", "notes", "2026-09-28", tmp_path)
+    assert 'version = "1.0.0"' in (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
+    assert json.loads(inventory.read_text(encoding="utf-8")) == record
+    (tmp_path / "uv.lock").write_text(original, encoding="utf-8")
+
     cut_release.apply("1.1.0", "### Added\n\n- thing", "2026-09-28", tmp_path)
+    updated = (tmp_path / "uv.lock").read_text(encoding="utf-8")
+    record["inputs"]["uv.lock"] = hashlib.sha256(updated.encode()).hexdigest()
+    assert json.loads(inventory.read_text(encoding="utf-8")) == record
     text = (tmp_path / "CHANGELOG.md").read_text(encoding="utf-8")
     assert text.index("## [Unreleased]") < text.index("## [1.1.0] — 2026-09-28")
     assert text.index("## [1.1.0]") < text.index("## [1.0.0]")
