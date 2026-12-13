@@ -47,12 +47,15 @@ class AgentChatHostState:
     _deny_feedback: dict[tuple[str, str], str]
     _event_listeners: list[Callable[[str, dict[str, Any]], None]]
     _held_for_reattach: set[str]
+    _legacy_cloud_checked: set[tuple[str, str]]
     _mirrored_voice_turns: set[str]
     _narrow_rules: dict[str, list[dict[str, str]]]
     _preparing: dict[str, _Running]
     _question_tasks: set[asyncio.Task[None]]
     _questions: dict[str, _OpenQuestion]
     _reattach_task: Any
+    _remote_reattach_task: Any
+    _remote_reattach_tasks: set[asyncio.Task[None]]
     _ruled_on_agent: dict[str, set[str]]
     _running: dict[str, _Running]
     _steerers: dict[str, tuple[str, Callable[..., Awaitable[bool]]]]
@@ -81,6 +84,9 @@ class AgentChatHostState:
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         raise NotImplementedError
 
+    def _is_remote_persistent_turn(self, session_id: str, turn_id: str) -> bool:
+        raise NotImplementedError
+
     def _keep_conversation(self, session: AgentChatSession, vendor: str) -> None:
         raise NotImplementedError
 
@@ -88,6 +94,11 @@ class AgentChatHostState:
         raise NotImplementedError
 
     def _may_be_hosted(self, session_id: str) -> bool:
+        raise NotImplementedError
+
+    def _note_remote_turn(
+        self, session_id: str, turn_id: str, kind: str, state: dict[str, Any]
+    ) -> None:
         raise NotImplementedError
 
     async def _open_turn_prompts(self, session_id: str, turn_id: str, runner: str) -> None:
@@ -109,6 +120,9 @@ class AgentChatHostState:
     def _restore_credential_save(session_id: str, spec: CredentialSpec, owner: str | None=...) -> Callable | None:
         raise NotImplementedError
 
+    async def _make_waiting_move(self, session_id: str) -> None:
+        raise NotImplementedError
+
     def _running_turn_id(self, session_id: str) -> str | None:
         raise NotImplementedError
 
@@ -126,6 +140,9 @@ class AgentChatHostState:
 
     @property
     def deferred_approvals(self) -> DeferredApprovals:
+        raise NotImplementedError
+
+    def ensure_remote_reattach(self, session_id: str, *, force: bool = False) -> bool:
         raise NotImplementedError
 
     def is_running(self, session_id: str) -> bool:

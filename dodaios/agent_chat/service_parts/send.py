@@ -273,6 +273,12 @@ class SendMixin(_HostBase):
         session = self.store.get_session(session_id)
         if session is None:
             raise _s.NoSuchSession(session_id)
+        if session.pending_move and not self.is_running(session_id):
+            from dodaios.agent_chat import thread_moves
+
+            # A move that waited for a turn the app lost (a restart) is made
+            # before this one starts where the person last picked.
+            session = await thread_moves.apply_pending_move(self, session_id) or session
         # Nothing was typed for a background result: it passes the gates a
         # control-owned message passes, and keeps the person's standing.
         control_owned = control_owned or background_result
@@ -588,10 +594,13 @@ class SendMixin(_HostBase):
             # A coding thread's CLI sees the pictures itself (Claude Code and
             # GLM as image blocks, Codex through ``--image``), so no vision
             # description is needed and the 4-picture cap does not apply. The
-            # file path stays in the text for the CLI's tools.
-            if (
-                st.selected_runner or _s.session_runner(st.session)
-            ) in plain_chat.NATIVE_IMAGE_RUNNERS:
+            # file path stays in the text for the CLI's tools. A turn in a
+            # provider cloud, or Codex on a connected computer, cannot take
+            # this computer's picture: it keeps the description instead.
+            if plain_chat.native_images_reach(
+                st.selected_runner or _s.session_runner(st.session),
+                str(getattr(st.session, "computer_id", "") or ""),
+            ):
                 found = await asyncio.to_thread(
                     plain_chat.image_paths, st.session.cwd, st.attached, limit=None
                 )
@@ -997,6 +1006,9 @@ class SendMixin(_HostBase):
                 _sid, _tid, writer
             ),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
+            on_remote_turn=lambda kind, state: self._note_remote_turn(
+                session_id, turn_id, kind, state
+            ),
             history_start=st.history_start,
         )
 
@@ -1323,6 +1335,18 @@ class SendMixin(_HostBase):
             except Exception:
                 _s.log.exception("chat completion hook failed for %s", st.turn_id)
 
+    async def _make_waiting_move(self, session_id: str) -> None:
+        """Move the thread where the person picked while its turn ran (``pending_move``)."""
+        stored = self.store.get_session(session_id)
+        if stored is None or not stored.pending_move or self.is_running(session_id):
+            return
+        from dodaios.agent_chat import thread_moves
+
+        try:
+            await thread_moves.apply_pending_move(self, session_id)
+        except Exception:  # noqa: BLE001  # broad-except: the move waits on; the next send makes it
+            _s.log.exception("agent chat: waiting move of %s failed", session_id)
+
     async def _send_turn_cleanup(
         self, st: _SendState, origin: _s.ChatTurn, origin_token: Token[_s.ChatTurn | None]
     ) -> None:
@@ -1335,6 +1359,7 @@ class SendMixin(_HostBase):
             await stop_chat_browser(session_id)
         if self._running.get(session_id) is st.run:
             self._running.pop(session_id, None)
+        await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
         st.set_chat_read_only(
             session_id,

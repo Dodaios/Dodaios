@@ -134,3 +134,18 @@ async def apply_session_cloud_result(request: Request, session_id: str) -> dict[
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (RuntimeError, CliUnavailable, subprocess.TimeoutExpired, OSError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/cloud/sync")
+async def sync_session_cloud(request: Request, session_id: str) -> dict[str, Any]:
+    """Wake or reattach a cloud thread's live stream/poller to fetch latest cloud progress."""
+    svc = await _r._async_service(request)
+    session, _runner, _cwd = await _cloud_session(request, session_id)
+    ensure = getattr(svc, "ensure_remote_reattach", None)
+    syncing = bool(ensure(session.session_id, force=True)) if callable(ensure) else False
+    return {
+        "ok": True,
+        "syncing": syncing,
+        "running": svc.is_running(session.session_id),
+    }
+

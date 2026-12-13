@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Cloud, Laptop, Plus, Server } from "lucide-react";
+import { Check, ChevronDown, Clock, Cloud, Laptop, Plus, Server } from "lucide-react";
 import { useComputerChoiceList } from "@/hooks/useComputers";
 import type { AgentChatProvider } from "@/lib/agentChatApi";
 import { CLOUD_TARGET, isCloudTarget } from "@/lib/agentCloudApi";
@@ -8,10 +8,14 @@ import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 
+/** `pending_move`'s word for this computer (an empty computer id is this computer too). */
+export const MOVE_HERE = "here";
+
 /**
  * Which machine a thread's turns run on: this computer, the active coding
  * agent's subscription cloud (when the runner supports one), or one of the
- * connected SSH computers.
+ * connected SSH computers. While the agent works a pick waits for its answer
+ * to end (`pendingMove`), so the step in flight is never cut off.
  */
 export function ThreadMachineChip({
   computerId,
@@ -20,16 +24,19 @@ export function ThreadMachineChip({
   locked,
   className,
   provider = null,
+  pendingMove = "",
 }: {
   /** "" = this computer, "cloud" = provider cloud, else SSH computer id. */
   computerId: string;
   onChange: (computerId: string) => void;
   draft: boolean;
-  /** The agent is working: its turn cannot move to another machine. */
+  /** The agent is working: a pick moves the thread once this answer is done. */
   locked: boolean;
   className: string;
   /** Active provider row (supplies runner-gated `cloud` capability). */
   provider?: Pick<AgentChatProvider, "id" | "cloud"> | null;
+  /** The move waiting for the running turn: "here", a computer id or a cloud target; "" = none. */
+  pendingMove?: string;
 }) {
   const t = useT();
   const { computers, loaded } = useComputerChoiceList();
@@ -50,9 +57,19 @@ export function ThreadMachineChip({
   const unsupportedCloud = isCloud && provider !== null && !cloud;
   useEffect(() => { if (unsupportedCloud) onChange(""); }, [unsupportedCloud, onChange]);
 
+  // The move that waits for this answer; null = none ("" would be this computer).
+  const waiting = pendingMove ? (pendingMove === MOVE_HERE ? "" : pendingMove) : null;
+  const nameOf = (id: string): string => isCloudTarget(id)
+    ? cloud?.label ?? t("ide_threads.machine_cloud")
+    : computers.find((computer) => computer.id === id)?.name ?? (id ? id : t("workspace_launcher.run_on.local"));
+  const waitingHint = (id: string) => waiting !== null && (waiting === id || (isCloudTarget(id) && isCloudTarget(waiting)))
+    ? <span className="inline-flex items-center gap-1"><Clock aria-hidden className="h-3 w-3" />{t("ide_threads.move_waiting_hint")}</span>
+    : undefined;
+
   const pick = (id: string) => {
     setOpen(false);
-    if (id !== computerId) onChange(id);
+    // Picking where the thread is while a move waits takes that move back.
+    if (id !== computerId || (waiting !== null && waiting !== id)) onChange(id);
   };
 
   const buttonLabel = isCloud && cloud
@@ -60,35 +77,41 @@ export function ThreadMachineChip({
     : current
       ? current.name
       : t("workspace_launcher.run_on.local");
-  const buttonTitle = isCloud && cloud
-    ? cloud.label
-    : current
-      ? fill(t("ide_threads.runs_on_computer"), { computer: current.name })
-      : t("ide_threads.runs_on");
+  const buttonTitle = waiting !== null
+    ? fill(t("ide_threads.move_waiting"), { target: nameOf(waiting) })
+    : isCloud && cloud
+      ? cloud.label
+      : current
+        ? fill(t("ide_threads.runs_on_computer"), { computer: current.name })
+        : t("ide_threads.runs_on");
 
   return <>
-    <button ref={anchor} type="button" className={className} disabled={locked} aria-haspopup="menu" aria-expanded={open}
-      data-testid="thread-machine" onClick={() => setOpen(!open)} title={buttonTitle}>
+    <button ref={anchor} type="button" className={className} aria-haspopup="menu" aria-expanded={open}
+      data-testid="thread-machine" data-working={locked ? "true" : undefined} onClick={() => setOpen(!open)} title={buttonTitle}>
       {isCloud && cloud
         ? <Cloud aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent" />
         : current
           ? <Server aria-hidden className="h-3.5 w-3.5 shrink-0" />
           : <Laptop aria-hidden className="h-3.5 w-3.5 shrink-0" />}
       <span className="max-w-[160px] truncate">{buttonLabel}</span>
+      {waiting !== null && <span className="inline-flex min-w-0 items-center gap-1 text-accent" data-testid="thread-machine-waiting">
+        <Clock aria-hidden className="h-3 w-3 shrink-0" />
+        <span className="max-w-[120px] truncate">{nameOf(waiting)}</span>
+      </span>}
       <ChevronDown aria-hidden className="h-3 w-3 shrink-0" />
     </button>
     <ThreadPopover anchor={anchor} open={open} onClose={() => setOpen(false)} label={t("ide_threads.runs_on")} side="top" width={260}>
       <div role="menu">
         <ThreadMenuHeading>{t("ide_threads.machine_local")}</ThreadMenuHeading>
         <ThreadMenuItem icon={<Laptop className="h-3.5 w-3.5" />} label={t("workspace_launcher.run_on.local")} selected={!isCloud && !current}
-          hint={!isCloud && !current ? <Check className="h-3.5 w-3.5" /> : undefined} onSelect={() => pick("")} />
+          hint={waitingHint("") ?? (!isCloud && !current ? <Check className="h-3.5 w-3.5" /> : undefined)} onSelect={() => pick("")} />
         {cloud && <>
           <ThreadMenuHeading>{t("ide_threads.machine_cloud")}</ThreadMenuHeading>
           <ThreadMenuItem
             icon={<Cloud className="h-3.5 w-3.5 text-accent" />}
             label={<span className="truncate">{cloud.label}</span>}
             selected={isCloud}
-            hint={isCloud ? <Check className="h-3.5 w-3.5" /> : undefined}
+            hint={waitingHint(CLOUD_TARGET) ?? (isCloud ? <Check className="h-3.5 w-3.5" /> : undefined)}
             onSelect={() => pick(CLOUD_TARGET)}
           />
         </>}
@@ -101,7 +124,7 @@ export function ThreadMachineChip({
                 <span className="truncate">{computer.name}</span>
                 <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", online ? "bg-accent" : "bg-foreground-faint")} />
               </span>}
-              hint={computer.id === computerId ? <Check className="h-3.5 w-3.5" /> : online ? undefined : t("ide_threads.machine_offline")}
+              hint={waitingHint(computer.id) ?? (computer.id === computerId ? <Check className="h-3.5 w-3.5" /> : online ? undefined : t("ide_threads.machine_offline"))}
               onSelect={() => pick(computer.id)} />;
           })}
         </>}

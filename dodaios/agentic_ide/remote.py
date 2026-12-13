@@ -583,6 +583,27 @@ async def _download(pool: SshPtyPool, remote: str, local: Path) -> None:
         await sftp.get(remote, str(local))
 
 
+def _folder_in_copy(remote_top: str, local_folder: Path, top: Path) -> str:
+    """``local_folder``'s place in the server's copy of repo ``top`` (at ``remote_top``)."""
+    relative = _relative_posix(local_folder, top)
+    return str(PurePosixPath(remote_top) / relative) if relative not in ("", ".") else remote_top
+
+
+async def remote_folder_of(pool: SshPtyPool, local_folder: Path) -> str:
+    """Where :func:`push_code` puts ``local_folder`` on the server, without sending it.
+
+    The folder a CLI runs in there, so the one a conversation copied ahead of
+    the code (``push_conversation``) has to be filed under.
+    """
+    home = await pool.home()
+    top = await asyncio.to_thread(git_toplevel, local_folder)
+    if top is None:
+        return remote_folder_for(home, local_folder)
+    return await asyncio.to_thread(
+        _folder_in_copy, remote_folder_for(home, top), local_folder, top
+    )
+
+
 async def push_code(
     pool: SshPtyPool, local_folder: Path, *, progress: Progress | None = None
 ) -> Placement:
@@ -601,10 +622,7 @@ async def push_code(
         return Placement(remote_folder=remote, offload_snapshot=None, left_behind=tuple(held))
 
     remote_top = remote_folder_for(home, top)
-    relative = await asyncio.to_thread(_relative_posix, local_folder, top)
-    remote_folder = (
-        str(PurePosixPath(remote_top) / relative) if relative not in ("", ".") else remote_top
-    )
+    remote_folder = await asyncio.to_thread(_folder_in_copy, remote_top, local_folder, top)
     transfer = uuid.uuid4().hex[:12]
     ref = f"refs/jarvis/offload/{transfer}"
     snap, _tree, held = await asyncio.to_thread(snapshot_commit, top, "jarvis: offload snapshot")

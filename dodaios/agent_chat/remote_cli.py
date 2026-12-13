@@ -364,6 +364,48 @@ def _pid_file(agent_id: str) -> str:
     return f"{remote_os.LAUNCH_DIR}/{remote_os.launcher_name(agent_id, '.pid')}"
 
 
+async def probe_remote_cli(
+    opened: Any,
+    host: Any,
+    computer: Any,
+    *,
+    binary: str,
+    agent_id: str,
+    remote_cwd_override: str = "",
+    timeout_s: float = 30.0,
+) -> str:
+    """Create the remote folder and verify ``binary`` exists on ``computer``."""
+    from dodaios.computers import remote_os
+    from dodaios.society.remote import remote_workspace_expr
+
+    folder = (
+        shlex.quote(remote_cwd_override)
+        if remote_cwd_override
+        else remote_workspace_expr(agent_id)
+    )
+    # Git Bash's ``pwd -W`` answers C:/Users/... — the path a Windows CLI reads.
+    check = (
+        f"mkdir -p {folder} && cd {folder} && {'pwd -W' if host.windows else 'pwd'} && "
+        f"(command -v {shlex.quote(binary)} >/dev/null 2>&1 && echo found || echo missing)"
+    )
+    probe = await remote_os.run_script(opened, host, check, timeout_s=timeout_s)
+    lines = [line.strip() for line in probe.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        said = (probe.stderr or probe.stdout).strip().splitlines()
+        raise RemoteCliUnavailable(
+            "The agent's computer did not answer the setup check"
+            + (f": {said[-1][:200]}" if said else ".")
+        )
+    remote_cwd, presence = lines[-2], lines[-1]
+    if presence != "found":
+        raise RemoteCliUnavailable(
+            f"{binary} was not found on {computer.name}. Install it there (Computers, "
+            "Ready for coding agents) and log in once, or set the agent to run on "
+            "this computer."
+        )
+    return remote_cwd
+
+
 async def spawn(
     computer_id: str,
     *,
@@ -382,7 +424,6 @@ async def spawn(
     from dodaios.computers import remote_os
     from dodaios.computers.service import ComputerError, get_service
     from dodaios.computers.ssh import SshError
-    from dodaios.society.remote import remote_workspace_expr
 
     from .remote_mcp import RemoteMcpBridge, RemoteToolsUnavailable
     from .remote_mcp_config import SUPPORTED_RUNNERS, configure
@@ -403,32 +444,14 @@ async def spawn(
                 f"{computer.name} runs Windows without Git for Windows, which coding "
                 f"agents need there. {remote_os.GIT_FOR_WINDOWS_HINT}"
             )
-        # A thread runs in its own synced folder, a society agent in its workspace.
-        folder = (
-            shlex.quote(remote_cwd_override)
-            if remote_cwd_override
-            else remote_workspace_expr(agent_id)
+        remote_cwd = await probe_remote_cli(
+            opened,
+            host,
+            computer,
+            binary=binary,
+            agent_id=agent_id,
+            remote_cwd_override=remote_cwd_override,
         )
-        # Git Bash's ``pwd -W`` answers C:/Users/... — the path a Windows CLI reads.
-        check = (
-            f"mkdir -p {folder} && cd {folder} && {'pwd -W' if host.windows else 'pwd'} && "
-            f"(command -v {shlex.quote(binary)} >/dev/null 2>&1 && echo found || echo missing)"
-        )
-        probe = await remote_os.run_script(opened, host, check, timeout_s=30)
-        lines = [line.strip() for line in probe.stdout.splitlines() if line.strip()]
-        if len(lines) < 2:
-            said = (probe.stderr or probe.stdout).strip().splitlines()
-            raise RemoteCliUnavailable(
-                "The agent's computer did not answer the setup check"
-                + (f": {said[-1][:200]}" if said else ".")
-            )
-        remote_cwd, presence = lines[-2], lines[-1]
-        if presence != "found":
-            raise RemoteCliUnavailable(
-                f"{binary} was not found on {computer.name}. Install it there (Computers, "
-                "Ready for coding agents) and log in once, or set the agent to run on "
-                "this computer."
-            )
         tool_config = None
         if session_id and tools_enabled:
             bridge = await RemoteMcpBridge.open(opened.conn, session_id)

@@ -345,7 +345,7 @@ class QuestionsMixin(_HostBase):
         for listener in list(getattr(self, "_question_touch_listeners", ())):
             try:
                 listener(session_id, question_id)
-            except Exception:  # noqa: BLE001 — observers never break touch_question
+            except Exception:  # noqa: BLE001  # broad-except: observers never break touch_question
                 _s.log.debug("agent chat: question touch listener failed", exc_info=True)
         open_q = self._open_card(session_id, question_id)
         if open_q is None:
@@ -409,6 +409,16 @@ class QuestionsMixin(_HostBase):
         return [
             qid for qid, q in self._questions.items() if q.session_id == session_id and not q.done
         ]
+
+    def cancel_question(self, session_id: str, question_id: str) -> bool:
+        """Close one open question card as cancelled (e.g. settled elsewhere)."""
+        open_q = self._open_card(session_id, question_id)
+        if open_q is None:
+            return False
+        open_q.closing = _s.CANCELLED
+        open_q.wake.set()
+        self._questions.pop(question_id, None)
+        return True
 
     def _cancel_questions(self, session_id: str) -> None:
         # Tolerates a service built without __init__ (test doubles), like _controls.

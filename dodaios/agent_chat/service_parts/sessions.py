@@ -154,6 +154,34 @@ class SessionsMixin(_HostBase):
                 "agent chat %s: conversation id not saved yet", session.session_id, exc_info=True
             )
 
+    def _note_remote_turn(
+        self, session_id: str, turn_id: str, kind: str, state: dict[str, Any]
+    ) -> None:
+        """Persist remote-turn resume metadata so a restart or reboot can reattach."""
+        try:
+            self.store.save_remote_turn(session_id, turn_id, kind, state)
+        except sqlite3.Error:
+            _s.log.warning(
+                "agent chat %s: remote turn state not saved for %s",
+                session_id,
+                turn_id,
+                exc_info=True,
+            )
+
+    def _is_remote_persistent_turn(self, session_id: str, turn_id: str) -> bool:
+        """Whether ``turn_id`` executes remotely and survives an app shutdown/reboot."""
+        try:
+            if turn_id and self.store.get_remote_turn(session_id, turn_id) is not None:
+                return True
+        except sqlite3.Error as exc:
+            _s.log.debug("agent chat %s: remote turn lookup failed: %s", session_id, exc)
+        session = self.store.get_session(session_id)
+        if session is None:
+            return False
+        from dodaios.agent_chat.remote_turn_resume import is_recoverable_cloud_session
+
+        return is_recoverable_cloud_session(session, _s.session_runner(session))
+
     def _set_steerer(
         self, session_id: str, turn_id: str, writer: Callable[..., Awaitable[bool]] | None
     ) -> None:
@@ -305,19 +333,23 @@ class SessionsMixin(_HostBase):
     def turns_a_restart_would_end(self) -> list[str]:
         """Sessions whose running turn dies with this process.
 
-        A thread turn's CLI runs in the turn host, and the next process
-        carries it on. Every other chat (the front page's, a created agent's)
+        A thread turn's CLI runs in the turn host, and a cloud or detached SSH
+        turn runs remotely: the next process carries them on. Every other chat
         runs its turn in this process: a restart closes it as failed, and the
         person has to send the message again.
         """
         from dodaios.agent_chat import turn_host_client
 
         hosted = turn_host_client.host_available()
-        return [
-            sid
-            for sid in dict.fromkeys(self.running_session_ids())
-            if not (hosted and self._may_be_hosted(sid))
-        ]
+        out: list[str] = []
+        for sid in dict.fromkeys(self.running_session_ids()):
+            if hosted and self._may_be_hosted(sid):
+                continue
+            run = self._running.get(sid)
+            if run is not None and self._is_remote_persistent_turn(sid, run.turn_id):
+                continue
+            out.append(sid)
+        return out
 
     async def seal_stopped_turn(self, session_id: str) -> bool:
         """Close a turn the stop button can still see after its runner is gone.
