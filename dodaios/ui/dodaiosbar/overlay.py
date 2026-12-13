@@ -136,21 +136,9 @@ SHOW_WAKE_THRESHOLD_NS = 250_000_000  # a reveal after 250 ms of silence kicks a
 #    that compositing tax for a BYTE-IDENTICAL image every single tick — pure
 #    waste. ``_IDLE_SETTLE_TICKS`` below skips the render/PhotoImage/
 #    itemconfig work once the resting pill has visibly settled.
-# 2. A background thread holding the GIL (simulating wake-poll/other Python
-#    work sharing this process) collapsed the SAME loop to ~4-5 renders/s
-#    with 250-360ms gaps — matching the GIF's freeze pattern. This is GIL/CPU
-#    contention from OTHER threads in the process; no delay-scheduling choice
-#    made here can prevent it (a Windows thread-priority raise for the Tk
-#    thread was benchmarked too and showed no measurable improvement against
-#    pure GIL contention, so it is deliberately NOT used). What this loop CAN
-#    do is shrink its own contribution to that contention — the idle-skip
-#    above is the main lever, and adaptive pacing (below) prevents an
-#    occasional slow render (measured up to ~30ms in "think"+hovered mode,
-#    back when thinking drew a supersampled orbital core; the travelling
-#    sweep that replaced it costs the same as the equalizer — 3.2x less than
-#    the core, measured 2026-08-20 — so the pacing now has far less to
-#    absorb, but the states it protects are unchanged) from compounding into
-#    an even longer visible gap.
+# 2. Long interpreter stalls in the speech backend used to freeze this
+#    animation too. The Windows desktop now starts its bar in the companion
+#    process, with this same Tk path as the fallback.
 #
 # Static frames keep a heartbeat without repainting identical pixels.
 # Input preempts the idle timer, and motion always vetoes the skip.
@@ -561,11 +549,6 @@ class JarvisBarOverlay:
             self._enqueue_ui(self._do_show)
 
     def hide(self) -> None:
-        # The bridge only calls hide() on a NON-persistent bar — it is wired
-        # with hide_on_idle=not persistent, so a persistent bar receives
-        # show("idle") instead and never this. swap_overlay also calls hide()
-        # to force-withdraw on a style switch, so there is no persistent gate
-        # here; the gate lives in the bridge wiring.
         if self._root is None:
             return
         self._enqueue_ui(self._do_hide)
@@ -584,14 +567,7 @@ class JarvisBarOverlay:
         self._enqueue_ui(self._do_reassert_z_order)
 
     def release_startup_gate(self) -> bool:
-        """Allow the boot-created bar to become visible exactly once.
-
-        Returns ``True`` only when this call released an active gate. The latest
-        mode has continued to track bus events while hidden, so a persistent bar
-        is revealed in that mode rather than being reset to idle. A
-        non-persistent bar remains withdrawn while idle and can pop normally on
-        its next real session.
-        """
+        """Reveal a persistent bar in its latest mode on the first ready signal."""
         if not getattr(self, "_startup_gated", False):
             return False
         self._startup_gated = False
@@ -1190,8 +1166,18 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar geometry resize failed", exc_info=True)
 
+    def chat_anchor(self) -> dict[str, int]:
+        return renderer.chat_anchor(self._x, self._y, self._prompt_mode)
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        if expanded:
+            self.hide()
+        else:
+            self.show(self._mode)
+
     def _do_show(self) -> None:
-        if self._root is None:
+        if self._root is None or getattr(self, "_chat_expanded", False):
             return
         # A persistent bar is already mapped when wake/state events arrive.
         # Re-running deiconify/topmost/transparentcolor is not a harmless no-op
@@ -2030,7 +2016,7 @@ class JarvisBarOverlay:
             if action == "talk":
                 self._call_ring_started_t = time.perf_counter()
             if action == "compose":
-                callback = self._on_compose or self._on_show_window
+                callback = self._on_compose
                 if callback is not None:
                     callback()
                 return

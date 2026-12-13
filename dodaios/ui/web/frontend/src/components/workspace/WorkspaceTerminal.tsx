@@ -24,6 +24,7 @@ import { robustCopy, robustPaste } from "@/lib/clipboard";
 import { useEventStore } from "@/store/events";
 import { usePaneFileDrag } from "../agentic/paneFileDrag";
 import { announceSkillRefused, pasteSkillText, type SkillDragPayload } from "../agentic/skillDrag";
+import { formatPullRequestPlainText, type PullRequestDragPayload } from "../agentic/threads/prMentions";
 import { SkillDropCard } from "../agentic/sidePanel/skills/SkillDropCard";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { requestConnect } from "@/lib/connectBudget";
@@ -383,8 +384,14 @@ export function WorkspaceTerminal({
     }
     useIdeSkillsStore.getState().recordUse(skill.id, title);
   }, [title]);
+  const pastePullRequest = useCallback((pr: PullRequestDragPayload) => {
+    const term = termRef.current;
+    const text = formatPullRequestPlainText(pr);
+    if (!term || !text) return;
+    pasteSkillText(term, text);
+  }, []);
   const ignoreFiles = useCallback(() => {}, []);
-  const { dragging, carrying, handlers: dragHandlers } = usePaneFileDrag(ignoreFiles, pasteSkill);
+  const { dragging, carrying, handlers: dragHandlers } = usePaneFileDrag(ignoreFiles, pasteSkill, pastePullRequest);
   const skillInFlight = useIdeSkillsStore((state) => (carrying === "skill" ? state.dragging : null));
 
   return (

@@ -26,6 +26,7 @@ import {
   type PaneDropPayload,
 } from "@/components/agentic/paneDrop";
 import { usePaneFileDrag } from "@/components/agentic/paneFileDrag";
+import type { PullRequestDragPayload } from "@/components/agentic/threads/prMentions";
 import {
   attachChatFilesIn,
   attachmentFileUrl,
@@ -48,6 +49,8 @@ export interface ChatAttachments {
   analyzing: number;
   /** True while a file drag hovers the composer; drives the drop styling. */
   dragging: boolean;
+  /** True while a sidebar pull request drag hovers the composer. */
+  prDragging: boolean;
   /** Spread onto the element that should accept drops. */
   dragHandlers: ReturnType<typeof usePaneFileDrag>["handlers"];
   /** Attach files chosen by hand (the paperclip) or read off the clipboard. */
@@ -192,6 +195,7 @@ export function useChatAttachments(
   },
   onProblem: (message: string, severity: "warning" | "error") => void,
   draft?: { owner: object; key: string },
+  onPullRequest?: (pr: PullRequestDragPayload) => void,
 ): ChatAttachments {
   const ownRef = useRef<object | null>(null);
   ownRef.current ??= {};
@@ -271,7 +275,7 @@ export function useChatAttachments(
     [sessionId, voiceSessionId, cwd, provider, surface, onProblem, owner, key],
   );
 
-  const { dragging, handlers: dragHandlers } = usePaneFileDrag(
+  const { dragging: paneDragging, carrying: paneCarrying, handlers: dragHandlers } = usePaneFileDrag(
     useCallback(
       (dt: DataTransfer) => {
         // Read before returning: browsers clear DataTransfer after this event.
@@ -281,7 +285,11 @@ export function useChatAttachments(
       },
       [attach],
     ),
+    undefined,
+    onPullRequest,
   );
+  const dragging = paneDragging && paneCarrying === "files";
+  const prDragging = paneDragging && paneCarrying === "pr";
 
   const attachFiles = useCallback(
     (files: File[]) => {
@@ -343,6 +351,7 @@ export function useChatAttachments(
     previews,
     analyzing,
     dragging,
+    prDragging,
     dragHandlers,
     attachFiles,
     attachPaths,

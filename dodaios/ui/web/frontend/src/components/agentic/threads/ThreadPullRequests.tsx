@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -6,6 +6,7 @@ import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ide
 import { GitHubIcon, type GitHubIconName } from "../GitHubIcon";
 import { useThreadGitHub, type SessionGitHubStatus } from "../useSessionGitHub";
 import { PULL_REQUEST_TONE } from "../pullRequestTone";
+import { loadPullRequestDrag, setDraggedPullRequest, type PullRequestDragPayload } from "./prMentions";
 
 type PullRequestState = Exclude<SessionGitHubStatus["state"], "branch">;
 
@@ -88,15 +89,41 @@ export function pullRequestsOf(status: SessionGitHubStatus | null): ThreadPullRe
   return out.sort((a, b) => RANK[a.state] - RANK[b.state] || b.number - a.number);
 }
 
+function toDragPayload(request: ThreadPullRequest): PullRequestDragPayload {
+  return {
+    number: request.number,
+    state: request.state,
+    repo: request.repo,
+    url: request.url,
+    title: request.title,
+  };
+}
+
 /** One pull request in the card: its title, then state, repository and size. */
-function PullRequestRow({ request, onOpen }: { request: ThreadPullRequest; onOpen: (url: string) => void }) {
+function PullRequestRow({
+  request,
+  onOpen,
+  onDragStart,
+  onDragEnd,
+}: {
+  request: ThreadPullRequest;
+  onOpen: (url: string) => void;
+  onDragStart: (event: DragEvent<HTMLButtonElement>, request: ThreadPullRequest) => void;
+  onDragEnd: () => void;
+}) {
   const t = useT();
   const look = PULL_REQUEST_LOOK[request.state];
   const sized = request.additions > 0 || request.deletions > 0;
-  return <button type="button" role="menuitem" disabled={!request.url}
+  return <button type="button" role="menuitem" aria-disabled={!request.url || undefined}
+    draggable
     data-testid={`thread-pr-card-row-${request.number}`}
     onClick={(event) => { event.stopPropagation(); if (request.url) onOpen(request.url); }}
-    className="flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:cursor-default">
+    onDragStart={(event) => onDragStart(event, request)}
+    onDragEnd={onDragEnd}
+    className={cn(
+      "flex w-full min-w-0 cursor-grab flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none active:cursor-grabbing",
+      !request.url && "cursor-grab",
+    )}>
     <span className="w-full truncate text-sm text-foreground">{request.title || `#${request.number}`}</span>
     <span className="flex w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
       <GitHubIcon name={look.icon} width={12} height={12} className={cn("shrink-0", look.tone)} />
@@ -116,6 +143,8 @@ export function PullRequestCard({
   requests,
   position,
   onOpen,
+  onDragStart,
+  onDragEnd,
   onMouseEnter,
   onMouseLeave,
   onKeyDown,
@@ -126,6 +155,8 @@ export function PullRequestCard({
   requests: ThreadPullRequest[];
   position: CardPosition;
   onOpen: (url: string) => void;
+  onDragStart?: (event: DragEvent<HTMLButtonElement>, request: ThreadPullRequest) => void;
+  onDragEnd?: () => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -134,6 +165,17 @@ export function PullRequestCard({
   testId: string;
 }) {
   const t = useT();
+  const handleDragStart = (event: DragEvent<HTMLButtonElement>, request: ThreadPullRequest) => {
+    if (onDragStart) { onDragStart(event, request); return; }
+    event.stopPropagation();
+    const payload = toDragPayload(request);
+    loadPullRequestDrag(event.dataTransfer, payload);
+    setDraggedPullRequest(payload);
+  };
+  const handleDragEnd = () => {
+    if (onDragEnd) { onDragEnd(); return; }
+    setDraggedPullRequest(null);
+  };
   return createPortal(
     <div
       ref={cardRef}
@@ -151,7 +193,13 @@ export function PullRequestCard({
       className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
     >
       {requests.map((request) => (
-        <PullRequestRow key={`${request.repo}#${request.number}`} request={request} onOpen={onOpen} />
+        <PullRequestRow
+          key={`${request.repo}#${request.number}`}
+          request={request}
+          onOpen={onOpen}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+        />
       ))}
     </div>,
     document.body,
@@ -185,12 +233,22 @@ export function ThreadPullRequests({
   const anchor = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const dragging = useRef(false);
   const [position, setPosition] = useState<CardPosition | null>(null);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    if (dragging.current) {
+      dragging.current = false;
+      setDraggedPullRequest(null);
+    }
+  }, []);
   useEffect(() => {
     if (!position) return;
-    const close = () => setPosition(null);
+    const close = () => {
+      if (dragging.current) return;
+      setPosition(null);
+    };
     // The card hangs on a row that scrolls away; its own list may scroll.
     const scrolled = (event: Event) => {
       if (!(event.target instanceof Node && card.current?.contains(event.target))) close();
@@ -215,8 +273,22 @@ export function ThreadPullRequests({
     setPosition(cardPosition(rect, requests.length, window.innerWidth, window.innerHeight));
   };
   const hide = () => {
+    if (dragging.current) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setPosition(null), CLOSE_DELAY_MS);
+  };
+  const startDrag = (event: DragEvent<HTMLElement>, request: ThreadPullRequest) => {
+    event.stopPropagation();
+    dragging.current = true;
+    clearTimeout(timer.current);
+    const payload = toDragPayload(request);
+    loadPullRequestDrag(event.dataTransfer, payload);
+    setDraggedPullRequest(payload);
+  };
+  const endDrag = () => {
+    dragging.current = false;
+    setDraggedPullRequest(null);
+    setPosition(null);
   };
   const open = (url: string) => {
     setPosition(null);
@@ -226,8 +298,11 @@ export function ThreadPullRequests({
 
   return <>
     <span ref={anchor} role="img" aria-label={requests.map((request) => `#${request.number} · ${t(PULL_REQUEST_LOOK[request.state].label)}`).join(", ")}
+      draggable
       data-testid={`thread-prs-${sessionId}`} onMouseEnter={show} onMouseLeave={hide}
-      className={cn("flex shrink-0 items-center gap-1 text-sm font-medium tabular-nums", lead.tone)}>
+      onDragStart={(event) => startDrag(event, requests[0])}
+      onDragEnd={endDrag}
+      className={cn("flex shrink-0 cursor-grab items-center gap-1 text-sm font-medium tabular-nums active:cursor-grabbing", lead.tone)}>
       <GitHubIcon name={lead.icon} width={16} height={16} className="shrink-0" />
       {(requests.length > 1 || more) && <span>{requests.length}{more ? "+" : ""}</span>}
     </span>
@@ -237,6 +312,8 @@ export function ThreadPullRequests({
       requests={requests}
       position={position}
       onOpen={open}
+      onDragStart={startDrag}
+      onDragEnd={endDrag}
       onMouseEnter={() => clearTimeout(timer.current)}
       onMouseLeave={hide}
     />}

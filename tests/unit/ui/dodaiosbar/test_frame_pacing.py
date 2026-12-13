@@ -492,3 +492,26 @@ def test_a_photo_stand_in_without_paste_takes_the_create_path(monkeypatch):
         bar._schedule_frame()
     assert canvas.create_image_calls == 1
     assert canvas.itemconfig_calls == 3
+
+
+def test_hover_preempts_the_idle_frame_without_duplicate_timers():
+    from types import SimpleNamespace
+
+    from dodaios.ui.dodaiosbar.overlay import JarvisBarOverlay
+
+    bar = JarvisBarOverlay()
+    cancelled = []
+    scheduled = []
+    bar._root = SimpleNamespace(
+        after_cancel=cancelled.append,
+        after=lambda delay, callback: scheduled.append((delay, callback)) or "pointer",
+    )
+    bar._frame_timer = "idle"
+    bar._static_tick_count = 300
+    bar._on_enter()
+    bar._on_leave()
+    bar._on_enter()
+    assert cancelled == ["idle"]
+    assert scheduled == [(1, bar._schedule_frame)]
+    assert bar._static_tick_count == 0
+    assert bar._hovered
