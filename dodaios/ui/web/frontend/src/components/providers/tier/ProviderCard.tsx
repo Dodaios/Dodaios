@@ -629,9 +629,7 @@ export function ProviderCard({
                 </details>
               ) : liveDetail ? (
                 <SettingsSection title={t("live.conversation_heading")}>
-                  <div className="px-4 py-3">
-                    <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} />
-                  </div>
+                  <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} layout="rows" />
                 </SettingsSection>
               ) : (
                 <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} />

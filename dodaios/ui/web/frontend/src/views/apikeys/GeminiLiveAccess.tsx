@@ -118,7 +118,7 @@ export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscri
       {subscription && supportsSubscription && <GeminiSubscriptionOptions />}
       {!subscription && keyReady && (
         <SettingsSection title={t("live.conversation_heading")}>
-          <div className="px-4 py-3"><RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} /></div>
+          <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} layout="rows" />
         </SettingsSection>
       )}
       {!subscription && profile.data?.mode === "api_key" &&
