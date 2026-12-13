@@ -391,35 +391,57 @@ def _store_rollout_cache(key: str, entry: _RolloutCacheEntry) -> None:
             _ROLLOUT_CACHE.popitem(last=False)
 
 
+def _apply_event_msg(obj: dict[str, Any], state: _RolloutCacheEntry | _SummaryCacheEntry) -> None:
+    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
+    raw_event = obj.get("payload")
+    if not isinstance(raw_event, dict):
+        return
+    etype = str(raw_event.get("type") or "")
+    if etype == "task_started":
+        state.status = "running"
+    elif etype == "task_complete":
+        state.status = "done"
+        message = raw_event.get("last_agent_message")
+        if isinstance(message, str) and message.strip():
+            state.last_text = message
+    elif etype == "turn_aborted":
+        state.status = "stopped"
+    elif etype == "error":
+        state.status = "failed"
+        state.last_text = str(raw_event.get("message") or state.last_text)
+
+
+def _base_codex_agent(meta: dict[str, Any]) -> tuple[DiscoveredSubagent, dict[str, Any]]:
+    raw_payload = meta.get("payload")
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    parent_id, nickname, role, agent_path = _codex_subagent_meta(payload)
+    agent = DiscoveredSubagent(
+        thread_id=str(payload.get("id") or ""),
+        parent_thread_id=parent_id,
+        nickname=nickname,
+        role=role,
+        path=agent_path,
+        runner="codex-cli",
+        started_ms=_ms(payload.get("timestamp")) or _ms(meta.get("timestamp")),
+    )
+    return agent, payload
+
+
 def _apply_rollout_record(obj: dict[str, Any], state: _RolloutCacheEntry) -> None:
     ordinal = obj.get("ordinal")
     if isinstance(ordinal, int) and ordinal < state.start:
         return
-    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
     obj_type = obj.get("type")
+    if obj_type == "event_msg":
+        _apply_event_msg(obj, state)
+        return
+    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
     if obj_type == "turn_context":
         raw_ctx = obj.get("payload")
         ctx: dict[str, Any] = raw_ctx if isinstance(raw_ctx, dict) else {}
         ctx_model = str(ctx.get("model") or "").strip()
         if ctx_model:
             state.model = ctx_model
-        return
-    if obj_type == "event_msg":
-        raw_event = obj.get("payload")
-        event: dict[str, Any] = raw_event if isinstance(raw_event, dict) else {}
-        etype = str(event.get("type") or "")
-        if etype == "task_started":
-            state.status = "running"
-        elif etype == "task_complete":
-            state.status = "done"
-            message = event.get("last_agent_message")
-            if isinstance(message, str) and message.strip():
-                state.last_text = message
-        elif etype == "turn_aborted":
-            state.status = "stopped"
-        elif etype == "error":
-            state.status = "failed"
-            state.last_text = str(event.get("message") or state.last_text)
         return
     if obj_type != "response_item":
         return
@@ -497,33 +519,13 @@ def _parse_rollout_tail(path: Path, state: _RolloutCacheEntry) -> bool:
     return True
 
 
-def _apply_summary_event_msg(obj: dict[str, Any], state: _SummaryCacheEntry) -> None:
-    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
-    raw_event = obj.get("payload")
-    if not isinstance(raw_event, dict):
-        return
-    etype = str(raw_event.get("type") or "")
-    if etype == "task_started":
-        state.status = "running"
-    elif etype == "task_complete":
-        state.status = "done"
-        message = raw_event.get("last_agent_message")
-        if isinstance(message, str) and message.strip():
-            state.last_text = message
-    elif etype == "turn_aborted":
-        state.status = "stopped"
-    elif etype == "error":
-        state.status = "failed"
-        state.last_text = str(raw_event.get("message") or state.last_text)
-
-
 def _scan_summary_chunk(chunk: bytes, *, find_model: bool, state: _SummaryCacheEntry) -> None:
     """Inspect a head/tail byte window for model and terminal/live status."""
     for raw_line in chunk.splitlines():
         if find_model and not state.model and b'"turn_context"' in raw_line:
             try:
                 obj = json.loads(raw_line.decode("utf-8", errors="replace"))
-            except ValueError:
+            except ValueError:  # a torn or partial transcript line is skipped
                 continue
             raw_ctx = obj.get("payload") if isinstance(obj, dict) else None
             if isinstance(raw_ctx, dict) and obj.get("type") == "turn_context":
@@ -533,26 +535,15 @@ def _scan_summary_chunk(chunk: bytes, *, find_model: bool, state: _SummaryCacheE
             continue
         try:
             obj = json.loads(raw_line.decode("utf-8", errors="replace"))
-        except ValueError:
+        except ValueError:  # a torn or partial transcript line is skipped
             continue
         if isinstance(obj, dict) and obj.get("type") == "event_msg":
-            _apply_summary_event_msg(obj, state)
+            _apply_event_msg(obj, state)
 
 
 def read_codex_subagent_summary(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
     """Fast head+tail summary of a Codex sub-agent (status, model, last message, no events)."""
-    raw_payload = meta.get("payload")
-    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
-    parent_id, nickname, role, agent_path = _codex_subagent_meta(payload)
-    agent = DiscoveredSubagent(
-        thread_id=str(payload.get("id") or ""),
-        parent_thread_id=parent_id,
-        nickname=nickname,
-        role=role,
-        path=agent_path,
-        runner="codex-cli",
-        started_ms=_ms(payload.get("timestamp")) or _ms(meta.get("timestamp")),
-    )
+    agent, _ = _base_codex_agent(meta)
     try:
         stat = path.stat()
     except OSError as exc:
@@ -620,18 +611,7 @@ def read_codex_subagent_summary(path: Path, meta: dict[str, Any]) -> DiscoveredS
 
 def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
     """One sub-agent's own conversation and how it stands, from its rollout."""
-    raw_payload = meta.get("payload")
-    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
-    parent_id, nickname, role, agent_path = _codex_subagent_meta(payload)
-    agent = DiscoveredSubagent(
-        thread_id=str(payload.get("id") or ""),
-        parent_thread_id=parent_id,
-        nickname=nickname,
-        role=role,
-        path=agent_path,
-        runner="codex-cli",
-        started_ms=_ms(payload.get("timestamp")) or _ms(meta.get("timestamp")),
-    )
+    agent, payload = _base_codex_agent(meta)
     try:
         start = int(payload.get("subagent_history_start_ordinal") or 0)
     except (TypeError, ValueError):  # a missing or bad ordinal means read from the start
