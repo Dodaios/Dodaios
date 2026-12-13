@@ -1,71 +1,18 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
-import { fill, useT } from "@/i18n";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { GitHubIcon, type GitHubIconName } from "./GitHubIcon";
-import { PANE_BRAND, PANE_CHROME, themeFor, type TerminalAppearance } from "./terminalThemes";
-import { FRESH_MS, useSessionGitHubPane, type SessionGitHubStatus } from "./useSessionGitHub";
-import { PULL_REQUEST_TONE } from "./pullRequestTone";
-
-const PR: Record<SessionGitHubStatus["state"], [GitHubIconName, string]> = {
-  branch: ["git-branch", "ide_panes.github.state_branch"],
-  draft: ["git-pull-request-draft", "ide_panes.github.state_draft"],
-  open: ["git-pull-request", "ide_panes.github.state_open"],
-  queued: ["git-merge-queue", "ide_panes.github.state_queued"],
-  merged: ["git-merge", "ide_panes.github.state_merged"],
-  closed: ["git-pull-request-closed", "ide_panes.github.state_closed"],
-};
-
-// Wide enough for a full `agent/topic` branch name beside its state.
-const MENU_WIDTH = 460;
-
-/** One branch as the header words it: where it leads, and what state it is in. */
-interface BranchRow {
-  branch: string;
-  identity: string;
-  icon: GitHubIconName;
-  label: string;
-  /** Null while nothing is on GitHub to open. */
-  url: string | null;
-  destination: string;
-  /** The pull request number, when the link leads to one. */
-  pullRequest: string | null;
-  /** Merged or closed: listed, but no longer the pane's open work. */
-  settled: boolean;
-  /** GitHub's colour for the pull request's state; "" while it is unknown. */
-  tone: string;
-}
-
-function describe(status: SessionGitHubStatus, t: (key: string) => string, pending = false): BranchRow | null {
-  if (!status?.owned) return null;
-  if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(status.repo) || !status.branch) return null;
-  const identity = `${status.repo} · ${status.branch}`;
-  // An old answer that a newer one is being read for keeps its state and
-  // spins; it turns "unavailable" only when nothing newer is on its way.
-  const unavailable = !status.available || (!pending && Date.now() - status.fetched_at * 1000 > FRESH_MS);
-  if (!status.published) {
-    // Nothing on GitHub to open yet: the pane still says which branch its work is on.
-    return {
-      branch: status.branch, identity, icon: "git-branch", url: null, destination: "", pullRequest: null, settled: false, tone: "",
-      label: t(unavailable ? "ide_panes.github.unavailable" : "ide_panes.github.local_only"),
-    };
-  }
-  // The PR may belong to an upstream repository when this branch is a fork.
-  const pullRequest = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+\/pull\/([1-9]\d*)$/.exec(status.url);
-  const url = pullRequest ? status.url : `https://github.com/${status.repo}/tree/${encodeURIComponent(status.branch)}`;
-  const destination = pullRequest
-    ? fill(t("ide_panes.github.dest_pr"), { number: pullRequest[1] })
-    : t("ide_panes.github.dest_branch");
-  const [icon, labelKey] = unavailable
-    ? ["git-branch" as const, "ide_panes.github.unavailable"]
-    : PR[status.state] ?? ["git-branch" as const, "ide_panes.github.branch_generic"];
-  return {
-    branch: status.branch, identity, icon, label: t(labelKey), url, destination,
-    pullRequest: pullRequest ? pullRequest[1] : null,
-    settled: !unavailable && (status.state === "merged" || status.state === "closed"),
-    tone: unavailable ? "" : PULL_REQUEST_TONE[status.state] ?? "",
-  };
-}
+import { PANE_BRAND, themeFor, type TerminalAppearance } from "./terminalThemes";
+import { useSessionGitHubPane, type SessionGitHubStatus } from "./useSessionGitHub";
+import {
+  CLOSE_DELAY_MS,
+  PULL_REQUEST_LOOK,
+  PullRequestCard,
+  cardPosition,
+  pullRequestsOf,
+  type CardPosition,
+} from "./threads/ThreadPullRequests";
 
 /**
  * The spinner a check that is still running wears: a quiet track and a turning
@@ -96,114 +43,6 @@ function Glyph({ icon, pending, appearance, tone = "" }: {
   </span>;
 }
 
-/** A session that worked on several branches: one symbol, the rest one click away. */
-function BranchList({ rows, appearance, pending }: {
-  rows: BranchRow[];
-  appearance: TerminalAppearance;
-  pending: boolean;
-}) {
-  const t = useT();
-  const [position, setPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuId = useId();
-  const open = position !== null;
-  const brand = PANE_BRAND[appearance];
-  const chrome = PANE_CHROME[appearance];
-  const shown = rows[0];
-
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menuRef.current?.contains(event.target)
-        && !buttonRef.current?.contains(event.target)) setPosition(null);
-    };
-    const dismiss = () => setPosition(null);
-    document.addEventListener("pointerdown", away, true);
-    window.addEventListener("resize", dismiss);
-    window.addEventListener("blur", dismiss);
-    return () => {
-      document.removeEventListener("pointerdown", away, true);
-      window.removeEventListener("resize", dismiss);
-      window.removeEventListener("blur", dismiss);
-    };
-  }, [open]);
-
-  const toggle = () => {
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const left = Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8));
-    const top = rect.bottom + 4;
-    // A session may have more branches and pull requests than fit: the list scrolls.
-    setPosition((current) => current ? null : { left, top, maxHeight: window.innerHeight - top - 8 });
-  };
-  const close = () => { setPosition(null); buttonRef.current?.focus(); };
-
-  const menu = createPortal(<div ref={menuRef} id={menuId} role="menu" hidden={!open}
-    data-testid="session-github-branches" aria-label={t("ide_panes.github.branches_title")}
-    className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border p-1 shadow-lg"
-    style={{ ...(position ?? { left: 0, top: 0, maxHeight: 0 }), width: MENU_WIDTH, borderColor: chrome.border,
-      background: chrome.float, color: brand.ink, "--pane-chip": brand.chip } as CSSProperties}
-    onPointerDown={(event) => event.stopPropagation()}
-    onMouseDown={(event) => event.stopPropagation()}
-    onKeyDown={(event) => {
-      if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); close(); return; }
-      if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("a[role=menuitem]") ?? []);
-      const at = items.indexOf(document.activeElement as HTMLElement);
-      const index = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-        : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-      items[index]?.focus();
-    }}>
-    <div className="px-2.5 pb-1 pt-1.5 text-[11px]" style={{ color: brand.inkFaint }}>{t("ide_panes.github.branches_title")}</div>
-    {rows.map((row) => {
-      // One branch can have several pull requests, one after the other.
-      const key = `${row.identity} ${row.url ?? ""}`;
-      const line = <>
-        <GitHubIcon name={row.icon} width={16} height={16} className={`block shrink-0 ${row.tone}`} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs">{row.branch}</span>
-        <span className="shrink-0 text-[11px]" style={{ color: brand.inkFaint }}>
-          {row.pullRequest ? `#${row.pullRequest} · ` : ""}{row.label}
-        </span>
-      </>;
-      const layout = `flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left ${row.settled ? "opacity-60" : ""}`;
-      if (!row.url) {
-        return <div key={key} role="menuitem" aria-disabled="true" title={`${row.identity}\n${row.label}`}
-          className={layout}>{line}</div>;
-      }
-      const url = row.url;
-      return <a key={key} role="menuitem" href={url} target="_blank" rel="noopener noreferrer"
-        aria-label={fill(t("ide_panes.github.open_aria"), { destination: row.destination, identity: row.identity })}
-        title={`${row.identity}\n${row.label}\n${fill(t("ide_panes.github.open_title"), { destination: row.destination })}`}
-        className={`${layout} hover:bg-[color:var(--pane-chip)] hover:opacity-100 focus:bg-[color:var(--pane-chip)] focus:opacity-100 focus:outline-none`}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          setPosition(null);
-          // WebView2 drops target=_blank: open it in the IDE's Browser tab.
-          void openLinkInIdeBrowser(url);
-        }}>{line}</a>;
-    })}
-  </div>, document.body);
-
-  return <>
-    <button ref={buttonRef} type="button" data-header-control="true" data-testid="session-github-status"
-      aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
-      aria-label={fill(t("ide_panes.github.branches_aria"), { count: rows.length, identity: shown.identity })}
-      title={`${shown.identity}\n${shown.label}\n${t("ide_panes.github.branches_title")}: ${rows.length}${pending ? `\n${t("ide_panes.github.refreshing")}` : ""}`}
-      className={`inline-flex h-6 shrink-0 items-center justify-center gap-0.5 rounded px-1 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current ${shown.url ? "opacity-75" : "opacity-50"}`}
-      style={{ color: brand.inkMuted }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onKeyDown={(event) => { if (event.key === "ArrowDown" && !open) { event.preventDefault(); toggle(); } }}
-      onClick={(event) => { event.stopPropagation(); toggle(); }}>
-      <Glyph icon={shown.icon} pending={pending} appearance={appearance} tone={shown.tone} />
-      <span className="text-[10px] leading-none tabular-nums" aria-hidden="true">{rows.length}</span>
-    </button>
-    {menu}
-  </>;
-}
-
 export function GitHubStatusBadge({ status, appearance, pending = false }: {
   status: SessionGitHubStatus | null;
   appearance: TerminalAppearance;
@@ -211,32 +50,187 @@ export function GitHubStatusBadge({ status, appearance, pending = false }: {
   pending?: boolean;
 }) {
   const t = useT();
-  // Only a pull request earns a place in the header: a branch without one,
-  // or a status still being read, shows nothing.
-  const rows = (status ? [status, ...(status.others ?? [])] : [])
-    .map((row) => describe(row, t, pending))
-    .filter((row): row is BranchRow => row !== null && row.pullRequest !== null && row.url !== null)
-    .filter((row, index, all) => all.findIndex((other) => other.identity === row.identity) === index);
-  const shown = rows[0];
-  if (!shown?.url) return null;
-  if (rows.length > 1) return <BranchList rows={rows} appearance={appearance} pending={pending} />;
-  const note = pending ? `\n${t("ide_panes.github.refreshing")}` : "";
-  const url = shown.url;
-  return <a data-header-control="true" data-testid="session-github-status"
-    href={url} target="_blank" rel="noopener noreferrer"
-    aria-label={fill(t("ide_panes.github.open_aria"), { destination: shown.destination, identity: shown.identity })}
-    title={`${shown.identity}\n${shown.label}\n${fill(t("ide_panes.github.open_title"), { destination: shown.destination })}${note}`}
-    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current"
-    style={{ color: PANE_BRAND[appearance].inkMuted }}
-    onPointerDown={(event) => event.stopPropagation()}
-    onClick={(event) => {
+  const [position, setPosition] = useState<CardPosition | null>(null);
+  const [openMode, setOpenMode] = useState<"hover" | "click" | null>(null);
+  const anchorRef = useRef<HTMLElement | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const menuId = useId();
+
+  // Only valid GitHub pull requests earn a place in the header.
+  const requests = pullRequestsOf(status).filter((request) => request.url !== "");
+  const more = (status?.more ?? 0) > 0;
+  const hasMultiple = requests.length > 1 || more;
+  const open = position !== null;
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = () => {
+      clearTimeout(timerRef.current);
+      setPosition(null);
+      setOpenMode(null);
+    };
+    const away = (event: PointerEvent) => {
+      if (event.target instanceof Node && !cardRef.current?.contains(event.target)
+        && !anchorRef.current?.contains(event.target)) dismiss();
+    };
+    const scrolled = (event: Event) => {
+      if (!(event.target instanceof Node && cardRef.current?.contains(event.target))) dismiss();
+    };
+    document.addEventListener("pointerdown", away, true);
+    window.addEventListener("scroll", scrolled, true);
+    window.addEventListener("resize", dismiss);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [open]);
+
+  if (requests.length === 0) return null;
+
+  const lead = PULL_REQUEST_LOOK[requests[0].state];
+  const ariaLabel = requests
+    .map((request) => `#${request.number} · ${t(PULL_REQUEST_LOOK[request.state].label)}`)
+    .join(", ") + (pending ? ` · ${t("ide_panes.github.refreshing")}` : "");
+
+  const computePosition = () => {
+    const rect = anchorRef.current?.getBoundingClientRect();
+    return rect ? cardPosition(rect, requests.length, window.innerWidth, window.innerHeight) : null;
+  };
+
+  const showHover = () => {
+    clearTimeout(timerRef.current);
+    if (openMode === "click") return;
+    const next = computePosition();
+    if (!next) return;
+    setPosition(next);
+    setOpenMode("hover");
+  };
+
+  const hideHover = () => {
+    clearTimeout(timerRef.current);
+    if (openMode === "click") return;
+    timerRef.current = setTimeout(() => {
+      setPosition(null);
+      setOpenMode(null);
+    }, CLOSE_DELAY_MS);
+  };
+
+  const toggleClick = () => {
+    clearTimeout(timerRef.current);
+    if (openMode === "click") {
+      setPosition(null);
+      setOpenMode(null);
+      return;
+    }
+    const next = computePosition();
+    if (!next) return;
+    setPosition(next);
+    setOpenMode("click");
+  };
+
+  const closeAndFocus = () => {
+    clearTimeout(timerRef.current);
+    setPosition(null);
+    setOpenMode(null);
+    anchorRef.current?.focus();
+  };
+
+  const openPr = (url: string) => {
+    clearTimeout(timerRef.current);
+    setPosition(null);
+    setOpenMode(null);
+    // WebView2 drops target=_blank: open it in the IDE's Browser tab.
+    void openLinkInIdeBrowser(url);
+  };
+
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault();
       event.stopPropagation();
-      // WebView2 drops target=_blank: open it in the IDE's Browser tab.
-      void openLinkInIdeBrowser(url);
-    }}>
-    <Glyph icon={shown.icon} pending={pending} appearance={appearance} tone={shown.tone} />
-  </a>;
+      closeAndFocus();
+      return;
+    }
+    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const items = Array.from(cardRef.current?.querySelectorAll<HTMLElement>("button[role=menuitem]") ?? []);
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const index = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items[index]?.focus();
+  };
+
+  const card = position && <PullRequestCard
+    cardRef={cardRef}
+    id={menuId}
+    testId="session-github-branches"
+    requests={requests}
+    position={position}
+    onOpen={openPr}
+    onMouseEnter={() => clearTimeout(timerRef.current)}
+    onMouseLeave={hideHover}
+    onKeyDown={handleCardKeyDown}
+  />;
+
+  if (hasMultiple) {
+    return <>
+      <button
+        ref={(node) => { anchorRef.current = node; }}
+        type="button"
+        data-header-control="true"
+        data-testid="session-github-status"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={ariaLabel}
+        className="inline-flex h-6 shrink-0 items-center justify-center gap-1 rounded px-1 opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current"
+        style={{ color: PANE_BRAND[appearance].inkMuted }}
+        onMouseEnter={showHover}
+        onMouseLeave={hideHover}
+        onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => { if (event.key === "ArrowDown" && !open) { event.preventDefault(); toggleClick(); } }}
+        onClick={(event) => { event.stopPropagation(); toggleClick(); }}
+      >
+        <Glyph icon={lead.icon} pending={pending} appearance={appearance} tone={lead.tone} />
+        <span className={cn("text-xs font-medium leading-none tabular-nums", lead.tone)} aria-hidden="true">
+          {requests.length}{more ? "+" : ""}
+        </span>
+      </button>
+      {card}
+    </>;
+  }
+
+  const singleUrl = requests[0].url;
+  return <>
+    <a
+      ref={(node) => { anchorRef.current = node; }}
+      data-header-control="true"
+      data-testid="session-github-status"
+      href={singleUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={ariaLabel}
+      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current"
+      style={{ color: PANE_BRAND[appearance].inkMuted }}
+      onMouseEnter={showHover}
+      onMouseLeave={hideHover}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPr(singleUrl);
+      }}
+    >
+      <Glyph icon={lead.icon} pending={pending} appearance={appearance} tone={lead.tone} />
+    </a>
+    {card}
+  </>;
 }
 
 export function SessionGitHubBadge({ workspaceId, name, appearance }: {
