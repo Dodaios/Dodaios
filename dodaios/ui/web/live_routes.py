@@ -185,9 +185,42 @@ async def save_live_profile(body: LiveConfig, request: Request) -> dict:
         if body.subscription_voice not in SUBSCRIPTION_VOICES:
             raise HTTPException(422, "Choose a voice available for the ChatGPT subscription.")
     cfg = _config(request)
+    old_live = getattr(cfg, "live", None)
+    existing_realtime = getattr(getattr(cfg, "brain", None), "realtime", None)
+    old_provider = str(getattr(existing_realtime, "provider", "") or "").strip()
     await asyncio.to_thread(set_live_profile, body.model_dump())
     cfg.live = body
-    cfg.brain.realtime = BrainTierConfig(provider=body.provider_id, model=effective.model)
+    if existing_realtime is None:
+        cfg.brain.realtime = BrainTierConfig(provider=body.provider_id, model=effective.model)
+    elif hasattr(existing_realtime, "model_copy"):
+        cfg.brain.realtime = existing_realtime.model_copy(
+            update={"provider": body.provider_id, "model": effective.model}
+        )
+    else:
+        existing_realtime.provider = body.provider_id
+        existing_realtime.model = effective.model
+    from dodaios.brain import provider_health_ledger as health_ledger
+    from dodaios.core.events import SecretConfigured
+    from dodaios.ui.web.provider_routes import _emit, _invalidate_section_health_state
+
+    auth_changed = (
+        old_live is None
+        or getattr(old_live, "auth_mode", None) != body.auth_mode
+        or getattr(old_live, "subscription_account_id", None) != body.subscription_account_id
+    )
+    health_ledger.forget_providers(
+        [body.provider_id],
+        modality=health_ledger.MODALITY_REALTIME,
+        keep_credential_failures=not auth_changed,
+    )
+    if old_provider and old_provider != body.provider_id:
+        health_ledger.forget_providers(
+            [old_provider],
+            modality=health_ledger.MODALITY_REALTIME,
+            keep_credential_failures=True,
+        )
+    _invalidate_section_health_state(request)
+    await _emit(request, SecretConfigured(key="brain.realtime.provider", action="set"))
     from dodaios.speech.call_warmup import schedule_selected_transport_warm
 
     schedule_selected_transport_warm(cfg)

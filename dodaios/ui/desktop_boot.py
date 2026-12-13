@@ -141,6 +141,7 @@ class BackendBoot:
             bootstrap = FastBootstrap(
                 session_token=app.session_token,
                 vite_dev_url=(app.cfg.ui.vite_dev_url if app.cfg.ui.dev_mode else None),
+                desktop_chrome=True,
             )
             try:
                 loop.run_until_complete(bootstrap.serve("127.0.0.1", app.cfg.ui.admin_api_port))
@@ -149,6 +150,9 @@ class BackendBoot:
                 raise
             app._bootstrap = bootstrap
             _db_boot_ready()  # /api/health is servable now → window can appear
+        ready_ev = getattr(app, "_backend_ready_event", None)
+        if ready_ev is not None:
+            ready_ev.set()
 
         def _log_unhandled_async(loop_: asyncio.AbstractEventLoop, context: dict) -> None:
             exc = context.get("exception")
@@ -176,100 +180,71 @@ class BackendBoot:
                 _boot_logger.info("Desktop boot shell painted; heavy initialization released.")
             else:
                 _boot_logger.warning(
-                    "Desktop boot shell paint was not acknowledged within 12s; "
+                    "Desktop boot shell paint was not acknowledged in time; "
                     "releasing heavy initialization through the bounded fallback."
                 )
 
     def start_prefetch(self) -> None:
-        """Start the wake/TTS import prefetch, audio device settle and wake-model prefetch."""
-        app = self.app
-        from dodaios.speech.warmup_prefetch import (
-            start_tts_import_prefetch,
-            start_wake_import_prefetch,
-        )
+        """Warm audio and TTS off the event loop only when voice is enabled."""
+        if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
+            return
 
-        start_wake_import_prefetch()
-        # Same idea for the default TTS SDK (google-genai). This is disjoint
-        # from the wake import and remains a logged no-op for another provider
-        # or a headless host without the optional dependency.
-        start_tts_import_prefetch()
-        # Background providers import their SDK when their actual consumer
-        # needs it. Warming every installed SDK here competes with voice and
-        # the route graph even when the selected providers never use it.
+        def _kick_prefetch() -> None:
+            from dodaios.audio.device_init import start_audio_device_prefetch
+            from dodaios.speech.warmup_prefetch import start_tts_import_prefetch
 
-        # Start the audio-device settle after the shell paint too. Phase A then
-        # reuses the result instead of re-paying the blocking stability poll.
-        from dodaios.audio.device_init import start_audio_device_prefetch
+            start_tts_import_prefetch()
+            start_audio_device_prefetch()
 
-        start_audio_device_prefetch()
-
-        # Wake-model prefetch overlaps the heavy backend build and is adopted by
-        # the later provider warm-up. It is a no-op when voice is disabled and
-        # must never make the visible desktop startup load-bearing.
-        # ``app_cfg`` lets it skip itself on a host whose wake engine never
-        # builds a Whisper to adopt the weights (vosk_kws, custom_onnx, OWW):
-        # there the load was ~50 s of cold disk for nothing, in front of the
-        # models the user is actually waiting for (BUG-214).
-        try:
-            from dodaios.plugins.stt import start_wake_model_prefetch
-
-            start_wake_model_prefetch(app.cfg.stt, app_cfg=app.cfg)
-        except Exception:  # noqa: BLE001, S110 — prefetch never blocks boot
-            pass
+        self.loop.run_until_complete(asyncio.to_thread(_kick_prefetch))
 
     def build_server(self) -> None:
-        """Import the heavy modules and build the WebServer in a worker thread."""
+        """Import heavy modules and build WebServer off-loop so FastBootstrap never stalls."""
         app = self.app
         loop = self.loop
         _db_mark = self.db_mark
-        from dodaios.brain.factory import build_default_brain
-        from dodaios.core.events import (
-            ComposeRequested,
-            ErrorOccurred,
-            MessageSent,
-            ResponseGenerated,
-            ShowWindowRequested,
-        )
-        from dodaios.mcp import state as mcp_state
-        from dodaios.mcp.registry import MCPRegistry
-        from dodaios.state.chat_store import ChatStore, default_chats_db_path
-        from dodaios.state.supervisor import Supervisor
-        from dodaios.ui.web.server import WebServer  # lazy to avoid a circular import
 
-        _db_mark("pre_webserver")
-        # Build the FastAPI app + all routes (~1 s, CPU-bound) in a worker thread
-        # via the running loop, so the loop stays free to answer the bootstrap's
-        # /api/health while it builds — that is what lets the window appear at
-        # bind time rather than after the ~1 s ctor. WebServer.__init__ is
-        # loop-agnostic (pure construction + route mounting), so off-loop is safe.
-        server = loop.run_until_complete(
-            asyncio.to_thread(WebServer, app.cfg, defer_feature_routes=True)
-        )
+        def _import_and_build() -> tuple[Any, SimpleNamespace]:
+            from dodaios.brain.factory import build_default_brain
+            from dodaios.core.events import (
+                ComposeRequested,
+                ErrorOccurred,
+                MessageSent,
+                ResponseGenerated,
+                ShowWindowRequested,
+            )
+            from dodaios.mcp import state as mcp_state
+            from dodaios.mcp.registry import MCPRegistry
+            from dodaios.state.chat_store import ChatStore, default_chats_db_path
+            from dodaios.state.supervisor import Supervisor
+            from dodaios.ui.web.server import WebServer  # lazy to avoid a circular import
+
+            _db_mark("pre_webserver")
+            srv = WebServer(app.cfg, defer_feature_routes=True)
+            heavy = SimpleNamespace(
+                build_default_brain=build_default_brain,
+                ComposeRequested=ComposeRequested,
+                ErrorOccurred=ErrorOccurred,
+                MessageSent=MessageSent,
+                ResponseGenerated=ResponseGenerated,
+                ShowWindowRequested=ShowWindowRequested,
+                mcp_state=mcp_state,
+                MCPRegistry=MCPRegistry,
+                ChatStore=ChatStore,
+                default_chats_db_path=default_chats_db_path,
+                Supervisor=Supervisor,
+            )
+            return srv, heavy
+
+        server, heavy = loop.run_until_complete(asyncio.to_thread(_import_and_build))
         app._server = server
         _db_mark("webserver_ctor")
 
-        # Just-in-time permissions: hand the service the bus and this loop BEFORE
-        # the speech task below can ask for the microphone. WebServer.start() does
-        # the same on its first line, but it runs behind the wake-model gate, i.e.
-        # AFTER _start_speech_and_orb. Two references are stored, nothing is probed
-        # and no OS dialog can follow from here (AP-26; design 3.6).
         from dodaios.platform.permission_service import attach_bus as _attach_permission_bus
 
         _attach_permission_bus(server.bus, loop)
         self.server = server
-        self.heavy = SimpleNamespace(
-            build_default_brain=build_default_brain,
-            ComposeRequested=ComposeRequested,
-            ErrorOccurred=ErrorOccurred,
-            MessageSent=MessageSent,
-            ResponseGenerated=ResponseGenerated,
-            ShowWindowRequested=ShowWindowRequested,
-            mcp_state=mcp_state,
-            MCPRegistry=MCPRegistry,
-            ChatStore=ChatStore,
-            default_chats_db_path=default_chats_db_path,
-            Supervisor=Supervisor,
-        )
+        self.heavy = heavy
 
     def init_stores(self) -> None:
         """Supervisor, chat store, turn traces, chat pruning and the optional latency log."""
@@ -376,6 +351,7 @@ class BackendBoot:
         # Local desktop run: the user IS at this machine, so reveal/open-with-
         # default-app target their own desktop. Enable the native file actions.
         server.app.state.native_file_actions = True
+        self.bootstrap.set_desktop_config(server.cfg)
 
     def setup_brain(self) -> None:
         """Deferred brain build: holder, ready event and the background builder."""
@@ -937,19 +913,17 @@ class BackendBoot:
         app._install_focus_route(server)
 
     async def _on_compose_requested(self, event: Any) -> None:
-        if event.source == "bar_fallback":
-            await asyncio.to_thread(self.app._focus_window_now)
-            return
         if event.source != "jarvis_bar":
             await self.app._on_show_window_requested(event)
             return
         result = await asyncio.to_thread(self.app.open_detached_window, "quick-chat")
         if not result.get("ok"):
-            # A host without secondary windows can still show the conversation.
+            # A secondary-window failure must leave the workspace and the
+            # native bar where they are. Only the explicit main-chat action
+            # may navigate away from the person's current work.
             from loguru import logger
 
             logger.warning("Quick chat unavailable: {}", result.get("reason"))
-            await self.server.bus.publish(self.heavy.ComposeRequested(source="bar_fallback"))
 
     def setup_workflows(self) -> None:
         """Workflow store, runner and scheduler (not fatal on failure)."""
@@ -1098,71 +1072,9 @@ class BackendBoot:
 
         self.start_enabled_mcps = _start_enabled_mcps
 
-    def setup_conductor(self) -> None:
-        """Conductor store, runner and scheduler (not fatal on failure)."""
-        app = self.app
-        server = self.server
-        _make_conductor_announcer = _da._make_conductor_announcer
-        try:
-            from conductor import ConductorStore as _CStore
-            from conductor import Runner as _CRunner
-            from conductor import Scheduler as _CSched
-
-            conductor_store = _CStore()  # ~/.conductor/conductor.sqlite
-            # The bus reaches Conductor through its ``on_event`` seam, not the
-            # other way round (Conductor never imports ``jarvis``). Without
-            # this, every scheduled job ran into its own SQLite and the user
-            # never learned that anything had happened at all (audit AU-01).
-            conductor_runner = _CRunner(
-                conductor_store,
-                on_event=_make_conductor_announcer(
-                    server.bus,
-                    lambda: getattr(server.app.state, "brain", None),
-                    lambda: getattr(app.cfg.brain, "reply_language", ""),
-                ),
-            )
-            conductor_scheduler = _CSched(conductor_store, conductor_runner)
-            server.app.state.conductor_store = conductor_store
-            server.app.state.conductor_runner = conductor_runner
-            server.app.state.conductor_scheduler = conductor_scheduler
-            app._conductor_store = conductor_store
-            app._conductor_scheduler = conductor_scheduler
-        except Exception as exc:  # noqa: BLE001
-            from loguru import logger
-
-            logger.opt(exception=exc).warning(
-                "Conductor setup failed — the Conductor view stays empty."
-            )
-            server.app.state.conductor_store = None
-            server.app.state.conductor_runner = None
-            server.app.state.conductor_scheduler = None
-            app._conductor_store = None
-            app._conductor_scheduler = None
-
     def define_service_bootstraps(self) -> None:
-        """The conductor and workflow bootstrap coroutines the heavy backend task schedules."""
+        """The workflow bootstrap coroutine the heavy backend task schedules."""
         server = self.server
-
-        async def _bootstrap_conductor() -> None:
-            """Conductor store init + seed jobs + scheduler start."""
-            from loguru import logger as _logger
-
-            store = server.app.state.conductor_store
-            scheduler = server.app.state.conductor_scheduler
-            if store is None:
-                return
-            try:
-                await store.init()
-                await store.cleanup_interrupted_runs()
-                from conductor import ensure_seed_jobs
-
-                added = await ensure_seed_jobs(store)
-                _logger.info("Conductor store ready ({} new seed job(s)).", added)
-                if scheduler is not None:
-                    scheduler.start()
-                    _logger.info("Conductor scheduler started.")
-            except Exception as exc:  # noqa: BLE001
-                _logger.opt(exception=exc).warning("Conductor bootstrap failed")
 
         async def _bootstrap_workflows() -> None:
             """Store init + seed workflows + scheduler start.
@@ -1196,7 +1108,6 @@ class BackendBoot:
                     "Workflow bootstrap failed",
                 )
 
-        self.bootstrap_conductor = _bootstrap_conductor
         self.bootstrap_workflows = _bootstrap_workflows
 
     async def heavy_backend(self) -> None:
@@ -1213,67 +1124,38 @@ class BackendBoot:
         _build_brain_bg = self.build_brain_bg
         _start_enabled_mcps = self.start_enabled_mcps
         _bootstrap_workflows = self.bootstrap_workflows
-        _bootstrap_conductor = self.bootstrap_conductor
-        # Wake-model CPU/disk priority: hold the ENTIRE heavy backend
-        # (server.start's mission/wiki/session/channel init + git-prune,
-        # then the brain + MCP build) until the wake model has loaded.
-        # Measured: the light base/cpu wake model loads ~4 s isolated but
-        # ~8 s when it races this boot storm for CPU/disk — gating the
-        # whole storm behind wake roughly halves the custom-wake hear-
-        # ready time. This matches the user's explicit "window ->
-        # Jarvis-Bar -> rest" order: the bootstrap already serves the
-        # static UI shell, so only the API DATA (chat history, missions,
-        # wiki) and background services land a few seconds later. Bounded
-        # so a stuck/absent wake load never blocks the backend forever.
-        try:
-            await asyncio.wait_for(app._wake_model_loaded.wait(), timeout=12.0)
-        except TimeoutError:
-            from loguru import logger as _slog
-
-            _slog.info(
-                "Heavy backend: wake-model gate timed out (12 s) — starting the backend anyway."
-            )
+        # Mount lightweight routes before waiting for voice warmup.
         if app._shutdown_done:
             return
-        # Route imports/mounting and the board used to run before the
-        # speech task even existed. Complete them off-loop only after
-        # wake warmup, and never expose a partially installed API.
         await server.prepare_app()
         if app._shutdown_done:
             return
         _db_mark("feature_routes")
-        # Hand the REAL app to the bootstrap BEFORE the heavy _init_*
-        # chain runs. Every route whose subsystem is still warming
-        # answers its documented 503/None placeholder (the WebServer
-        # ctor sets those up for exactly this contract), so the UI
-        # becomes INTERACTIVE — chat history (app.state.chat_store is
-        # set before this task), settings, WS — within seconds instead
-        # of every data request being HELD behind ~8-15 s of
-        # mission/wiki/session/channel init. TTI forensic 2026-07-02:
-        # the window served at 1.2 s but set_app happened at +16 s,
-        # which is the "Getting ready" wall the user actually sees.
-        # BEFORE the UI can reach the API: the grid restores and
-        # attaches panes the moment it can, and each of them must
-        # re-join the agent the PTY host kept running instead of
-        # starting it again in this process (RUB-102). A bare flag —
-        # the registry and the reattach pass come after server.start.
         from dodaios.agentic_ide import host_mode
 
         host_mode.enable()
         bootstrap.set_app(server.app)
         _db_mark("app_interactive")
         if _bp:
-            # Honest end-to-end anchor: the UI's data requests are now
-            # answered — spawn -> app usable, same clock as BOOT_READY.
             print(
                 f"APP_INTERACTIVE_MS={(time.perf_counter() - _bp_t0) * 1000.0:.1f}",
                 flush=True,
             )
-        # The bootstrap owns the bound port for the process lifetime;
-        # the meta file only needs the API to answer, which set_app
-        # just made true.
         _write_meta(app.cfg.ui.admin_api_port, os.getpid())
         _log_input_isolation()
+        # Give wake-model warmup CPU/disk priority ahead of the heavy background
+        # service startup (server.start, brain, MCP, workflows). When
+        # voice is disabled or unavailable, _wake_model_loaded is already set.
+        try:
+            await asyncio.wait_for(app._wake_model_loaded.wait(), timeout=12.0)
+        except TimeoutError:
+            from loguru import logger as _slog
+
+            _slog.info(
+                "Heavy backend: wake-model gate timed out (12 s) — starting services anyway."
+            )
+        if app._shutdown_done:
+            return
         try:
             await server.start(start_serving=False)
             _db_mark("server_start")
@@ -1294,59 +1176,6 @@ class BackendBoot:
         # MCP autostart as a fire-and-forget task — doesn't block backend-ready.
         loop.create_task(_start_enabled_mcps())
         loop.create_task(_bootstrap_workflows(), name="workflow-bootstrap")
-        loop.create_task(_bootstrap_conductor(), name="conductor-bootstrap")
-
-        # One-shot: provision the Vosk wake model if missing, off the boot
-        # path (AP-26). Runs behind the live wake listener (this whole
-        # function already waited on ``app._wake_model_loaded`` above), so
-        # a fresh install that skipped/failed the installer prefetch still
-        # app-heals without editing jarvis.toml. Never fatal — the wake
-        # word degrades honestly until the model lands.
-        async def _provision_wake_model() -> None:
-            try:
-                from dodaios.core.config import load_config
-                from dodaios.speech import wake_model_fetch as _wmf
-
-                cfg = load_config()
-                lang = _wmf.resolve_wake_language(cfg)
-                if _wmf.vosk_model_present(lang):
-                    return
-                landed = await asyncio.to_thread(_wmf.ensure_vosk_model, lang)
-                if landed is None:
-                    return
-                # The matching-language model just landed. Re-resolve the
-                # wake plan and live-switch the running detector to
-                # vosk_kws so the user's word works immediately — no
-                # restart (mirrors the settings PUT live-apply). A
-                # headless/absent pipeline just means it applies on the
-                # next voice start.
-                import importlib.util as _ilu
-
-                from dodaios.core.runtime_refs import get_speech_pipeline
-                from dodaios.speech.wake_phrase import resolve_wake_plan
-
-                pipeline = get_speech_pipeline()
-                if pipeline is not None and hasattr(pipeline, "set_wake_plan"):
-                    plan = resolve_wake_plan(
-                        cfg.trigger.wake_word,
-                        local_whisper_available=(_ilu.find_spec("faster_whisper") is not None),
-                        language=lang,
-                    )
-                    if plan.engine == "vosk_kws":
-                        pipeline.set_wake_plan(plan)
-                        from loguru import logger as _wmf_ok
-
-                        _wmf_ok.info(
-                            "Wake model for '{}' provisioned off-boot; "
-                            "live-switched detector to vosk_kws.",
-                            lang,
-                        )
-            except Exception:  # noqa: BLE001 — a background probe never crashes boot
-                from loguru import logger as _wmf_log
-
-                _wmf_log.opt(exception=True).debug("Off-boot wake-model provision skipped.")
-
-        loop.create_task(_provision_wake_model(), name="wake-model-provision")
 
     def start_voice_and_backend_tasks(self) -> None:
         """Arm the wake listener first, then the realtime warm and the heavy backend task."""

@@ -2,9 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import QuickChatWindow from "./QuickChatWindow";
+import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
+import { useEventStore } from "@/store/events";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 
 const embedded = vi.hoisted(() => vi.fn(() => false));
+const showMain = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/embeddedDesktop", () => ({ hasEmbeddedDesktopBridge: embedded }));
+vi.mock("@/lib/quickChat", () => ({ showMainWindow: showMain }));
 vi.mock("@/hooks/useWebSocket", () => ({ useWebSocket: () => undefined }));
 vi.mock("@/hooks/useVoiceStatus", () => ({ useVoiceStatus: () => undefined }));
 vi.mock("@/hooks/useAssistantNameSeed", () => ({ useAssistantNameSeed: () => undefined }));
@@ -18,6 +23,10 @@ vi.mock("@/components/home/AssistantChat", () => ({
 beforeEach(() => {
   vi.useFakeTimers();
   embedded.mockReturnValue(false);
+  showMain.mockClear();
+  showMain.mockResolvedValue(true);
+  useEventStore.setState({ activeSection: "chats" });
+  useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null }, layout: "threads" });
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
 });
@@ -26,6 +35,29 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it.each([
+  ["Windows NT 10.0; Win64; x64", true, true],
+  ["Windows NT 10.0; Win64; x64", false, false],
+  ["Macintosh; Intel Mac OS X", true, false],
+  ["X11; Linux x86_64", true, false],
+] as const)("uses the system outline for %s with Electron=%s only when opaque", async (platform, desktop, native) => {
+  const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(`Mozilla/5.0 (${platform})`);
+  try {
+    embedded.mockReturnValue(desktop);
+    if (desktop) vi.stubGlobal("dodaiosDesktop", { shell: "electron", windowCommand: async () => ({ ok: true }) });
+    render(<QuickChatWindow />);
+    const chat = screen.getByTestId("quick-chat");
+    const check = () => expect(chat.hasAttribute("data-native-frame")).toBe(native);
+    check();
+    await act(() => vi.advanceTimersByTimeAsync(370));
+    check();
+    fireEvent.click(screen.getByTestId("collapse-chat"));
+    check();
+  } finally {
+    ua.mockRestore();
+  }
 });
 
 it("folds into the bar and keeps the original composer and unsent text", async () => {
@@ -99,4 +131,41 @@ it("does not close a reopened chat when the previous hide completes late", async
   fireEvent(window, new Event("dodaios:bar-expand"));
   await act(async () => { finish(); });
   expect(screen.getByTestId("quick-chat").dataset.phase).toBe("opening");
+});
+
+it("recovers a focused desktop chat after a missed expand message", async () => {
+  embedded.mockReturnValue(true);
+  vi.stubGlobal("dodaiosDesktop", { shell: "electron", windowCommand: async () => ({ ok: true }) });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    render(<QuickChatWindow />);
+    fireEvent.click(screen.getByTestId("collapse-chat"));
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    expect(screen.getByTestId("quick-chat").dataset.phase).toBe("closed");
+    fireEvent(window, new Event("focus"));
+    expect(screen.getByTestId("quick-chat").dataset.phase).toBe("opening");
+  } finally {
+    focus.mockRestore();
+  }
+});
+
+it("reveals the chat if a hidden host paused the opening animation at its first frame", async () => {
+  embedded.mockReturnValue(true);
+  render(<QuickChatWindow />);
+  const chat = screen.getByTestId("quick-chat");
+  expect(chat.dataset.phase).toBe("opening");
+  await act(() => vi.advanceTimersByTimeAsync(370));
+  expect(chat.dataset.phase).toBe("open");
+  expect(screen.getByRole("textbox")).toBeTruthy();
+});
+
+it("forwards clicked coding agent links to the main window and collapses the bar chat", async () => {
+  embedded.mockReturnValue(true);
+  render(<QuickChatWindow />);
+  await act(async () => {
+    openCodingThread("agent-session-99");
+  });
+  expect(showMain).toHaveBeenCalledWith("agentic-ide", { codingThreadId: "agent-session-99" });
+  expect(useEventStore.getState().activeSection).toBe("chats");
+  expect(screen.getByTestId("quick-chat").dataset.phase).toBe("closing");
 });

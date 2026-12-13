@@ -111,3 +111,120 @@ def test_a_turn_run_twice_tells_its_lists_under_new_ids():
         asyncio.run(turn.on_message(_plan(("Read the code", "pending")), io))
         ids += [e["payload"]["call_id"] for e in io.events if e["kind"] == "tool_call"]
     assert ids == ["plan-t7-aaaaaa-1", "plan-t7-bbbbbb-1"]
+
+
+class _RecordingIO(_IO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.written: list[dict[str, Any]] = []
+
+    async def write(self, frame: dict[str, Any]) -> None:
+        self.written.append(frame)
+
+
+def test_session_info_update_records_native_title_live_and_during_replay():
+    seen: list[str] = []
+    turn = AcpTurn(turn_id="t8", cwd=".", prompt_text="fix it", on_title=seen.append)
+    io = _RecordingIO()
+
+    async def go() -> None:
+        # Simulate replay during session/load: titles must still be captured.
+        turn._replaying = True  # noqa: SLF001 - test exercises replay path directly
+        await turn.on_message(
+            _update({"sessionUpdate": "session_info_update", "title": "Fix Login Alignment"}), io
+        )
+        turn._replaying = False  # noqa: SLF001
+        await turn.on_message(
+            _update({"sessionUpdate": "session_info_update", "title": "Fix Login Alignment"}), io
+        )
+        await turn.on_message(
+            _update({"sessionUpdate": "session_info_update", "title": "  Renamed   Topic  "}), io
+        )
+
+    asyncio.run(go())
+    assert turn.cli_title == "Renamed Topic"
+    assert seen == ["Fix Login Alignment", "Renamed Topic"]
+
+
+def test_acp_setup_sets_model_and_thought_level_and_snaps_narrow_ladders():
+    turn = AcpTurn(
+        turn_id="t9",
+        cwd=".",
+        prompt_text="check",
+        model="gemini-4-carbon",
+        effort="xhigh",
+        mode="plan",
+    )
+    io = _RecordingIO()
+    session_result = {
+        "sessionId": "sid-1",
+        "modes": {
+            "currentModeId": "default",
+            "availableModes": [{"id": "default"}, {"id": "plan"}],
+        },
+        "configOptions": [
+            {
+                "id": "model",
+                "category": "model",
+                "currentValue": "gemini-4-neon",
+                "options": [
+                    {"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+                    {"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"},
+                ],
+            },
+            {
+                "id": "thought_level",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High"},
+                ],
+            },
+        ],
+    }
+
+    async def go() -> None:
+        await turn.on_message({"jsonrpc": "2.0", "id": 2, "result": session_result}, io)
+        assert io.written[-1]["method"] == "session/set_config_option"
+        assert io.written[-1]["params"] == {
+            "sessionId": "sid-1",
+            "configId": "model",
+            "value": "gemini-4-carbon",
+        }
+        await turn.on_message({"jsonrpc": "2.0", "id": io.written[-1]["id"], "result": {}}, io)
+        assert io.written[-1]["method"] == "session/set_config_option"
+        assert io.written[-1]["params"] == {
+            "sessionId": "sid-1",
+            "configId": "thought_level",
+            "value": "high",
+        }
+        await turn.on_message({"jsonrpc": "2.0", "id": io.written[-1]["id"], "result": {}}, io)
+        assert io.written[-1]["method"] == "session/set_mode"
+        assert io.written[-1]["params"] == {"sessionId": "sid-1", "modeId": "plan"}
+        await turn.on_message({"jsonrpc": "2.0", "id": io.written[-1]["id"], "result": {}}, io)
+        assert io.written[-1]["method"] == "session/prompt"
+
+    asyncio.run(go())
+
+
+def test_acp_tool_call_reads_top_level_name_and_args():
+    events = _run(
+        _update(
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "c1",
+                "name": "read_file",
+                "args": {"Path": "/repo/app.py"},
+                "status": "in_progress",
+                "kind": "read",
+                "title": "File app.py",
+            }
+        )
+    )
+    assert len(events) == 1
+    assert events[0]["kind"] == "tool_call"
+    assert events[0]["payload"]["name"] == "read_file"
+    assert events[0]["payload"]["input"] == {"Path": "/repo/app.py"}
+    assert events[0]["payload"]["summary"] == "File app.py"

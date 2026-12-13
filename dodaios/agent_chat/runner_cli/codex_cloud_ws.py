@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.image_activity import native_result, operation
 from dodaios.agent_chat.permissions import normalize_permission
 from dodaios.agent_chat.questions import CANCELLED, SINGLE, TEXT, QuestionOption, QuestionSpec
 from dodaios.agent_chat.runner_cli.cloud_prompts import (
@@ -41,6 +42,8 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_ws")
 
+_TOOL_ITEMS = {"commandExecution", "fileChange", "mcpToolCall", "webSearch",
+               "imageView", "imageGeneration"}
 _DEFAULT_WS_URL: Final[str] = "wss://codex-cloud-backend.chatgpt.com/"
 _WS_OPEN_TIMEOUT_S: Final[float] = 5.0
 _RPC_TIMEOUT_S: Final[float] = 15.0
@@ -170,7 +173,23 @@ def _tool_item_summary(item_type: str, item: dict[str, Any]) -> str:
     return _tool_item_name(item_type, item)
 
 
+def _mcp_output(item: dict[str, Any], is_error: bool) -> tuple[str, bool]:
+    err = item.get("error")
+    if err:
+        return str(err), True
+    res = item.get("result")
+    if isinstance(res, dict) and operation(_tool_item_name("mcpToolCall", item), item):
+        return json.dumps(res, ensure_ascii=False), is_error or bool(res.get("isError"))
+    return (
+        json.dumps(res, ensure_ascii=False)[:4000]
+        if isinstance(res, (dict, list))
+        else str(res or "done")
+    ), is_error
+
+
 def _tool_item_output(item_type: str, item: dict[str, Any]) -> tuple[str, bool]:
+    if item_type in ("imageGeneration", "imageView"):
+        return native_result(item)
     status = str(item.get("status") or "").lower()
     is_error = status in ("failed", "declined", "error")
     if item_type == "commandExecution":
@@ -182,15 +201,7 @@ def _tool_item_output(item_type: str, item: dict[str, Any]) -> tuple[str, bool]:
     if item_type == "fileChange":
         return status or "done", is_error
     if item_type == "mcpToolCall":
-        err = item.get("error")
-        if err:
-            return str(err), True
-        res = item.get("result")
-        return (
-            json.dumps(res, ensure_ascii=False)[:4000]
-            if isinstance(res, (dict, list))
-            else str(res or "done")
-        ), is_error
+        return _mcp_output(item, is_error)
     return str(item.get("text") or status or "done"), is_error
 
 
@@ -316,6 +327,14 @@ class _CodexCloudWsClient:
         self._tool_started_at: dict[str, float] = {}
         self._streamed_text = False
         self._emitted_answer = False
+        from dodaios.agent_chat.usage_telemetry import LiveUsageTracker
+
+        self.usage: dict[str, int] = {}
+        self._usage_tracker = LiveUsageTracker(
+            turn_id=handle.turn_id,
+            runner="codex-cli",
+            context_model=str(getattr(handle.session, "model", "") or ""),
+        )
 
     def _key(self, req_id: Any) -> str:
         return json.dumps(req_id, sort_keys=True)
@@ -588,6 +607,16 @@ class _CodexCloudWsClient:
             cancel_event=cancel_ev,
         )
 
+    async def _emit_stream_delta(self, kind: str, delta: str) -> None:
+        if not delta:
+            return
+        if kind == "text_delta":
+            self._streamed_text = True
+        await self.handle.emit(make_event(kind, {"turn_id": self.handle.turn_id, "text": delta}))
+        usage_ev = self._usage_tracker.note_stream_text(delta)
+        if usage_ev is not None:
+            await self.handle.emit(usage_ev)
+
     async def _handle_notification(self, method: str, params: dict[str, Any]) -> None:
         if method == "serverRequest/resolved":
             req_id = params.get("requestId") if "requestId" in params else params.get("request_id")
@@ -595,19 +624,13 @@ class _CodexCloudWsClient:
                 self.resolve_prompt_externally(req_id)
             return
         if method == "item/agentMessage/delta":
-            delta = str(params.get("delta") or "")
-            if delta:
-                self._streamed_text = True
-                await self.handle.emit(
-                    make_event("text_delta", {"turn_id": self.handle.turn_id, "text": delta})
-                )
+            await self._emit_stream_delta("text_delta", str(params.get("delta") or ""))
             return
         if method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
-            delta = str(params.get("delta") or "")
-            if delta:
-                await self.handle.emit(
-                    make_event("reasoning_delta", {"turn_id": self.handle.turn_id, "text": delta})
-                )
+            await self._emit_stream_delta("reasoning_delta", str(params.get("delta") or ""))
+            return
+        if method in ("thread/tokenUsage/updated", "turn/tokenUsage/updated"):
+            await self._handle_token_usage_updated(params)
             return
         if method == "item/started":
             await self._handle_item_started(params.get("item"))
@@ -616,7 +639,7 @@ class _CodexCloudWsClient:
             await self._handle_item_completed(params.get("item"))
             return
         if method == "turn/completed":
-            self._finish_from_turn_completed(params)
+            await self._finish_from_turn_completed(params)
             return
         if method == "error" and not params.get("willRetry"):
             err = params.get("error")
@@ -634,7 +657,7 @@ class _CodexCloudWsClient:
         if not isinstance(raw_item, dict):
             return
         itype = str(raw_item.get("type") or "")
-        if itype not in ("commandExecution", "fileChange", "mcpToolCall", "webSearch"):
+        if itype not in _TOOL_ITEMS:
             return
         item_id = _string_field(raw_item, "id") or f"ws-item-{uuid.uuid4().hex[:8]}"
         if item_id in self._emitted_tool_ids:
@@ -648,11 +671,36 @@ class _CodexCloudWsClient:
                     "turn_id": self.handle.turn_id,
                     "call_id": item_id,
                     "name": _tool_item_name(itype, raw_item),
-                    "input": raw_item,
+                    "input": ({} if itype == "imageGeneration" else
+                              {k: v for k, v in raw_item.items() if k != "result"}),
                     "summary": _tool_item_summary(itype, raw_item),
                 },
             )
         )
+
+    @staticmethod
+    def _extract_reasoning_text(raw_item: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for field in ("summary", "content"):
+            val = raw_item.get(field)
+            if isinstance(val, list):
+                for entry in val:
+                    text = (
+                        entry.strip()
+                        if isinstance(entry, str)
+                        else str(entry.get("text") or "").strip()
+                        if isinstance(entry, dict)
+                        else ""
+                    )
+                    if text:
+                        parts.append(text)
+            elif isinstance(val, str) and val.strip():
+                parts.append(val.strip())
+        if not parts:
+            fallback = str(raw_item.get("text") or "").strip()
+            if fallback:
+                parts.append(fallback)
+        return "\n\n".join(parts)
 
     async def _handle_item_completed(self, raw_item: Any) -> None:
         if not isinstance(raw_item, dict):
@@ -663,14 +711,31 @@ class _CodexCloudWsClient:
             text = str(raw_item.get("text") or "").strip()
             if text:
                 self._emitted_answer = True
+                payload: dict[str, Any] = {
+                    "turn_id": self.handle.turn_id,
+                    "message_id": item_id,
+                    "text": text,
+                }
+                if str(raw_item.get("phase") or "").strip().lower() == "commentary":
+                    payload["phase"] = "commentary"
+                await self.handle.emit(make_event("assistant_text", payload))
+            return
+        if itype == "reasoning":
+            reasoning_text = self._extract_reasoning_text(raw_item)
+            if reasoning_text:
                 await self.handle.emit(
                     make_event(
-                        "assistant_text",
-                        {"turn_id": self.handle.turn_id, "message_id": item_id, "text": text},
+                        "reasoning",
+                        {
+                            "turn_id": self.handle.turn_id,
+                            "message_id": item_id,
+                            "text": reasoning_text,
+                            "duration_ms": None,
+                        },
                     )
                 )
             return
-        if itype in ("commandExecution", "fileChange", "mcpToolCall", "webSearch"):
+        if itype in _TOOL_ITEMS:
             await self._handle_item_started(raw_item)
             output, is_error = _tool_item_output(itype, raw_item)
             started = self._tool_started_at.pop(item_id, None)
@@ -688,9 +753,45 @@ class _CodexCloudWsClient:
                 )
             )
 
-    def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
+    async def _handle_token_usage_updated(self, params: dict[str, Any]) -> None:
+        from dodaios.agent_chat.usage_telemetry import normalize_usage, usage_context_tokens
+
+        raw = params.get("tokenUsage") or params.get("usage") or params
+        if not isinstance(raw, dict):
+            return
+        last = raw.get("last") or raw.get("last_token_usage")
+        total = raw.get("total") or raw.get("total_token_usage") or raw
+        norm_total = normalize_usage(total, input_includes_cache=True)
+        # Only explicit per-step ``last`` represents current context fullness;
+        # ``total`` is cumulative across every model call in the turn.
+        norm_last = (
+            normalize_usage(last, input_includes_cache=True)
+            if isinstance(last, dict)
+            else {}
+        )
+        ctx_used = usage_context_tokens(norm_last) if norm_last else 0
+        raw_win = raw.get("modelContextWindow") or raw.get("model_context_window")
+        ctx_win = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
+        if norm_total:
+            self.usage.update(norm_total)
+        ev = self._usage_tracker.note_cumulative_usage(
+            norm_total,
+            context_used=ctx_used or None,
+            context_window=ctx_win,
+        )
+        if ev is not None:
+            await self.handle.emit(ev)
+
+    async def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
         raw_turn = params.get("turn")
         turn: dict[str, Any] = raw_turn if isinstance(raw_turn, dict) else params
+        if isinstance(turn.get("usage"), dict) or isinstance(params.get("usage"), dict):
+            await self._handle_token_usage_updated(
+                {"usage": turn.get("usage") or params.get("usage")}
+            )
+        ctx_ev = self._usage_tracker.finish_context_event()
+        if ctx_ev is not None:
+            await self.handle.emit(ctx_ev)
         status = str(turn.get("status") or "completed").lower()
         if status == "interrupted":
             self.turn_status = "cancelled"

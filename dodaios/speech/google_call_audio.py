@@ -77,6 +77,11 @@ class CallAudio:
         self._loudest = 0
         self._played_bytes = 0
         self._unheard_bytes = 0
+        self._utterance_audio_s = 0.0
+        #: Exact audio duration of the most recently drained utterance, in seconds.
+        self.last_utterance_seconds = 0.0
+        #: Monotonic counter bumped whenever a new spoken utterance starts playing.
+        self.utterance_id = 0
         #: What the person said while the call already showed "listening" but
         #: the client did not hear yet (see ``keep_words``).
         self._backlog = bytearray()
@@ -175,11 +180,13 @@ class CallAudio:
             async for chunk in pipe._session_input_stream(chunks):
                 if self.held or self._hears_itself():
                     continue
-                if self.open:
+                # The status row can open before the microphone handshake.
+                # Keep the first syllables until there is an actual reader.
+                if self.open and self.server.taken.is_set():
                     pcm = self._caught_up(chunk.pcm)
                     self._heard(pcm)
                     self.server.feed(pcm)
-                elif time.monotonic() >= self._keeping_from:
+                elif self.open or time.monotonic() >= self._keeping_from:
                     self._backlog += chunk.pcm
                     del self._backlog[: max(0, len(self._backlog) - most)]
                 else:
@@ -237,6 +244,7 @@ class CallAudio:
 
     def _answer_over(self) -> None:
         self._unheard = False
+        self._utterance_audio_s = 0.0
         if self._talking:
             self._talking = False
             latency = float(getattr(self.pipe._player, "output_latency_s", 0.0) or 0.0)
@@ -282,12 +290,17 @@ class CallAudio:
             self._unheard = True
             self._unheard_bytes += len(pcm)
             return
-        if not self._talking and self.turn is not None:
-            # Before the first piece reaches the speaker: the Bar's speaking
-            # look waits for this state (``AudioOutFirst`` comes after it).
-            await self.turn("speaking")
+        if not self._talking:
+            self.utterance_id += 1
+            self._utterance_audio_s = 0.0
+            if self.turn is not None:
+                # Before the first piece reaches the speaker: the Bar's speaking
+                # look waits for this state (``AudioOutFirst`` comes after it).
+                await self.turn("speaking")
         self._talking = True
         self._played_bytes += len(pcm)
+        if rate > 0:
+            self._utterance_audio_s += len(pcm) / (2 * rate)
 
         async def send() -> None:
             if rate != self._rate:
@@ -303,6 +316,7 @@ class CallAudio:
             # Returns once the answer has been played out.
             drained = await self._on_speaker(playback.finish_turn)
             if drained and self._talking and self.completed and not self.pipe._player.output_muted:
+                self.last_utterance_seconds = self._utterance_audio_s
                 await self.completed()
         await self._heard_out()
 

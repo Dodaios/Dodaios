@@ -115,12 +115,12 @@ def test_is_placeholder_client_id() -> None:
     assert is_placeholder_client_id("123-abc.apps.googleusercontent.com") is False
 
 
-def test_gmail_handler_uses_google_secret_over_catalog_placeholder(
+def test_google_cloud_handler_uses_google_secret_over_catalog_placeholder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         "dodaios.marketplace.catalog_data.load_catalog",
-        lambda: _Catalog([_Spec("gmail", auth=_gmail_auth())]),
+        lambda: _Catalog([_Spec("google_cloud", auth=_gmail_auth())]),
     )
 
     def fake_secret(key: str, env_fallback: str | None = None) -> str | None:
@@ -131,26 +131,26 @@ def test_gmail_handler_uses_google_secret_over_catalog_placeholder(
 
     monkeypatch.setattr("dodaios.core.config.get_secret", fake_secret)
 
-    handler = build_handler_from_catalog("gmail")
+    handler = build_handler_from_catalog("google_cloud")
     assert isinstance(handler, PkceLoopbackHandler)
     assert handler._config.client_id == "real-123.apps.googleusercontent.com"
     assert handler._config.client_secret == "GOCSPX-realsecret"
 
 
-def test_gmail_handler_uses_shipped_client_and_broker_when_no_secret(
+def test_google_cloud_handler_uses_shipped_client_and_broker_when_no_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # No secret configured -> the shipped Google client wins over the catalog
     # value, carries no secret, and routes its token calls through the broker.
     monkeypatch.setattr(
         "dodaios.marketplace.catalog_data.load_catalog",
-        lambda: _Catalog([_Spec("gmail", auth=_gmail_auth())]),
+        lambda: _Catalog([_Spec("google_cloud", auth=_gmail_auth())]),
     )
     monkeypatch.setattr(
         "dodaios.core.config.get_secret", lambda key, env_fallback=None: None
     )
 
-    handler = build_handler_from_catalog("gmail")
+    handler = build_handler_from_catalog("google_cloud")
     assert isinstance(handler, PkceLoopbackHandler)
     assert handler._config.client_id == SHIPPED_PUBLIC_CLIENT_IDS["google"]
     assert handler._config.client_secret is None
@@ -223,7 +223,7 @@ def test_resolve_pkce_client_google_prefers_secret(
             "google_oauth_client_secret": "GOCSPX-x",
         }.get(key),
     )
-    cid, csec = resolve_pkce_client("gmail", _PLACEHOLDER, None)
+    cid, csec = resolve_pkce_client("google_cloud", _PLACEHOLDER, None)
     assert cid == "rid.apps.googleusercontent.com"
     assert csec == "GOCSPX-x"
 
@@ -260,19 +260,19 @@ def test_resolve_pkce_client_slack_prefers_secret(
     assert csec == "slack-sec"
 
 
-def test_resolve_pkce_client_asana_prefers_secret(
+def test_resolve_pkce_client_figma_prefers_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         "dodaios.core.config.get_secret",
         lambda key, env_fallback=None: {
-            "asana_oauth_client_id": "asana-rid",
-            "asana_oauth_client_secret": "asana-sec",
+            "figma_oauth_client_id": "figma-rid",
+            "figma_oauth_client_secret": "figma-sec",
         }.get(key),
     )
-    cid, csec = resolve_pkce_client("asana", "catalog.id", "catalog.secret")
-    assert cid == "asana-rid"
-    assert csec == "asana-sec"
+    cid, csec = resolve_pkce_client("figma", "catalog.id", "catalog.secret")
+    assert cid == "figma-rid"
+    assert csec == "figma-sec"
 
 
 def test_resolve_pkce_client_slack_uses_shipped_client_when_no_secret(

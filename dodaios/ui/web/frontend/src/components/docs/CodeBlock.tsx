@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import type { ShikiTransformer } from "shiki";
+import type { BundledLanguage, ShikiTransformer } from "shiki";
 
 import { robustCopy } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
@@ -9,9 +9,11 @@ import { useT } from "@/i18n";
 /**
  * Shiki-based code block with copy button and language tag.
  *
- * Shiki is ESM-only and large, so each language is lazy-loaded only when a
- * guide actually contains that kind of code. Highlighters are cached per
- * canonical language; opening ordinary prose docs never downloads Shiki.
+ * Shiki is ESM-only and large, so grammars are lazy-loaded only when a guide
+ * or chat message actually contains that language. One singleton highlighter
+ * (and one Oniguruma WASM instance) is shared across ALL languages via
+ * `loadLanguage`, instead of spawning a separate WASM runtime per language.
+ * Opening ordinary prose docs never downloads Shiki.
  *
  * If the language isn't recognized, fall back to ``txt`` without highlighting.
  */
@@ -25,6 +27,8 @@ type ShikiHighlighterApi = {
       transformers?: ShikiTransformer[];
     },
   ) => string;
+  loadLanguage?: (...langs: BundledLanguage[]) => Promise<void>;
+  getLoadedLanguages?: () => string[];
 };
 
 /**
@@ -39,42 +43,135 @@ type ShikiHighlighterApi = {
  */
 const CODE_THEMES = { light: "github-light", dark: "github-dark-default" } as const;
 
-const highlighterPromises = new Map<string, Promise<ShikiHighlighterApi>>();
+let singletonHighlighterPromise: Promise<ShikiHighlighterApi> | null = null;
+const loadedLanguages = new Set<string>();
+const inFlightLanguages = new Map<string, Promise<void>>();
+const HIGHLIGHT_CACHE_LIMIT = 300;
+const highlightCache = new Map<string, string>();
 
-const SUPPORTED_LANGS = [
-  "bash", "shell", "sh", "powershell", "ps1",
-  "python", "py", "typescript", "ts", "tsx", "javascript", "js", "jsx",
-  "json", "yaml", "yml", "toml", "ini", "xml", "html", "css",
-  "rust", "go", "java", "c", "cpp", "csharp", "kotlin", "swift",
-  "sql", "diff", "markdown", "md",
-];
-
-const LANGUAGE_ALIASES: Record<string, string> = {
+const CANONICAL_LANGS: Record<string, BundledLanguage> = {
+  bash: "bash",
   shell: "bash",
   sh: "bash",
+  powershell: "powershell",
   ps1: "powershell",
+  python: "python",
   py: "python",
+  typescript: "typescript",
   ts: "typescript",
+  tsx: "tsx",
+  javascript: "javascript",
   js: "javascript",
+  jsx: "jsx",
+  json: "json",
+  yaml: "yaml",
   yml: "yaml",
+  toml: "toml",
+  ini: "ini",
+  xml: "xml",
+  html: "html",
+  css: "css",
+  rust: "rust",
+  go: "go",
+  java: "java",
+  c: "c",
+  cpp: "cpp",
+  csharp: "csharp",
+  kotlin: "kotlin",
+  swift: "swift",
+  sql: "sql",
+  diff: "diff",
+  markdown: "markdown",
   md: "markdown",
 };
 
-function canonicalLanguage(language: string): string {
-  return LANGUAGE_ALIASES[language] ?? language;
+function resolveLang(language: string): BundledLanguage | "txt" {
+  return CANONICAL_LANGS[language] ?? "txt";
 }
 
-async function loadHighlighter(language: string): Promise<ShikiHighlighterApi> {
-  const cached = highlighterPromises.get(language);
-  if (cached) return cached;
-  const promise = import("shiki").then(async (shiki) => {
-    return await shiki.createHighlighter({
-      themes: [CODE_THEMES.light, CODE_THEMES.dark],
-      langs: [language],
-    });
-  });
-  highlighterPromises.set(language, promise);
-  return promise;
+function highlightCacheKey(lang: string, code: string, markLine?: number): string {
+  return `${lang}\0${markLine ?? 0}\0${code}`;
+}
+
+function readCachedHighlight(language: string, code: string, markLine?: number): string | null {
+  const lang = resolveLang(language);
+  if (lang === "txt") return null;
+  const key = highlightCacheKey(lang, code, markLine);
+  const hit = highlightCache.get(key);
+  if (hit === undefined) return null;
+  // Refresh LRU order so revisited threads stay warm.
+  highlightCache.delete(key);
+  highlightCache.set(key, hit);
+  return hit;
+}
+
+function writeCachedHighlight(key: string, html: string): void {
+  highlightCache.delete(key);
+  highlightCache.set(key, html);
+  while (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest === undefined) break;
+    highlightCache.delete(oldest);
+  }
+}
+
+async function loadHighlighter(language: BundledLanguage): Promise<ShikiHighlighterApi> {
+  if (!singletonHighlighterPromise) {
+    const initialLang = language;
+    const created = import("shiki")
+      .then(async (shiki) => {
+        const highlighter = await shiki.createHighlighter({
+          themes: [CODE_THEMES.light, CODE_THEMES.dark],
+          langs: [initialLang],
+        });
+        loadedLanguages.add(initialLang);
+        return highlighter;
+      })
+      .catch((error) => {
+        if (singletonHighlighterPromise === created) {
+          singletonHighlighterPromise = null;
+          loadedLanguages.clear();
+          inFlightLanguages.clear();
+        }
+        throw error;
+      });
+    singletonHighlighterPromise = created;
+  }
+
+  const highlighter = await singletonHighlighterPromise;
+  if (!loadedLanguages.has(language)) {
+    if (highlighter.getLoadedLanguages?.().includes(language)) {
+      loadedLanguages.add(language);
+    } else if (typeof highlighter.loadLanguage === "function") {
+      let pending = inFlightLanguages.get(language);
+      if (!pending) {
+        const load = highlighter.loadLanguage(language);
+        pending = load.then(() => {
+          loadedLanguages.add(language);
+        });
+        inFlightLanguages.set(language, pending);
+        void pending.finally(() => {
+          if (inFlightLanguages.get(language) === pending) {
+            inFlightLanguages.delete(language);
+          }
+        });
+      }
+      await pending;
+    } else {
+      // Lightweight test mocks that only stub `codeToHtml` need no extra grammar load.
+      loadedLanguages.add(language);
+    }
+  }
+
+  return highlighter;
+}
+
+/** Test-only reset for the shared Shiki singleton and HTML cache. */
+export function resetCodeBlockHighlighterForTests(): void {
+  singletonHighlighterPromise = null;
+  loadedLanguages.clear();
+  inFlightLanguages.clear();
+  highlightCache.clear();
 }
 
 interface CodeBlockProps {
@@ -95,9 +192,9 @@ interface CodeBlockProps {
 /** The class the marked line wears; styled in index.css, since Shiki writes it at runtime. */
 const MARKED_LINE = "code-line-marked";
 
-export function CodeBlock({ language, code, chrome = true, dense = false, markLine }: CodeBlockProps) {
+export const CodeBlock = memo(function CodeBlock({ language, code, chrome = true, dense = false, markLine }: CodeBlockProps) {
   const t = useT();
-  const [html, setHtml] = useState<string | null>(null);
+  const [html, setHtml] = useState<string | null>(() => readCachedHighlight(language, code, markLine));
   const [copied, setCopied] = useState(false);
   const mountedRef = useRef(true);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -111,11 +208,15 @@ export function CodeBlock({ language, code, chrome = true, dense = false, markLi
 
   useEffect(() => {
     let cancelled = false;
-    const lang = SUPPORTED_LANGS.includes(language)
-      ? canonicalLanguage(language)
-      : "txt";
+    const lang = resolveLang(language);
     if (lang === "txt") {
       setHtml(null);
+      return;
+    }
+    const key = highlightCacheKey(lang, code, markLine);
+    const cached = readCachedHighlight(language, code, markLine);
+    if (cached !== null) {
+      setHtml(cached);
       return;
     }
     void loadHighlighter(lang)
@@ -132,13 +233,13 @@ export function CodeBlock({ language, code, chrome = true, dense = false, markLi
               },
             }] : [],
           });
+          writeCachedHighlight(key, out);
           setHtml(out);
         } catch {
           setHtml(null);
         }
       })
       .catch(() => {
-        highlighterPromises.delete(lang);
         if (!cancelled && mountedRef.current) setHtml(null);
       });
     return () => {
@@ -225,4 +326,4 @@ export function CodeBlock({ language, code, chrome = true, dense = false, markLi
       )}
     </div>
   );
-}
+});

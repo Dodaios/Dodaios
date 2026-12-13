@@ -1,9 +1,4 @@
-"""Speech pipeline with call/hangup state and parallel wake detection.
-
-Wake detection runs in IDLE through two paths sharing one microphone fanout:
-
-1. openWakeWord -- fast (15-30 ms), but less robust across pronunciations.
-2. Whisper wake -- robust (800-1200 ms) and natively multilingual.
+"""Speech pipeline with call/hangup state and local Dodaios detection.
 
 Activation feedback is visual while capture is live, avoiding both an input
 dead zone and speaker echo in the recorded utterance. Global call/hangup
@@ -86,9 +81,7 @@ from dodaios.core.turn_language import (
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.plugins.stt.fwhisper import FasterWhisperProvider
 from dodaios.plugins.tts.gemini_flash_tts import GeminiFlashTTS
-from dodaios.plugins.wake.openwakeword_provider import (
-    OpenWakeWordProvider,
-)
+from dodaios.plugins.wake.dodaios_provider import DodaiosWakeProvider
 from dodaios.sessions.constants import (
     HANGUP_ERROR,
     HANGUP_HOTKEY,
@@ -106,7 +99,6 @@ from dodaios.speech.hangup import (
     HangupConfirmation,
 )
 from dodaios.speech.persona import iter_all_start_ack
-from dodaios.speech.rolling_whisper_wake import RollingWhisperWake
 from dodaios.speech.stt_failure import (
     classify_stt_failure,
     normalize_stt_failure,
@@ -114,11 +106,7 @@ from dodaios.speech.stt_failure import (
 )
 from dodaios.speech.usage_meter import meter_stt, meter_tts
 from dodaios.speech.usage_sink import SpeechSpendRecorder
-from dodaios.speech.wake_verifier import (
-    CUSTOM_WAKE_MIN_RMS,
-    pcm_tail_rms,
-    verify_wake_with_stt,
-)
+from dodaios.speech.wake_phrase import resolve_wake_plan
 from dodaios.telemetry.latency import LatencyPhase, LatencyTracker
 from dodaios.trigger.hotkey import HotkeyTrigger
 from dodaios.voice.instant_ack import (
@@ -1048,13 +1036,9 @@ class SpeechPipeline(
         self,
         call_hotkeys: tuple[str, ...] = ("ctrl+right_alt+j", "f3+f4"),
         hangup_hotkeys: tuple[str, ...] = ("f1+f2",),
-        # Legacy keyword seed for the no-plan provider. Empty: no wake model
-        # ships (design 2026-07-07); only a wake plan arms a real detector.
-        wake_keywords: tuple[str, ...] = (),
-        wake_threshold: float = 0.10,
         stt: FasterWhisperProvider | None = None,
         tts: GeminiFlashTTS | None = None,
-        wake: OpenWakeWordProvider | None = None,
+        wake: DodaiosWakeProvider | None = None,
         brain_callback: BrainCallback | None = None,
         # No-PROGRESS (stall) window for a streaming brain turn — NOT a total
         # wall-clock cap. The deadline resets every time the turn makes progress
@@ -1094,21 +1078,7 @@ class SpeechPipeline(
         # bis 2026-05-18). Production-Wiring liest cfg.trigger.single_turn_mode
         # und uebersetzt es in ``not single_turn_mode`` an dieser Stelle.
         continue_listening_after_response: bool = False,
-        enable_openwakeword: bool = True,
-        enable_whisper_wake: bool = True,
-        # When True (default), an OpenWakeWord hit is a *candidate* only: the
-        # wake loop transcribes the few seconds before the hit with the
-        # configured utterance STT (e.g. Groq) and requires a strict
-        # "hey/hi/hallo + jarv" pattern before activating. Eliminates the
-        # bare-"Jarvis" false fires from the neural model without pendulumming
-        # the OWW threshold (BUG-009 floor stays intact). Production wiring
-        # reads ``cfg.trigger.require_hey_prefix``.
-        require_hey_prefix: bool = True,
-        # When False, NO local FasterWhisperProvider is built (cloud-first
-        # lightweight wake: openWakeWord only, no GPU, no ~1 GB model). The
-        # RollingWhisperWake backstop and the faster-whisper VAD probe are
-        # then disabled. An explicitly passed ``stt`` always wins regardless
-        # of this flag. Default True preserves the legacy heavy-path behaviour.
+        enable_wake: bool = True,
         enable_local_whisper: bool = True,
         ack_phrase: str = ACK_PHRASE,
         bus: EventBus | None = None,
@@ -1132,11 +1102,6 @@ class SpeechPipeline(
         # _on_announcement handler runs it through TTS. None disables the
         # feature without changing any code paths.
         ack_brain: Any = None,
-        # Resolved custom-wake-word plan (dodaios.speech.wake_phrase.WakeWordPlan).
-        # When None (every legacy call site + all existing tests) the wake path
-        # is byte-identical to the historical "Hey Jarvis" behaviour. When set,
-        # it overrides the OWW model + threshold, the prefix-verifier matcher,
-        # and the rolling-whisper pattern from the plan.
         wake_plan: Any = None,
         # Dictation mode: hold (or toggle) to speak, the transcript is inserted
         # into whatever text field has focus. Empty (the default) means no
@@ -1282,10 +1247,7 @@ class SpeechPipeline(
         self._dictation_leave_no_trace = False
         # True between a solo hold key's early start and its confirmation.
         self._dictate_early_pending = False
-        # ``self._stt`` is the LOCAL FasterWhisperProvider used by the wake
-        # backstop + VAD endpoint-probe (many calls/sec, a cloud round-trip
-        # would be too slow). In the cloud-first lightweight path it is None:
-        # openWakeWord alone handles wake and no local Whisper is loaded.
+        # Optional local transcription for utterances and endpoint probes.
         # An explicitly passed ``stt`` always wins; otherwise build one only
         # when the heavy local path is enabled.
         if stt is not None:
@@ -1373,7 +1335,7 @@ class SpeechPipeline(
         # always-on listening is disabled; that must update the prepared plan
         # without silently opening the microphone. Older/duck-typed callers
         # without a TriggerConfig keep the legacy behaviour where a later
-        # set_wake_plan() arms the resolved detector.
+        # set_wake_activation() arms the resolved detector.
         trigger_cfg = getattr(config, "trigger", None)
         configured_wake_enabled = getattr(trigger_cfg, "wake_word_enabled", None)
         self._wake_word_enabled: bool | None = (
@@ -1388,21 +1350,13 @@ class SpeechPipeline(
         # in-window mic button and the chat still work, so voice can be tested.
         if not _owns_ambient_duties():
             self._wake_word_enabled = False
-            enable_openwakeword = False
-            enable_whisper_wake = False
-        self._openwakeword_enabled = enable_openwakeword
-        # Custom-wake-word plan (dodaios.speech.wake_phrase.WakeWordPlan) or None.
-        # When None, the wake path is byte-identical to the legacy "Hey Jarvis"
-        # behaviour (every existing test + call site). When set, the plan drives
-        # the OWW model + threshold, the prefix-verifier matcher, and the
-        # rolling-whisper pattern.
-        self._wake_plan = wake_plan
-        self._wake_matcher = getattr(wake_plan, "matcher", None)
-        # Human label for the wake-listener log line so debugging reflects the
-        # actually-configured phrase ("Computer") instead of a hardcoded
-        # "Hey Jarvis" when a custom wake word is in use.
-        self._wake_phrase_label = getattr(wake_plan, "phrase", None) or "the wake word"
-        # Live-apply signal: set_wake_plan() flips this so a running
+            enable_wake = False
+        self._wake_plan = wake_plan if wake_plan is not None else resolve_wake_plan()
+        self._wake_enabled = (
+            enable_wake and self._wake_word_enabled is not False and self._wake_plan.wake_available
+        )
+        self._wake_phrase_label = self._wake_plan.phrase
+        # Live-apply signal: set_wake_activation() flips this so a running
         # _run_parallel_wake aborts early and _wake_loop re-arms with the new
         # detector/model/matcher — the wake word changes WITHOUT an app restart.
         self._wake_reload_event = asyncio.Event()
@@ -1410,66 +1364,7 @@ class SpeechPipeline(
         # trigger re-arms with the new Call/Hangup/Talk combos — a keybind change
         # takes effect WITHOUT an app restart (mirrors the wake live-reload).
         self._hotkey_reload_event = asyncio.Event()
-        if wake is not None:
-            self._wake = wake
-        elif wake_plan is not None and getattr(wake_plan, "engine", "") == "vosk_kws":
-            # Any-word Vosk grammar KWS (design spec 2026-07-05): identical
-            # CPU-only detector on every OS, phrase is pure configuration.
-            from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
-
-            self._wake = VoskKwsProvider(
-                phrase=wake_plan.phrase,
-                model_path=wake_plan.vosk_model_path or "",
-                model_paths=getattr(wake_plan, "vosk_model_paths", ()),
-                keyword=wake_plan.oww_keyword,
-                early_candidate_listener=self._vosk_early_candidate_listener,
-            )
-        elif wake_plan is not None:
-            self._wake = OpenWakeWordProvider(
-                keywords=(wake_plan.oww_keyword,),
-                activation_threshold=wake_plan.threshold,
-                model_path=wake_plan.oww_model_path,
-                # A user-trained custom_onnx model fires on normal-volume speech
-                # (~0.9) and must NOT be fed the amplify-only AGC: it lifts quiet
-                # BREATH to full scale, which the model then fires on at ~1.0 (live
-                # 2026-07-01 "triggers on breathing"). Raw audio scores breath ~0.
-                # The pretrained OWW models DO need the AGC (they fire at 0.15-0.23).
-                gain_normalization=getattr(wake_plan, "engine", "") != "custom_onnx",
-            )
-        else:
-            self._wake = OpenWakeWordProvider(
-                keywords=wake_keywords, activation_threshold=wake_threshold
-            )
-        # Rolling-window Whisper: transcribes the last ~2 s of audio on a poll
-        # cadence and matches the wake phrase. No VAD-endpoint dependency, so
-        # it stays robust on a quiet mic. It needs BOTH a local Whisper engine
-        # AND a phrase matcher: with no wake plan there is no phrase to listen
-        # for (no shipped default pattern — design 2026-07-07), so no rolling
-        # detector is armed; a later set_wake_plan() arms one live. The
-        # enabled flag stays in lockstep so the heartbeat reports whisper=off
-        # instead of a phantom on.
-        if (
-            enable_whisper_wake
-            and self._stt is not None
-            and self._wake_matcher is not None
-        ):
-            self._whisper_wake = RollingWhisperWake(
-                self._stt,
-                pattern=self._wake_matcher,
-                poll_interval_s=self._wake_poll_interval(),
-            )
-            self._whisper_wake_enabled = True
-        else:
-            self._whisper_wake = None
-            self._whisper_wake_enabled = False
-        # require_hey_prefix may arrive either as an explicit kwarg or from
-        # cfg.trigger.require_hey_prefix. The kwarg wins so tests can override.
-        cfg_require = True
-        if config is not None and getattr(config, "trigger", None) is not None:
-            cfg_require = bool(
-                getattr(config.trigger, "require_hey_prefix", True)
-            )
-        self._require_hey_prefix = bool(require_hey_prefix) and cfg_require
+        self._wake = wake if wake is not None else DodaiosWakeProvider()
         self._base_brain: BrainCallback = brain_callback or _echo_brain
         self._brain: BrainCallback = self._base_brain
         # Flash-Brain reference (None when feature disabled).
@@ -2080,7 +1975,7 @@ class SpeechPipeline(
         - Input: every mic open reads ``self._input_device`` (per-turn opens
           pick it up naturally); the long-lived wake session is re-armed via
           ``_wake_reload_event`` — the same live-reload contract as
-          ``set_wake_plan`` — so the always-on mic reopens on the new device
+          ``set_wake_activation`` — so the always-on mic reopens on the new device
           within a moment.
         """
         if output_device is not None:
@@ -2095,210 +1990,11 @@ class SpeechPipeline(
             if reload_event is not None:
                 reload_event.set()
 
-    def _wake_poll_interval(self) -> float:
-        """The stt_match wake poll interval — always the fastest calibrated
-        value (the user-facing Sensitivity slider was removed 2026-07-10;
-        "always spawn at maximum speed on every OS" is now unconditional, not
-        a slider-derived choice)."""
-        from dodaios.speech.wake_phrase import WAKE_POLL_INTERVAL_S
-
-        return WAKE_POLL_INTERVAL_S
-
-    def set_wake_plan(self, plan: Any) -> None:
-        """Live-apply a resolved WakeWordPlan — no app/pipeline restart.
-
-        Root cause of "only Hey Jarvis works": the wake model + matcher are
-        wired ONCE at construction, so a UI/toml change never reached the
-        running detector. This rebuilds the wake detection in place:
-
-        - openwakeword / custom_onnx -> swap in a new OpenWakeWordProvider for
-          the plan's model; the neural model is reloaded lazily on the next
-          wake-loop entry.
-        - stt_match (an arbitrary custom phrase) -> build a local Whisper engine
-          if absent, enable the RollingWhisperWake transcript matcher, and turn
-          OpenWakeWord off (the neural model cannot detect an arbitrary phrase).
-
-        After updating the references it flips ``_wake_reload_event`` so the
-        running ``_run_parallel_wake`` aborts and ``_wake_loop`` re-arms with the
-        new detectors (mic is reopened cleanly). Mirrors the ``set_tts``
-        live-switch contract. Safe to call from the FastAPI handler thread — it
-        shares the pipeline's event loop.
-        """
-        wake_preference = getattr(self, "_wake_word_enabled", None)
-        wake_enabled = True if wake_preference is None else bool(wake_preference)
-        prev = getattr(self._wake_plan, "oww_keyword", None)
-        self._wake_plan = plan
-        self._wake_matcher = getattr(plan, "matcher", None)
-        self._wake_phrase_label = getattr(plan, "phrase", None) or "the wake word"
-        engine = getattr(plan, "engine", "openwakeword")
-
-        # A Faster-Whisper wake provider reads its phrase bias on every call.
-        # Update it through a capability method so switching between arbitrary
-        # stt_match phrases cannot keep transcribing with the old wake word.
-        # Clear the bias on non-stt plans because the same provider can also
-        # serve the live transcript preview.
-        set_initial_prompt = getattr(self._stt, "set_initial_prompt", None)
-        if callable(set_initial_prompt):
-            prompt = getattr(plan, "phrase", None) if engine == "stt_match" else None
-            set_initial_prompt(prompt)
-
-        # Build a local Whisper engine on demand for the stt_match path. The
-        # provider __init__ is light (the model loads lazily on first
-        # transcription), so this does not block the caller.
-        if (
-            wake_enabled
-            and getattr(plan, "needs_local_whisper", False)
-            and self._stt is None
-        ):
-            try:
-                from dodaios.plugins.stt import build_wake_whisper
-
-                stt_cfg = getattr(self._config, "stt", None)
-                lang = getattr(stt_cfg, "language", None)
-                lang = None if lang in ("", "auto", None) else lang
-                # Small CPU wake model (cfg.stt.wake_*), not the heavy utterance
-                # model — keeps a live wake-word switch fast (Blackwell CUDA load
-                # is ~71 s; base/cpu ~0.45 s, measured). Seed the prompt with the
-                # custom phrase so the small model transcribes the (proper-noun)
-                # wake name instead of a common word — forensic 2026-06-22.
-                # fast_first: this runs on a live settings switch (often from
-                # the FastAPI handler), so it must stay non-blocking. The
-                # non-fast build now runs the one-time GPU inference probe
-                # (blocking up to minutes on a cache miss) — that belongs to
-                # the boot hot-swap only. Trade-off: after a LIVE wake-word
-                # switch the stt_match wake runs on base/cpu until the next
-                # app start, whose background hot-swap restores turbo/cuda.
-                self._stt = build_wake_whisper(
-                    stt_cfg,
-                    language=lang,
-                    wake_phrase=getattr(plan, "phrase", None),
-                    fast_first=True,
-                )
-                if self._probe_stt is None:
-                    try:
-                        from dodaios.speech.stt_dictionary import (
-                            wrap_stt_with_dictionary,
-                        )
-
-                        self._probe_stt = wrap_stt_with_dictionary(self._stt)
-                    except Exception:  # noqa: BLE001 — preview must survive without it
-                        self._probe_stt = self._stt
-                log.info("Wake-Live-Switch: built local Whisper for custom phrase.")
-            except Exception as exc:  # noqa: BLE001 — degrade, never crash the switch
-                log.warning("Wake-Live-Switch: local Whisper build failed: %s", exc)
-
-        if not getattr(plan, "wake_available", True):
-            # No local model for the user's OWN word — arm NO detector. This is
-            # the explicit, honest "wake off, use the Call shortcut" mode
-            # (product rule 2026-07-04), NOT a dead listener. Do NOT fall back to
-            # the bundled branded 'Hey Rhasspy'
-            # model — listening for a word the user never says is the bug we are
-            # removing. Installing the local speech pack (any word) or a custom
-            # .onnx re-arms the wake via a later set_wake_plan.
-            self._openwakeword_enabled = False
-            self._whisper_wake_enabled = False
-            if self._whisper_wake is not None and self._wake_matcher is not None:
-                self._whisper_wake._pattern = self._wake_matcher  # noqa: SLF001
-            log.info(
-                "Wake-Live-Switch: no local model for %r — wake word OFF; "
-                "the Call shortcut is the activation. Install the local "
-                "speech pack (works for any word) or supply a custom .onnx to "
-                "enable the wake word.",
-                self._wake_phrase_label,
-            )
-        elif engine == "vosk_kws":
-            # Any-word Vosk grammar KWS (design spec 2026-07-05) — same
-            # detector on every OS; the phrase is pure configuration, so a
-            # live wake-word change is just a new provider instance.
-            from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
-
-            self._wake = VoskKwsProvider(
-                phrase=plan.phrase,
-                model_path=getattr(plan, "vosk_model_path", None) or "",
-                model_paths=getattr(plan, "vosk_model_paths", ()),
-                keyword=plan.oww_keyword,
-                early_candidate_listener=self._vosk_early_candidate_listener,
-            )
-            self._openwakeword_enabled = wake_enabled
-            if self._whisper_wake is not None and self._wake_matcher is not None:
-                self._whisper_wake._pattern = self._wake_matcher  # noqa: SLF001
-            self._whisper_wake_enabled = False
-        elif engine in ("openwakeword", "custom_onnx"):
-            self._wake = OpenWakeWordProvider(
-                keywords=(plan.oww_keyword,),
-                activation_threshold=plan.threshold,
-                model_path=plan.oww_model_path,
-                # No amplify-only AGC for a user-trained custom model — it lifts
-                # quiet breath to full scale and false-fires (see the ctor site).
-                gain_normalization=engine != "custom_onnx",
-            )
-            self._openwakeword_enabled = wake_enabled
-            # OWW stands alone for a live switch (lightweight default). The heavy
-            # RollingWhisperWake backstop is a boot-time opt-in (heavy_local_whisper),
-            # not part of a live wake-word change — turn it off here so switching
-            # back to "Hey Jarvis" does not leave a stale custom-phrase matcher
-            # running. Keep the pattern in sync in case it is re-enabled.
-            if self._whisper_wake is not None and self._wake_matcher is not None:
-                self._whisper_wake._pattern = self._wake_matcher  # noqa: SLF001
-            self._whisper_wake_enabled = False
-        else:  # stt_match — arbitrary phrase via local-Whisper transcript match
-            if not wake_enabled:
-                self._openwakeword_enabled = False
-                self._whisper_wake_enabled = False
-            elif self._stt is not None:
-                self._openwakeword_enabled = False
-                self._whisper_wake = RollingWhisperWake(
-                    self._stt,
-                    pattern=self._wake_matcher,
-                    poll_interval_s=self._wake_poll_interval(),
-                )
-                self._whisper_wake_enabled = True
-            else:
-                # stt_match was requested but the local Whisper engine could not
-                # be built. Product rule (2026-07-04): do NOT fall back to a
-                # branded 'Hey Rhasspy' model (listening for a word the user never
-                # says). Arm NO detector — the wake word is OFF and the honest
-                # activation is the Call shortcut. This is an explicit,
-                # user-visible mode, not a silent dead listener; installing or
-                # repairing the local speech pack re-arms the custom phrase via a
-                # later set_wake_plan.
-                self._openwakeword_enabled = False
-                self._whisper_wake_enabled = False
-                log.warning(
-                    "Wake-Live-Switch: stt_match requested but no local Whisper "
-                    "could be built for %r — wake word OFF; use the Call shortcut. "
-                    "Install or repair the local speech pack (works "
-                    "for any word) or supply a custom .onnx to enable it.",
-                    self._wake_phrase_label,
-                )
-
-        log.info(
-            "Wake-Live-Switch: %s -> engine=%s keyword=%s (oww=%s whisper=%s)",
-            prev,
-            engine,
-            getattr(plan, "oww_keyword", "?"),
-            self._openwakeword_enabled,
-            self._whisper_wake_enabled,
-        )
-        # Re-arm the running wake loop with the new detectors.
-        self._wake_reload_event.set()
-
     def set_wake_activation(self, enabled: bool) -> None:
-        """Enable or park always-on wake listening without restarting.
-
-        The configured plan stays resident while disabled so hotkeys and the
-        rest of the audio pipeline remain untouched. Enabling re-applies that
-        plan, lazily preparing any detector it needs, and both transitions wake
-        the parked/running wake loop through the existing reload event.
-        """
+        """Re-arm or park capture immediately, including after a disabled boot."""
         self._wake_word_enabled = bool(enabled) and _owns_ambient_duties()
-        plan = getattr(self, "_wake_plan", None)
-        if self._wake_word_enabled and plan is not None:
-            self.set_wake_plan(plan)
-            return
-
-        self._openwakeword_enabled = False
-        self._whisper_wake_enabled = False
+        self._wake_plan = resolve_wake_plan()
+        self._wake_enabled = self._wake_word_enabled and self._wake_plan.wake_available
         self._wake_reload_event.set()
 
     def set_keybinds(
@@ -2318,7 +2014,7 @@ class SpeechPipeline(
         OS on the next boot. This updates the stored combos and flips
         ``_hotkey_reload_event`` so the running hotkey trigger re-arms in place.
 
-        Mirrors the ``set_wake_plan`` live-apply contract: safe to call from the
+        Mirrors the ``set_wake_activation`` live-apply contract: safe to call from the
         FastAPI handler thread — it shares the pipeline's event loop. Only the
         actions passed are changed; ``None`` leaves that action untouched.
 
@@ -2610,12 +2306,10 @@ async def _main() -> None:
             if config.trigger.hotkey_hangup.strip()
             else ()
         ),
-        wake_keywords=(),
-        wake_threshold=0.15,
+        enable_wake=config.trigger.wake_word_enabled,
         stt=stt,
         tts=tts,
         brain_callback=brain,
-        enable_whisper_wake=True,
         # Mirror the production wiring (desktop_app / watchdog): the config
         # field is canonical; without this line the constructor default
         # (False) silently overrides the shipped conversation-mode default.

@@ -112,6 +112,8 @@ from dodaios.ui.web.agent_chat_routes.helpers import (  # noqa: E402,F401
     _validate_computer,
     _validate_cwd,
     _ws_service,
+    chat_default_folder,
+    chat_working_folder,
     schedule_turn_reattach,
 )
 from dodaios.ui.web.agent_chat_routes.lead import (  # noqa: E402,F401
@@ -218,6 +220,7 @@ from dodaios.ui.web.agent_chat_routes.selection import (  # noqa: E402,F401
 )
 from dodaios.ui.web.agent_chat_routes.sessions import (  # noqa: E402,F401
     _cli_title,
+    _decorate_session_title,
     _team_sessions,
     _title_chats,
     create_session,

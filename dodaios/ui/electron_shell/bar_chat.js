@@ -27,7 +27,9 @@ function locate(screen, anchor, size) {
   return barLayout(display.workArea, rect, size);
 }
 
-function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, inject, emit }) {
+const SURFACE_HEX = /^#[0-9a-f]{6}$/i;
+
+function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, inject, emit, background, wireActivity }) {
   const existing = windows.get("quick-chat");
   if (existing && !existing.isDestroyed()) {
     existing.expandFromBar(anchor);
@@ -37,14 +39,50 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   const win = new BrowserWindow({
     ...locate(screen, anchor).bounds, title,
     minWidth: 340, minHeight: 360, frame: false, alwaysOnTop: true,
-    show: false, transparent: true, backgroundColor: "#00000000",
+    // A transparent Windows surface can remain completely clear after
+    // show() even while it owns focus. Use a regular composited window.
+    show: false, transparent: process.platform !== "win32",
+    backgroundColor: process.platform === "win32" ? (background || "#181818") : "#00000000",
     skipTaskbar: true, autoHideMenuBar: true,
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   windows.set("quick-chat", win);
+  // Like all hidden-on-creation tools, this window initially reports
+  // inactive. The renderer must hear its own show/restore, even when the
+  // main window stays minimized, or the reveal freezes at opacity zero.
+  const activity = wireActivity?.(win, () => !win.isDestroyed() ? win.webContents : null);
   let ready = false;
   let visible = false;
   let current = anchor;
+  let generation = 0;
+  let paintTimeout;
+  let resizeTimer;
+  let resizing = false;
+  let lastSurface = "";
+  function endResize() {
+    clearTimeout(resizeTimer);
+    resizing = false;
+    if (!win.isDestroyed() && !win.webContents.isDestroyed?.() && visible) {
+      win.webContents.setBackgroundThrottling?.(true);
+    }
+  }
+  function beginResize() {
+    if (win.isDestroyed() || win.webContents.isDestroyed?.()) return;
+    resizing = true;
+    win.webContents.setBackgroundThrottling?.(false);
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(endResize, 250);
+  }
+  function releaseBar() {
+    generation++;
+    clearTimeout(paintTimeout);
+    clearTimeout(resizeTimer);
+    resizing = false;
+    if (!win.isDestroyed() && !win.webContents.isDestroyed?.()) {
+      win.webContents.setBackgroundThrottling?.(true);
+    }
+    setVisible(false);
+  }
   function setVisible(next) {
     if (visible === next) return;
     visible = next;
@@ -54,11 +92,24 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
     current = rect;
     if (!ready || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
-    if (!win.isVisible()) {
+    if (!win.isVisible() || !visible) {
       const { bounds, origin } = locate(screen, rect, win.getSize());
       win.setBounds(bounds);
-      win.webContents.send("dodaios:bar-expand", origin);
-      win.show();
+      // A hidden Chromium renderer may suspend animation frames. Let the
+      // initial frame run even when another app owns keyboard focus.
+      win.webContents.setBackgroundThrottling?.(false);
+      if (!win.isVisible()) win.show();
+      const ticket = ++generation;
+      clearTimeout(paintTimeout);
+      paintTimeout = setTimeout(() => {
+        if (generation !== ticket || win.isDestroyed() || visible) return;
+        // Never take the native bar away for a hung or unpainted document.
+        win.hide();
+        releaseBar();
+      }, 12000);
+      activity?.(true);
+      win.webContents.send("dodaios:bar-expand", origin, ticket);
+      win.webContents.invalidate();
     }
     win.focus();
   };
@@ -72,16 +123,35 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   const fallback = setTimeout(reveal, 5000);
   win.webContents.ipc.on("dodaios:bar-ready", () => {
     if (!ready) reveal();
+    else if (!visible && win.isVisible()) win.expandFromBar(current);
   });
-  win.webContents.on("did-finish-load", () => inject(win.webContents, false));
-  win.on("show", () => setVisible(true));
-  win.on("hide", () => setVisible(false));
-  win.on("minimize", () => setVisible(false));
-  win.on("restore", () => setVisible(true));
+  win.webContents.on("did-finish-load", () => {
+    inject(win.webContents, false);
+    activity?.(true);
+  });
+  win.webContents.ipc.on("dodaios:bar-surface", (_event, color) => {
+    if (process.platform !== "win32" || win.isDestroyed()) return;
+    if (typeof color !== "string" || !SURFACE_HEX.test(color) || color === lastSurface) return;
+    lastSurface = color;
+    win.setBackgroundColor?.(color);
+  });
+  win.webContents.ipc.on("dodaios:bar-painted", (_event, ticket) => {
+    if (ticket !== generation || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+    clearTimeout(paintTimeout);
+    if (!resizing) win.webContents.setBackgroundThrottling?.(true);
+    setVisible(true);
+  });
+  win.on("will-resize", beginResize);
+  win.on("resize", beginResize);
+  win.on("resized", endResize);
+  win.on("hide", releaseBar);
+  win.on("minimize", releaseBar);
+  win.on("restore", () => win.expandFromBar(current));
   win.on("closed", () => {
     clearTimeout(fallback);
+    clearTimeout(resizeTimer);
     windows.delete("quick-chat");
-    setVisible(false);
+    releaseBar();
   });
   win.webContents.on("render-process-gone", () => { if (!win.isDestroyed()) win.destroy(); });
   win.loadURL(url).catch((error) => {

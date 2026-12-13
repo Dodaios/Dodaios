@@ -13,6 +13,7 @@ policy itself are never in the catalog.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -83,6 +84,9 @@ class FindAppActionTool:
     }
 
     async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
+        return await asyncio.to_thread(self._find, args)
+
+    def _find(self, args: dict[str, Any]) -> ToolResult:
         from dodaios.app_actions.policy import effective_tier, load_policy
         from dodaios.core.protocols import SupervisorToolDescriptor
         from dodaios.live.discovery import discover
@@ -154,6 +158,7 @@ class RunAppActionTool:
     name: str = "run-app-action"
     risk_tier: str = "monitor"
     is_action_tool: bool = True
+    policy_reads_catalog = True
     description: str = (
         "Run one Dodaios app action found with find-app-action. Pass its action_id and "
         "params: path and query parameters by name, the request body under 'body'. "
@@ -218,7 +223,7 @@ class RunAppActionTool:
         from dodaios.app_actions.policy import effective_tier
 
         action_id = str((args or {}).get("action_id") or "")
-        entry = _catalog().get(action_id)
+        entry = (await asyncio.to_thread(_catalog)).get(action_id)
         if entry is None:
             return ToolResult(
                 success=False,

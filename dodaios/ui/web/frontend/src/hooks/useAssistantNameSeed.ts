@@ -72,7 +72,7 @@ export function useAssistantNameSeed(): void {
             // The neutral fallback is never cached: an empty cache already
             // yields it, and persisting it would poison the next boots with
             // "Assistant" if this response was a warmup artifact.
-            if (resolved !== NEUTRAL_ASSISTANT_NAME) {
+            if (resolved !== NEUTRAL_ASSISTANT_NAME && resolved !== "Assistant") {
               writeCachedAssistantName(resolved);
             }
           }

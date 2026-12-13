@@ -58,7 +58,10 @@ class LevelNormalizer:
     """
 
     def __init__(self) -> None:
-        self._noise_floor = 0.005
+        # Start low enough that normal/quiet-mic speech (~0.004-0.010 RMS) is
+        # visible from the very first frame without waiting 1-2 s of silence
+        # for the floor to decay, while still keeping room murmur (<0.003) dark.
+        self._noise_floor = 0.001
         self._smoothed = 0.0
 
     def push(self, rms: float) -> float:
@@ -100,7 +103,7 @@ class LevelNormalizer:
         self._smoothed = 0.0
 
     def reset(self) -> None:
-        self._noise_floor = 0.005
+        self._noise_floor = 0.001
         self._smoothed = 0.0
 
 

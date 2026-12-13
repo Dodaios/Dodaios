@@ -104,9 +104,9 @@ function FilePreview({ file, onOpen }: { file: SoulFile; onOpen: (id: SoulFileId
         "hover:border-border-strong focus-visible:border-accent focus-visible:outline-none",
       )}
     >
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex min-w-0 items-baseline justify-between gap-2">
         <span className="truncate text-base font-semibold text-foreground-strong">{file.filename}</span>
-        <span className="shrink-0 text-sm tabular-nums text-foreground-faint">{meta(file)}</span>
+        <span className="min-w-0 shrink truncate text-xs tabular-nums text-foreground-faint">{meta(file)}</span>
       </div>
       <span className="mt-0.5 text-sm text-muted-foreground">{t(`assistant_view.file_role_${file.id}`)}</span>
 
@@ -143,7 +143,7 @@ export function FilesSection({
   return (
     <Section testId="assistant-files" title={t("assistant_view.files_title")}>
       <p className="-mt-2 mb-4 text-base text-muted-foreground">{t("assistant_view.files_hint")}</p>
-      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {files.map((file) => (
           <li key={file.id}>
             <FilePreview file={file} onOpen={onOpen} />

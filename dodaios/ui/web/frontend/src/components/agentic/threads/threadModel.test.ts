@@ -65,12 +65,42 @@ describe("projectIdFor", () => {
     ], projects, {});
     expect(grouped.get("app")?.map((row) => row.session_id)).toEqual(["asked-last", "old-backend", "asked-first-still-working"]);
   });
+
+  it("promotes any thread prompted after a manual reorder straight to the top", () => {
+    const projects = [project("app", "/code/app")];
+    const manual = { app: ["third", "second", "first"] };
+    // Before any new prompt after the manual reorder (cutoff 30), manual order holds.
+    const held = threadsByProject([
+      session("first", "/code/app", { last_message_ms: 30, updated_ms: 30 }),
+      session("second", "/code/app", { last_message_ms: 20, updated_ms: 20 }),
+      session("third", "/code/app", { last_message_ms: 10, updated_ms: 10 }),
+    ], projects, {}, manual, { app: 30 });
+    expect(held.get("app")?.map((row) => row.session_id)).toEqual(["third", "second", "first"]);
+
+    // Prompting an old thread (by the person or Dodaios) after cutoff 30 moves it to #1.
+    const promoted = threadsByProject([
+      session("first", "/code/app", { last_message_ms: 50, updated_ms: 50 }),
+      session("second", "/code/app", { last_message_ms: 20, updated_ms: 20 }),
+      session("third", "/code/app", { last_message_ms: 10, updated_ms: 10 }),
+    ], projects, {}, manual, { app: 30 });
+    expect(promoted.get("app")?.map((row) => row.session_id)).toEqual(["first", "third", "second"]);
+
+    // A legacy manual order without a timestamp does not freeze threads out of activity order.
+    const legacy = threadsByProject([
+      session("first", "/code/app", { last_message_ms: 50, updated_ms: 50 }),
+      session("second", "/code/app", { last_message_ms: 20, updated_ms: 20 }),
+      session("third", "/code/app", { last_message_ms: 10, updated_ms: 10 }),
+    ], projects, {}, manual);
+    expect(legacy.get("app")?.map((row) => row.session_id)).toEqual(["first", "second", "third"]);
+  });
 });
 
 describe("threadStatus", () => {
   it("puts an open question first, then a waiting approval, then work, then news", () => {
     const base = session("s", "/code", { updated_ms: 10 });
     expect(threadStatus({ ...base, running: true, pending_questions: ["q"], pending_approvals: ["a"] }, {}, null)).toBe("question");
+    expect(threadStatus({ ...base, running: false, pending_questions: [], needs: "question" }, {}, null)).toBe("question");
+    expect(threadStatus({ ...base, running: false, pending_questions: [], needs: "reply" }, {}, null)).toBe("idle");
     expect(threadStatus({ ...base, running: true, pending_questions: [] }, {}, null)).toBe("running");
     expect(threadStatus({ ...base, running: true, pending_approvals: ["a"] }, {}, null)).toBe("approval");
     expect(threadStatus({ ...base, running: true }, {}, null)).toBe("running");

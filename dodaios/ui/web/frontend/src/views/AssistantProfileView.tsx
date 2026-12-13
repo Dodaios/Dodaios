@@ -96,7 +96,7 @@ export function AssistantProfileView() {
   const openTask = !openFile ? taskId : null;
 
   return (
-    <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto bg-background px-8 pb-12 scrollbar-jarvis">
+    <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-6 pb-10 scrollbar-jarvis sm:px-7">
       <div className={COLUMN}>
         <PageHeader
           title={data?.name ?? t("nav.agent_instructions")}

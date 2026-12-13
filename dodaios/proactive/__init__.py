@@ -54,6 +54,12 @@ if TYPE_CHECKING:
         select_cycle_decisions,
     )
     from dodaios.proactive.store import ProactiveStore
+    from dodaios.proactive.synthesizer import (
+        SYNTHESIS_CATEGORY,
+        SYNTHESIS_DETECTOR_ID,
+        prepare_insight_draft,
+        synthesize_candidates,
+    )
 
 _LAZY: dict[str, tuple[str, str]] = {
     "CONNECTOR_TOPIC_PLUGINS": ("dodaios.proactive.collectors", "CONNECTOR_TOPIC_PLUGINS"),
@@ -92,6 +98,10 @@ _LAZY: dict[str, tuple[str, str]] = {
     "evaluate_candidate": ("dodaios.proactive.scoring", "evaluate_candidate"),
     "select_cycle_decisions": ("dodaios.proactive.scoring", "select_cycle_decisions"),
     "ProactiveStore": ("dodaios.proactive.store", "ProactiveStore"),
+    "SYNTHESIS_CATEGORY": ("dodaios.proactive.synthesizer", "SYNTHESIS_CATEGORY"),
+    "SYNTHESIS_DETECTOR_ID": ("dodaios.proactive.synthesizer", "SYNTHESIS_DETECTOR_ID"),
+    "prepare_insight_draft": ("dodaios.proactive.synthesizer", "prepare_insight_draft"),
+    "synthesize_candidates": ("dodaios.proactive.synthesizer", "synthesize_candidates"),
 }
 
 
@@ -115,6 +125,8 @@ __all__ = [
     "FEEDBACK_OUTCOMES",
     "PROACTIVE_INSIGHT_KIND",
     "PROACTIVE_INSIGHT_RESOLVED_KIND",
+    "SYNTHESIS_CATEGORY",
+    "SYNTHESIS_DETECTOR_ID",
     "ActionOption",
     "CalendarEvent",
     "ConnectorCollector",
@@ -136,11 +148,13 @@ __all__ = [
     "evaluate_candidate",
     "frame_insight",
     "get_engine",
+    "prepare_insight_draft",
     "relevant_connected_sources",
     "reset_engine",
     "resolve_user_language",
     "run_detectors",
     "run_scan_now",
     "select_cycle_decisions",
+    "synthesize_candidates",
     "validate_framed_output",
 ]

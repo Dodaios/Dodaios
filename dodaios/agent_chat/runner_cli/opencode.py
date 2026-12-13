@@ -34,6 +34,11 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
+    usage_context_tokens,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 
@@ -181,10 +186,27 @@ class _OpenCodeState:
     #: callIDs of spawn calls (sub-agent lifecycle emitted alongside tool events)
     spawn_calls: set[str] = field(default_factory=set)
     started_at: dict[str, float] = field(default_factory=dict)
+    #: Active model id (``provider/model`` from session or step).
+    model: str = ""
+    #: Step counter for idempotent per-step usage accumulation.
+    steps: int = 0
+    #: Shared live usage/context tracker.
+    usage_tracker: LiveUsageTracker | None = None
 
 
-#: ``step_finish.part.tokens`` -> the usage keys the timeline sums. OpenCode
-#: follows the OpenAI convention: ``input`` INCLUDES the cache read.
+def _opencode_tracker(st: _OpenCodeState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(
+            turn_id=st.turn_id, runner="opencode-cli", context_model=st.model
+        )
+    elif st.model and not st.usage_tracker.context_model:
+        st.usage_tracker.context_model = st.model
+    return st.usage_tracker
+
+
+#: ``step_finish.part.tokens`` -> the usage keys the timeline sums. OpenCode's
+#: ``input`` is uncached input (measured on ``opencode.db``: ``total == input +
+#: output + reasoning + cache.read + cache.write``).
 _OPENCODE_TOKEN_KEYS: Final[tuple[tuple[str, str], ...]] = (
     ("input", "input_tokens"),
     ("output", "output_tokens"),
@@ -320,6 +342,54 @@ def _opencode_tool_events(part: dict[str, Any], st: _OpenCodeState) -> list[dict
     return out
 
 
+def _accumulate_opencode_tokens(part: dict[str, Any], st: _OpenCodeState) -> dict[str, Any]:
+    raw_tokens = part.get("tokens")
+    tokens = raw_tokens if isinstance(raw_tokens, dict) else {}
+    for theirs, ours in _OPENCODE_TOKEN_KEYS:
+        val = tokens.get(theirs)
+        if isinstance(val, int | float) and not isinstance(val, bool):
+            st.usage[ours] = st.usage.get(ours, 0) + int(val)
+    raw_cache = tokens.get("cache")
+    cache = raw_cache if isinstance(raw_cache, dict) else {}
+    for theirs, ours in (
+        ("read", "cache_read_input_tokens"),
+        ("write", "cache_creation_input_tokens"),
+    ):
+        val = cache.get(theirs)
+        if isinstance(val, int | float) and not isinstance(val, bool):
+            st.usage[ours] = st.usage.get(ours, 0) + int(val)
+    cost = part.get("cost")
+    if isinstance(cost, int | float):
+        st.cost_usd = (st.cost_usd or 0.0) + float(cost)
+    return tokens
+
+
+def _opencode_step_finish_events(
+    obj: dict[str, Any], part: dict[str, Any], st: _OpenCodeState
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    tokens = _accumulate_opencode_tokens(part, st)
+    st.steps += 1
+    step_id = str(part.get("id") or part.get("messageID") or f"opencode-step-{st.steps}")
+    norm = normalize_usage(tokens, input_includes_cache=False)
+    tracker = _opencode_tracker(st)
+    step_ctx = usage_context_tokens(norm, explicit_total=tokens.get("total"))
+    if step_ctx <= 0 and norm:
+        step_ctx = usage_context_tokens(norm)
+    step_model = str(part.get("modelID") or obj.get("model") or st.model)
+    delta_ev = tracker.note_step_usage(
+        step_id, norm, model=step_model, context_used=step_ctx or None
+    )
+    if delta_ev is not None:
+        out.append(delta_ev)
+    if str(part.get("reason") or "") == "stop":
+        st.status, st.error = "done", None
+        ctx_ev = tracker.finish_context_event()
+        if ctx_ev is not None:
+            out.append(ctx_ev)
+    return out
+
+
 def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dict[str, Any]]:
     """One ``opencode run --format json`` object -> agent-chat events.
 
@@ -354,6 +424,9 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
                     {"turn_id": st.turn_id, "message_id": mid, "text": text},
                 )
             )
+            usage_ev = _opencode_tracker(st).note_stream_text(text)
+            if usage_ev is not None:
+                out.append(usage_ev)
         return out
 
     if kind == "reasoning":
@@ -371,31 +444,16 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
                     },
                 )
             )
+            usage_ev = _opencode_tracker(st).note_stream_text(text)
+            if usage_ev is not None:
+                out.append(usage_ev)
         return out
 
     if kind == "tool_use":
         return _opencode_tool_events(part, st)
 
     if kind == "step_finish":
-        tokens = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
-        for theirs, ours in _OPENCODE_TOKEN_KEYS:
-            val = tokens.get(theirs)
-            if isinstance(val, int | float):
-                st.usage[ours] = st.usage.get(ours, 0) + int(val)
-        cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
-        for theirs, ours in (
-            ("read", "cached_input_tokens"),
-            ("write", "cache_write_input_tokens"),
-        ):
-            val = cache.get(theirs)
-            if isinstance(val, int | float):
-                st.usage[ours] = st.usage.get(ours, 0) + int(val)
-        cost = part.get("cost")
-        if isinstance(cost, int | float):
-            st.cost_usd = (st.cost_usd or 0.0) + float(cost)
-        if str(part.get("reason") or "") == "stop":
-            st.status, st.error = "done", None
-        return out
+        return _opencode_step_finish_events(obj, part, st)
 
     if kind == "error":
         err = obj.get("error") if isinstance(obj.get("error"), dict) else {}

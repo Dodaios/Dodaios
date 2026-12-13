@@ -261,7 +261,7 @@ async def test_briefing_is_deterministic_and_complete(rt: SocietyRuntime):
     assert a.index("## Working contract") < a.index("## Standing instructions")
     assert "## The Dodaios ecosystem" in a and "society_message_agent" in a
     # No wake phrase here, so the lead reads under the neutral assistant name.
-    assert "## Teammates\n- Assistant — Lead (lead)\n- Scout — Research scout (orchestrator)" in a
+    assert "## Teammates\n- Dodaios — Lead (lead)\n- Scout — Research scout (orchestrator)" in a
     assert "Mailbox" not in a.split("## Teammates")[1]
     assert "You do not assign work" in a
 

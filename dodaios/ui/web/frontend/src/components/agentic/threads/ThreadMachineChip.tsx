@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Clock, Cloud, Laptop, Plus, Server } from "lucide-react";
+import { Check, ChevronDown, Clock, Cloud, Laptop, Plus, Server, Shuffle } from "lucide-react";
+import { computersApi } from "@/lib/computersApi";
 import { useComputerChoiceList } from "@/hooks/useComputers";
 import type { AgentChatProvider } from "@/lib/agentChatApi";
 import { CLOUD_TARGET, isCloudTarget } from "@/lib/agentCloudApi";
@@ -44,6 +45,35 @@ export function ThreadMachineChip({
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const usable = computers.filter((computer) => computer.health.status !== "provisioning" && computer.enabled !== false);
+  const [automatic, setAutomatic] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const request = useRef(0);
+  const pushToast = useEventStore((state) => state.pushToast);
+  const canBalance = draft && !locked && usable.length > 0 && Boolean(provider?.id);
+  useEffect(() => {
+    let alive = true;
+    setAutomatic(false);
+    setChoosing(false);
+    if (canBalance && open) {
+      void computersApi.placement().then((settings) => {
+        if (alive) setAutomatic(Boolean(settings.enabled));
+      }).catch(() => { /* An older host has no automatic placement. */ });
+    }
+    return () => { alive = false; request.current++; };
+  }, [open, canBalance, provider?.id, computerId]);
+  const choose = async () => {
+    if (!provider || choosing) return;
+    const token = ++request.current;
+    setChoosing(true);
+    try {
+      const target = await computersApi.pickPlacement({ provider: provider.id });
+      if (token === request.current) pick(target ?? "");
+    } catch {
+      if (token === request.current) pushToast("error", t("computers.load_failed"));
+    } finally {
+      if (token === request.current) setChoosing(false);
+    }
+  };
   const cloud = provider?.cloud ?? null;
   const isCloud = isCloudTarget(computerId);
   const current = isCloud ? undefined : computers.find((computer) => computer.id === computerId);
@@ -67,6 +97,7 @@ export function ThreadMachineChip({
     : undefined;
 
   const pick = (id: string) => {
+    request.current++;
     setOpen(false);
     // Picking where the thread is while a move waits takes that move back.
     if (id !== computerId || (waiting !== null && waiting !== id)) onChange(id);
@@ -76,7 +107,7 @@ export function ThreadMachineChip({
     ? cloud.label
     : current
       ? current.name
-      : t("workspace_launcher.run_on.local");
+      : nameOf(computerId);
   const buttonTitle = waiting !== null
     ? fill(t("ide_threads.move_waiting"), { target: nameOf(waiting) })
     : isCloud && cloud
@@ -90,7 +121,7 @@ export function ThreadMachineChip({
       data-testid="thread-machine" data-working={locked ? "true" : undefined} onClick={() => setOpen(!open)} title={buttonTitle}>
       {isCloud && cloud
         ? <Cloud aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent" />
-        : current
+        : computerId
           ? <Server aria-hidden className="h-3.5 w-3.5 shrink-0" />
           : <Laptop aria-hidden className="h-3.5 w-3.5 shrink-0" />}
       <span className="max-w-[160px] truncate">{buttonLabel}</span>
@@ -102,9 +133,12 @@ export function ThreadMachineChip({
     </button>
     <ThreadPopover anchor={anchor} open={open} onClose={() => setOpen(false)} label={t("ide_threads.runs_on")} side="top" width={260}>
       <div role="menu">
+        {automatic && <ThreadMenuItem icon={<Shuffle className="h-3.5 w-3.5" />}
+          label={t(choosing ? "ide_threads.environments.probing" : "workspace_launcher.run_on.auto")}
+          onSelect={() => void choose()} />}
         <ThreadMenuHeading>{t("ide_threads.machine_local")}</ThreadMenuHeading>
-        <ThreadMenuItem icon={<Laptop className="h-3.5 w-3.5" />} label={t("workspace_launcher.run_on.local")} selected={!isCloud && !current}
-          hint={waitingHint("") ?? (!isCloud && !current ? <Check className="h-3.5 w-3.5" /> : undefined)} onSelect={() => pick("")} />
+        <ThreadMenuItem icon={<Laptop className="h-3.5 w-3.5" />} label={t("workspace_launcher.run_on.local")} selected={!computerId}
+          hint={waitingHint("") ?? (!computerId ? <Check className="h-3.5 w-3.5" /> : undefined)} onSelect={() => pick("")} />
         {cloud && <>
           <ThreadMenuHeading>{t("ide_threads.machine_cloud")}</ThreadMenuHeading>
           <ThreadMenuItem

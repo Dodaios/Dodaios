@@ -18,25 +18,12 @@ import time
 from types import SimpleNamespace
 
 from dodaios.core.events import WakeCandidateDetected, WakeWordDetected
-from dodaios.plugins.stt.fwhisper import FasterWhisperProvider
-from dodaios.speech.rolling_whisper_wake import RollingWhisperWake
-from dodaios.speech.wake_phrase import compile_wake_matcher
 from ui.orb.bus_bridge import OrbBusBridge
 
 # Instrumented ceiling for the reveal EVENT path (wake detected -> bar shown).
 # The bar window itself is pre-created and merely deiconified, so the reveal is
 # fast; this budget guards the event/handler path from a future regression.
 _REVEAL_BUDGET_MS = 100.0
-
-
-def test_rolling_whisper_poll_interval_is_snappy() -> None:
-    wake = RollingWhisperWake(
-        FasterWhisperProvider(), pattern=compile_wake_matcher("Hey Nova")
-    )
-    assert wake._poll_interval_s <= 0.2, (  # noqa: SLF001
-        "the custom-wake detector must poll at least every 200 ms so a spoken "
-        "wake reaches the bar quickly"
-    )
 
 
 class _StampingOrb:

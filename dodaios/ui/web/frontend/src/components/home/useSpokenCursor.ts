@@ -26,7 +26,9 @@ export function useSpokenCursor(text: string, eligible: boolean, lineId = ""): n
     }
     bound.current = { id: -1, text, chars };
   }
-  else if (!bound.current && eligible && session && lineId.startsWith(`live:${session}:`)) {
+  else if (!bound.current && eligible && session && (
+    lineId.startsWith(`live:${session}:`) || lineId.startsWith(`rt:${session}:`)
+  )) {
     // The bus caption and audio-control socket can arrive in either order.
     // A fresh caption stays grey until its playback metadata catches up.
     bound.current = { id: -1, text, chars: 0 };

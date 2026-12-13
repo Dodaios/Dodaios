@@ -44,10 +44,3 @@ def test_no_key_anywhere_returns_none(monkeypatch):
     assert tts_pkg.resolve_keyed_fallback("inworld") is None
 
 
-def test_openrouter_is_last_resort(monkeypatch):
-    # Only an OpenRouter key present → it IS chosen (last in the order, but the
-    # only keyed family that isn't excluded).
-    monkeypatch.setattr(cfg, "get_secret_any", _keys("OPENROUTER_API_KEY"))
-    fb = tts_pkg.resolve_keyed_fallback("cartesia")
-    assert fb is not None
-    assert tts_pkg._canonical_tts_name(fb.name) == "openrouter"

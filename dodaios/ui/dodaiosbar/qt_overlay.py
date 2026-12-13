@@ -1558,7 +1558,7 @@ class QtJarvisBarOverlay:
         if action == "talk":
             self._call_ring_started_t = time.perf_counter()
         if action == "compose":
-            self._invoke_callback(self._on_compose or self._on_show_window, "compose")
+            self._invoke_callback(self._on_compose, "compose")
         elif action == "speaker":
             self._invoke_callback(self._on_speaker_toggle, "speaker-toggle")
         elif action == "mute":

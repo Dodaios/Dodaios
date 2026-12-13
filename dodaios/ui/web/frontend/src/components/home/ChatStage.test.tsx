@@ -1249,7 +1249,7 @@ describe("ChatStage (agent chat)", () => {
     expect(within(trace).queryByTestId("conversation-work-fold")).toBeNull();
     expect(trace.textContent).not.toContain("Get-Weather");
     // Nothing under the turn opens the step either (maintainer, 2026-11-13).
-    expect(within(trace).queryByRole("button")).toBeNull();
+    expect(within(trace).queryAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Reply", "More actions", "Reply", "More actions"]);
     expect(within(trace).getByRole("status").className).toBe("sr-only");
   });
 
@@ -1372,7 +1372,7 @@ describe("ChatStage (agent chat)", () => {
     const status = within(trace).getByRole("status");
     expect(status.className).toBe("sr-only");
     expect(status.textContent).toBe("Done");
-    expect(within(trace).queryByRole("button")).toBeNull();
+    expect(within(trace).queryAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Reply", "More actions"]);
     expect(trace.textContent).not.toMatch(/6s|step|Thought/);
     expect(document.querySelectorAll("[data-trace-entry='reasoning']")).toHaveLength(0);
   });

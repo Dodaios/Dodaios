@@ -12,7 +12,7 @@
  * That means no polling is needed — the list updates live the moment the
  * user hangs up.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { useEventStore } from "@/store/events";
@@ -22,7 +22,9 @@ const SESSIONS_QUERY_KEY = ["sessions"] as const;
 
 export function useSessions() {
   const queryClient = useQueryClient();
-  const events = useEventStore((s) => s.events);
+  const lastVoiceEvent = useEventStore((s) =>
+    s.events.length === 0 ? null : s.lastVoiceSessionEvent,
+  );
 
   const listQuery = useQuery({
     queryKey: SESSIONS_QUERY_KEY,
@@ -34,21 +36,6 @@ export function useSessions() {
       return failureCount < 1;
     },
   });
-
-  // Most recent voice-session event occurrence — invalidate when it's new.
-  // useMemo + dependency on events.length+last-id prevents an infinite loop.
-  const lastVoiceEvent = useMemo(() => {
-    for (let i = events.length - 1; i >= 0; i--) {
-      const ev = events[i];
-      if (
-        ev.name === "VoiceSessionStarted" ||
-        ev.name === "VoiceSessionEnded"
-      ) {
-        return ev;
-      }
-    }
-    return null;
-  }, [events]);
 
   useEffect(() => {
     if (lastVoiceEvent === null) return;

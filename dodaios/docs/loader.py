@@ -16,11 +16,13 @@ import re
 from pathlib import Path
 
 try:  # optional dep — same pattern as skills/loader.py
-    import frontmatter as _frontmatter
-    _HAVE_FRONTMATTER = True
-except Exception:  # pragma: no cover
+    import frontmatter as _frontmatter_module
+except ImportError:  # The minimal install uses the YAML fallback.
     _frontmatter = None
     _HAVE_FRONTMATTER = False
+else:
+    _frontmatter = _frontmatter_module
+    _HAVE_FRONTMATTER = True
 
 try:
     import yaml
@@ -79,7 +81,7 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
     whether to synthesise defaults. Prefers ``python-frontmatter``; falls back
     to a manual split otherwise.
     """
-    if _HAVE_FRONTMATTER:
+    if _HAVE_FRONTMATTER and _frontmatter is not None:
         post = _frontmatter.loads(text)
         meta = dict(post.metadata)
         # python-frontmatter strips a trailing newline from ``.content``; when a

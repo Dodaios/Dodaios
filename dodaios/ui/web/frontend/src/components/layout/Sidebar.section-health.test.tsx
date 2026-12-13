@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render as rtlRender, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import type { SectionHealth } from "@/hooks/useProviders";
+import type { SectionHealth } from "@/hooks/useSectionHealth";
 
 let mockHealth: Record<string, SectionHealth> = {};
 
@@ -31,8 +31,8 @@ vi.mock("@/hooks/useVoiceMode", () => ({
   }),
 }));
 
-vi.mock("@/hooks/useProviders", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useProviders")>();
+vi.mock("@/hooks/useSectionHealth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useSectionHealth")>();
   return {
     ...actual,
     useSectionHealth: () => ({ health: mockHealth, reload: vi.fn() }),

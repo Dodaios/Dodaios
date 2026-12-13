@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEventStore } from "@/store/events";
 import { CommunityTab } from "@/views/PluginsCommunity";
@@ -6,7 +6,7 @@ import { Breadcrumbs, type Crumb, PluginBrowse } from "@/views/plugins/PluginBro
 import type { PluginScope } from "@/views/plugins/sections";
 import { PluginUploadDialog } from "@/views/PluginUploadDialog";
 import { AddConnectorDialog, AddPluginTabs, type AddPluginMode } from "@/views/AddConnectorDialog";
-import { takePluginFocus } from "@/lib/customConnector";
+import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
@@ -83,11 +83,17 @@ export function PluginsView({
   const [removingPlugin, setRemovingPlugin] = useState<Plugin | null>(null);
   const pushToast = useEventStore((s) => s.pushToast);
   useLocaleChunk("marketplace");
-  // Another surface (the composer's Add menu) asked for one plugin's page.
+  // Another surface (the composer's Add menu, a rail notice) asked for one plugin's page.
   useEffect(() => {
-    const focus = takePluginFocus();
-    if (focus) setSelectedId(focus);
-    // Runs once on mount: the focus request is consumed by reading it.
+    const applyFocus = () => {
+      const focus = takePluginFocus();
+      if (!focus) return;
+      setView("list");
+      setSelectedId(focus);
+    };
+    applyFocus();
+    window.addEventListener(PLUGIN_FOCUS_EVENT, applyFocus);
+    return () => window.removeEventListener(PLUGIN_FOCUS_EVENT, applyFocus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [query, setQuery] = useState("");
@@ -158,6 +164,39 @@ export function PluginsView({
     },
   });
 
+  const readOnlyMutation = useMutation({
+    mutationFn: async ({ pluginId, readOnly }: { pluginId: string; readOnly: boolean }) => {
+      const res = await fetch(`/api/marketplace/plugins/${encodeURIComponent(pluginId)}/read-only`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ read_only: readOnly }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      return res.json() as Promise<{ ok: boolean; plugin_id: string; read_only: boolean }>;
+    },
+    onSuccess: (_result, { pluginId, readOnly }) => {
+      qc.setQueryData<CatalogResponse>(["marketplace-plugins"], (catalog) => {
+        if (!catalog) return catalog;
+        return {
+          ...catalog,
+          plugins: catalog.plugins.map((item) =>
+            item.id === pluginId ? { ...item, read_only: readOnly } : item,
+          ),
+        };
+      });
+      void qc.invalidateQueries({ queryKey: ["marketplace-plugins"] });
+    },
+    onError: (err) => {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : translate("plugins_view.err_save_settings"),
+      );
+    },
+  });
+
   // OAuth-redirect flow (DCR): kick off /connect/start, open URL in browser,
   // long-poll /connect/poll until done.
   const oauthStart = useMutation({
@@ -198,6 +237,107 @@ export function PluginsView({
     openUrl: string;
     redirectUri: string | null;
   } | null>(null);
+
+  const [pendingBrowserIds, setPendingBrowserIds] = useState<Set<string>>(() => new Set());
+  const pollTimersRef = useRef<Map<string, number>>(new Map());
+  const preparedAtRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = pollTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const stopBackgroundOAuthFlow = useCallback((pluginId: string) => {
+    const timer = pollTimersRef.current.get(pluginId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      pollTimersRef.current.delete(pluginId);
+    }
+    setPendingBrowserIds((prev) => {
+      if (!prev.has(pluginId)) return prev;
+      const next = new Set(prev);
+      next.delete(pluginId);
+      return next;
+    });
+  }, []);
+
+  const startBackgroundOAuthFlow = useCallback(
+    ({ flowId, pluginId, pluginName }: { flowId: string; pluginId: string; pluginName: string }) => {
+      stopBackgroundOAuthFlow(pluginId);
+      setPendingBrowserIds((prev) => {
+        const next = new Set(prev);
+        next.add(pluginId);
+        return next;
+      });
+      const startedAt = Date.now();
+      const pollOnce = async () => {
+        try {
+          const res = await fetch(
+            `/api/marketplace/plugins/${encodeURIComponent(pluginId)}/connect/poll/${encodeURIComponent(flowId)}`,
+            { cache: "no-store" },
+          );
+          if (res.status === 404) {
+            stopBackgroundOAuthFlow(pluginId);
+            return;
+          }
+          if (res.ok) {
+            const data = (await res.json()) as {
+              state?: "pending" | "connected" | "error";
+              error?: string;
+            };
+            if (data.state === "connected") {
+              stopBackgroundOAuthFlow(pluginId);
+              cachePluginStatus(qc, pluginId, "connected");
+              void qc.refetchQueries({ queryKey: ["marketplace-plugins"] });
+              pushToast(
+                "success",
+                fill(translate("plugins_view.plugin_connected"), { plugin: pluginName }),
+              );
+              return;
+            }
+            if (data.state === "error") {
+              stopBackgroundOAuthFlow(pluginId);
+              setConnectFailure(data.error ?? translate("plugins_view.unknown_error"));
+              return;
+            }
+          }
+        } catch {
+          // Transient poll error; retry on the next tick.
+        }
+        if (Date.now() - startedAt > 15 * 60_000) {
+          stopBackgroundOAuthFlow(pluginId);
+          return;
+        }
+        const nextTimer = window.setTimeout(() => void pollOnce(), 1000);
+        pollTimersRef.current.set(pluginId, nextTimer);
+      };
+      const initialTimer = window.setTimeout(() => void pollOnce(), 0);
+      pollTimersRef.current.set(pluginId, initialTimer);
+    },
+    [pushToast, qc, stopBackgroundOAuthFlow],
+  );
+
+  const prepareConnect = useCallback((p: Plugin) => {
+    if (
+      p.authMode !== "hosted_mcp_oauth_dcr" ||
+      p.status === "connected" ||
+      Boolean(p.unavailableReason)
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const last = preparedAtRef.current.get(p.id) ?? 0;
+    if (now - last < 60_000) return;
+    preparedAtRef.current.set(p.id, now);
+    void fetch(`/api/marketplace/plugins/${encodeURIComponent(p.id)}/connect/prepare`, {
+      method: "POST",
+    }).catch(() => undefined);
+  }, []);
 
   const [deviceSession, setDeviceSession] = useState<{
     flowId: string;
@@ -255,18 +395,27 @@ export function PluginsView({
         setConnectFailure(translate("plugins_view.err_signin_page_unavailable"));
         return false;
       }
-      // Awaited: the bridge must dispatch before the pending dialog paints.
-      // When neither the bridge nor a fallback tab reaches a browser (popup
-      // blocker, headless host), the dialog keeps an explicit retry + a
-      // copyable link instead of claiming a tab opened.
-      await openExternalUrl(r.open_url);
-      setOauthSession({
-        flowId: r.flow_id,
-        pluginId: r.plugin_id,
-        pluginName: p.name,
-        openUrl: r.open_url,
-        redirectUri: r.redirect_uri ?? null,
-      });
+      // Open the provider sign-in page straight in the browser with no
+      // intermediate modal popup. Poll in the background and flip the plugin to
+      // Connected as soon as the callback lands. Only show OAuthRedirectDialog
+      // when the browser could not be launched (headless host / blocked popup)
+      // so the user still gets a copyable link and manual retry button.
+      const opened = await openExternalUrl(r.open_url);
+      if (opened) {
+        startBackgroundOAuthFlow({
+          flowId: r.flow_id,
+          pluginId: r.plugin_id,
+          pluginName: p.name,
+        });
+      } else {
+        setOauthSession({
+          flowId: r.flow_id,
+          pluginId: r.plugin_id,
+          pluginName: p.name,
+          openUrl: r.open_url,
+          redirectUri: r.redirect_uri ?? null,
+        });
+      }
       return true;
     } catch (e) {
       const code = e instanceof Error ? e.message : "connect_failed";
@@ -574,7 +723,7 @@ export function PluginsView({
   const shell = (content: React.ReactNode) => (
     <div className="flex h-full min-h-0 flex-col bg-transparent">
       <ScrollArea key={pageKey} className="flex-1">
-        <div className="mx-auto w-full max-w-[1040px] px-6 pb-14 pt-14 sm:px-10">{content}</div>
+        <div className="mx-auto w-full max-w-[1040px] px-6 pb-14 pt-10 sm:px-10">{content}</div>
       </ScrollArea>
       {dialogs}
     </div>
@@ -607,6 +756,12 @@ export function PluginsView({
           onDisconnect={handleDisconnect}
           onRemove={setRemovingPlugin}
           onOwnClient={handleOwnClient}
+          onToggleReadOnly={(plugin, readOnly) =>
+            readOnlyMutation.mutate({ pluginId: plugin.id, readOnly })
+          }
+          readOnlyBusy={readOnlyMutation.isPending}
+          onPrepareConnect={prepareConnect}
+          connecting={pendingBrowserIds.has(selectedPlugin.id)}
         />
       ) : (
         <>
@@ -662,6 +817,8 @@ export function PluginsView({
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
       onRemove={setRemovingPlugin}
+      onPrepareConnect={prepareConnect}
+      connectingPluginIds={pendingBrowserIds}
       banner={
         <AttentionBanner
           plugins={attentionPlugins}

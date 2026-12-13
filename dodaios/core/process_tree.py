@@ -398,11 +398,17 @@ class DescendantTracker:
             import psutil
 
             root = psutil.Process(self.pid)
+            live_pids: set[int] = set()
             for child in root.children(recursive=True):
                 try:
+                    live_pids.add(child.pid)
                     self.seen.setdefault(child.pid, child.create_time())
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue  # exited meanwhile or not ours to inspect: nothing to reap
+            # Prune long-dead descendants so long-lived runtimes never leak seen PIDs.
+            if len(self.seen) > 128:
+                for dead_pid in tuple(pid for pid in self.seen if pid not in live_pids):
+                    self.seen.pop(dead_pid, None)
         except Exception as exc:  # noqa: BLE001 - the parent is gone or psutil is unusable
             logger.debug("descendant snapshot of {} skipped: {}", self.pid, exc)
 
@@ -414,7 +420,7 @@ class DescendantTracker:
 
         async def _watch() -> None:
             while True:
-                self.snapshot()
+                await asyncio.to_thread(self.snapshot)
                 await asyncio.sleep(self.interval_s)
 
         self._task = asyncio.get_running_loop().create_task(_watch())

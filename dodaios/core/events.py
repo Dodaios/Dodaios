@@ -1463,6 +1463,8 @@ class AssistantTextDelta(Event):
     thread_id: str = ""
     channel: str = ""
     done: bool = False
+    estimated_spoken_chars: int | None = None
+    line_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

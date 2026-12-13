@@ -172,3 +172,180 @@ def test_reading_changes_never_rewrites_the_index(repo: Path) -> None:
     before = touch()
     _git(repo, "status")
     assert index.read_bytes() != before
+
+
+def _head_sha(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_file_diff_falls_back_to_named_commit_when_working_tree_is_clean(repo: Path) -> None:
+    root_sha = _head_sha(repo)
+    (repo / "app" / "main.py").write_text("one\nTWO\nthree\n", encoding="utf-8")
+    (repo / "app" / "added.py").write_text("hello\nworld\n", encoding="utf-8")
+    (repo / "app" / "gone.py").unlink()
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "landed change")
+    landed = _head_sha(repo)
+
+    # Without commit context the clean working tree reports unchanged.
+    assert git_changes.file_diff(repo, "app/main.py").status == "unchanged"
+
+    # With the landed commit id, modified / added / deleted files all yield diffs.
+    mod = git_changes.file_diff(repo, "app/main.py", commits=[landed[:10]])
+    assert mod.status == "modified"
+    assert (mod.added, mod.removed) == (1, 1)
+    assert any(line.kind == "del" and line.text == "two" for line in mod.hunks[0].lines)
+    assert any(line.kind == "add" and line.text == "TWO" for line in mod.hunks[0].lines)
+
+    added = git_changes.file_diff(repo, "app/added.py", commits=[landed])
+    assert added.status == "added"
+    assert added.added == 2
+
+    deleted = git_changes.file_diff(repo, "app/gone.py", commits=[landed])
+    assert deleted.status == "deleted"
+    assert deleted.removed == 1
+
+    # Root commits have no parent and diff cleanly against the empty tree.
+    root_diff = git_changes.file_diff(repo, "top.txt", commits=[root_sha])
+    assert root_diff.status == "added"
+    assert root_diff.added == 1
+
+    # Unrelated or malformed commit refs never fail and stay unchanged.
+    unrelated = git_changes.file_diff(repo, "top.txt", commits=["--exec=bad", landed])
+    assert unrelated.status == "unchanged"
+
+
+def test_file_diff_prefers_working_tree_over_named_commit(repo: Path) -> None:
+    (repo / "app" / "main.py").write_text("one\nCOMMITTED\nthree\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "committed")
+    sha = _head_sha(repo)
+    (repo / "app" / "main.py").write_text("one\nWORKING\nthree\n", encoding="utf-8")
+
+    diff = git_changes.file_diff(repo, "app/main.py", commits=[sha])
+
+    assert diff.status == "modified"
+    assert any(line.kind == "add" and line.text == "WORKING" for line in diff.hunks[0].lines)
+
+
+def test_file_diff_falls_back_to_since_ms_for_committed_turn_edits(repo: Path) -> None:
+    import os
+
+    env = dict(os.environ)
+    env["GIT_AUTHOR_DATE"] = "1700000100 +0000"
+    env["GIT_COMMITTER_DATE"] = "1700000100 +0000"
+    (repo / "app" / "main.py").write_text("one\nBEFORE\nthree\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-q", "-am", "before"], cwd=repo, env=env, check=True)
+
+    env["GIT_AUTHOR_DATE"] = "1700000200 +0000"
+    env["GIT_COMMITTER_DATE"] = "1700000200 +0000"
+    (repo / "app" / "main.py").write_text("one\nAFTER\nthree\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-q", "-am", "after"], cwd=repo, env=env, check=True)
+
+    diff = git_changes.file_diff(repo, "app/main.py", since_ms=1_700_000_150_000)
+
+    assert diff.status == "modified"
+    assert (diff.added, diff.removed) == (1, 1)
+    assert any(line.kind == "del" and line.text == "BEFORE" for line in diff.hunks[0].lines)
+    assert any(line.kind == "add" and line.text == "AFTER" for line in diff.hunks[0].lines)
+
+
+def test_parse_commit_refs_validates_dedupes_and_caps() -> None:
+    raw = "1517ad4449, INVALID, --flag, 1517AD4449, abc1234, def5678, 1111111, 2222222, 3333333"
+    assert git_changes.parse_commit_refs(raw) == [
+        "1517ad4449",
+        "abc1234",
+        "def5678",
+        "1111111",
+        "2222222",
+    ]
+
+
+def test_folder_file_stats_reports_working_tree_commits_and_since_ms(repo: Path) -> None:
+    import os
+
+    root_sha = _head_sha(repo)
+
+    # Working tree changes: modified, deleted, and untracked files.
+    (repo / "app" / "main.py").write_text("one\nTWO\nthree\nfour\n", encoding="utf-8")
+    (repo / "app" / "gone.py").unlink()
+    (repo / "app" / "new.py").write_text("a\nb\n", encoding="utf-8")
+
+    working = git_changes.folder_file_stats(repo)
+    assert working.available
+    by_path = {entry.path: (entry.added, entry.removed) for entry in working.files}
+    assert by_path["app/main.py"] == (2, 1)
+    assert by_path["app/gone.py"] == (0, 1)
+    assert by_path["app/new.py"] == (2, 0)
+
+    # Sub-folder workspace reports paths relative to that sub-folder.
+    sub = git_changes.folder_file_stats(repo / "app")
+    assert {entry.path: (entry.added, entry.removed) for entry in sub.files} == {
+        "gone.py": (0, 1),
+        "main.py": (2, 1),
+        "new.py": (2, 0),
+    }
+
+    # Commit the changes with a controlled timestamp so commits + since_ms fallbacks work.
+    env = dict(os.environ)
+    env["GIT_AUTHOR_DATE"] = "1700000100 +0000"
+    env["GIT_COMMITTER_DATE"] = "1700000100 +0000"
+    _git(repo, "add", "-A")
+    subprocess.run(["git", "commit", "-q", "-m", "landed"], cwd=repo, env=env, check=True)
+    landed = _head_sha(repo)
+
+    # Clean working tree without commits/since_ms reports no changes.
+    assert git_changes.folder_file_stats(repo).files == []
+
+    # Clean working tree with landed commit + root commit yields their stats.
+    from_commits = git_changes.folder_file_stats(repo, commits=[landed[:10], root_sha])
+    commit_map = {entry.path: (entry.added, entry.removed) for entry in from_commits.files}
+    assert commit_map["app/main.py"] == (2, 1)
+    assert commit_map["app/gone.py"] == (0, 1)
+    assert commit_map["app/new.py"] == (2, 0)
+    assert commit_map["top.txt"] == (1, 0)
+
+    # Working-tree edit takes priority over an older commit for the same file.
+    (repo / "app" / "main.py").write_text("one\n", encoding="utf-8")
+    overridden = git_changes.folder_file_stats(repo, commits=[landed])
+    overridden_map = {entry.path: (entry.added, entry.removed) for entry in overridden.files}
+    assert overridden_map["app/main.py"] == (0, 3)
+    assert overridden_map["app/new.py"] == (2, 0)
+
+    # Clean working tree with since_ms reports commits landed after that timestamp.
+    env["GIT_AUTHOR_DATE"] = "1700000200 +0000"
+    env["GIT_COMMITTER_DATE"] = "1700000200 +0000"
+    subprocess.run(["git", "commit", "-q", "-am", "second"], cwd=repo, env=env, check=True)
+    since = git_changes.folder_file_stats(repo, since_ms=1_700_000_150_000)
+    assert [(entry.path, entry.added, entry.removed) for entry in since.files] == [
+        ("app/main.py", 0, 3)
+    ]
+
+
+def test_folder_file_stats_unavailable_for_plain_folder(tmp_path: Path) -> None:
+    stats = git_changes.folder_file_stats(tmp_path)
+    assert not stats.available
+    assert stats.files == []
+
+
+def test_folder_file_stats_route_forwards_commits_and_since_ms(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.ui.web import agentic_ide_git_routes
+
+    (repo / "app" / "main.py").write_text("one\nTWO\nthree\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "route commit")
+    sha = _head_sha(repo)
+
+    monkeypatch.setattr(agentic_ide_git_routes, "allowed_thread_folder", lambda _folder: repo)
+    payload = agentic_ide_git_routes.folder_file_stats(
+        folder=str(repo), commits=sha[:10], since_ms=0
+    )
+
+    assert payload == {
+        "available": True,
+        "files": [{"path": "app/main.py", "added": 1, "removed": 1}],
+    }
+
+

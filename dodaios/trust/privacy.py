@@ -8,9 +8,15 @@ as absent, never as an error, so the page always paints.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+_ACCOUNTS_CACHE_LOCK = threading.Lock()
+_ACCOUNTS_CACHE: tuple[tuple[Any, ...], float, list[dict[str, Any]]] | None = None
+_ACCOUNTS_TTL_S = 15.0
 
 #: Roles whose provider the overview names, with the config path that holds it.
 ROLES: tuple[tuple[str, str], ...] = (
@@ -82,7 +88,9 @@ def providers_in_use(cfg: Any) -> list[dict[str, Any]]:
 
 def connected_accounts() -> list[dict[str, Any]]:
     """Connected connectors (mail, calendar, chat apps) from the marketplace token store."""
+    global _ACCOUNTS_CACHE
     try:
+        from dodaios.core.config import secret_generation
         from dodaios.marketplace.catalog_data import load_catalog
         from dodaios.marketplace.plugin_status import plugin_status_meta
         from dodaios.marketplace.token_store import TokenStore
@@ -93,6 +101,21 @@ def connected_accounts() -> list[dict[str, Any]]:
     try:
         catalog = load_catalog()
         store = TokenStore()
+        cacheable = (
+            getattr(TokenStore, "__module__", "") == "dodaios.core.plugin_token_store"
+            and getattr(plugin_status_meta, "__module__", "") == "dodaios.marketplace.plugin_status"
+            and store.shared_credentials
+        )
+        cache_key = (secret_generation(), id(catalog)) if cacheable else None
+        now = time.monotonic()
+        if cache_key is not None:
+            with _ACCOUNTS_CACHE_LOCK:
+                if (
+                    _ACCOUNTS_CACHE is not None
+                    and _ACCOUNTS_CACHE[0] == cache_key
+                    and now - _ACCOUNTS_CACHE[1] < _ACCOUNTS_TTL_S
+                ):
+                    return [dict(row) for row in _ACCOUNTS_CACHE[2]]
         for spec in catalog.plugins:
             meta = plugin_status_meta(spec.id, store)
             if meta.status not in ("connected", "needs_reauth"):
@@ -105,6 +128,9 @@ def connected_accounts() -> list[dict[str, Any]]:
                     "status": meta.status,
                 }
             )
+        if cache_key is not None:
+            with _ACCOUNTS_CACHE_LOCK:
+                _ACCOUNTS_CACHE = (cache_key, time.monotonic(), [dict(row) for row in out])
     except Exception:  # noqa: BLE001 — a half-read catalog still lists what it read
         log.warning("privacy overview: could not list connected accounts", exc_info=True)
     return out

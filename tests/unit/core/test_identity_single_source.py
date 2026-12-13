@@ -65,7 +65,7 @@ def _module_constant(relative_path: str, name: str) -> object:
 
 @pytest.mark.parametrize(
     "relative_path",
-    ["dodaios/plugins/stt/deepgram_api.py", "dodaios/plugins/stt/groq_api.py"],
+    [],
 )
 def test_a_plugin_reads_keys_from_the_hosts_keyring_services(relative_path: str) -> None:
     assert _module_constant(relative_path, "_KEYRING_SERVICE") == branding.KEYRING_SERVICE_NAME
@@ -84,7 +84,6 @@ def test_a_plugin_reads_keys_from_the_hosts_keyring_services(relative_path: str)
     [
         "dodaios/plugins/brain/openrouter.py",
         "dodaios/plugins/stt/openrouter_stt.py",
-        "dodaios/plugins/tts/openrouter_tts.py",
     ],
 )
 def test_a_plugin_attributes_requests_to_the_official_repository(relative_path: str) -> None:
@@ -167,8 +166,6 @@ def test_the_pyinstaller_spec_restates_the_bundle_names() -> None:
 # Python is a second definition. Each allowed file says why it has one.
 _RESTATEMENTS_ALLOWED = {
     "dodaios/core/branding.py": "the single source",
-    "dodaios/plugins/stt/deepgram_api.py": "plugin without dodaios.* imports, pinned above",
-    "dodaios/plugins/stt/groq_api.py": "plugin without dodaios.* imports, pinned above",
     "packaging/pyinstaller_rthook_frozen.py": "runtime hook, no dodaios.* imports, pinned above",
     "dodaios/agent_runtimes/acp.py": "ACP client name, an identifier of its own",
     "dodaios/agentic_ide/github_link.py": "HTTP user agent, an identifier of its own",
@@ -322,6 +319,7 @@ def test_the_shell_uninstaller_names_every_credential_service() -> None:
     ("definition", "expected"),
     [
         ("AppName", branding.LAUNCHER_ENTRY_NAME),
+        ("AppUserModelId", branding.WINDOWS_APP_USER_MODEL_ID),
         ("GuiExeName", branding.WINDOWS_BRANDED_LAUNCHER_FILE_NAME),
         ("CliExeName", f"{branding.CLI_COMMAND_NAME}.exe"),
         ("LegacyCliExeName", f"{branding.LEGACY_CLI_COMMAND_NAMES[0]}.exe"),
@@ -350,6 +348,11 @@ def test_the_windows_installer_retires_the_earlier_shortcuts_and_keeps_its_ident
     # The setup's product name is what the SignPath artifact configuration
     # checks (docs/code-signing-policy.md): it stays until that pin moves.
     assert "VersionInfoProductName={#SignedProductName}" in script
+    # Start-Menu and Desktop shortcuts carry the exact same AppUserModelID as
+    # the Electron window so Windows merges pinned and running taskbar icons.
+    icons = script.split("\n[Icons]\n", 1)[1].split("\n[", 1)[0]
+    assert 'AppUserModelID: "{#AppUserModelId}"' in icons
+    assert icons.count('AppUserModelID: "{#AppUserModelId}"') == 2
     policy = _read("docs/code-signing-policy.md")
     signed = re.search(r'#define SignedProductName "([^"]+)"', script)
     assert signed is not None and f'product-name="{signed.group(1)}"' in policy

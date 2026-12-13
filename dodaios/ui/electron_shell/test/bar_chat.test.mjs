@@ -17,16 +17,21 @@ test("the mask begins at the real pill on a left-hand display and stays on scree
 });
 
 test("Keep the native bar until ready, reuse the page on collapse and restore the bar on exit", () => {
-  const windows = new Map(), events = [], loads = [], origins = [];
+  const windows = new Map(), events = [], loads = [], origins = [], activity = [];
   class Window extends EventEmitter {
     constructor(options) {
       super();
+      this.options = options;
       this.visible = options.show;
+      this.bgChanges = [];
       this.webContents = Object.assign(new EventEmitter(), {
         ipc: new EventEmitter(),
-        send: (name, value) => origins.push([name, value]),
+        invalidate: () => {},
+        setBackgroundThrottling: (throttle) => { this.throttled = throttle; },
+        send: (name, value, ticket) => origins.push([name, value, ticket]),
       });
     }
+    setBackgroundColor(color) { this.bgChanges.push(color); }
     getSize() { return [424, 476]; }
     isMinimized() { return false; }
     isVisible() { return this.visible; }
@@ -40,6 +45,10 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   }
   const input = {
     BrowserWindow: Window, windows, emit: (event) => events.push(event.visible),
+    wireActivity: (child, contents) => (force) => {
+      assert.equal(contents(), child.webContents);
+      activity.push([force, child.isVisible()]);
+    },
     anchor: { x: 120, y: 860, width: 160, height: 32 }, url: "/?view=quick-chat&solo=1",
     screen: {
       screenToDipRect: (_, rect) => rect,
@@ -50,11 +59,28 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   const win = windows.get("quick-chat");
   assert.deepEqual(events, []);
   win.webContents.ipc.emit("dodaios:bar-ready");
+  assert.deepEqual(events, [], "a window handle is not proof of a painted chat");
+  assert.equal(win.throttled, false);
+  if (process.platform === "win32") assert.equal(win.options.transparent, false);
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
   assert.deepEqual(events, [true]);
+  assert.equal(win.throttled, true);
+  win.webContents.ipc.emit("dodaios:bar-surface", {}, "#1c1e21");
+  win.webContents.ipc.emit("dodaios:bar-surface", {}, "#1c1e21");
+  win.webContents.ipc.emit("dodaios:bar-surface", {}, "not-a-color");
+  if (process.platform === "win32") assert.deepEqual(win.bgChanges, ["#1c1e21"]);
+  win.emit("will-resize");
+  assert.equal(win.throttled, false, "resizing suspends background throttling");
+  win.emit("resized");
+  assert.equal(win.throttled, true, "finishing resize restores background throttling");
   assert.equal(win.bounds.x + origins[0][1].x, 120);
   win.hide();
   assert.equal(openBarChat({ ...input, anchor: { ...input.anchor, x: 720 } }).already_open, true);
   assert.equal(win.bounds.x + origins[1][1].x, 720);
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
+  assert.deepEqual(events, [true, false], "a stale paint cannot withdraw the bar");
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[1][2]);
+  assert.deepEqual(activity, [[true, true], [true, true]]);
   assert.deepEqual(loads, [input.url]);
   win.webContents.emit("render-process-gone");
   assert.deepEqual(events, [true, false, true, false]);

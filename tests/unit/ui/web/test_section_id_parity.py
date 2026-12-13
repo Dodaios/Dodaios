@@ -93,10 +93,10 @@ def _section_ids() -> list[str]:
 def _section_labels() -> dict[str, str]:
     body = re.search(
         r"export const SECTION_LABELS[^=]*=\s*\{(.*?)\n\};",
-        _strip_comments(_read(_EVENTS_TS)),
+        _strip_comments(_read(_EVENTS_TS.with_name("sectionLabels.ts"))),
         re.DOTALL,
     )
-    assert body is not None, "SECTION_LABELS record not found in events.ts"
+    assert body is not None, "SECTION_LABELS record not found in sectionLabels.ts"
     pairs = re.findall(r'^\s*"?([a-z0-9_-]+)"?\s*:\s*"([^"]*)"', body.group(1), re.M)
     return dict(pairs)
 

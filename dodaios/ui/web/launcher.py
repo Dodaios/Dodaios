@@ -63,7 +63,7 @@ _ensure_dpi_awareness()
 # creates the window. Done in ``_run_desktop`` (the only path with a window) so
 # the module import — which the headless fast-boot path pays on the
 # time-to-serving path — does not run the ~50 ms COM identity call.
-def _ensure_windows_app_identity() -> None:
+def _ensure_windows_app_identity(*, defer_shortcut: bool = False) -> None:
     if sys.platform != "win32":
         return
     import contextlib
@@ -71,7 +71,16 @@ def _ensure_windows_app_identity() -> None:
     with contextlib.suppress(Exception):
         from dodaios.ui.icon_utils import ensure_windows_app_identity
 
-        ensure_windows_app_identity()
+        ensure_windows_app_identity(write_shortcut=not defer_shortcut)
+    if defer_shortcut:
+
+        def _shortcut_bg() -> None:
+            with contextlib.suppress(Exception):
+                from dodaios.ui.icon_utils import ensure_windows_app_identity as _ewai
+
+                _ewai(write_shortcut=True)
+
+        threading.Thread(target=_shortcut_bg, name="win-shortcut-identity", daemon=True).start()
 
 
 def _is_brain_diagnostic(text: str) -> bool:
@@ -1247,6 +1256,8 @@ def _missing_window_toolkit() -> str | None:
     boot — checked here so the user gets a sentence instead of a traceback, and
     is told about the window-less mode that does work on their install.
     """
+    if os.environ.get("DODAIOS_DESKTOP_SHELL", "").strip().lower() == "electron":
+        return None
     import importlib.util
 
     try:
@@ -1971,37 +1982,29 @@ def _serve_bootstrap_with_retry(
     *,
     session_token: str | None = None,
     vite_dev_url: str | None = None,
+    desktop_chrome: bool = False,
     attempts: int = 5,
     delay: float = 0.4,
     _factory=None,
     _sleep=time.sleep,
 ):
-    """Bind the serve-first bootstrap, retrying a transient post-restart bind race.
-
-    A bind failure on the admin port immediately after an in-app self-restart is
-    almost always *transient*: the just-exited old process is still releasing the
-    socket, not a live second instance holding it. Treating that first failure as
-    "already running" (and bouncing) is the "shuts down but never comes back" bug
-    — so retry the bind a few times before giving up. The single-instance lock
-    (acquired later in :func:`_desktop_backend_main`) stays the authoritative
-    "is another instance live?" check; this only prevents the transient race from
-    being misread.
-
-    A fresh ``FastBootstrap`` is built per attempt (a failed ``serve`` leaves a
-    spent uvicorn server on the object — never reuse it). Returns the bound
-    bootstrap, or ``None`` if every attempt failed (the caller then maps that to
-    "already running"). The normal start (free port) binds on the first attempt
-    with no delay; only a genuinely, persistently-bound port pays the full backoff.
-    """
+    """Bind the serve-first bootstrap, retrying a transient post-restart bind race."""
     from dodaios.ui.web.fast_bootstrap import FastBootstrap
 
     factory = _factory if _factory is not None else FastBootstrap
     for attempt in range(attempts):
-        bootstrap = (
-            factory(session_token=session_token, vite_dev_url=vite_dev_url)
-            if session_token is not None
-            else factory()
-        )
+        if _factory is not None:
+            bootstrap = (
+                factory(session_token=session_token, vite_dev_url=vite_dev_url)
+                if session_token is not None
+                else factory()
+            )
+        else:
+            bootstrap = factory(
+                session_token=session_token,
+                vite_dev_url=vite_dev_url,
+                desktop_chrome=desktop_chrome,
+            )
         try:
             loop.run_until_complete(bootstrap.serve(host, port))
             return bootstrap
@@ -2011,167 +2014,178 @@ def _serve_bootstrap_with_retry(
     return None
 
 
-def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) -> None:
-    """Backend thread for the fast-boot desktop path.
+def _ensure_control_key_bg() -> None:
+    """Bootstrap the per-user Control API key off the boot critical path."""
+    try:
+        from dodaios.core import control_key
 
-    Binds the serve-first bootstrap FIRST (light imports only), then does the
-    heavy config + ``DesktopApp`` build and serves the real app behind the
-    bootstrap on the same loop. Communicates back to the main thread via
-    *holder* (``app`` / ``err`` / ``lock`` / ``already_running``) + *app_ready*.
-    On a post-bind failure it frees the port so the classic fallback can bind.
-    """
-    import asyncio as _asyncio
-    import contextlib as _contextlib
-    import threading as _threadmod
+        control_key.ensure_control_key()
+    except Exception as exc:  # noqa: BLE001 — never block boot on key bootstrap
+        import logging as _logging
 
-    def _t_current():
-        return _threadmod.current_thread()
+        _logging.getLogger(__name__).warning("Control API key bootstrap skipped: %s", exc)
 
-    loop = _asyncio.new_event_loop()
-    _asyncio.set_event_loop(loop)
+
+def _desktop_backend_main(
+    args, port: int, token: str, holder: dict, app_ready,
+    bootstrap_bound=None, broker_token: str | None = None,
+) -> None:
+    """Fast-boot backend thread: bind first, then build off-loop so health stays live."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     bootstrap = None
     try:
-        # A bind failure right after a self-restart is usually the old process
-        # still releasing the port, NOT a live second instance — so retry the
-        # bind before concluding "already running" (the lock below is the real
-        # arbiter). Without this, the fresh restart instance bounces and the app
-        # "shuts down but never comes back".
         bootstrap = _serve_bootstrap_with_retry(
-            loop,
-            "127.0.0.1",
-            port,
-            session_token=token,
-            vite_dev_url=_fast_vite_dev_url(bool(args.dev)),
+            loop, "127.0.0.1", port, session_token=token,
+            vite_dev_url=_fast_vite_dev_url(bool(args.dev)), desktop_chrome=True,
         )
         if bootstrap is None:
             holder["already_running"] = True
             app_ready.set()
             return
+        if bootstrap_bound is not None:
+            bootstrap_bound.set()
         if os.environ.get("JARVIS_BOOT_PROFILE") == "1" and _BOOT_PROFILE_T0 is not None:
-            print(
-                f"BOOT_READY_MS={(time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0:.1f}",
-                flush=True,
+            ms = (time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0
+            print(f"BOOT_READY_MS={ms:.1f}", flush=True)
+
+        # Defer keyring / credential-store probe off the bind -> window path.
+        threading.Thread(
+            target=_ensure_control_key_bg, name="control-key-init", daemon=True
+        ).start()
+
+        def _build_desktop_app():
+            from dodaios.core.config import (
+                ensure_project_root_cwd,
+                load_config,
+                refresh_persisted_env_from_user_registry,
             )
-
-        from dodaios.core.config import (
-            ensure_project_root_cwd,
-            load_config,
-            refresh_persisted_env_from_user_registry,
-        )
-
-        ensure_project_root_cwd()
-        refresh_persisted_env_from_user_registry()
-        cfg = load_config()
-        if args.dev:
-            cfg = cfg.model_copy(update={"ui": cfg.ui.model_copy(update={"dev_mode": True})})
-        if args.port is not None:
-            cfg = cfg.model_copy(
-                update={"ui": cfg.ui.model_copy(update={"admin_api_port": args.port})}
+            ensure_project_root_cwd()
+            refresh_persisted_env_from_user_registry()
+            cfg = load_config()
+            if args.dev:
+                cfg = cfg.model_copy(update={"ui": cfg.ui.model_copy(update={"dev_mode": True})})
+            if args.port is not None:
+                ui = cfg.ui.model_copy(update={"admin_api_port": args.port})
+                cfg = cfg.model_copy(update={"ui": ui})
+            from dodaios.ui.desktop_app import (
+                DesktopApp,
+                SingleInstanceError,
+                acquire_single_instance_lock,
             )
-        try:
-            from dodaios.core import control_key
+            if not args.no_lock:
+                try:
+                    holder["lock"] = (
+                        _take_over_from_background_service() or acquire_single_instance_lock()
+                    )
+                    os.environ["JARVIS_PRIMARY_INSTANCE"] = "1"
+                except SingleInstanceError:
+                    return None
+            else:
+                os.environ["JARVIS_PRIMARY_INSTANCE"] = "0"
 
-            control_key.ensure_control_key()
-        except Exception:  # noqa: BLE001 — never block boot on key bootstrap
-            pass
+            def _reconcile() -> None:
+                try:
+                    from dodaios.core.instance import current_instance
+                    if not current_instance().owns_ambient_duties:
+                        return
+                    from dodaios.autostart import reconcile_autostart
+                    reconcile_autostart(cfg)
+                except Exception:  # noqa: BLE001 — defense in depth; never block boot
+                    pass
 
-        from dodaios.ui.desktop_app import (
-            DesktopApp,
-            SingleInstanceError,
-            acquire_single_instance_lock,
-        )
+            threading.Thread(target=_reconcile, name="autostart-reconcile", daemon=True).start()
+            extra = {"broker_token": broker_token} if broker_token is not None else {}
+            return DesktopApp(cfg, session_token=token, **extra)
 
-        if not args.no_lock:
-            try:
-                holder["lock"] = (
-                    _take_over_from_background_service() or acquire_single_instance_lock()
-                )
-                os.environ["JARVIS_PRIMARY_INSTANCE"] = "1"
-            except SingleInstanceError:
-                holder["already_running"] = True
-                with _contextlib.suppress(Exception):
-                    loop.run_until_complete(bootstrap.stop())
-                app_ready.set()
-                return
-        else:
-            os.environ["JARVIS_PRIMARY_INSTANCE"] = "0"
-
-        def _reconcile() -> None:
-            try:
-                from dodaios.core.instance import current_instance
-
-                if not current_instance().owns_ambient_duties:
-                    return  # the login autostart entry belongs to the default app
-                from dodaios.autostart import reconcile_autostart
-
-                reconcile_autostart(cfg)
-            except Exception:  # noqa: BLE001 — defense in depth; never block boot
-                pass
-
-        import threading as _t
-
-        _t.Thread(target=_reconcile, name="autostart-reconcile", daemon=True).start()
-
-        app = DesktopApp(cfg, session_token=token)
-        # Pre-publish the backend handles BEFORE app_ready so the main-thread
-        # window's shutdown path can never observe them as None (the window path
-        # itself only needs cfg + session_token, both set in __init__, so there
-        # is no race there — this is belt-and-suspenders for an early close).
+        # Run heavy imports + config + lock on a worker thread WHILE pumping ``loop``
+        # so FastBootstrap answers /api/health, /, and /assets/* with zero post-bind stall.
+        app = loop.run_until_complete(asyncio.to_thread(_build_desktop_app))
+        if app is None:
+            holder["already_running"] = True
+            with contextlib.suppress(Exception):
+                loop.run_until_complete(bootstrap.stop())
+            app_ready.set()
+            return
         app._backend_loop = loop
         app._bootstrap = bootstrap
-        app._backend_thread = _t_current()
+        app._backend_thread = threading.current_thread()
+        ready_ev = getattr(app, "_backend_ready_event", None)
+        if ready_ev is not None:
+            ready_ev.set()
         holder["app"] = app
     except Exception as exc:  # noqa: BLE001
         holder["err"] = repr(exc)
-        # Free the port so the classic fallback can bind it.
         if bootstrap is not None:
-            with _contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):
                 loop.run_until_complete(bootstrap.stop())
-        with _contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):
             loop.close()
         app_ready.set()
         return
     app_ready.set()
-    # Build + serve the real app on this loop, reusing the already-bound bootstrap.
     app._run_backend(prebound=(loop, bootstrap))
 
 
+def _fast_uses_persistent_server() -> bool:
+    """True when config or marker requests connecting to an independent server."""
+    with contextlib.suppress(Exception):
+        from dodaios.core.background_service import read_marker, service_pid
+
+        if (read_marker() or {}).get("persistent") and service_pid():
+            return True
+    with contextlib.suppress(Exception):
+        import tomllib
+
+        path = _fast_config_path()
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                bg = tomllib.load(fh).get("background", {})
+            if bg.get("persistent_server") or bg.get("server_url"):
+                return True
+    return False
+
+
 def _run_desktop_fast(args) -> int | None:
-    """Fast-boot desktop entry. Returns the exit code on success, or ``None`` on
-    any setup failure so ``main()`` falls back to the classic boot."""
+    """Fast-boot desktop entry. Returns exit code on success, or None for classic fallback."""
     import logging as _log
     import secrets
-    import threading as _threading
 
+    if _fast_uses_persistent_server():
+        return None
+    from dodaios.ui import electron_host as _eh
+
+    prestarted = None
     try:
-        _ensure_windows_app_identity()  # AUMID before the window (main thread)
+        _ensure_windows_app_identity(defer_shortcut=True)
         port = args.port if args.port is not None else _fast_admin_port()
-        token = secrets.token_urlsafe(32)
+        token, broker_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         os.environ[_fast_auth_token_env()] = token
-
         holder: dict = {"app": None, "err": None, "lock": None, "already_running": False}
-        app_ready = _threading.Event()
-        backend = _threading.Thread(
+        app_ready, bootstrap_bound = threading.Event(), threading.Event()
+        backend = threading.Thread(
             target=_desktop_backend_main,
-            args=(args, port, token, holder, app_ready),
-            name="jarvis-backend",
-            daemon=True,
+            args=(args, port, token, holder, app_ready, bootstrap_bound, broker_token),
+            name="jarvis-backend", daemon=True,
         )
         backend.start()
+        app_url = _fast_vite_dev_url(bool(args.dev)) or f"http://127.0.0.1:{port}"
+        prestarted = _eh.prestart_electron_after_bootstrap(
+            bootstrap_bound, app_ready, app_url, token, broker_token
+        )
         if not app_ready.wait(timeout=60.0):
             _log.getLogger(__name__).error("fast-boot backend did not signal in 60s")
             return None
         if holder["already_running"]:
+            prestarted = _eh.safe_shutdown_electron_host(prestarted)
             from loguru import logger
 
             from dodaios.ui.desktop_app import focus_existing_instance_robust
 
             print(f"{APP_DISPLAY_NAME} is already running.", file=sys.stderr)
             focused = focus_existing_instance_robust()
-            logger.warning(
-                "launcher(fast): already running — {}",
-                "brought its window forward" if focused else "NO window found",
-            )
+            msg = "brought its window forward" if focused else "NO window found"
+            logger.warning("launcher(fast): already running — {}", msg)
             return 3
         app = holder["app"]
         if app is None:
@@ -2180,13 +2194,18 @@ def _run_desktop_fast(args) -> int | None:
             )
             return None
         app._backend_thread = backend
+        app._prestarted_electron_host, prestarted = prestarted, None
     except Exception:  # noqa: BLE001
         _log.getLogger(__name__).exception("fast-boot setup raised — classic fallback")
         return None
+    finally:
+        _eh.safe_shutdown_electron_host(prestarted)
 
     try:
         return app.run_window_only()
     finally:
+        _eh.safe_shutdown_electron_host(getattr(app, "_prestarted_electron_host", None))
+        app._prestarted_electron_host = None
         lock = holder.get("lock")
         if lock is not None:
             try:
@@ -2337,11 +2356,6 @@ def _main(argv: list[str] | None = None) -> int:
 
         _idlog.log(_identity_report.level, "{}", _identity_report.message)
 
-    # Refuse a window we cannot build, BEFORE paying for the boot. Everything
-    # below this line — config, control key, autostart, backend, voice — takes
-    # up to a minute and would all be thrown away at the pywebview import. Worse,
-    # under `pythonw` that import error has nowhere to print, so the app just
-    # never appears. Check the one import that decides it, and say so out loud.
     if not args.headless:
         _no_window = _missing_window_toolkit()
         if _no_window is not None:
@@ -2461,14 +2475,10 @@ def _main(argv: list[str] | None = None) -> int:
             _report_startup_failure(str(exc))
             return 4
 
-    # Desktop boot: CLASSIC path (proven + GUI-safe). The serve-first bootstrap
-    # + static-shell + boot-splash (the black-screen fix) live in
-    # ``DesktopApp._run_backend``, so this path still opens with the real UI
-    # shell and no black screen. The "early-bind" launcher path
-    # (``_run_desktop_fast``) is kept but NOT the default — it was disabled
-    # 2026-06-25 after a no-boot incident under parallel sessions; re-enable only
-    # after a real-desktop window sign-off (set JARVIS_DESKTOP_FASTBOOT=1).
-    if os.environ.get("JARVIS_DESKTOP_FASTBOOT") == "1":
+    # Fast-boot desktop path is now the default (binds FastBootstrap first and
+    # keeps its loop pumping while config/app load on a worker thread). Set
+    # JARVIS_DESKTOP_FASTBOOT=0 to force the classic path.
+    if os.environ.get("JARVIS_DESKTOP_FASTBOOT", "1").strip().lower() not in ("0", "off", "false"):
         _fast_exit = _run_desktop_fast(args)
         if _fast_exit is not None:
             return _fast_exit
@@ -2524,45 +2534,19 @@ def _main(argv: list[str] | None = None) -> int:
     if args.port is not None:
         cfg = cfg.model_copy(update={"ui": cfg.ui.model_copy(update={"admin_api_port": args.port})})
 
-    # Per-user Jarvis Control API key — generate-once BEFORE the app serves so
-    # it exists by the time a local agent (Codex CLI / Claude Code) hits
-    # /api/control/*. Idempotent; never blocks boot. The clear value is only
-    # ever revealed via the loopback Settings panel / the key file — we log the
-    # readiness only, so the key never lands in a logfile.
-    try:
-        from dodaios.core import control_key
-
-        control_key.ensure_control_key()
-        import logging as _logging
-
-        _logging.getLogger(__name__).info("Control API key ready")
-    except Exception as exc:  # noqa: BLE001 — never block boot on key bootstrap
-        import logging as _logging
-
-        _logging.getLogger(__name__).warning("Control API key bootstrap skipped: %s", exc)
+    # Defer Control API key bootstrap (keyring + OS credential store) off the
+    # pre-window critical path — keep ensure_control_key referenced here.
+    threading.Thread(
+        target=_ensure_control_key_bg, name="control-key-init", daemon=True
+    ).start()
     _m_mark("control_key")
 
-    # Self-healing login autostart (the 7th cross-platform port). Runs once at
-    # boot, off the voice critical path: if [autostart].enabled is True and the
-    # OS entry is missing or points at an old install path, (re)create it; if
-    # disabled and present, remove it. On a headless host this is a no-op.
-    #
-    # Boot-speed fix (measured ~870 ms): this is a fire-and-forget OS-login-entry
-    # sync with ZERO dependency on serving — nothing in *this* boot reads the
-    # entry (it only matters at the next login) — yet run synchronously here it
-    # was the single biggest blocking step in `main()`. Move it to a daemon
-    # thread so it overlaps the rest of cold start instead of gating it. It is
-    # self-contained (reads the frozen `cfg`, writes an OS entry), touches no
-    # asyncio loop and no shared app state, and already swallows all errors
-    # (reconcile_autostart) — so a thread is safe; if the process exits before it
-    # finishes, the next boot self-heals the entry.
+    # Reconcile login autostart off the boot path in a daemon thread.
     def _reconcile_autostart_bg() -> None:
         try:
             from dodaios.core.instance import current_instance
 
             if not current_instance().owns_ambient_duties:
-                # The login autostart entry belongs to the default app; a dev
-                # instance reconciling it would rewrite (or remove) the real one.
                 return
             from dodaios.autostart import reconcile_autostart
 
@@ -2571,8 +2555,6 @@ def _main(argv: list[str] | None = None) -> int:
             import logging as _logging
 
             _logging.getLogger(__name__).warning("Autostart reconcile skipped: %s", exc)
-
-    import threading
 
     threading.Thread(
         target=_reconcile_autostart_bg, name="autostart-reconcile", daemon=True

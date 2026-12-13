@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -102,6 +101,19 @@ def test_changes_search_and_the_editor_read_the_thread_project(
     assert status.status_code == 200
 
 
+def test_commit_count_follows_head_beyond_the_first_history_page(client: TestClient, project: Path) -> None:
+    params = {"workspace_id": folder_view.view_id(project)}
+    url = "/api/agentic-ide/git/scm/commit-count"
+    assert client.get(url, params=params).json() == {"count": 1}
+    for number in range(6):
+        _git(["commit", "--allow-empty", "-q", "-m", f"step {number}"], project)
+    assert client.get(url, params=params).json() == {"count": 7}
+    _git(["checkout", "-q", "--detach", "HEAD~3"], project)
+    assert client.get(url, params=params).json() == {"count": 4}
+    _git(["checkout", "-q", "--orphan", "new"], project)
+    assert client.get(url, params=params).json() == {"count": 0}
+
+
 def test_pane_routes_answer_empty_for_a_folder_view(client: TestClient, project: Path) -> None:
     view = folder_view.view_id(project)
 
@@ -121,24 +133,23 @@ def test_a_view_of_an_unconnected_folder_is_not_found(client: TestClient, tmp_pa
     view = folder_view.view_id(other)
 
     assert client.get(f"/api/agentic-ide/workspaces/{view}/files").status_code == 404
+    assert client.get("/api/agentic-ide/git/scm/commit-count", params={"workspace_id": view}).status_code == 404
     assert (
         client.get("/api/agentic-ide/git/scm/status", params={"workspace_id": view}).status_code
         == 404
     )
 
 
-def test_a_worktree_outside_the_project_folder_is_read(
+def test_external_worktree_needs_an_independent_grant(
     project: Path, tmp_path: Path, monkeypatch
 ) -> None:
-    """An agent's worktree may sit beside the repository, not inside it."""
     worktree = tmp_path / "mit-feature"
     _git(["worktree", "add", "-q", "-b", "feature", str(worktree)], project)
-    monkeypatch.setattr(thread_folders, "_known_roots", lambda: [project.resolve()])
-    monkeypatch.setattr(
-        folder_view.library,
-        "list_projects",
-        lambda include_archived=False: [SimpleNamespace(path=str(project))],
-    )
-    monkeypatch.setattr(folder_view, "_worktree_answers", {})
-
-    assert folder_view.folder_of(folder_view.view_id(worktree)) == worktree
+    roots = [project.resolve()]
+    monkeypatch.setattr(thread_folders, "_known_roots", lambda: roots)
+    view = folder_view.view_id(worktree)
+    assert folder_view.folder_of(view) is None
+    roots.append(worktree.resolve())
+    assert folder_view.folder_of(view) == worktree.resolve()
+    roots.pop()
+    assert folder_view.folder_of(view) is None

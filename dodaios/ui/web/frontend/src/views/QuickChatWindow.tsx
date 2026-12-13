@@ -14,9 +14,10 @@ import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { focusChatComposer } from "@/lib/newChat";
 import { getElectronDesktopBridge } from "@/lib/electronBrowser";
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
-import { showMainWindow } from "@/lib/quickChat";
+import { showMainWindow, type MainWindowOptions } from "@/lib/quickChat";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore, type SectionId } from "@/store/events";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import "./quickChat.css";
 
 /** The native bar owns the collapsed state. Hide this window through its
@@ -69,20 +70,32 @@ export default function QuickChatWindow() {
   useLayoutEffect(() => {
     if (phase === "opening") focusChatComposer();
   }, [phase]);
+  useEffect(() => {
+    if (phase !== "opening") return;
+    // A paused or cancelled CSS animation never fires animationend. Always
+    // release its initial transparent frame after the 320 ms transition.
+    const timer = window.setTimeout(() => {
+      setPhase((value) => value === "opening" ? "open" : value);
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
   const collapse = useCallback(() => setPhase("closing"), []);
   useLayoutEffect(() => {
-    const restore = () => {
-      // Electron explicitly signals bar-expand. An unrelated visibility
-      // change (e.g. unlocking the screen) must not resurrect its hidden chat.
-      if (document.visibilityState === "visible" && !getElectronDesktopBridge() && hasEmbeddedDesktopBridge()) {
+    const restore = (event: Event) => {
+      // A focused native window must never remain transparent if its explicit
+      // expand message was delivered while the renderer was suspended.
+      if (document.visibilityState === "visible" && hasEmbeddedDesktopBridge() &&
+          (!getElectronDesktopBridge() || (event.type === "focus" && document.hasFocus()))) {
         setPhase((value) => value === "closed" ? "opening" : value);
       }
     };
     document.addEventListener("visibilitychange", restore);
+    window.addEventListener("focus", restore);
     window.addEventListener("dodaios:bar-expand", reveal);
     window.dispatchEvent(new Event("dodaios:bar-ready"));
     return () => {
       document.removeEventListener("visibilitychange", restore);
+      window.removeEventListener("focus", restore);
       window.removeEventListener("dodaios:bar-expand", reveal);
     };
   }, [reveal]);
@@ -127,7 +140,7 @@ export default function QuickChatWindow() {
     };
   }, [phase, collapse]);
 
-  const expand = useCallback(async (section: SectionId) => {
+  const expand = useCallback(async (section: SectionId, options?: MainWindowOptions) => {
     if (!hasEmbeddedDesktopBridge()) {
       window.location.assign("/?view=" + encodeURIComponent(section));
       return;
@@ -135,7 +148,7 @@ export default function QuickChatWindow() {
     setPending(true);
     setFailed(false);
     try {
-      if (await showMainWindow(section)) collapse();
+      if (await showMainWindow(section, options)) collapse();
       else setFailed(true);
     } catch (error) {
       console.warn("Could not open the main conversation", error);
@@ -145,12 +158,17 @@ export default function QuickChatWindow() {
     }
   }, [collapse]);
 
-  // The shared composer's links (e.g. provider settings) need the full app.
+  // The shared composer's links (e.g. provider settings) and inline coding-agent
+  // chips need the full app. Forward the selected coding thread so the main
+  // window opens that exact agent instead of whatever thread it last showed.
   const destination = useEventStore((s) => s.activeSection);
   useEffect(() => {
     if (destination === "chats") return;
+    const codingThreadId = destination === "agentic-ide"
+      ? useIdeThreadsStore.getState().selection.sessionId ?? undefined
+      : undefined;
     useEventStore.getState().setActiveSection("chats");
-    void expand(destination);
+    void expand(destination, codingThreadId ? { codingThreadId } : undefined);
   }, [destination, expand]);
 
   return (
@@ -158,6 +176,7 @@ export default function QuickChatWindow() {
       className="quick-chat"
       data-testid="quick-chat"
       data-browser={!hasEmbeddedDesktopBridge() ? "" : undefined}
+      data-native-frame={getElectronDesktopBridge() && /Windows NT/i.test(navigator.userAgent) ? "" : undefined}
       data-phase={phase}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && phase === "opening") setPhase("open");

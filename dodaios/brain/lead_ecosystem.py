@@ -27,6 +27,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "agents": ("society_status",),
     "agentic-ide": ("work_board", "agentic-ide-status"),
     "agentic-ide-classic": ("agentic-ide-status",),
+    "code-review": ("GET /api/agentic-ide/git/github/review/inbox",),
     "chat-workspace": ("agentic-ide-status",),
     "factory": ("GET /api/agent-chat/factory/orders",),
     "chats": ("GET /api/chats",),
@@ -48,7 +49,6 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "taskbar": ("GET /api/settings/bar-size",),
     "visualization": ("GET /api/settings/appearance",),
     "appshots": ("GET /api/appshot/settings",),
-    "pets": ("GET /api/pets",),
     "designs": ("design-list",),
     "feedback": ("GET /api/feedback/board",),
     "voice-language": ("GET /api/settings/stt-language",),
@@ -93,12 +93,16 @@ AREAS: Final[tuple[Area, ...]] = (
         "(how a new one opens) and as terminal panes in grid workspaces, addressed by stable "
         "id. workspace-orchestrate find reaches any thread, old ones too, by its code "
         "(#3f9a2c) or by words, and returns the link that shows it in your answer",
-        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "factory"),
+        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "code-review", "factory"),
         acts=("delegate", "workspace-orchestrate", "workspace-git"),
     ),
     Area(
         "Team threads",
-        "several coding agents on different models plan, build and review one task together",
+        "several coding agents on different models plan, build and review one task together "
+        "in two modes: peers (mode='peers', skill:peer-build — independent plans, challenge, "
+        "build, review) or planner and builder / planner-worker (mode='planner_builder', "
+        "skill:planner-builder — one planner owns a living step-by-step plan, one builder "
+        "implements each step, reviewers check every step)",
         reads=("team_thread",),
         acts=("delegate", "team_thread"),
     ),
@@ -169,10 +173,10 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Look and settings",
-        "providers and keys, language, notifications, shortcuts, taskbar, pets, appshots, "
+        "providers and keys, language, notifications, shortcuts, taskbar, appshots, "
         "designs (the app's colours and animated background)",
         sections=("settings", "apikeys", "languages", "notifications", "shortcuts", "taskbar",
-                  "visualization", "appshots", "pets", "designs"),
+                  "visualization", "appshots", "designs"),
         acts=("brain-switch", "set_config_value", "design-save"),
     ),
 )

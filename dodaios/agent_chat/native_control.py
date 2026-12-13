@@ -69,6 +69,10 @@ def disable_cli_tools(plan: Any, runner: str, *, keep_session: bool = False) -> 
         ):
             argv += ["--disable", feature]
     elif runner in ("agy-cli", "grok-cli", "opencode-cli", "cursor-cli"):
+        if runner == "agy-cli" and plan.acp is not None:
+            if plan.acp.mode != "plan" or not plan.acp.auto_deny:
+                raise ValueError("The verifier requires native read-only mode")
+            return
         # These runners expose native plan mode, but not a tool-free print option.
         flag = {
             "agy-cli": "--mode",

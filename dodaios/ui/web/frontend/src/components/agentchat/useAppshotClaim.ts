@@ -19,7 +19,7 @@ export function useAppshotClaim(
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
   const eventId = useEventStore((s) => {
-    const event = s.events.find((item) => item.name === "AppshotTaken");
+    const event = s.events.length === 0 ? null : s.lastAppshotTakenEvent;
     const payload = (event?.payload ?? {}) as { delivered_to?: unknown };
     return event && payload.delivered_to === "message" ? event.id : "";
   });

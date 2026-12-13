@@ -44,6 +44,7 @@ export function callPurpose(call: Call): string {
  * is no sentence, so it reads "Ran a command" and shows itself one click away.
  */
 export function callWords(call: Call, t: (key: string) => string): string {
+  if (call.kind === "skill") return call.text;
   const purpose = callPurpose(call);
   if (purpose) return purpose;
   if (call.kind === "command") {

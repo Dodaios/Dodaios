@@ -46,11 +46,10 @@ def boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_voice_config_has_no_engine_switch() -> None:
-    voice = cfg_mod.JarvisConfig().voice
     assert "mode" not in cfg_mod.VoiceConfig.model_fields
     assert "profile" not in cfg_mod.VoiceConfig.model_fields
     assert cfg_mod.JarvisConfig().brain.realtime is None
-    assert voice.realtime_tool_mode == "hybrid"
+    assert "realtime_tool_mode" not in cfg_mod.VoiceConfig.model_fields
 
 
 def test_pipeline_mode_migrates_and_keeps_the_realtime_provider(boot) -> None:

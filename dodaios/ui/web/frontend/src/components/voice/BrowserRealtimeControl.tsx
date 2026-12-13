@@ -176,7 +176,9 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
   // repaint a five-segment meter.
   const levelRef = useRef(0);
   const clientRef = useRef<RealtimeAudioClient | null>(null);
-  const events = useEventStore((store) => store.events);
+  const lastBrowserVoiceEvent = useEventStore((store) =>
+    store.events.length === 0 ? null : store.lastBrowserVoiceEvent,
+  );
   const solo = useEventStore((store) => store.solo);
   const embedded = hasEmbeddedDesktopBridge();
   // The desktop's main window owns the media; its tool windows never do. An
@@ -556,9 +558,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
 
   useEffect(() => {
     if (!browserAudio || !wakeOwner) return;
-    // EventStore prepends events. Reversing picked the oldest request and
-    // swallowed every subsequent start/stop until it aged out of the store.
-    const event = events.find(e => e.name === "BrowserVoiceRequested");
+    const event = lastBrowserVoiceEvent;
     if (!event || event.id === handledRequest.current || Date.now() - event.ts > 45_000) return;
     const action = (event.payload as { action?: string })?.action;
     const requestId = startupRequestId(event.payload);
@@ -623,7 +623,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       pendingStart.current = null;
       void stop();
     }
-  }, [events, browserAudio, wakeOwner, canStartInBackground, realtimeAvailable, start, stop, state, setVoice, t]);
+  }, [lastBrowserVoiceEvent, browserAudio, wakeOwner, canStartInBackground, realtimeAvailable, start, stop, state, setVoice, t]);
 
   useEffect(() => {
     // This surface owns BOTH directions while it is live: it holds the

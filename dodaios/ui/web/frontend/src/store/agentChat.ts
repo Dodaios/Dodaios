@@ -1,8 +1,12 @@
+import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatCache";
+export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
+import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
+import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
-import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
+import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/heldFiles";
 
 import {
   AgentChatApiError,
@@ -20,6 +24,7 @@ import {
   isApiRunner,
   invalidateAgentChatSessions,
   patchAgentChatSession,
+  switchAgentChatRunner,
   resolveAgentChatApproval,
   saveAgentChatApprovalRule,
   answerAgentChatQuestion,
@@ -45,11 +50,14 @@ import {
   type ApprovalRuleChoice,
   type ApprovalRuleRequest,
   type ChatAttachment,
+  type ReplyToPayload,
   type SendDelivery,
   type CuratedModel,
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
+import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
+import { replyMetaFromPayload } from "@/components/agentchat/replyTo";
 import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
@@ -205,6 +213,7 @@ export interface AgentChatStore {
   loadHealth: (refresh?: boolean) => Promise<void>;
   providerById: (id: string) => ProviderOption | null;
   setDraft: (patch: Partial<ComposerDraft>) => Promise<void>;
+  switchRunner: (provider: string, model?: string) => Promise<void>;
   setPlan: (on: boolean) => Promise<void>;
   /**
    * A blank page. `voiceSessionId` = an archived voice chat goes on stage
@@ -220,7 +229,7 @@ export interface AgentChatStore {
   preloadSession: (sessionId: string) => void;
   removeSession: (sessionId: string) => Promise<void>;
   /** Send the sentence, with whatever files the composer is holding for it. */
-  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery) => Promise<void | "sent" | "failed" | "stale">;
+  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery, replyTo?: ReplyToPayload | null) => Promise<void | "sent" | "failed" | "stale">;
   /** Stop the running turn; `via` names the control that asked, for the log. */
   cancel: (via?: string) => Promise<void>;
   /**
@@ -263,73 +272,8 @@ export interface AgentChatStore {
   disconnect: () => void;
 }
 
-/**
- * Where the id of the lead's one conversation is kept between starts, so the
- * front page opens it at once instead of waiting for `/api/agent-chat/lead`,
- * which answers slowly while the backend is busy starting up (seen 1.1 s).
- * The route still answers and corrects a stale id.
- */
-const LEAD_SESSION_KEY = "jarvis.agentChat.leadSession.v1";
-
-export function readLeadSessionId(): string | null {
-  try {
-    return window.localStorage.getItem(LEAD_SESSION_KEY) || null;
-  } catch {
-    return null; // storage blocked: wait for the route
-  }
-}
-
-function writeLeadSessionId(sessionId: string): void {
-  try {
-    window.localStorage.setItem(LEAD_SESSION_KEY, sessionId);
-  } catch {
-    /* storage blocked: the next start waits for the route */
-  }
-}
-
-/** Where the last catalog a surface read is kept between starts. */
-function catalogCacheKey(surface: AgentChatSurface): string {
-  return `jarvis.agentChat.catalog.${surface}.v1`;
-}
-
-interface CatalogSnapshot {
-  catalog: AgentChatCatalog;
-  connections: AgentConnectionRow[];
-}
-
-function readCatalogSnapshot(surface: AgentChatSurface): CatalogSnapshot | null {
-  try {
-    const raw = window.localStorage.getItem(catalogCacheKey(surface));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CatalogSnapshot>;
-    if (!parsed.catalog || !Array.isArray(parsed.catalog.providers)) return null;
-    return {
-      catalog: parsed.catalog,
-      connections: Array.isArray(parsed.connections) ? parsed.connections : [],
-    };
-  } catch {
-    return null; // storage blocked or a damaged copy — wait for the route
-  }
-}
-
-function writeCatalogSnapshot(surface: AgentChatSurface, snapshot: CatalogSnapshot): void {
-  try {
-    window.localStorage.setItem(catalogCacheKey(surface), JSON.stringify(snapshot));
-  } catch {
-    /* storage blocked or full — the next start just waits for the route */
-  }
-}
-
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Which `/api/jarvis-agent/status` row speaks for a catalog provider. */
-function connectionFor(
-  provider: AgentChatProvider,
-  rows: AgentConnectionRow[],
-): AgentConnectionRow | undefined {
-  return rows.find((r) => r.jarvis === provider.id);
 }
 
 /**
@@ -678,12 +622,14 @@ export function createAgentChatStore(
             return;
           }
           const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
-          const tl = reduceEvents(base, frame.events ?? []);
-          const session = aligned(frame.session, tl);
-          const sessions = prev.sessions.map((row) => {
-            if (row.session_id !== session.session_id) return row;
-            return surface === "agent" ? { ...row, ...session } : aligned(row, tl);
-          });
+          const tl = reconcileParkedWaiting(
+            reduceEvents(base, frame.events ?? []),
+            frame.session.parked_waiting,
+            frame.session.running,
+          );
+          const existing = prev.sessions.find((row) => row.session_id === frame.session!.session_id) ?? (prev.activeSession?.session_id === frame.session!.session_id ? prev.activeSession : undefined);
+          const session = aligned(mergeSessionRow(existing, frame.session), tl);
+          const sessions = prev.sessions.map((row) => (row.session_id !== session.session_id ? row : surface === "agent" ? session : aligned(row, tl)));
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
@@ -1006,9 +952,9 @@ export function createAgentChatStore(
         const st = get();
         const changesSelection = patch.provider !== undefined || patch.model !== undefined || patch.effort !== undefined;
         if (changesSelection) ++selectionRevision;
+        patch = resetSpeedOnChange(st.draft, patch);
         let draft: ComposerDraft = { ...st.draft, ...patch };
-        // A provider change re-seats model / effort / permission on the new
-        // provider's defaults unless the caller set them explicitly.
+        // A provider change uses its defaults unless explicitly overridden.
         if (patch.provider && patch.provider !== st.draft.provider) {
           const p = st.providerById(patch.provider);
           if (p) {
@@ -1070,14 +1016,10 @@ export function createAgentChatStore(
             set((s) => {
               const latest = patchRevisions.get(sid) === revision;
               const active = s.activeSessionId === sid && latest;
-              if (active) reconciledDraft = draftFromSession(session);
-              return {
-                activeSession: active ? session : s.activeSession,
-                draft: reconciledDraft ?? s.draft,
-                sessions: latest
-                  ? s.sessions.map((x) => (x.session_id === sid ? { ...x, ...session } : x))
-                  : s.sessions,
-              };
+              const existing = s.sessions.find((x) => x.session_id === sid) ?? (s.activeSession?.session_id === sid ? s.activeSession : undefined);
+              const merged = mergeSessionRow(existing, session);
+              if (active) reconciledDraft = draftFromSession(merged);
+              return { activeSession: active ? merged : s.activeSession, draft: reconciledDraft ?? s.draft, sessions: latest ? s.sessions.map((x) => (x.session_id === sid ? merged : x)) : s.sessions };
             });
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) {
@@ -1091,6 +1033,55 @@ export function createAgentChatStore(
               patchQueues.delete(sid);
               patchRevisions.delete(sid);
             }
+          }
+        }
+      },
+
+      switchRunner: async (provider, model = "") => {
+        const st = get();
+        const sid = st.activeSessionId;
+        if (!sid) {
+          await st.setDraft({ provider, model });
+          return;
+        }
+        ++selectionRevision;
+        const p = st.providerById(provider);
+        const nextModel = model || p?.default_model || "";
+        const draft: ComposerDraft = p
+          ? {
+              ...st.draft,
+              provider,
+              model: nextModel,
+              accountId: "",
+              effort: p.default_effort,
+              speed: "",
+              permissionMode: p.default_permission_mode,
+              buildMode: p.default_permission_mode,
+              ...clearUnsupportedCloud(st.draft, Boolean(p.cloud)),
+            }
+          : { ...st.draft, provider, model: nextModel };
+        set({ draft });
+        writeDraft(DRAFT_KEY, draft);
+        void get().loadModels(provider);
+        try {
+          const res = await switchAgentChatRunner(sid, provider, nextModel);
+          if (res.session) {
+            const session = res.session;
+            let reconciledDraft: ComposerDraft | null = null;
+            set((s) => {
+              const active = s.activeSessionId === sid;
+              const existing = s.sessions.find((x) => x.session_id === sid) ?? (s.activeSession?.session_id === sid ? s.activeSession : undefined);
+              const merged = mergeSessionRow(existing, session);
+              if (active) reconciledDraft = draftFromSession(merged);
+              return { activeSession: active ? merged : s.activeSession, draft: reconciledDraft ?? s.draft, sessions: s.sessions.map((x) => (x.session_id === sid ? merged : x)) };
+            });
+            if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
+          }
+        } catch (err) {
+          if (get().activeSessionId === sid) {
+            const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+            set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
+            if (back) writeDraft(DRAFT_KEY, back);
           }
         }
       },
@@ -1202,7 +1193,13 @@ export function createAgentChatStore(
         // A sweep down the list reads one or two threads, not every one it crosses.
         if (preloads.size >= PRELOAD_LIMIT) return;
         const loading = fetchAgentChatSession(sessionId)
-          .then(({ events }) => reduceEvents(EMPTY_TIMELINE, events))
+          .then(({ session, events }) =>
+            reconcileParkedWaiting(
+              reduceEvents(EMPTY_TIMELINE, events),
+              session.parked_waiting,
+              session.running,
+            ),
+          )
           .catch(() => null);
         preloads.set(sessionId, loading);
         void loading.then((read) => {
@@ -1226,7 +1223,7 @@ export function createAgentChatStore(
         void get().loadSessions();
       },
 
-      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery) => {
+      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery, replyTo) => {
         const content = text.trim();
         // A message may be files alone — dropping a screenshot and pressing
         // Enter is a complete gesture — but never nothing at all.
@@ -1251,7 +1248,7 @@ export function createAgentChatStore(
         lane.pending += 1;
         // The message shows in the chat now, not when the backend has
         // prepared its turn and the socket brought it back a second later.
-        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now()) : null;
+        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo)) : null;
         set({ busy: true, lastError: null, ...(outgoing ? { outbox: [...(get().outbox ?? []), outgoing] } : {}) });
         // Serialize transport admission, not agent execution. A second send
         // shares an unfinished session creation and reaches the server in order.
@@ -1297,7 +1294,7 @@ export function createAgentChatStore(
           const sid = lane.sessionId;
           await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           await stopping.get(sid);
-          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery);
+          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery, replyTo);
           // A message steered into the running turn, answered beside it or
           // waiting in a queue is drawn there, never as a message of its own.
           if (outgoing && (sent.ritual || sent.steered || sent.queued || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);
@@ -1315,23 +1312,17 @@ export function createAgentChatStore(
           // `turn_started` cleared the mark, and one set now would keep the
           // finished turn "working" for the whole grace (stop control and
           // spinner up to a minute after the answer).
+          const promptedAt = Date.now();
           const started = Boolean(sent.turn_id) && get().activeSessionId === sid
             && !turnsBefore.has(sent.turn_id)
             && get().timeline.items.some((item) => item.type === "turn" && item.id === sent.turn_id);
-          if (!started) sentAt.set(sid, Date.now());
-          if (get().activeSessionId === sid) {
-            set((state) => {
-              const active = state.activeSession ? aligned(state.activeSession, state.timeline) : null;
-              const sessions = state.sessions.map((row) => row.session_id === sid ? aligned(row, state.timeline) : row);
-              return {
-                activeSession: active,
-                ...(sessions.some((row, index) => row !== state.sessions[index]) ? { sessions } : {}),
-              };
-            });
-          }
+          if (!started) sentAt.set(sid, promptedAt);
+          set((state) => patchPromptedSessions(state, sid, promptedAt, (row) => aligned(row, state.timeline)));
           announceRunning(sid, true);
           if (surface === "jarvis") writeDraft(DRAFT_KEY, st.draft);
-          if (get().activeSessionId === sid) void get().loadSessions();
+          invalidateAgentChatSessions();
+          void get().loadSessions();
+          tellPeers(peer, (other) => other.refresh());
           return isVisible() ? "sent" as const : "stale" as const;
         } catch (err) {
           // The composer puts the words back in the box; the chat does not keep a copy.
@@ -1483,22 +1474,24 @@ export function createAgentChatStore(
         if (tl !== st.timeline) patch.timeline = tl;
         let session = st.activeSession;
         if (patch.timeline && tl.sessionPatch && session) {
-          session = { ...session, ...tl.sessionPatch } as AgentChatSession;
+          session = applySessionPatch(session, tl.sessionPatch);
           patch.activeSession = session;
           patch.draft = draftFromSession(session);
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, patch.draft);
         }
         const sid = st.activeSessionId;
+        const prompted = isPromptEvent(event);
+        const promptedAt = prompted ? (event.ts_ms || Date.now()) : 0;
         if (sid && event.kind === "turn_started") sentAt.delete(sid);
         if (sid) {
           if (session && session.session_id === sid) {
-            const next = aligned(session, tl);
+            const next = aligned(bumpSessionMessageMs(session, promptedAt), tl);
             if (next !== session) patch.activeSession = next;
           }
           const sessions = st.sessions.map((row) => {
             if (row.session_id !== sid) return row;
-            const updated = surface === "agent" && tl.sessionPatch ? { ...row, ...tl.sessionPatch } : row;
-            return aligned(updated, tl);
+            const updated = surface === "agent" && tl.sessionPatch ? applySessionPatch(row, tl.sessionPatch) : row;
+            return aligned(bumpSessionMessageMs(updated, promptedAt), tl);
           });
           if (sessions.some((row, index) => row !== st.sessions[index])) patch.sessions = sessions;
         }
@@ -1508,13 +1501,12 @@ export function createAgentChatStore(
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
-        // A cleared thread may have given up the title its first message gave it.
-        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED) {
+        const titleChanged = isTitlePatch(event.kind, tl.sessionPatch);
+        const questionChanged = event.kind === "question_required" || event.kind === "question_resolved";
+        if (event.kind === "turn_finished" || prompted || event.kind === CONVERSATION_CLEARED || titleChanged || questionChanged) {
           invalidateAgentChatSessions();
-          void st.loadSessions();
-          // Every other list of this surface (the thread list, when this is a
-          // side column's store) reads again too; one shared request serves them.
-          if (event.kind === "turn_finished" || event.kind === CONVERSATION_CLEARED) tellPeers(peer, (other) => other.refresh());
+          if (!titleChanged) void st.loadSessions();
+          tellPeers(peer, (other) => other.refresh());
         }
       },
 

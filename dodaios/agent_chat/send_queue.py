@@ -35,6 +35,7 @@ import random
 import time
 import uuid
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -46,9 +47,12 @@ __all__ = [
     "MAX_QUEUED",
     "QueueFull",
     "STALE_AFTER_S",
+    "clear",
     "close_orphans",
+    "detach_all",
     "discard",
     "edit_waiting",
+    "enqueue_delivery",
     "has_waiting",
     "pause",
     "queue_state",
@@ -58,6 +62,7 @@ __all__ = [
     "send_waiting_now",
     "steer_waiting",
     "try_steer",
+    "wake",
 ]
 
 #: Messages one chat may hold while its agent works.
@@ -85,6 +90,17 @@ class _Queued:
     #: sets it around the send, so the screen context follows the message and
     #: not whoever queued first.
     away: bool = False
+    #: Custom delivery for in-process callers (e.g. ``workspace-orchestrate``)
+    #: that run visual handoff, ledger receipts and followthrough around send.
+    deliver: Callable[[], Awaitable[str]] | None = None
+    #: Called once synchronously if this waiting entry is dropped before sending.
+    on_drop: Callable[[str], None] | None = None
+    #: False for in-process deliveries whose own ledger tracks durability.
+    persist: bool = True
+    #: Guards ``on_drop`` so an entry is settled at most once.
+    settled: bool = False
+    #: Inline reply-to-message context attached from the chat composer.
+    reply_to: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -94,10 +110,63 @@ class _ChatQueue:
     starting: bool = False
     #: Stop was pressed: nothing starts until :func:`resume`.
     paused: bool = False
+    #: Wakes the drain loop immediately when a turn ends or the queue resumes.
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Entry currently mid-delivery so ``clear`` does not double-settle it.
+    delivering: _Queued | None = None
+    #: App shutdown: stop the drain loop without forgetting persisted items.
+    detaching: bool = False
 
 
 def _display_text(text: str, attachments: list[dict[str, Any]] | None) -> str:
     return text.strip() or ", ".join(str(item.get("name", "")) for item in attachments or [])
+
+
+def _attachment_receipts(attachments: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Compact display receipts for a queued message's files (no extracted body text)."""
+    out: list[dict[str, Any]] = []
+    for item in attachments or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        if not name:
+            continue
+        out.append(
+            {
+                "name": name,
+                "reference": str(item.get("reference") or ""),
+                "kind": str(item.get("kind") or ""),
+                "described_by": str(item.get("described_by") or "none"),
+                "note": str(item.get("note") or ""),
+                **(
+                    {"image_ref": str(item["image_ref"])}
+                    if item.get("image_ref")
+                    else {}
+                ),
+            }
+        )
+    return out
+
+
+def _queued_notice(
+    queue_id: str,
+    text: str,
+    attachments: list[dict[str, Any]] | None,
+    *,
+    edited: bool = False,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "kind": "message_queued",
+        "queue_id": queue_id,
+        "text": _display_text(text, attachments),
+    }
+    if edited:
+        payload["edited"] = True
+    receipts = _attachment_receipts(attachments)
+    if receipts:
+        payload["attachments"] = receipts
+        payload["typed"] = text
+    return payload
 
 
 def _queues(svc: Any) -> dict[str, _ChatQueue]:
@@ -139,6 +208,8 @@ async def _notice(svc: Any, session_id: str, payload: dict[str, Any]) -> None:
 
 def _save(svc: Any, session_id: str, item: _Queued) -> None:
     """Keep the payload so a restart can re-enqueue the message."""
+    if not item.persist:
+        return
     save = getattr(getattr(svc, "store", None), "save_queued_message", None)
     if save is None:
         return
@@ -152,6 +223,7 @@ def _save(svc: Any, session_id: str, item: _Queued) -> None:
                 "tool_choices": item.tool_choices,
                 "timezone": item.timezone,
                 "away": item.away,
+                **({"reply_to": item.reply_to} if item.reply_to else {}),
             },
         )
     except Exception:  # noqa: BLE001 - the message still queues; only its durability is lost
@@ -168,6 +240,140 @@ def _forget(svc: Any, queue_id: str) -> None:
         log.warning("agent chat: queued message %s not forgotten", queue_id, exc_info=True)
 
 
+def _session_gone(svc: Any, session_id: str) -> bool:
+    """True when ``session_id`` was deleted/closed from the chat store."""
+    getter = getattr(getattr(svc, "store", None), "get_session", None)
+    return callable(getter) and getter(session_id) is None
+
+
+def _notify_drop(item: _Queued, reason: str) -> None:
+    """Run ``item.on_drop`` at most once, swallowing callback errors."""
+    if item.settled:
+        return
+    item.settled = True
+    if item.on_drop is None:
+        return
+    try:
+        item.on_drop(reason)
+    except Exception:  # noqa: BLE001  # broad-except: cleanup continues for remaining queued items
+        log.warning("agent chat: drop callback failed for %s", item.queue_id, exc_info=True)
+
+
+def wake(svc: Any, session_id: str) -> None:
+    """Signal a waiting queue's drain loop that the session seat may be free."""
+    pending = getattr(svc, "_society_send_queues", {}).get(session_id)
+    if pending is not None:
+        pending.wake.set()
+
+
+async def clear(svc: Any, session_id: str, *, reason: str = "removed") -> int:
+    """Drop every waiting message for ``session_id`` and stop its drain task cleanly."""
+    queues = getattr(svc, "_society_send_queues", None)
+    if not isinstance(queues, dict):
+        return 0
+    pending = queues.get(session_id)
+    if pending is None:
+        return 0
+    dropped = list(pending.items)
+    pending.items.clear()
+    pending.paused = False
+    pending.wake.set()
+    drain = pending.drain
+    pending.drain = None
+    if drain is not None and not drain.done() and drain is not asyncio.current_task():
+        drain.cancel()
+        await asyncio.gather(drain, return_exceptions=True)
+    if not pending.starting and queues.get(session_id) is pending:
+        queues.pop(session_id, None)
+    session_exists = not _session_gone(svc, session_id)
+    for item in dropped:
+        _forget(svc, item.queue_id)
+        _notify_drop(item, reason)
+        if session_exists:
+            await _notice(
+                svc,
+                session_id,
+                {"kind": "message_dequeued", "queue_id": item.queue_id, "status": "removed"},
+            )
+    return len(dropped)
+
+
+async def detach_all(svc: Any) -> int:
+    """App shutdown: stop drain tasks while preserving persisted queued messages.
+
+    Unlike :func:`clear` (which deletes a session's queue when a chat is
+    deleted), shutdown keeps persisted items in SQLite and leaves their
+    ``message_queued`` notices open so :func:`recover_waiting` resumes them
+    in order after the app restarts (including behind a reattached turn).
+    Non-persisted in-process deliveries still receive their drop callback.
+    """
+    queues = getattr(svc, "_society_send_queues", None)
+    if not isinstance(queues, dict):
+        return 0
+    kept = 0
+    for session_id, pending in list(queues.items()):
+        pending.detaching = True
+        pending.wake.set()
+        drain = pending.drain
+        pending.drain = None
+        if drain is not None and not drain.done() and drain is not asyncio.current_task():
+            drain.cancel()
+            await asyncio.gather(drain, return_exceptions=True)
+        for item in list(pending.items):
+            if item.persist:
+                kept += 1
+            else:
+                _notify_drop(item, "closed")
+        pending.items.clear()
+        if queues.get(session_id) is pending:
+            queues.pop(session_id, None)
+    return kept
+
+
+async def enqueue_delivery(
+    svc: Any,
+    session_id: str,
+    text: str,
+    *,
+    deliver: Callable[[], Awaitable[str]],
+    on_drop: Callable[[str], None] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+) -> str:
+    """Append a custom in-process delivery to ``session_id``'s FIFO queue."""
+    from dodaios.agent_chat.screen_reference import is_away
+    from dodaios.tasks.context import client_timezone
+
+    queues = _queues(svc)
+    pending = queues.setdefault(session_id, _ChatQueue())
+    if len(pending.items) >= MAX_QUEUED:
+        raise QueueFull(session_id)
+    item = _Queued(
+        uuid.uuid4().hex,
+        text,
+        attachments,
+        None,
+        client_timezone.get(),
+        is_away(),
+        deliver=deliver,
+        on_drop=on_drop,
+        persist=False,
+    )
+    svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1
+    pending.items.append(item)
+    await _notice(
+        svc,
+        session_id,
+        _queued_notice(item.queue_id, text, attachments),
+    )
+    if pending.drain is None or pending.drain.done():
+        pending.drain = asyncio.create_task(
+            _drain(svc, session_id, pending), name=f"chat-queue-{session_id[-24:]}"
+        )
+    if not svc.is_running(session_id):
+        pending.wake.set()
+    return item.queue_id
+
+
 async def try_steer(
     svc: Any,
     session_id: str,
@@ -176,6 +382,7 @@ async def try_steer(
     *,
     tool_choices: list[str] | None = None,
     overtake: bool = False,
+    reply_to: dict[str, Any] | None = None,
 ) -> bool:
     """Hand a message to the running turn's CLI; False when it must queue or start instead.
 
@@ -200,9 +407,13 @@ async def try_steer(
     steer = getattr(svc, "steer", None)
     if steer is None:
         return False
+    from dodaios.agent_chat.reply_context import compose_reply_prompt, normalize_reply_to
+
+    norm_reply = normalize_reply_to(reply_to)
+    steer_text = compose_reply_prompt(text, norm_reply) if norm_reply else text
     if attachments:
-        return bool(await steer(session_id, text, attachments))
-    return bool(await steer(session_id, text))
+        return bool(await steer(session_id, steer_text, attachments))
+    return bool(await steer(session_id, steer_text))
 
 
 async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
@@ -221,7 +432,7 @@ async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
     if index < 0:
         return False
     item = pending.items[index]
-    if item.tool_choices:
+    if item.tool_choices or item.deliver is not None:
         return False
     if not item.attachments and thread_clear.is_clear_command(item.text):
         return False  # the thread's own command, not words for the turn (try_steer)
@@ -277,6 +488,7 @@ async def send_waiting_now(svc: Any, session_id: str, queue_id: str) -> str:
         pending.drain = asyncio.create_task(
             _drain(svc, session_id, pending), name=f"chat-queue-{session_id[-24:]}"
         )
+    pending.wake.set()
     return "next"
 
 
@@ -291,6 +503,7 @@ def resume(svc: Any, session_id: str) -> None:
     pending = getattr(svc, "_society_send_queues", {}).get(session_id)
     if pending is not None:
         pending.paused = False
+        pending.wake.set()
 
 
 def queue_state(svc: Any, session_id: str) -> dict[str, Any]:
@@ -316,6 +529,7 @@ async def discard(svc: Any, session_id: str, queue_id: str) -> bool:
         if item.queue_id == queue_id:
             pending.items.remove(item)
             _forget(svc, queue_id)
+            _notify_drop(item, "removed")
             await _notice(
                 svc,
                 session_id,
@@ -336,7 +550,7 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     if pending is None:
         return False
     item = next((entry for entry in pending.items if entry.queue_id == queue_id), None)
-    if item is None or not (text.strip() or item.attachments):
+    if item is None or item.deliver is not None or not (text.strip() or item.attachments):
         return False
     item.text = text
     _save(svc, session_id, item)
@@ -344,10 +558,18 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     await _notice(
         svc,
         session_id,
-        {"kind": "message_queued", "queue_id": queue_id,
-         "text": _display_text(text, item.attachments), "edited": True},
+        _queued_notice(queue_id, text, item.attachments, edited=True),
     )
     return True
+
+
+def _send_kwargs(
+    tool_choices: list[str] | None, reply_to: dict[str, Any] | None
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"tool_choices": tool_choices}
+    if reply_to:
+        kwargs["reply_to"] = reply_to
+    return kwargs
 
 
 async def send_or_queue(
@@ -357,19 +579,24 @@ async def send_or_queue(
     attachments: list[dict[str, Any]] | None = None,
     *,
     tool_choices: list[str] | None = None,
+    reply_to: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Send now, or queue behind the running turn: ``(turn_id, queue_id)``.
 
     Exactly one of the two is non-empty. Raises ``SessionBusy`` for a chat
     that does not queue and :class:`QueueFull` when the queue is full.
     """
+    from dodaios.agent_chat.reply_context import normalize_reply_to, reply_receipt
     from dodaios.agent_chat.screen_reference import is_away
     from dodaios.agent_chat.service import SessionBusy
     from dodaios.tasks.context import client_timezone
 
+    norm_reply = normalize_reply_to(reply_to)
+    send_kwargs = _send_kwargs(tool_choices, norm_reply)
+
     queues = _queues(svc)
     if not _queueable(svc, session_id):
-        return await svc.send(session_id, text, attachments, tool_choices=tool_choices), ""
+        return await svc.send(session_id, text, attachments, **send_kwargs), ""
     pending = queues.setdefault(session_id, _ChatQueue())
     first = False
     released = False
@@ -396,7 +623,7 @@ async def send_or_queue(
         # overtake this message, even before the service reserves its seat.
         pending.starting = True
         try:
-            turn_id = await svc.send(session_id, text, attachments, tool_choices=tool_choices)
+            turn_id = await svc.send(session_id, text, attachments, **send_kwargs)
         except SessionBusy:  # The expected occupied seat becomes a visible queued message below.
             first = True
         else:
@@ -409,7 +636,13 @@ async def send_or_queue(
     if len(pending.items) >= MAX_QUEUED and not first:
         raise QueueFull(session_id)
     item = _Queued(
-        uuid.uuid4().hex, text, attachments, tool_choices, client_timezone.get(), is_away()
+        uuid.uuid4().hex,
+        text,
+        attachments,
+        tool_choices,
+        client_timezone.get(),
+        is_away(),
+        reply_to=norm_reply,
     )
     # Recovery reads persisted notices off-thread. A generation fence detects
     # an admission that both starts and finishes while that snapshot is read.
@@ -419,11 +652,12 @@ async def send_or_queue(
     else:
         pending.items.append(item)
     _save(svc, session_id, item)
+    queued_payload = _queued_notice(item.queue_id, text, attachments)
+    queued_payload.update({"reply_to": r} if (r := reply_receipt(norm_reply)) else {})
     await _notice(
         svc,
         session_id,
-        {"kind": "message_queued", "queue_id": item.queue_id,
-         "text": _display_text(text, attachments)},
+        queued_payload,
     )
     if pending.drain is None or pending.drain.done():
         pending.drain = asyncio.create_task(
@@ -436,6 +670,13 @@ async def _drain(svc: Any, session_id: str, pending: _ChatQueue) -> None:
     """Start each waiting message as soon as the agent's seat is free."""
     try:
         await _drain_loop(svc, session_id, pending)
+    except asyncio.CancelledError:
+        if not pending.detaching:
+            for item in list(pending.items):
+                _forget(svc, item.queue_id)
+                _notify_drop(item, "cancelled")
+            pending.items.clear()
+        raise
     finally:
         queues = _queues(svc)
         if not pending.items and not pending.starting and queues.get(session_id) is pending:
@@ -444,6 +685,8 @@ async def _drain(svc: Any, session_id: str, pending: _ChatQueue) -> None:
 
 async def _fail(svc: Any, session_id: str, item: _Queued) -> None:
     _forget(svc, item.queue_id)
+    if _session_gone(svc, session_id):
+        return
     await _notice(
         svc,
         session_id,
@@ -452,43 +695,89 @@ async def _fail(svc: Any, session_id: str, item: _Queued) -> None:
     )
 
 
-async def _drain_loop(svc: Any, session_id: str, pending: _ChatQueue) -> None:
+async def _wait_poll(pending: _ChatQueue) -> None:
+    """Sleep up to one jittered poll tick, returning early when woken."""
+    timeout = _POLL_S + random.uniform(0, _POLL_S / 2)  # noqa: S311
+    try:
+        await asyncio.wait_for(pending.wake.wait(), timeout=timeout)
+    except TimeoutError:  # poll interval elapsed without an early wakeup
+        pass
+    finally:
+        pending.wake.clear()
+
+
+async def _deliver_head(svc: Any, session_id: str, pending: _ChatQueue, head: _Queued) -> None:
+    """Attempt one delivery of ``head`` from ``pending``."""
     from dodaios.agent_chat.screen_reference import away_from_screen
     from dodaios.agent_chat.service import SessionBusy
     from dodaios.tasks.context import client_timezone
 
-    while pending.items:
+    token = client_timezone.set(head.timezone)
+    pending.delivering = head
+    try:
+        with away_from_screen(head.away):
+            if head.deliver is not None:
+                turn_id = await head.deliver()
+            else:
+                deliver_kwargs: dict[str, Any] = {"tool_choices": head.tool_choices}
+                if head.reply_to:
+                    deliver_kwargs["reply_to"] = head.reply_to
+                turn_id = await svc.send(
+                    session_id, head.text, head.attachments, **deliver_kwargs
+                )
+    except SessionBusy:  # the seat is still taken: this message simply waits longer
+        return
+    except asyncio.CancelledError:
+        if head.deliver is not None:
+            # Custom delivery finalizes its own uncertain/expired receipt on cancel.
+            head.settled = True
+        raise
+    except Exception:  # noqa: BLE001  # broad-except: reported in the chat, then the next one runs
+        # The detail stays in the log; a provider's text never reaches the chat.
+        log.warning("agent chat: queued message for %s failed", session_id, exc_info=True)
+        if pending.items and pending.items[0] is head:
+            pending.items.popleft()
+        _notify_drop(head, "failed")
+        await _fail(svc, session_id, head)
+        return
+    finally:
+        if pending.delivering is head:
+            pending.delivering = None
+        client_timezone.reset(token)
+    if pending.items and pending.items[0] is head:
+        pending.items.popleft()
+    head.settled = True
+    _forget(svc, head.queue_id)
+    if head.deliver is not None and not turn_id:
+        await _fail(svc, session_id, head)
+        return
+    await _notice(
+        svc,
+        session_id,
+        {"kind": "message_dequeued", "queue_id": head.queue_id, "status": "sent",
+         "turn_id": str(turn_id or "")},
+    )
+
+
+async def _drain_loop(svc: Any, session_id: str, pending: _ChatQueue) -> None:
+    while pending.items and not pending.detaching:
         # Jitter only spreads polls of several waiting chats; it is not security.
-        await asyncio.sleep(_POLL_S + random.uniform(0, _POLL_S / 2))  # noqa: S311
+        await _wait_poll(pending)
+        # A wake and a cancellation can complete together. Shutdown owns
+        # the remaining entries even if the wait returned normally.
+        if pending.detaching:
+            return
+        if _session_gone(svc, session_id):
+            for item in list(pending.items):
+                _forget(svc, item.queue_id)
+                _notify_drop(item, "closed")
+            pending.items.clear()
+            break
         if pending.starting or pending.paused or svc.is_running(session_id):
             continue
         if not pending.items:  # taken back while waiting
             break
-        head = pending.items[0]
-        token = client_timezone.set(head.timezone)
-        try:
-            with away_from_screen(head.away):
-                turn_id = await svc.send(
-                    session_id, head.text, head.attachments, tool_choices=head.tool_choices
-                )
-        except SessionBusy:  # the seat is still taken: this message simply waits longer
-            continue
-        except Exception:  # noqa: BLE001 — reported in the chat, then the next one runs
-            # The detail stays in the log; a provider's text never reaches the chat.
-            log.warning("agent chat: queued message for %s failed", session_id, exc_info=True)
-            pending.items.popleft()
-            await _fail(svc, session_id, head)
-            continue
-        finally:
-            client_timezone.reset(token)
-        pending.items.popleft()
-        _forget(svc, head.queue_id)
-        await _notice(
-            svc,
-            session_id,
-            {"kind": "message_dequeued", "queue_id": head.queue_id, "status": "sent",
-             "turn_id": str(turn_id or "")},
-        )
+        await _deliver_head(svc, session_id, pending, pending.items[0])
 
 
 async def recover_waiting(svc: Any) -> int:
@@ -604,6 +893,7 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
     """Put a message saved before a restart back at the end of its chat's queue."""
     attachments = saved.get("attachments")
     tool_choices = saved.get("tool_choices")
+    raw_reply = saved.get("reply_to")
     item = _Queued(
         queue_id,
         str(saved.get("text") or ""),
@@ -611,6 +901,7 @@ def _requeue(svc: Any, session_id: str, queue_id: str, saved: dict[str, Any]) ->
         tool_choices if isinstance(tool_choices, list) else None,
         saved.get("timezone") if isinstance(saved.get("timezone"), str) else None,
         bool(saved.get("away")),
+        reply_to=raw_reply if isinstance(raw_reply, dict) else None,
     )
     pending = _queues(svc).setdefault(session_id, _ChatQueue())
     svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1

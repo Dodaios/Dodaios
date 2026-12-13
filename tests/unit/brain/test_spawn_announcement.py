@@ -751,15 +751,15 @@ async def test_candidate_with_stale_brand_is_rejected() -> None:
 
 @pytest.mark.asyncio
 async def test_missing_brand_provider_uses_neutral_brand() -> None:
-    """No provider wired (or a failing one) -> the neutral 'Assistant-Agent',
+    """No provider wired (or a failing one) -> the neutral 'Dodaios-Agent',
     never a trademarked product name."""
     composer = SpawnAnnouncementComposer()
     out = await composer.compose(utterance="Check my Gmail.", language="en")
-    assert "Assistant-Agent" in out
+    assert "Dodaios-Agent" in out
 
     def _boom() -> str:
         raise RuntimeError("config unavailable")
 
     crashing = SpawnAnnouncementComposer(brand_provider=_boom)
     out2 = await crashing.compose(utterance="Check my Gmail.", language="en")
-    assert "Assistant-Agent" in out2
+    assert "Dodaios-Agent" in out2

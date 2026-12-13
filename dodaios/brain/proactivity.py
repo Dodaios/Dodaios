@@ -11,9 +11,11 @@ This module is the one place that says what initiative means:
 * :func:`directive` — the standing rule for the configured level. It tells
   the model when an idea is worth one sentence, how to phrase it so it is
   not a question the person must answer, and that initiative never
-  authorises an action: anything outside the request, and anything that
-  sends, contacts, spends, deletes, installs, changes settings or starts
-  background work, is only offered until the person says yes.
+  authorises an unrequested action: anything outside the request (including
+  unrequested sends, contacts, spends, deletes, installs, settings changes or
+  unrequested background work) is only offered until the person says yes,
+  whereas delegating a requested code, UI, bugfix or feature change to a
+  coding agent is doing the requested work.
 * :func:`upcoming_block` — the dated goals and plans from the assistant's
   notebooks that fall within the next two weeks, so an idea can be grounded
   in what the person said they are working towards instead of invented.
@@ -110,19 +112,18 @@ _OFF: Final[str] = (
 )
 
 _SCOPE: Final[str] = (
-    "Inside the current request you may look things up that the request obviously "
-    "needs, as long as the lookup only reads, for example checking the calendar for a "
-    "clash before proposing a time. "
-    "Initiative never authorises an action. Anything outside the current request, and "
-    "anything that sends a message or email, calls or contacts someone, spends money, "
-    "buys, deletes or overwrites, changes settings, installs something, or starts "
-    "agents, background work or schedules, is only offered, never done, until the "
-    "person says yes. Never offer work they already asked for: do it. "
-    "When they clearly accept an offer that named the exact action, that acceptance is "
-    "the request, so do not ask a second time in your own words. A bare or unclear "
-    "answer, or one that may belong to a different question, is not acceptance. The "
-    "tools' own approval prompts still apply, so an action that needs confirmation "
-    "still waits for it."
+    "Inside the current request you may run read-only lookups it obviously needs "
+    "(only reads, e.g. checking the calendar for a clash). "
+    "Initiative never authorises an action. Anything outside the current request — "
+    "or any unrequested action that sends a message or email, contacts someone, "
+    "spends money, buys, deletes or overwrites, changes settings, installs "
+    "something, or starts unrequested agents, background work or schedules — is "
+    "only offered, never done, until the person says yes. Never offer work they "
+    "already asked for: do it — delegating a requested code, UI, bugfix or feature "
+    "change (including annotated screenshots) to a coding agent IS doing it, "
+    "without waiting for 'spawn an agent'. "
+    "Clear acceptance of an exact offer is the request (do not ask again); a bare "
+    "or unclear answer is not. The tools' own approval prompts still apply."
 )
 
 _GROUNDING: Final[str] = (
@@ -192,8 +193,10 @@ _COMPACT: Final[dict[str, str]] = {
         "when it clearly helps with their current task or a goal in your notes; most "
         "replies need none, and never on greetings or small talk. Say it as a plain "
         "offer, not a question, and never repeat a declined idea. Ideas never authorise "
-        "actions: anything that sends, contacts, spends, deletes, changes settings or "
-        "starts background work is only offered until they say yes. A clear yes to an "
+        "actions: an unrequested action that sends, contacts, spends, deletes, changes "
+        "settings or starts unrequested background work is only offered until they say "
+        "yes; requested code, UI, bugfix or feature changes go straight to a coding "
+        "agent without waiting for 'spawn an agent'. A clear yes to an "
         "exact offer is the request, so do not ask again yourself; a bare or unclear "
         "answer is not a yes, and the tools' own approval prompts still apply."
     ),
@@ -202,8 +205,10 @@ _COMPACT: Final[dict[str, str]] = {
         "specific ideas that move their goals forward, and a one-line heads-up when "
         "something in your notes is due within two days, once per conversation. Say "
         "ideas as plain offers, never repeat a declined one. Ideas never authorise "
-        "actions: anything that sends, contacts, spends, deletes, changes settings or "
-        "starts background work is only offered until they say yes. A clear yes to an "
+        "actions: an unrequested action that sends, contacts, spends, deletes, changes "
+        "settings or starts unrequested background work is only offered until they say "
+        "yes; requested code, UI, bugfix or feature changes go straight to a coding "
+        "agent without waiting for 'spawn an agent'. A clear yes to an "
         "exact offer is the request, so do not ask again yourself; a bare or unclear "
         "answer is not a yes, and the tools' own approval prompts still apply."
     ),

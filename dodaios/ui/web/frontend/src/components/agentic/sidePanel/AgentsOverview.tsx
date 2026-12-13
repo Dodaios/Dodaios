@@ -1,10 +1,11 @@
 import { showCodingThreads } from "@/components/agentic/threads/openCodingThread";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Archive, Box, ChevronDown, ChevronRight, Columns3, Folder, GitBranch, Hourglass, Loader2, Plus, Search, SquareTerminal, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { stopIdeRuntime, type IdeProject, type WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
+import { isWindowPaused } from "@/lib/windowActivity";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -58,7 +59,9 @@ const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
 function useClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !isWindowPaused()) setNow(Date.now());
+    }, CLOCK_TICK_MS);
     return () => window.clearInterval(timer);
   }, []);
   return now;
@@ -223,7 +226,13 @@ export function AgentsOverview() {
   const panes = useWorkspacePanes();
   const panesLoaded = useWorkspacePanesStore((state) => state.loaded);
   usePaneRecapPoll();
-  const recaps = usePaneRecapsStore((state) => state);
+  const recapWorkspaceId = usePaneRecapsStore((state) => state.workspaceId);
+  const recapsByName = usePaneRecapsStore((state) => state.byName);
+  const recapsByWorkspace = usePaneRecapsStore((state) => state.byWorkspace);
+  const recaps = useMemo(
+    () => ({ workspaceId: recapWorkspaceId, byName: recapsByName, byWorkspace: recapsByWorkspace }),
+    [recapWorkspaceId, recapsByName, recapsByWorkspace],
+  );
   const reviewed = usePaneReviewsStore((state) => state.reviewed);
   const markReviewed = usePaneReviewsStore((state) => state.markReviewed);
 
@@ -245,7 +254,9 @@ export function AgentsOverview() {
     if (layout === "threads" && store.sessions.length > 0) return;
     void store.loadSessions();
     if (layout === "threads") return;
-    const timer = window.setInterval(() => { void useThreadChatStore.getState().loadSessions(); }, THREADS_POLL_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !isWindowPaused()) void useThreadChatStore.getState().loadSessions();
+    }, THREADS_POLL_MS);
     return () => window.clearInterval(timer);
   }, [layout]);
 

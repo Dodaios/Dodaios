@@ -124,6 +124,13 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote
 
+from dodaios.costs.agy_protobuf import (
+    _agy_collect_usage as _agy_collect_usage,
+)
+from dodaios.costs.agy_protobuf import (
+    _agy_model_from_blob as _agy_model_from_blob,
+)
+
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -1146,141 +1153,6 @@ class _FileScan:
     bytes_read: int
     reason: str
     failed: bool = False
-
-
-_AGY_MODEL_RE = re.compile(
-    r"^(gemini-[\w.-]+|claude-[\w.-]+|gpt-oss-[\w.-]+)$", re.IGNORECASE
-)
-_AGY_EFFORT_SUFFIXES = ("-low", "-medium", "-high", "-xhigh", "-max")
-
-
-def _agy_model_id(raw: str) -> str:
-    """Strip the effort suffix agy appends to Gemini ids (``-medium``)."""
-    model = raw.strip()
-    for suffix in _AGY_EFFORT_SUFFIXES:
-        if model.lower().endswith(suffix):
-            return model[: -len(suffix)]
-    return model
-
-
-def _pb_varint(buf: bytes, i: int) -> tuple[int, int] | None:
-    n = 0
-    shift = 0
-    while i < len(buf):
-        byte = buf[i]
-        i += 1
-        n |= (byte & 0x7F) << shift
-        if byte < 0x80:
-            return n, i
-        shift += 7
-        if shift > 70:
-            return None
-    return None
-
-
-def _pb_fields(buf: bytes) -> list[tuple[int, int, bytes | int]]:
-    """``(field, wire_type, value)`` for one protobuf message. Never raises."""
-    out: list[tuple[int, int, bytes | int]] = []
-    i = 0
-    n = len(buf)
-    while i < n:
-        parsed = _pb_varint(buf, i)
-        if parsed is None:
-            break
-        key, i = parsed
-        field, wtype = key >> 3, key & 7
-        if wtype == 0:
-            parsed = _pb_varint(buf, i)
-            if parsed is None:
-                break
-            val, i = parsed
-            out.append((field, wtype, val))
-        elif wtype == 1:
-            if i + 8 > n:
-                break
-            out.append((field, wtype, int.from_bytes(buf[i : i + 8], "little")))
-            i += 8
-        elif wtype == 2:
-            parsed = _pb_varint(buf, i)
-            if parsed is None:
-                break
-            length, i = parsed
-            if i + length > n:
-                break
-            out.append((field, wtype, buf[i : i + length]))
-            i += length
-        elif wtype == 5:
-            if i + 4 > n:
-                break
-            out.append((field, wtype, int.from_bytes(buf[i : i + 4], "little")))
-            i += 4
-        else:
-            break
-    return out
-
-
-def _agy_decode_str(value: bytes | int) -> str:
-    if not isinstance(value, (bytes, bytearray)):
-        return ""
-    try:
-        text = bytes(value).decode("utf-8")
-    except UnicodeDecodeError:
-        return ""
-    return text if text.isprintable() or "\n" in text else ""
-
-
-def _agy_usage_from_fields(
-    fields: list[tuple[int, int, bytes | int]],
-) -> tuple[int, int, int] | None:
-    """A nested message is usage when it names a bot and carries token counts.
-
-    Shape measured on agy 1.1.20 ``gen_metadata`` blobs: field 2 = uncached
-    input, field 3 = output, field 5 = cache read, field 7 = ``bot-<uuid>``.
-    """
-    by_field: dict[int, list[bytes | int]] = {}
-    for field, _wtype, value in fields:
-        by_field.setdefault(field, []).append(value)
-    bot = next((_agy_decode_str(v) for v in by_field.get(7, [])), "")
-    if not bot.startswith("bot-"):
-        return None
-    tokens_in = next((int(v) for v in by_field.get(2, []) if isinstance(v, int)), 0)
-    tokens_out = next((int(v) for v in by_field.get(3, []) if isinstance(v, int)), 0)
-    tokens_cached = next((int(v) for v in by_field.get(5, []) if isinstance(v, int)), 0)
-    if tokens_in + tokens_out + tokens_cached <= 0:
-        return None
-    return tokens_in, tokens_out, tokens_cached
-
-
-def _agy_collect_usage(
-    buf: bytes, found: list[tuple[int, int, int]], depth: int = 0
-) -> None:
-    if depth > 8 or not buf:
-        return
-    fields = _pb_fields(buf)
-    usage = _agy_usage_from_fields(fields)
-    if usage is not None:
-        found.append(usage)
-        return
-    for _field, wtype, value in fields:
-        if wtype == 2 and isinstance(value, (bytes, bytearray)):
-            _agy_collect_usage(bytes(value), found, depth + 1)
-
-
-def _agy_model_from_blob(buf: bytes, depth: int = 0) -> str:
-    if depth > 6 or not buf:
-        return ""
-    for _field, wtype, value in _pb_fields(buf):
-        if wtype != 2:
-            continue
-        text = _agy_decode_str(value if isinstance(value, (bytes, bytearray)) else b"")
-        if text and _AGY_MODEL_RE.match(text):
-            return _agy_model_id(text)
-    for _field, wtype, value in _pb_fields(buf):
-        if wtype == 2 and isinstance(value, (bytes, bytearray)):
-            nested = _agy_model_from_blob(bytes(value), depth + 1)
-            if nested:
-                return nested
-    return ""
 
 
 def _agy_cwd_from_blob(buf: bytes) -> str:

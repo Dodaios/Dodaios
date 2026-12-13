@@ -21,11 +21,11 @@ Dodaios (called Personal Jarvis until October 2026) is free, open-source softwar
    where you install it and stores working data there. Remote AI, voice, plugin,
    messaging, and other connected features transmit the data needed for those features
    to their configured services.
-5. **Project OAuth service.** The shipped Google and Slack sign-in clients use the
-   project-run Dodaios OAuth broker at `token.personaljarvis.ai` (a host name kept from the
-   project's former name), hosted on Cloudflare, for OAuth token
-   exchange and refresh. It receives authorization codes, PKCE verifiers, client and
-   redirect information, and refresh tokens, and handles provider token responses.
+5. **Project OAuth service.** The shipped Google and Slack (as well as Figma and X) sign-in
+   clients use the project-run Dodaios OAuth broker at `token.dodaios.ai` (and compatibility
+   alias `token.personaljarvis.ai`, kept from the project's former name), hosted on Cloudflare,
+   for OAuth token exchange and refresh. It receives authorization codes, PKCE verifiers, client
+   and redirect information, and refresh tokens, and handles provider token responses.
    Slack's browser callback also passes through this service. A local installation does
    not keep these authentication requests on your device. These terms do not guarantee
    the service's server-side logging, storage, or retention behavior.

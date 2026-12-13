@@ -1,6 +1,7 @@
+import { useSpeedConsent, useSpeeds } from "@/components/agentchat/ComposerSpeed";
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -195,11 +196,15 @@ export function AgentModelPicker({
     ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
     : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
+  const picker = <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
     value={cloudManagedModel ? "" : brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={cloudLabel || fallbackLabel} title={cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
+  if (handoverFrom !== null && lockedProvider === null) {
+    return <span data-testid="thread-mid-switch-trigger" className="inline-flex min-w-0">{picker}</span>;
+  }
+  return picker;
 }
 
 /** The speed tiers the picked model offers ([] = no fast mode for it). */
@@ -238,32 +243,36 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
     () => (provider ? effortLadder(provider, modelsOf(provider, liveModels), draft.model) : []),
     [provider, liveModels, draft.model],
   );
+  const fresh = useSpeeds(Boolean(onPickSpeed && provider?.speed_picker), draft, "agent");
   const speeds = useMemo(
-    () => (provider && onPickSpeed ? speedsOf(provider, liveModels, draft.model) : []),
-    [provider, liveModels, draft.model, onPickSpeed],
+    () => (provider && onPickSpeed && !draft.computerId ? (provider.speed_picker ? fresh : speedsOf(provider, liveModels, draft.model).filter((row) => row.cost)) : []),
+    [provider, liveModels, draft.model, draft.computerId, onPickSpeed, fresh],
   );
+  const consent = useSpeedConsent(speeds, draft, (id) => onPickSpeed?.(id));
   const hasEffort = !(levels.length === 0 || (levels.length === 1 && levels[0] === ""));
   const cloudEffortUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_effort === false;
-  if (cloudEffortUnsupported || (!hasEffort && speeds.length === 0)) return null;
+  if (!draft.speed && (cloudEffortUnsupported || (!hasEffort && speeds.length === 0))) return null;
   // A stored tier this model does not offer runs at the standard speed.
   const speedIndex = speeds.findIndex((tier) => tier.id === draft.speed);
-  const speed = speedIndex >= 0 ? speeds[speedIndex].id : "";
+  const speed = draft.speed ?? "";
   const bolts = speedIndex >= 0 ? Math.min(speedIndex + 1, 2) : 0;
   const groups: ComboboxGroup[] = [];
   if (hasEffort) {
     groups.push({ id: "effort", options: levels.map((level) => ({ value: level, label: effortLabel(level, t) })) });
   }
-  if (speeds.length) {
+  if (speeds.length || draft.speed) {
     // One tier reads as a switch (On / Off); several keep their names (Fast, Ultrafast).
-    const single = speeds.length === 1;
+    const stale = draft.speed && speedIndex < 0;
     groups.push({
       id: "speed",
       label: t("agent_chat.speed_group"),
       options: [
         { value: SPEED, label: t("agent_chat.speed_off") },
+        ...(stale ? [{ value: SPEED + draft.speed, label: t("agent_chat.speed_unavailable"), disabled: true }] : []),
         ...speeds.map((tier, index) => ({
           value: SPEED + tier.id,
-          label: single ? t("agent_chat.speed_on") : tier.label,
+          label: tier.label,
+          badge: tier.cost === "extra" ? t("agent_chat.speed_paid") : undefined,
           trailing: <Bolts count={Math.min(index + 1, 2)} />,
         })),
       ],
@@ -274,9 +283,13 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
     <Combobox ariaLabel={t("agent_chat.pick_effort")} testId="thread-effort-picker" value={hasEffort ? draft.effort : SPEED + speed}
       groups={groups}
       isChecked={(value) => (value.startsWith(SPEED) ? value === SPEED + speed : value === draft.effort)}
-      onChange={(value) => (value.startsWith(SPEED) ? onPickSpeed?.(value.slice(SPEED.length)) : onPick(value))}
+      onChange={(value) => {
+        if (!value.startsWith(SPEED)) return onPick(value);
+        consent.request(value.slice(SPEED.length));
+      }}
       fallbackLabel={hasEffort ? effortLabel(draft.effort, t) : t("agent_chat.speed_group")} triggerHint={false}
       triggerPrefix={bolts ? <Bolts count={bolts} testId="thread-speed-bolts" /> : undefined} className={TRIGGER} />
+    {consent.dialog}
   </>;
 }
 

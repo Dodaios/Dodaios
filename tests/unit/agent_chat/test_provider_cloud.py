@@ -1214,3 +1214,32 @@ def test_parse_wham_task_details_captures_model_version() -> None:
     assert details.model_version == "gpt-5.6-sol"
 
 
+def test_wham_worklog_reasoning_never_leaks_into_assistant_messages() -> None:
+    """Assistant-authored worklog messages with reasoning content_type stay out of answers."""
+    details = codex_cloud_wham.parse_wham_task_details(
+        "task_2",
+        {
+            "task": {"title": "Reasoning separation"},
+            "current_assistant_turn": {
+                "id": "a2",
+                "turn_status": "completed",
+                "worklog": {
+                    "messages": [
+                        {
+                            "author": {"role": "assistant"},
+                            "content": {"content_type": "thoughts", "parts": ["Hidden thought."]},
+                        },
+                        {
+                            "author": {"role": "assistant"},
+                            "content": {"content_type": "text", "parts": ["Visible answer."]},
+                        },
+                    ]
+                },
+            },
+        },
+    )
+    assert details.assistant_messages == ("Visible answer.",)
+    assert "Hidden thought." in details.worklog_steps
+
+
+

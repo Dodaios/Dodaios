@@ -187,7 +187,7 @@ async def test_bar_chat_reuses_one_compact_window_off_loop(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_bar_chat_falls_back_to_main_when_window_creation_fails(monkeypatch) -> None:
+async def test_bar_chat_never_opens_main_when_window_creation_fails(monkeypatch) -> None:
     import sys
 
     from dodaios.core.events import ComposeRequested
@@ -205,8 +205,60 @@ async def test_bar_chat_falls_back_to_main_when_window_creation_fails(monkeypatc
 
     boot.server = SimpleNamespace(bus=SimpleNamespace(publish=publish))
     await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
-    assert published == ["bar_fallback"]
-    assert app._window.shown == 1
+    assert published == []
+    assert app._window.shown == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recover", [True, False])
+async def test_bar_chat_retries_aborted_shell_connection_without_navigation(monkeypatch, recover):
+    from dodaios.core.events import ComposeRequested
+    from dodaios.ui.desktop_boot import BackendBoot
+    from dodaios.ui.electron_host import ElectronDesktopHost
+
+    app = _app(monkeypatch)
+    host = ElectronDesktopHost.__new__(ElectronDesktopHost)
+    host._proc = SimpleNamespace(poll=lambda: None)
+    host._closed = False
+    app._electron_host = host
+    rect = {"x": 151, "y": 806, "width": 158, "height": 34}
+    app._orb = SimpleNamespace(chat_anchor=lambda: rect)
+    calls = []
+
+    def lost_connection(method, path, body=None):
+        calls.append((method, path, body))
+        if recover and len(calls) == 2:
+            return {"ok": True, "view": "quick-chat"}
+        return {"ok": False, "reason": "ConnectionAbortedError"}
+
+    monkeypatch.setattr(host, "_rpc", lost_connection)
+    boot = BackendBoot(app)
+    await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+    method, path, body = calls[0]
+    assert (method, path) == ("POST", "/window/detach")
+    assert body["view"] == "quick-chat" and body["anchor"] == rect
+    assert body["url_path"] == "/?view=quick-chat&solo=1"
+    assert app._window.shown == 0
+
+
+def test_failed_window_actions_are_not_replayed_indiscriminately(monkeypatch):
+    from dodaios.ui.electron_host import ElectronDesktopHost
+
+    host = ElectronDesktopHost.__new__(ElectronDesktopHost)
+    calls = []
+
+    def fail(method, path, body=None):
+        calls.append(path)
+        reason = "unknown_view" if len(calls) == 1 else "ConnectionAbortedError"
+        return {"ok": False, "reason": reason}
+
+    monkeypatch.setattr(host, "_rpc", fail)
+    host.open_detached_window("quick-chat")
+    host.open_detached_window("appshot-editor", url_path="/?view=appshot-editor&solo=1")
+    host.window_command("maximize")
+    assert calls == ["/window/detach", "/window/detach", "/window/command"]
 
 
 def test_bar_position_and_visibility_follow_the_chat_window(monkeypatch) -> None:

@@ -1,6 +1,7 @@
 import { translate } from "@/i18n";
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
 
 export interface SessionGitHubStatus {
@@ -72,14 +73,26 @@ const WAIT_S = 4;
 /** After this many follow-ups a read that does not land is asked about less often. */
 const MAX_FOLLOW_UPS = 30;
 const POLL_MS = 20_000;
+const MAX_BACKOFF_POLL_MS = 160_000;
+const MAX_REMEMBERED_BOARDS = 200;
 
 const UNKNOWN: Board = { panes: {}, readAt: null, waiting: null };
 const NONE: ReadonlySet<string> = new Set();
 const IDLE: PaneGitHub = { status: null, pending: false };
 const entries = new Map<string, Entry>();
 // A workspace's last answer outlives its listeners: a pane coming back on
-// stage shows its branch at once, and the refresh follows.
+// stage shows its branch at once, and the refresh follows. Bounded LRU.
 const remembered = new Map<string, Board>();
+
+function rememberBoard(key: string, board: Board): void {
+  remembered.delete(key);
+  remembered.set(key, board);
+  while (remembered.size > MAX_REMEMBERED_BOARDS) {
+    const oldest = remembered.keys().next().value;
+    if (oldest === undefined) break;
+    remembered.delete(oldest);
+  }
+}
 
 const old = (readAt: number | null) => readAt === null || Date.now() - readAt > FRESH_MS;
 /** GitHub's own answer about the branch is older than {@link FRESH_MS}. */
@@ -100,13 +113,14 @@ function start(workspaceId: string): Entry {
   };
   let disposed = false;
   let followUps = 0;
+  let consecutiveFailures = 0;
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelConnect: (() => void) | undefined;
 
   const publish = (board: Board) => {
     entry.board = board;
-    remembered.set(workspaceId, board);
+    rememberBoard(workspaceId, board);
     entry.listeners.forEach((listener) => listener());
   };
   const unavailable = (reason: string) => {
@@ -122,15 +136,17 @@ function start(workspaceId: string): Entry {
       ])),
     });
   };
+  const isPaused = () => document.hidden || isWindowPaused();
   const schedule = (delay: number) => {
     clearTimeout(timer);
     cancelConnect?.();
-    if (disposed || document.hidden) return;
+    if (disposed || isPaused()) return;
     cancelConnect = requestConnect(() => { void poll(); }, delay);
   };
   const poll = async () => {
-    if (disposed || controller || document.hidden) return;
+    if (disposed || controller || isPaused()) return;
     let refreshing = false;
+    let failed = false;
     controller = new AbortController();
     const timeout = setTimeout(() => controller?.abort(), 30_000);
     try {
@@ -176,20 +192,29 @@ function start(workspaceId: string): Entry {
       publish({ panes, readAt, waiting: waitingSet });
       // The backend's last read failed and nothing newer is being read: what
       // it holds is old, and says so instead of spinning.
-      if (data.failed && !refreshing) unavailable(translate("ide_panes.github.refresh_failed"));
+      if (data.failed && !refreshing) {
+        failed = true;
+        unavailable(translate("ide_panes.github.refresh_failed"));
+      }
     } catch {
+      failed = true;
       if (!disposed) unavailable(translate("ide_panes.github.refresh_failed"));
     } finally {
       clearTimeout(timeout);
       controller = undefined;
       followUps = refreshing ? followUps + 1 : 0;
+      consecutiveFailures = failed ? consecutiveFailures + 1 : 0;
+      // Exponential backoff when offline/failing instead of hammering N threads every 20s.
+      const baseDelay = failed
+        ? Math.min(MAX_BACKOFF_POLL_MS, POLL_MS * 2 ** Math.min(3, consecutiveFailures - 1))
+        : POLL_MS;
       // A follow-up waits on the backend for the read, so it is sent at once.
-      const delay = !refreshing ? POLL_MS : followUps <= MAX_FOLLOW_UPS ? 100 : 5_000;
+      const delay = !refreshing ? baseDelay : followUps <= MAX_FOLLOW_UPS ? 100 : 5_000;
       if (!disposed) timer = setTimeout(() => schedule(0), spreadDelay(delay));
     }
   };
   const resume = () => {
-    if (document.hidden) {
+    if (isPaused()) {
       clearTimeout(timer);
       cancelConnect?.();
       return;
@@ -201,7 +226,9 @@ function start(workspaceId: string): Entry {
   };
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("online", resume);
+  const unsubscribeActivity = subscribeWindowActivity(resume);
   entry.refresh = () => {
+    consecutiveFailures = 0;
     if (!controller) schedule(spreadDelay(120));
   };
   entry.stop = () => {
@@ -211,6 +238,7 @@ function start(workspaceId: string): Entry {
     controller?.abort();
     document.removeEventListener("visibilitychange", resume);
     window.removeEventListener("online", resume);
+    unsubscribeActivity();
   };
   // The backend answers from what it last read, so asking at once is cheap.
   schedule(spreadDelay(120));
@@ -297,7 +325,12 @@ function isSettledThread(activity: ThreadGitHubActivity | undefined, board: Boar
   const status = board.panes[THREAD_ENTRY];
   if (!status) return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
   const rows = [status, ...(status.others ?? [])];
-  if (rows.some((row) => row.available === false || LIVE_PR_STATES.has(row.state))) return false;
+  if (rows.some((row) => LIVE_PR_STATES.has(row.state))) return false;
+  // When GitHub is offline/unavailable for an idle old thread, stop hammering
+  // per-thread HTTP requests until the thread updates again.
+  if (rows.some((row) => row.available === false)) {
+    return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
+  }
   const hasPr = rows.some((row) => row.number !== null && row.state !== "branch");
   return hasPr || Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
 }
