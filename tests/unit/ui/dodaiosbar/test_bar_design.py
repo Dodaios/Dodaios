@@ -231,6 +231,15 @@ def test_hover_stays_on_the_open_bar_and_leaves_beside_it():
 
 
 @pytest.mark.parametrize("kind", ["tk", "qt"])
+def test_compose_never_invokes_the_main_window_handler(kind):
+    bar = JarvisBarOverlay() if kind == "tk" else QtJarvisBarOverlay()
+    bar.set_on_show_window(lambda: pytest.fail("Chat must not raise the main window"))
+    click = bar._on_click if kind == "tk" else bar._dispatch_click_ui
+    x, y = center("compose")
+    click(x, click_y=y)
+
+
+@pytest.mark.parametrize("kind", ["tk", "qt"])
 def test_both_hosts_route_compose_and_audio_independently(kind):
     bar = JarvisBarOverlay() if kind == "tk" else QtJarvisBarOverlay()
     events = []

@@ -443,10 +443,9 @@ export function useWebSocket(): void {
           void import("@/components/nodes/live/receive").then((live) => live.receiveNodeChange(payload, queryClient));
         }
 
-        // A new-chat request from outside this window (the backend already raised it): land
-        // on an empty typed chat with the caret in the composer. A detached
-        // solo window is pinned to its section and stays where it is.
-        if (env.event_name === "ComposeRequested" && !useEventStore.getState().solo) {
+        // The bar owns a separate window. Opening it must leave the main
+        // workspace and any draft on stage untouched.
+        if (env.event_name === "ComposeRequested" && env.payload.source !== "jarvis_bar" && !useEventStore.getState().solo) {
           startNewTextChat();
           focusChatComposer();
         }

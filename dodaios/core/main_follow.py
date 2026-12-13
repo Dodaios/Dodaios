@@ -72,6 +72,7 @@ _INSTALL_TIMEOUT_S = 15 * 60.0
 PACKAGE = Path(__file__).resolve().parents[1].name
 DIST = f"{PACKAGE}/ui/web/dist"
 FRONTEND = f"{PACKAGE}/ui/web/frontend"
+ELECTRON_SHELL = f"{PACKAGE}/ui/electron_shell"
 #: Python outside these folders is never loaded by the running app.
 _NOT_APP_CODE = ("tests/", "scripts/", "docs/", "tools/")
 _NPM_INPUTS = {f"{FRONTEND}/package.json", f"{FRONTEND}/package-lock.json"}
@@ -519,8 +520,12 @@ class MainFollower:
     def _apply(self, status: FollowStatus, changed: list[str]) -> bool:
         """Install, rebuild and plan the restart the changed files call for."""
         frontend = any(path.startswith((f"{FRONTEND}/", f"{DIST}/")) for path in changed)
+        # A frontend refresh cannot replace the running window manager or
+        # its preload bridge. Adopt shell changes together at the idle boundary.
         backend = any(
-            (path.endswith(".py") and not path.startswith(_NOT_APP_CODE)) or path in _PIP_INPUTS
+            (path.endswith(".py") and not path.startswith(_NOT_APP_CODE))
+            or path in _PIP_INPUTS
+            or (path.endswith(".js") and path.rpartition("/")[0] == ELECTRON_SHELL)
             for path in changed
         )
         if any(path in _PIP_INPUTS for path in changed) and not self._install_python(
