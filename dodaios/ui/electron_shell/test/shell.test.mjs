@@ -139,3 +139,27 @@ test("main shell returns to throttling after paint, timeout or navigation", asyn
     assert.equal(calls.length, reason === "destroyed" ? 0 : 1);
   }
 });
+
+
+test("only the current idle renderer receives normal scheduling", () => {
+  const { normalizeIdleRenderer } = require("../startup_paint.js");
+  const calls = [];
+  let pid = 123456;
+  let priority = 19;
+  const os = {
+    constants: { priority: { PRIORITY_LOW: 19, PRIORITY_NORMAL: 0 } },
+    getPriority: () => priority,
+    setPriority: (...args) => calls.push(args),
+  };
+  const contents = { isDestroyed: () => false, getOSProcessId: () => pid };
+  normalizeIdleRenderer(contents, os);
+  for (priority of [-7, 0, 10]) normalizeIdleRenderer(contents, os);
+  priority = 19;
+  for (pid of [0, -1, process.pid]) normalizeIdleRenderer(contents, os);
+  pid = 123456;
+  os.getPriority = () => { pid++; return 19; };
+  normalizeIdleRenderer(contents, os);
+  os.getPriority = () => { throw Error("process exited"); };
+  normalizeIdleRenderer(contents, os);
+  assert.deepEqual(calls, [[123456, 0]]);
+});

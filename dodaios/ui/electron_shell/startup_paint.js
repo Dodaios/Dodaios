@@ -22,12 +22,34 @@ const FIRST_VIEW = `new Promise((resolve) => {
   check();
 })`;
 
+// Even with the animation throttle lifted, a covered Windows renderer
+// can be demoted to IDLE_PRIORITY_CLASS before its first frame. Normal
+// scheduling is enough. Never touch other views or a renderer with a
+// higher priority. Chromium owns future priority changes after startup.
+function normalizeIdleRenderer(contents, os) {
+  if (contents.isDestroyed()) return;
+  const pid = contents.getOSProcessId();
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+  const priority = os.constants.priority;
+  try {
+    if (os.getPriority(pid) === priority.PRIORITY_LOW && contents.getOSProcessId() === pid) {
+      os.setPriority(pid, priority.PRIORITY_NORMAL);
+    }
+  } catch {
+    // A renderer that exited or cannot be adjusted keeps Chromium's policy.
+  }
+}
+
 function allowStartupPaint(contents, trusted, schedule = setTimeout) {
   let finished = false;
+  const priorityTimer = process.platform === "win32" ? setInterval(() => {
+    if (!finished) normalizeIdleRenderer(contents, require("node:os"));
+  }, 250) : null;
   const release = () => {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
+    clearInterval(priorityTimer);
     if (!contents.isDestroyed()) contents.setBackgroundThrottling(true);
   };
   // The host timer also covers a crashed, hung or replaced page.
@@ -42,4 +64,4 @@ function allowStartupPaint(contents, trusted, schedule = setTimeout) {
   });
 }
 
-module.exports = { allowStartupPaint };
+module.exports = { allowStartupPaint, normalizeIdleRenderer };
