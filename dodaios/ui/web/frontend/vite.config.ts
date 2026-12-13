@@ -388,7 +388,13 @@ export default defineConfig({
   server: {
     port: 5173,
     // The WebView and the native player share one licensed recording.
-    fs: { allow: [__dirname, path.resolve(__dirname, "../../../assets/audio")] },
+    fs: {
+      allow: [
+        __dirname,
+        path.resolve(__dirname, "../../../assets/audio"),
+        path.resolve(__dirname, "../../pets/builtin/dodaios"),
+      ],
+    },
     proxy: {
       "/api": {
         target: "http://127.0.0.1:47821",

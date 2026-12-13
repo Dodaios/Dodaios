@@ -142,6 +142,8 @@ export interface ToolBlock {
   kind: "tool";
   callId: string;
   name: string;
+  /** Public model caption, never derived from tool arguments or a trace. */
+  progressCaption?: string;
   input: unknown;
   output: string | null;
   isError: boolean;
@@ -251,6 +253,8 @@ export type { WaitingAgent };
 
 export interface TurnItem {
   type: "turn";
+  /** Latest public caption for this turn, including pre-tool activity. */
+  progressCaption?: string;
   id: string;
   provider: string;
   model: string;
@@ -942,6 +946,13 @@ function settleSubagents(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
 
 const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed", "stopped"];
 
+function publicCaption(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^[\p{L}\p{M} -]{2,32}$/u.test(value)) return;
+  const words = value.trim().split(/ +/);
+  if (words.length > 4 || words.some(word => word.length > 20)) return;
+  return words.join(" ") || undefined;
+}
+
 /**
  * Persisted events that carry a turn's visible work. One of them whose turn
  * has no `turn_started` in the log (a damaged or partly restored history)
@@ -1090,10 +1101,14 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const id = str(p.message_id, "live");
       const text = str(p.text);
       const phase = p.phase === "commentary" ? "commentary" : undefined;
-      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(closeLiveReasoning(turn, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
-          (ex) => (ex && (ex.raw ?? ex.text) === text && ex.phase === (phase ?? ex.phase) ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase))),
-      );
+      const caption = !agentId && publicCaption(p.progress_caption);
+      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) => {
+        const current = caption && turn.status === "running" && (!p.fast_ack || !turn.progressCaption)
+          ? { ...turn, progressCaption: caption } : turn;
+        if (!text && p.fast_ack) return current;
+        return upsertBlock<TextBlock>(closeLiveReasoning(current, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => (ex && (ex.raw ?? ex.text) === text && ex.phase === (phase ?? ex.phase) ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase)));
+      });
     }
 
     case "reasoning_started":
@@ -1232,9 +1247,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "tool_call": {
       const callId = str(p.call_id);
+      const caption = !agentId && publicCaption(p.progress_caption);
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
         upsertBlock<ToolBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
+          closeLiveReasoning(caption && turn.status === "running" ? { ...turn, progressCaption: caption } : turn, ev.ts_ms),
           (b) => b.kind === "tool" && b.callId === callId,
           (ex) =>
             ex ?? {
@@ -1243,6 +1259,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               name: str(p.name),
               ...callImage(p),
               input: p.input,
+              ...(caption ? { progressCaption: caption } : {}),
               output: null,
               isError: false,
               durationMs: null,
@@ -1263,6 +1280,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(ex?.question ? { question: ex.question } : {}),
             ...(ex?.credential ? { credential: ex.credential } : {}),
             ...(ex?.subagent ? { subagent: ex.subagent } : {}),
+            ...(ex?.progressCaption ? { progressCaption: ex.progressCaption } : {}),
             ...receiptOf(p.receipt),
             ...callImage(p, ex?.image),
             kind: "tool",

@@ -8,6 +8,7 @@ import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotic
 import { chronological, typingRow, type ChatRow } from "@/components/agentchat/chronology";
 import { withOutbox } from "@/components/agentchat/outbox";
 import {
+  runningTurn,
   sideThreadOf,
   waitsInBackground,
   type TurnBlock,
@@ -76,30 +77,7 @@ interface BottomWorkingStatus {
   blocks?: readonly TurnBlock[];
   waitingAgents?: readonly WaitingAgent[];
   turn?: TurnItem;
-  promptHint?: string;
   testId: string;
-}
-
-function userPromptCue(text: string, hasImage = false): string {
-  const clean = text.trim();
-  if (!clean) return hasImage ? "screenshot" : "";
-  return hasImage ? `${clean} [screenshot]` : clean;
-}
-
-function latestUserPromptBefore(ordered: readonly ChatRow[], beforeIndex: number): string {
-  const limit = beforeIndex >= 0 ? beforeIndex : ordered.length;
-  for (let i = limit - 1; i >= 0; i -= 1) {
-    const row = ordered[i];
-    if (row.kind === "item" && row.item.type === "user") {
-      if (row.item.origin === "control" || row.item.origin === "background") continue;
-      const hasImage = row.item.attachments.some((a) => a.kind === "image");
-      return userPromptCue(row.item.text, hasImage);
-    }
-    if (row.kind === "side_message") {
-      return userPromptCue(row.item.text);
-    }
-  }
-  return "";
 }
 
 function pushTurnWaitingAgents(turn: TurnItem, seen: Map<string, WaitingAgent>): void {
@@ -153,6 +131,30 @@ export function collectWaitingAgents(ordered: readonly ChatRow[]): WaitingAgent[
   return Array.from(seen.values());
 }
 
+// Chronology pins every unfinished turn to the bottom, even an old turn whose
+// terminal event was lost. Only the current turn in the unsorted session can
+// drive live activity. Side threads have their own independent lifetimes.
+export function liveWorkingStatus(
+  ordered: readonly ChatRow[],
+  liveTurnId: string | null,
+  awaitingTurn: boolean,
+): BottomWorkingStatus | null {
+  const live = ordered.filter((row) => {
+    if (row.kind === "item" && row.item.type === "turn") {
+      return row.item.status !== "running" || row.item.id === liveTurnId;
+    }
+    if (row.kind === "side_answer" && "live" in row.part && !row.item.resolved) {
+      const entries = row.part.live;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (entry.type === "turn") return entry.status === "running";
+      }
+    }
+    return true;
+  });
+  return resolveBottomWorkingStatus(live, typingRow(live), awaitingTurn);
+}
+
 /**
  * Resolve the single live working indicator that always renders at the very
  * bottom of the chat column — strictly below every message, side thread, and
@@ -171,16 +173,13 @@ export function resolveBottomWorkingStatus(
     if (active?.kind === "item" && active.item.type === "turn" && active.item.status === "running") {
       if (hasOpenInteractiveTool(active.item.blocks)) return null;
       if (!waitsInBackground(active.item)) {
-        const promptHint = latestUserPromptBefore(ordered, activeIdx);
         return {
           blocks: active.item.blocks,
           turn: active.item,
-          ...(promptHint ? { promptHint } : {}),
           testId: "dodaios-turn-thinking",
         };
       }
     } else if (active?.kind === "side_answer" && active.part.closing && active.item.resolved === "") {
-      const sideHint = userPromptCue(active.item.text);
       if ("live" in active.part) {
         let runningTurn: TurnItem | null = null;
         for (let i = active.part.live.length - 1; i >= 0; i -= 1) {
@@ -196,19 +195,16 @@ export function resolveBottomWorkingStatus(
             return {
               blocks: runningTurn.blocks,
               turn: runningTurn,
-              ...(sideHint ? { promptHint: sideHint } : {}),
               testId: "dodaios-side-thinking",
             };
           }
         } else {
           return {
-            ...(sideHint ? { promptHint: sideHint } : {}),
             testId: "dodaios-side-thinking",
           };
         }
       } else {
         return {
-          ...(sideHint ? { promptHint: sideHint } : {}),
           testId: "dodaios-side-thinking",
         };
       }
@@ -218,9 +214,7 @@ export function resolveBottomWorkingStatus(
     return { waitingAgents, testId: "dodaios-turn-thinking" };
   }
   if (awaitingTurn) {
-    const promptHint = latestUserPromptBefore(ordered, ordered.length);
     return {
-      ...(promptHint ? { promptHint } : {}),
       testId: "dodaios-awaiting-turn",
     };
   }
@@ -284,7 +278,9 @@ function DodaiosChatContent() {
     [sideLive],
   );
   const ordered = useMemo(() => chronological(items, sideItems), [items, sideItems]);
-  const typingId = useMemo(() => typingRow(ordered), [ordered]);
+  const liveTurnId = useAgentChat((s) =>
+    s.activeSession?.running === false ? null : runningTurn(s.timeline)?.id ?? null,
+  );
 
   useEffect(() => {
     if (!catalog || catalogStale) void loadCatalog();
@@ -390,12 +386,11 @@ function DodaiosChatContent() {
     lastItem?.type === "user" &&
     lastItem.origin !== "control" &&
     lastItem.origin !== "background" &&
-    (sending || sessionRunning) &&
-    typingId === null;
+    (sending || sessionRunning);
 
   const bottomStatus = useMemo(
-    () => resolveBottomWorkingStatus(ordered, typingId, awaitingTurn),
-    [ordered, typingId, awaitingTurn],
+    () => liveWorkingStatus(ordered, liveTurnId, awaitingTurn),
+    [ordered, liveTurnId, awaitingTurn],
   );
 
   if (voiceThreadId && !activeSessionId) {
@@ -475,7 +470,6 @@ function DodaiosChatContent() {
               blocks={bottomStatus.blocks}
               waitingAgents={bottomStatus.waitingAgents}
               turn={bottomStatus.turn}
-              promptHint={bottomStatus.promptHint}
               testId={bottomStatus.testId}
             />
           )}

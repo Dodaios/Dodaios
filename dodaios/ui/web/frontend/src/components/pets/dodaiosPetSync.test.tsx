@@ -158,7 +158,7 @@ describe("Dodaios Pet synchronization between bottom working status and side-pan
     expect(petSpriteState("bottom-status-pet-host")).toBe("working");
   });
 
-  it("renders identical animation states across thinking, searching, working, talking, and idle", () => {
+  it("synchronizes active states and leaves the idle pet only in the side panel", () => {
     const cases: Array<{ label: string; turn: TurnItem; expected: string }> = [
       {
         label: "thinking",
@@ -230,7 +230,7 @@ describe("Dodaios Pet synchronization between bottom working status and side-pan
         testCase.expected,
       );
       expect(petSpriteState("bottom-status-pet-host"), `${testCase.label} bottom-status`).toBe(
-        testCase.expected,
+        testCase.turn.status === "running" ? testCase.expected : null,
       );
       cleanup();
     }

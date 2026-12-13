@@ -20,7 +20,7 @@ import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { newestSent } from "@/hooks/useChatScrollFollow";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import { createAgentChatStore } from "@/store/agentChat";
-import { collectWaitingAgents, resolveBottomWorkingStatus } from "./DodaiosChatView";
+import { collectWaitingAgents, liveWorkingStatus, resolveBottomWorkingStatus } from "./DodaiosChatView";
 import {
   formatCompactNoticeText,
   isSuppressedDodaiosNotice,
@@ -40,6 +40,25 @@ afterEach(() => {
   useThreadChatStore.setState({ sessions: [], activeSession: null });
   useStatusLightStore.setState({ light: null, error: false });
   vi.unstubAllGlobals();
+});
+
+describe("current work in a long-lived chat", () => {
+  it.each(["done", "cancelled", "error"])("ignores an older orphan after the latest turn is %s", (status) => {
+    const prior = reduceEvent(EMPTY_TIMELINE, {
+      seq: 1, ts_ms: 100, kind: "turn_started", payload: { turn_id: "lost" },
+    });
+    const active = reduceEvent(prior, {
+      seq: 2, ts_ms: 200, kind: "turn_started", payload: { turn_id: "current" },
+    });
+    expect(liveWorkingStatus(chronological(active.items), "current", false)?.turn?.id).toBe("current");
+    const ended = reduceEvent(active, {
+      seq: 3, ts_ms: 300, kind: "turn_finished", payload: { turn_id: "current", status },
+    });
+    const ordered = chronological(ended.items);
+    expect(typingRow(ordered)).toBe("lost");
+    expect(liveWorkingStatus(ordered, null, false)).toBeNull();
+    expect(liveWorkingStatus(ordered, null, true)?.testId).toBe("dodaios-awaiting-turn");
+  });
 });
 
 describe("DodaiosMessageRow", () => {
@@ -516,9 +535,7 @@ describe("DodaiosMessageRow", () => {
         testId={status4?.testId}
       />,
     );
-    expect(screen.getByTestId("dodaios-working-label").textContent).toContain(
-      "Waiting for agents (4):",
-    );
+    expect(screen.getByTestId("dodaios-wait-count").textContent).toBe("4");
 
     // 2. One main-turn agent finishes -> count decrements to 3.
     const mainTurn3 = makeTurn(
@@ -536,9 +553,7 @@ describe("DodaiosMessageRow", () => {
         testId={status3?.testId}
       />,
     );
-    expect(screen.getByTestId("dodaios-working-label").textContent).toContain(
-      "Waiting for agents (3):",
-    );
+    expect(screen.getByTestId("dodaios-wait-count").textContent).toBe("3");
 
     // 3. Side-thread agent finishes and side thread resolves -> main turn's 2 agents remain shown.
     const finishedSide: NoticeItem = {
@@ -556,9 +571,7 @@ describe("DodaiosMessageRow", () => {
         testId={status2?.testId}
       />,
     );
-    expect(screen.getByTestId("dodaios-working-label").textContent).toContain(
-      "Waiting for agents (2): Compact Screenshots, Side Thread Media",
-    );
+    expect(screen.getByTestId("dodaios-wait-count").textContent).toBe("2");
 
     // 4. All remaining agents finish -> bottom waiting status clears.
     const mainTurnDone: TurnItem = {
@@ -740,8 +753,8 @@ describe("DodaiosMessageRow", () => {
         testId={status?.testId}
       />,
     );
-    const label = screen.getByTestId("dodaios-working-label").textContent ?? "";
-    expect(label).toContain("Waiting for agents (2):");
+    const label = screen.getByTestId("dodaios-wait-count").textContent ?? "";
+    expect(label).toBe("2");
     expect(label).not.toContain("Review PR #1804");
     expect(label).not.toContain("Chat-Output wie Grok");
 
