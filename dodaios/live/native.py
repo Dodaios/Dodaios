@@ -76,7 +76,7 @@ _SESSION_TOOLS = frozenset({
 # not see a named tool declares it missing instead of discovering it.
 _DIRECT_TOOL_LIMIT = 12
 # How much of a named tool's description its short declaration keeps.
-_COMPACT_DESCRIPTION_CHARS = 240
+_COMPACT_DESCRIPTION_CHARS = 180
 _DIRECT_TOOL_PREFERENCE = (
     *(name for name in NAMED_TOOLS if name not in _SESSION_TOOLS),
     "find-app-action",
@@ -167,7 +167,7 @@ def _compact(declaration: dict) -> dict:
 _SCHEMA_PROSE = frozenset({
     "description", "examples", "title", "$comment", "default",
     "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "pattern",
-    "format",
+    "format", "additionalProperties", "uniqueItems",
 })
 
 

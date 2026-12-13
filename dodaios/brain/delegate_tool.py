@@ -101,9 +101,15 @@ _JOB_TEXT_RE = re.compile(r"job_id:\s*(job_[0-9a-f]+)")
 
 #: What ``options`` of a ``coding_agent`` hand-off may carry (``create``'s own arguments).
 _CODING_AGENT_OPTIONS: Final[tuple[str, ...]] = (
-    "cli", "model", "effort", "speed", "count", "agents", "folder", "project", "project_id",
+    "cli", "model", "effort", "speed", "computer", "cloud_repo", "cloud_branch",
+    "permission_mode", "account", "count", "agents", "folder", "project", "project_id",
     "workspace", "workspace_id", "mode", "name", "image_refs",
 )
+#: Aliases accepted in ``options`` and mapped onto ``workspace-orchestrate``'s own keys.
+_CODING_AGENT_OPTION_ALIASES: Final[Mapping[str, str]] = {
+    "computer_id": "computer",
+    "account_id": "account",
+}
 
 #: The tool that implements each kind (hyphen/underscore spellings both tried).
 _IMPLEMENTATION: Final[Mapping[str, tuple[str, ...]]] = {
@@ -160,6 +166,14 @@ def parse_target(raw: Any) -> tuple[str, str] | str:
         f"unknown target '{text}'. Use agent:<name>, coding_agent, pane:<id>, team_thread, "
         "mission, routine or skill:<slug>."
     )
+
+
+def _coding_agent_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    forwarded = {k: options[k] for k in _CODING_AGENT_OPTIONS if options.get(k)}
+    for alias, canonical in _CODING_AGENT_OPTION_ALIASES.items():
+        if options.get(alias) and not forwarded.get(canonical):
+            forwarded[canonical] = options[alias]
+    return forwarded
 
 
 def _canonical(name: str) -> str:
@@ -251,8 +265,10 @@ class DelegateTool:
         "reads (work_board, society_status). "
         + AGENT_BRIEF_RULE
         + " options by target: coding_agent: cli, model, effort, speed (e.g. Fast, separate "
-        "from model), count, folder/project/workspace, mode grid only when a terminal, pane "
-        "or grid was asked for; pane: workspace_id, request_id, while_busy; "
+        "from model), computer ('local', 'cloud'/'cloud:<env>', or a connected SSH computer "
+        "name/ID), cloud_repo ('owner/repo'), cloud_branch, permission_mode ('plan', 'ask', "
+        "'auto', 'bypass'), account, count, folder/project/workspace, mode grid only when a "
+        "terminal, pane or grid was asked for; pane: workspace_id, request_id, while_busy; "
         "team_thread: cwd, seats, mode, title; "
         "mission: action; routine: agent, title, schedule, announce_on_success, services "
         "(every service or site a run needs an account for; 'blocked' means set up but "
@@ -461,7 +477,7 @@ class DelegateTool:
                 "prompt": _brief(task, context, criteria),
                 **_brief_extras(task, context, criteria, options),
                 **({"cli": ref} if ref else {}),
-                **{k: options[k] for k in _CODING_AGENT_OPTIONS if options.get(k)},
+                **_coding_agent_options(options),
             }
         elif kind == "pane":
             return await self._route_pane(ref, tool, task, criteria, context, options, ctx)
@@ -573,7 +589,7 @@ class DelegateTool:
         tool = workspace
         under: dict[str, Any] = {"action": "brief_kit", "prompt": task}
         if kind == "coding_agent":
-            under.update({k: options[k] for k in _CODING_AGENT_OPTIONS if options.get(k)})
+            under.update(_coding_agent_options(options))
             if ref:
                 under["cli"] = ref
         elif kind == "pane":

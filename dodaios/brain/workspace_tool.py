@@ -64,8 +64,9 @@ class WorkspaceOrchestrationTool:
         "to inspect an existing agent even if earlier words mentioned starting one. "
         "Actions: "
         "create is only for an explicit request for a new agent. It opens count new agents "
-        "of a cli (model, effort and speed as the user said them; "
-        "mixed CLIs go in agents: [{cli, count, model, effort, speed}]) and gives each the prompt. "
+        "of a cli (model, effort, speed, computer ['local'/'cloud'/SSH name], cloud_repo, "
+        "cloud_branch, permission_mode, account; mixed CLIs go in agents) and gives each the "
+        "prompt. "
         "It is the ONLY way to start a coding agent: never use run-app-action or "
         "spawn_worker for that, and never reuse an existing agent. Agents open as chat threads "
         "(mode chat, default) in the folder of the named or visible workspace, a named project "
@@ -240,6 +241,11 @@ class WorkspaceOrchestrationTool:
                         "model": {"type": "string"},
                         "effort": {"type": "string"},
                         "speed": {"type": "string"},
+                        "computer": {"type": "string"},
+                        "cloud_repo": {"type": "string"},
+                        "cloud_branch": {"type": "string"},
+                        "permission_mode": {"type": "string"},
+                        "account": {"type": "string"},
                     },
                 },
             },
@@ -282,6 +288,17 @@ class WorkspaceOrchestrationTool:
                     "from model and reasoning effort. Use the same field inside agents."
                 ),
             },
+            "computer": {
+                "type": "string",
+                "description": "'local', 'cloud' (or 'cloud:<env>'), or SSH computer name/ID.",
+            },
+            "cloud_repo": {"type": "string", "description": "Cloud 'owner/repo'."},
+            "cloud_branch": {"type": "string", "description": "Cloud branch."},
+            "permission_mode": {
+                "type": "string",
+                "description": "'plan', 'ask', 'auto', 'accept-edits', or 'bypass'.",
+            },
+            "account": {"type": "string", "description": "Subscription account name or ID."},
             "worktree": {
                 "type": "boolean",
                 "description": (
