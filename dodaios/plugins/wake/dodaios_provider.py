@@ -66,6 +66,8 @@ def _output_active() -> bool:
     """Sample only the default render peak, never the playback audio."""
     if sys.platform != "win32":
         return False
+    from ctypes import COMError
+
     try:
         import comtypes
 
@@ -83,7 +85,7 @@ def _output_active() -> bool:
             return read_peak()
         finally:
             comtypes.CoUninitialize()
-    except Exception:
+    except (ImportError, OSError, COMError, AttributeError, ValueError):
         logging.getLogger(__name__).debug("Wake output meter unavailable", exc_info=True)
         return False
 
