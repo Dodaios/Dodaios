@@ -27,6 +27,8 @@ function locate(screen, anchor, size) {
   return barLayout(display.workArea, rect, size);
 }
 
+const SURFACE_HEX = /^#[0-9a-f]{6}$/i;
+
 function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, inject, emit, background, wireActivity }) {
   const existing = windows.get("quick-chat");
   if (existing && !existing.isDestroyed()) {
@@ -54,9 +56,28 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   let current = anchor;
   let generation = 0;
   let paintTimeout;
+  let resizeTimer;
+  let resizing = false;
+  let lastSurface = "";
+  function endResize() {
+    clearTimeout(resizeTimer);
+    resizing = false;
+    if (!win.isDestroyed() && !win.webContents.isDestroyed?.() && visible) {
+      win.webContents.setBackgroundThrottling?.(true);
+    }
+  }
+  function beginResize() {
+    if (win.isDestroyed() || win.webContents.isDestroyed?.()) return;
+    resizing = true;
+    win.webContents.setBackgroundThrottling?.(false);
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(endResize, 250);
+  }
   function releaseBar() {
     generation++;
     clearTimeout(paintTimeout);
+    clearTimeout(resizeTimer);
+    resizing = false;
     if (!win.isDestroyed() && !win.webContents.isDestroyed?.()) {
       win.webContents.setBackgroundThrottling?.(true);
     }
@@ -108,17 +129,27 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
     inject(win.webContents, false);
     activity?.(true);
   });
+  win.webContents.ipc.on("dodaios:bar-surface", (_event, color) => {
+    if (process.platform !== "win32" || win.isDestroyed()) return;
+    if (typeof color !== "string" || !SURFACE_HEX.test(color) || color === lastSurface) return;
+    lastSurface = color;
+    win.setBackgroundColor?.(color);
+  });
   win.webContents.ipc.on("dodaios:bar-painted", (_event, ticket) => {
     if (ticket !== generation || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
     clearTimeout(paintTimeout);
-    win.webContents.setBackgroundThrottling?.(true);
+    if (!resizing) win.webContents.setBackgroundThrottling?.(true);
     setVisible(true);
   });
+  win.on("will-resize", beginResize);
+  win.on("resize", beginResize);
+  win.on("resized", endResize);
   win.on("hide", releaseBar);
   win.on("minimize", releaseBar);
   win.on("restore", () => win.expandFromBar(current));
   win.on("closed", () => {
     clearTimeout(fallback);
+    clearTimeout(resizeTimer);
     windows.delete("quick-chat");
     releaseBar();
   });
