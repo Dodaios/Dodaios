@@ -422,3 +422,18 @@ async def test_desktop_config_releases_only_the_authenticated_read() -> None:
     bs.set_app(None)
     assert _status(await other) == 503
     assert _status(await _drive(bs.app, _http("/api/config", cookie=cookie))) == 503
+
+
+@pytest.mark.asyncio
+async def test_active_renderer_shortens_wait_without_faking_a_frame() -> None:
+    bs = FastBootstrap(session_token=_TOKEN)
+    cookie = await _exchange(bs)
+    waiter = asyncio.create_task(bs.wait_shell_painted(timeout=12))
+    request = asyncio.create_task(_drive(bs.app, _http("/api/config", cookie=cookie)))
+    try:
+        assert not await asyncio.wait_for(waiter, timeout=4)
+        assert not bs._shell_painted.is_set()
+        assert not request.done()
+    finally:
+        bs.set_app(None)
+        await request

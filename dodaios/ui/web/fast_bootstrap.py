@@ -140,6 +140,7 @@ class FastBootstrap:
         # GIL-holding imports, so slow WebView initialization cannot regress to
         # a blank native window while the browser main thread is still cold.
         self._shell_painted = asyncio.Event()
+        self._shell_active = asyncio.Event()
 
     # ---- the ASGI callable -------------------------------------------------
 
@@ -219,6 +220,7 @@ class FastBootstrap:
             and scope.get("path") == "/api/ui/shell-painted"
         ):
             self._shell_painted.set()
+            self._shell_active.set()
             await self._no_content(send)
             return
 
@@ -280,6 +282,9 @@ class FastBootstrap:
         # This is inside SurfaceSecurity. Recheck local access after waiting:
         # configuration loading may itself have enabled the browser lock.
         if scope.get("method") == "GET" and scope.get("path") == "/api/config":
+            # React is running even when a covered window cannot paint.
+            # Shorten only the fallback. Never count this as an actual frame.
+            self._shell_active.set()
             try:
                 await asyncio.wait_for(self._config_ready.wait(), timeout=self._hold_timeout)
             except TimeoutError:  # The warming response tells the client to retry.
@@ -473,9 +478,13 @@ class FastBootstrap:
         if self._shell_painted.is_set():
             return True
         try:
-            await asyncio.wait_for(self._shell_painted.wait(), timeout=timeout)
-            return True
-        except TimeoutError:
+            async with asyncio.timeout(timeout):
+                await self._shell_active.wait()
+                # Give the two paint frames another second once AuthGate
+                # is executing. A hidden renderer may not send them at all.
+                await asyncio.wait_for(self._shell_painted.wait(), timeout=1.0)
+                return True
+        except TimeoutError:  # Desktop boot reports the fallback to its log.
             return False
 
     def _resolve_static_file(self, path: str) -> Path | None:

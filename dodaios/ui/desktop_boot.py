@@ -176,7 +176,7 @@ class BackendBoot:
                 _boot_logger.info("Desktop boot shell painted; heavy initialization released.")
             else:
                 _boot_logger.warning(
-                    "Desktop boot shell paint was not acknowledged within 12s; "
+                    "Desktop boot shell paint was not acknowledged in time; "
                     "releasing heavy initialization through the bounded fallback."
                 )
 
