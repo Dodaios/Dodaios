@@ -11087,6 +11087,7 @@
     "queue_edit_started": "这条消息已经开始了。你的修改已放回输入框。",
     "copy_message": "复制消息",
     "scroll_newest": "滚动到最新消息",
+    "show_earlier": "显示更早的消息",
     "open_side_by_side": "并排打开",
     "move_up": "上移",
     "move_down": "下移",

@@ -76,6 +76,7 @@ export function ThreadView({ onScreen, column }: {
   const activeSessionId = chatStore((state) => state.activeSessionId);
   const activeSession = chatStore((state) => state.activeSession);
   const timeline = chatStore((state) => state.timeline);
+  const loadingOlder = chatStore((state) => Boolean(state.loadingOlder));
   const recalled = useRecalledMessages((state) => (activeSessionId ? state.bySession[activeSessionId] : undefined));
   const draft = chatStore((state) => state.draft);
   const catalog = chatStore((state) => state.catalog);
@@ -472,7 +473,9 @@ export function ThreadView({ onScreen, column }: {
         {agent
           ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
-          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder} />}
+          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+            hasOlder={Boolean(timeline.hasOlder)} loadingOlder={loadingOlder}
+            onLoadOlder={selection.sessionId ? () => void chatStore.getState().loadOlderEvents?.(selection.sessionId!) : undefined} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}

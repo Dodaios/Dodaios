@@ -563,10 +563,13 @@ export async function deleteAgentChatSession(sessionId: string): Promise<void> {
 
 export async function fetchAgentChatSession(
   sessionId: string,
-  options: { tail?: number; signal?: AbortSignal } = {},
-): Promise<{ session: AgentChatSession; events: AgentChatEvent[] }> {
-  const query = options.tail ? `?tail=${Math.max(1, Math.round(options.tail))}` : "";
-  const url = `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}${query}`;
+  options: { tail?: number; beforeSeq?: number; signal?: AbortSignal } = {},
+): Promise<{ session: AgentChatSession; events: AgentChatEvent[]; has_older?: boolean }> {
+  const params = new URLSearchParams();
+  if (options.tail) params.set("tail", String(Math.max(1, Math.round(options.tail))));
+  if (options.beforeSeq) params.set("before_seq", String(Math.max(1, Math.round(options.beforeSeq))));
+  const qs = params.toString();
+  const url = `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}${qs ? `?${qs}` : ""}`;
   return json(
     // A caller that schedules its own reads (the office's desk monitors) can give them a deadline.
     options.signal ? await fetch(url, { signal: options.signal }) : await fetch(url),

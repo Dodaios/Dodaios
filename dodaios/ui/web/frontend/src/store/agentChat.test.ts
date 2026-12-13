@@ -925,7 +925,7 @@ describe("a thread read ahead opens painted", () => {
     const reads: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       const url = String(input);
-      if (url === `/api/agent-chat/sessions/${row.session_id}`) {
+      if (url.startsWith(`/api/agent-chat/sessions/${row.session_id}`)) {
         reads.push(url);
         await gate;
         return new Response(JSON.stringify({ session: row, events }), { status: 200 });
@@ -993,6 +993,37 @@ describe("a thread read ahead opens painted", () => {
     expect(store.getState().timeline.lastSeq).toBe(3);
     expect(ScriptedSocket.all).toHaveLength(1);
     expect(ws.closed).toBe(false);
+  });
+
+  it("loads older events via before_seq and prepends them ahead of the tail slice", async () => {
+    const row = session("p-older", "agent");
+    const olderEvents = [at(1, "user_message", { text: "first" }), at(2, "turn_started", { turn_id: "t0" }), at(3, "turn_finished", { turn_id: "t0", status: "done" })];
+    const newerEvents = [at(4, "user_message", { text: "second" }), at(5, "turn_started", { turn_id: "t1" }), at(6, "turn_finished", { turn_id: "t1", status: "done" })];
+    const seenUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.startsWith(`/api/agent-chat/sessions/${row.session_id}`)) {
+        seenUrls.push(url);
+        if (url.includes("before_seq=4")) {
+          return new Response(JSON.stringify({ session: row, events: olderEvents, has_older: false }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ session: row, events: newerEvents, has_older: true }), { status: 200 });
+      }
+      if (url.startsWith("/api/agent-chat/catalog")) return new Response(JSON.stringify({ providers: [], default_cwd: "C:\\work", shell: "pwsh" }), { status: 200 });
+      return new Response(null, { status: 404 });
+    }));
+    const store = make("p-older");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    await vi.waitFor(() => expect(store.getState().timeline.lastSeq).toBe(6));
+    expect(seenUrls[0]).toContain("tail=200");
+    expect(store.getState().timeline.hasOlder).toBe(true);
+    expect(store.getState().timeline.oldestSeq).toBe(4);
+    await store.getState().loadOlderEvents?.(row.session_id);
+    expect(seenUrls[1]).toContain("before_seq=4");
+    expect(store.getState().timeline.hasOlder).toBe(false);
+    expect(store.getState().timeline.oldestSeq).toBe(1);
+    expect(store.getState().timeline.items.map((it) => (it.type === "user" ? it.text : it.id))).toEqual(["first", "t0", "second", "t1"]);
   });
 });
 

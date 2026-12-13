@@ -521,3 +521,32 @@ describe("a picture sent with a message", () => {
     expect(viewer.querySelector("img")?.getAttribute("src")).toBe("/api/outputs/shot.png");
   });
 });
+
+describe("windowed long timeline and load-older control", () => {
+  const userItem = (id: string, text: string) => ({ type: "user" as const, id, text, attachments: [], tsMs: 1 });
+
+  it("mounts only a bounded window of items for a long thread", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => userItem(`u${i}`, `msg-${i}`));
+    render(<ThreadTimeline items={many} sessionId="long-1" bottomInset={0} />);
+    expect(screen.getByText("msg-199")).toBeTruthy();
+    await vi.waitFor(() => expect(screen.getByTestId("timeline-top-spacer")).toBeTruthy());
+    expect(screen.queryByText("msg-0")).toBeNull();
+    expect(screen.getByText("msg-199")).toBeTruthy();
+  });
+
+  it("shows the load-older button when hasOlder is true and calls onLoadOlder", () => {
+    const onLoadOlder = vi.fn();
+    render(
+      <ThreadTimeline
+        items={[userItem("u1", "recent")]}
+        sessionId="long-2"
+        bottomInset={0}
+        hasOlder
+        onLoadOlder={onLoadOlder}
+      />,
+    );
+    const btn = screen.getByTestId("load-older-messages");
+    fireEvent.click(btn);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+});

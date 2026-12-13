@@ -282,6 +282,9 @@ async def get_session(
     tail: int | None = Query(
         None, ge=1, le=500, description="Only the newest N events (e.g. a live preview)."
     ),
+    before_seq: int | None = Query(
+        None, ge=1, description="Only events before this sequence number (for paging backwards)."
+    ),
 ) -> dict[str, Any]:
     svc = _r._service(request)
     session = svc.store.get_session(session_id)
@@ -293,12 +296,22 @@ async def get_session(
         await close_orphans(svc, session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
-    events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
+    fetch_tail = tail + 1 if tail is not None else None
+    if before_seq is not None:
+        events = await asyncio.to_thread(
+            svc.store.list_events, session_id, through_seq=before_seq - 1, tail=fetch_tail
+        )
+    else:
+        events = await asyncio.to_thread(svc.store.list_events, session_id, tail=fetch_tail)
+    has_older = False
+    if tail is not None and len(events) > tail:
+        has_older = True
+        events = events[-tail:]
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
             mark_archived_speech, events, getattr(request.app.state, "session_store", None)
         )
-    return {"session": d, "events": events}
+    return {"session": d, "events": events, "has_older": has_older}
 
 
 @router.get(

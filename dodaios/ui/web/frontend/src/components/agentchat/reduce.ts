@@ -507,6 +507,10 @@ export interface Timeline {
   pendingApprovals: PendingApproval[];
   /** Highest persisted seq folded so far — the `?after=` for a reconnect. */
   lastSeq: number;
+  /** Lowest persisted seq folded so far — the `?before_seq=` for paging older chunks. */
+  oldestSeq?: number;
+  /** True when the session was opened with a `tail` slice and older events exist. */
+  hasOlder?: boolean;
   /** Fields a `session_updated` event changed, applied by the store. */
   sessionPatch: Record<string, unknown> | null;
 }
@@ -1051,8 +1055,16 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const p = ev.payload ?? {};
   const seq = typeof ev.seq === "number" ? ev.seq : 0;
   const turnId = str(p.turn_id);
+  const oldestSeq = seq > 0 && (!tl.oldestSeq || seq < tl.oldestSeq) ? seq : tl.oldestSeq;
   const stamped: Timeline =
-    seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
+    seq > tl.lastSeq || oldestSeq !== tl.oldestSeq
+      ? {
+          ...tl,
+          lastSeq: Math.max(seq, tl.lastSeq),
+          ...(oldestSeq ? { oldestSeq } : {}),
+          sessionPatch: null,
+        }
+      : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
   if (p.voice_transcript) return stamped;
   const base = withOrphanTurn(stamped, ev, seq, turnId);
   // A sub-agent's own step names the agent; it folds into that agent's conversation.
@@ -1880,6 +1892,34 @@ export function reduceEvents(tl: Timeline, events: AgentChatEvent[]): Timeline {
   let cur = tl;
   for (const ev of events) cur = reduceEvent(cur, ev);
   return cur;
+}
+
+/**
+ * Prepend an older chunk of events (fetched via `before_seq`) ahead of the
+ * already-loaded timeline, merging a turn that straddles the chunk boundary.
+ */
+export function prependEvents(current: Timeline, olderEvents: AgentChatEvent[], hasOlder: boolean): Timeline {
+  const older = reduceEvents(EMPTY_TIMELINE, olderEvents);
+  if (older.items.length === 0) return { ...current, hasOlder };
+  let items: TimelineItem[];
+  const tail = older.items[older.items.length - 1];
+  const head = current.items[0];
+  if (tail?.type === "turn" && head?.type === "turn" && tail.id === head.id) {
+    const seen = new Set(tail.blocks.map((b) => `${b.kind}:${"id" in b ? b.id : ""}`));
+    const extra = head.blocks.filter((b) => !seen.has(`${b.kind}:${"id" in b ? b.id : ""}`));
+    const merged: TurnItem = { ...head, blocks: [...tail.blocks, ...extra] };
+    items = [...older.items.slice(0, -1), merged, ...current.items.slice(1)];
+  } else {
+    items = [...older.items, ...current.items];
+  }
+  return {
+    ...current,
+    items,
+    context: current.context ?? older.context,
+    lastSeq: Math.max(current.lastSeq, older.lastSeq),
+    oldestSeq: older.oldestSeq || current.oldestSeq,
+    hasOlder,
+  };
 }
 
 /**

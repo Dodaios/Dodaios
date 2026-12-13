@@ -51,7 +51,7 @@ import {
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
-import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
+import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, prependEvents, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
@@ -178,6 +178,8 @@ export interface AgentChatStore {
    * Absent on stores that always have their conversation at hand (a pane's).
    */
   opening?: boolean;
+  /** True while an older chunk of events is being fetched via `before_seq`. */
+  loadingOlder?: boolean;
   socketState: "idle" | "connecting" | "open" | "closed";
   draft: ComposerDraft;
   busy: boolean;
@@ -220,6 +222,7 @@ export interface AgentChatStore {
    * socket's first frame. Fire and forget.
    */
   preloadSession: (sessionId: string) => void;
+  loadOlderEvents?: (sessionId: string) => Promise<void>;
   removeSession: (sessionId: string) => Promise<void>;
   /** Send the sentence, with whatever files the composer is holding for it. */
   send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery) => Promise<void | "sent" | "failed" | "stale">;
@@ -342,6 +345,8 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
 const TIMELINE_CACHE_LIMIT = 24;
 /** Threads read ahead at once (`preloadSession`). */
 const PRELOAD_LIMIT = 2;
+/** Number of recent events fetched on initial open / preload / page-back. */
+const PRELOAD_TAIL = 200;
 
 /**
  * What `running` should say for the session this timeline belongs to.
@@ -1147,6 +1152,7 @@ export function createAgentChatStore(
           }),
           timeline,
           opening: known === null,
+          loadingOlder: false,
           busy: (sendLanes.get(sessionId)?.pending ?? 0) > 0,
           lastError: null,
         });
@@ -1155,7 +1161,19 @@ export function createAgentChatStore(
         // Only what happened since the cached transcript; the snapshot folds
         // it on, and reads everything when the cache cannot be resumed.
         connect(sessionId, timeline.lastSeq);
-        const loading = known ? undefined : preloads.get(sessionId);
+        let loading = known ? undefined : preloads.get(sessionId);
+        if (!known && !loading) {
+          loading = fetchAgentChatSession(sessionId, { tail: PRELOAD_TAIL })
+            .then(({ events, has_older }) => ({
+              ...reduceEvents(EMPTY_TIMELINE, events),
+              hasOlder: Boolean(has_older),
+            }))
+            .catch(() => null);
+          preloads.set(sessionId, loading);
+          void loading.then(() => {
+            if (preloads.get(sessionId) === loading) preloads.delete(sessionId);
+          });
+        }
         if (!loading) return;
         // The thread is already being read over HTTP, which answers well
         // before the socket's full first frame for a long one. Whichever
@@ -1174,8 +1192,11 @@ export function createAgentChatStore(
         if (get().activeSessionId === sessionId || timelineCache.has(sessionId) || preloads.has(sessionId)) return;
         // A sweep down the list reads one or two threads, not every one it crosses.
         if (preloads.size >= PRELOAD_LIMIT) return;
-        const loading = fetchAgentChatSession(sessionId)
-          .then(({ events }) => reduceEvents(EMPTY_TIMELINE, events))
+        const loading = fetchAgentChatSession(sessionId, { tail: PRELOAD_TAIL })
+          .then(({ events, has_older }) => ({
+            ...reduceEvents(EMPTY_TIMELINE, events),
+            hasOlder: Boolean(has_older),
+          }))
           .catch(() => null);
         preloads.set(sessionId, loading);
         void loading.then((read) => {
@@ -1183,6 +1204,27 @@ export function createAgentChatStore(
           // Opened meanwhile: the open takes it from here.
           if (read && get().activeSessionId !== sessionId) rememberTimeline(sessionId, read);
         });
+      },
+
+      loadOlderEvents: async (sessionId) => {
+        const st = get();
+        if (st.activeSessionId !== sessionId || st.loadingOlder) return;
+        const beforeSeq = st.timeline.oldestSeq ?? 0;
+        if (!st.timeline.hasOlder || beforeSeq <= 1) return;
+        set({ loadingOlder: true });
+        try {
+          const { events, has_older } = await fetchAgentChatSession(sessionId, {
+            tail: PRELOAD_TAIL,
+            beforeSeq,
+          });
+          const cur = get();
+          if (cur.activeSessionId !== sessionId) return;
+          const next = prependEvents(cur.timeline, events, Boolean(has_older));
+          rememberTimeline(sessionId, next);
+          set({ timeline: next, loadingOlder: false });
+        } catch {
+          if (get().activeSessionId === sessionId) set({ loadingOlder: false });
+        }
       },
 
       removeSession: async (sessionId) => {

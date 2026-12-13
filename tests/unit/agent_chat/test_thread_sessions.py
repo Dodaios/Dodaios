@@ -83,3 +83,28 @@ def test_claude_planner_forks_a_pending_fork_and_resumes_a_plain_id(monkeypatch)
     assert "--fork-session" in forked and "--session-id" in forked
     plain = argv(UUID)
     assert "--fork-session" not in plain and plain[plain.index("--resume") + 1] == UUID
+
+
+def test_get_session_tail_and_before_seq_pagination(client):
+    http, svc = client
+    s = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd="", surface="agent"
+    )
+    for i in range(1, 6):
+        svc.store.append_event(s.session_id, make_event("user_message", {"text": f"m{i}"}))
+
+    full = http.get(f"/api/agent-chat/sessions/{s.session_id}").json()
+    assert [e["seq"] for e in full["events"]] == [1, 2, 3, 4, 5]
+    assert full["has_older"] is False
+
+    page1 = http.get(f"/api/agent-chat/sessions/{s.session_id}?tail=2").json()
+    assert [e["seq"] for e in page1["events"]] == [4, 5]
+    assert page1["has_older"] is True
+
+    page2 = http.get(f"/api/agent-chat/sessions/{s.session_id}?tail=2&before_seq=4").json()
+    assert [e["seq"] for e in page2["events"]] == [2, 3]
+    assert page2["has_older"] is True
+
+    page3 = http.get(f"/api/agent-chat/sessions/{s.session_id}?tail=2&before_seq=2").json()
+    assert [e["seq"] for e in page3["events"]] == [1]
+    assert page3["has_older"] is False

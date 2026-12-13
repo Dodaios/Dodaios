@@ -1180,17 +1180,97 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
   }, [items]);
 }
 
+const MemoItemView = memo(ItemView);
+
 /** How many of a just-opened thread's newest items paint before the rest. */
 const OPENING_TAIL = 6;
+/** Threads above this length mount only the rows near the viewport. */
+const WINDOW_THRESHOLD = 40;
+const ESTIMATED_ITEM_HEIGHT = 120;
+const WINDOW_OVERSCAN = 600;
+const ROW_GAP = 20;
 /** No thread painted yet: the column just mounted. */
 const OPENING = Symbol("opening");
+
+function computeWindow(
+  items: readonly TimelineItem[],
+  heights: ReadonlyMap<string, number>,
+  scrollTop: number,
+  viewportHeight: number,
+  pinnedBottom: boolean,
+): { start: number; end: number; topPad: number; bottomPad: number } {
+  const n = items.length;
+  if (n <= WINDOW_THRESHOLD) return { start: 0, end: n, topPad: 0, bottomPad: 0 };
+  if (viewportHeight <= 0 && pinnedBottom) {
+    const start = Math.max(0, n - 30);
+    return {
+      start,
+      end: n,
+      topPad: start * (ESTIMATED_ITEM_HEIGHT + ROW_GAP),
+      bottomPad: 0,
+    };
+  }
+  const viewport = viewportHeight > 0 ? viewportHeight : 800;
+  const topEdge = Math.max(0, scrollTop - WINDOW_OVERSCAN);
+  const bottomEdge = scrollTop + viewport + WINDOW_OVERSCAN;
+  let y = 0;
+  let start = -1;
+  let end = n;
+  let topPad = 0;
+  let bottomPad = 0;
+  for (let i = 0; i < n; i += 1) {
+    const h = heights.get(items[i].id) ?? ESTIMATED_ITEM_HEIGHT;
+    const step = h + ROW_GAP;
+    if (start === -1) {
+      if (y + h >= topEdge || i === n - 1) {
+        start = i;
+        topPad = y;
+      }
+    } else if (y > bottomEdge && i > start) {
+      end = i;
+      break;
+    }
+    y += step;
+  }
+  if (start === -1) start = 0;
+  for (let i = end; i < n; i += 1) {
+    bottomPad += (heights.get(items[i].id) ?? ESTIMATED_ITEM_HEIGHT) + ROW_GAP;
+  }
+  return { start, end: Math.max(start + 1, end), topPad, bottomPad };
+}
+
+function MeasuredRow({
+  id,
+  heights,
+  children,
+}: {
+  id: string;
+  heights: Map<string, number>;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.getBoundingClientRect().height || el.offsetHeight;
+      if (h > 0) heights.set(id, h);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [id, heights]);
+  return <div ref={ref}>{children}</div>;
+}
 
 /**
  * The scrolling column. It follows the newest line while the reader is at
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone }: {
+export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, hasOlder = false, loadingOlder = false, onLoadOlder }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
@@ -1200,12 +1280,23 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   folder?: string;
   /** What reads above the conversation — an opened sub-agent's header and task. */
   lead?: ReactNode;
+  /** True when older messages can be fetched via `onLoadOlder`. */
+  hasOlder?: boolean;
+  /** True while older messages are being fetched. */
+  loadingOlder?: boolean;
+  /** Fetches the previous chunk of messages and prepends them. */
+  onLoadOlder?: () => void;
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
   const plans = usePlanViews(items);
+  const heightsRef = useRef(new Map<string, number>());
+  const [scrollMetrics, setScrollMetrics] = useState({ top: 0, height: 0 });
+  const scrollRaf = useRef<number | null>(null);
+  const prevFirstId = useRef<string | null>(null);
+  const prevScrollHeight = useRef<number>(0);
 
   // A thread opened from another one (or from a new thread's page) paints its
   // newest messages first and the older ones a moment later, out of the way
@@ -1226,8 +1317,14 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   useLayoutEffect(() => {
     pinned.current = true;
     setAway(false);
+    heightsRef.current.clear();
+    prevFirstId.current = null;
+    prevScrollHeight.current = 0;
     const box = scroller.current;
-    if (box) box.scrollTop = box.scrollHeight;
+    if (box) {
+      box.scrollTop = box.scrollHeight;
+      setScrollMetrics({ top: box.scrollTop, height: box.clientHeight });
+    }
   }, [sessionId]);
 
   // Its messages come in with a short fade instead of a hard cut.
@@ -1246,8 +1343,27 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
 
   useLayoutEffect(() => {
     const box = scroller.current;
-    if (box && pinned.current) box.scrollTop = box.scrollHeight;
+    if (!box) return;
+    const firstId = items[0]?.id ?? null;
+    if (prevFirstId.current !== null && firstId !== null && firstId !== prevFirstId.current && !pinned.current) {
+      const delta = box.scrollHeight - prevScrollHeight.current;
+      if (delta > 0) box.scrollTop += delta;
+    }
+    prevFirstId.current = firstId;
+    if (pinned.current) box.scrollTop = box.scrollHeight;
+    prevScrollHeight.current = box.scrollHeight;
+    if (shown.length > WINDOW_THRESHOLD) {
+      const top = box.scrollTop;
+      const height = box.clientHeight;
+      if (Math.abs(scrollMetrics.top - top) > 40 || Math.abs(scrollMetrics.height - height) > 40) {
+        setScrollMetrics({ top, height });
+      }
+    }
   });
+
+  useEffect(() => () => {
+    if (scrollRaf.current !== null) cancelAnimationFrame(scrollRaf.current);
+  }, []);
 
   useEffect(() => {
     const box = scroller.current;
@@ -1269,6 +1385,10 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
     void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line));
   }, [folder]);
 
+  const win = computeWindow(shown, heightsRef.current, scrollMetrics.top, scrollMetrics.height, pinned.current);
+  const visibleItems = shown.slice(win.start, win.end);
+  const windowed = shown.length > WINDOW_THRESHOLD;
+
   return <ThreadFolder.Provider value={folder}><ChatLinkCwd.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-thread-folder={folder}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={(event) => {
@@ -1276,6 +1396,13 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
         const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
         pinned.current = atBottom;
         setAway(!atBottom);
+        if (shown.length > WINDOW_THRESHOLD && scrollRaf.current === null) {
+          scrollRaf.current = requestAnimationFrame(() => {
+            scrollRaf.current = null;
+            const el = scroller.current;
+            if (el) setScrollMetrics({ top: el.scrollTop, height: el.clientHeight });
+          });
+        }
       }}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
@@ -1284,8 +1411,27 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
       {/* "Select all" outside a text field selects this conversation (lib/selectAllScope). */}
       <div data-select-all className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 pt-6" style={{ paddingBottom: bottomInset + 24 }}>
         {lead}
+        {hasOlder && onLoadOlder && (
+          <div className="flex justify-center pb-1">
+            <button
+              type="button"
+              disabled={loadingOlder}
+              onClick={onLoadOlder}
+              data-testid="load-older-messages"
+              className="rounded-full border border-border bg-muted/50 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            >
+              {loadingOlder ? "..." : t("ide_threads.show_earlier")}
+            </button>
+          </div>
+        )}
         <ThreadSessionId.Provider value={sessionId}>
-          {shown.map((item) => <ItemView key={item.id} item={item} tone={tone} plans={plans} />)}
+          {win.topPad > 0 && <div aria-hidden data-testid="timeline-top-spacer" style={{ height: win.topPad, flexShrink: 0 }} />}
+          {visibleItems.map((item) =>
+            windowed
+              ? <MeasuredRow key={item.id} id={item.id} heights={heightsRef.current}><MemoItemView item={item} tone={tone} plans={plans} /></MeasuredRow>
+              : <MemoItemView key={item.id} item={item} tone={tone} plans={plans} />,
+          )}
+          {win.bottomPad > 0 && <div aria-hidden data-testid="timeline-bottom-spacer" style={{ height: win.bottomPad, flexShrink: 0 }} />}
         </ThreadSessionId.Provider>
       </div>
     </div>
