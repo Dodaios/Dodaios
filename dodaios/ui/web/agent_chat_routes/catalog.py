@@ -40,13 +40,13 @@ router = APIRouter()
 # ------------------------------------------------------------------ catalog
 
 
-_SHELL_LABEL_SWR: SwrCache[tuple[str, str, int], str] = SwrCache(maxsize=8, name="shell-label")
+_SHELL_LABEL_SWR: SwrCache[tuple[str, str, object], str] = SwrCache(maxsize=8, name="shell-label")
 _SHELL_LABEL_STALE_S = 60.0
 _SHELL_LABEL_EXPIRE_S = 3600.0
 
 
 def _cached_shell_label() -> str:
-    key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), id(shell_label))
+    key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), shell_label)
     return _SHELL_LABEL_SWR.get_or_compute(
         key,
         shell_label,
@@ -78,9 +78,11 @@ def _catalog_rows_cached(
         os.environ.get("PATH", ""),
         repr(prefs),
         live_sig,
-        id(_r.resolve_runner),
-        id(_r._cli_installed),
-        id(_r._catalog_rows),
+        # Keep the actual callbacks in the bounded cache. A released function's
+        # numeric ID can be reused by an unrelated probe while its row is fresh.
+        _r.resolve_runner,
+        _r._cli_installed,
+        _r._catalog_rows,
     )
     return _CATALOG_ROWS_SWR.get_or_compute(
         cache_key,
@@ -110,7 +112,7 @@ _LIVE_MODELS_EXPIRE_S = 600.0
 async def _live_cli_models_cached(
     surface: str, account_id: str, folder: str
 ) -> tuple[dict[str, list[dict[str, Any]]], bool]:
-    key = (surface, account_id, folder, os.environ.get("PATH", ""), id(_r._live_cli_models))
+    key = (surface, account_id, folder, os.environ.get("PATH", ""), _r._live_cli_models)
     if _LIVE_MODELS_SWR.peek(key) is not None:
         live_models = await _LIVE_MODELS_SWR.get_or_compute_async(
             key,

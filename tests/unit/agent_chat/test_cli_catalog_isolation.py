@@ -362,3 +362,18 @@ def test_agy_models_probe_never_runs_in_the_agent_workspace(monkeypatch, tmp_pat
         rc.read_agy_models()
     assert seen and Path(seen[0]) != workspace
     assert list(workspace.iterdir()) == []
+
+
+def test_row_cache_separates_replaced_probes_even_if_numeric_ids_repeat(monkeypatch):
+    from dodaios.ui.web import agent_chat_routes as routes
+    from dodaios.ui.web.agent_chat_routes import catalog as web_catalog
+
+    # CPython may reuse a released callback's address between catalog reads.
+    monkeypatch.setattr(web_catalog, "id", lambda obj: 1, raising=False)
+    monkeypatch.setattr(
+        routes, "_catalog_rows", lambda surface, live: [{"ready": routes._cli_installed("cli")}]
+    )
+    monkeypatch.setattr(routes, "_cli_installed", lambda name: True)
+    assert web_catalog._catalog_rows_cached("agent", {}) == [{"ready": True}]
+    monkeypatch.setattr(routes, "_cli_installed", lambda name: False)
+    assert web_catalog._catalog_rows_cached("agent", {}) == [{"ready": False}]

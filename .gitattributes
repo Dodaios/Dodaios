@@ -74,3 +74,6 @@ dodaios/ui/web/dist/**        -text
 external-licenses/** text eol=lf
 external-licenses/THIRD_PARTY_NOTICES.txt linguist-generated=true
 external-licenses/inventory.json linguist-generated=true
+
+# Generated files on release tags must retain exactly the bytes hashed by the bundle job.
+dodaios/ui/web/dist/** -text
