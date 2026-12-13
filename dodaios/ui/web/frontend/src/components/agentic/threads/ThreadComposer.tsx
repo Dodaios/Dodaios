@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowLeftRight, ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
+import { ArrowLeftRight, ArrowUp, AtSign, Hammer, ListChecks, Loader2, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { DEFAULT_HANDOVER_CONTINUE_PROMPT, pendingHandover, type PendingHandover } from "@/components/agentchat/contextHandover";
@@ -7,7 +7,7 @@ import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
-import { runningTurn, waitsInBackground, type PendingApproval, type QuestionState, type Timeline, type ToolBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
+import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/components/agentchat/useChatAttachments";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
@@ -28,6 +28,18 @@ import {
   caretRectInMirror, insertMention, linksToMentions, mentionLabel, mentionSpans, mentionsToLinks, offsetInMirror, outsideMentions,
   type ThreadMention,
 } from "./threadMentions";
+import {
+  PR_DRAG_MIME,
+  draftPrMentions,
+  linksToPullRequestMentions,
+  prMentionSpans,
+  prMentionsToLinks,
+  prepareDroppedPrMention,
+  readPullRequestDrag,
+  useDraggedPullRequest,
+  type PullRequestMention,
+} from "./prMentions";
+import { QuestionPanel } from "./ThreadQuestionPanel";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -114,24 +126,6 @@ function recallableItem(timeline: Timeline, sent: SentMessage, sessionId: string
   if (turn.blocks.some((block) => block.kind === "tool")) return null;
   const working = turn.blocks.some((block) => block.kind !== "text" || block.text.trim());
   return !working || now - sent.sentMs <= RECALL_WINDOW_MS ? asked : null;
-}
-
-/**
- * The newest open question card of the newest turn, if any. A turn carried on
- * across an app restart asks again on a new card, and only the newest one is
- * still waited on.
- */
-function openQuestion(timeline: Timeline): { block: ToolBlock; question: QuestionState } | null {
-  for (let i = timeline.items.length - 1; i >= 0; i--) {
-    const item = timeline.items[i];
-    if (item.type !== "turn") continue;
-    for (let j = item.blocks.length - 1; j >= 0; j--) {
-      const block = item.blocks[j];
-      if (block.kind === "tool" && block.question && !block.question.closed) return { block, question: block.question };
-    }
-    return null;
-  }
-  return null;
 }
 
 const PLAN_PROSE = cn(
@@ -346,57 +340,6 @@ function HandoverPanel({
   </div>;
 }
 
-function QuestionPanel({ timeline }: { timeline: Timeline }) {
-  const t = useT();
-  const chat = useThreadChat();
-  const open = openQuestion(timeline);
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  if (!open) return null;
-  const { question } = open;
-  const index = question.answers.findIndex((answer) => answer === null);
-  if (index < 0) return null;
-  const item = question.questions[index];
-  const answer = async (payload: { optionIndex: number } | { text: string }) => {
-    setSending(true);
-    setError("");
-    try {
-      await chat.getState().answerQuestion(question.questionId, index, payload);
-      setText("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
-    }
-  };
-  return <div data-testid="thread-question" className="border-b border-border px-4 py-3">
-    <div className="flex items-start gap-2.5">
-      <MessageCircleQuestion aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-      <div className="min-w-0 flex-1">
-        <p className="text-xs text-muted-foreground">{fill(t("ide_threads.asks"), { asker: question.asker || t("ide_threads.the_agent") })}{question.questions.length > 1 ? ` · ${fill(t("ide_threads.n_of"), { index: index + 1, count: question.questions.length })}` : ""}</p>
-        <p className="mt-0.5 text-sm font-medium text-foreground-strong">{item.question}</p>
-        <div className="mt-2 flex flex-col gap-1">
-          {item.options.map((option, optionIndex) => <button key={optionIndex} type="button" disabled={sending}
-            onClick={() => void answer({ optionIndex })}
-            className="flex w-full items-start gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-secondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span className="min-w-0 flex-1"><span className="text-foreground">{option.label}</span>
-              {option.description && <span className="block text-xs text-muted-foreground">{option.description}</span>}</span>
-            {optionIndex < item.recommendedCount && <span className="shrink-0 text-xs text-accent">{t("ide_git.recommended")}</span>}
-          </button>)}
-        </div>
-        <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void answer({ text: text.trim() }); }}>
-          <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t("ide_threads.own_answer")} disabled={sending}
-            className="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
-          <button type="button" disabled={sending} onClick={() => void chat.getState().skipQuestion(question.questionId).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))}
-            className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary">{t("ide_threads.skip")}</button>
-        </form>
-        {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
-      </div>
-    </div>
-  </div>;
-}
-
 /**
  * The thread's composer: a rounded card with the text box, the files that
  * will go with the message, and one row of picks — agent and model, effort,
@@ -455,11 +398,14 @@ export function ThreadComposer({
   const [problem, setProblem] = useState("");
   const [starting, setStarting] = useState(false);
   const [mentions, setMentionsState] = useState<ThreadMention[]>(() => draftMentions.get(threadKey) ?? []);
-  // Where a thread dragged over the box would land, drawn as a caret in the text.
+  const [prMentions, setPrMentionsState] = useState<PullRequestMention[]>(() => draftPrMentions.get(threadKey) ?? []);
+  // Where a thread or PR dragged over the box would land, drawn as a caret in the text.
   const [dropCaret, setDropCaret] = useState<{ offset: number; left: number; top: number; height: number } | null>(null);
   const [mentionDrag, setMentionDrag] = useState(false);
-  // A thread row is being dragged somewhere in the app: the card says it takes it.
-  const carrying = useDraggedThread() !== null;
+  // A thread row or PR is being dragged somewhere in the app: the card says it takes it.
+  const draggingThread = useDraggedThread();
+  const draggingPr = useDraggedPullRequest();
+  const carrying = draggingThread !== null || draggingPr !== null;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const magicRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -538,6 +484,12 @@ export function ThreadComposer({
     else draftMentions.delete(threadKey);
   }, [threadKey]);
 
+  const setPrMentions = useCallback((next: PullRequestMention[]) => {
+    setPrMentionsState(next);
+    if (next.length) draftPrMentions.set(threadKey, next);
+    else draftPrMentions.delete(threadKey);
+  }, [threadKey]);
+
   // The dictated words append to whatever the box holds when they land — in
   // the one composer that owns the dictation, never in a hidden one.
   const setDictated = useCallback((next: string | ((current: string) => string)) => {
@@ -550,6 +502,7 @@ export function ThreadComposer({
   useEffect(() => {
     setValueState(drafts.get(threadKey) ?? "");
     setMentionsState(draftMentions.get(threadKey) ?? []);
+    setPrMentionsState(draftPrMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
   }, [threadKey]);
@@ -594,12 +547,14 @@ export function ThreadComposer({
   const magicRunner = MAGIC_WORD_RUNNERS.has(provider?.runner ?? "");
   const commands = useMemo(() => typeahead.tokenSpans(value), [typeahead.tokenSpans, value]);
   const named = useMemo(() => mentionSpans(value, mentions), [value, mentions]);
+  const namedPrs = useMemo(() => prMentionSpans(value, prMentions), [value, prMentions]);
+  const allNamed = useMemo(() => [...named, ...namedPrs], [named, namedPrs]);
   const agentOf = useMemo(() => {
     const map = new Map<string, { agent: string; label: string }>();
     for (const row of catalog?.providers ?? []) if (row.agent) map.set(row.id, { agent: row.agent, label: row.label });
     return (id: string) => map.get(id);
   }, [catalog]);
-  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || named.length > 0;
+  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || allNamed.length > 0;
   // While a thread is dragged over the box, the backdrop also draws its text:
   // a drop point is measured against it.
   const mirrored = ink || mentionDrag;
@@ -638,17 +593,22 @@ export function ThreadComposer({
 
   /** A message that did not go comes back into its thread's box, ahead of anything typed since. */
   const giveBack = useCallback((key: string, sentText: string) => {
-    // The thread links it was sent with stand as named threads again.
+    // The thread and PR links it was sent with stand as inline mentions again.
     const back = linksToMentions(sentText, providerOfThread);
+    const prBack = linksToPullRequestMentions(back.text);
     const current = drafts.get(key) ?? "";
-    const restored = current.trim() ? `${back.text}\n${current}` : back.text;
+    const restored = current.trim() ? `${prBack.text}\n${current}` : prBack.text;
     drafts.set(key, restored);
     const held = draftMentions.get(key) ?? [];
     const merged = [...held, ...back.mentions.filter((row) => !held.some((old) => old.label === row.label))];
     if (merged.length) draftMentions.set(key, merged);
+    const heldPrs = draftPrMentions.get(key) ?? [];
+    const mergedPrs = [...heldPrs, ...prBack.prs.filter((row) => !heldPrs.some((old) => old.label === row.label))];
+    if (mergedPrs.length) draftPrMentions.set(key, mergedPrs);
     if (key === keyRef.current) {
       setValueState(restored);
       setMentionsState(merged);
+      setPrMentionsState(mergedPrs);
     }
   }, []);
 
@@ -666,7 +626,10 @@ export function ThreadComposer({
     // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
-    const text = mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []);
+    const text = prMentionsToLinks(
+      mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []),
+      draftPrMentions.get(threadKey) ?? [],
+    );
     if (!text && files.attachments.length === 0) return;
     if (files.analyzing > 0 || starting) return;
     // "/clear" starts the thread's conversation over (the store and the
@@ -690,6 +653,7 @@ export function ThreadComposer({
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
+    setPrMentions([]);
     setProblem("");
     if (running || busy) {
       // A message typed while the agent works waits for its answer and runs as
@@ -759,7 +723,7 @@ export function ThreadComposer({
     // Backspace right after a named thread takes the whole name, as one piece.
     const box = event.currentTarget;
     if (event.key === "Backspace" && box.selectionStart === box.selectionEnd) {
-      const span = named.find((row) => row.end === box.selectionStart);
+      const span = allNamed.find((row) => row.end === box.selectionStart);
       if (span) {
         event.preventDefault();
         setValue(value.slice(0, span.start) + value.slice(span.end));
@@ -780,9 +744,10 @@ export function ThreadComposer({
     rememberSeat(chat.getState().draft);
   };
 
-  // A thread row from the sidebar dropped onto the card: its name lands where
+  // A thread row or PR from the sidebar dropped onto the card: its name lands where
   // the drop caret stands, inside the sentence; dropped beside the text, at its end.
-  const carriesThread = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes(THREAD_DRAG_MIME);
+  const carriesThread = (event: DragEvent<HTMLElement>) =>
+    event.dataTransfer.types.includes(THREAD_DRAG_MIME) || event.dataTransfer.types.includes(PR_DRAG_MIME);
   const offsetAt = (event: DragEvent<HTMLElement>): number | null => {
     const mirror = magicRef.current;
     const box = textareaRef.current;
@@ -795,7 +760,7 @@ export function ThreadComposer({
     mirror.style.pointerEvents = "auto";
     try {
       const offset = offsetInMirror(mirror, event.clientX, event.clientY);
-      return outsideMentions(offset === null ? value.length : Math.min(offset, value.length), named, value);
+      return outsideMentions(offset === null ? value.length : Math.min(offset, value.length), allNamed, value);
     } finally {
       box.style.pointerEvents = boxEvents;
       mirror.style.pointerEvents = mirrorEvents;
@@ -833,23 +798,34 @@ export function ThreadComposer({
       endMentionDrag();
     },
     onDrop: (event: DragEvent<HTMLDivElement>) => {
-      if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return;
+      const isThread = event.dataTransfer.types.includes(THREAD_DRAG_MIME);
+      const isPr = !isThread && event.dataTransfer.types.includes(PR_DRAG_MIME);
+      if (!isThread && !isPr) return;
       event.preventDefault();
       event.stopPropagation();
       const offset = dropCaret?.offset ?? offsetAt(event) ?? value.length;
       endMentionDrag();
-      const sessionId = event.dataTransfer.getData(THREAD_DRAG_MIME);
-      if (!sessionId) return;
-      const session = useThreadChatStore.getState().sessions.find((row) => row.session_id === sessionId);
-      const known = mentions.find((row) => row.sessionId === sessionId);
-      const mention = known ?? {
-        sessionId,
-        label: mentionLabel(threadTitle(session), mentions.map((row) => row.label)),
-        provider: session?.provider ?? "",
-      };
-      const placed = insertMention(value, offset, mention.label);
+      let placed: { text: string; caret: number };
+      if (isPr) {
+        const payload = readPullRequestDrag(event.dataTransfer);
+        if (!payload) return;
+        const { mention, isNew } = prepareDroppedPrMention(payload, prMentions);
+        placed = insertMention(value, offset, mention.label);
+        if (isNew) setPrMentions([...prMentions, mention]);
+      } else {
+        const sessionId = event.dataTransfer.getData(THREAD_DRAG_MIME);
+        if (!sessionId) return;
+        const session = useThreadChatStore.getState().sessions.find((row) => row.session_id === sessionId);
+        const known = mentions.find((row) => row.sessionId === sessionId);
+        const mention = known ?? {
+          sessionId,
+          label: mentionLabel(threadTitle(session), mentions.map((row) => row.label)),
+          provider: session?.provider ?? "",
+        };
+        placed = insertMention(value, offset, mention.label);
+        if (!known) setMentions([...mentions, mention]);
+      }
       setValue(placed.text);
-      if (!known) setMentions([...mentions, mention]);
       dictationOwner = threadKey;
       const box = textareaRef.current;
       box?.focus();
@@ -908,7 +884,7 @@ export function ThreadComposer({
       {mirrored && <div ref={magicRef} aria-hidden data-testid="thread-composer-magic"
         className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-4 pb-2 pt-4 text-base leading-6 text-foreground sm:px-5",
           !ink && "text-transparent")}>
-        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} agentOf={agentOf} />{"​"}
+        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} prMentions={namedPrs} agentOf={agentOf} />{"​"}
       </div>}
       {dropCaret && <span aria-hidden data-testid="thread-mention-caret"
         className="pointer-events-none absolute z-10 w-0.5 rounded-full bg-accent"

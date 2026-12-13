@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, Check, ChevronRight, ChevronUp, CircleSlash, Loader2, MessageSquare, ShieldAlert, X } from "lucide-react";
-import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import type { SubagentStatus, ToolBlock, TurnItem } from "@/components/agentchat/reduce";
 import { plural, traceDuration } from "@/components/agentchat/traceEntries";
 import { cn } from "@/lib/utils";
@@ -322,60 +321,44 @@ export function SubagentDock({ entries: thread, openId, onOpen }: {
 }
 
 /**
- * The top of an opened sub-agent's conversation: the way back, who it is,
- * where it sits (a sub-agent's own sub-agents name their parents), how it
- * stands, and the task the main agent gave it.
+ * The top of an opened sub-agent's conversation: a compact breadcrumb back to
+ * its parent (or the main thread), its name, role/model chips, and live status.
+ * The sub-agent's prompt and work render in the normal chat timeline below so
+ * an opened sub-agent reads like any other Agentic IDE chat.
  */
-export function SubagentHeader({ entry, path, onOpen }: {
+export function SubagentHeader({ entry, path, onOpen, canDiscover = false }: {
   entry: SubagentEntry;
   path: readonly SubagentEntry[];
   onOpen: (id: string | null) => void;
+  /** True when the thread's CLI writes discoverable sub-agent transcripts on disk. */
+  canDiscover?: boolean;
 }) {
   const t = useT();
-  const [taskOpen, setTaskOpen] = useState(false);
-  const long = entry.prompt.length > 280 || entry.prompt.split("\n").length > 5;
   const parent = path.length > 1 ? path[path.length - 2] : null;
-  return <div className="space-y-3" data-testid="thread-subagent-header">
-    <div className="flex min-w-0 items-center gap-2 text-sm">
+  return <div className="space-y-2 border-b border-border/70 pb-3" data-testid="thread-subagent-header">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <button type="button" onClick={() => onOpen(parent ? parent.id : null)} data-testid="thread-subagent-back"
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <ArrowLeft aria-hidden className="h-4 w-4" />
+        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
         <span>{parent ? parent.title : t("ide_threads.main_thread")}</span>
       </button>
-    </div>
-    <div className="flex min-w-0 items-start gap-3">
-      <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground-secondary">
-        <Bot className="h-5 w-5" strokeWidth={1.75} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <h2 className="flex min-w-0 items-center gap-2 text-base font-semibold text-foreground-strong">
-          <span className="truncate">{entry.title}</span>
-          {entry.agentType && <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] font-normal leading-4 text-muted-foreground">{entry.agentType}</span>}
-          {entry.model && <ModelChip model={entry.model} />}
-        </h2>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <SubagentMark status={entry.status} waiting={entry.waiting} />
-            {entry.waiting && entry.status === "running" ? t("ide_threads.waiting_approval") : t(STATUS_WORD[entry.status])}
-          </span>
-          {entry.background && <><span aria-hidden>·</span><span>{t("ide_threads.in_background")}</span></>}
-          <span aria-hidden>·</span>
-          <SubagentMeta entry={entry} />
-        </div>
+      <span aria-hidden className="text-muted-foreground/40">/</span>
+      <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground-strong">
+        <span className="truncate">{entry.title}</span>
+        {entry.agentType && <span className="shrink-0 rounded-md border border-border px-1.5 text-[11px] font-normal leading-4 text-muted-foreground">{entry.agentType}</span>}
+        {entry.model && <ModelChip model={entry.model} />}
+      </h2>
+      <div className="ml-auto flex shrink-0 items-center gap-x-2 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1">
+          <SubagentMark status={entry.status} waiting={entry.waiting} />
+          {entry.waiting && entry.status === "running" ? t("ide_threads.waiting_approval") : t(STATUS_WORD[entry.status])}
+        </span>
+        {entry.background && <><span aria-hidden>·</span><span>{t("ide_threads.in_background")}</span></>}
+        <span aria-hidden>·</span>
+        <SubagentMeta entry={entry} />
       </div>
     </div>
-    {entry.prompt && <section aria-label={t("ide_threads.task")} className="rounded-xl border border-border bg-card px-3 py-2.5">
-      <div className="mb-1 text-xs font-medium text-muted-foreground">{fill(t("ide_threads.task_from"), { parent: parent ? parent.title : t("ide_threads.the_main_agent") })}</div>
-      <div className={cn("relative text-sm leading-6 text-foreground-secondary [overflow-wrap:anywhere]", long && !taskOpen && "max-h-32 overflow-hidden")}>
-        <div className="prose prose-neutral max-w-none text-sm dark:prose-invert prose-p:my-1 prose-p:text-foreground-secondary prose-li:text-foreground-secondary"><ChatMarkdown text={entry.prompt} /></div>
-        {long && !taskOpen && <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-card to-transparent" />}
-      </div>
-      {long && <button type="button" aria-expanded={taskOpen} onClick={() => setTaskOpen(!taskOpen)}
-        className="mt-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {taskOpen ? t("ide_threads.show_less") : t("ide_threads.show_whole_task")}
-      </button>}
-    </section>}
-    {!entry.streamed && <p className="text-xs text-muted-foreground" data-testid="thread-subagent-unstreamed">
+    {!entry.streamed && !canDiscover && <p className="text-xs text-muted-foreground" data-testid="thread-subagent-unstreamed">
       {entry.status === "running"
         ? t("ide_threads.unstreamed_running")
         : t("ide_threads.unstreamed_done")}

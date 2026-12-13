@@ -29,6 +29,11 @@ ACTIVE_WRITER: Final = (
     "Another process is still writing to this conversation. "
     "Wait a moment or close it, then try again."
 )
+#: What the card says when a thread's working folder (e.g. a deleted worktree) no longer exists.
+MISSING_WORKDIR: Final = (
+    "This thread's working folder no longer exists. "
+    "Pick an existing folder or start a new thread."
+)
 
 #: The display name of each runner the person never sees by its id.
 _RUNNER_LABELS: Final[dict[str, str]] = {

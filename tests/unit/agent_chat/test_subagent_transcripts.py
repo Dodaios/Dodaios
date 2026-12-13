@@ -183,3 +183,107 @@ def test_route_lists_a_codex_threads_subagents(tmp_path: Path, monkeypatch) -> N
         other = client.get(f"/api/agent-chat/sessions/{claude.session_id}/subagents").json()
         assert other == {"agents": []}
         assert client.get("/api/agent-chat/sessions/nope/subagents").status_code == 404
+
+
+def test_incremental_rollout_cache_and_model_extraction(tmp_path: Path) -> None:
+    from dodaios.agent_chat.subagent_transcripts import clear_rollout_cache
+
+    clear_rollout_cache()
+    folder = tmp_path / "sessions" / Path(_today())
+    folder.mkdir(parents=True, exist_ok=True)
+    rollout = folder / f"rollout-2026-09-26T19-22-24-{CHILD}.jsonl"
+    initial = [
+        _meta(CHILD, PARENT, start=1, path="/root/campus"),
+        _item(1, {"type": "task_started"}, kind="event_msg"),
+        _item(2, {"model": "gpt-6.3-astra"}, kind="turn_context"),
+        _item(
+            3,
+            {
+                "type": "function_call",
+                "name": "exec_command",
+                "call_id": "c1",
+                "arguments": json.dumps({"cmd": "git status"}),
+            },
+        ),
+    ]
+    rollout.write_text("\n".join(json.dumps(row) for row in initial) + "\n", encoding="utf-8")
+
+    first = codex_subagents(PARENT, since_ms=_an_hour_ago_ms(), homes=[tmp_path])
+    assert len(first) == 1
+    assert first[0].model == "gpt-6.3-astra"
+    assert first[0].status == "running"
+    assert len(first[0].events) == 1
+
+    # Cache hit on unchanged file returns identical snapshot.
+    cached = codex_subagents(PARENT, since_ms=_an_hour_ago_ms(), homes=[tmp_path])
+    assert len(cached[0].events) == 1
+    assert cached[0].model == "gpt-6.3-astra"
+
+    # Appending a partial line without newline does not corrupt or drop future reads.
+    tail_done = _item(
+        4, {"type": "task_complete", "last_agent_message": "Campus ready."}, kind="event_msg"
+    )
+    raw_done = json.dumps(tail_done)
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(raw_done[:15])
+    partial = codex_subagents(PARENT, since_ms=_an_hour_ago_ms(), homes=[tmp_path])
+    assert partial[0].status == "running"
+
+    # Finishing the appended line incrementally updates status and summary.
+    with rollout.open("a", encoding="utf-8") as handle:
+        handle.write(raw_done[15:] + "\n")
+    finished = codex_subagents(PARENT, since_ms=_an_hour_ago_ms(), homes=[tmp_path])
+    assert finished[0].status == "done"
+    assert finished[0].summary == "Campus ready."
+    assert len(finished[0].events) == 1
+
+
+def test_subagents_route_deduplicates_concurrent_discovery(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import subagent_transcripts
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.ui.web.agent_chat_routes.threads import list_subagents
+
+    svc = AgentChatService(AgentChatStore(":memory:"))
+    codex = svc.create_session(provider="openai-codex", cwd=str(tmp_path), surface="agent")
+    svc.store.update_session(codex.session_id, vendor_session=PARENT)
+
+    calls = 0
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_discover(*_args: Any, **_kwargs: Any) -> list[Any]:
+        nonlocal calls
+        calls += 1
+        entered.set()
+        release.wait(timeout=5)
+        return [
+            subagent_transcripts.DiscoveredSubagent(
+                thread_id=CHILD,
+                parent_thread_id=PARENT,
+                nickname="Bohr",
+                path="/root/campus",
+                runner="codex-cli",
+                status="done",
+            )
+        ]
+
+    monkeypatch.setattr(subagent_transcripts, "discover_subagents", slow_discover)
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_chat=svc)))
+
+    async def run_two() -> tuple[dict[str, Any], dict[str, Any]]:
+        t1 = asyncio.create_task(list_subagents(codex.session_id, req))  # type: ignore[arg-type]
+        await asyncio.to_thread(entered.wait, 5)
+        t2 = asyncio.create_task(list_subagents(codex.session_id, req))  # type: ignore[arg-type]
+        await asyncio.sleep(0.05)
+        release.set()
+        return await asyncio.gather(t1, t2)
+
+    r1, r2 = asyncio.run(run_two())
+    assert calls == 1
+    assert r1 == r2
+    assert r1["agents"][0]["thread_id"] == CHILD

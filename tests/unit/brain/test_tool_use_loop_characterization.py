@@ -363,19 +363,45 @@ async def test_phases_follow_the_rounds() -> None:
     ]
 
 
-async def test_a_tool_call_without_an_id_gets_a_generated_one_for_the_history() -> None:
+@pytest.mark.parametrize("id_field", [{}, {"id": ""}, {"id": None}])
+async def test_a_tool_call_without_an_id_gets_a_shared_id_for_its_result(
+    id_field: dict[str, Any],
+) -> None:
     rig = _Rig(
-        [[BrainDelta(tool_call={"name": "a", "input": {}}), BrainDelta(finish_reason="tool_use")],
+        [[BrainDelta(tool_call={"name": "a", "input": {}, **id_field}),
+          BrainDelta(finish_reason="tool_use")],
          _text("x")],
         [_Tool("a")],
     )
-    await rig.run([], user_utterance="go")
-    assistant = rig.brain.requests[1]["messages"][0]
+    outcome = await rig.run([], user_utterance="go")
+    assistant, tool_msg = rig.brain.requests[1]["messages"]
     generated = assistant[1][0]["id"]
-    assert generated.startswith("call_") and len(generated) == 13
-    # The result message carries the call's own (absent) id.
-    tool_msg = rig.brain.requests[1]["messages"][1]
-    assert tool_msg[2] == "" and tool_msg[1][0]["tool_use_id"] == ""
+    assert generated
+    assert outcome.tool_calls[0]["id"] == tool_msg[2] == tool_msg[1][0]["tool_use_id"] == generated
+
+
+async def test_a_new_call_can_reuse_a_provider_id_from_the_input_history() -> None:
+    history = [
+        BrainMessage(role="assistant", content=[
+            {"type": "tool_use", "id": "c1", "name": "a", "input": {"n": 1}},
+        ]),
+        BrainMessage(role="tool", content="first", tool_call_id="c1", name="a"),
+        BrainMessage(role="user", content="check again"),
+    ]
+    rig = _Rig(
+        [_tool_round(_call("a", "c1", {"n": 2})), _text("done")],
+        [_Tool("a")],
+    )
+
+    await rig.run(history, user_utterance="check again")
+
+    assert [args for _, args, _ in rig.executor.calls] == [{"n": 2}]
+    initial, replay = (request["messages"] for request in rig.brain.requests)
+    assert replay[:3] == initial
+    call, result = replay[3:]
+    new_id = call[1][0]["id"]
+    assert new_id and new_id != "c1"
+    assert result[2] == result[1][0]["tool_use_id"] == new_id
 
 
 async def test_thought_signature_is_replayed_verbatim() -> None:

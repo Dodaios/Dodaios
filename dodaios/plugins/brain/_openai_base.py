@@ -18,6 +18,7 @@ import httpx
 
 from dodaios.brain.stream_markup import StreamMarkupFilter
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
+from dodaios.core.tool_call_ids import reserve_tool_call_id
 from dodaios.core.tools_rejection import tools_rejection_hint
 
 from . import _agent_profile
@@ -752,7 +753,8 @@ async def stream_complete(
         raise RuntimeError("openai stream creation retry loop exhausted")
     def _completed_calls() -> list[dict[str, Any]]:
         calls = []
-        for position, (key, buf) in enumerate(tool_buffer.items()):
+        round_ids: set[str] = set()
+        for buf in tool_buffer.values():
             try:
                 parsed = json.loads(buf["arguments"]) if buf["arguments"] else {}
             except json.JSONDecodeError as exc:
@@ -761,9 +763,8 @@ async def stream_complete(
                 ) from exc
             if not isinstance(parsed, dict):
                 raise ValueError("The provider returned non-object tool arguments.")
-            fallback_id = f"call_{key}" if isinstance(key, int) else f"call_{position}"
             calls.append({
-                "id": buf["id"] or fallback_id,
+                "id": reserve_tool_call_id(buf["id"], round_ids),
                 "name": reverse_name_map.get(buf["name"], buf["name"]),
                 "input": parsed,
             })

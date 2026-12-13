@@ -188,6 +188,10 @@ export function CostsView() {
   const seat = totals?.subscription_usd ?? 0;
   const billed = Math.max(0, (totals?.cost_usd ?? 0) - seat);
   const perDay = billed / Math.max(1, rangeMs / 86_400_000);
+  const hasGap = (totals?.gap_tokens ?? 0) > 0 || (totals?.gap_entries ?? 0) > 0;
+  // Hide archived legacy agents and omit the panel when no active sub-agents exist.
+  const activeAgentRows = useMemo(() => (data?.by_agent ?? []).filter((r) => r.lead || !r.archived), [data?.by_agent]);
+  const showAgentPanel = activeAgentRows.some((r) => !r.lead) || filters.agents.length > 0;
 
   // A day report replaces the section rather than sitting inside it: it is
   // the same question at a different grain, and two scrollers on one screen
@@ -439,23 +443,23 @@ export function CostsView() {
                 : formatExact(totals?.gap_entries ?? 0)
             }
             hint={
-              (totals?.gap_tokens ?? 0) > 0
+              hasGap
                 ? fill(t("costs_view.stat_gap_hint"), {
                     entries: formatExact(totals?.gap_entries ?? 0),
                   })
                 : t("costs_view.stat_gap_none")
             }
-            tone={(totals?.gap_tokens ?? 0) > 0 ? "warn" : "ok"}
+            tone={hasGap ? "warn" : "ok"}
             loading={summary.isLoading}
           />
         </div>
 
-        {/* Who spent it: the assistant itself and each of its agents.
-            Held back while a backend from before `by_agent` answers: an
-            empty list there would claim no agent spent anything. */}
-        {summary.isLoading || data?.by_agent ? (
+        {/* Who spent it: the assistant itself and each active agent.
+            Omitted when no active sub-agents exist so deleted legacy agents
+            do not clutter the billing view. */}
+        {showAgentPanel ? (
           <AgentSpendPanel
-            rows={data?.by_agent ?? []}
+            rows={activeAgentRows}
             active={filters.agents}
             onToggle={(id) => toggle("agents", id)}
             money={money}
@@ -839,6 +843,18 @@ function ActiveFilterChips({
 // Breakdown table
 // ---------------------------------------------------------------------------
 
+function TokenCells({ row }: { row: Pick<CostBucket, "tokens_in" | "tokens_cached" | "tokens_out"> }) {
+  return (
+    <>
+      {[row.tokens_in, row.tokens_cached, row.tokens_out].map((count, i) => (
+        <Cell key={i} align="right" muted>
+          <span className="tabular-nums" title={formatExact(count)}>{formatTokensOrNone(count)}</span>
+        </Cell>
+      ))}
+    </>
+  );
+}
+
 function BreakdownTable({
   rows,
   dimension,
@@ -860,6 +876,7 @@ function BreakdownTable({
     { id: "share", label: t("costs_view.col_share"), width: "170px" },
     { id: "cost", label: t("costs_view.col_cost"), width: "110px", align: "right" },
     { id: "in", label: t("costs_view.tokens_in"), width: "92px", align: "right" },
+    { id: "cached", label: t("costs_view.tokens_cached"), width: "92px", align: "right" },
     { id: "out", label: t("costs_view.tokens_out"), width: "92px", align: "right" },
     { id: "calls", label: t("costs_view.col_calls"), width: "80px", align: "right" },
   ];
@@ -949,16 +966,7 @@ function BreakdownTable({
             <Cell align="right">
               <span className="font-medium tabular-nums text-foreground">{money(row.cost_usd)}</span>
             </Cell>
-            <Cell align="right" muted>
-              <span className="tabular-nums" title={formatExact(row.tokens_in)}>
-                {formatTokensOrNone(row.tokens_in)}
-              </span>
-            </Cell>
-            <Cell align="right" muted>
-              <span className="tabular-nums" title={formatExact(row.tokens_out)}>
-                {formatTokensOrNone(row.tokens_out)}
-              </span>
-            </Cell>
+            <TokenCells row={row} />
             <Cell align="right" muted>
               <span className="tabular-nums">{formatExact(row.entries)}</span>
             </Cell>
@@ -976,6 +984,9 @@ const ROLE_KEYS: Record<string, true> = {
   pipeline: true,
   agent: true,
   worker: true,
+  stt: true,
+  tts: true,
+  background: true,
 };
 
 // ---------------------------------------------------------------------------
@@ -1865,21 +1876,7 @@ function DayModelsTable({
             <Cell align="right" muted>
               <span className="tabular-nums">{formatExact(row.entries)}</span>
             </Cell>
-            <Cell align="right" muted>
-              <span className="tabular-nums" title={formatExact(row.tokens_in)}>
-                {formatTokensOrNone(row.tokens_in)}
-              </span>
-            </Cell>
-            <Cell align="right" muted>
-              <span className="tabular-nums" title={formatExact(row.tokens_cached)}>
-                {formatTokensOrNone(row.tokens_cached)}
-              </span>
-            </Cell>
-            <Cell align="right" muted>
-              <span className="tabular-nums" title={formatExact(row.tokens_out)}>
-                {formatTokensOrNone(row.tokens_out)}
-              </span>
-            </Cell>
+            <TokenCells row={row} />
             <Cell align="right">
               <span className="font-medium tabular-nums text-foreground">
                 {money(row.cost_usd)}
@@ -1912,7 +1909,7 @@ function TokenSplitBar({
   const parts = [
     { id: "tokens_in", value: tokensIn, color: "hsl(199 90% 62%)" },
     { id: "tokens_cached", value: tokensCached, color: "hsl(268 72% 68%)" },
-    { id: "tokens_out", value: tokensOut, color: "hsl(var(--primary))" },
+    { id: "tokens_out", value: tokensOut, color: "hsl(152 58% 52%)" },
   ];
   const total = parts.reduce((sum, p) => sum + p.value, 0);
 

@@ -289,9 +289,15 @@ def authorize_key_command(public_key: str) -> str:
     keys = "~/.ssh/authorized_keys"
     return (
         f"umask 077 && mkdir -p ~/.ssh && touch {keys} && "
-        f"(grep -qxF {quoted} {keys} || "
-        f'{{ if [ -s {keys} ] && [ -n "$(tail -c 1 {keys})" ]; then echo >> {keys}; fi; '
-        f"printf '%s\\n' {quoted} >> {keys}; }}) && "
+        # Compare complete lines in the shell. A failed external search must
+        # never be mistaken for a missing entry. Keep an unterminated last line.
+        f"(wanted={quoted}; cr=$(printf '\\r'); "
+        'while IFS= read -r line || [ -n "$line" ]; do '
+        '[ "$line" = "$wanted" ] || [ "$line" = "$wanted$cr" ] || continue; '
+        'exit 0; '
+        f'done < {keys} || exit 1; '
+        f'if [ -s {keys} ] && [ -n "$(tail -c 1 {keys})" ]; then echo >> {keys}; fi; '
+        f'printf "%s\\n" "$wanted" >> {keys}) && '
         f"chmod 700 ~/.ssh && chmod 600 {keys}"
     )
 

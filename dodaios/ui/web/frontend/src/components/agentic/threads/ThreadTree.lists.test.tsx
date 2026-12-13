@@ -129,6 +129,51 @@ it("shows on each row what the thread is doing, from the session itself", () => 
   expect(within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working")).toBeTruthy();
 });
 
+it("keeps a pinned question visible alongside actions until it is answered", () => {
+  const waiting = session("ask", "Choose a name", "p1", 1, { running: true, pending_questions: ["q"] });
+  useThreadChatStore.setState({ sessions: [waiting] });
+  useIdeThreadsStore.setState({ pinned: { ask: 1 } });
+  render(<ThreadTree />);
+  const row = screen.getByTestId("thread-pinned-row-ask");
+  fireEvent.mouseEnter(row);
+  const mark = row.querySelector('[data-status="question"]');
+  expect(mark).toBeTruthy();
+  expect(mark?.parentElement?.className).not.toContain("hidden");
+  expect(row.querySelector('[data-status="running"]')).toBeNull();
+  act(() => useThreadChatStore.setState({ sessions: [{ ...waiting, pending_questions: [] }] }));
+  expect(row.querySelector('[data-status="question"]')).toBeNull();
+  expect(row.querySelector('[data-status="running"]')).toBeTruthy();
+});
+
+it("surfaces older deferred questions and marks a collapsed project until answered", () => {
+  const recent = Array.from({ length: 22 }, (_, i) => session("r" + i, "Recent " + i, "p1", i));
+  const waiting = session("older", "Choose a file", "p1", 90, { needs: "question" });
+  useThreadChatStore.setState({ sessions: [...recent, waiting] });
+  render(<ThreadTree />);
+  expect(screen.getByTestId("thread-row-older").querySelector('[data-status="question"]')).toBeTruthy();
+  expect(screen.getByText("Show 19 more")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const header = screen.getByTestId("thread-project-header-p1");
+  expect(header.querySelector('[data-status="question"]')).toBeTruthy();
+  act(() => useThreadChatStore.setState({ sessions: [...recent, { ...waiting, needs: "" }] }));
+  expect(header.querySelector('[data-status="question"]')).toBeNull();
+});
+
+it("shows the question mark for deferred end-of-turn jarvis-ask questions and keeps it visible when the row is focused", () => {
+  useThreadChatStore.setState({
+    sessions: [
+      session("deferred-ask", "Waiting on confirmation", "p1", 1, { running: false, pending_questions: [], needs: "question" }),
+    ],
+  });
+  render(<ThreadTree />);
+  const row = screen.getByTestId("thread-row-deferred-ask");
+  const mark = row.querySelector('[data-status="question"]');
+  expect(mark).toBeTruthy();
+  // Clicking the row to open it focuses the row button; the status slot must not hide on focus-within.
+  expect(mark?.parentElement?.className).not.toContain("group-focus-within/thread:hidden");
+  expect(screen.getByTestId("thread-actions-deferred-ask").className).not.toContain("group-focus-within/thread:");
+});
+
 it("opens a thread in the main area from any page, and marks it only while it is on screen", () => {
   render(<ThreadTree />);
   expect(useEventStore.getState().activeSection).toBe("chats");

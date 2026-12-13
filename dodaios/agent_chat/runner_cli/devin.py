@@ -9,6 +9,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit, urlunsplit
 
 from dodaios import __version__, devin_auth
+from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.devin_acp import DevinAcpTurn, DevinThreadSettings
 from dodaios.agent_chat.devin_gates import (
@@ -24,6 +25,7 @@ from dodaios.agent_chat.runner_cli.base import (
     CliPlan,
     CliUnavailable,
     _behind_shim,
+    _identity_message,
 )
 from dodaios.workspace import devin_cli
 from dodaios.workspace.devin_cli import resolve_devin_binary
@@ -173,6 +175,7 @@ def plan_devin(
     resume: str | None,
     turn_id: str,
     thread: DevinThreadSettings,
+    identity: dodaios_harness.Identity | None = None,
     **_: Any,
 ) -> CliPlan:
     """Describe one local ACP turn without starting the CLI while planning."""
@@ -183,6 +186,7 @@ def plan_devin(
             "Devin's own handoff is not verified yet. Switch this thread to Devin Cloud "
             "to continue there with the conversation so far."
         )
+    prompt = _identity_message("devin-cli", prompt, identity, resume)
     acp = DevinAcpTurn(
         turn_id=turn_id,
         cwd=str(cwd),
@@ -202,12 +206,14 @@ def plan_devin_cloud(
     resume: str | None,
     turn_id: str,
     thread: DevinThreadSettings,
+    identity: dodaios_harness.Identity | None = None,
     **_: Any,
 ) -> CliPlan:
     """Describe one turn relayed to a cloud session."""
     folder = getattr(thread, "folder", lambda: "")()
     if resume is None and folder and not prompt.startswith("/"):
         prompt = _repository_note(Path(folder)) + prompt
+    prompt = _identity_message("devin-cloud-cli", prompt, identity, resume)
     acp = DevinAcpTurn(
         turn_id=turn_id,
         cwd=str(cwd),

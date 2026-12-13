@@ -114,6 +114,7 @@ PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     "gemini-4-hydrogen": (1.50, 7.50),
     "gemini-4-carbon": (2.0, 10.0),
     "gemini-4-argon": (2.0, 10.0),
+    "gemini-4-argon-trial": (2.0, 10.0),
     # Live API models — TEXT rates; audio rates live in
     # REALTIME_AUDIO_PRICING_USD_PER_MTOK below.
     "gemini-4-live": (0.75, 4.50),

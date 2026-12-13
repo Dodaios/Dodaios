@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,10 +15,12 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat import runner_api
 from dodaios.agent_chat.catalog import rows_for
+from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService, SessionBusy
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.core.protocols import BrainDelta, BrainRequest
 from dodaios.core.response_style import CONVERSATIONAL_RESPONSE_STYLE
+from dodaios.plugins.brain._openai_base import _to_openai_messages
 from dodaios.ui.web.agent_chat_routes import router
 
 
@@ -121,6 +124,80 @@ async def _drain(q: asyncio.Queue, until_kind: str, budget_s: float = 5.0) -> li
         out.append(ev)
         if ev["kind"] == until_kind:
             return out
+
+
+async def test_api_tool_ids_stay_paired_after_reopening_the_conversation(
+    tmp_path: Path, scripted,
+) -> None:
+    def read(target: str, call_id: str) -> BrainDelta:
+        return BrainDelta(tool_call={
+            "id": call_id, "name": "Read", "input": {"file_path": f"{target}.txt"},
+        })
+
+    targets = ("alpha", "beta", "gamma", "delta")
+    for target in targets:
+        (tmp_path / f"{target}.txt").write_text(f"payload for {target}", encoding="utf-8")
+    done = [BrainDelta(content="Done.", finish_reason="stop")]
+    scripted.script = [
+        [read("alpha", "repeated"), read("beta", "repeated")], done,
+        [read("gamma", "repeated"), read("delta", "")], done,
+        done,
+    ]
+
+    database = tmp_path / "events.sqlite"
+    store = AgentChatStore(database)
+    session = store.create_session(provider="fakeprov", model="m", effort="", cwd=str(tmp_path))
+    store.close()
+    session_id = session.session_id
+
+    async def no_approval(*args: Any) -> str:
+        pytest.fail("A file read should not request approval")
+
+    async def run_turn(prompt: str, turn_id: str) -> list[dict[str, Any]]:
+        reopened = AgentChatStore(database)
+        try:
+            async def emit(event: dict[str, Any]) -> None:
+                reopened.append_event(session_id, event)
+
+            history = reopened.list_events(session_id)
+            reopened.append_event(session_id, make_event("user_message", {"text": prompt}))
+            await runner_api.run_api_turn(runner_api.TurnHandle(
+                session=session, turn_id=turn_id, emit=emit,
+                request_approval=no_approval, cancel=asyncio.Event(), history=history,
+            ), prompt)
+            stored = reopened.list_events(session_id)
+            assert stored[-1]["kind"] == "turn_finished"
+            assert stored[-1]["payload"]["status"] == "done"
+            return stored
+        finally:
+            reopened.close()
+
+    await run_turn("Read the first two files.", "t1")
+    await run_turn("Read the next two files.", "t2")
+    events = await run_turn("Summarize.", "t3")
+    assert len(scripted.seen) == 5
+
+    calls = [e["payload"] for e in events if e["kind"] == "tool_call"]
+    ids = [call["call_id"] for call in calls]
+    assert len(set(ids)) == 4 and all(ids)
+    assert [call["input"]["file_path"] for call in calls] == [f"{t}.txt" for t in targets]
+    results = [e["payload"] for e in events if e["kind"] == "tool_result"]
+    outputs = [result["output"] for result in results]
+    assert [(r["turn_id"], r["call_id"]) for r in results] == [
+        (c["turn_id"], c["call_id"]) for c in calls
+    ]
+    for target, output in zip(targets, outputs, strict=True):
+        assert f"payload for {target}" in output
+    # The second turn's synthesis and the reopened third turn replay the same pairs.
+    for request in scripted.seen[-2:]:
+        wire = _to_openai_messages(request.messages, None)
+        wire_calls = [call for msg in wire for call in msg.get("tool_calls", [])]
+        assert [(call["id"], json.loads(call["function"]["arguments"])) for call in wire_calls] == [
+            (call["call_id"], call["input"]) for call in calls
+        ]
+        assert [(m["tool_call_id"], m["content"]) for m in wire if m["role"] == "tool"] == list(
+            zip(ids, outputs, strict=True)
+        )
 
 
 def test_turn_streams_text_runs_a_tool_and_asks_for_approval(tmp_path: Path, scripted):

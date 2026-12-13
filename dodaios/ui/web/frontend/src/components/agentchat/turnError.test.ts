@@ -160,9 +160,20 @@ describe("turnErrorView for runtime failures", () => {
     for (const locale of [en, de, es, pt, zh]) {
       const block = (locale as { thread_turn: { technical_details: string; errors: Record<string, string> } }).thread_turn;
       expect(block.technical_details?.length).toBeGreaterThan(2);
-      for (const key of ["runtime_updating", "still_starting", "app_restarted", "the_agent"]) expect(block.errors[key]?.length).toBeGreaterThan(1);
+      for (const key of ["runtime_updating", "still_starting", "app_restarted", "missing_workdir", "the_agent"]) expect(block.errors[key]?.length).toBeGreaterThan(1);
       for (const key of ["stall", "stall_local"]) expect(block.errors[key]).toMatch(/\{runtime\}[\s\S]*\{minutes\}|\{minutes\}[\s\S]*\{runtime\}/);
       for (const key of ["internal", "crashed"]) expect(block.errors[key]).toContain("{runtime}");
+    }
+  });
+
+  it("maps missing working folders and legacy WinError 267 to a clear non-retryable reason", () => {
+    for (const raw of [
+      "This thread's working folder no longer exists. Pick an existing folder or start a new thread.",
+      "Could not start codex-cli: [WinError 267] Der Verzeichnisname ist ungültig", // i18n-allow: a German Windows reports WinError 267 in its own language.
+    ]) {
+      const view = turnErrorView(raw, null, t)!;
+      expect(view.reason).toBe("T:thread_turn.errors.missing_workdir");
+      expect(view.retryable).toBe(false);
     }
   });
 });

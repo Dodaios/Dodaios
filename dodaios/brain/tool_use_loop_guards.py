@@ -53,8 +53,10 @@ class _RunState:
     messages: list[BrainMessage]
     tools_payload: list[dict[str, Any]]
     final_agg: StreamingAggregate
+    used_call_ids: set[str]
     ack_attempted: bool = False
     deadline_forced: bool = False
+    # Provider ids seen during this run, separate from the ids in replayed history.
     seen_call_ids: set[str] = field(default_factory=set)
     tool_log: list[ToolRecord] = field(default_factory=list)
     verify_rounds: int = 0

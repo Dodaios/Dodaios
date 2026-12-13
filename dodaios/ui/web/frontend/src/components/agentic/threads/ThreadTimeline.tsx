@@ -31,7 +31,7 @@ import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
-import { MagicWordText } from "./MagicWordText";
+import { MagicWordText, SentTextWithPullRequests } from "./MagicWordText";
 import { CodingAgentLink } from "./CodingAgentLink";
 import { splitThreadLinks } from "./threadMentions";
 import { projectPath, splitPath } from "./threadPaths";
@@ -596,18 +596,18 @@ export const MagicWords = createContext(false);
 /** Whether this thread's agent reads slash commands, so a sent `/goal` shows in the command blue. */
 export const SlashCommands = createContext(false);
 
-/** A sent message naming other threads: each as that thread's link, inside the sentence. */
+/** A sent message naming other threads or pull requests: each as an inline link. */
 function SentWithThreads({ text, magic }: { text: string; magic: boolean }) {
   return <>{splitThreadLinks(text).map((part, index) => "sessionId" in part
     ? <CodingAgentLink key={index} threadRef={part.sessionId} label={part.label} words={part.label} />
-    : <MagicWordText key={index} text={part.text} magic={magic} />)}</>;
+    : <SentTextWithPullRequests key={index} text={part.text} magic={magic} />)}</>;
 }
 
 function UserBubble({ item }: { item: UserItem }) {
   const t = useT();
   const magic = useContext(MagicWords);
   const command = useContext(SlashCommands) ? sentCommandSpan(item.text) : null;
-  const threadLinked = splitThreadLinks(item.text).some((part) => "sessionId" in part);
+  const threadLinked = splitThreadLinks(item.text).some((part) => "sessionId" in part) || /\]\(https:\/\/github\.com\/[^)\s]+\/pull\/[1-9]\d*\)/.test(item.text);
   const menuRef = useMessageMenu(item.text);
   return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">

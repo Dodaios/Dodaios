@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { Keyboard, Loader2, Mic, Paperclip, Sparkles } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { releaseHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
+import {
+  formatPullRequestPlainText,
+  insertTextAtSelection,
+  type PullRequestDragPayload,
+} from "@/components/agentic/threads/prMentions";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
@@ -51,11 +56,27 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
     (message: string, severity: "warning" | "error") => pushToast(severity, message),
     [pushToast],
   );
+  const onDropPullRequest = useCallback(
+    (pr: PullRequestDragPayload) => {
+      const box = inputRef.current;
+      const placed = insertTextAtSelection(
+        value,
+        formatPullRequestPlainText(pr),
+        box?.selectionStart ?? null,
+        box?.selectionEnd ?? null,
+      );
+      setValue(placed.text);
+      box?.focus();
+      requestAnimationFrame(() => box?.setSelectionRange(placed.caret, placed.caret));
+    },
+    [value],
+  );
   const files = useChatAttachments(
     { sessionId: null, voiceSessionId: composerSession ?? undefined,
       cwd: "", provider: "", surface: "jarvis" },
     onAttachProblem,
     { owner: useHomeStore, key: composerSession ?? "pending-voice" },
+    onDropPullRequest,
   );
 
   useEffect(() => {
@@ -119,7 +140,7 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
     <div className="flex flex-col gap-1.5" data-testid="voice-composer" data-active={active || undefined}>
       <div data-tour="voice-bar"
         className={cn("rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
-          files.dragging && "border-primary")}>
+          (files.dragging || files.prDragging) && "border-primary")}>
         <div className="flex items-center gap-1">
           {onExit && (
             <button type="button" onClick={() => active ? inputRef.current?.focus() : onExit()}

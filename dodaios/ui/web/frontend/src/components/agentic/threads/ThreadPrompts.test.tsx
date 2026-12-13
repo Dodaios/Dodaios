@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   fetchProviderHealth: vi.fn(),
   fetchAgentChatSessions: vi.fn(),
   answerAgentChatQuestion: vi.fn(),
+  submitAgentChatQuestion: vi.fn(),
+  touchAgentChatQuestion: vi.fn(),
   resolveAgentChatPlan: vi.fn(),
   resolveAgentChatApproval: vi.fn(),
   patchAgentChatSession: vi.fn(),
@@ -92,6 +94,8 @@ beforeEach(() => {
   api.fetchProviderHealth.mockReset().mockResolvedValue([]);
   api.fetchAgentChatSessions.mockReset().mockResolvedValue([]);
   api.answerAgentChatQuestion.mockReset().mockResolvedValue(undefined);
+  api.submitAgentChatQuestion.mockReset().mockResolvedValue(undefined);
+  api.touchAgentChatQuestion.mockReset().mockResolvedValue(undefined);
   api.resolveAgentChatPlan.mockReset().mockResolvedValue(undefined);
   api.resolveAgentChatApproval.mockReset().mockResolvedValue(undefined);
   api.patchAgentChatSession.mockReset().mockImplementation(async (_sid: string, body: Partial<AgentChatSession>) => sessionRow(body));
@@ -137,6 +141,80 @@ describe("a coding agent's questions and plans in a thread", () => {
     expect(screen.getByTestId("thread-question").textContent).toContain("Reload the Dev app?");
     await act(async () => { fireEvent.click(screen.getByText("Yes")); });
     expect(api.answerAgentChatQuestion).toHaveBeenCalledWith("s1", "q-new", 0, { optionIndex: 0 });
+  });
+
+  it("lets the person step back in a multi-question series and change an earlier pick before submitting", async () => {
+    await openThread();
+    feed([
+      ["turn_finished", { turn_id: "t1", status: "done", duration_ms: 1000 }],
+      ["question_required", {
+        turn_id: "t1",
+        question_id: "q-multi",
+        deferred: true,
+        questions: [
+          { question: "Which database?", options: [{ label: "SQLite" }, { label: "Postgres" }] },
+          { question: "Which language?", options: [{ label: "English" }, { label: "German" }] },
+        ],
+      }],
+    ]);
+    expect(screen.getByTestId("thread-question").textContent).toContain("Which database?");
+    expect(screen.queryByTestId("thread-question-back")).toBeNull();
+
+    // Pick SQLite by mistake on question 1: advances locally to question 2 without sending yet.
+    fireEvent.click(screen.getByText("SQLite"));
+    expect(api.answerAgentChatQuestion).not.toHaveBeenCalled();
+    expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
+    expect(screen.getByTestId("thread-question").textContent).toContain("Which language?");
+    expect(screen.getByTestId("thread-question-back")).toBeTruthy();
+
+    // Go back to question 1: SQLite is highlighted, and Next is available.
+    fireEvent.click(screen.getByTestId("thread-question-back"));
+    expect(screen.getByTestId("thread-question").textContent).toContain("Which database?");
+    expect(screen.getByText("SQLite").closest("button")?.getAttribute("data-selected")).toBe("true");
+    expect(screen.getByTestId("thread-question-next")).toBeTruthy();
+
+    // Change the pick to Postgres: advances to question 2, then picking German submits both at once.
+    fireEvent.click(screen.getByText("Postgres"));
+    expect(screen.getByTestId("thread-question").textContent).toContain("Which language?");
+    await act(async () => { fireEvent.click(screen.getByText("German")); });
+    expect(api.submitAgentChatQuestion).toHaveBeenCalledWith("s1", "q-multi", [
+      { option_index: 1 },
+      { option_index: 1 },
+    ]);
+    expect(api.answerAgentChatQuestion).not.toHaveBeenCalled();
+  });
+
+  it("keeps a typed custom answer when stepping back and lets Next return forward", async () => {
+    await openThread();
+    feed([
+      ["turn_finished", { turn_id: "t1", status: "done", duration_ms: 1000 }],
+      ["question_required", {
+        turn_id: "t1",
+        question_id: "q-custom",
+        deferred: true,
+        questions: [
+          { question: "Which database?", options: [{ label: "SQLite" }, { label: "Postgres" }] },
+          { question: "Which language?", options: [{ label: "English" }, { label: "German" }] },
+        ],
+      }],
+    ]);
+    const input = screen.getByPlaceholderText("Or type your own answer") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "DuckDB" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(screen.getByTestId("thread-question").textContent).toContain("Which language?");
+
+    // Step back: the previously typed answer is pre-filled in the input.
+    fireEvent.click(screen.getByTestId("thread-question-back"));
+    expect((screen.getByPlaceholderText("Or type your own answer") as HTMLInputElement).value).toBe("DuckDB");
+
+    // Step forward again with Next without re-submitting question 1, then answer question 2.
+    fireEvent.click(screen.getByTestId("thread-question-next"));
+    expect(screen.getByTestId("thread-question").textContent).toContain("Which language?");
+    await act(async () => { fireEvent.click(screen.getByText("English")); });
+    expect(api.submitAgentChatQuestion).toHaveBeenCalledWith("s1", "q-custom", [
+      { text: "DuckDB" },
+      { option_index: 0 },
+    ]);
   });
 
   it("offers to build a finished plan in the agent's build mode", async () => {

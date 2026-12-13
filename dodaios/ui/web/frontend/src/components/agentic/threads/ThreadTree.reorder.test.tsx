@@ -68,7 +68,7 @@ beforeEach(() => {
   useIdeProjectsStore.setState({ projects: [project("p1"), project("p2")], activeWorkspaceId: null, viewLive: true });
   useIdeThreadsStore.setState({
     layout: "threads", selection: { projectId: "p1", sessionId: null },
-    projectOf: {}, seen: {}, archived: {}, threadOrder: {}, split: [],
+    projectOf: {}, seen: {}, archived: {}, threadOrder: {}, threadOrderAt: {}, split: [],
   });
   useThreadChatStore.setState({
     sessions: [session("first", 0), session("second", 1), session("third", 2), session("other", 0, "p2")],
@@ -93,13 +93,20 @@ it("drops chats before or after each other across dates and persists the resulti
   expect(screen.queryByTestId("thread-day-line")).toBeNull();
   expect(JSON.parse(localStorage.getItem(ORDER_KEY) ?? "{}")).toEqual({ p1: ["second", "third", "first"] });
 
+  // A thread prompted after the manual reorder jumps straight to the top, even if it was placed at the bottom before.
   act(() => useThreadChatStore.setState({
     sessions: [session("new", 0), session("first", -1), session("second", 1), session("third", 2)],
   }));
   // Four threads fold at three until "Show more" opens the next stage.
-  expect(rows()).toEqual(["new", "second", "third"]);
+  expect(rows()).toEqual(["first", "new", "second"]);
   fireEvent.click(within(screen.getByTestId("thread-project-p1")).getByText("Show 1 more"));
-  expect(rows()).toEqual(["new", "second", "third", "first"]);
+  expect(rows()).toEqual(["first", "new", "second", "third"]);
+
+  // A newer prompt on another thread moves that one to #1, keeping the previous one right below it.
+  act(() => useThreadChatStore.setState({
+    sessions: [session("new", -2), session("first", -1), session("second", 1), session("third", 2)],
+  }));
+  expect(rows()).toEqual(["new", "first", "second", "third"]);
 });
 
 it("leaves no-op drops and drops across projects alone", () => {

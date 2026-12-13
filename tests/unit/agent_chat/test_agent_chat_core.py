@@ -231,6 +231,34 @@ def test_messages_from_events_rebuilds_rounds_and_closes_dangling_calls():
     assert "cancelled" in json.dumps(msgs[-1].content)
 
 
+def test_legacy_reused_ids_pair_only_with_results_from_their_own_turn():
+    events = [
+        make_event("tool_result", {"turn_id": "trimmed", "call_id": "reused", "output": "orphan"}),
+        make_event("tool_call", {"turn_id": "cancelled", "call_id": "reused", "name": "Read"}),
+        make_event("turn_finished", {"turn_id": "cancelled", "status": "cancelled"}),
+        make_event("user_message", {"text": "Try again."}),
+        make_event("tool_call", {"turn_id": "retry", "call_id": "reused", "name": "Read"}),
+        make_event("tool_result", {"turn_id": "retry", "call_id": "reused", "output": "read"}),
+        make_event("tool_call", {"turn_id": "retry", "call_id": "", "name": "Ls"}),
+        make_event("tool_result", {"turn_id": "retry", "call_id": "", "output": "listed"}),
+    ]
+    for seq, event in enumerate(events, 1):
+        event["seq"] = seq
+
+    history = messages_from_events(events)
+
+    assert history == messages_from_events(events)
+    assert history[3:] == messages_from_events(events, max_events=4)
+    assert [m.role for m in history] == [
+        "assistant", "tool", "user", "assistant", "tool", "assistant", "tool",
+    ]
+    ids = [m.content[0]["id"] for m in history if m.role == "assistant"]
+    assert len(set(ids)) == 3 and all(ids)
+    assert [(m.tool_call_id, m.content) for m in history if m.role == "tool"] == [
+        (ids[0], "[cancelled before it ran]"), (ids[1], "read"), (ids[2], "listed"),
+    ]
+
+
 # ---------------------------------------------------------- CLI shapes
 
 
