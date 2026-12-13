@@ -42,6 +42,48 @@ export interface PullRequestMentionSpan {
 let activeDraggedPr: PullRequestDragPayload | null = null;
 const draggedPrListeners = new Set<() => void>();
 
+const knownPrStates = new Map<string, PullRequestDragState>();
+const prStateListeners = new Set<() => void>();
+
+function prStateKey(repo: string, number: number): string {
+  return `${repo.toLowerCase()}#${number}`;
+}
+
+/** Record live or dragged PR states so sent message chips keep the real GitHub icon and colour. */
+export function rememberPullRequestStates(
+  items: readonly { repo: string; number: number; state: PullRequestDragState }[],
+): void {
+  let changed = false;
+  for (const item of items) {
+    if (!item.repo || !Number.isInteger(item.number) || item.number <= 0) continue;
+    if (!VALID_STATES.has(item.state)) continue;
+    const key = prStateKey(item.repo, item.number);
+    if (knownPrStates.get(key) !== item.state) {
+      knownPrStates.set(key, item.state);
+      changed = true;
+    }
+  }
+  if (changed) {
+    for (const listener of prStateListeners) listener();
+  }
+}
+
+/** Last known GitHub state for `repo#number`, or null when unseen. */
+export function knownPullRequestState(repo: string, number: number): PullRequestDragState | null {
+  return knownPrStates.get(prStateKey(repo, number)) ?? null;
+}
+
+/** Subscribe to the live GitHub state of a pull request for sent chat chips. */
+export function usePullRequestState(repo: string, number: number): PullRequestDragState {
+  return useSyncExternalStore(
+    (listener) => {
+      prStateListeners.add(listener);
+      return () => { prStateListeners.delete(listener); };
+    },
+    () => knownPullRequestState(repo, number) ?? "open",
+  );
+}
+
 /** Record the pull request currently being dragged, or null when the drag ends. */
 export function setDraggedPullRequest(pr: PullRequestDragPayload | null): void {
   if (activeDraggedPr === pr) return;
@@ -70,6 +112,7 @@ export function formatPullRequestPlainText(pr: Pick<PullRequestDragPayload, "url
 
 /** Load a `DataTransfer` with one pull request for both rich composers and plain inputs. */
 export function loadPullRequestDrag(dt: DataTransfer, pr: PullRequestDragPayload): void {
+  rememberPullRequestStates([pr]);
   dt.effectAllowed = "copy";
   dt.setData(PR_DRAG_MIME, JSON.stringify(pr));
   const plain = formatPullRequestPlainText(pr);
@@ -189,7 +232,7 @@ export function linksToPullRequestMentions(text: string): { text: string; prs: P
       const unique = prs.some((row) => row.label === cleanLabel)
         ? prMentionLabel({ number, repo }, prs.map((row) => row.label))
         : cleanLabel;
-      existing = { label: unique, number, state: "open", repo, url, title: "" };
+      existing = { label: unique, number, state: knownPullRequestState(repo, number) ?? "open", repo, url, title: "" };
       prs.push(existing);
     }
     return `@${existing.label}`;
@@ -226,6 +269,7 @@ export function prepareDroppedPrMention(
   payload: PullRequestDragPayload,
   existing: readonly PullRequestMention[],
 ): { mention: PullRequestMention; isNew: boolean } {
+  rememberPullRequestStates([payload]);
   const known = existing.find((row) =>
     (payload.url && row.url === payload.url)
     || (row.repo.toLowerCase() === payload.repo.toLowerCase() && row.number === payload.number),
