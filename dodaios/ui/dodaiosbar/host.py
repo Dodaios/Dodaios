@@ -31,8 +31,8 @@ hosted surface, the parent runs the intake (the brain lives there), and the
 verdict comes back down as the ``drop_result`` command so the surface can
 confirm it visually.
 
-The host works on every OS (the parent simply only uses it where in-process
-hosting is impossible). ``JARVIS_BAR_HOST_FAKE=1`` swaps the Tk bar for an
+The Windows bar owns its own interpreter so a busy desktop cannot starve
+the Tk event loop. JARVIS_BAR_HOST_FAKE=1 swaps the real surface for an
 echo double so the full cross-process pipeline is testable without a display.
 """
 
@@ -83,6 +83,19 @@ def _call(surface: Any, name: str, *args: Any, **kwargs: Any) -> None:
     method(*args, **kwargs)
 
 
+def _deliver_level(surface: Any, msg: dict[str, Any]) -> None:
+    if "playing" in msg:
+        # The output device belongs to the parent. Expire this hint if
+        # samples stop, and clear it immediately when speech is interrupted.
+        from dodaios.audio import level_tap
+
+        if msg["playing"]:
+            level_tap.note_playing(0.35)
+        elif level_tap.playback_active():
+            level_tap.reset_playing()
+    _call(surface, "set_level", float(msg.get("level", 0.0)))
+
+
 def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
     """Apply one parent command to the surface. Returns ``False`` for ``stop``.
 
@@ -102,7 +115,7 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
     elif op == "hide":
         _call(surface, "hide")
     elif op == "set_level":
-        _call(surface, "set_level", float(msg.get("level", 0.0)))
+        _deliver_level(surface, msg)
     elif op == "set_muted":
         _call(surface, "set_muted", bool(msg.get("muted", False)))
     elif op == "set_language":
@@ -390,6 +403,8 @@ def _wire_surface_events(surface: Any) -> None:
     # setters. Wiring both is safe because each surface invokes only the
     # callback contract it implements.
     _call(surface, "set_on_voice_action", _emit_voice_action)
+    if hasattr(type(surface), "set_position_sink"):
+        surface.set_position_sink(lambda x, y, rel: emit("position", x=x, y=y, rel=rel))
     _call(surface, "set_on_talk", lambda: emit("talk"))
     _call(surface, "set_on_hangup", lambda: emit("hangup"))
     # The close-X while DICTATING: the recording is ended in the parent, where
