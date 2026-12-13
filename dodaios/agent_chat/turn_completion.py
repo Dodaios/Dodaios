@@ -19,6 +19,7 @@ from dodaios.brain.loop_control import ToolRecord
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 
 from .events import make_event
+from .progress_caption import GUIDE, ProgressCaption
 from .questions import CANCELLED, MAX_ASKS_PER_TURN, for_agent
 from .secret_requests import asks_for_secret, claims_stored_secret
 from .task_recovery import ToolRecovery, blocks_automatic_recovery
@@ -145,6 +146,9 @@ class TurnCompletion:
         # without the society-only guards (credential field, background promises,
         # question cards).
         self.lead = lead
+        self._progress = ProgressCaption(handle.output_language) if lead else None
+        if lead:
+            handle.progress_guide = GUIDE
         self.tool_log: list[ToolRecord] = []
         self.claim_corrected = False
         self.language_corrected = False
@@ -167,18 +171,26 @@ class TurnCompletion:
         self.background_unregistered = False
         self.background_tasks: set[str] = set()
 
+    def _record_finish(self, event: dict[str, Any], payload: dict[str, Any]) -> None:
+        self.finish_event = event
+        for key, value in (payload.get("usage") or {}).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                self.usage[key] = self.usage.get(key, 0) + value
+            else:
+                self.usage[key] = value
+        if isinstance(payload.get("cost_usd"), (int, float)):
+            self.cost = (self.cost or 0) + payload["cost_usd"]
+
     async def emit(self, event: dict[str, Any]) -> None:
+        if self._progress is not None:
+            public = self._progress.filter_event(event)
+            if public is None:
+                return
+            event = public
         payload = event.get("payload") or {}
         kind = event.get("kind")
         if kind == "turn_finished":
-            self.finish_event = event
-            for key, value in (payload.get("usage") or {}).items():
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    self.usage[key] = self.usage.get(key, 0) + value
-                else:
-                    self.usage[key] = value
-            if isinstance(payload.get("cost_usd"), (int, float)):
-                self.cost = (self.cost or 0) + payload["cost_usd"]
+            self._record_finish(event, payload)
             return  # The service publishes one final event when work actually stops.
         self.receipts.observe(event)
         if kind == "assistant_text":

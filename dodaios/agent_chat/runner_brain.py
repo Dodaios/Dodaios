@@ -652,7 +652,9 @@ async def run_brain_turn(
             return
     from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
 
-    system_extra = "\n\n".join(filter(None, (system_extra, DRAFT_PROTOCOL)))
+    system_extra = "\n\n".join(
+        filter(None, (system_extra, DRAFT_PROTOCOL, handle.progress_guide))
+    )
     override = build_override(
         session,
         brain,

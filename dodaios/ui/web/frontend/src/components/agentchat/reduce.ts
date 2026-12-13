@@ -135,6 +135,8 @@ export interface ToolBlock {
   kind: "tool";
   callId: string;
   name: string;
+  /** Public model caption, never derived from tool arguments or a trace. */
+  progressCaption?: string;
   input: unknown;
   output: string | null;
   isError: boolean;
@@ -1267,6 +1269,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               callId,
               name: str(p.name),
               input: p.input,
+              ...(!agentId && typeof p.progress_caption === "string" &&
+                /^[\p{L}\p{M} -]{2,32}$/u.test(p.progress_caption)
+                ? { progressCaption: p.progress_caption } : {}),
               output: null,
               isError: false,
               durationMs: null,
@@ -1287,6 +1292,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(ex?.question ? { question: ex.question } : {}),
             ...(ex?.credential ? { credential: ex.credential } : {}),
             ...(ex?.subagent ? { subagent: ex.subagent } : {}),
+            ...(ex?.progressCaption ? { progressCaption: ex.progressCaption } : {}),
             ...receiptOf(p.receipt),
             kind: "tool",
             callId,
