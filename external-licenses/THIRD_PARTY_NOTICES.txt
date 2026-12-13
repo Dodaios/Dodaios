@@ -838,7 +838,7 @@ https://polyhaven.com/a/boulder_01
 https://polyhaven.com/license
 surfaces.json records the individual sources and SHA-256 digests.
 
-Package records SHA256 5691fb3aedbf3f20f99dfb2a0341dc882afab3027a1da5ec929c01b77e358682
+Package records SHA256 f9af924b6917007fd5cf268c9b75ce00bd944e6ae5f4c0cfa0ab898544176893
 ======== SHA256 0028aa4763a8a0b09ca4c68d585263474cf9aaa6ec69ffbef3a31a9eccdd3b91
 pypi:oauthlib@3.3.1
 --------
@@ -27821,6 +27821,7 @@ pypi:torch@2.13.0
 pypi:torch@2.14.1
 pypi:tzdata@2026.3
 pypi:uritemplate@4.2.0
+pypi:uv@0.11.19
 pypi:watchdog@6.0.0
 pypi:yarl@1.24.5
 pypi:yarl@1.25.1
@@ -39775,6 +39776,31 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+======== SHA256 860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c
+pypi:uv@0.11.19
+--------
+MIT License
+
+Copyright (c) 2025 Astral Software Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ======== SHA256 869c30f368eb08735e779027b9f4bc9fea2f39624351856aebe42741f0bc0884
 npm:orderedmap@2.1.1

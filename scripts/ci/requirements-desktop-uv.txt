@@ -1,0 +1,7 @@
+# Bootstrap install_locked.py with the uv version in .github/actions/install-locked.
+# PyPI wheels in order: macOS x64, macOS arm64, Linux x64 and Windows x64.
+uv==0.11.19 \
+    --hash=sha256:a98495b9dd67287d8c1a0786f98cb037a50f0ee6c3d648572edaa7137aabc277 \
+    --hash=sha256:7fdd881cd6d80782afcf8c1d446dd15a42985167fd812b763d38ba1e4a8d944d \
+    --hash=sha256:731d9fab8db5d41590af64236d03f8069c8da665fd0f9493b85985f19c86cd90 \
+    --hash=sha256:480fc34a8d0967af6a90b3f99a6e5687cd5c6e29528de96bec04d6e305a59363
