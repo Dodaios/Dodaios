@@ -9,6 +9,7 @@ import type { Timeline } from "./reduce";
  * shows it.
  */
 export interface NoticeItem {
+  inWorkLog?: boolean;
   type: "notice";
   id: string;
   /** Latest page notice behind a node card that kept its original row. */

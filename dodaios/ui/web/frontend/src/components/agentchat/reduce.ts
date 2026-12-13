@@ -328,6 +328,8 @@ export interface SetupStep {
 }
 
 export interface TurnItem {
+  /** Connection changes travel with the work when the thread folds. */
+  networkNotices?: NoticeItem[];
   type: "turn";
   id: string;
   provider: string;
@@ -1845,7 +1847,18 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           };
         }
       }
-      return appendChatNotice(base, ev);
+      const next = appendChatNotice(base, ev);
+      if (turnId && (kind === "network_waiting" || kind === "network_resumed")) {
+        const notice = next.items[next.items.length - 1];
+        if (notice?.type === "notice" && findTurn(base.items, turnId) >= 0) {
+          // Other chat surfaces still consume the standalone notice.
+          notice.inWorkLog = true;
+          return updateTurn(next, turnId, (turn) => ({
+            ...turn, networkNotices: [...(turn.networkNotices ?? []), notice],
+          }));
+        }
+      }
+      return next;
     }
 
     default:

@@ -967,7 +967,11 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   // The agent ended its message and waits for its background tasks: the answer
   // above reads finished, so the live line says what it still waits for.
   const waitingOn = running ? turn.waitingOn ?? [] : [];
-  const extraRows = extras ?? [];
+  const network = turn.networkNotices ?? [];
+  const offline = network.at(-1)?.kind === "network_waiting";
+  const extraRows = [...(extras ?? []), ...network.map((notice) => ({
+    key: notice.id, node: quietNoticeLine(notice),
+  }))];
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (work.length > 0 || extraRows.length > 0);
@@ -1062,7 +1066,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
     {running
-      ? waitingOn.length > 0
+      ? offline ? null : waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
@@ -1135,6 +1139,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
+    if (item.inWorkLog) return null;
     const quiet = quietNoticeLine(item);
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;

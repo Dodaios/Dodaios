@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
 import type { NoticeItem, ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
@@ -464,6 +465,50 @@ describe("model fallback line", () => {
     expect(first.getAttribute("role")).toBe("note");
     expect(second.textContent).toContain("Sonnet 5.5");
     expect(second.getAttribute("role")).toBe("alert");
+  });
+});
+
+describe("network resume notices", () => {
+  it("shows a pause once in the live trace and folds both transitions with finished work", () => {
+    const live = reduceEvents(EMPTY_TIMELINE, [
+      { seq: 1, ts_ms: 1, kind: "turn_started", payload: { turn_id: "t1" } },
+      { seq: 2, ts_ms: 2, kind: "reasoning", payload: { turn_id: "t1", text: "Checking files" } },
+      { seq: 3, ts_ms: 3, kind: "notice", payload: { turn_id: "t1", kind: "network_waiting" } },
+    ]);
+    const draw = (items: typeof live.items) => <ThreadTimeline items={items} sessionId="s1" bottomInset={0} />;
+    const view = render(draw(live.items));
+    expect(screen.getByTestId("network-waiting-notice")).toBeTruthy();
+    const back = reduceEvents(live, [
+      { seq: 4, ts_ms: 4, kind: "notice", payload: { turn_id: "t1", kind: "network_resumed" } },
+    ]);
+    view.rerender(draw(back.items));
+    expect(screen.getByTestId("network-resumed-notice")).toBeTruthy();
+    const done = reduceEvents(back, [
+      { seq: 5, ts_ms: 5, kind: "turn_finished", payload: { turn_id: "t1", status: "done" } },
+    ]);
+    view.rerender(draw(done.items));
+    expect(screen.queryByTestId("network-waiting-notice")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    expect(screen.getByTestId("network-resumed-notice")).toBeTruthy();
+  });
+
+  it("renders waiting and resumed notices as quiet status pills", () => {
+    const waiting: NoticeItem = {
+      type: "notice", id: "net-1", kind: "network_waiting", text: "Connection lost — waiting for internet to return before continuing…",
+      agentName: "", agentId: "", status: "", tsMs: 1, resolved: "",
+      data: { kind: "network_waiting", runner: "claude-cli", attempt: 1 },
+    };
+    const resumed: NoticeItem = {
+      ...waiting, id: "net-2", kind: "network_resumed", text: "Internet connection is back — continuing automatically.",
+      data: { kind: "network_resumed", runner: "claude-cli", offline_seconds: 12 },
+    };
+    render(<ThreadTimeline items={[turn([{ kind: "text", id: "a", text: "Working..." }]), waiting, resumed]} sessionId="s1" bottomInset={0} />);
+    const waitEl = screen.getByTestId("network-waiting-notice");
+    const resumeEl = screen.getByTestId("network-resumed-notice");
+    expect(waitEl.getAttribute("role")).toBe("status");
+    expect(resumeEl.getAttribute("role")).toBe("status");
+    expect(waitEl.textContent).toContain("waiting for internet");
+    expect(resumeEl.textContent).toContain("continuing automatically");
   });
 });
 

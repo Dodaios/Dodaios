@@ -191,6 +191,24 @@ class _Outcome:
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
 
+    def merged_with(self, later: _Outcome) -> _Outcome:
+        """Combine usage, cost, and vendor session across a resumed run."""
+        usage = dict(self.usage)
+        for key, value in later.usage.items():
+            usage[key] = usage.get(key, 0) + value
+        cost: float | None = None
+        if self.cost_usd is not None or later.cost_usd is not None:
+            cost = (self.cost_usd or 0.0) + (later.cost_usd or 0.0)
+        return _Outcome(
+            later.status,
+            later.error,
+            usage,
+            cost,
+            later.vendor_session or self.vendor_session,
+            later.limit,
+            later.tool_error,
+        )
+
 
 def _note_lead_input(
     plan: CliPlan,
@@ -232,9 +250,7 @@ async def _turn_model_ladder(
     """Check the selected coding-thread model against the launching account's catalog."""
     model_ladder: list[str] | tuple[str, ...] | None = None
     if runner == "codex-cli" and placement is None:
-        models = await asyncio.to_thread(
-            _rc.read_codex_models, required_model=session.model
-        )
+        models = await asyncio.to_thread(_rc.read_codex_models, required_model=session.model)
         if session.model and (
             models is None or not any(row["id"] == session.model for row in models)
         ):
