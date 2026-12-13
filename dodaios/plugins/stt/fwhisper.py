@@ -491,7 +491,7 @@ def _single_window_model(base: Any) -> Any:
 
 
 @contextlib.contextmanager
-def _first_window(model: Any, detect: bool) -> Iterator[None]:
+def reuse_first_window(model: Any, detect: bool) -> Iterator[None]:
     """Keep the optimization strictly inside one locked, lazy decode."""
     if not detect or not hasattr(model, "_capture_encoding"):
         yield
@@ -1085,7 +1085,7 @@ class FasterWhisperProvider:
             )
             if single:
                 decode_opts["without_timestamps"] = True
-            with _first_window(model, effective_lang is None):
+            with reuse_first_window(model, effective_lang is None):
                 segments_iter, info = model.transcribe(
                     samples,
                     language=effective_lang,

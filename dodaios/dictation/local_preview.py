@@ -596,11 +596,11 @@ class LocalPreviewTranscriber:
         model = self._model if model is None else model
         if model is None:  # pragma: no cover — transcribe() gates on ready
             return "", "", 0.0, []
-        from dodaios.plugins.stt.fwhisper import _first_window
+        from dodaios.plugins.stt.fwhisper import reuse_first_window
 
         # Keep the detector's encoder output only through this lazy decode.
         # The worker still returns full timings for paragraph and tail checks.
-        with _first_window(model, not language):
+        with reuse_first_window(model, not language):
             segments, info = model.transcribe(
                 samples,
                 language=language,
