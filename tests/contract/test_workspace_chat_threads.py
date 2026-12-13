@@ -41,12 +41,14 @@ class ScriptedService(AgentChatService):
         self.authors: list[dict[str, str] | None] = []
         self.steps: dict[str, list[Any]] = {}
         self.hold: asyncio.Event | None = None
+        self.runner_started = asyncio.Event()
 
     async def send(self, session_id: str, text: str, *args: Any, **kwargs: Any) -> str:
         self.authors.append(kwargs.get("author"))
 
         async def runner(handle: Any, prompt: str) -> None:
             self.prompts.append((session_id, prompt))
+            self.runner_started.set()
             if self.hold is not None:
                 await self.hold.wait()
             queue = self.steps.get(session_id) or []
@@ -1613,14 +1615,16 @@ async def test_multiple_queued_prompts_on_busy_thread_execute_in_fifo_order(
     result = await create(rig)
     target = result["agents"][0]["terminal_id"]
     sid = target.removeprefix("thread:")
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(rig.service.runner_started.wait(), timeout=15)
 
     # Gate each queued turn so we prove they run strictly one-by-one in FIFO order.
     gates = [asyncio.Event(), asyncio.Event(), asyncio.Event()]
     started: list[str] = []
+    entered = [asyncio.Event() for _ in gates]
 
     async def mark_and_wait(idx: int, label: str, _handle: Any) -> None:
         started.append(label)
+        entered[idx].set()
         await gates[idx].wait()
 
     rig.service.steps[sid] = [
@@ -1658,15 +1662,19 @@ async def test_multiple_queued_prompts_on_busy_thread_execute_in_fifo_order(
     # Release initial turn -> only "first" starts.
     rig.service.hold.set()
     rig.service.hold = None
-    for idx, _label in enumerate(("first", "second", "third")):
-        for _ in range(200):
-            if started == ["first", "second", "third"][: idx + 1]:
-                break
-            await asyncio.sleep(0.01)
-        assert started == ["first", "second", "third"][: idx + 1]
-        gates[idx].set()
+    try:
+        for idx, signal in enumerate(entered):
+            await asyncio.wait_for(signal.wait(), timeout=15)
+            assert started == ["first", "second", "third"][: idx + 1]
+            assert [text for _, text in rig.service.prompts[1:]] == [
+                "First follow-up", "Second follow-up", "Third follow-up"
+            ][: idx + 1]
+            gates[idx].set()
+    finally:
+        for gate in gates:
+            gate.set()
+        await rig.settle()
 
-    await rig.settle()
     assert [prompt for _sid, prompt in rig.service.prompts] == [
         "Fix the failing tests",
         "First follow-up",
