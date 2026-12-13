@@ -61,7 +61,7 @@ REQUIREMENTS_TXT = REPO_ROOT / "requirements.txt"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 UV_LOCK = REPO_ROOT / "uv.lock"
 
-EXPECTED_UV_VERSION = "0.11.19"
+EXPECTED_UV_VERSION = "0.13.15"
 PUBLIC_PYPI = "https://pypi.org/simple"
 PYTHON_VERSIONS = ("3.11", "3.12", "3.13", "3.14")
 DEFAULT_JOBS = 4

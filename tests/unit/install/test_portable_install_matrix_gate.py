@@ -370,7 +370,7 @@ def test_uv_version_is_exact_and_missing_uv_fails(gate, monkeypatch: pytest.Monk
         "_run_command",
         lambda *args, **kwargs: gate.CommandResult(0, stdout="uv 0.11.20\n"),
     )
-    assert "0.11.19 is required" in gate._verify_uv_version()
+    assert "0.13.15 is required" in gate._verify_uv_version()
 
     monkeypatch.setattr(
         gate,
