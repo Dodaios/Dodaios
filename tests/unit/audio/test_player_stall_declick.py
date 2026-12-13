@@ -15,6 +15,8 @@ and assert on the exact PCM handed to the writer.
 from __future__ import annotations
 
 import asyncio
+import queue
+import threading
 from collections.abc import AsyncIterator
 
 import numpy as np
@@ -67,6 +69,29 @@ def _make_player(monkeypatch) -> tuple[AudioPlayer, list[np.ndarray]]:
     return player, written
 
 
+def _observe_dry_feed(player: AudioPlayer, monkeypatch) -> asyncio.Event:
+    """Wait for a real queue timeout, independent of how fast the OS schedules the writer."""
+    loop = asyncio.get_running_loop()
+    dry = asyncio.Event()
+    run_writer = player._run_stream_writer
+
+    def observe(*, work_queue, **kwargs):
+        take = work_queue.get
+
+        def observed_get(*args, **options):
+            try:
+                return take(*args, **options)
+            except queue.Empty:
+                loop.call_soon_threadsafe(dry.set)
+                raise
+
+        work_queue.get = observed_get
+        return run_writer(work_queue=work_queue, **kwargs)
+
+    monkeypatch.setattr(player, "_run_stream_writer", observe)
+    return dry
+
+
 @pytest.mark.asyncio
 async def test_stall_gap_gets_fade_out_and_fade_in(monkeypatch) -> None:
     """A mid-stream feed stall must ramp the edge down to zero and ramp the
@@ -75,9 +100,11 @@ async def test_stall_gap_gets_fade_out_and_fade_in(monkeypatch) -> None:
     player, written = _make_player(monkeypatch)
     loud = np.full(4_000, 8_000, dtype=np.int16)  # ~166 ms, ends loud
 
+    dry = _observe_dry_feed(player, monkeypatch)
+
     async def stalling_feed() -> AsyncIterator[AudioChunk]:
         yield _chunk(loud)
-        await asyncio.sleep(0.15)  # well past the patched 20 ms stall window
+        await asyncio.wait_for(dry.wait(), timeout=5)
         yield _chunk(loud)
 
     await player.play_chunks(stalling_feed())
@@ -128,9 +155,11 @@ async def test_stall_on_silent_tail_skips_the_ramp(monkeypatch) -> None:
     player, written = _make_player(monkeypatch)
     fading = np.linspace(4_000, 0, 4_000).astype(np.int16)  # ends at 0
 
+    dry = _observe_dry_feed(player, monkeypatch)
+
     async def stalling_feed() -> AsyncIterator[AudioChunk]:
         yield _chunk(fading)
-        await asyncio.sleep(0.15)
+        await asyncio.wait_for(dry.wait(), timeout=5)
         yield _chunk(np.full(4_000, 5_000, dtype=np.int16))
 
     await player.play_chunks(stalling_feed())
@@ -150,16 +179,21 @@ async def test_buffered_audio_keeps_playing_through_event_loop_stall(
     """Queued audio must keep writing to PortAudio even while the asyncio event
     loop is synchronously blocked (regression for 2.3 s mid-word freeze).
     """
-    import time
-
     player, written = _make_player(monkeypatch)
     all_yielded = asyncio.Event()
-    write_times: list[float] = []
+    release = threading.Event()
+    drained = threading.Event()
+    # This test measures queued writes, not a dry feed during initial task startup.
+    monkeypatch.setattr(player_module, "FEED_STALL_FADE_S", 5.0)
 
     def timed_write(stream, arr, src_rate, dev_rate, **_kwargs):
-        write_times.append(time.monotonic())
+        # The producer waits for the opening write. Hold the second until the
+        # whole burst is queued, so no follow-up can race ahead of the assertion.
+        if len(written) == 1:
+            assert release.wait(timeout=10)
         written.append(np.array(arr, dtype=np.int16))
-        time.sleep(0.05)
+        if len(written) == 5:
+            drained.set()
 
     monkeypatch.setattr(player, "_write_samples", timed_write)
     tone = np.full(4_000, 6_000, dtype=np.int16)
@@ -171,18 +205,17 @@ async def test_buffered_audio_keeps_playing_through_event_loop_stall(
         all_yielded.set()
 
     task = asyncio.create_task(player.play_chunks(burst_feed()))
-    # Wait until all 5 burst chunks have been pushed into the writer's OS queue.
-    await asyncio.wait_for(all_yielded.wait(), timeout=2.0)
-    # Synchronously block the asyncio event loop for 300 ms on purpose.
-    stall_start = time.monotonic()
-    time.sleep(0.30)  # noqa: ASYNC251 - deliberately simulating an event-loop stall
-    stall_end = time.monotonic()
+    try:
+        await asyncio.wait_for(all_yielded.wait(), timeout=5)
+        assert len(written) == 1
+        release.set()
+        # A synchronous wait blocks the loop. The writer must drain all four
+        # remaining blocks before asyncio can make any further progress.
+        assert drained.wait(timeout=5), "the writer stopped with the event loop"
+        assert len(written) == 5
+    finally:
+        release.set()
+        await task
 
-    await task
-
-    assert len(written) == 5, f"expected 5 clean writes without stall ramps, got {len(written)}"
-    writes_during_stall = [t for t in write_times if stall_start <= t <= stall_end]
-    assert len(writes_during_stall) >= 3, (
-        "writer thread must keep draining queued audio while the event loop is "
-        f"blocked; only {len(writes_during_stall)} writes occurred during stall"
-    )
+    assert len(written) == 5
+    assert np.concatenate(written).tobytes() == np.tile(tone, 5).tobytes()
