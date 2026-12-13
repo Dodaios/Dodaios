@@ -637,6 +637,16 @@ def _splice_out_run(before: str, after: str) -> str:
     return f"{left} {right}"
 
 
+def _format_model_versions(entries: list[DictionaryEntry]) -> bool:
+    """Keep the original punctuation when the user has customized model names."""
+    for entry in entries:
+        if not entry.default and any(
+            word.casefold().startswith("gpt") for word in (entry.word, *entry.misheard)
+        ):
+            return False
+    return any(e.default and e.id == f"{DEFAULT_ID_PREFIX}gpt" for e in entries)
+
+
 class TranscriptCorrector:
     """Compiled correction rules over a fixed snapshot of entries."""
 
@@ -667,9 +677,7 @@ class TranscriptCorrector:
             for e in sorted(entries, key=lambda e: len(e.word), reverse=True)
             if e.casing
         ]
-        self._format_versions = any(
-            e.default and e.id == f"{DEFAULT_ID_PREFIX}gpt" for e in entries
-        )
+        self._format_versions = _format_model_versions(entries)
 
         # 3) Sound. The word itself may be matched generously; a listed
         #    mishearing adds its exact sound ("Genetic" also catches
