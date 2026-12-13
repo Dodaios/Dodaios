@@ -164,6 +164,7 @@ export function ThreadTree() {
   const archived = useIdeThreadsStore((state) => state.archived);
   const pinned = useIdeThreadsStore((state) => state.pinned);
   const threadOrder = useIdeThreadsStore((state) => state.threadOrder);
+  const threadOrderAt = useIdeThreadsStore((state) => state.threadOrderAt);
   const setThreadOrder = useIdeThreadsStore((state) => state.setThreadOrder);
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
   const [expansion, setExpansion] = useState(readExpansion);
@@ -232,8 +233,8 @@ export function ThreadTree() {
     return base.filter((session) => session.computer_id === envFilter);
   }, [sessions, envFilter]);
   const grouped = useMemo(
-    () => threadsByProject(envSessions, visible, projectOf, threadOrder),
-    [envSessions, visible, projectOf, threadOrder],
+    () => threadsByProject(envSessions, visible, projectOf, threadOrder, threadOrderAt),
+    [envSessions, visible, projectOf, threadOrder, threadOrderAt],
   );
   const teamsOf = useMemo(() => {
     const map = new Map<string, TeamThreadRow[]>();
@@ -317,13 +318,15 @@ export function ThreadTree() {
   const clearProjectDrag = () => { setDraggedProject(null); setProjectDrop(null); };
 
   const moveThread = (projectId: string, sourceId: string, targetId: string, before: boolean) => {
-    const ids = (grouped.get(projectId) ?? []).map((thread) => thread.session_id);
+    const projectThreads = grouped.get(projectId) ?? [];
+    const ids = projectThreads.map((thread) => thread.session_id);
     if (!orderAfterMove(ids.filter((id) => !(id in archived)), sourceId, targetId, before)) return;
     // Keep ranks for archived rows and older sessions outside the current list limit.
     const saved = threadOrder[projectId] ?? [];
-    const ranked = new Set(saved);
-    const next = orderAfterMove([...ids.filter((id) => !ranked.has(id)), ...saved], sourceId, targetId, before);
-    if (next) setThreadOrder(projectId, next);
+    const visibleSet = new Set(ids);
+    const next = orderAfterMove([...ids, ...saved.filter((id) => !visibleSet.has(id))], sourceId, targetId, before);
+    const orderedAt = projectThreads.reduce((max, thread) => Math.max(max, threadOrderMs(thread)), Date.now());
+    if (next) setThreadOrder(projectId, next, orderedAt);
   };
 
   /** Moves a folder before or after another one of its section: shown at once, then stored. */
@@ -638,7 +641,7 @@ export function ThreadTree() {
   const projectRow = (project: IdeProject) => {
     const all = grouped.get(project.id) ?? [];
     const threads = all.filter((thread) => !(thread.session_id in archived));
-    const manualOrder = Boolean(threadOrder[project.id]);
+    const manualOrder = Boolean(threadOrder[project.id]?.length && (threadOrderAt[project.id] ?? 0) > 0);
     const stored = all.filter((thread) => thread.session_id in archived)
       .sort((a, b) => (archived[b.session_id] ?? 0) - (archived[a.session_id] ?? 0));
     const reviewingHere = project.id === reviewedProject;

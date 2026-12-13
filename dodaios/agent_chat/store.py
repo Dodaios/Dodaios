@@ -1063,6 +1063,12 @@ class AgentChatStore:
                 self._conn.execute(
                     "DELETE FROM agent_chat_thread_prs WHERE session_id = ?", (session_id,)
                 )
+            elif kind == "notice" and payload.get("kind") == "message_queued":
+                self._conn.execute(
+                    "UPDATE agent_chat_sessions SET updated_ms = ?, last_message_ms = ? "
+                    "WHERE session_id = ?",
+                    (ts_ms, ts_ms, session_id),
+                )
             else:
                 self._conn.execute(
                     "UPDATE agent_chat_sessions SET updated_ms = ? WHERE session_id = ?",
