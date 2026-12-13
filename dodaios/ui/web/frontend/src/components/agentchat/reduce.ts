@@ -1,7 +1,9 @@
 import type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
 export type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
 import { teamEventOf, type TeamEvent } from "./teamEvent";
-import { appendChatNotice } from "./chatNotice";
+import { appendChatNotice, type NoticeItem } from "./chatNotice";
+export type { NoticeItem } from "./chatNotice";
+import { isNodeInspectionReceipt } from "./nodeInspection";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
@@ -323,29 +325,6 @@ export interface ErrorItem {
   id: string;
   text: string;
   tsMs: number;
-}
-
-/**
- * A system line that is not a turn: the agent society posts a delegated
- * task's result here ("Gmail agent is done: …"), a learned skill, a login
- * request. Stored server-side as a `notice` event, so a reopened chat still
- * shows it.
- */
-export interface NoticeItem {
-  type: "notice";
-  id: string;
-  /** The server's notice kind — "society_result", "learned_skill", … */
-  kind: string;
-  text: string;
-  agentName: string;
-  agentId: string;
-  /** "done" | "blocked" | "" for notices that carry no outcome. */
-  status: string;
-  tsMs: number;
-  /** The raw notice payload — a proposal card reads its kind, summary, reason, payload. */
-  data: Record<string, unknown>;
-  /** A proposal's outcome once the person decided: "applied" | "rejected" | "failed" | "". */
-  resolved: string;
 }
 
 export interface InternalMessageItem {
@@ -995,6 +974,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const stamped: Timeline =
     seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
   if (p.voice_transcript) return stamped;
+  if (ev.kind === "assistant_text" && p.media_only === true) {
+    const turn = stamped.items[findTurn(stamped.items, turnId)];
+    if (turn?.type === "turn" && isNodeInspectionReceipt(turn.blocks, str(p.text))) return stamped;
+  }
   const base = withOrphanTurn(stamped, ev, seq, turnId);
   // A sub-agent's own step names the agent; it folds into that agent's conversation.
   const agentId = str(p.agent_id);

@@ -141,6 +141,39 @@ def is_inspection_tool(name: str) -> bool:
     return any(word in _INSPECTION_WORDS or word.rstrip("s") in _INSPECTION_WORDS for word in words)
 
 
+def is_node_inspection(name: str, args: Any) -> bool:
+    """Only 'look' returns internal review frames. Exports remain deliverables."""
+    if not isinstance(args, dict) or not re.search(r"(?:^|__|[.:/])(?:node|clip)$", name, re.I):
+        return False
+    if isinstance(args.get("arguments"), dict):
+        args = args["arguments"]
+    return str(args.get("operation") or "").strip().lower() == "look"
+
+
+def node_inspection_log(event: dict[str, Any]) -> dict[str, Any]:
+    """Project a node check into the chat log without retaining image bytes."""
+    payload = event["payload"]
+    output = payload.get("output")
+    if isinstance(output, str):
+        if not output.lstrip().startswith(("{", "[")):
+            return event
+        try:
+            output = json.loads(output)
+        except ValueError:
+            # A runner may return plain diagnostic text beginning with a bracket.
+            return event
+    blocks = output.get("content", output) if isinstance(output, dict) else output
+    if not isinstance(blocks, list):
+        blocks = [blocks]
+    if not any(
+        isinstance(block, dict) and block.get("type") in ("image", "image_url", "input_image")
+        for block in blocks
+    ):
+        return event
+    text = content_markdown(blocks, {})
+    return {**event, "payload": {**payload, "output": text}}
+
+
 _REF_KEYS = {
     "url",
     "src",
