@@ -802,6 +802,39 @@ async def test_native_live_emits_timed_audio_and_contiguous_speech_cues(tmp_path
 
 @both_providers
 @pytest.mark.asyncio
+async def test_native_user_spelling_is_applied_after_assembly(tmp_path, make_provider, monkeypatch):
+    from dodaios.core.bus import EventBus
+    from dodaios.core.events import VoiceTranscriptUpdated
+    from dodaios.speech import stt_dictionary
+
+    monkeypatch.setattr(stt_dictionary, "stt_dictionary_path", lambda: tmp_path / "empty.json")
+    published = []
+
+    async def record(event):
+        published.append(event)
+
+    session, connection, _frames = _in_call(make_provider(), tmp_path)
+    session._bus = EventBus()
+    session._bus.subscribe(VoiceTranscriptUpdated, record)
+    try:
+        chunks = (
+            ["Open Git", "Hub please"] if connection.creates_responses_automatically
+            else ["Open Git", "Open Git Hub please"]
+        )
+        for i, text in enumerate(chunks):
+            await session._native_event(RealtimeEvent(
+                type="input_transcript", text=text,
+                is_final=connection.creates_responses_automatically or i == 1,
+            ))
+        await _settle(session)
+        assert published[-1].text == "Open GitHub please"
+        assert session._transcript._current["user"].text == "Open Git Hub please"
+    finally:
+        session._ledger.close()
+
+
+@both_providers
+@pytest.mark.asyncio
 async def test_native_live_keeps_long_user_paragraph_in_one_segment(tmp_path, make_provider):
     published = []
 

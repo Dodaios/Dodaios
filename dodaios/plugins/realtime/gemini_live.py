@@ -300,6 +300,7 @@ class _GeminiLiveSession:
         # generating — anywhere else it would interrupt a reply in flight or
         # open a turn of its own.
         self._user_turn_open = False
+        self._pending_input = ""
         self._model_generating = False
         # Wire forensics (BUG-148). One line per client text/tool input and
         # one per server generation boundary — the minimum that lets a
@@ -449,6 +450,33 @@ class _GeminiLiveSession:
                 mime_type=f"audio/pcm;rate={_INPUT_RATE}",
             )
         )
+
+    def _input_caption(self, content: Any) -> _ProviderEvent | None:
+        """Only committed input may trigger a request, tool or hang-up.
+
+        Interim hypotheses are replaceable snapshots. Explicitly unfinished
+        chunks belong to the same transcription until its end marker (which
+        may carry no text). Older SDKs omit the marker altogether and send
+        independently committed chunks.
+        """
+        part = getattr(content, "input_transcription", None)
+        text = str(getattr(part, "text", "") or "")
+        finished = getattr(part, "finished", None)
+        if not text and not (finished is True and self._pending_input):
+            preview = getattr(content, "interim_input_transcription", None)
+            hypothesis = str(getattr(preview, "text", "") or "")
+            if not hypothesis.strip():
+                return None
+            return _ProviderEvent(type="input_transcript", text=hypothesis, is_final=False)
+        pending = self._pending_input
+        if pending and not text.startswith(pending):
+            # Retain whitespace exactly: a chunk may start inside a word.
+            text = pending + text
+        final = finished is not False
+        self._pending_input = "" if final else text[-32000:]
+        if not text.strip():
+            return None
+        return _ProviderEvent(type="input_transcript", text=text, is_final=final)
 
     async def receive(self) -> AsyncIterator[_ProviderEvent]:
         # ``google.genai.live.AsyncSession.receive()`` intentionally ends after
@@ -600,13 +628,8 @@ class _GeminiLiveSession:
                                 type="interrupted", superseded=superseded
                             )
 
-                    input_transcription = getattr(
-                        content, "input_transcription", None
-                    )
-                    input_text = str(
-                        getattr(input_transcription, "text", "") or ""
-                    )
-                    if input_text:
+                    input_caption = self._input_caption(content)
+                    if input_caption is not None:
                         # The user is audibly mid-turn: this is the one window
                         # in which steering may travel. Flush whatever an
                         # earlier update_session could not deliver BEFORE the
@@ -620,9 +643,7 @@ class _GeminiLiveSession:
                         # the new one instead.
                         self._superseded_pending = False
                         await self._flush_steering()
-                        yield _ProviderEvent(
-                            type="input_transcript", text=input_text, is_final=True
-                        )
+                        yield input_caption
 
                     if bool(getattr(content, "turn_complete", False)):
                         turn_boundary_seen = True

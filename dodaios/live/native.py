@@ -950,7 +950,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
              "is_final": event.is_final}
         )
         if self._bus is not None:
-            await self._bus.publish(caption)
+            from dodaios.speech.live_words import display_caption
+
+            await self._bus.publish(display_caption(caption))
         if role == "user" and event.is_final:
             self._transcript.finish("user")
             if await self._handle_voice_hangup(caption.text, turn_key=caption.segment_id):

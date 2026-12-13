@@ -265,6 +265,8 @@ class _Screen:
         self.heard = ""
         self.ready = asyncio.Event()
         self.finished = asyncio.Event()
+        # Signalled on the event loop, never by the terminal reader thread.
+        self.repainted = asyncio.Event()
         #: The client's process is gone.
         self.exited = asyncio.Event()
         #: The line opened while the voice still read a greeting nobody hears.
@@ -299,6 +301,7 @@ class _Screen:
             self._busy_at = time.monotonic()
         if self.active:
             self._read_status()
+            self.repainted.set()
         if self.active or self.ended or self.error:
             self.ready.set()
         if self.ended or self.error:
@@ -424,6 +427,7 @@ class _Screen:
         self.ended = True
         self.ready.set()
         self.finished.set()
+        self.repainted.set()
         self.exited.set()
 
 
@@ -670,9 +674,13 @@ async def _follow(
             log.info("Google call: %s", now)
             await phase(now)
         try:
-            await asyncio.wait_for(screen.finished.wait(), 0.1)
+            # A repaint during an awaited callback wakes the next iteration
+            # immediately. Several writes can share one read.
+            async with asyncio.timeout(0.1):
+                await screen.repainted.wait()
+                screen.repainted.clear()
         except TimeoutError:
-            # Nothing ended; look at the state again.
+            # Spinner and speaker timeouts also advance on a quiet terminal.
             continue
 
 

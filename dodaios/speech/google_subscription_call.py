@@ -204,6 +204,7 @@ async def _file_turns(
     """
     from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
     from dodaios.core.turn_language import resolve_transcript_language
+    from dodaios.speech.live_words import user_words
 
     layer = f"realtime.{PROVIDER}"
     for index, (turn, tools) in enumerate(zip(turns, _tools_of(turns, used), strict=True)):
@@ -219,7 +220,8 @@ async def _file_turns(
         model = getattr(pipe, "_active_realtime_model", "") or "Gemini Live"
         await pipe._publish_event(VoiceTurnCompleted(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
-            user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
+            user_text=user_words(turn.user), user_lang=spoken, jarvis_text=turn.voice,
+            jarvis_lang=spoken,
             tier="realtime", provider=PROVIDER, model=model,
             voice=voice_name, voice_provider=PROVIDER,
             tool_calls=tools, **ended,

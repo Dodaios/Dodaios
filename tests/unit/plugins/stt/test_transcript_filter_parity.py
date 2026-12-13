@@ -127,7 +127,7 @@ async def test_the_local_engine_cleans_its_joined_text_and_keeps_the_raw_one() -
     prov = FasterWhisperProvider(device="cpu", compute_type="int8")
     prov._model = _SegmentedModel()  # noqa: SLF001 — skip the real model load
 
-    transcript = await prov.transcribe_pcm(b"\x00\x00" * 16_000)
+    transcript = await prov.transcribe_pcm(b"\x00\x08\x00\xf8" * 8_000)
 
     assert transcript.text == "Mach das Licht an. Danke."  # i18n-allow: fixture (§1 list #4)
     assert transcript.raw_text == "".join(pieces).strip()

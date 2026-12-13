@@ -180,11 +180,13 @@ class CallAudio:
             async for chunk in pipe._session_input_stream(chunks):
                 if self.held or self._hears_itself():
                     continue
-                if self.open:
+                # The status row can open before the microphone handshake.
+                # Keep the first syllables until there is an actual reader.
+                if self.open and self.server.taken.is_set():
                     pcm = self._caught_up(chunk.pcm)
                     self._heard(pcm)
                     self.server.feed(pcm)
-                elif time.monotonic() >= self._keeping_from:
+                elif self.open or time.monotonic() >= self._keeping_from:
                     self._backlog += chunk.pcm
                     del self._backlog[: max(0, len(self._backlog) - most)]
                 else:

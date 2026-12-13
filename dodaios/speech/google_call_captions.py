@@ -7,8 +7,8 @@ status row while they speak and as a line of their own once understood, and
 the answer as it is generated, ahead of the voice. Those are passed on as the
 call's captions, like every other live call's.
 
-When the call is over, the client's own record replaces them: what the chat
-keeps of the call is exactly what the client wrote down.
+When the call is over, the client's own record replaces them. Display and
+archive apply the same local spelling rules to the person's words.
 """
 
 from __future__ import annotations
@@ -336,6 +336,11 @@ class CallCaptions:
         self, segment: str, role: str, text: str, start_ms: int, revision: int,
     ) -> None:
         self._shown[segment] = (revision, text, start_ms)
+        if role == "user":
+            # Keep raw snapshots for comparison, fallback and hang-up control.
+            from dodaios.speech.live_words import user_words
+
+            text = user_words(text)
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
         end_ms = max(start_ms, now_ms)
         self._last_ms[segment] = end_ms
