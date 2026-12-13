@@ -49,6 +49,7 @@ class DictationSessionMixin(_HostBase):
             AudioQualityAccumulator,
             assess_desktop_audio_preprocessing,
         )
+        from dodaios.dictation.speech_map import warm_speech_model
         from dodaios.dictation.take import MIN_SPEECH_S, Take, TakeResult
 
         # ``getattr`` defaults keep pipelines built via ``__new__`` working.
@@ -57,15 +58,13 @@ class DictationSessionMixin(_HostBase):
         pinned_language = (
             str(getattr(cfg, "language", "auto") or "auto").strip().lower() or "auto"
         )
-        # The take starts without its recognizers, so nothing stands between
-        # the key press and the open microphone. Which engines read it is
-        # found out beside the recording, off the event loop: after a saved
-        # key or on the first press that means building providers and asking
-        # the hardware, and a first word must not be lost to that.
+        # Build recognizers and warm Silero off the event loop so the first
+        # words and level frames are never blocked at start.
         take = Take(
             None,
             language=pinned_language,
             language_hint=self._recent_dictation_language(),
+            allow_sync_speech_map=False,
         )
 
         async def _find_recognizers() -> None:
@@ -76,9 +75,8 @@ class DictationSessionMixin(_HostBase):
             except Exception as exc:  # noqa: BLE001 — reported as "nothing to read with"
                 _pl.log.warning("Dictation recognizers could not be resolved: %s", exc)
             take.set_recognizers(recognizers)
-            # The engine starts loading while the person speaks, not with the
-            # first piece to read.
             take.warm()
+            await warm_speech_model()
 
         recognizers_task = asyncio.create_task(
             _find_recognizers(), name="dictation-recognizers"
@@ -116,6 +114,14 @@ class DictationSessionMixin(_HostBase):
 
                 async def _drain() -> None:
                     async for chunk in source.stream():
+                        # Feed the live loudness meter first so the bar and
+                        # composer waveform react immediately on frame 0.
+                        if _pl.mic_level.has_subscribers():
+                            samples = _pl.pcm_bytes_to_np(chunk.pcm)
+                            if samples.size:
+                                _pl.mic_level.feed(
+                                    float(np.sqrt(np.mean(np.square(samples))))
+                                )
                         audio_quality.add_chunk(
                             chunk.pcm,
                             sample_rate_hz=int(
@@ -124,14 +130,6 @@ class DictationSessionMixin(_HostBase):
                             timestamp_ns=int(getattr(chunk, "timestamp_ns", 0) or 0),
                         )
                         take.feed(chunk.pcm)
-                        # The live loudness moves the bar's and the composer's
-                        # waveform; zero cost when nobody is subscribed.
-                        if _pl.mic_level.has_subscribers():
-                            samples = _pl.pcm_bytes_to_np(chunk.pcm)
-                            if samples.size:
-                                _pl.mic_level.feed(
-                                    float(np.sqrt(np.mean(np.square(samples))))
-                                )
 
                 drain_task = asyncio.create_task(_drain(), name="dictation-drain")
                 stop_task = asyncio.create_task(self._dictation_stop_event.wait())
