@@ -573,6 +573,11 @@ class SubprocessBarOverlay:
             if not self._stopping:
                 self._log_dead_once()
 
+    @staticmethod
+    def _notify(callback: Callable[[], None] | None) -> None:
+        if callback is not None:
+            callback()
+
     def _dispatch_event(self, msg: dict[str, Any]) -> None:
         event = msg.get("event")
         try:
@@ -592,21 +597,15 @@ class SubprocessBarOverlay:
             elif event == "dictation_stop":
                 self._dispatch_dictation_stop_action()
             elif event == "mute_toggle":
-                cb = self._on_mute_toggle
-                if cb is not None:
-                    cb()
+                self._notify(self._on_mute_toggle)
             elif event == "prompt_mode_toggle":
-                cb_prompt = self._on_prompt_mode_toggle
-                if cb_prompt is not None:
-                    cb_prompt()
+                self._notify(self._on_prompt_mode_toggle)
             elif event == "feedback":
                 pub = self._feedback_publisher
                 if pub is not None:
                     pub(str(msg.get("kind", "")), dict(msg.get("payload") or {}))
             elif event == "show_window":
-                cb_show = self._on_show_window
-                if cb_show is not None:
-                    cb_show()
+                self._notify(self._on_show_window)
             elif event == "compose":
                 callback = self._on_compose or self._on_show_window
                 if callback is not None:

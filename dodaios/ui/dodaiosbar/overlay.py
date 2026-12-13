@@ -33,7 +33,6 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from functools import cached_property
 from typing import Any
 
 from dodaios.ui.dodaiosbar import interaction, pacing, renderer, win_layered
@@ -466,6 +465,7 @@ class JarvisBarOverlay:
         self._ui_queue: queue.Queue = queue.Queue()
         self._save_position = pacing.save_position
         self._input_dirty = False
+        self._is_settled_idle = False
         self._started = threading.Event()
         self._running = False
         self._tk_thread_id: int | None = None
@@ -946,6 +946,7 @@ class JarvisBarOverlay:
         self._canvas.bind("<B1-Motion>", self._on_motion)
         self._canvas.bind("<ButtonRelease-1>", self._on_release)
         self._canvas.bind("<ButtonPress-3>", self._on_right_click)
+        self._canvas.bind("<Motion>", self._wake_pointer_frame)
         self._canvas.bind("<Enter>", self._on_enter)
         self._canvas.bind("<Leave>", self._on_leave)
 
@@ -1360,27 +1361,31 @@ class JarvisBarOverlay:
             return
         self._ui_queue.put(fn)
 
-    @cached_property
-    def _frame_clock(self) -> pacing.FrameClock:
-        return pacing.FrameClock()
-
-    def _request_frame(self) -> None:
-        """Preempt the idle delay from a Tk input callback, never a worker."""
-        if getattr(self, "_running", False) and self._root is not None:
-            self._frame_clock.request(self._root, self._schedule_frame)
-
     def _schedule_ui_queue(self) -> None:
         if not self._running or self._root is None:
             return
-        worked = pacing.drain(self._ui_queue)
-        if not self._running or self._root is None:
-            return
-        clock = self._frame_clock
-        if worked or (clock.settled and self._input_dirty):
-            self._request_frame()
+        worked = False
+        for command in pacing.batch(self._ui_queue):
+            worked = True
+            try:
+                command()
+            except Exception:  # noqa: BLE001 - keep dispatching after a bad command
+                log.exception("Bar UI command failed")
+            if not self._running or self._root is None:
+                return
+        if worked or (self._is_settled_idle and self._input_dirty):
+            self._wake_pointer_frame()
         # Bound the first response to an audio or mode change, even at rest.
-        delay = 1 if not self._ui_queue.empty() else (40 if clock.settled else 20)
+        delay = 1 if not self._ui_queue.empty() else (40 if self._is_settled_idle else 20)
         self._root.after(delay, self._schedule_ui_queue)
+
+    def _next_frame_delay_ms(self, tick_started: float, settled: bool) -> int:
+        """Sleep only while no input or animation needs regular updates."""
+        self._is_settled_idle = settled and not self._hovered
+        if self._is_settled_idle:
+            return pacing.IDLE_FRAME_MS
+        elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
+        return max(MIN_FRAME_DELAY_MS, round(TARGET_FRAME_MS - elapsed_ms))
 
     def _schedule_frame(self) -> None:
         if not self._running or not self._root or not self._canvas or not self._renderer:
@@ -1388,8 +1393,8 @@ class JarvisBarOverlay:
         from PIL import ImageTk
 
         # Always re-arm in finally, including on a failed render.
-        clock = self._frame_clock
-        clock.begin()
+        self._frame_timer = None
+        self._pointer_wake_pending = False
         self._input_dirty = False
         is_settled_static = False
         tick_started = time.perf_counter()
@@ -1547,14 +1552,10 @@ class JarvisBarOverlay:
             # so we stamp even on the failure path. The watchdog reads this to
             # tell alive from silently-dead.
             self._last_frame_ns = time.monotonic_ns()
-            clock.settled = is_settled_static and not self._hovered
-            elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
-            next_delay_ms = max(MIN_FRAME_DELAY_MS, round(TARGET_FRAME_MS - elapsed_ms))
-            if clock.settled:
-                next_delay_ms = pacing.IDLE_FRAME_MS
+            next_delay_ms = self._next_frame_delay_ms(tick_started, is_settled_static)
             if self._running and self._root is not None:
                 try:
-                    clock.schedule(self._root, self._schedule_frame, next_delay_ms)
+                    self._frame_timer = self._root.after(next_delay_ms, self._schedule_frame)
                 except Exception:  # noqa: BLE001
                     log.warning(
                         "JarvisBar frame re-arm skipped — watchdog will revive",
@@ -1578,7 +1579,9 @@ class JarvisBarOverlay:
                 # Pre-stamp so a false alarm (a still-live loop) doesn't make us
                 # re-kick every tick; the revived loop immediately re-stamps.
                 self._last_frame_ns = time.monotonic_ns()
-                self._frame_clock.cancel(self._root)
+                timer = getattr(self, "_frame_timer", None)
+                if timer is not None:
+                    self._root.after_cancel(timer)
                 self._schedule_frame()
         except Exception:  # noqa: BLE001 — the watchdog must itself never die
             log.debug("JarvisBar frame watchdog check failed", exc_info=True)
@@ -1845,7 +1848,7 @@ class JarvisBarOverlay:
         self._drop_visual = state
         self._drop_visual_t0 = time.perf_counter()
         self._invalidate_static_frame()
-        self._request_frame()
+        self._wake_pointer_frame()
 
     def _current_drop_visual(self) -> str:
         """The drop state to render now, expiring a finished confirmation.
@@ -1970,13 +1973,25 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             return False
 
+    def _wake_pointer_frame(self, event: Any = None) -> None:
+        """Replace one pending idle timer. Never start a second frame loop."""
+        timer = getattr(self, "_frame_timer", None)
+        if timer is None or getattr(self, "_pointer_wake_pending", False):
+            return
+        if event is not None and time.monotonic_ns() - self._last_frame_ns < 40_000_000:
+            return
+        self._invalidate_static_frame()
+        self._root.after_cancel(timer)
+        self._pointer_wake_pending = True
+        self._frame_timer = self._root.after(1, self._schedule_frame)
+
     def _on_enter(self, _event: Any = None) -> None:
         self._hovered = True
-        self._request_frame()
+        self._wake_pointer_frame()
 
     def _on_leave(self, _event: Any = None) -> None:
         self._hovered = False
-        self._request_frame()
+        self._wake_pointer_frame()
 
     def _on_right_click(self, _event: Any = None) -> None:
         """Right-click → raise the main desktop window via the injected
@@ -2127,7 +2142,7 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar click action failed", exc_info=True)
         finally:
-            self._request_frame()
+            self._wake_pointer_frame()
 
     def set_position_sink(self, sink: Callable[[int, int, tuple[float, float]], None]) -> None:
         self._save_position = sink

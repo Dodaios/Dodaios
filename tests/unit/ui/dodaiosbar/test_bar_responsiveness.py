@@ -35,9 +35,8 @@ def _bar():
     bar._root = _Timers()
     bar._running = True
     bar._tk_thread_id = threading.get_ident()
-    clock = bar._frame_clock
-    clock.settled = True
-    clock.schedule(bar._root, bar._schedule_frame, pacing.IDLE_FRAME_MS)
+    bar._is_settled_idle = True
+    bar._frame_timer = bar._root.after(pacing.IDLE_FRAME_MS, bar._schedule_frame)
     return bar
 
 
@@ -48,7 +47,7 @@ def test_pointer_edges_replace_the_idle_timer_without_multiplying_frame_loops():
         bar._on_leave()
     bar._on_enter()
     assert bar._hovered
-    assert list(bar._root.items.values()) == [(0, bar._schedule_frame)]
+    assert list(bar._root.items.values()) == [(1, bar._schedule_frame)]
     assert bar._root.counter == 2
 
 
@@ -59,7 +58,7 @@ def test_muting_from_another_thread_wakes_the_idle_frame_on_the_next_ui_poll():
     thread.join(2)
     assert list(bar._root.items.values()) == [(pacing.IDLE_FRAME_MS, bar._schedule_frame)]
     bar._schedule_ui_queue()
-    assert (0, bar._schedule_frame) in bar._root.items.values()
+    assert (1, bar._schedule_frame) in bar._root.items.values()
     assert len(bar._root.items) == 2
 
 
@@ -68,10 +67,12 @@ def test_state_burst_yields_to_input_and_keeps_command_order():
     seen = []
     for n in range(100):
         commands.put(lambda n=n: seen.append(n))
-    assert pacing.drain(commands)
+    for command in pacing.batch(commands):
+        command()
     assert 0 < len(seen) <= pacing.MAX_COMMANDS
-    while pacing.drain(commands):
-        pass
+    while not commands.empty():
+        for command in pacing.batch(commands):
+            command()
     assert seen == list(range(100))
 
 
@@ -81,7 +82,8 @@ def test_slow_command_yields_after_one_item(monkeypatch):
     monkeypatch.setattr(pacing.time, "perf_counter", lambda: now[0])
     commands.put(lambda: now.__setitem__(0, 1.0))
     commands.put(lambda: None)
-    assert pacing.drain(commands)
+    for command in pacing.batch(commands):
+        command()
     assert commands.qsize() == 1
 
 

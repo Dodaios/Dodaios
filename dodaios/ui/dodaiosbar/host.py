@@ -83,6 +83,19 @@ def _call(surface: Any, name: str, *args: Any, **kwargs: Any) -> None:
     method(*args, **kwargs)
 
 
+def _deliver_level(surface: Any, msg: dict[str, Any]) -> None:
+    if "playing" in msg:
+        # The output device belongs to the parent. Expire this hint if
+        # samples stop, and clear it immediately when speech is interrupted.
+        from dodaios.audio import level_tap
+
+        if msg["playing"]:
+            level_tap.note_playing(0.35)
+        elif level_tap.playback_active():
+            level_tap.reset_playing()
+    _call(surface, "set_level", float(msg.get("level", 0.0)))
+
+
 def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
     """Apply one parent command to the surface. Returns ``False`` for ``stop``.
 
@@ -102,16 +115,7 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
     elif op == "hide":
         _call(surface, "hide")
     elif op == "set_level":
-        if "playing" in msg:
-            # The output device belongs to the parent. Expire this hint if
-            # samples stop, and clear it immediately when speech is interrupted.
-            from dodaios.audio import level_tap
-
-            if msg["playing"]:
-                level_tap.note_playing(0.35)
-            elif level_tap.playback_active():
-                level_tap.reset_playing()
-        _call(surface, "set_level", float(msg.get("level", 0.0)))
+        _deliver_level(surface, msg)
     elif op == "set_muted":
         _call(surface, "set_muted", bool(msg.get("muted", False)))
     elif op == "set_language":
