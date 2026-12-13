@@ -326,7 +326,7 @@ function openDetachedWindow(view, title, urlPath, anchor) {
   if (view === "quick-chat") {
     const { openBarChat } = require("./bar_chat");
     return openBarChat({
-      BrowserWindow, screen, windows: detachedWindows, title, url: fullUrl, anchor,
+      BrowserWindow, screen, windows: detachedWindows, title, url: fullUrl, anchor, background: THEME_BG,
       preload: path.join(__dirname, "preload.js"), inject: injectHostTokens, emit: emitProtocolLine,
     });
   }

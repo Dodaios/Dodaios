@@ -21,10 +21,12 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   class Window extends EventEmitter {
     constructor(options) {
       super();
+      this.options = options;
       this.visible = options.show;
       this.webContents = Object.assign(new EventEmitter(), {
         ipc: new EventEmitter(),
-        send: (name, value) => origins.push([name, value]),
+        invalidate: () => {},
+        send: (name, value, ticket) => origins.push([name, value, ticket]),
       });
     }
     getSize() { return [424, 476]; }
@@ -50,11 +52,17 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   const win = windows.get("quick-chat");
   assert.deepEqual(events, []);
   win.webContents.ipc.emit("dodaios:bar-ready");
+  assert.deepEqual(events, [], "a window handle is not proof of a painted chat");
+  if (process.platform === "win32") assert.equal(win.options.transparent, false);
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
   assert.deepEqual(events, [true]);
   assert.equal(win.bounds.x + origins[0][1].x, 120);
   win.hide();
   assert.equal(openBarChat({ ...input, anchor: { ...input.anchor, x: 720 } }).already_open, true);
   assert.equal(win.bounds.x + origins[1][1].x, 720);
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
+  assert.deepEqual(events, [true, false], "a stale paint cannot withdraw the bar");
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[1][2]);
   assert.deepEqual(loads, [input.url]);
   win.webContents.emit("render-process-gone");
   assert.deepEqual(events, [true, false, true, false]);

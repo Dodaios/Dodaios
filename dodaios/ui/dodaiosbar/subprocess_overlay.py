@@ -207,7 +207,7 @@ class SubprocessBarOverlay:
             daemon=True,
         ).start()
 
-        if not self._ready.wait(timeout=timeout):
+        if timeout > 0 and not self._ready.wait(timeout=timeout):
             log.error("JarvisBar host not ready within %.1fs", timeout)
         return True
 

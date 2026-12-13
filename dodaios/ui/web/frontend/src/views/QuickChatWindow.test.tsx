@@ -100,3 +100,19 @@ it("does not close a reopened chat when the previous hide completes late", async
   await act(async () => { finish(); });
   expect(screen.getByTestId("quick-chat").dataset.phase).toBe("opening");
 });
+
+it("recovers a focused desktop chat after a missed expand message", async () => {
+  embedded.mockReturnValue(true);
+  vi.stubGlobal("dodaiosDesktop", { shell: "electron", windowCommand: async () => ({ ok: true }) });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    render(<QuickChatWindow />);
+    fireEvent.click(screen.getByTestId("collapse-chat"));
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    expect(screen.getByTestId("quick-chat").dataset.phase).toBe("closed");
+    fireEvent(window, new Event("focus"));
+    expect(screen.getByTestId("quick-chat").dataset.phase).toBe("opening");
+  } finally {
+    focus.mockRestore();
+  }
+});

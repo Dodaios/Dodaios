@@ -2431,24 +2431,20 @@ class DesktopApp:
         signal. Runtime surfaces keep their immediate behavior. A non-persistent
         bar / the voice orb still starts withdrawn and pops on a real session.
         """
-        if sys.platform == "darwin":
-            # This runs on the jarvis-backend worker thread; Aqua-Tk (like
-            # AppKit) is main-thread-only on macOS, so an in-process bar or
-            # orb Tk root here aborts the WHOLE process natively — the
-            # second macOS first-boot crash (BUG-057; the first was the
-            # BUG-056 tray). Both surfaces therefore live in their own
-            # companion process whose MAIN thread owns the Tk mainloop
-            # (dodaios.ui.dodaiosbar.host), remote-driven over stdio; the init
-            # line's "surface" key selects bar vs. orb.
-            if style != "none":
-                hosted = self._build_hosted_surface(
-                    style, gate_until_voice_ready=gate_until_voice_ready
-                )
-                if hosted is not None:
-                    return hosted
-            from dodaios.ui.dodaiosbar import NullOverlay
+        # Cocoa needs a main-thread GUI. On Windows a dedicated bar host also
+        # keeps pointer feedback independent of the backend's interpreter lock.
+        if style != "none" and (
+            sys.platform == "darwin" or (sys.platform == "win32" and style == "jarvis_bar")
+        ):
+            hosted = self._build_hosted_surface(
+                style, gate_until_voice_ready=gate_until_voice_ready
+            )
+            if hosted is not None:
+                return hosted
+            if sys.platform == "darwin":
+                from dodaios.ui.dodaiosbar import NullOverlay
 
-            return NullOverlay()
+                return NullOverlay()
         if style == "none":
             from dodaios.ui.dodaiosbar import NullOverlay
 
@@ -2504,9 +2500,9 @@ class DesktopApp:
                 surface = SubprocessMascotOverlay(style=style)
             else:
                 return None
-            # The host imports its renderer before it reports ready; give a
-            # cold interpreter more room than the 3 s default.
-            surface.start_in_thread(timeout=10.0)
+            # Startup already has a visibility gate. Let the bar initialize
+            # in parallel while the backend brings up voice.
+            surface.start_in_thread(timeout=0.0 if gate_until_voice_ready else 10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
             return None

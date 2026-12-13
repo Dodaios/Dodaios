@@ -71,18 +71,21 @@ export default function QuickChatWindow() {
   }, [phase]);
   const collapse = useCallback(() => setPhase("closing"), []);
   useLayoutEffect(() => {
-    const restore = () => {
-      // Electron explicitly signals bar-expand. An unrelated visibility
-      // change (e.g. unlocking the screen) must not resurrect its hidden chat.
-      if (document.visibilityState === "visible" && !getElectronDesktopBridge() && hasEmbeddedDesktopBridge()) {
+    const restore = (event: Event) => {
+      // A focused native window must never remain transparent if its explicit
+      // expand message was delivered while the renderer was suspended.
+      if (document.visibilityState === "visible" && hasEmbeddedDesktopBridge() &&
+          (!getElectronDesktopBridge() || (event.type === "focus" && document.hasFocus()))) {
         setPhase((value) => value === "closed" ? "opening" : value);
       }
     };
     document.addEventListener("visibilitychange", restore);
+    window.addEventListener("focus", restore);
     window.addEventListener("dodaios:bar-expand", reveal);
     window.dispatchEvent(new Event("dodaios:bar-ready"));
     return () => {
       document.removeEventListener("visibilitychange", restore);
+      window.removeEventListener("focus", restore);
       window.removeEventListener("dodaios:bar-expand", reveal);
     };
   }, [reveal]);

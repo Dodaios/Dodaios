@@ -136,33 +136,13 @@ SHOW_WAKE_THRESHOLD_NS = 250_000_000  # a reveal after 250 ms of silence kicks a
 #    that compositing tax for a BYTE-IDENTICAL image every single tick — pure
 #    waste. ``_IDLE_SETTLE_TICKS`` below skips the render/PhotoImage/
 #    itemconfig work once the resting pill has visibly settled.
-# 2. A background thread holding the GIL (simulating wake-poll/other Python
-#    work sharing this process) collapsed the SAME loop to ~4-5 renders/s
-#    with 250-360ms gaps — matching the GIF's freeze pattern. This is GIL/CPU
-#    contention from OTHER threads in the process; no delay-scheduling choice
-#    made here can prevent it (a Windows thread-priority raise for the Tk
-#    thread was benchmarked too and showed no measurable improvement against
-#    pure GIL contention, so it is deliberately NOT used). What this loop CAN
-#    do is shrink its own contribution to that contention — the idle-skip
-#    above is the main lever, and adaptive pacing (below) prevents an
-#    occasional slow render (measured up to ~30ms in "think"+hovered mode,
-#    back when thinking drew a supersampled orbital core; the travelling
-#    sweep that replaced it costs the same as the equalizer — 3.2x less than
-#    the core, measured 2026-08-20 — so the pacing now has far less to
-#    absorb, but the states it protects are unchanged) from compounding into
-#    an even longer visible gap.
+# 2. Long interpreter stalls in the speech backend used to freeze this
+#    animation too. The Windows desktop now starts its bar in the companion
+#    process, with this same Tk path as the fallback.
 #
-# Idle-static skip: EVERY branch renderer.render() can reach while the coarse
-# mode is "idle" is time-independent (the empty resting pill, the hovered
-# idle pill's static mic glyph, the muted idle pill's static mic glyph — the
-# equalizer bars and the close-X both require an active/listen/speak/think
-# mode, never reached while idle). So once the resting pill's eased size has
-# stopped changing (ease() with factor 0.5 converges to sub-pixel precision
-# within a handful of ticks; 30 is a generous margin) for a given
-# (hover, mute) combination, every further tick would repaint the exact same
-# pixels regardless of hover/mute. Skipped ticks still stamp the heartbeat
-# and re-arm the loop, so the watchdog/self-healing contract is untouched —
-# only the render()/PhotoImage()/itemconfig() work is skipped.
+# Once the eased pill and its controls settle, skip identical frames. Keep
+# stamping the heartbeat and re-arm the timer, but interrupt an idle wait
+# immediately for pointer input rather than waiting for the next poll.
 _IDLE_SETTLE_TICKS = 30
 
 # Silent-active skip (CPU diet, 2026-08-22): the equalizer is deterministic in
@@ -954,6 +934,7 @@ class JarvisBarOverlay:
         self._canvas.bind("<B1-Motion>", self._on_motion)
         self._canvas.bind("<ButtonRelease-1>", self._on_release)
         self._canvas.bind("<ButtonPress-3>", self._on_right_click)
+        self._canvas.bind("<Motion>", self._wake_pointer_frame)
         self._canvas.bind("<Enter>", self._on_enter)
         self._canvas.bind("<Leave>", self._on_leave)
 
@@ -1393,6 +1374,8 @@ class JarvisBarOverlay:
         self._root.after(20, self._schedule_ui_queue)
 
     def _schedule_frame(self) -> None:
+        self._frame_timer = None
+        self._pointer_wake_pending = False
         if not self._running or not self._root or not self._canvas or not self._renderer:
             return
         from PIL import ImageTk
@@ -1591,7 +1574,7 @@ class JarvisBarOverlay:
             # TclError and stop re-arming (the window is gone — correct to stop).
             if self._running and self._root is not None:
                 try:
-                    self._root.after(next_delay_ms, self._schedule_frame)
+                    self._frame_timer = self._root.after(next_delay_ms, self._schedule_frame)
                 except Exception:  # noqa: BLE001
                     log.warning(
                         "JarvisBar frame re-arm skipped — watchdog will revive",
@@ -2009,11 +1992,25 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             return False
 
+    def _wake_pointer_frame(self, event: Any = None) -> None:
+        """Replace one pending idle timer. Never start a second frame loop."""
+        timer = getattr(self, "_frame_timer", None)
+        if timer is None or getattr(self, "_pointer_wake_pending", False):
+            return
+        if event is not None and time.monotonic_ns() - self._last_frame_ns < 40_000_000:
+            return
+        self._invalidate_static_frame()
+        self._root.after_cancel(timer)
+        self._pointer_wake_pending = True
+        self._frame_timer = self._root.after(1, self._schedule_frame)
+
     def _on_enter(self, _event: Any = None) -> None:
         self._hovered = True
+        self._wake_pointer_frame()
 
     def _on_leave(self, _event: Any = None) -> None:
         self._hovered = False
+        self._wake_pointer_frame()
 
     def _on_right_click(self, _event: Any = None) -> None:
         """Right-click → raise the main desktop window via the injected
