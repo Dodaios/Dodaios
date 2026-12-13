@@ -979,6 +979,13 @@ function settleSubagents(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
 
 const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed", "stopped"];
 
+function publicCaption(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^[\p{L}\p{M} -]{2,32}$/u.test(value)) return;
+  const words = value.trim().split(/ +/);
+  if (words.length > 4 || words.some(word => word.length > 20)) return;
+  return words.join(" ") || undefined;
+}
+
 /**
  * Persisted events that carry a turn's visible work. One of them whose turn
  * has no `turn_started` in the log (a damaged or partly restored history)
@@ -1009,13 +1016,6 @@ function receiptOf(raw: unknown): { receipt?: ToolReceipt } {
   const id = str(r.id);
   if (!id || (r.state !== "backed" && r.state !== "none")) return {};
   return { receipt: { id, state: r.state, summary: str(r.summary), link: str(r.link) } };
-}
-
-function publicCaption(value: unknown): string | undefined {
-  if (typeof value !== "string" || !/^[\p{L}\p{M} -]{2,32}$/u.test(value)) return;
-  const words = value.trim().split(/ +/);
-  if (words.length > 4 || words.some(word => word.length > 20)) return;
-  return words.join(" ") || undefined;
 }
 
 /** Fold one event. Pure; returns `tl` itself when nothing changed. */
