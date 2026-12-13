@@ -178,22 +178,35 @@ class EventsMixin(_HostBase):
         event = selected
         payload = event.get("payload") or {}
         call_key = self._media_key(session_id, payload)
-        if not hasattr(self, "_tool_call_names"):
-            self._tool_call_names: dict[tuple[str, ...], str] = {}
+        if not hasattr(self, "_media_calls"):
+            self._media_calls: dict[tuple[str, ...], tuple[str, bool]] = {}
         if event.get("kind") == "tool_call" and call_key[-1]:
-            # Media delivery needs to know which tool a result came from: what
-            # a Read or a web search merely saw is not a picture for the chat.
-            if len(self._tool_call_names) > 4096:
-                self._tool_call_names.clear()
-            self._tool_call_names[call_key] = str(payload.get("name") or "")
-        if event.get("kind") in {"assistant_text", "tool_result", "user_message"}:
-            from dodaios.agent_chat.media import normalize_media_event, temp_roots
+            from dodaios.agent_chat.media import is_node_inspection
 
-            tool_name = (
-                self._tool_call_names.pop(call_key, "")
-                if event.get("kind") == "tool_result"
-                else ""
+            # Keep only the delivery decision, never the whole node spec.
+            if len(self._media_calls) > 4096:
+                self._media_calls.clear()
+            name = str(payload.get("name") or "")
+            self._media_calls[call_key] = name, is_node_inspection(name, payload.get("input"))
+        if event.get("kind") in {"assistant_text", "tool_result", "user_message"}:
+            from dodaios.agent_chat.media import (
+                node_inspection_log,
+                normalize_media_event,
+                temp_roots,
             )
+
+            tool_name, inspection = (
+                self._media_calls.pop(call_key, ("", False))
+                if event.get("kind") == "tool_result"
+                else ("", False)
+            )
+            if inspection:
+                # The runner has already seen the pictures. Only the textual
+                # result goes to history and subscribers, with no media import.
+                await self._publish_event_off_loop(
+                    session_id, await asyncio.to_thread(node_inspection_log, event)
+                )
+                return
             from dodaios.core.paths import repo_root, resolve_outputs_root
 
             session = self.store.get_session(session_id)
