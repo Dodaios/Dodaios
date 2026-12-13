@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { DictationButton, formatElapsed } from "@/components/agentchat/DictationButton";
+import { clearVoiceInputLevel, setVoiceInputLevel } from "@/lib/voiceInputLevel";
 
 function renderButton(dictating: boolean, onToggle = vi.fn()) {
   return render(
@@ -196,5 +197,25 @@ describe("DictationButton", () => {
   test("formats elapsed time as m:ss", () => {
     expect(formatElapsed(0)).toBe("0:00");
     expect(formatElapsed(102_400)).toBe("1:42");
+  });
+
+  test("waveform bars rise with live voice level and stay animated across elapsed timer ticks", () => {
+    const display = fakeDisplay(60);
+    try {
+      clearVoiceInputLevel();
+      renderButton(true);
+      setVoiceInputLevel(0.85, "native");
+      act(() => display.run(600));
+
+      const row = screen.getByTestId("dictation-waveform").firstElementChild as HTMLElement;
+      const scales = Array.from(row.children).map((el) => {
+        const match = /scaleY\(([^)]+)\)/.exec((el as HTMLElement).style.transform);
+        return match ? Number(match[1]) : 0;
+      });
+      expect(Math.max(...scales)).toBeGreaterThan(0.5);
+    } finally {
+      clearVoiceInputLevel();
+      display.restore();
+    }
   });
 });
