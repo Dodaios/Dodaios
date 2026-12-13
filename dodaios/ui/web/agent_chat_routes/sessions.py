@@ -137,6 +137,9 @@ def _provider_generates_native_title(provider: str) -> bool:
     return bool(row is not None and row.agent in _AUTO_NATIVE_TITLE_AGENTS)
 
 
+_TITLE_PENDING_WINDOW_MS = 30_000
+
+
 def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> bool:
     """Whether a coding thread is still waiting for its coding CLI to generate a title."""
     if session.surface != "agent" or cli_title:
@@ -145,6 +148,12 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
         return False
     from dodaios.agent_chat.runner_cli import titles as _cli_titles
 
+    # Tool traffic keeps updated_ms fresh for hours. Limit only the placeholder
+    # to the opening seconds after a message, even across a backend restart.
+    # Native events and disk watchers still deliver titles after this window.
+    message_ms = int(getattr(session, "last_message_ms", 0) or 0)
+    if message_ms and time.time() * 1000 - message_ms >= _TITLE_PENDING_WINDOW_MS:
+        return False
     in_flight = _cli_titles.is_title_pending(session.session_id)
     if not in_flight:
         if not running:

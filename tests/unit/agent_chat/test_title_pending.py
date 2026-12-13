@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -157,7 +158,9 @@ def test_title_pending_stays_false_once_settled_empty() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("already_persisted", [False, True])
 async def test_mid_turn_disk_watcher_emits_title_while_turn_is_still_running(
+    already_persisted: bool,
     tmp_path: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pathlib import Path
@@ -223,6 +226,8 @@ async def test_mid_turn_disk_watcher_emits_title_while_turn_is_still_running(
         is_identity=False,
         local=True,
     )
+    if already_persisted:
+        assert store.set_cli_title(fresh.session_id, "Auth Audit Summary")
     tracker.start()
     tracker.note_vendor_session("oc-sess-42")
     try:
@@ -241,3 +246,25 @@ async def test_mid_turn_disk_watcher_emits_title_while_turn_is_still_running(
         and ev.get("payload") == {"cli_title": "Auth Audit Summary", "title_pending": False}
         for ev in emitted
     )
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_long_turn_stops_hiding_title_even_with_fresh_tool_events(in_flight: bool) -> None:
+    now = int(time.time() * 1000)
+    session = _make_session(session_id="long-turn", last_message_ms=now, updated_ms=now)
+    svc = _make_svc()
+    if in_flight:
+        titles._mark_title_pending(session.session_id)
+    try:
+        assert _title_pending(svc, session, cli_title="", running=True)
+        session.last_message_ms -= 7_200_000
+        assert not _title_pending(svc, session, cli_title="", running=True)
+    finally:
+        if in_flight:
+            titles._clear_title_pending(session.session_id)
+
+
+def test_restored_first_turn_can_use_visible_message_without_prompt() -> None:
+    payload = {"typed": "Fix session titles", "text": "Composed prompt"}
+    handle = MagicMock(history=[{"kind": "user_message", "payload": payload}])
+    assert titles._opening_title_prompt(handle, _make_session(), "") == "Fix session titles"
