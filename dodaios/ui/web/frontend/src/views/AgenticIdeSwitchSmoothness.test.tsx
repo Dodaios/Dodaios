@@ -121,7 +121,8 @@ describe("AgenticIdeView switch smoothness", () => {
     render(<AgenticIdeView onScreen />);
     const columns = await screen.findByTestId("mock-thread-columns");
     expect(columns.dataset.onScreen).toBe("true");
-    expect(threadLifecycle).toEqual({ mounts: 1, unmounts: 0 });
+    // The node can appear before React runs its passive mount effect.
+    await waitFor(() => expect(threadLifecycle).toEqual({ mounts: 1, unmounts: 0 }));
 
     act(() => useIdeThreadsStore.getState().setLayout("grid"));
     expect(screen.getByTestId("mock-thread-columns")).toBe(columns);
