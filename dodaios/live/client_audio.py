@@ -48,8 +48,10 @@ _ANSWER_GAP = 1.2
 #: A muted or just reopening microphone sends nothing; the line stays open on silence.
 _MIC_GAP = 0.1
 _SILENCE = bytes(int(MIC_RATE * _MIC_GAP) * 2)
-#: About two seconds of microphone audio may wait for a client that reads slowly.
-_MIC_QUEUE = 64
+#: At the desktop's 10 ms cadence 64 frames held only 640 ms. Bound both
+#: frame count and audio duration, including accelerated startup catch-up.
+_MIC_QUEUE = 200
+_MIC_BYTES = 2 * MIC_RATE * 2
 #: One frame of voice was 0.18 s to 0.36 s (17,280 bytes at most, measured).
 _MAX_FRAME = 4 * 1024 * 1024
 _RATES = range(8_000, 48_001)
@@ -76,6 +78,8 @@ class ClientAudio:
         self._port = 0
         self._owner = 0
         self._mic: asyncio.Queue[bytes] | None = None
+        self._queued_bytes = 0
+        self._dropped_bytes = 0
         self._links: set[asyncio.Task[None]] = set()
         self._unknown: set[bytes] = set()
         #: Connections whose side (microphone or voice) is not known yet.
@@ -140,9 +144,14 @@ class ClientAudio:
         queue = self._mic
         if queue is None or not pcm:
             return
-        if queue.full():
-            # The client reads too slowly: what is oldest is the least useful.
-            queue.get_nowait()
+        if len(pcm) > _MIC_BYTES:
+            self._dropped_bytes += len(pcm) - _MIC_BYTES
+            pcm = pcm[-_MIC_BYTES:]
+        while queue.full() or (not queue.empty() and self._queued_bytes + len(pcm) > _MIC_BYTES):
+            size = len(queue.get_nowait())
+            self._queued_bytes -= size
+            self._dropped_bytes += size
+        self._queued_bytes += len(pcm)
         queue.put_nowait(pcm)
 
     async def close(self) -> None:
@@ -154,6 +163,11 @@ class ClientAudio:
             link.cancel()
         await asyncio.gather(*links, return_exceptions=True)
         self._mic = None
+        self.taken.clear()
+        if self._dropped_bytes:
+            log.warning("Call audio: slow reader dropped %.3f s of microphone audio",
+                        self._dropped_bytes / (2 * MIC_RATE))
+            self._dropped_bytes = 0
 
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
@@ -226,12 +240,16 @@ class ClientAudio:
     async def _serve_microphone(self, writer: asyncio.StreamWriter) -> None:
         queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=_MIC_QUEUE)
         self._mic = queue
+        self._queued_bytes = 0
         self.taken.set()
         log.info("Call audio: the client takes the microphone from the app")
         try:
             while True:
                 try:
-                    pcm = await asyncio.wait_for(queue.get(), _MIC_GAP)
+                    async with asyncio.timeout(_MIC_GAP):
+                        pcm = await queue.get()
+                        if self._mic is queue:
+                            self._queued_bytes -= len(pcm)
                 except TimeoutError:  # nothing was recorded: the line carries silence
                     pcm = _SILENCE
                 writer.write(pcm)
@@ -239,6 +257,7 @@ class ClientAudio:
         finally:
             if self._mic is queue:
                 self._mic = None
+                self.taken.clear()
 
     async def _serve_speaker(self, reader: asyncio.StreamReader, rate: int) -> None:
         self.heard.set()

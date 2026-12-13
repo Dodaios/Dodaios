@@ -26,6 +26,28 @@ from dodaios.core.protocols import AudioChunk, Transcript
 log = logging.getLogger(__name__)
 
 
+def _only_background(samples: np.ndarray) -> bool:
+    """Reject digital silence and sustained low, stationary broadband hiss.
+
+    The decoder can confidently invent a sentence even for all-zero PCM.
+    Never gate by volume alone. Even one 20 ms window with a different
+    envelope or correlated (voiced) samples keeps the entire utterance.
+    """
+    if not samples.any():
+        return True
+    if samples.size < 16_000 or np.max(np.abs(samples)) > 0.04:
+        return False
+    width = 320
+    frames = samples[: samples.size // width * width].reshape(-1, width)
+    if samples.size % width:
+        frames = np.vstack((frames, samples[-width:]))
+    power = np.mean(frames * frames, axis=1)
+    if power.max() > 0.01**2 or power.max() > 2 * power.min():
+        return False
+    correlation = np.mean(frames[:, 1:] * frames[:, :-1], axis=1)
+    return bool(np.all(np.abs(correlation) < 0.25 * power))
+
+
 class TranscribeBusy(Exception):
     """Raised when a transcription is skipped because another is already in
     flight on the SAME (shared) model. ctranslate2 is not thread-safe for
@@ -913,6 +935,8 @@ class FasterWhisperProvider:
     ) -> Transcript:
         # faster-whisper is synchronous → ship it off to a thread
         import asyncio
+        if sample_rate == 16_000 and _only_background(audio_np):
+            return Transcript(text="", raw_text="", language="unknown", confidence=0.0)
         return await asyncio.to_thread(
             self._transcribe_sync, audio_np, sample_rate, language,
             ignore_initial_prompt,

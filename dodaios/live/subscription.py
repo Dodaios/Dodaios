@@ -31,6 +31,7 @@ from dodaios.live.subscription_auth import SubscriptionAuth
 from dodaios.live.subscription_reasoning import SubscriptionReasoning, SubscriptionReasoningBrain
 from dodaios.live.tasks import BackgroundTask
 from dodaios.live.tools import take_images
+from dodaios.speech.live_words import display_caption
 
 log = logging.getLogger(__name__)
 _MAX_ROUNDS = 24
@@ -392,6 +393,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         )
         self._captions[role] = caption.text
         self._last_end[role] = max(end, self._last_end[role])
+        caption = display_caption(caption)
         if self._bus is not None:
             await self._bus.publish(caption)
         if role == "user":

@@ -138,6 +138,26 @@ async def test_what_was_recorded_before_the_client_listened_is_not_kept(served):
     assert await client.heard_voice() == tone(0.01, 2000)
 
 
+async def test_one_second_of_desktop_frames_survives_a_busy_reader(served):
+    audio, _speaker, client = served
+    await client.open_microphone()
+    await asyncio.wait_for(audio.taken.wait(), 2)
+    frames = [tone(0.01, i) for i in range(1, 101)]
+    for frame in frames:
+        audio.feed(frame)
+    assert await client.heard(32_000) == b"".join(frames)
+
+
+async def test_catch_up_frames_are_bounded_by_duration(served):
+    audio, _speaker, client = served
+    await client.open_microphone()
+    await asyncio.wait_for(audio.taken.wait(), 2)
+    frames = [tone(0.04, i) for i in range(1, 61)]
+    for frame in frames:
+        audio.feed(frame)
+    assert await client.heard(64_000) == b"".join(frames[-50:])
+
+
 async def test_a_reader_that_falls_behind_loses_the_oldest_audio(served, monkeypatch):
     monkeypatch.setattr(client_audio, "_MIC_QUEUE", 2)
     audio, _speaker, client = served

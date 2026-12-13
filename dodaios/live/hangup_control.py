@@ -23,6 +23,7 @@ from dodaios.speech.hangup import (
     should_preserve_language_for_hangup,
     user_asked_to_hang_up,
 )
+from dodaios.speech.live_words import display_caption
 
 log = logging.getLogger(__name__)
 
@@ -200,6 +201,7 @@ async def handle_live_transcript_event(
         start_ms=fragment.start_ms, end_ms=fragment.end_ms, snapshot=is_final,
     )
     session._captions[role] = caption.text
+    caption = display_caption(caption)
     if session._bus is not None:
         await session._bus.publish(caption)
     current = fragment.end_ms >= session._last_end[role]
@@ -207,7 +209,7 @@ async def handle_live_transcript_event(
     if role == "user" and current:
         _note_live_user_turn(session, caption.segment_id, delta, is_final, says_something)
     await session._send_json({
-        "type": "transcript", "role": role, "text": session._captions[role],
+        "type": "transcript", "role": role, "text": caption.text,
         "is_final": is_final, "fragment": delta, "event_id": fragment.event_id,
         "start_ms": fragment.start_ms, "end_ms": fragment.end_ms,
     })
