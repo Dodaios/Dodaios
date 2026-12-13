@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { bootSettled } from "@/lib/bootStagger";
 
@@ -73,8 +73,10 @@ export interface UpdateProgress {
 }
 
 // Slow poll: a new release is a rare event, so 6h keeps the button fresh
-// without hammering GitHub. A window focus also triggers a check.
+// without hammering GitHub. A window focus also triggers a check, throttled so
+// routine Alt-Tabbing never spams /api/update/status.
 const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const MIN_FOCUS_CHECK_MS = 5 * 60 * 1000;
 
 /**
  * Read the live progress of an in-flight update.
@@ -113,8 +115,10 @@ async function fetchStatus(force = false): Promise<UpdateStatus | null> {
  */
 export function useUpdate() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const lastCheckAtRef = useRef(0);
 
   const refresh = useCallback(async (force = false) => {
+    lastCheckAtRef.current = Date.now();
     const data = await fetchStatus(force);
     if (data) setStatus(data);
     return data;
@@ -123,8 +127,13 @@ export function useUpdate() {
   useEffect(() => {
     // Non-critical: the first status check waits out the boot burst.
     void bootSettled().then(() => refresh());
-    const id = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
-    const onFocus = () => void refresh();
+    const id = window.setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) void refresh();
+    }, POLL_INTERVAL_MS);
+    const onFocus = () => {
+      if (Date.now() - lastCheckAtRef.current < MIN_FOCUS_CHECK_MS) return;
+      void refresh();
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(id);

@@ -112,6 +112,8 @@ def _read() -> dict[str, Any] | None:
 def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -> None:
     store.setdefault(session_id, []).append(text)
     _save_store(store)
+    if title := os.environ.get("FAKE_ACP_TITLE"):
+        _update(session_id, {"sessionUpdate": "session_info_update", "title": title})
     if "EOF_PARTIAL" in text:
         _text(session_id, "partial only")
         raise SystemExit(0)
@@ -275,7 +277,9 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
             "jsonrpc": "2.0",
             "id": rid,
             "result": {
-                "stopReason": "max_tokens" if ("TRUNCATE" in text or "MAXTOK" in text) else "end_turn",
+                "stopReason": (
+                    "max_tokens" if ("TRUNCATE" in text or "MAXTOK" in text) else "end_turn"
+                ),
                 "usage": {"inputTokens": 11, "outputTokens": 7, "totalTokens": 18},
             },
         }

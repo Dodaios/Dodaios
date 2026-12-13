@@ -76,6 +76,7 @@ def _fake_webview(created: list[_FakeWindow], *, fail: bool = False) -> ModuleTy
         if fail:
             raise WebViewException("runtime window creation unsupported")
         window = _FakeWindow(title, url)
+        window.options = kwargs
         window.frameless = kwargs.get("frameless", False)
         window.resizable = kwargs.get("resizable", True)
         created.append(window)
@@ -145,9 +146,151 @@ def test_open_detached_creates_titled_solo_window(monkeypatch, platform, view) -
     assert window.title != WINDOW_TITLE
     assert f"?view={view}&solo=1" in window.url
     assert app._detached_windows == {owner: window}
-    assert len(window.events.loaded) == 1  # injection hook
+    assert len(window.events.loaded) == (2 if view == "quick-chat" else 1)
     assert len(window.events.closed) == 1  # deregistration hook
     assert app.published == [(owner, True)]
+
+
+@pytest.mark.asyncio
+async def test_bar_chat_reuses_one_compact_window_off_loop(monkeypatch) -> None:
+    import sys
+
+    from dodaios.core.events import ComposeRequested
+    from dodaios.ui.desktop_boot import BackendBoot
+
+    app = _app(monkeypatch)
+    created: list[_FakeWindow] = []
+    webview = _fake_webview(created)
+    webview.screens = [SimpleNamespace(width=1920, height=1080)]
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    boot = BackendBoot(app)
+    threads = []
+    original = app.open_detached_window
+
+    def record(view):
+        threads.append(threading.get_ident())
+        return original(view)
+
+    monkeypatch.setattr(app, "open_detached_window", record)
+    for _ in range(2):
+        await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
+    assert threading.get_ident() not in threads
+    assert len(created) == 1
+    assert "?view=quick-chat&solo=1" in created[0].url
+    options = created[0].options
+    assert (options["width"], options["height"]) == (424, 476)
+    assert options["on_top"] is True
+    assert options["min_size"] == (340, 360)
+    assert options["x"] == (1920 - 424) // 2
+    assert options["y"] + options["height"] < 1080
+    assert app._window.shown == 0
+
+
+@pytest.mark.asyncio
+async def test_bar_chat_never_opens_main_when_window_creation_fails(monkeypatch) -> None:
+    import sys
+
+    from dodaios.core.events import ComposeRequested
+    from dodaios.ui.desktop_boot import BackendBoot
+
+    app = _app(monkeypatch)
+    monkeypatch.setitem(sys.modules, "webview", _fake_webview([], fail=True))
+    boot = BackendBoot(app)
+    boot.heavy = SimpleNamespace(ComposeRequested=ComposeRequested)
+    published = []
+
+    async def publish(event):
+        published.append(event.source)
+        await boot._on_compose_requested(event)
+
+    boot.server = SimpleNamespace(bus=SimpleNamespace(publish=publish))
+    await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
+    assert published == []
+    assert app._window.shown == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recover", [True, False])
+async def test_bar_chat_retries_aborted_shell_connection_without_navigation(monkeypatch, recover):
+    from dodaios.core.events import ComposeRequested
+    from dodaios.ui.desktop_boot import BackendBoot
+    from dodaios.ui.electron_host import ElectronDesktopHost
+
+    app = _app(monkeypatch)
+    host = ElectronDesktopHost.__new__(ElectronDesktopHost)
+    host._proc = SimpleNamespace(poll=lambda: None)
+    host._closed = False
+    app._electron_host = host
+    rect = {"x": 151, "y": 806, "width": 158, "height": 34}
+    app._orb = SimpleNamespace(chat_anchor=lambda: rect)
+    calls = []
+
+    def lost_connection(method, path, body=None):
+        calls.append((method, path, body))
+        if recover and len(calls) == 2:
+            return {"ok": True, "view": "quick-chat"}
+        return {"ok": False, "reason": "ConnectionAbortedError"}
+
+    monkeypatch.setattr(host, "_rpc", lost_connection)
+    boot = BackendBoot(app)
+    await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+    method, path, body = calls[0]
+    assert (method, path) == ("POST", "/window/detach")
+    assert body["view"] == "quick-chat" and body["anchor"] == rect
+    assert body["url_path"] == "/?view=quick-chat&solo=1"
+    assert app._window.shown == 0
+
+
+def test_failed_window_actions_are_not_replayed_indiscriminately(monkeypatch):
+    from dodaios.ui.electron_host import ElectronDesktopHost
+
+    host = ElectronDesktopHost.__new__(ElectronDesktopHost)
+    calls = []
+
+    def fail(method, path, body=None):
+        calls.append(path)
+        reason = "unknown_view" if len(calls) == 1 else "ConnectionAbortedError"
+        return {"ok": False, "reason": reason}
+
+    monkeypatch.setattr(host, "_rpc", fail)
+    host.open_detached_window("quick-chat")
+    host.open_detached_window("appshot-editor", url_path="/?view=appshot-editor&solo=1")
+    host.window_command("maximize")
+    assert calls == ["/window/detach", "/window/detach", "/window/command"]
+
+
+def test_bar_position_and_visibility_follow_the_chat_window(monkeypatch) -> None:
+    import sys
+
+    app = _app(monkeypatch)
+    visibility = []
+    app._orb = SimpleNamespace(
+        chat_anchor=lambda: {"x": 152, "y": 806, "width": 158, "height": 34},
+        set_chat_expanded=visibility.append,
+    )
+    created = []
+    monkeypatch.setitem(sys.modules, "webview", _fake_webview(created))
+    assert app.open_detached_window("quick-chat")["ok"]
+    window = created[0]
+    assert window.options["x"] + window.options["width"] // 2 == 231
+    assert window.options["y"] + window.options["height"] == 840
+    assert not visibility
+    window.events.loaded[0]()
+    app._sync_background_tray = lambda: None
+    window.events.closed[0]()
+    assert visibility == [True, False]
+
+
+def test_bar_uses_the_rendered_pill_as_the_animation_origin() -> None:
+    from dodaios.ui.dodaiosbar import renderer
+
+    rect = renderer.chat_anchor(145, 678, prompt_mode=True)
+    width, height = renderer.target_pill_size("idle", hovered=True, prompt_mode=True)
+    assert (rect["width"], rect["height"]) == (width, height)
+    assert abs(rect["x"] + width / 2 - 145 - renderer.WIN_W / 2) <= 0.5
+    assert abs(rect["y"] + height / 2 - 678 - renderer.pill_center_y(height)) <= 0.5
 
 
 def test_open_detached_is_idempotent_and_focuses(monkeypatch) -> None:

@@ -15,6 +15,7 @@ even when the mission row is gone (DB pruned, recovery cleanup).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 import logging
@@ -32,7 +33,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from starlette.responses import FileResponse, HTMLResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from dodaios.artifacts.report import SLUG_INFIX as REPORT_SLUG_INFIX
 from dodaios.artifacts.report import restyle_if_dated
@@ -52,6 +53,7 @@ from dodaios.ui.web.artifact_view import (
     render_artifact_html,
 )
 from dodaios.ui.web.mission_graph import build_mission_graph, render_mission_graph_html
+from dodaios.ui.web.output_index import ArchiveEntry, ArchiveIndex, Snapshot, database_revision
 from dodaios.ui.web.run_plan import StreamPlanCache, build_run_plan
 
 logger = logging.getLogger(__name__)
@@ -263,8 +265,13 @@ async def _fetch_rows(conn: Any, sql: str, params: tuple[Any, ...]) -> list[Any]
         await cursor.close()
 
 
+@dataclass
+class _Enrichment:
+    complete: bool = True
+
+
 async def _mission_status_lookup(
-    request: Request, prefixes: list[str]
+    request: Request, prefixes: list[str], health: _Enrichment
 ) -> dict[str, dict[str, Any]]:
     """Map mission-id-prefix → {state, cost_usd, updated_ms, prompt} from missions.db.
 
@@ -332,6 +339,7 @@ async def _mission_status_lookup(
                     (width, *batch),
                 )
             except Exception as exc:  # noqa: BLE001 - optional enrichment
+                health.complete = False
                 logger.debug("outputs: mission batch lookup failed: %s", exc)
                 continue
             for row in rows:
@@ -357,6 +365,7 @@ async def _mission_status_lookup(
                 tuple(batch),
             )
         except Exception as exc:  # noqa: BLE001 - older stores may lack events
+            health.complete = False
             logger.debug("outputs: terminal event lookup failed: %s", exc)
             continue
         grouped: dict[str, list[tuple[str, str]]] = {}
@@ -464,7 +473,7 @@ _STATE_TO_STATUS: dict[str, str] = {
 _TERMINAL_STATE_VALUES: frozenset[str] = frozenset(s.value for s in MissionState if is_terminal(s))
 
 
-async def _live_continuation_map(request: Request) -> dict[str, str]:
+async def _live_continuation_map(request: Request, health: _Enrichment) -> dict[str, str]:
     """Map a terminal parent-mission-id → its still-running re-run child id.
 
     The Outputs "Continue"/"Restart" buttons re-dispatch a terminal mission's
@@ -499,6 +508,7 @@ async def _live_continuation_map(request: Request) -> dict[str, str]:
         rows = await cur.fetchall()
         await cur.close()
     except Exception as exc:  # noqa: BLE001
+        health.complete = False
         logger.debug("outputs: continuation lookup failed: %s", exc)
         return {}
 
@@ -518,6 +528,69 @@ async def _live_continuation_map(request: Request) -> dict[str, str]:
     return out
 
 
+def _enrich_mission_summary(
+    summary: dict[str, Any], mission_row: dict[str, Any], continuation: dict[str, str]
+) -> None:
+    status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
+    summary["status"] = status
+    summary["waiting_capacity"] = (
+        str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
+    )
+    summary["mission_id"] = mission_row.get("full_id")
+    full_id = mission_row.get("full_id")
+    child_id = continuation.get(str(full_id)) if full_id else None
+    if child_id:
+        summary["active_child_id"] = child_id
+        summary["active_child_slug"] = f"mission_{child_id[:13]}"
+    # The stored prompt leads with the standing quality directive the
+    # dispatcher prepends ("Deliver a complete, polished, …"); every
+    # card and graph node would show that boilerplate instead of the
+    # user's actual ask. `clean_request_body` exists precisely for
+    # UI previews — see its docstring in stream_evidence.py.
+    summary["utterance"] = (
+        summary["utterance"]
+        or clean_request_body(str(mission_row.get("prompt") or ""))
+        or None
+    )
+    summary["summary"] = mission_row.get("terminal_summary")
+    summary["terminal_reason"] = mission_row.get("terminal_reason")
+    summary["terminal_event"] = mission_row.get("terminal_event")
+    if status == "error":
+        summary["error"] = mission_row.get("terminal_reason")
+    # Running missions tick wall-clock from created_ms: right after
+    # dispatch created_ms == updated_ms, so updated-minus-created
+    # rendered a frozen "RUNNING 0.0s" until the next mission event
+    # (live mission 019eae15-5a31). The frontend polls every 3 s,
+    # so now-minus-created ticks without a client-side timer. A
+    # still-running mission also has no completion timestamp —
+    # the card then falls back to started_at for its time label.
+    running = status == "running"
+    if mission_row["updated_ms"] and not running:
+        summary["completed_at"] = mission_row["updated_ms"] / 1000.0
+    if mission_row["created_ms"]:
+        end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
+        if end_ms:
+            summary["duration_s"] = max(
+                0.0,
+                (end_ms - mission_row["created_ms"]) / 1000.0,
+            )
+
+
+@dataclass(frozen=True)
+class _Listing:
+    revision: tuple[Any, ...]
+    entries: list[ArchiveEntry]
+    response: OutputsResponse
+    ticking: dict[int, int]
+
+    def current(self) -> OutputsResponse:
+        sessions = list(self.response.sessions)
+        for pos, created_ms in self.ticking.items():
+            elapsed = max(0.0, time.time() - created_ms / 1000.0)
+            sessions[pos] = sessions[pos].model_copy(update={"duration_s": elapsed})
+        return OutputsResponse.model_construct(sessions=sessions)
+
+
 @router.get("", response_model=OutputsResponse)
 async def list_outputs(request: Request) -> OutputsResponse:
     """List output directories newest-first.
@@ -530,15 +603,26 @@ async def list_outputs(request: Request) -> OutputsResponse:
     (None otherwise) — the frontend needs it to POST
     `/api/missions/{id}/cancel` for the hold-to-abort affordance.
     """
-    entries = await asyncio.to_thread(_scan_outputs, _outputs_roots(request))
+    index = getattr(request.app.state, "archive_index", None)
+    if index is None:
+        index = request.app.state.archive_index = ArchiveIndex()
+    entries = await asyncio.to_thread(index.read, _outputs_roots(request), _scan_outputs)
+    manager = getattr(request.app.state, "mission_manager", None)
+    revision = await database_revision(manager)
+    saved: _Listing | None = getattr(request.app.state, "output_listing", None)
+    if saved is not None and saved.revision == revision and saved.entries == entries:
+        return saved.current()
+
+    health = _Enrichment()
+    ticking: dict[int, int] = {}
     sessions: list[dict[str, Any]] = []
     mission_status = await _mission_status_lookup(
-        request, [item.prefix for item in entries if item.prefix is not None]
+        request, [item.prefix for item in entries if item.prefix is not None], health
     )
     # Resolve, in one pass, which terminal missions already have a still-running
     # re-run child — so a "Continue"/"Restart" card can be shown as live instead
     # of lying with an idle, re-runnable affordance (forensic 2026-06-28).
-    continuation = await _live_continuation_map(request)
+    continuation = await _live_continuation_map(request, health)
 
     for item in entries:
         entry = item.path
@@ -588,49 +672,9 @@ async def list_outputs(request: Request) -> OutputsResponse:
             "active_child_slug": None,
         }
         if mission_row is not None:
-            status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
-            summary["status"] = status
-            summary["waiting_capacity"] = (
-                str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
-            )
-            summary["mission_id"] = mission_row.get("full_id")
-            full_id = mission_row.get("full_id")
-            child_id = continuation.get(str(full_id)) if full_id else None
-            if child_id:
-                summary["active_child_id"] = child_id
-                summary["active_child_slug"] = f"mission_{child_id[:13]}"
-            # The stored prompt leads with the standing quality directive the
-            # dispatcher prepends ("Deliver a complete, polished, …"); every
-            # card and graph node would show that boilerplate instead of the
-            # user's actual ask. `clean_request_body` exists precisely for
-            # UI previews — see its docstring in stream_evidence.py.
-            summary["utterance"] = (
-                summary["utterance"]
-                or clean_request_body(str(mission_row.get("prompt") or ""))
-                or None
-            )
-            summary["summary"] = mission_row.get("terminal_summary")
-            summary["terminal_reason"] = mission_row.get("terminal_reason")
-            summary["terminal_event"] = mission_row.get("terminal_event")
-            if status == "error":
-                summary["error"] = mission_row.get("terminal_reason")
-            # Running missions tick wall-clock from created_ms: right after
-            # dispatch created_ms == updated_ms, so updated-minus-created
-            # rendered a frozen "RUNNING 0.0s" until the next mission event
-            # (live mission 019eae15-5a31). The frontend polls every 3 s,
-            # so now-minus-created ticks without a client-side timer. A
-            # still-running mission also has no completion timestamp —
-            # the card then falls back to started_at for its time label.
-            running = status == "running"
-            if mission_row["updated_ms"] and not running:
-                summary["completed_at"] = mission_row["updated_ms"] / 1000.0
-            if mission_row["created_ms"]:
-                end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
-                if end_ms:
-                    summary["duration_s"] = max(
-                        0.0,
-                        (end_ms - mission_row["created_ms"]) / 1000.0,
-                    )
+            _enrich_mission_summary(summary, mission_row, continuation)
+            if summary["status"] == "running" and mission_row["created_ms"]:
+                ticking[len(sessions)] = mission_row["created_ms"]
         artifact_count = item.count
         summary["artifact_count"] = artifact_count
         summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (
@@ -646,20 +690,25 @@ async def list_outputs(request: Request) -> OutputsResponse:
         )
         sessions.append(summary)
 
-    return OutputsResponse.model_validate({"sessions": sessions})
+    response = OutputsResponse.model_validate({"sessions": sessions})
+    if revision is not None and health.complete and revision == await database_revision(manager):
+        request.app.state.output_listing = _Listing(revision, entries, response, ticking)
+    return response
 
 
-@dataclass(frozen=True)
-class _ArchiveEntry:
-    path: Path
-    prefix: str | None
-    marker: dict[str, Any] | None
-    mtime: float | None
-    count: int
+def _archive_directory(entry: os.DirEntry[str]) -> bool:
+    if not entry.is_dir(follow_symlinks=False):
+        return False
+    return os.name != "nt" or not (
+        entry.stat(follow_symlinks=False).st_file_attributes
+        & stat_flags.FILE_ATTRIBUTE_REPARSE_POINT
+    )
 
 
-def _scan_outputs(roots: tuple[Path, ...]) -> list[_ArchiveEntry]:
-    """One disk worker per listing. Never do marker or stat I/O on the loop."""
+def _root_entries(
+    roots: tuple[Path, ...], view: Snapshot
+) -> dict[str, os.DirEntry[str]]:
+    """Select the canonical copy of each directory across readable roots."""
     entries_by_name: dict[str, os.DirEntry[str]] = {}
     read_errors: list[OSError] = []
     readable_root_found = False
@@ -668,9 +717,10 @@ def _scan_outputs(roots: tuple[Path, ...]) -> list[_ArchiveEntry]:
             continue
         try:
             with os.scandir(root) as children:
-                root_entries = [item for item in children if item.is_dir()]
+                root_entries = [item for item in children if _archive_directory(item)]
         except OSError as exc:
             logger.warning("outputs: listdir failed for %s: %s", root, exc)
+            view.discard()
             read_errors.append(exc)
             continue
         readable_root_found = True
@@ -683,25 +733,41 @@ def _scan_outputs(roots: tuple[Path, ...]) -> list[_ArchiveEntry]:
         error = read_errors[0]
         raise HTTPException(500, detail=f"Outputs root not readable: {error}") from error
 
+    return entries_by_name
+
+
+def _scan_outputs(roots: tuple[Path, ...], view: Snapshot) -> list[ArchiveEntry]:
+    """One disk worker per listing. Never do marker or stat I/O on the loop."""
+    entries_by_name = _root_entries(roots, view)
     results = []
     for name in sorted(entries_by_name, reverse=True):
         entry = entries_by_name[name]
-        path = Path(entry.path)
-        prefix = _mission_id_prefix_for_dir(name)
-        marker = read_standalone_marker(path)
-        # Worktrees duplicate their persistent sibling unless marked as
-        # standalone. Chat media is served by URL only, never listed.
-        if (prefix is None and marker is None) or is_chat_attachment(marker or {}):
-            continue
+        previous = view.entries.get(entry.path)
         try:
             mtime = entry.stat().st_mtime
         except OSError:  # an unreadable folder keeps no start time
             mtime = None
-        results.append(_ArchiveEntry(path, prefix, marker, mtime, _count_deliverables(path)))
+        if previous is not None and previous.mtime == mtime and entry.path in view.unmarked:
+            results.append(previous)
+            continue
+        path = Path(entry.path)
+        prefix = _mission_id_prefix_for_dir(name)
+        marker = None if view.marker_absent(path) else read_standalone_marker(path)
+        # Worktrees duplicate their persistent sibling unless marked as
+        # standalone. Chat media is served by URL only, never listed.
+        if (prefix is None and marker is None) or is_chat_attachment(marker or {}):
+            continue
+        count = previous.count if previous is not None else _count_deliverables(path, view)
+        item = ArchiveEntry(path, prefix, marker, mtime, count)
+        if marker is None:
+            view.entries[entry.path] = item
+        results.append(item)
     return results
 
 
-def _deliverables(root: Path) -> Iterator[tuple[os.DirEntry[str], tuple[str, ...]]]:
+def _deliverables(
+    root: Path, view: Snapshot | None = None
+) -> Iterator[tuple[os.DirEntry[str], tuple[str, ...]]]:
     """Walk only tasks/*/artifacts/files, without following directory links.
 
     Prune before descending and still check each file against the shared
@@ -714,17 +780,14 @@ def _deliverables(root: Path) -> Iterator[tuple[os.DirEntry[str], tuple[str, ...
         children = []
         depth = len(parts)
         try:
+            if view is not None:
+                view.observe(folder)
             with os.scandir(folder) as entries:
                 for entry in entries:
                     if depth < 4 and required[depth] not in (None, entry.name):
                         continue
                     rel = (*parts, entry.name)
-                    if entry.is_dir(follow_symlinks=False):
-                        if os.name == "nt" and (
-                            entry.stat(follow_symlinks=False).st_file_attributes
-                            & stat_flags.FILE_ATTRIBUTE_REPARSE_POINT
-                        ):
-                            continue
+                    if _archive_directory(entry):
                         # Append a leaf so directory-only filters apply too.
                         if depth >= 4 and is_nondeliverable_scratch("/".join(rel[4:]) + "/file"):
                             continue
@@ -733,15 +796,17 @@ def _deliverables(root: Path) -> Iterator[tuple[os.DirEntry[str], tuple[str, ...
                         if _is_deliverable_relpath(rel):
                             yield entry, rel
         except OSError as exc:
+            if view is not None:
+                view.discard()
             if not parts:
                 raise
             logger.debug("outputs: cannot scan %s: %s", folder, exc)
         pending.extend(reversed(children))
 
 
-def _count_deliverables(session_dir: Path) -> int:
+def _count_deliverables(session_dir: Path, view: Snapshot) -> int:
     try:
-        return sum(1 for _ in _deliverables(session_dir))
+        return sum(1 for _ in _deliverables(session_dir, view))
     except OSError as exc:
         logger.debug("outputs: cannot count %s: %s", session_dir, exc)
         return 0
@@ -794,8 +859,28 @@ def _page_export_available() -> bool:
     return _PAGE_EXPORT_CACHE["ok"]
 
 
-@router.get("/{slug}/plan")
-async def get_output_plan(slug: str, request: Request) -> dict[str, Any]:
+def _revalidate(request: Request, data: dict[str, Any]) -> Response:
+    """Compare only after access and fresh reads. Never share across credentials."""
+    response = JSONResponse(data)
+    tag = '"' + hashlib.sha256(response.body).hexdigest() + '"'
+    headers = {
+        "ETag": tag,
+        "Cache-Control": "private, no-cache",
+        "Vary": "Authorization, Cookie",
+    }
+    validators = request.headers.getlist("if-none-match")
+    if any(
+        item.strip().removeprefix("W/") in ("*", tag)
+        for value in validators
+        for item in value.split(",")
+    ):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
+
+
+@router.get("/{slug}/plan", response_model=dict[str, Any])
+async def get_output_plan(slug: str, request: Request) -> Response:
     """Return the run's reconstructed step timeline (plan + steps).
 
     The steps are not a separate store — they are read on demand from the
@@ -813,7 +898,8 @@ async def get_output_plan(slug: str, request: Request) -> dict[str, Any]:
     cache = getattr(request.app.state, "stream_plan_cache", None)
     if cache is None:
         cache = request.app.state.stream_plan_cache = StreamPlanCache()
-    return await asyncio.to_thread(build_run_plan, session_dir, utterance=utterance, cache=cache)
+    data = await asyncio.to_thread(build_run_plan, session_dir, utterance=utterance, cache=cache)
+    return _revalidate(request, data)
 
 
 def _collect_graph_files(session_dir: Path) -> list[dict[str, Any]]:
@@ -859,7 +945,7 @@ async def get_output_graph(slug: str, request: Request) -> HTMLResponse:
     parsed = _parse_slug(session_dir.name)
 
     prefix = _mission_id_prefix_for_dir(session_dir.name)
-    lookup = await _mission_status_lookup(request, [prefix] if prefix else [])
+    lookup = await _mission_status_lookup(request, [prefix] if prefix else [], _Enrichment())
     row = lookup.get(prefix) if prefix else None
 
     status = "unknown"
@@ -1038,7 +1124,12 @@ def _is_text_filename(name: str) -> bool:
     )
 
 
-@router.get("/{slug}/artifacts")
+@router.get("/{slug}/artifacts", name="list_output_artifacts", response_model=dict[str, Any])
+async def output_artifacts_response(slug: str, request: Request) -> Response:
+    """Revalidate previews for HTTP clients. The node library uses the plain data."""
+    return _revalidate(request, await list_output_artifacts(slug, request))
+
+
 async def list_output_artifacts(slug: str, request: Request) -> dict[str, Any]:
     """List a mission's genuine deliverables — the files the worker wrote.
 
@@ -1178,9 +1269,13 @@ async def download_output_artifact(
     """
     if disposition not in ("attachment", "inline"):
         disposition = "attachment"
-    target = _resolve_artifact_target(request, slug, path)
+    target = await asyncio.to_thread(_resolve_artifact_target, request, slug, path)
     media_type, _ = mimetypes.guess_type(target.name)
     headers = {"X-Content-Type-Options": "nosniff"}
+    # Chat media archives are content-addressed (SHA-256 of scope + bytes), so
+    # once written they are immutable and can be served straight from browser cache.
+    if slug.startswith("chat-media-"):
+        headers["Cache-Control"] = "private, max-age=31536000, immutable"
     # A worker-written file rendered inline lives in the app origin, so every
     # inline response gets the sandboxing no-script CSP the /view route uses.
     # A list of "active" types is a trap: XHTML, XML with an XHTML namespace
@@ -1571,6 +1666,32 @@ def _available_openers() -> list[dict[str, str]]:
     return out
 
 
+_FEATURED_EDITORS: tuple[str, ...] = ("code", "cursor")
+
+
+def featured_editor_launchers() -> list[dict[str, Any]]:
+    """Featured code editors (VS Code, Cursor) with install status.
+
+    Another installed editor only stands in when neither featured editor is on
+    this computer.
+    """
+    labels = dict(_OPENER_EDITORS)
+    installed = [
+        entry["id"] for entry in _available_openers() if entry["id"] in labels
+    ]
+    editors: list[dict[str, Any]] = [
+        {"id": oid, "label": labels[oid], "installed": oid in installed}
+        for oid in _FEATURED_EDITORS
+    ]
+    if not any(editor["installed"] for editor in editors):
+        editors += [
+            {"id": oid, "label": labels[oid], "installed": True}
+            for oid in installed
+            if oid not in _FEATURED_EDITORS
+        ][:2]
+    return editors
+
+
 class OpenWithBody(BaseModel):
     opener: str
 
@@ -1770,6 +1891,7 @@ async def delete_output(slug: str, request: Request) -> dict[str, Any]:
     except OSError as exc:
         logger.warning("outputs: deleting run %s failed: %s", slug, exc)
         raise HTTPException(status_code=500, detail=f"delete failed: {exc}") from exc
+    request.app.state.output_listing = None
     logger.info("outputs: deleted run %s (%d folder(s))", slug, removed)
     return {"deleted": "run", "slug": slug}
 
@@ -1803,5 +1925,6 @@ async def delete_output_artifact(slug: str, path: str, request: Request) -> dict
     except OSError as exc:
         logger.warning("outputs: deleting %s/%s failed: %s", slug, path, exc)
         raise HTTPException(status_code=500, detail=f"delete failed: {exc}") from exc
+    request.app.state.output_listing = None
     logger.info("outputs: deleted %s/%s (%s)", slug, path, deleted)
     return {"deleted": deleted, "slug": slug, "path": path}

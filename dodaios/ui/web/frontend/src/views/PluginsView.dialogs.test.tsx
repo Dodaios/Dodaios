@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PluginsView } from "@/views/PluginsView";
+import { openExternalUrl } from "@/lib/openExternal";
 
 vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
 
@@ -204,7 +205,22 @@ describe("browser sign-in dialog", () => {
         })
       : undefined;
 
-  it("shows the provider's error from the poll and cancels the flow on close", async () => {
+  it("opens the browser directly without an intermediate dialog when openExternalUrl succeeds", async () => {
+    vi.mocked(openExternalUrl).mockResolvedValueOnce(true);
+    setup(DCR, (url, init) => {
+      const started = start(url, init);
+      if (started) return started;
+      if (url.endsWith("/connect/poll/f1")) return json({ state: "error", error: "provider said no" });
+      return undefined;
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Connect / }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const alert = await screen.findByRole("alertdialog", { name: "Connection unavailable" });
+    expect(within(alert).getByText("provider said no")).toBeDefined();
+  });
+
+  it("shows the provider's error from the poll and cancels the flow on close when browser launch falls back to dialog", async () => {
+    vi.mocked(openExternalUrl).mockResolvedValueOnce(false);
     const { calls } = setup(DCR, (url, init) => {
       const started = start(url, init);
       if (started) return started;
@@ -223,7 +239,8 @@ describe("browser sign-in dialog", () => {
     );
   });
 
-  it("shows the waiting state with the callback address while the poll is pending", async () => {
+  it("shows the waiting state with the callback address when the browser could not be opened", async () => {
+    vi.mocked(openExternalUrl).mockResolvedValueOnce(false);
     setup(DCR, (url, init) => {
       const started = start(url, init);
       if (started) return started;

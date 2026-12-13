@@ -72,10 +72,15 @@ def _opens(run: ToolRun) -> bool:
     """Did this call start opening a pull request?"""
     if _OPENING_TOOL.search(run.tool):
         return True
-    return any(_OPENING.search(command.text) for command in commands(run, ""))
+    return any(_OPENING.search(command.text) for command in commands(run, "", looking_for="gh"))
 
 
-def _from_calls(runs: Iterable[ToolRun]) -> Iterator[_Found]:
+def _from_calls(
+    runs: Iterable[ToolRun],
+    *,
+    openings: list[float] | None = None,
+    singles: list[_Found] | None = None,
+) -> Iterator[_Found]:
     opening_since = 0.0
     for run in runs:
         if not run.called_at:
@@ -89,8 +94,13 @@ def _from_calls(runs: Iterable[ToolRun]) -> Iterator[_Found]:
         for repo, number in found:
             since = min(opening_since, run.called_at) if later else run.called_at
             yield repo, number, since, run.ended_at
+        if singles is not None and len(found) == 1:
+            repo, number = next(iter(found))
+            singles.append((repo, number, run.called_at, run.ended_at))
         if _opens(run):
             opening_since = run.called_at
+            if openings is not None:
+                openings.append(run.called_at)
 
 
 def _from_answers(events: Iterable[dict[str, Any]], not_before: float) -> Iterator[_Found]:
@@ -134,19 +144,11 @@ def extract_evidence(
     log, and sub-agents) so a background PR-opening command recorded in one
     source still pairs with its receipt printed in another.
     """
-    runs = list(tool_runs(events, not_before=not_before))
+    runs = tool_runs(events, not_before=not_before)
     openings: list[float] = []
     singles: list[_Found] = []
-    for run in runs:
-        if not run.called_at:
-            continue
-        found = _named(run.output)
-        if len(found) == 1:
-            repo, number = next(iter(found))
-            singles.append((repo, number, run.called_at, run.ended_at))
-        if _opens(run):
-            openings.append(run.called_at)
-    found_mentions = merged([*_from_calls(runs), *_from_answers(events, not_before)])
+    receipts = _from_calls(runs, openings=openings, singles=singles)
+    found_mentions = merged([*receipts, *_from_answers(events, not_before)])
     return found_mentions, tuple(openings), tuple(singles)
 
 

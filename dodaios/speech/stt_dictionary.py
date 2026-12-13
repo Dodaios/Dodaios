@@ -217,16 +217,21 @@ DEFAULT_TERMS: tuple[DefaultTerm, ...] = (
     DefaultTerm(
         "dodaios",
         "Dodaios",
-        ("the Dios", "Doda iOS", "Doda ios", "Dodai OS", "Dodaius", "Dodayos"),
+        ("the Dios", "Doda iOS", "Dodai OS", "Dodaius", "Dodayos", "Dotaios", "DotaEOS"),
         covered_misheard=("Dios",),
     ),
     DefaultTerm("pypi", "PyPI", ("Pipey", "Pipe-I", "Pai-Pi"), fuzzy=False),
-    DefaultTerm("github", "GitHub", ("Git Hub", "Git-Hub")),
+    DefaultTerm("github", "GitHub", ("Git Hub", "Git-Hub", "Githab")),
+    DefaultTerm("gpt", "GPT", ("G P T",), fuzzy=False),
     DefaultTerm("prs", "PRs", ("PR's", "P.R.s")),
     DefaultTerm("bugs", "Bugs", ("Baggen",), casing=False),
 )
 
 _DEFAULTS_BY_ID: dict[str, DefaultTerm] = {t.entry_id: t for t in DEFAULT_TERMS}
+_LIVE_ALIASES = {
+    variant.casefold(): term.word for term in DEFAULT_TERMS for variant in term.misheard
+    if variant.isalpha() and len(variant) >= 6
+}
 
 
 def active_default_entries(
@@ -529,6 +534,9 @@ def _boundary_pattern(phrase: str, *, loose_joins: bool = False) -> re.Pattern[s
 
 
 _WORD_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+# Version numbers are evidence, not sound matches. Preserve both groups of
+# digits exactly, including future versions, and never infer a missing digit.
+_MODEL_VERSION = re.compile(r"(?<![\w./])GPT[ -](\d{1,2})[.,](\d{1,2})(?![\w/]|[.,]\d)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -633,6 +641,16 @@ def _splice_out_run(before: str, after: str) -> str:
     return f"{left} {right}"
 
 
+def _format_model_versions(entries: list[DictionaryEntry]) -> bool:
+    """Keep the original punctuation when the user has customized model names."""
+    for entry in entries:
+        if not entry.default and any(
+            word.casefold().startswith("gpt") for word in (entry.word, *entry.misheard)
+        ):
+            return False
+    return any(e.default and e.id == f"{DEFAULT_ID_PREFIX}gpt" for e in entries)
+
+
 class TranscriptCorrector:
     """Compiled correction rules over a fixed snapshot of entries."""
 
@@ -663,6 +681,7 @@ class TranscriptCorrector:
             for e in sorted(entries, key=lambda e: len(e.word), reverse=True)
             if e.casing
         ]
+        self._format_versions = _format_model_versions(entries)
 
         # 3) Sound. The word itself may be matched generously; a listed
         #    mishearing adds its exact sound ("Genetic" also catches
@@ -685,6 +704,7 @@ class TranscriptCorrector:
         # as the entry still stands for that word, edited or not — and step
         # aside for anything the user registered under the same spelling.
         taken = protected | {v.casefold() for e in entries for v in e.misheard}
+        self._registered = frozenset(taken)
         for entry in entries:
             term = _DEFAULTS_BY_ID.get(entry.id)
             if term is None or term.word.casefold() != entry.word.casefold():
@@ -708,6 +728,18 @@ class TranscriptCorrector:
             entries if echo_entries is None else echo_entries
         )
         self.rule_count = len(self._replacements) + len(self._casing)
+
+    def revision_target(self, alias: str, revised: str) -> str | None:
+        """Only stabilize an active alias against an unregistered, unknown token."""
+        target = _LIVE_ALIASES.get(alias.casefold())
+        if target is None or revised.casefold() in self._registered:
+            return None
+        words = common_words()
+        if words is None or revised.casefold() in words:
+            return None
+        if self.correct(alias) == target and self.correct(revised) == revised:
+            return target
+        return None
 
     def strip_prompt_echo(self, text: str) -> str:
         """Drop a recited bias prompt from ``text``, wherever it stands.
@@ -778,6 +810,8 @@ class TranscriptCorrector:
         # 2) Canonical casing ("github" → "GitHub"). sub() is a no-op when the
         #    casing already matches, so this is idempotent.
         text = _apply_rules(self._casing, text)
+        if self._format_versions and "GPT" in text:
+            text = _MODEL_VERSION.sub(r"GPT-\1.\2", text)
         # 3) Everything that sounds like a registered word ("Dodios",
         #    "du Dios", "Doda iOS" → "Dodaios").
         covered = _covers(language)

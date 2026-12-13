@@ -46,6 +46,35 @@ def _point_at_jarvis_agent(args: dict, result: dict) -> dict:
 _READS = frozenset({"status", "inspect", "resolve", "context", "observe", "find"})
 
 
+def _image_selection_prompt(scope: str, *, fresh_scope: str = "") -> ToolResult | None:
+    """Ask the caller to pick ``image_refs`` when the current message carries fresh pictures."""
+    from dodaios.core.image_references import get_store
+
+    store = get_store()
+    if not store.available(scope, fresh_only=True, fresh_scope=fresh_scope):
+        return None
+    available = store.available(scope)
+    listed = ", ".join(
+        f"{row['id']} ({row['source']})" if row.get("source") else row["id"]
+        for row in available
+        if row.get("id")
+    )
+    reason = (
+        "Select the image_refs used by this work order; use [] only if this "
+        "task does not use any images. No task has been sent."
+        + (f" Available image_refs: {listed}." if listed else "")
+    )
+    return ToolResult(
+        False,
+        {
+            "status": "image_selection_required",
+            "available_images": available,
+            "reason": reason,
+        },
+        error=reason,
+    )
+
+
 class WorkspaceOrchestrationTool:
     name = "workspace-orchestrate"
     # Handing a task to the user's own coding agent is Jarvis's job, not an
@@ -63,14 +92,19 @@ class WorkspaceOrchestrationTool:
         "returned terminal_id. This is a read; do not create or send. Follow a correction "
         "to inspect an existing agent even if earlier words mentioned starting one. "
         "Actions: "
-        "create is only for an explicit request for a new agent. It opens count new agents "
+        "create starts new coding agents — both when the user asks for a new agent AND "
+        "automatically when the user asks for a clear code, UI, bugfix, or feature change "
+        "in their project (including annotated bug/UI screenshots) without saying 'spawn an "
+        "agent'. Never use create for pure questions, small talk, explicit thinking out "
+        "loud, sensitive external actions, or inspecting an existing agent. It opens count "
+        "new agents "
         "of a cli (model, effort and speed as the user said them; "
         "mixed CLIs go in agents: [{cli, count, model, effort, speed}]) and gives each the prompt. "
         "It is the ONLY way to start a coding agent: never use run-app-action or "
-        "spawn_worker for that, and never reuse an existing agent. Agents open as chat threads "
-        "(mode chat, default) in the folder of the named or visible workspace, a named project "
-        "or the given folder; pass mode grid only when the user asked for a terminal, pane or "
-        "grid. "
+        "spawn_worker for that, and never reuse an existing agent. Omit mode so new agents "
+        "open in whichever Agentic-IDE view (chat threads in Chat mode or terminal panes in "
+        "Grid mode) the user is currently using or used last; pass mode chat or mode grid "
+        "only when the user explicitly asked for that view. "
         "open_workspace does the same for a folder (absolute path) or known project that has no "
         "workspace yet; restore reopens a closed workspace; show brings one on screen. "
         "status: one call for what runs, what finished, who needs the user (one row per agent "
@@ -211,7 +245,8 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "description": (
                     "create: the coding CLI as the user said it, e.g. 'Claude Code' or "
-                    "'Codex'; omitted, the workspace's usual CLI."
+                    "'Codex'; omitted, Dodaios auto-selects the best healthy installed "
+                    "subscription based on usage, preferences, and live quota state."
                 ),
             },
             "count": {
@@ -255,16 +290,18 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "enum": [VIEW_CHAT, VIEW_GRID],
                 "description": (
-                    "create/open_workspace: how the new agents open. chat (default): chat "
-                    "threads in the Agentic IDE's Chat mode. grid: terminal panes; ONLY when "
-                    "the user explicitly asked for a terminal, a pane or the grid."
+                    "create/open_workspace: how the new agents open. Omit (default) to follow "
+                    "whichever Agentic-IDE view (Chat or Grid) the user is currently in or used "
+                    "last. Pass chat or grid only when the user explicitly asked for a chat "
+                    "thread or a terminal/pane/grid."
                 ),
             },
             "model": {
                 "type": "string",
                 "description": (
                     "create/open_workspace: the model the new agents run on, as the user "
-                    "said it, without a speed tier; omitted, the CLI's default. With no "
+                    "said it, without a speed tier; omitted, a healthy default model for the "
+                    "selected CLI (stepping past rate- or usage-limited models). With no "
                     "cli it also picks the coding agent that has this model."
                 ),
             },
@@ -329,29 +366,32 @@ class WorkspaceOrchestrationTool:
 
     async def execute(self, args: dict, ctx: ExecutionContext) -> ToolResult:
         from dodaios.agentic_ide.dispatch_intent import dispatch_context
-        from dodaios.core.image_references import get_store, scope_for
+        from dodaios.core.image_references import fresh_scope_for, scope_for
 
         scope = scope_for(ctx.config, ctx.trace_id)
-        if args.get("action") in {"send", "create", "open_workspace"} and args.get("prompt"):
+        fresh_scope = fresh_scope_for(ctx.config, ctx.trace_id)
+        if "image_refs" in args and args["image_refs"] is None:
+            args = {k: v for k, v in args.items() if k != "image_refs"}
+        if (
+            args.get("action") in {"send", "create", "open_workspace"}
+            and args.get("prompt")
+            and "image_refs" not in args
+        ):
             # Only pictures of the message being answered ask for a choice; an
             # earlier one of the chat stays selectable without blocking every
             # later work order for a day.
-            if "image_refs" not in args and get_store().available(scope, fresh_only=True):
-                return ToolResult(
-                    False,
-                    {
-                        "status": "image_selection_required",
-                        "available_images": get_store().available(scope),
-                    "reason": (
-                        "Select the image_refs used by this work order; use [] only if this "
-                        "task does not use any images. No task has been sent."
-                    ),
-                    },
-                )
+            selection = _image_selection_prompt(scope, fresh_scope=fresh_scope)
+            if selection is not None:
+                return selection
 
         from dodaios.core.delegation import current_delegation_origin, origin_metadata
-        from dodaios.live.brief_retry import run_workspace
+        from dodaios.live.brief_retry import current_voice_request, run_workspace
 
+        is_voice_call = bool(
+            ctx.config.get("voice_confirm")
+            or ctx.config.get("live_session_id")
+            or current_voice_request.get() is not None
+        )
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
             voice_call_id=str(ctx.config.get("live_session_id") or ""),
@@ -360,6 +400,10 @@ class WorkspaceOrchestrationTool:
             result = await run_workspace(
                 self.gateway,
                 {**args, "_image_scope": scope,
+                 # A voice call runs on a spoken turn's clock: skip slow
+                 # repository scans during the brief gate (the coding agent
+                 # explores the repository itself).
+                 **({"_skip_repo_lookup": True} if is_voice_call else {}),
                  # What the person said, for a caller without a chat turn (a
                  # voice call): the brief check reads it (``dodaios.briefs``).
                  **({"_person_words": ctx.user_utterance} if ctx.user_utterance else {}),

@@ -581,14 +581,39 @@ class SocietyRuntime:
             while len(self._answered_inline) > _ANSWERED_INLINE_MAX:
                 self._answered_inline.pop(next(iter(self._answered_inline)))
 
+    def _get_delivery_wake(self) -> asyncio.Event:
+        wake = getattr(self, "_delivery_wake", None)
+        if wake is None:
+            wake = asyncio.Event()
+            self._delivery_wake = wake
+            bind = getattr(self.scheduler, "bind_delivery_wake", None)
+            if callable(bind):
+                bind(wake)
+        return wake
+
+    def notify_delivery_pending(self) -> None:
+        """Wake the delivery loop immediately when new work or a free slot arrives."""
+        notify = getattr(self.scheduler, "notify_delivery_pending", None)
+        if callable(notify):
+            notify()
+        self._get_delivery_wake().set()
+
     async def _deliver_pending(self) -> None:
-        """Recover committed messages and retry busy chats without opening sockets."""
+        """Recover committed messages and retry busy chats without idle 1 Hz SQLite churn."""
+        wake = self._get_delivery_wake()
         while True:
+            wake.clear()
             try:
                 await self.scheduler.drain_deliveries()
             except Exception:  # noqa: BLE001 — one failed pass must not lose the queue
                 log.warning("society: delivery recovery failed", exc_info=True)
-            await asyncio.sleep(1.0)
+            # Retry quickly (1s) while busy chats still hold deferred deliveries;
+            # when completely idle, park on the event with a 30s safety-net check.
+            interval_s = 1.0 if getattr(self.scheduler, "has_pending_deliveries", False) else 30.0
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=interval_s)
+            except TimeoutError:  # Normal idle timeout before the safety sweep.
+                pass
 
     @property
     def data_dir(self) -> Path:

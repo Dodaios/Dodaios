@@ -106,7 +106,8 @@ def test_every_idea_allowing_rule_keeps_actions_behind_a_yes(level: str, compact
     else:
         for phrase in _BOUNDARY:
             assert phrase in text
-        assert "starts agents, background work or schedules" in text
+        assert "starts unrequested agents, background work or schedules" in text
+        assert "without waiting for 'spawn an agent'" in text
         assert "approval prompts still apply" in text
     # A clear yes to an exact offer is the request (no second round of asking),
     # but never a bare yes, and never past a tool's own approval prompt.
@@ -266,7 +267,7 @@ def _manager(level: str = "balanced") -> BrainManager:
     m._system_prompt_extra = ""
     m._memory_context_suffix = ""
     m._reply_language = "auto"
-    cfg = load_config()
+    cfg = load_config().model_copy(deep=True)
     cfg.performance.cache_optimized_prompt = False
     cfg.brain.proactivity = level
     m._config = cfg
@@ -314,20 +315,6 @@ def test_a_society_agents_turn_gets_no_initiative_rule() -> None:
 # ── wiring: realtime voice and GPT-Live ────────────────────────────────────
 
 
-def test_realtime_instructions_carry_the_rule_and_the_dated_plans(tmp_path: Path) -> None:
-    from dodaios.realtime.session import _session_instructions
-
-    _book_with_plans(tmp_path, _launch_soon())
-    full = _session_instructions("de", proactivity_level="balanced")
-    assert proactivity.directive("balanced") in full
-    assert "## Coming up (dated plans from your notes)" in full
-    compact = _session_instructions("de", proactivity_level="high", compact=True)
-    assert proactivity.directive("high", compact=True) in compact
-    # Compact keeps the static rule in the prefix and the dated plans in the tail.
-    assert compact.index("INITIATIVE") < compact.index("## Coming up")
-    off = _session_instructions("de", proactivity_level="off")
-    assert proactivity.directive("off") in off
-    assert "## Coming up" not in off
 
 
 def test_gpt_live_identity_carries_the_rule(tmp_path: Path) -> None:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -35,6 +34,45 @@ router = APIRouter()
 
 
 # ------------------------------------------------------------------ attachments
+
+
+def _attachment_folder(
+    svc: Any, session_id: str | None, cwd: str | None, surface: str
+) -> str:
+    """Resolve the destination on the worker thread, rechecking persisted folders."""
+    if session_id:
+        session = svc.store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        if session.cwd:
+            return _r._validate_cwd(session.cwd) or _r.chat_default_folder(svc, session.surface)
+    if cwd:
+        try:
+            selected = _r._validate_cwd(cwd)
+            if selected:
+                return selected
+        except HTTPException as exc:
+            if exc.status_code != 400:
+                raise
+            # A missing subfolder within a grant can use the chat workspace.
+    return _r.chat_default_folder(svc, surface if surface in _r.SURFACE_NAMES else "agent")
+
+
+def _attachment_paths(raw: str) -> list[str]:
+    """A raw path from a client is not a user-selected upload."""
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots
+    from dodaios.platform.approved_paths import approved_path
+
+    roots = approved_chat_roots()
+    paths = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        target = approved_path(line.strip(), roots)
+        if target is None:
+            raise HTTPException(403, "Choose an attachment in an approved folder.")
+        paths.append(str(target))
+    return paths
 
 
 @router.post("/attachments", summary="Drop, paste or pick files into a chat composer")
@@ -87,22 +125,8 @@ async def attach_files(
         if voice_session is None:
             raise HTTPException(409, "The selected voice call is no longer available.")
         session_id, cwd, surface = None, await _composer_cwd(request, voice_session), "jarvis"
-    folder = ""
-    if session_id:
-        session = svc.store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="session not found")
-        folder = session.cwd or ""
-    if not folder:
-        try:
-            folder = _r._validate_cwd(cwd) or ""
-        except HTTPException:
-            # A composer whose remembered folder has gone (a moved checkout, a
-            # detached drive) must still be able to take a file — the surface's
-            # own directory below always exists.
-            folder = ""
-    if not folder:
-        folder = svc.default_cwd(surface if surface in _r.SURFACE_NAMES else "agent")
+    folder = await asyncio.to_thread(_attachment_folder, svc, session_id, cwd, surface)
+    checked = await asyncio.to_thread(_attachment_paths, paths) if paths else []
 
     # The spooled upload file itself, not its bytes: a screen recording streams
     # to disk instead of being read into memory whole.
@@ -111,7 +135,7 @@ async def attach_files(
     try:
         found = await chat_attachments.ingest(
             folder,
-            paths=(paths or "").splitlines(),
+            paths=checked,
             uploads=uploads,
             provider=provider,
             always_copy=bool(voice_session_id),
@@ -149,7 +173,7 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     from dodaios.agent_chat.media import MEDIA_TYPES
     from dodaios.agentic_ide import drops
 
-    folder = _r._validate_cwd(cwd)
+    folder = await asyncio.to_thread(_r._validate_cwd, cwd)
     relative = drops.dereference(reference)
     if not folder or not relative:
         raise HTTPException(status_code=404, detail="attachment not found")
@@ -187,13 +211,19 @@ async def pick_folder(body: PickFolderBody, request: Request) -> dict[str, Any]:
     result = await asyncio.to_thread(native_picker.choose_folder, start=body.start)
     if result.error:
         raise HTTPException(status_code=501, detail=result.error)
+    if result.path and not result.cancelled:
+        from dodaios.agentic_ide.thread_folders import remember_picked_folder
+
+        await asyncio.to_thread(remember_picked_folder, result.path)
     return {"path": result.path, "cancelled": result.cancelled}
 
 
 def _folder_check(path: str) -> dict[str, Any]:
-    p = Path(os.path.expanduser(path.strip())) if path.strip() else None
-    ok = bool(p and p.is_dir())
-    return {"ok": ok, "path": str(p.resolve()) if ok and p else path}
+    try:
+        folder = _r._validate_cwd(path)
+    except HTTPException:
+        folder = None  # The picker shows a single unavailable state for all rejected paths.
+    return {"ok": bool(folder), "path": folder or path}
 
 
 @router.get("/check-folder")
@@ -257,6 +287,9 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)
         d["pending_questions"] = svc.pending_questions(session_id)
+        parked = getattr(svc, "parked_work", None)
+        d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+        await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
         # A long history can be many megabytes. Keep the same text frame as
         # send_json, without serializing every tool result on the serving loop.
         snapshot = await asyncio.to_thread(

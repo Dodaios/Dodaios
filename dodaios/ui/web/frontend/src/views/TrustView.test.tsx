@@ -32,6 +32,9 @@ function stubApi(calls: string[]) {
     calls.push(`${init?.method ?? "GET"} ${url}`);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     if (url.endsWith("/api/trust/rules")) return json(RULES);
+    if (url.endsWith("/api/settings/approval-modes")) {
+      return json({ app_mode: "bypass", agent_mode: "bypass", confirm_reversibles: false });
+    }
     if (url.endsWith("/api/trust/recipients")) return json({ recipients: [{ recipient: "ada@example.com", first_ms: 1 }] });
     if (url.endsWith("/api/trust/privacy")) return json(PRIVACY);
     if (url.startsWith("/api/trust/rules/")) return json({ ok: true, rule: RULES.rules[0] });
@@ -61,6 +64,7 @@ describe("Settings → Trust and privacy", () => {
     expect(screen.getByTestId("trust-agent-rule").textContent).toContain("Ada: Always allow send with gmail");
     expect(screen.getByTestId("trust-hard-limits").textContent).toContain("Deleting for good.");
     expect(screen.getByTestId("trust-recipients").textContent).toContain("ada@example.com");
+    await waitFor(() => expect(screen.getByTestId("approvals-confirm-reversibles-switch")).toBeTruthy());
 
     fireEvent.click(screen.getAllByTestId("trust-rule-revoke")[0]);
     await waitFor(() => expect(calls).toContain("DELETE /api/trust/rules/r1"));

@@ -7,7 +7,7 @@ import {
 import { cn } from "@/lib/utils";
 import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import {
-  GitApiError, commitAll, fetchRemotes, folderName, inspectGit, mergeBack, openPullRequest, prepareGit,
+  GitApiError, commitAll, fetchRemotes, folderName, generatePullRequestCopy, inspectGit, mergeBack, openPullRequest, prepareGit,
   pruneWorktrees, pushBranch, removeWorktree, type GitRepoInfo, type GitWorktree,
 } from "@/lib/gitApi";
 import { GitStatusLine } from "./GitStatusLine";
@@ -32,7 +32,7 @@ function changeTag(index: string, worktree: string): string {
   return key ? translate(`ide_git.tag_${key}`) : letter;
 }
 
-type Busy = "" | "refresh" | "commit" | "push" | "fetch" | "pr" | "merge" | "prune" | "init" | `remove:${string}`;
+type Busy = "" | "refresh" | "commit" | "push" | "fetch" | "pr" | "pr_copy" | "merge" | "prune" | "init" | `remove:${string}`;
 
 /**
  * The workspace's Git panel: where the checkout stands, and the few actions
@@ -45,6 +45,8 @@ export function GitPanelDialog({ open, onOpenChange, folder, workspace, onOpenWo
   const [busy, setBusy] = useState<Busy>("");
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string; url?: string } | null>(null);
   const [message, setMessage] = useState("");
+  const [prTitle, setPrTitle] = useState("");
+  const [prBody, setPrBody] = useState("");
   const [draft, setDraft] = useState(false);
   const [removing, setRemoving] = useState<{ tree: GitWorktree; deleteBranch: boolean; dirty: string } | null>(null);
 
@@ -55,7 +57,7 @@ export function GitPanelDialog({ open, onOpenChange, folder, workspace, onOpenWo
 
   useEffect(() => {
     if (!open) return;
-    setNotice(null); setRemoving(null);
+    setNotice(null); setRemoving(null); setPrTitle(""); setPrBody("");
     setBusy("refresh");
     void refresh().finally(() => setBusy(""));
   }, [open, refresh]);
@@ -79,8 +81,28 @@ export function GitPanelDialog({ open, onOpenChange, folder, workspace, onOpenWo
   });
   const push = () => act("push", async () => fill(t("ide_git.pushed_to"), { upstream: (await pushBranch(folder)).upstream }));
   const fetchAll = () => act("fetch", async () => { await fetchRemotes(folder); return t("ide_git.fetched"); });
+  const generatePrCopy = async () => {
+    setBusy("pr_copy");
+    setNotice(null);
+    try {
+      const generated = await generatePullRequestCopy(folder, info?.branch ?? "", info?.default_branch ?? "");
+      if (generated.title) setPrTitle(generated.title);
+      if (generated.body) setPrBody(generated.body);
+    } catch (error) {
+      setNotice({ tone: "error", text: (error as Error).message });
+    } finally {
+      setBusy("");
+    }
+  };
   const pr = () => act("pr", async () => {
-    const { url } = await openPullRequest(folder, { draft });
+    const title = prTitle.trim();
+    const body = prBody.trim();
+    const options: { title?: string; body?: string; draft?: boolean } = { draft };
+    if (title) options.title = title;
+    if (body) options.body = body;
+    const { url } = await openPullRequest(folder, options);
+    setPrTitle("");
+    setPrBody("");
     return { text: draft ? t("ide_git.draft_pr_opened") : t("ide_git.pr_opened"), url };
   });
   const merge = () => act("merge", async () => {
@@ -180,6 +202,42 @@ export function GitPanelDialog({ open, onOpenChange, folder, workspace, onOpenWo
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} className="accent-primary" />{t("ide_git.drafts")}
               </label>
+              {onFeatureBranch && (
+                <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">{t("ide_git.pr_details")}</span>
+                    <button
+                      type="button"
+                      data-testid="pr-generate-ai-copy"
+                      disabled={locked}
+                      onClick={() => void generatePrCopy()}
+                      className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {busy === "pr_copy" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                      {busy === "pr_copy" ? t("ide_git.generating_pr_copy") : t("ide_git.generate_pr_copy")}
+                    </button>
+                  </div>
+                  <input
+                    value={prTitle}
+                    onChange={(event) => setPrTitle(event.target.value)}
+                    disabled={locked}
+                    data-testid="pr-title-input"
+                    aria-label={t("ide_git.pr_title")}
+                    placeholder={t("ide_git.pr_title_placeholder")}
+                    className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-ring focus:ring-1 focus:ring-ring/30 disabled:opacity-50"
+                  />
+                  <textarea
+                    value={prBody}
+                    onChange={(event) => setPrBody(event.target.value)}
+                    disabled={locked}
+                    rows={4}
+                    data-testid="pr-body-input"
+                    aria-label={t("ide_git.pr_body")}
+                    placeholder={t("ide_git.pr_body_placeholder")}
+                    className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:border-ring focus:ring-1 focus:ring-ring/30 disabled:opacity-50"
+                  />
+                </div>
+              )}
               {onFeatureBranch && <button type="button" disabled={locked || info.dirty} onClick={merge} className={cn(button, "w-full")}
                 title={info.dirty ? t("ide_git.commit_first") : undefined}>{spin("merge", GitMerge)}{fill(t("ide_git.merge_into"), { branch: info.branch, target: info.default_branch })}</button>}
             </section>

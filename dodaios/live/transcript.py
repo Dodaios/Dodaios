@@ -11,6 +11,7 @@ from uuid import UUID
 
 from dodaios.core.events import VoiceTranscriptUpdated
 from dodaios.core.redact import redact_secrets
+from dodaios.core.speech_sync import merge_live_user_transcript
 
 
 class LiveTranscript:
@@ -57,6 +58,50 @@ class LiveTranscript:
         # A line the person sent with the call's composer already has its boundary.
         return segment_id in self._final_user_segments or segment_id.startswith("typed-")
 
+    def _resolve_target(
+        self, role: Literal["user", "assistant"], start_ms: int,
+    ) -> tuple[VoiceTranscriptUpdated | None, bool]:
+        old = self._current.get(role)
+        late = old is not None and start_ms < old.start_ms
+        if not late:
+            return old, False
+        matched = next(
+            (
+                item
+                for item in reversed(self._recent[role])
+                if item.start_ms <= start_ms <= item.end_ms + 1500
+            ),
+            None,
+        )
+        return matched, True
+
+    def _opens_new_segment(
+        self,
+        *,
+        role: Literal["user", "assistant"],
+        old: VoiceTranscriptUpdated | None,
+        late: bool,
+        event_id: str,
+        start_ms: int,
+        text: str,
+        snapshot: bool,
+    ) -> bool:
+        if old is None:
+            return True
+        same_segment = bool(event_id) and old.segment_id == event_id
+        if same_segment:
+            return not snapshot and len(old.text) + len(text) > 32000
+        if not late and role in self._finished:
+            return True
+        other = self._current.get("assistant" if role == "user" else "user")
+        if other is not None and old.end_ms <= other.start_ms <= start_ms:
+            return True
+        if role == "user" and snapshot and not late:
+            return False
+        if start_ms - old.end_ms > 1500:
+            return True
+        return not snapshot and len(old.text) + len(text) > 32000
+
     def feed(
         self,
         *,
@@ -70,25 +115,15 @@ class LiveTranscript:
         snapshot: bool = False,
         attachments: tuple[dict, ...] = (),
     ) -> VoiceTranscriptUpdated:
-        old = self._current.get(role)
-        late = old is not None and start_ms < old.start_ms
-        if late:
-            old = next(
-                (
-                    item
-                    for item in reversed(self._recent[role])
-                    if item.start_ms <= start_ms <= item.end_ms + 1500
-                ),
-                None,
-            )
-        other = self._current.get("assistant" if role == "user" else "user")
-        crossed = old is not None and other is not None and old.end_ms <= other.start_ms <= start_ms
-        new = (
-            old is None
-            or (not late and role in self._finished)
-            or crossed
-            or start_ms - old.end_ms > 1500
-            or (not snapshot and len(old.text) + len(text) > 32000)
+        old, late = self._resolve_target(role, start_ms)
+        new = self._opens_new_segment(
+            role=role,
+            old=old,
+            late=late,
+            event_id=event_id,
+            start_ms=start_ms,
+            text=text,
+            snapshot=snapshot,
         )
         if not late:
             self._finished.discard(role)
@@ -106,9 +141,14 @@ class LiveTranscript:
             )
         else:
             assert old is not None
+            merged = (
+                merge_live_user_transcript(old.text, text)
+                if snapshot and role == "user"
+                else (text if snapshot else old.text + text)
+            )
             result = replace(
                 old,
-                text=redact_secrets(text if snapshot else old.text + text),
+                text=redact_secrets(merged),
                 end_ms=max(old.end_ms, end_ms),
                 revision=old.revision + 1,
                 timestamp_ns=time.time_ns(),

@@ -11,8 +11,8 @@ import { useAgentChatStore } from "@/store/agentChat";
  * stays on screen while the call runs. What is under test is the shell; the
  * composer's voice button and the call window are ChatStage's own tests.
  */
-vi.mock("@/components/home/ChatStage", () => ({
-  ChatStage: () => <div data-testid="chat">chat</div>,
+vi.mock("@/components/dodaiosChat/DodaiosChatView", () => ({
+  DodaiosChatView: () => <div data-testid="chat">chat</div>,
 }));
 // The browser beside the chat has its own tests (components/home/chatBrowser).
 vi.mock("@/components/home/chatBrowser/ChatBrowserStage", () => ({

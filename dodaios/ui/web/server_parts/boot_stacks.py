@@ -838,7 +838,15 @@ class BootStacksMixin(_HostBase):
         # Install on first chat use, keeping result tracking off the boot path.
         self.bus.unsubscribe(DelegationResultReady, self._forward_delegation_to_chat)
         self.bus.subscribe(DelegationResultReady, self._forward_delegation_to_chat)
-        service = AgentChatService(store, assistant_name=_name, bus=lambda: self.bus)
+        from dodaios.agentic_ide.thread_folders import private_chat_folder, require_chat_folder
+
+        service = AgentChatService(
+            store,
+            assistant_name=_name,
+            default_cwd=private_chat_folder,
+            folder_guard=require_chat_folder,
+            bus=lambda: self.bus,
+        )
         # Messages and delegation waits a restart interrupted go on from here.
         service.start_restart_recovery()
         # The record and verdicts of delegated coding runs: one event listener,

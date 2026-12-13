@@ -6,6 +6,8 @@ import { ThreadComposer } from "./ThreadComposer";
 import { useRecalledMessages } from "./recalledMessages";
 import { ThreadChatContext } from "./threadModel";
 import { useComposerQuotesStore } from "./threadQuotes";
+import { LIVE_ANNOTATION_SCREENSHOT_NAME, useBrowserAnnotationsStore } from "../sidePanel/browser/browserAnnotations";
+import { restoreHeldFiles } from "@/components/agentchat/useChatAttachments";
 
 const provider: AgentChatProvider = {
   id: "coding-seat", label: "Coding seat", family: "anthropic", agent: "claude", runner: "claude-cli",
@@ -64,8 +66,16 @@ function deferred<T>() {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   useRecalledMessages.setState(useRecalledMessages.getInitialState());
   useComposerQuotesStore.setState({ byTarget: {}, focusNonce: {} });
+  useBrowserAnnotationsStore.setState({
+    byTarget: {},
+    pendingScreenshots: {},
+    removedScreenshots: {},
+    focusNonce: {},
+    sentNonce: 0,
+  });
 });
 
 describe("ThreadComposer", () => {
@@ -238,5 +248,150 @@ describe("ThreadComposer", () => {
     expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
     expect(box.value).toBe("Why?");
     expect(screen.getByTestId("composer-quote").textContent).toContain("hook blocked turn");
+  });
+
+  it("hides browser-annotation screenshots from the separate thumbnail strip while still sending them to the runner", async () => {
+    const samplePng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const uploadDeferred = deferred<Response>();
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => uploadDeferred.promise);
+
+    const { store, threadKey, send, clickSend } = mount();
+
+    act(() => {
+      useBrowserAnnotationsStore.getState().upsertLiveBundle(threadKey, {
+        id: "live:browser",
+        url: "https://github.com/Dodaios/Dodaios",
+        annotations: [
+          {
+            id: "ann-1",
+            number: 1,
+            kind: "region",
+            url: "https://github.com/Dodaios/Dodaios",
+            comment: "Align this card",
+            rect: { x: 10, y: 10, width: 200, height: 100 },
+            pageRect: { x: 10, y: 10, width: 200, height: 100 },
+            viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+            createdAt: 1700000000000,
+          },
+        ],
+        screenshotDataUrl: samplePng,
+      });
+    });
+
+    // While the annotated screenshot uploads silently in the background, no orphan strip or spinner box appears
+    expect(screen.getByTestId("composer-browser-annotation-screenshot")).toBeTruthy();
+    expect(screen.queryByTestId("chat-attachments")).toBeNull();
+
+    await act(async () => {
+      uploadDeferred.resolve(
+        new Response(
+          JSON.stringify({
+            cwd: "/project",
+            attachments: [
+              {
+                name: LIVE_ANNOTATION_SCREENSHOT_NAME,
+                reference: "@.jarvis/drops/browser-annotations.png",
+                kind: "image",
+                detail: "PNG screenshot",
+                described_by: "none",
+                note: "",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      await Promise.resolve();
+    });
+
+    // Even after upload finishes, browser-annotations.png stays inside the card badge (not a floating tile)
+    expect(screen.queryByTestId("chat-attachments")).toBeNull();
+
+    // A regular manual attachment still appears normally in ChatAttachmentStrip
+    act(() => {
+      restoreHeldFiles(store, threadKey, {
+        attachments: [
+          {
+            name: "manual.png",
+            reference: "@.jarvis/drops/manual.png",
+            kind: "image",
+            detail: "Manual image",
+            described_by: "none",
+            note: "",
+          },
+        ],
+        previews: { "manual.png": "blob:http://localhost/manual" },
+      });
+    });
+
+    expect(screen.getByTestId("chat-attachments")).toBeTruthy();
+    expect(screen.getByTestId("chat-attachment-manual.png")).toBeTruthy();
+    expect(screen.queryByTestId(`chat-attachment-${LIVE_ANNOTATION_SCREENSHOT_NAME}`)).toBeNull();
+
+    // Sending still delivers BOTH the annotated browser screenshot and the manual attachment to the coding-agent runner
+    clickSend();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const [sentText, sentAttachments] = send.mock.calls[0];
+    expect(sentText).toContain("[In-App Browser Annotations]");
+    expect(sentText).toContain("Align this card");
+    expect((sentAttachments ?? []).map((a) => a.name)).toEqual(
+      expect.arrayContaining([LIVE_ANNOTATION_SCREENSHOT_NAME, "manual.png"]),
+    );
+  });
+
+  it("removes the hidden browser-annotation screenshot cleanly when the annotation bundle is removed", async () => {
+    const samplePng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          cwd: "/project",
+          attachments: [
+            {
+              name: LIVE_ANNOTATION_SCREENSHOT_NAME,
+              reference: "@.jarvis/drops/browser-annotations.png",
+              kind: "image",
+              detail: "PNG screenshot",
+              described_by: "none",
+              note: "",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { threadKey, send, write, clickSend } = mount();
+
+    await act(async () => {
+      useBrowserAnnotationsStore.getState().upsertLiveBundle(threadKey, {
+        id: "live:browser",
+        url: "https://github.com/Dodaios/Dodaios",
+        annotations: [
+          {
+            id: "ann-1",
+            number: 1,
+            kind: "region",
+            url: "https://github.com/Dodaios/Dodaios",
+            comment: "Drop me",
+            rect: { x: 10, y: 10, width: 100, height: 80 },
+            pageRect: { x: 10, y: 10, width: 100, height: 80 },
+            viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+            createdAt: 1700000000000,
+          },
+        ],
+        screenshotDataUrl: samplePng,
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByTestId("composer-browser-annotation-remove"));
+    expect(screen.queryByTestId("composer-browser-annotations")).toBeNull();
+    expect(screen.queryByTestId("chat-attachments")).toBeNull();
+
+    write("Just text");
+    clickSend();
+    expect(send).toHaveBeenCalledExactlyOnceWith("Just text", [], [], expect.any(Function), undefined);
   });
 });

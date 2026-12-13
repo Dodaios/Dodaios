@@ -650,6 +650,9 @@ async def run_brain_turn(
         except ValueError as exc:
             await finish("error", {}, str(exc))
             return
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
+
+    system_extra = "\n\n".join(filter(None, (system_extra, DRAFT_PROTOCOL)))
     override = build_override(
         session,
         brain,
@@ -724,12 +727,15 @@ async def run_brain_turn(
         await emit("assistant_text", {"turn_id": turn_id, "message_id": message_id, "text": said})
         message_id = uuid.uuid4().hex
 
+    from dodaios.agent_chat.network_resume import brain_network_retry
+
+    retry_model = brain_network_retry(handle)
     override = replace(
         override,
         loop_control=(
-            replace(override.loop_control, on_phase=close_block)
+            replace(override.loop_control, on_phase=close_block, retry_model=retry_model)
             if override.loop_control is not None
-            else LoopControl(on_phase=close_block)
+            else LoopControl(on_phase=close_block, retry_model=retry_model)
         ),
     )
 

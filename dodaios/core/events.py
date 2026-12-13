@@ -744,7 +744,7 @@ class VoiceSpeakerMuteChanged(Event):
 
 @dataclass(frozen=True, slots=True)
 class ComposeRequested(Event):
-    """A surface asked for a fresh typed conversation (the bar's pen control)."""
+    """A surface requested typed chat. The bar uses its own compact window."""
     source: str = ""
 
 
@@ -1463,6 +1463,8 @@ class AssistantTextDelta(Event):
     thread_id: str = ""
     channel: str = ""
     done: bool = False
+    estimated_spoken_chars: int | None = None
+    line_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

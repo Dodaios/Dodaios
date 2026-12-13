@@ -11,6 +11,7 @@ import os
 import platform
 import socket
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -22,8 +23,10 @@ import aiosqlite
 import httpx
 import uvicorn
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 
 from dodaios.core.bus import EventBus
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.sessions.store import SessionStore
 from dodaios.state.chat_store import ChatStore
 from dodaios.ui.web import chats_routes, outputs_routes, sessions_routes
@@ -160,12 +163,14 @@ def replay_responses(app):
     return replay
 
 
-def timed(app):
+def timed(app, statuses=None):
     async def measure(scope, receive, send):
         start = time.perf_counter_ns()
 
         async def stamp(message):
             if message["type"] == "http.response.start":
+                if statuses is not None:
+                    statuses.append(message["status"])
                 elapsed = time.perf_counter_ns() - start
                 message["headers"] = [*message["headers"], (b"x-server-ns", str(elapsed).encode())]
             await send(message)
@@ -175,12 +180,21 @@ def timed(app):
     return measure
 
 
-async def sample(client, key):
+async def sample(client, key, cached=None):
     start = time.perf_counter_ns()
-    response = await client.get(PATHS[key])
+    if cached is None:
+        response = await client.get(PATHS[key])
+    else:
+        response = await client.get(PATHS[key], headers={"If-None-Match": cached.headers["etag"]})
     ms = (time.perf_counter_ns() - start) / 1e6
+    server_ms = int(response.headers["x-server-ns"]) / 1e6
+    transferred = len(response.content)
+    if response.status_code == 304:
+        assert cached is not None and response.headers["etag"] == cached.headers["etag"]
+        assert not response.content
+        response = cached
     assert response.status_code == (404 if key == "hidden" else 200), response.text[:200]
-    return key, ms, int(response.headers["x-server-ns"]) / 1e6, response
+    return key, ms, server_ms, response, transferred
 
 
 def fingerprint(key, response):
@@ -225,7 +239,12 @@ async def bench(url, args, root):
     async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=60) as client:
         for _ in range(3):
             warm = await asyncio.gather(*(sample(client, key) for key in PATHS))
-        expected = {key: fingerprint(key, response) for key, _, _, response in warm}
+        expected = {key: fingerprint(key, response) for key, _, _, response, _ in warm}
+        cached = {
+            key: body
+            for key, _, _, body, _ in warm
+            if args.revalidate and key in ("plan", "artifacts")
+        }
         samples = []
         start = time.perf_counter()
         for tick in range(args.seconds or args.rounds):
@@ -237,9 +256,11 @@ async def bench(url, args, root):
                 stream = root / "runs" / ACTIVE.split("/")[-1] / "tasks/task/logs/stream.jsonl"
                 with stream.open("ab") as log:
                     log.write(b'{"type":"stream_event","delta":"progress"}\n')
-            samples.extend(await asyncio.gather(*(sample(client, key) for key in keys)))
+            samples.extend(
+                await asyncio.gather(*(sample(client, key, cached.get(key)) for key in keys))
+            )
         elapsed = time.perf_counter() - start
-        for key, _, _, response in samples:
+        for key, _, _, response, _ in samples:
             assert fingerprint(key, response) == expected[key], key
         return {
             "python": platform.python_version(),
@@ -251,8 +272,29 @@ async def bench(url, args, root):
             "hashes": expected,
             "rps": len(samples) / elapsed,
             "stats": summarize(samples),
+            "detail_bytes": sum(s[4] for s in samples if s[0] in ("plan", "artifacts")),
+            "revalidated": sum(s[4] == 0 for s in samples),
             "samples_ms": [s[:3] for s in samples],
         }
+
+
+def browser_bench(url, rounds, statuses):
+    script = Path(__file__).parent / "bench/output_browser.cjs"
+    proc = subprocess.run(
+        ["node", str(script), url, json.dumps(PATHS), str(rounds)],
+        check=True,
+        stdout=subprocess.PIPE,
+        encoding="utf-8",
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+        timeout=180,
+    )
+    result = json.loads(proc.stdout)
+    result["revalidated"] = statuses.count(304)
+    result["p95_ms"] = {
+        key: sorted(values)[math.ceil(0.95 * len(values)) - 1]
+        for key, values in result["samples"].items()
+    }
+    return result
 
 
 def main():
@@ -262,15 +304,22 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--replay", action="store_true", help="transport control only")
     mode.add_argument("--append", action="store_true", help="grow the log every plan poll")
+    mode.add_argument("--revalidate", action="store_true", help="send cached detail validators")
+    mode.add_argument("--browser", action="store_true", help="compare browser fetch modes")
     args = parser.parse_args()
+    if args.browser and args.seconds:
+        parser.error("--browser uses paired rounds, omit --seconds")
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         root = Path(tmp)
         seed(root)
         sock.bind(("127.0.0.1", 0))
         app = application(root)
+        statuses = [] if args.browser else None
+        if args.browser:
+            app.get("/bench")(lambda: HTMLResponse("<title>Output benchmark</title>"))
         server = uvicorn.Server(
             uvicorn.Config(
-                timed(replay_responses(app) if args.replay else app),
+                timed(replay_responses(app) if args.replay else app, statuses),
                 log_level="error",
                 loop="asyncio",
                 http="h11",
@@ -284,11 +333,11 @@ def main():
                 if not worker.is_alive():
                     raise RuntimeError("Server startup failed")
                 time.sleep(0.01)
-            print(
-                json.dumps(
-                    asyncio.run(bench(f"http://127.0.0.1:{sock.getsockname()[1]}", args, root))
-                )
-            )
+            url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+            if args.browser:
+                print(json.dumps(browser_bench(url, args.rounds, statuses)))
+            else:
+                print(json.dumps(asyncio.run(bench(url, args, root))))
         finally:
             server.should_exit = True
             worker.join(timeout=10)

@@ -136,6 +136,62 @@ def _migrate_obsolete_oauth_discovery(raw: object) -> object:
 # taxonomy or logo change would land only on fresh installs.
 _OVERRIDE_OWNED_FIELDS: tuple[str, ...] = ("auth", "mcp_server")
 
+# Built-in plugins and shipped drafts retired when the catalog focused on
+# developer and coding-agent workflows. A local ``data/plugin_catalog.json``
+# override from an older install may still carry these entries without a
+# ``source`` (or with ``source == "seed"``); drop them during merge while
+# leaving genuinely custom ``local`` / ``community`` entries untouched.
+_RETIRED_SEED_PLUGIN_IDS: frozenset[str] = frozenset(
+    {
+        "agentmail",
+        "airtable",
+        "amplitude",
+        "apollo",
+        "asana",
+        "attio",
+        "buffer",
+        "cal_com",
+        "canva",
+        "clickup",
+        "dropbox",
+        "fireflies",
+        "gmail",
+        "google_calendar",
+        "google_drive",
+        "granola",
+        "higgsfield",
+        "home_assistant",
+        "hubspot",
+        "intercom",
+        "klaviyo",
+        "linkedin",
+        "mercury",
+        "meta",
+        "microsoft_todo",
+        "miro",
+        "mixpanel",
+        "onedrive",
+        "onenote",
+        "outlook",
+        "paypal",
+        "ramp",
+        "salesforce",
+        "sharepoint",
+        "shopify",
+        "spotify",
+        "square",
+        "teams",
+        "todoist",
+        "vimeo",
+        "webflow",
+        "wix",
+        "x",
+        "youtube_music",
+        "youtube_studio",
+        "zoom",
+    }
+)
+
 # Fingerprints of the complete PAT auth blocks shipped before browser login.
 # Exact matching (including help text and endpoints) deliberately refuses to
 # reinterpret custom credentials or self-hosted configurations as package data.
@@ -244,6 +300,12 @@ def _merge_with_seed(override: object, seed: object) -> object:
         declared.add(plugin_id)
         seed_plugin = seed_by_id.get(plugin_id)
         if seed_plugin is None:
+            if plugin_id in _RETIRED_SEED_PLUGIN_IDS and plugin.get("source") in (
+                None,
+                "",
+                "seed",
+            ):
+                continue
             merged_plugins.append(plugin)  # a purely local entry
             continue
         reconciled = dict(seed_plugin)

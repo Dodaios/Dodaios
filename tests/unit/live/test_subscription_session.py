@@ -86,6 +86,22 @@ def make_session(monkeypatch):
             session._ledger.close()
 
 
+async def test_live_vocabulary_only_changes_the_user_display(make_session, tmp_path, monkeypatch):
+    from dodaios.speech import stt_dictionary
+
+    monkeypatch.setattr(stt_dictionary, "stt_dictionary_path", lambda: tmp_path / "empty.json")
+    session, _reasoning, _gateway, _messages, bus, _config = make_session([])
+    raw = "Look up Doda iOS on Git Hub"
+    await session._caption({
+        "type": "session.input_transcript.done", "segment_id": "line",
+        "transcript": raw, "is_final": True,
+    })
+    shown = [e for e in bus.events if isinstance(e, VoiceTranscriptUpdated)]
+    assert shown[-1].text == "Look up Dodaios on GitHub"
+    assert session._captions["user"] == raw
+    assert session._tools.user_text == raw
+
+
 async def wait_for_jobs(session):
     if session._jobs:
         await asyncio.gather(*tuple(session._jobs))

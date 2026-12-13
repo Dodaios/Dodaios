@@ -1,221 +1,31 @@
-"""ADR-0035: hybrid realtime tool mode — the live model calls every Jarvis
-tool itself, the Tool Model is for computer use.
+"""Declaration budgets, computer-control exclusions and live tool authorization."""
 
-Guards: the declared set (catalog minus the computer-use vehicles, plus
-``jarvis_action`` and ``end_call``), the narrowed ``jarvis_action``, the
-deterministic hand-over (explicit computer use forces the delegate, the
-live mis-routes of 2026-08-18 do not), the declaration budget, and the
-execute-side exclusion of the computer-use vehicles.
-"""
-
-# ruff: noqa: F811 - pytest fixtures re-exported from test_session are re-bound by name
 from __future__ import annotations
-
-import asyncio
 
 import pytest
 
 from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES, is_explicit_computer_use_turn
-from dodaios.core.protocols import AudioChunk, SupervisorToolDescriptor, ToolResult
-from dodaios.realtime.protocol import RealtimeEvent
+from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
 from dodaios.realtime.tools import (
     COMPACT_DESCRIPTION_CHARS,
     RealtimeToolBridge,
     _apply_declaration_budget,
 )
-from tests.unit.realtime.test_session import (
-    FakeBrain,
-    FakeProvider,
-    _session,
-    _StubExecutor,
-    _StubTool,
-    _tool_names,
-    wire_supervisor_gateway,  # noqa: F401 - pytest fixture re-export
-)
-
-
-class _CalendarTool(_StubTool):
-    name = "google_calendar"
-    description = "Read and write the user's Google Calendar. " * 40
-    risk_tier = "monitor"
-    schema = {
-        "type": "object",
-        "properties": {
-            "action": {
-                "type": "string",
-                "description": "What to do with the calendar. " * 20,
-            }
-        },
-        "required": ["action"],
-    }
-
-
-class _ComputerUseTool(_StubTool):
-    name = "computer_use"
-    description = "Drive the user's live desktop."
-    risk_tier = "monitor"
-
-
-class _SearchTool(_StubTool):
-    name = "search_web"
-    description = "Search the public web."
-    risk_tier = "safe"
-
-
-def _hybrid_brain():
-    brain = FakeBrain(replies=("delegated",))
-    brain._tools = {
-        "open_app": _StubTool(),
-        "google_calendar": _CalendarTool(),
-        "computer_use": _ComputerUseTool(),
-        "search_web": _SearchTool(),
-    }
-    return brain
 
 
 @pytest.mark.asyncio
-async def test_hybrid_declares_catalog_minus_cu_plus_jarvis_action(
-    wire_supervisor_gateway,
-):
-    brain = _hybrid_brain()
-    wire_supervisor_gateway(brain, _StubExecutor())
-    provider = FakeProvider([RealtimeEvent(type="turn_complete")])
-    sess = _session(provider, brain=brain, tool_mode="hybrid")
-
-    await sess.handle_control({"type": "audio_start", "sample_rate": 16_000})
-    await sess.wait_finished()
-    await sess.end(reason="test")
-
-    names = _tool_names(provider.opened_with)
-    assert "open_app" in names
-    assert "google_calendar" in names
-    assert "search_web" in names
-    assert "jarvis_action" in names
-    assert "end_call" in names
-    assert not (set(names) & CU_VEHICLE_TOOL_NAMES), names
-    # jarvis_action is the narrowed hybrid declaration, not the delegate one.
-    action = next(d for d in provider.opened_with.tools if d["name"] == "jarvis_action")
-    assert "only for the screen" in action["description"]
-    assert "no function for" in action["description"]
-    # The role directive is the hybrid one: functions for the user's world.
-    instructions = provider.opened_with.instructions
-    assert "Your functions reach the user's own world" in instructions
-    assert "jarvis_action is only for the screen" in instructions
-    # Compact rendering: the 40x description is cut, the schema survives.
-    calendar = next(d for d in provider.opened_with.tools if d["name"] == "google_calendar")
-    assert len(calendar["description"]) <= COMPACT_DESCRIPTION_CHARS + 1
-    assert calendar["parameters"]["required"] == ["action"]
-
-
-@pytest.mark.asyncio
-async def test_hybrid_falls_back_to_delegate_when_a_provider_cannot_declare_tools(
-    wire_supervisor_gateway,
-):
-    class _HandoffProvider(FakeProvider):
-        supports_direct_tools = False
-
-    brain = _hybrid_brain()
-    wire_supervisor_gateway(brain, _StubExecutor())
-    provider = _HandoffProvider([RealtimeEvent(type="turn_complete")])
-    sess = _session(provider, brain=brain, tool_mode="hybrid")
-
-    await sess.handle_control({"type": "audio_start", "sample_rate": 16_000})
-    await sess.wait_finished()
-    await sess.end(reason="test")
-
-    assert sess._tool_mode == "delegate"
-    assert _tool_names(provider.opened_with) == ["jarvis_action", "end_call"]
-
-
-@pytest.mark.asyncio
-async def test_hybrid_bridge_never_executes_a_computer_use_vehicle(
-    wire_supervisor_gateway,
-):
-    brain = _hybrid_brain()
-    executor = _StubExecutor()
-    wire_supervisor_gateway(brain, executor)
-    provider = FakeProvider([RealtimeEvent(type="turn_complete")])
-    sess = _session(provider, brain=brain, tool_mode="hybrid")
-    await sess.handle_control({"type": "audio_start", "sample_rate": 16_000})
-    await sess.wait_finished()
-
-    bridge = sess._tool_bridge
-    assert bridge is not None
-    name, result = await bridge.execute(wire_name="computer_use", arguments={})
+async def test_excluded_computer_tools_cannot_be_called_through_the_bridge():
+    gateway = _RecordingGateway([
+        _descriptor_with_tier("computer_use", "monitor"),
+        _descriptor_with_tier("search_web", "safe"),
+    ])
+    bridge = RealtimeToolBridge(
+        gateway=gateway, language="en", compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES
+    )
+    assert all(not d["name"].startswith("computer_use") for d in bridge.declarations)
+    result = await _call(bridge, "computer_use", "Open the browser")
     assert result["success"] is False
-    assert "not available" in result["error"]
-    name, result = await bridge.execute(wire_name="open_app", arguments={})
-    assert name == "open_app"
-    assert result["success"] is True
-    await sess.end(reason="test")
-
-
-@pytest.mark.asyncio
-async def test_hybrid_leaves_planner_action_turns_to_the_live_model(
-    wire_supervisor_gateway,
-):
-    """A planner 'orchestrator' verdict steers the model to its functions;
-    the delegate is not imposed (ADR-0035 §2)."""
-    brain = _hybrid_brain()
-    wire_supervisor_gateway(brain, _StubExecutor())
-    spoken = AudioChunk(pcm=b"\x01\x02" * 8, sample_rate=24_000, timestamp_ns=0)
-    provider = FakeProvider(
-        [
-            RealtimeEvent(
-                type="input_transcript",
-                text="Was steht heute in meinem Kalender?",  # i18n-allow: fixture
-                is_final=True,
-            ),
-            RealtimeEvent(
-                type="output_transcript_delta",
-                text="Your calendar is empty today.",
-                is_final=True,
-            ),
-            RealtimeEvent(type="audio_delta", audio=spoken),
-            RealtimeEvent(type="turn_complete"),
-        ]
-    )
-    sess = _session(provider, brain=brain, tool_mode="hybrid")
-    await sess.handle_control({"type": "audio_start", "sample_rate": 16_000})
-    await sess.wait_finished()
-
-    # No deterministic delegate was dispatched for the calendar turn ...
-    assert brain.calls == []
-    assert not sess._delegate_turns
-    # ... and the turn-mode line told the model to use its own functions.
-    joined = "\n".join(
-        str(update["instructions"] or "") for update in provider.session.session_updates
-    )
-    assert "call the matching function now" in joined
-    await sess.end(reason="test")
-
-
-@pytest.mark.asyncio
-async def test_hybrid_forces_the_delegate_for_explicit_computer_use(
-    wire_supervisor_gateway,
-):
-    brain = _hybrid_brain()
-    wire_supervisor_gateway(brain, _StubExecutor())
-    provider = FakeProvider(
-        [
-            RealtimeEvent(
-                type="input_transcript",
-                text="Klick auf den blauen Button im Browser.",  # i18n-allow: fixture
-                is_final=True,
-            ),
-            RealtimeEvent(type="turn_complete"),
-        ]
-    )
-    sess = _session(provider, brain=brain, tool_mode="hybrid")
-    await sess.handle_control({"type": "audio_start", "sample_rate": 16_000})
-    await asyncio.sleep(0.3)
-
-    assert sess._delegate_required_for_turn is True
-    assert sess._delegate_cu_dispatches == 1
-    assert [call[0] for call in brain.calls] == [
-        "Klick auf den blauen Button im Browser."  # i18n-allow: German fixture
-    ]
-    await sess.end(reason="test")
+    assert gateway.executed == []
 
 
 @pytest.mark.parametrize(

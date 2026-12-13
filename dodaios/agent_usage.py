@@ -1487,6 +1487,25 @@ def read_usage(account: AgentAccount) -> AccountUsage:
         )
 
 
+def cached_usage(
+    account: AgentAccount, *, ttl: float = USAGE_TTL_S * 5.0
+) -> AccountUsage | None:
+    """Return the most recent in-memory or remembered usage reading with zero network IO.
+
+    Used by hot paths (default coding-agent selection, live lead context) that
+    must never stall on an HTTP round-trip or scan large transcript directories.
+    """
+    hit = _CACHE.get(account, ttl)
+    if hit is not None:
+        return hit
+    if account.platform == "claude":
+        try:
+            return _remembered_usage(account, None)
+        except Exception as exc:  # broad-except: a corrupt cache never breaks selection
+            logger.debug("Agent usage: remembered cache read failed ({})", type(exc).__name__)
+    return None
+
+
 def collect(
     accounts: list[AgentAccount],
     *,
@@ -1528,6 +1547,7 @@ __all__ = [
     "WARNING_PERCENT",
     "AccountUsage",
     "UsageWindow",
+    "cached_usage",
     "claude_resets",
     "clear_cache",
     "collect",

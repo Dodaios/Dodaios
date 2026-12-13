@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSideFileStore } from "@/store/sideFile";
-import { openPathBeside, resolveChatPath } from "./openPathBeside";
+import { openPathBeside, resolveChatPath, resolveDroppedChatPath } from "./openPathBeside";
 
 function answer(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -62,6 +62,17 @@ describe("a path an answer names", () => {
     expect(resolved.absolute).toBe("/Users/me/Dodaios/dodaios/core/config.py");
   });
 
+  it("asks the project lookup to include gitignored build outputs for bare names", async () => {
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing(["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]))
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js", kind: "file" }));
+    const resolved = await resolveChatPath("w1", "ThreadTree-wQvvjHd6.js", "C:/Repo");
+    const searchUrl = new URL(String(fetchMock.mock.calls[1][0]), "http://x");
+    expect(searchUrl.searchParams.get("include_ignored")).toBe("true");
+    expect(resolved.absolute).toBe("C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js");
+  });
+
   it("finds a project folder an answer named from inside a package", async () => {
     const path = "/Users/me/Dodaios/web/src/components/arcade";
     fetchMock
@@ -105,5 +116,35 @@ describe("a path an answer names", () => {
       path: "core/config.py", folder: "/Users/me/Dodaios", fromChat: true, line: 3134,
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("resolves a dragged bare filename from chat output including gitignored outputs", async () => {
+    fetchMock.mockResolvedValueOnce(listing(["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]));
+    const resolved = await resolveDroppedChatPath({
+      rawPath: "ThreadTree-wQvvjHd6.js",
+      folder: "C:/Repo",
+    });
+    expect(resolved).toBe("C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js");
+    const searchUrl = new URL(String(fetchMock.mock.calls[0][0]), "http://x");
+    expect(searchUrl.searchParams.get("include_ignored")).toBe("true");
+  });
+
+  it("returns an absolute dragged chat path without querying the project index", async () => {
+    const resolved = await resolveDroppedChatPath({
+      rawPath: "C:\\Users\\me\\Downloads\\clip.mp4",
+      folder: "C:/Repo",
+    });
+    expect(resolved).toBe("C:\\Users\\me\\Downloads\\clip.mp4");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("falls back to answerFolders when a dragged bare name is not in the project index", async () => {
+    fetchMock.mockResolvedValueOnce(listing([]));
+    const resolved = await resolveDroppedChatPath({
+      rawPath: "logo.png",
+      folder: "C:/Repo",
+      answerFolders: ["C:/Users/me/Downloads/logo"],
+    });
+    expect(resolved).toBe("C:/Users/me/Downloads/logo/logo.png");
   });
 });

@@ -47,6 +47,7 @@ class AgentChatHostState:
     _controls: ChatControls
     _credentials: CredentialRequests
     _default_cwd: Callable[[], str]
+    _folder_guard: Callable[[str], None] | None
     _deny_feedback: dict[tuple[str, str], str]
     _event_listeners: list[Callable[[str, dict[str, Any]], None]]
     _held_for_reattach: set[str]
@@ -105,7 +106,7 @@ class AgentChatHostState:
     async def _language_of_the_person(self, session_id: str, author: dict[str, str]) -> str:
         raise NotImplementedError
 
-    def _may_be_hosted(self, session_id: str) -> bool:
+    def _may_be_hosted(self, session_id: str, turn_id: str = "") -> bool:
         raise NotImplementedError
 
     def _note_remote_turn(
@@ -114,6 +115,9 @@ class AgentChatHostState:
         raise NotImplementedError
 
     async def _open_turn_prompts(self, session_id: str, turn_id: str, runner: str) -> None:
+        raise NotImplementedError
+
+    async def _open_turn_drafts(self, session_id: str, turn_id: str) -> None:
         raise NotImplementedError
 
     def _publish_event(self, session_id: str, event: dict[str, Any]) -> None:

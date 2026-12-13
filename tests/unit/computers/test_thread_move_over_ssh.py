@@ -180,7 +180,11 @@ async def test_a_claude_conversation_goes_up_and_comes_back_with_the_servers_lin
     # Moved to the box: the first turn there resumes the same conversation.
     up = _handle(computer.id, "here", project)
     assert await thread_moves.carry_for_turn(up, "claude-cli", CID) == CID
-    folder = await remote.remote_folder_of(pool, project)
+    folder = await remote.remote_folder_of(pool, project, thread_id=up.session.session_id)
+    shared = await remote.remote_folder_of(pool, project)
+    assert folder != shared
+    shared_dir = root / "home/test/.claude/projects" / remote.claude_project_dir(shared)
+    assert not (shared_dir / f"{CID}.jsonl").exists()
     there = root / "home/test/.claude/projects" / remote.claude_project_dir(folder) / f"{CID}.jsonl"
     assert there.read_bytes() == local.read_bytes()
     assert up.session.conversation_on == "" and up.events == []

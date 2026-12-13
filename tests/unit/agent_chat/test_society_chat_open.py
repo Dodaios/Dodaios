@@ -72,8 +72,9 @@ def _fake_society(
 
 
 def test_the_catalog_binds_a_new_agents_chat_and_accepts_the_subscription_pin(
-    tmp_path: Path, monkeypatch, quiet_catalog
+    tmp_path: Path, monkeypatch, quiet_catalog, approved_chat_folder
 ):
+    monkeypatch.chdir(approved_chat_folder)
     bound = _fake_society(monkeypatch, agent_id="qa-starter")
     with TestClient(_app(tmp_path)) as client:
         res = client.get("/api/agent-chat/catalog?surface=society&session_id=society:qa-starter")
@@ -97,8 +98,9 @@ def test_the_catalog_reads_access_pins_as_ways_of_paying(
 
 
 def test_unknown_or_nested_society_ids_are_still_not_found(
-    tmp_path: Path, monkeypatch, quiet_catalog
+    tmp_path: Path, monkeypatch, quiet_catalog, approved_chat_folder
 ):
+    monkeypatch.chdir(approved_chat_folder)
     bound = _fake_society(monkeypatch, agent_id="qa-starter")
     with TestClient(_app(tmp_path)) as client:
         for sid in ("society:ghost", "society:qa-starter:routine:1", "plain-id"):

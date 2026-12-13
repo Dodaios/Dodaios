@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -39,6 +40,13 @@ MAX_CHANGED_FILES = 500
 MAX_DIFF_LINES = 4000
 #: Untracked text files up to this size have their lines counted and shown.
 MAX_UNTRACKED_BYTES = 512 * 1024
+#: Most commit ids checked when falling back from a clean working tree.
+MAX_LOOKUP_COMMITS = 5
+#: Empty-tree ids per repository hash format, for diffing a root commit.
+_EMPTY_TREES = {
+    "sha1": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+}
 
 
 @dataclass(slots=True)
@@ -87,6 +95,21 @@ class FileDiff:
     added: int = 0
     removed: int = 0
     truncated: bool = False
+
+
+@dataclass(slots=True)
+class FileStat:
+    """Added and removed line counts for one changed path relative to the folder."""
+
+    path: str
+    added: int
+    removed: int
+
+
+@dataclass(slots=True)
+class FolderFileStats:
+    available: bool
+    files: list[FileStat] = field(default_factory=list)
 
 
 def _git(
@@ -385,11 +408,128 @@ def untracked_diff(root: Path, rel: str) -> FileDiff:
     )
 
 
-def file_diff(folder: str | Path, path: str) -> FileDiff:
-    """How one file differs from the last commit; an untracked file is all new."""
+def parse_commit_refs(raw: str) -> list[str]:
+    """Valid, de-duplicated commit ids from a comma-separated query string."""
+    refs: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        token = part.strip().lower()
+        if not token or token in seen or not _COMMIT_ID.match(token):
+            continue
+        seen.add(token)
+        refs.append(token)
+        if len(refs) >= MAX_LOOKUP_COMMITS:
+            break
+    return refs
+
+
+def _empty_tree(root: Path) -> str | None:
+    result = _git(["rev-parse", "--show-object-format"], root)
+    fmt = result.stdout.strip() if result is not None and result.returncode == 0 else "sha1"
+    return _EMPTY_TREES.get(fmt or "sha1")
+
+
+def _diff_status_from_patch(text: str) -> str:
+    for line in text.splitlines():
+        if line.startswith("@@"):
+            break
+        if line.startswith("new file mode "):
+            return "added"
+        if line.startswith("deleted file mode "):
+            return "deleted"
+    return "modified"
+
+
+def _tree_file_diff(root: Path, rel: str, left: str, right: str) -> FileDiff | None:
+    diff = _git(
+        [*NO_INDEX_REFRESH, "diff", "--no-color", "--no-ext-diff", "--no-renames", "-U3"]
+        + [left, right, "--", rel],
+        root,
+    )
+    if diff is None or diff.returncode != 0 or not diff.stdout:
+        return None
+    hunks, added, removed, binary, truncated = _parse_unified(diff.stdout)
+    if not hunks and not binary:
+        return None
+    return FileDiff(
+        path=rel,
+        status=_diff_status_from_patch(diff.stdout),
+        binary=binary,
+        hunks=hunks,
+        added=added,
+        removed=removed,
+        truncated=truncated,
+    )
+
+
+def _commit_file_diff(root: Path, rel: str, sha: str) -> FileDiff | None:
+    """How one commit changed ``rel`` (including a root commit with no parent)."""
+    if not _COMMIT_ID.match(sha):
+        return None
+    parent = _git(["rev-parse", "--verify", "--quiet", f"{sha}^"], root)
+    if parent is not None and parent.returncode == 0 and parent.stdout.strip():
+        return _tree_file_diff(root, rel, parent.stdout.strip(), sha)
+    commit = _git(["rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"], root)
+    if commit is None or commit.returncode != 0:
+        return None
+    empty = _empty_tree(root)
+    return _tree_file_diff(root, rel, empty, sha) if empty else None
+
+
+def _since_file_diff(root: Path, rel: str, since_ms: int) -> FileDiff | None:
+    """How ``rel`` changed in commits landed since ``since_ms``."""
+    if since_ms <= 0 or not _has_head(root):
+        return None
+    found = _git(
+        ["rev-list", "-1", "--first-parent", f"--before=@{since_ms // 1000}", "HEAD"],
+        root,
+    )
+    if found is None or found.returncode != 0:
+        return None
+    base = found.stdout.strip() or _empty_tree(root)
+    if not base:
+        return None
+    return _tree_file_diff(root, rel, base, "HEAD")
+
+
+def _fallback_file_diff(
+    root: Path, rel: str, commits: str | Sequence[str], since_ms: int
+) -> FileDiff | None:
+    """Fall back to named commits or ``since_ms`` when the working tree is clean."""
+    refs = parse_commit_refs(commits) if isinstance(commits, str) else list(commits)
+    seen: set[str] = set()
+    checked = 0
+    for raw in refs:
+        sha = raw.strip().lower()
+        if not sha or sha in seen or not _COMMIT_ID.match(sha):
+            continue
+        seen.add(sha)
+        checked += 1
+        committed = _commit_file_diff(root, rel, sha)
+        if committed is not None:
+            return committed
+        if checked >= MAX_LOOKUP_COMMITS:
+            break
+    return _since_file_diff(root, rel, since_ms) if since_ms > 0 else None
+
+
+def file_diff(
+    folder: str | Path,
+    path: str,
+    *,
+    commits: str | Sequence[str] = (),
+    since_ms: int = 0,
+) -> FileDiff:
+    """How one file differs from the last commit; an untracked file is all new.
+
+    When the working tree is clean, optional ``commits`` (e.g. a commit an
+    agent landed during its turn) and ``since_ms`` (for a turn whose edit tool
+    touched the file and then committed) are checked so a landed change still
+    opens as a diff.
+    """
     rel = normalize_workspace_path(folder, path)
     root = Path(folder).expanduser()
-    is_repo, prefix, _reason = _repo_prefix(root)
+    is_repo, _prefix, _reason = _repo_prefix(root)
     if not is_repo:
         return FileDiff(path=rel, status="unchanged")
 
@@ -408,30 +548,141 @@ def file_diff(folder: str | Path, path: str) -> FileDiff:
     if _has_head(root):
         args.append("HEAD")
     diff = _git([*args, "--", rel], root)
-    if diff is None or diff.returncode != 0:
-        return FileDiff(path=rel, status=word)
-    hunks, added, removed, binary, truncated = _parse_unified(diff.stdout)
-    return FileDiff(
-        path=rel,
-        status=word,
-        binary=binary,
-        hunks=hunks,
-        added=added,
-        removed=removed,
-        truncated=truncated,
+    if diff is not None and diff.returncode == 0:
+        hunks, added, removed, binary, truncated = _parse_unified(diff.stdout)
+        if hunks or binary:
+            return FileDiff(
+                path=rel,
+                status=word,
+                binary=binary,
+                hunks=hunks,
+                added=added,
+                removed=removed,
+                truncated=truncated,
+            )
+
+    if word == "unchanged" and (commits or since_ms > 0):
+        fallback = _fallback_file_diff(root, rel, commits, max(0, since_ms))
+        if fallback is not None:
+            return fallback
+
+    return FileDiff(path=rel, status=word)
+
+
+def _parse_numstat_relative(stdout: str) -> dict[str, tuple[int, int]]:
+    """``{folder-relative path: (added, removed)}`` from ``git diff --numstat -z --relative``."""
+    out: dict[str, tuple[int, int]] = {}
+    for record in stdout.split("\0"):
+        parts = record.split("\t")
+        if len(parts) != 3:
+            continue
+        added_s, removed_s, rel = parts
+        if not rel or not added_s.isdigit() or not removed_s.isdigit():
+            continue
+        added, removed = int(added_s), int(removed_s)
+        if added > 0 or removed > 0:
+            out[rel] = (added, removed)
+    return out
+
+
+def _tree_numstat(root: Path, left: str, right: str) -> dict[str, tuple[int, int]]:
+    result = _git(
+        [*NO_INDEX_REFRESH, "diff", "--numstat", "-z", "--no-renames", "--relative", left, right]
+        + ["--", "."],
+        root,
     )
+    if result is None or result.returncode != 0 or not result.stdout:
+        return {}
+    return _parse_numstat_relative(result.stdout)
+
+
+def _commit_numstat(root: Path, sha: str) -> dict[str, tuple[int, int]]:
+    if not _COMMIT_ID.match(sha):
+        return {}
+    parent = _git(["rev-parse", "--verify", "--quiet", f"{sha}^"], root)
+    if parent is not None and parent.returncode == 0 and parent.stdout.strip():
+        return _tree_numstat(root, parent.stdout.strip(), sha)
+    commit = _git(["rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"], root)
+    if commit is None or commit.returncode != 0:
+        return {}
+    empty = _empty_tree(root)
+    return _tree_numstat(root, empty, sha) if empty else {}
+
+
+def _since_numstat(root: Path, since_ms: int) -> dict[str, tuple[int, int]]:
+    if since_ms <= 0 or not _has_head(root):
+        return {}
+    found = _git(
+        ["rev-list", "-1", "--first-parent", f"--before=@{since_ms // 1000}", "HEAD"],
+        root,
+    )
+    if found is None or found.returncode != 0:
+        return {}
+    base = found.stdout.strip() or _empty_tree(root)
+    return _tree_numstat(root, base, "HEAD") if base else {}
+
+
+def folder_file_stats(
+    folder: str | Path,
+    *,
+    commits: str | Sequence[str] = (),
+    since_ms: int = 0,
+) -> FolderFileStats:
+    """Line counts for changed files under ``folder`` (working tree, commits, or ``since_ms``).
+
+    Follows the same priority order as :func:`file_diff`: uncommitted working-tree
+    edits first, then named commits in order, then commits landed since ``since_ms``.
+    """
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        return FolderFileStats(available=False)
+    is_repo, _prefix, _reason = _repo_prefix(root)
+    if not is_repo:
+        return FolderFileStats(available=False)
+
+    by_path: dict[str, tuple[int, int]] = {}
+    working = workspace_changes(root)
+    if working.available:
+        for entry in working.files:
+            if entry.is_directory:
+                continue
+            added, removed = entry.added or 0, entry.removed or 0
+            if added > 0 or removed > 0:
+                by_path[entry.path] = (added, removed)
+
+    refs = parse_commit_refs(commits) if isinstance(commits, str) else parse_commit_refs(
+        ",".join(commits)
+    )
+    for sha in refs:
+        for rel, counts in _commit_numstat(root, sha).items():
+            by_path.setdefault(rel, counts)
+
+    if since_ms > 0:
+        for rel, counts in _since_numstat(root, max(0, since_ms)).items():
+            by_path.setdefault(rel, counts)
+
+    files = [
+        FileStat(path=rel, added=added, removed=removed)
+        for rel, (added, removed) in sorted(by_path.items(), key=lambda item: item[0].lower())
+    ][:MAX_CHANGED_FILES]
+    return FolderFileStats(available=True, files=files)
 
 
 __all__ = [
     "MAX_CHANGED_FILES",
     "MAX_DIFF_LINES",
+    "MAX_LOOKUP_COMMITS",
     "ChangedFile",
     "DiffHunk",
     "DiffLine",
     "FileDiff",
+    "FileStat",
+    "FolderFileStats",
     "WorkspaceChanges",
     "file_diff",
+    "folder_file_stats",
     "normalize_workspace_path",
+    "parse_commit_refs",
     "untracked_diff",
     "workspace_changes",
 ]

@@ -9,6 +9,7 @@
     "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
     "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
     "busy": "Ya hay una llamada con Antigravity abierta.",
+    "tools_unavailable": "Las herramientas de Dodaios todavía se están iniciando. Espera un momento e intenta llamar de nuevo.",
     "greeting": "Hola, soy {assistant}. ¿En qué te puedo ayudar?"
   },
   "brain": {
@@ -564,7 +565,7 @@
       "hang_up": "Colgar",
       "speaker_mute": "Silenciar voz",
       "speaker_unmute": "Activar voz",
-      "compose": "Nuevo chat",
+      "compose": "Chat",
       "stop_dictation": "Detener dictado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Reanudar modo prompt"

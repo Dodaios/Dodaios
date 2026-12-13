@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
 import { ThreadPullRequests, cardPosition, pullRequestsOf } from "./ThreadPullRequests";
+import { PR_DRAG_MIME, draggedPullRequest } from "./prMentions";
 
 const github = vi.hoisted(() => ({ status: null as SessionGitHubStatus | null }));
 vi.mock("../useSessionGitHub", () => ({ useThreadGitHub: () => ({ status: github.status, pending: false }) }));
@@ -109,6 +110,45 @@ describe("the pull request card", () => {
     expect(screen.queryByTestId("thread-pr-card-s1")).not.toBeNull();
 
     fireEvent.scroll(screen.getByTestId("thread-list"));
+    expect(screen.queryByTestId("thread-pr-card-s1")).toBeNull();
+  });
+
+  it("makes both the PR badge and popover rows draggable with PR payload and plain text URL", () => {
+    github.status = branch(2459, "draft", {
+      repo: "Dodaios/Dodaios",
+      url: "https://github.com/Dodaios/Dodaios/pull/2459",
+      title: "Keep the node preview",
+      others: [branch(2456, "merged", {
+        repo: "Dodaios/Dodaios",
+        url: "https://github.com/Dodaios/Dodaios/pull/2456",
+        title: "Keep one node card",
+      })],
+    });
+    const parentDragStart = vi.fn();
+    render(<div draggable onDragStart={parentDragStart}><ThreadPullRequests sessionId="s1" /></div>);
+
+    fireEvent.mouseEnter(screen.getByTestId("thread-prs-s1"));
+    const row = screen.getByTestId("thread-pr-card-row-2459");
+    expect(row.getAttribute("draggable")).toBe("true");
+
+    const store = new Map<string, string>();
+    const dt = {
+      effectAllowed: "none",
+      setData: (type: string, value: string) => { store.set(type, value); },
+      getData: (type: string) => store.get(type) ?? "",
+    };
+    fireEvent.dragStart(row, { dataTransfer: dt });
+    expect(parentDragStart).not.toHaveBeenCalled();
+    expect(store.get("text/plain")).toBe("https://github.com/Dodaios/Dodaios/pull/2459");
+    expect(JSON.parse(store.get(PR_DRAG_MIME) ?? "{}")).toMatchObject({
+      number: 2459,
+      state: "draft",
+      repo: "Dodaios/Dodaios",
+    });
+    expect(draggedPullRequest()?.number).toBe(2459);
+
+    fireEvent.dragEnd(row);
+    expect(draggedPullRequest()).toBeNull();
     expect(screen.queryByTestId("thread-pr-card-s1")).toBeNull();
   });
 });

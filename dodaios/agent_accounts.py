@@ -1197,6 +1197,25 @@ def snapshots(platform: Platform) -> list[AccountSnapshot]:
 # ------------------------------------------------------------------- login
 
 
+_WHICH_CACHE: dict[tuple[str, str, int], tuple[float, str | None]] = {}
+
+
+def _cached_which(executable: str) -> str | None:
+    import shutil
+    import time
+
+    key = (executable, os.environ.get("PATH", ""), id(shutil.which))
+    now = time.monotonic()
+    hit = _WHICH_CACHE.get(key)
+    if hit is not None and now - hit[0] < 30.0:
+        return hit[1]
+    found = shutil.which(executable)
+    if len(_WHICH_CACHE) >= 64:
+        _WHICH_CACHE.clear()
+    _WHICH_CACHE[key] = (now, found)
+    return found
+
+
 def _generic_login_argv(account: AgentAccount) -> list[str]:
     """The CLI's own sign-in command, built from what its entry declared.
 
@@ -1205,8 +1224,6 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
     command at all — a CLI whose only sign-in lives inside its TUI cannot be
     driven from here, and saying so beats opening an empty terminal.
     """
-    import shutil
-
     from dodaios.core.path_augment import ensure_cli_paths
     from dodaios.workspace import agents as workspace_agents
 
@@ -1219,7 +1236,7 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
             "started from here — open a pane and sign in inside it."
         )
     ensure_cli_paths()
-    binary = shutil.which(entry.executable)
+    binary = _cached_which(entry.executable)
     if binary is None:
         hint = workspace_agents.install_command(entry.name)
         raise FileNotFoundError(

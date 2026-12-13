@@ -2,7 +2,7 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { FileText, Film, ImageIcon, Loader2, Play, X } from "lucide-react";
 
-import { attachmentMedia } from "@/components/agentchat/useChatAttachments";
+import { attachmentMedia, type PendingAttachment } from "@/components/agentchat/useChatAttachments";
 import type { ChatAttachment } from "@/lib/agentChatApi";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -97,14 +97,20 @@ function AttachmentPicture({
  */
 export function ChatAttachmentStrip({
   attachments,
+  pending = [],
   analyzing,
   onRemove,
+  onRemovePending,
   previews = {},
   look = "card",
 }: {
   attachments: ChatAttachment[];
+  /** Optimistic previews shown immediately while dropped/pasted files upload and analyse. */
+  pending?: PendingAttachment[];
   analyzing: number;
   onRemove: (name: string) => void;
+  /** Cancel an in-flight pending attachment before the upload settles. */
+  onRemovePending?: (id: string) => void;
   /** A picture per image or video attachment, keyed by its name. */
   previews?: Record<string, string>;
   /**
@@ -119,7 +125,7 @@ export function ChatAttachmentStrip({
   // A picture that failed to load (an older backend, a file swept since)
   // falls back to the file's icon instead of an empty frame.
   const [broken, setBroken] = useState<Record<string, boolean>>({});
-  if (attachments.length === 0 && analyzing === 0) return null;
+  if (attachments.length === 0 && pending.length === 0 && analyzing === 0) return null;
   if (look === "thumbnail") {
     return (
       <div data-testid="chat-attachments" className="flex max-h-40 shrink-0 flex-wrap items-center gap-2 overflow-y-auto scrollbar-jarvis">
@@ -165,7 +171,69 @@ export function ChatAttachmentStrip({
             </span>
           );
         })}
-        {analyzing > 0 && (
+        {pending.map((item) => {
+          const preview = item.media && !broken[item.id] ? item.previewUrl : undefined;
+          const markBroken = () => setBroken((prev) => ({ ...prev, [item.id]: true }));
+          return (
+            <span
+              key={item.id}
+              data-testid={`chat-attachment-pending-${item.name}`}
+              data-pending="true"
+              data-media={preview ? item.media ?? undefined : undefined}
+              aria-busy="true"
+              title={`${item.name} — ${t("agent_chat.attach_working")}`}
+              className={cn(
+                "group/attachment relative flex h-16 shrink-0 items-center overflow-hidden rounded-xl border border-border bg-secondary",
+                preview ? "max-w-[10rem]" : "max-w-[14rem] gap-2 px-3 text-muted-foreground",
+              )}
+            >
+              {preview && item.media ? (
+                <>
+                  {item.media === "video" ? (
+                    <video
+                      src={preview}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      onError={markBroken}
+                      className="h-full w-auto max-w-[10rem] object-cover opacity-85"
+                    />
+                  ) : (
+                    <img
+                      src={preview}
+                      alt=""
+                      onError={markBroken}
+                      className="h-full min-w-[4rem] w-auto max-w-[10rem] object-cover opacity-85"
+                    />
+                  )}
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+                  <span className="truncate pr-3 text-xs font-medium text-foreground">{item.name}</span>
+                </>
+              )}
+              {onRemovePending && (
+                <button
+                  type="button"
+                  aria-label={fill(t("agent_chat.attach_remove"), { file: item.name })}
+                  data-testid={`chat-attachment-pending-remove-${item.name}`}
+                  onClick={() => onRemovePending(item.id)}
+                  className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover/attachment:opacity-100 [@media(hover:none)]:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {analyzing > 0 && pending.length === 0 && (
           <span
             data-testid="chat-attachment-working"
             aria-label={t("agent_chat.attach_working")}
@@ -254,7 +322,73 @@ export function ChatAttachmentStrip({
           </span>
         );
       })}
-      {analyzing > 0 && (
+      {pending.map((item) => {
+        const preview = item.media && !broken[item.id] ? item.previewUrl : undefined;
+        const Icon = item.media === "video" ? Film : item.kind === "image" ? ImageIcon : FileText;
+        const markBroken = () => setBroken((prev) => ({ ...prev, [item.id]: true }));
+        return (
+          <span
+            key={item.id}
+            data-testid={`chat-attachment-pending-${item.name}`}
+            data-pending="true"
+            data-media={preview ? item.media ?? undefined : undefined}
+            aria-busy="true"
+            title={`${item.name} — ${t("agent_chat.attach_working")}`}
+            className={cn(
+              "group/attachment relative flex max-w-[16rem] items-center gap-2.5 rounded-xl border border-border bg-background/40 py-1 pl-1 pr-2",
+              preview ? "h-16" : "h-12",
+            )}
+          >
+            <span
+              className={cn(
+                "relative flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-secondary text-muted-foreground",
+                preview ? "h-14 w-14" : "h-10 w-10",
+              )}
+            >
+              {preview && item.media ? (
+                item.media === "video" ? (
+                  <video
+                    src={preview}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    onError={markBroken}
+                    className="h-full w-full object-cover opacity-85"
+                  />
+                ) : (
+                  <img
+                    src={preview}
+                    alt=""
+                    onError={markBroken}
+                    className="h-full w-full object-cover opacity-85"
+                  />
+                )
+              ) : (
+                <Icon className="h-4 w-4" aria-hidden />
+              )}
+            </span>
+            <span className="flex min-w-0 flex-col pr-4">
+              <span className="truncate text-xs font-medium text-foreground">{item.name}</span>
+              <span className="flex items-center gap-1 truncate text-micro text-muted-foreground">
+                <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />
+                {t("agent_chat.attach_working")}
+              </span>
+            </span>
+            {onRemovePending && (
+              <button
+                type="button"
+                aria-label={fill(t("agent_chat.attach_remove"), { file: item.name })}
+                data-testid={`chat-attachment-pending-remove-${item.name}`}
+                onClick={() => onRemovePending(item.id)}
+                className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </span>
+        );
+      })}
+      {analyzing > 0 && pending.length === 0 && (
         <span
           data-testid="chat-attachment-working"
           className="flex h-12 items-center gap-2 rounded-xl border border-dashed border-border px-3 text-xs text-muted-foreground"

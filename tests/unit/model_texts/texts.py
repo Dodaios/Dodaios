@@ -36,6 +36,8 @@ def _lead_system_prompt() -> str:
     cfg = load_config()
     cfg.performance.cache_optimized_prompt = False
     manager._config = cfg
+    # Machine-specific account health is covered by the live catalog tests.
+    manager._coding_agents_health_block = lambda: ""
     token = LEAD_TURN.set(True)
     try:
         return manager._build_system_prompt()

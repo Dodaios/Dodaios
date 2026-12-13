@@ -546,7 +546,7 @@ class OrbBusBridge:
             if prompt_setter is not None:
                 prompt_setter(self._publish_prompt_mode_toggle)
             self._seed_prompt_mode()
-            # The bar's pen asks for a fresh typed chat. Same marshal.
+            # The bar opens the assistant's compact chat. Same marshal.
             compose_setter = getattr(self._orb, "set_on_compose", None)
             if compose_setter is not None:
                 compose_setter(self._publish_compose)
@@ -603,6 +603,10 @@ class OrbBusBridge:
         anchor (ADR-0016 L2). Dispatched onto the Tk thread because
         ``_on_reset_double_click`` mutates Tk widgets."""
         log.info("OrbBridge._on_reset_requested source=%s", event.source)
+        remote_reset = getattr(self._orb, "reset_position", None)
+        if callable(remote_reset):
+            remote_reset()
+            return
         root = getattr(self._orb, "_root", None)
         reset_fn = getattr(self._orb, "_on_reset_double_click", None)
         if root is None or reset_fn is None:
@@ -677,11 +681,7 @@ class OrbBusBridge:
         self._marshal_publish(coro, label="prompt-mode-pause")
 
     def _publish_compose(self) -> None:
-        """Called from the surface's UI thread when the bar's pen is clicked.
-
-        Same marshal as ``_publish_mute_toggle``. The DesktopApp raises the
-        window and the frontend opens a new chat (``ComposeRequested``).
-        """
+        """Ask the desktop shell to open or focus the bar's chat window."""
         coro = self._bus.publish(ComposeRequested(source="jarvis_bar"))
         self._marshal_publish(coro, label="compose")
 
@@ -1943,19 +1943,33 @@ class OrbBusBridge:
     def _on_mic_level(self, level: float) -> None:
         """Forward the live mic loudness to the active surface's bars.
 
-        The level comes from ``dodaios.audio.mic_level`` (the VAD feeds it from
-        the audio already captured for STT — no second stream). It is forwarded
-        only when (a) NO TTS output is currently playing — Jarvis's voice owns
-        the bars while it speaks, and the state label is unreliable because
-        continue-listening flips to LISTENING mid-playback — and (b) the coarse
-        state is LISTENING, a wake candidate is previewing, or a dictation is
-        recording. Works for whichever surface is current.
+        The level comes from ``dodaios.audio.mic_level`` (the VAD / realtime
+        input stream feeds it from the audio already captured for STT — no
+        second stream). It is forwarded only when (a) NO TTS output is
+        currently playing — Jarvis's voice owns the bars while it speaks, and
+        the state label is unreliable because continue-listening flips to
+        LISTENING mid-playback — and (b) the coarse state is LISTENING,
+        CONNECTING, WAITING_FOR_COMPLETION, THINKING, a wake candidate is
+        previewing, or a dictation is recording. Works for whichever surface is
+        current.
+
+        Allowing THINKING prioritizes the user's voice over the thinking sweep:
+        while the user is silent during THINKING, the squelched level stays at
+        0 and ``renderer.visual_mode`` keeps showing the thinking sweep; when
+        the user speaks mid-thought, audible samples immediately switch the bar
+        to the speaking equalizer, and after ``AUDIBLE_HOLD_S`` of silence it
+        returns to the thinking sweep until Jarvis starts speaking.
 
         The dictation clause is what makes the level indicator move while you
         dictate: the dictation session feeds the very same ``mic_level`` channel,
         but it never enters a voice state, so without it every sample was
         dropped and the equalizer stood still on a visible bar."""
-        if time.monotonic() - self._last_tts_level_t < self._TTS_OWNS_BARS_S:
+        from dodaios.audio import level_tap
+
+        if (
+            time.monotonic() - self._last_tts_level_t < self._TTS_OWNS_BARS_S
+            or level_tap.playback_active()
+        ):
             return  # TTS is making sound → it drives the bars, not the silent mic
         candidate_listening = self._wake_candidate_active and self._last_state in {
             "IDLE",
@@ -1963,7 +1977,12 @@ class OrbBusBridge:
             "PAUSED",
         }
         if (
-            self._last_state not in {"LISTENING", "CONNECTING"}
+            self._last_state not in {
+                "LISTENING",
+                "CONNECTING",
+                "WAITING_FOR_COMPLETION",
+                "THINKING",
+            }
             and not candidate_listening
             and not self._dictation_active
         ):

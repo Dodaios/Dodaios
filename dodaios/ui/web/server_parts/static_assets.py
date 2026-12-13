@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import PurePosixPath
+import gzip
+import mimetypes
+import stat
+import threading
+from collections import OrderedDict
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Match
 from starlette.types import Scope
+
+try:
+    import brotli as _brotli
+except ImportError:
+    _brotli = None  # type: ignore[assignment]
 
 from ..fast_bootstrap import ASSET_SUFFIXES
 from ..spa_build import (
@@ -24,6 +34,179 @@ if TYPE_CHECKING:
     pass
 
 from ._srv import server_module
+
+_EXTRA_MIME_LOCK = threading.Lock()
+_EXTRA_MIME_REGISTERED = False
+_EXTRA_MIME_TYPES: dict[str, str] = {
+    ".avif": "image/avif",
+    ".glb": "model/gltf-binary",
+    ".hdr": "image/vnd.radiance",
+    ".mjs": "text/javascript",
+    ".wasm": "application/wasm",
+    ".woff2": "font/woff2",
+}
+_COMPRESSIBLE_ASSET_EXTS = frozenset({".js", ".mjs", ".css", ".svg", ".json", ".map"})
+_IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
+_ASSET_CACHE_MAX_ITEMS = 64
+_ASSET_CACHE_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _ensure_extra_mime_types() -> None:
+    """Register custom WebView MIME types lazily so module import stays fast."""
+    global _EXTRA_MIME_REGISTERED
+    if _EXTRA_MIME_REGISTERED:
+        return
+    with _EXTRA_MIME_LOCK:
+        if _EXTRA_MIME_REGISTERED:
+            return
+        for suffix, media_type in _EXTRA_MIME_TYPES.items():
+            mimetypes.add_type(media_type, suffix)
+        _EXTRA_MIME_REGISTERED = True
+
+
+def _guess_asset_media_type(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in _EXTRA_MIME_TYPES:
+        return _EXTRA_MIME_TYPES[ext]
+    _ensure_extra_mime_types()
+    guessed, _ = mimetypes.guess_type(str(path))
+    return guessed or "application/octet-stream"
+
+
+def _negotiate_asset_encoding(scope: Scope) -> str | None:
+    for raw_name, raw_val in scope.get("headers", ()):
+        if bytes(raw_name).lower() == b"accept-encoding":
+            lower = bytes(raw_val).decode("latin-1", errors="ignore").lower()
+            if _brotli is not None and "br" in lower and "br;q=0" not in lower:
+                return "br"
+            if "gzip" in lower and "gzip;q=0" not in lower:
+                return "gzip"
+            return None
+    return None
+
+
+def _request_header(scope: Scope, target: bytes) -> str:
+    for raw_name, raw_val in scope.get("headers", ()):
+        if bytes(raw_name).lower() == target:
+            return bytes(raw_val).decode("latin-1", errors="ignore")
+    return ""
+
+
+class _ImmutableAssets(StaticFiles):
+    """Content-hashed ``/assets/*`` static handler with immutable caching, ETag/304,
+    pre-compressed ``.br``/``.gz`` sidecar lookup, and a bounded in-memory LRU cache.
+    """
+
+    def __init__(self, directory: str) -> None:
+        super().__init__(directory=directory)
+        self._root = Path(directory).resolve()
+        self._cache_lock = threading.Lock()
+        self._cache: OrderedDict[tuple[str, int, int, str], tuple[bytes, str]] = OrderedDict()
+        self._cache_bytes = 0
+
+    def _cache_get(self, key: tuple[str, int, int, str]) -> tuple[bytes, str] | None:
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if hit is not None:
+                self._cache.move_to_end(key)
+            return hit
+
+    def _cache_put(self, key: tuple[str, int, int, str], payload: bytes, media_type: str) -> None:
+        size = len(payload)
+        if size > _ASSET_CACHE_MAX_BYTES // 4:
+            return
+        with self._cache_lock:
+            old = self._cache.pop(key, None)
+            if old is not None:
+                self._cache_bytes -= len(old[0])
+            while (
+                len(self._cache) >= _ASSET_CACHE_MAX_ITEMS
+                or self._cache_bytes + size > _ASSET_CACHE_MAX_BYTES
+            ) and self._cache:
+                _, evicted = self._cache.popitem(last=False)
+                self._cache_bytes -= len(evicted[0])
+            self._cache[key] = (payload, media_type)
+            self._cache_bytes += size
+
+    def _read_compressed_asset(
+        self, full_path: Path, mtime_ns: int, size: int, encoding: str
+    ) -> tuple[bytes, str]:
+        sidecar = Path(f"{full_path}.{encoding}")
+        try:
+            sc_stat = sidecar.stat()
+            if sc_stat.st_mtime_ns >= mtime_ns and sc_stat.st_size > 0:
+                return sidecar.read_bytes(), _guess_asset_media_type(full_path)
+        except OSError:
+            pass  # No matching pre-compressed sidecar — compress on demand below.
+        raw = full_path.read_bytes()
+        if encoding == "br" and _brotli is not None:
+            compressed = _brotli.compress(raw, quality=4)
+        else:
+            compressed = gzip.compress(raw, compresslevel=1)
+        return compressed, _guess_asset_media_type(full_path)
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        method = str(scope.get("method", "GET")).upper()
+        if method not in ("GET", "HEAD") or _request_header(scope, b"range"):
+            resp = await super().get_response(path, scope)
+            if resp.status_code == 200:
+                resp.headers.setdefault("Cache-Control", _IMMUTABLE_CACHE_CONTROL)
+            return resp
+
+        full_path_str, stat_result = await asyncio.to_thread(self.lookup_path, path)
+        if stat_result is None or not stat.S_ISREG(stat_result.st_mode):
+            return await super().get_response(path, scope)
+
+        full_path = Path(full_path_str)
+        etag = f'W/"{stat_result.st_size:x}-{stat_result.st_mtime_ns:x}"'
+        if_none_match = _request_header(scope, b"if-none-match")
+        if if_none_match and etag in if_none_match:
+            return Response(
+                status_code=304,
+                headers={
+                    "ETag": etag,
+                    "Cache-Control": _IMMUTABLE_CACHE_CONTROL,
+                    "Vary": "Accept-Encoding",
+                },
+            )
+
+        ext = full_path.suffix.lower()
+        encoding = _negotiate_asset_encoding(scope) if ext in _COMPRESSIBLE_ASSET_EXTS else None
+        if encoding is not None and stat_result.st_size >= 1024:
+            cache_key = (full_path_str, stat_result.st_mtime_ns, stat_result.st_size, encoding)
+            cached = self._cache_get(cache_key)
+            if cached is None:
+                payload, media_type = await asyncio.to_thread(
+                    self._read_compressed_asset,
+                    full_path,
+                    stat_result.st_mtime_ns,
+                    stat_result.st_size,
+                    encoding,
+                )
+                self._cache_put(cache_key, payload, media_type)
+            else:
+                payload, media_type = cached
+            headers = {
+                "Cache-Control": _IMMUTABLE_CACHE_CONTROL,
+                "ETag": etag,
+                "Content-Encoding": encoding,
+                "Vary": "Accept-Encoding",
+                "Content-Length": str(len(payload)),
+            }
+            return Response(
+                content=b"" if method == "HEAD" else payload,
+                media_type=media_type,
+                headers=headers,
+            )
+
+        _ensure_extra_mime_types()
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers["Cache-Control"] = _IMMUTABLE_CACHE_CONTROL
+            resp.headers.setdefault("ETag", etag)
+            if ext in _COMPRESSIBLE_ASSET_EXTS:
+                resp.headers.setdefault("Vary", "Accept-Encoding")
+        return resp
 
 
 def _is_backend_path(path: str) -> bool:
@@ -68,7 +251,7 @@ class StaticAssetsMixin(_HostBase):
         if server_module().ASSETS_DIR.is_dir():
             app.mount(
                 "/assets",
-                StaticFiles(directory=str(server_module().ASSETS_DIR)),
+                _ImmutableAssets(directory=str(server_module().ASSETS_DIR)),
                 name="assets",
             )
 
@@ -87,6 +270,7 @@ class StaticAssetsMixin(_HostBase):
             # declines them, so the router answers 404 / 405 itself.
             target = server_module().dist_file(server_module().DIST_DIR, full_path)
             if target is not None:
+                _ensure_extra_mime_types()
                 return FileResponse(str(target))
             # A missing asset (image/script/font) gets an honest 404, never the
             # SPA index: an <img> that receives HTML with a 200 renders as a

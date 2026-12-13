@@ -24,6 +24,7 @@ import { robustCopy, robustPaste } from "@/lib/clipboard";
 import { useEventStore } from "@/store/events";
 import { usePaneFileDrag } from "../agentic/paneFileDrag";
 import { announceSkillRefused, pasteSkillText, type SkillDragPayload } from "../agentic/skillDrag";
+import { formatPullRequestPlainText, type PullRequestDragPayload } from "../agentic/threads/prMentions";
 import { SkillDropCard } from "../agentic/sidePanel/skills/SkillDropCard";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { requestConnect } from "@/lib/connectBudget";
@@ -62,7 +63,7 @@ interface WorkspaceTerminalProps {
    * Typed into the shell once, the first time it is ready — a project action
    * ("npm run dev") opened in a fresh terminal. End it with "\r" to run it.
    */
-  initialInput?: string;
+  initialInput?: string | (() => string | undefined);
   /** No header or frame: the host draws its own tabs around the terminal. */
   bare?: boolean;
   active?: boolean;
@@ -288,9 +289,10 @@ export function WorkspaceTerminal({
           everLive = true;
           setStatus("live");
           if (activeRef.current) term.focus();
-          const input = initialInputRef.current;
-          if (firstReady && input && ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ t: "i", d: input }));
+          if (firstReady && !disposed && ws && ws.readyState === WebSocket.OPEN) {
+            const initial = initialInputRef.current;
+            const input = typeof initial === "function" ? initial() : initial;
+            if (input) ws.send(JSON.stringify({ t: "i", d: input }));
           }
         } else if (msg.t === "exit") {
           setStatus("exited");
@@ -383,8 +385,14 @@ export function WorkspaceTerminal({
     }
     useIdeSkillsStore.getState().recordUse(skill.id, title);
   }, [title]);
+  const pastePullRequest = useCallback((pr: PullRequestDragPayload) => {
+    const term = termRef.current;
+    const text = formatPullRequestPlainText(pr);
+    if (!term || !text) return;
+    pasteSkillText(term, text);
+  }, []);
   const ignoreFiles = useCallback(() => {}, []);
-  const { dragging, carrying, handlers: dragHandlers } = usePaneFileDrag(ignoreFiles, pasteSkill);
+  const { dragging, carrying, handlers: dragHandlers } = usePaneFileDrag(ignoreFiles, pasteSkill, pastePullRequest);
   const skillInFlight = useIdeSkillsStore((state) => (carrying === "skill" ? state.dragging : null));
 
   return (

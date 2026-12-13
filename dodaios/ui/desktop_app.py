@@ -34,7 +34,16 @@ from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
 from dodaios.i18n import catalog as i18n_catalog
-from dodaios.ui.section_windows import section_window
+from dodaios.ui.section_windows import (
+    EDITOR_MIN_SIZE,
+    bar_anchor,
+    bind_bar_visibility,
+    detached_window_options,
+    detached_window_path,
+    detached_window_size,
+    section_window,
+    set_chat_expanded,
+)
 
 if TYPE_CHECKING:
     from dodaios.ui.desktop_background import BackgroundStatus
@@ -54,21 +63,16 @@ _SPA_DOCUMENT_PROBE = "document.getElementById('root') !== null"
 ensure_standard_streams()
 drop_inherited_electron_node_mode()
 
-if sys.platform == "win32":
-    try:
+def _claim_windows_app_identity() -> None:
+    """Claim the Windows AUMID at window creation, never at module import."""
+    if sys.platform != "win32":
+        return
+    with suppress(Exception):
         from dodaios.ui.icon_utils import ensure_windows_app_identity
 
-        # No shortcut write on the import path: a headless boot, `jarvis <group>`
-        # and the test suite all import this module, and an import is no promise
-        # of a window. Rewriting the Start-Menu entry from here pointed it at
-        # whichever interpreter imported the module last — silently killing the
-        # Windows Search launch when that interpreter had no pywebview. The
-        # entry is claimed where a window is actually created (launcher.py).
+        # Never rewrite the Start-Menu shortcut here (launcher owns that on
+        # real window starts); tests guard the write_shortcut=False call.
         ensure_windows_app_identity(write_shortcut=False)
-    except Exception:  # noqa: S110
-        # Taskbar-icon grouping is cosmetic and Windows-only; failing here must
-        # not stop the app from starting on any other OS.
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +107,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 DETACHABLE_VIEWS: dict[str, str] = {
     "appshot-editor": "Appshot Editor",
     "call-transcript": "Call Transcript",
+    "quick-chat": "Chat",
     # The Jarvis X annotation editor. Never a section of the main window: it
     # opens from a capture's thumbnail card or the library, always on one
     # item (``&item=<id>``), and ONE editor window is reused — opening another
@@ -141,6 +146,14 @@ _BACKEND_MIN_UPTIME_FOR_RECOVERY_S = 120.0
 # The force-exit backstop must outwait the server's bounded profile cleanup.
 # The asynchronous backend drain below continues to own orderly loop shutdown.
 _SHUTDOWN_FORCE_EXIT_MIN_S = 45.0
+_OFFLOAD_WAIT_S = 180.0
+
+
+def _quit_budget() -> float:
+    # Only the explicit opt-in gets extra time. Read it on quit, never on boot.
+    from dodaios.agentic_ide import offload_on_quit
+
+    return _SHUTDOWN_FORCE_EXIT_MIN_S + (_OFFLOAD_WAIT_S if offload_on_quit.target() else 0.0)
 
 
 def _cached_orb_window(cache: dict[str, Any]) -> Any | None:
@@ -503,6 +516,7 @@ def _mark_instance_quitting() -> None:
     if not meta or meta.get("pid") != os.getpid() or "quitting_at" in meta:
         return
     meta["quitting_at"] = time.time()
+    meta["offload_on_quit"] = _quit_budget() > _SHUTDOWN_FORCE_EXIT_MIN_S
     path = META_FILE_PATH
     tmp = path.with_name(f"{path.name}.{os.getpid()}.quitting.tmp")
     try:
@@ -528,9 +542,11 @@ def _quitting_grace_remaining(meta: Any, pid: int) -> float:
         return 0.0
     try:
         age = time.time() - float(meta["quitting_at"])
-    except (KeyError, TypeError, ValueError, OverflowError):  # Invalid quit metadata grants no wait.
+    except (KeyError, TypeError, ValueError, OverflowError):  # Ignore invalid quit metadata.
         return 0.0
     grace = _SHUTDOWN_FORCE_EXIT_MIN_S + 5.0
+    if meta.get("offload_on_quit") is True:
+        grace += _OFFLOAD_WAIT_S
     # The chained comparison also rejects NaN and either infinity.
     return grace - age if 0.0 <= age < grace else 0.0
 
@@ -988,27 +1004,6 @@ def window_restores_maximized(title: str) -> bool:
         return False
 
 
-def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int, int]:
-    """Opening size of a detached window.
-
-    The appshot editor opens in compact proportions: about two fifths of
-    the screen's width and a little under half its height, centred — a tool
-    window in front of the app, never one that looks like the app shrunk. It
-    never goes below the size its whole toolbar needs. Every other view keeps
-    the compact default.
-    """
-    if view != "appshot-editor" or not screen:
-        return 1100, 750
-    screen_w, screen_h = screen
-    width = min(screen_w, max(_EDITOR_MIN_SIZE[0], int(screen_w * 0.4)))
-    height = min(screen_h, max(_EDITOR_MIN_SIZE[1], int(screen_h * 0.46)))
-    return width, height
-
-
-#: The smallest appshot editor window that still shows every toolbar button.
-_EDITOR_MIN_SIZE = (900, 600)
-
-
 def _primary_screen_size(webview_module: Any) -> tuple[int, int] | None:
     """The first screen's size in pywebview's units, or None when unknown."""
     try:
@@ -1050,7 +1045,7 @@ def _window_size_for_repaint(window: Any) -> tuple[int, int] | None:
     ):
         try:
             width, height = read()
-        except Exception:  # noqa: BLE001 - a cross-thread size read can fail; try the other source
+        except Exception:  # noqa: BLE001, S112 - try the other size after a cross-thread failure
             continue
         if width >= 2 and height >= 2:
             return width, height
@@ -1771,19 +1766,14 @@ class DesktopApp:
         *,
         session_token: str | None = None,
         realtime_transport_broker_token: str | None = None,
+        broker_token: str | None = None,
     ) -> None:
         self.cfg = cfg or load_config()
-        # The fast-boot launcher generates the token up front (on the main
-        # thread, before this backend-thread construction) so the same token is
-        # used for both the server's TokenAuth env (below) and the window's
-        # _inject_token. When not injected, generate our own (classic path).
+        # Fast-boot launcher generates tokens up front so server and window agree.
         self.session_token = session_token or _generate_session_token()
-        # Separate, process-local capability for the invisible WebRTC
-        # signalling peer used by native subscription voice.  Normal browser
-        # sessions may legitimately hold ``session_token`` too, so that token
-        # must never authorize a peer which can receive provider media.
+        # Separate process-local capability for the native voice WebRTC signalling peer.
         self.realtime_transport_broker_token = (
-            realtime_transport_broker_token or _generate_session_token()
+            realtime_transport_broker_token or broker_token or _generate_session_token()
         )
         # The ENV must be set _before_ the backend starts: the uvicorn thread
         # reads it during the FastAPI app build to prime the TokenAuth guard.
@@ -1804,9 +1794,7 @@ class DesktopApp:
 
         self._backend_thread: threading.Thread | None = None
         self._backend_loop: asyncio.AbstractEventLoop | None = None
-        # Set if the backend thread dies during bind (missing click, port
-        # collision, …). ``_wait_for_backend`` reads it so the main thread can
-        # name the reason instead of sitting on a 45 s health poll.
+        self._backend_ready_event = threading.Event()
         self._backend_boot_error: BaseException | None = None
         # Monotonic stamp of the moment the backend loop began serving, and a
         # one-shot latch — together they gate the automatic recovery in
@@ -1823,6 +1811,7 @@ class DesktopApp:
         self._bootstrap: Any = None
         self._window: Any = None
         self._electron_host: Any = None
+        self._prestarted_electron_host: Any = None
         # Guards the window against staying blank in silence — a page that never
         # arrives leaves nothing behind that could report it (see
         # dodaios/ui/window_watchdog.py). Armed right after create_window.
@@ -2333,24 +2322,20 @@ class DesktopApp:
         signal. Runtime surfaces keep their immediate behavior. A non-persistent
         bar / the voice orb still starts withdrawn and pops on a real session.
         """
-        if sys.platform == "darwin":
-            # This runs on the jarvis-backend worker thread; Aqua-Tk (like
-            # AppKit) is main-thread-only on macOS, so an in-process bar or
-            # orb Tk root here aborts the WHOLE process natively — the
-            # second macOS first-boot crash (BUG-057; the first was the
-            # BUG-056 tray). Both surfaces therefore live in their own
-            # companion process whose MAIN thread owns the Tk mainloop
-            # (dodaios.ui.dodaiosbar.host), remote-driven over stdio; the init
-            # line's "surface" key selects bar vs. orb.
-            if style != "none":
-                hosted = self._build_hosted_surface(
-                    style, gate_until_voice_ready=gate_until_voice_ready
-                )
-                if hosted is not None:
-                    return hosted
-            from dodaios.ui.dodaiosbar import NullOverlay
+        # Cocoa needs a main-thread GUI. On Windows a dedicated bar host also
+        # keeps pointer feedback independent of the backend's interpreter lock.
+        if style != "none" and (
+            sys.platform == "darwin" or (sys.platform == "win32" and style == "jarvis_bar")
+        ):
+            hosted = self._build_hosted_surface(
+                style, gate_until_voice_ready=gate_until_voice_ready
+            )
+            if hosted is not None:
+                return hosted
+            if sys.platform == "darwin":
+                from dodaios.ui.dodaiosbar import NullOverlay
 
-            return NullOverlay()
+                return NullOverlay()
         if style == "none":
             from dodaios.ui.dodaiosbar import NullOverlay
 
@@ -2406,9 +2391,10 @@ class DesktopApp:
                 surface = SubprocessMascotOverlay(style=style)
             else:
                 return None
-            # The host imports its renderer before it reports ready; give a
-            # cold interpreter more room than the 3 s default.
-            surface.start_in_thread(timeout=10.0)
+            # Startup already has a visibility gate. Let the bar initialize
+            # in parallel while the backend brings up voice.
+            asynchronous = gate_until_voice_ready or (sys.platform == "win32" and style == BAR_STYLE)
+            surface.start_in_thread(timeout=0.0 if asynchronous else 10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
             return None
@@ -2920,6 +2906,75 @@ class DesktopApp:
                 )
             last_completed = time.monotonic()
 
+    def _release_wake_model_gate(self) -> None:
+        """Unblock heavy backend & deferred scans whenever voice is off or failed."""
+        gate = getattr(self, "_wake_model_loaded", None)
+        if gate is not None:
+            gate.set()
+        with suppress(Exception):
+            from dodaios.core import runtime_refs as _rr_ready
+
+            _rr_ready.signal_wake_model_ready()
+
+    def _setup_skill_context_bg(
+        self, loop: asyncio.AbstractEventLoop, bus: Any, server: Any
+    ) -> None:
+        """Attach SkillContext immediately; populate jarvis.tool entries off-path."""
+        try:
+            from dodaios.skills.registry import SkillRegistry
+            from dodaios.skills.runner import SkillRunner
+            from dodaios.skills.skill_context import SkillContext, set_skill_context
+
+            skill_registry = None
+            if server is not None and getattr(server, "app", None) is not None:
+                skill_registry = getattr(server.app.state, "skill_registry", None)
+            if skill_registry is None:
+                from dodaios.skills.bootstrap import ensure_user_skills_dir
+                from dodaios.skills.prefs import load_state_overrides
+
+                skill_registry = SkillRegistry(
+                    root=ensure_user_skills_dir(),
+                    bus=bus,
+                    state_prefs_loader=load_state_overrides,
+                )
+                skill_registry.reload_sync()
+
+            # Start with an empty tool dict so SpeechPipeline launches immediately;
+            # load zero-arg jarvis.tool entry points in a worker thread after wake.
+            skill_tool_registry: dict[str, Any] = {}
+            skill_runner = SkillRunner(
+                registry=skill_registry, tool_registry=skill_tool_registry, bus=bus
+            )
+            set_skill_context(SkillContext(registry=skill_registry, runner=skill_runner))
+
+            async def _populate_skill_tools() -> None:
+                gate = getattr(self, "_wake_model_loaded", None)
+                if gate is not None:
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(gate.wait(), timeout=12.0)
+
+                def _load_tools() -> None:
+                    from dodaios.core.entry_points import entry_points as _eps
+
+                    for _ep in _eps(group="jarvis.tool"):
+                        try:
+                            _inst = _ep.load()()
+                            _name = getattr(_inst, "name", None)
+                            if _name and hasattr(_inst, "execute"):
+                                skill_tool_registry[_name] = _inst
+                        except Exception:  # noqa: BLE001, S112 — tool needs args
+                            continue
+
+                await asyncio.to_thread(_load_tools)
+
+            loop.create_task(_populate_skill_tools(), name="skill-tools-populate")
+        except Exception as exc:  # noqa: BLE001
+            from loguru import logger
+
+            logger.opt(exception=exc).warning(
+                "SkillContext setup failed — the pipeline runs without the skill hook."
+            )
+
     async def _start_speech_and_orb(
         self,
         loop: asyncio.AbstractEventLoop,
@@ -2928,23 +2983,12 @@ class DesktopApp:
         brain: Any,
         server: Any = None,
     ) -> None:
-        """Starts the orb overlay (Tk daemon thread) + speech pipeline (a loop task).
-
-        Failure is not fatal: a missing mic, no API keys, blocked audio
-        devices — the desktop app keeps running without voice. Can be
-        disabled via ENV ``JARVIS_VOICE=0``.
-
-        Architecture matches ``dodaios.speech.watchdog``: same ``bus`` +
-        ``supervisor``, so ``SystemStateChanged`` gets received by the orb.
-
-        ``brain`` is the shared BrainManager instance (or MockBrain fallback)
-        from ``_run_backend`` — text chat and voice share history and
-        provider state.
-        """
+        """Starts the orb overlay (Tk daemon thread) + speech pipeline (a loop task)."""
         if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
             from loguru import logger
 
             logger.info("Voice stack disabled via JARVIS_VOICE=0.")
+            self._release_wake_model_gate()
             return
 
         # Nothing here asks macOS for the microphone: boot never shows a dialog and
@@ -3056,75 +3100,9 @@ class DesktopApp:
             logger.opt(exception=exc).warning("Audio ducking not started")
             self._ducker = None
 
-        # Skill context wiring. Since the AD-S6 boot-race fix the brain
-        # factory already set a minimal context at build time; this block is
-        # the idempotent UPGRADE to the authoritative instances — the web
-        # server's watchdog-backed registry (hot-reload on SKILL.md edits)
-        # and a runner with the populated mini tool registry. Setup errors
-        # are non-fatal: the factory-time context keeps skills working.
-        try:
-            from dodaios.skills.bootstrap import ensure_user_skills_dir
-            from dodaios.skills.registry import SkillRegistry
-            from dodaios.skills.runner import SkillRunner
-            from dodaios.skills.skill_context import SkillContext, set_skill_context
-
-            # Bug fix 2026-05-09: do NOT create a second SkillRegistry.
-            # The WebServer (server.py:_setup_skill_registry) already
-            # created one + started its watchdog. A second instance here
-            # had a separate cache that never got reloaded — SKILL.md
-            # edits then had no effect. Instead: reuse the existing
-            # registry from app.state.
-            skills_root = ensure_user_skills_dir()
-            skill_registry = None
-            if server is not None and getattr(server, "app", None) is not None:
-                skill_registry = getattr(server.app.state, "skill_registry", None)
-            if skill_registry is None:
-                from dodaios.skills.prefs import load_state_overrides
-
-                skill_registry = SkillRegistry(
-                    root=skills_root,
-                    bus=bus,
-                    state_prefs_loader=load_state_overrides,
-                )
-                skill_registry.reload_sync()
-
-            # Mini tool registry for the SkillRunner — loads every plugin
-            # tool that can be instantiated without args. Tools with
-            # complex dependencies (dispatch-to-harness, spawn-worker) are
-            # skipped; those are Jarvis-Agent specialties anyway, not meant for
-            # skill bodies. ``remember`` and friends all fit this schema.
-            from dodaios.core.entry_points import entry_points as _eps
-
-            skill_tool_registry: dict[str, Any] = {}
-            for _ep in _eps(group="jarvis.tool"):
-                try:
-                    _cls = _ep.load()
-                    _inst = _cls()
-                    _name = getattr(_inst, "name", None)
-                    if _name and hasattr(_inst, "execute"):
-                        skill_tool_registry[_name] = _inst
-                except Exception:  # noqa: S112
-                    continue  # Tool needs args — not relevant for skills.
-
-            skill_runner = SkillRunner(
-                registry=skill_registry,
-                tool_registry=skill_tool_registry,
-                bus=bus,
-            )
-            set_skill_context(SkillContext(registry=skill_registry, runner=skill_runner))
-            from loguru import logger
-
-            logger.info(
-                "SkillContext active ({} skill(s) loaded from {}).",
-                len(skill_registry.list()),
-                skills_root,
-            )
-        except Exception as exc:  # noqa: BLE001
-            from loguru import logger
-
-            logger.opt(exception=exc).warning(
-                "SkillContext setup failed — the pipeline runs without the skill hook."
-            )
+        # Upgrade SkillContext immediately (reusing WebServer's SkillRegistry) and
+        # load the 58 jarvis.tool entry points off the voice critical path.
+        self._setup_skill_context_bg(loop, bus, server)
 
         # Pipeline deps: STT, TTS — brain is passed through by the caller
         # (text-chat setup) so voice and chat share provider + history.
@@ -3337,22 +3315,28 @@ class DesktopApp:
             from dodaios.core import runtime_refs as _rr_ready
 
             if not detector_gates_the_backend(pipeline):
-                self._wake_model_loaded.set()
-                _rr_ready.signal_wake_model_ready()
+                self._release_wake_model_gate()
             else:
-                # Tell the boot-storm housekeeping (deferred registry disk scans)
-                # that a wake model is loading, so it yields disk to it first.
-                # This used to be signalled only on the local-Whisper path.
                 _rr_ready.signal_wake_model_expected()
+                # Event-driven release on VoiceBootStatus(ready=True) plus a fast
+                # 50 ms check fallback (replaces the old 500 ms sleep loop).
+                _wake_ready_ev = asyncio.Event()
+                from dodaios.core.events import VoiceBootStatus as _WakeVBS
+
+                async def _on_wake_vbs(evt: _WakeVBS) -> None:
+                    if evt.ready:
+                        _wake_ready_ev.set()
+
+                bus.subscribe(_WakeVBS, _on_wake_vbs)
 
                 async def _signal_wake_model_loaded() -> None:
-                    for _ in range(40):  # ~20 s cap, then release the gate anyway
-                        if _wake_model_is_loaded():
+                    deadline = loop.time() + 20.0
+                    while loop.time() < deadline:
+                        if _wake_ready_ev.is_set() or _wake_model_is_loaded():
                             break
-                        await asyncio.sleep(0.5)
-                    self._wake_model_loaded.set()
-                    # Release the boot-storm housekeeping gate too.
-                    _rr_ready.signal_wake_model_ready()
+                        with suppress(TimeoutError):
+                            await asyncio.wait_for(_wake_ready_ev.wait(), timeout=0.05)
+                    self._release_wake_model_gate()
 
                 loop.create_task(_signal_wake_model_loaded(), name="wake-model-ready-signal")
         except Exception as exc:  # noqa: BLE001
@@ -3398,6 +3382,7 @@ class DesktopApp:
                     )
             except Exception:  # noqa: BLE001 — the un-stick must never crash boot
                 logger.debug("could not publish voice-unavailable ready signal", exc_info=True)
+            self._release_wake_model_gate()
 
     def _install_focus_route(self, server: WebServer) -> None:
         """Replaces the placeholder ``/api/window/focus`` with a real call.
@@ -3645,16 +3630,18 @@ class DesktopApp:
     def _open_detached_window(self, view: str, query: str) -> dict[str, Any]:
         requested = view
         view = section_window(view)
-        suffix = f"&{query}" if query else ""
-        identity = f"&window={view}" if requested != view else ""
-        fallback = f"/?view={requested}&solo=1{identity}{suffix}"
+        fallback = detached_window_path(requested, view, query)
         if view not in DETACHABLE_VIEWS:
             return {"ok": False, "reason": "unknown_view"}
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
+        anchor = bar_anchor(self, view)
         if (host := active_electron_host(self)) is not None:
+            if view == "quick-chat":
+                host.on_chat_visibility = lambda visible: set_chat_expanded(self, visible)
             return host.open_detached_window(
-                view, title=self._detached_title(view), url_path=fallback
+                view, title=self._detached_title(view), url_path=fallback,
+                **({"anchor": anchor} if anchor else {}),
             )
         existing = self._detached_windows.get(view)
         if existing is not None and view == "appshot-editor":
@@ -3672,7 +3659,7 @@ class DesktopApp:
 
                     logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
                     return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-            if sys.platform == "darwin":
+            if sys.platform == "darwin" or view == "quick-chat":
                 try:
                     # The title-based foreground helper is Windows-only. Cocoa
                     # needs both show and deminiaturize to reopen a Dock window.
@@ -3689,6 +3676,8 @@ class DesktopApp:
                     }
             else:
                 _bring_window_to_front_by_title(self._detached_title(view))
+            if view == "quick-chat":
+                set_chat_expanded(self, True)
             return {"ok": True, "already_open": True, "view": view}
         if self._window is None and not self._detached_windows:
             # No live window means no running GUI loop to attach to —
@@ -3699,13 +3688,10 @@ class DesktopApp:
             import webview  # noqa: PLC0415 — [desktop] extra, never module-level
 
             title = self._detached_title(view)
-            width, height = detached_window_size(view, _primary_screen_size(webview))
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
-                width=width,
-                height=height,
-                min_size=(800, 520),
+                **detached_window_options(view, _primary_screen_size(webview), anchor),
                 resizable=True,
                 frameless=sys.platform != "darwin" and view != "call-transcript",
                 easy_drag=False,
@@ -3727,6 +3713,8 @@ class DesktopApp:
             }
         self._detached_windows[view] = window
         self._arm_window_frame(window)
+        if view == "quick-chat":
+            bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)
         window.events.closing += lambda w=window: self._release_browser_panel(w)
         window.events.closed += lambda v=view: self._on_detached_closed(v)
@@ -3806,7 +3794,7 @@ class DesktopApp:
                 f"{self._url()}/?view={view}&solo=1",
                 width=width,
                 height=height,
-                min_size=_EDITOR_MIN_SIZE,
+                min_size=EDITOR_MIN_SIZE,
                 resizable=True,
                 # The warm path needs the same Cocoa controls as a cold open.
                 frameless=sys.platform != "darwin",
@@ -3856,6 +3844,8 @@ class DesktopApp:
         last window closes" mandate, held.
         """
         self._detached_windows.pop(view, None)
+        if view == "quick-chat":
+            set_chat_expanded(self, False)
         self._publish_detached_event_threadsafe(view, opened=False)
         if not self._detached_windows and self._window is None:
             if not self._background_keeps_running():
@@ -4197,28 +4187,30 @@ class DesktopApp:
             return f"{WINDOW_TITLE} cannot start: {type(exc).__name__}: {exc}\n\nPython: {python}"
         return f"{WINDOW_TITLE} cannot start: the backend did not become ready.\n\nPython: {python}"
 
+    def _probe_health_stdlib(self, port: int) -> bool:
+        """Fast loopback GET /api/health via stdlib http.client (zero httpx/SSL)."""
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)
+        try:
+            conn.request("GET", "/api/health")
+            resp = conn.getresponse()
+            resp.read()
+            return resp.status == 200
+        except Exception:  # noqa: BLE001 — unreachable until backend binds
+            return False
+        finally:
+            with suppress(Exception):
+                conn.close()
+
     def _wait_for_backend(self, timeout_s: float = 45.0, hard_timeout_s: float = 180.0) -> bool:
-        """Polls ``/api/health`` until it returns 200 or the timeout expires.
-
-        45s default — Whisper/VAD models are loaded on first initialization
-        and block the event loop synchronously for up to ~20s.
-
-        If the backend thread has already died (missing import, bind error),
-        return immediately — waiting out the timeout just hides the reason
-        under pythonw for 45 seconds.
-
-        A LIVE backend thread that merely has not bound yet is a different
-        case: on a cold boot the whole tree competes with every other
-        autostart for a paging disk, and quitting with a failure dialog at
-        45 s turned a slow boot into a dead one. As long as the thread is
-        alive the wait continues past ``timeout_s`` (with one log line) up to
-        ``hard_timeout_s``; only a dead thread or the hard cap gives up.
-        """
-        url = f"http://127.0.0.1:{self.cfg.ui.admin_api_port}/api/health"
+        """Wait for ``/api/health`` 200 using in-process ready event + fast backoff."""
+        port = self.cfg.ui.admin_api_port
+        url = f"http://127.0.0.1:{port}/api/health"
+        ready_ev = getattr(self, "_backend_ready_event", None)
         start = time.monotonic()
         slow_boot_logged = False
-        # 100 ms startup buffer so the thread can set up the loop.
-        time.sleep(0.05)
+        poll_sleep = 0.02
         while time.monotonic() - start < hard_timeout_s:
             thread = self._backend_thread
             if thread is not None and not thread.is_alive():
@@ -4229,24 +4221,29 @@ class DesktopApp:
                 from loguru import logger
 
                 logger.warning(
-                    "Backend still binding after {:.0f} s — the thread is alive, "
-                    "so this looks like a starved cold boot; waiting up to "
-                    "{:.0f} s instead of failing.",
+                    "Backend still binding after {:.0f} s — waiting up to {:.0f} s.",
                     elapsed,
                     hard_timeout_s,
                 )
-            try:
-                client = self._health_probe_client()
-                if client is None:
-                    return False
-                r = client.get(url, timeout=0.5)
-                if r.status_code == 200:
+            if ready_ev is not None:
+                if not ready_ev.is_set():
+                    ready_ev.wait(timeout=poll_sleep)
+                    poll_sleep = min(0.1, poll_sleep * 1.5)
+                    continue
+                if self._probe_health_stdlib(port):
                     return True
-            except Exception:  # noqa: BLE001, S110
-                # Expected on every poll until the backend binds its port;
-                # logging here would emit a line every 250 ms during boot.
-                pass
-            time.sleep(0.25)
+            else:
+                try:
+                    client = self._health_probe_client()
+                    if client is None:
+                        return False
+                    r = client.get(url, timeout=0.5)
+                    if r.status_code == 200:
+                        return True
+                except Exception:  # noqa: BLE001, S110 — expected until bound
+                    pass
+            time.sleep(poll_sleep)
+            poll_sleep = min(0.1, poll_sleep * 1.5)
         return False
 
     def _health_probe_client(self) -> Any | None:
@@ -4442,6 +4439,7 @@ class DesktopApp:
         from dodaios.core.win32_dpi import ensure_dpi_awareness
 
         ensure_dpi_awareness()
+        _claim_windows_app_identity()
         # Ask the embedded browser to keep a built accessibility tree. Chromium
         # otherwise builds it in response to the first query and answers that
         # query from the unbuilt one, so every dictation app, text expander and
@@ -4886,18 +4884,19 @@ class DesktopApp:
         self._tray = tray
 
         def _bridge_loop() -> None:
+            from dodaios.ui.tray import TrayCommand
 
             cmd_queue = tray._command_queue  # noqa: SLF001
             while not self._shutdown_done:
+                background = getattr(self, "_background", None)
+                wait_s = 1.0 if (background is not None and background.enabled) else 5.0
                 try:
-                    cmd = cmd_queue.get(timeout=0.5)
-                except queue.Empty:
-                    # With every client closed, this bridge is the remaining
-                    # observer of tray loss. Reuse its idle tick so a keeper
-                    # cannot strand execution without an Open/Quit surface.
-                    background = getattr(self, "_background", None)
+                    cmd = cmd_queue.get(timeout=wait_s)
+                except queue.Empty:  # Idle poll tick: verify background tray liveness.
                     if background is not None and background.enabled and not tray.ready:
                         self._background_control_lost()
+                    continue
+                if not isinstance(cmd, TrayCommand):
                     continue
                 action = cmd.action
                 if action == "open_ui":
@@ -5223,7 +5222,7 @@ class DesktopApp:
         bounded worst case, so it only fires on a genuine infinite hang.
         """
 
-        after_s = max(after_s, _SHUTDOWN_FORCE_EXIT_MIN_S)
+        after_s = max(after_s, _quit_budget())
 
         def _kill() -> None:
             time.sleep(after_s)
@@ -5458,19 +5457,9 @@ class DesktopApp:
 
             # Keep working when this PC closes (opt-in, Computers section):
             # running IDE panes move to the chosen computer before we exit.
-            async def _offload_panes() -> None:
-                from dodaios.agentic_ide import offload_on_quit
-                from dodaios.agentic_ide.session import get_registry
+            from dodaios.agentic_ide.offload_on_quit import finish_before_shutdown
 
-                if offload_on_quit.target():
-                    await offload_on_quit.offload_before_quit(get_registry())
-
-            try:
-                asyncio.run_coroutine_threadsafe(_offload_panes(), loop).result(timeout=180.0)
-            except Exception as exc:  # noqa: BLE001 - quitting must go on
-                from loguru import logger as _logger
-
-                _logger.warning("Offload before quit did not finish: {}", exc)
+            finish_before_shutdown(loop, _OFFLOAD_WAIT_S)
 
             # Cleanly close PTY sessions — otherwise zombies remain
             async def _pty_cleanup() -> None:

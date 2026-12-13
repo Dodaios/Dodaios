@@ -1,0 +1,47 @@
+[
+  {
+    "name": "T_rock_boulder_cracked_Base.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_cracked/rock_boulder_cracked_diff_2k.jpg",
+    "sha256": "d7010ebf5157dc707f4bb555c74f589e1b794a308c186f6de2271f3ad0ff0da4"
+  },
+  {
+    "name": "T_rock_boulder_cracked_Normal.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_cracked/rock_boulder_cracked_nor_dx_2k.jpg",
+    "sha256": "d1d7b44f36df2260e862b1aa3ed791ee9e79aab233820e67bd23fa98584246a9"
+  },
+  {
+    "name": "T_rock_boulder_cracked_Roughness.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_boulder_cracked/rock_boulder_cracked_rough_2k.jpg",
+    "sha256": "511e9df71b8285149303278e1eed2bc70fdc6d7171ed7b3cbf4eefc171673b12"
+  },
+  {
+    "name": "T_snow_03_Base.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_03/snow_03_diff_2k.jpg",
+    "sha256": "5ea976f2bcfaebff4b725e4ca1fc02d4ffd9f5c2f972cb7ff10473991bf390f7"
+  },
+  {
+    "name": "T_snow_03_Normal.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/snow_03/snow_03_nor_dx_1k.jpg",
+    "sha256": "8ca1f874225585e2cd87ce1d7e23b1eaec8c24a89041592110e2ead9ff1f22ae"
+  },
+  {
+    "name": "T_snow_03_Roughness.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/snow_03/snow_03_rough_2k.jpg",
+    "sha256": "1c41e7844032c863c2661261328e9147d7dc36a4fd7b88a43f920fce01144c38"
+  },
+  {
+    "name": "T_coast_sand_rocks_02_Base.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/coast_sand_rocks_02/coast_sand_rocks_02_diff_2k.jpg",
+    "sha256": "98a8850f24cba18e4c99e46c56f5675f910809ee7f75df3e8587ec9e27088ed6"
+  },
+  {
+    "name": "T_coast_sand_rocks_02_Normal.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/coast_sand_rocks_02/coast_sand_rocks_02_nor_dx_2k.jpg",
+    "sha256": "e00bec1686869d896907de475bc81a316a6200f5880c550fba8192c0bb794546"
+  },
+  {
+    "name": "T_coast_sand_rocks_02_Roughness.jpg",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/coast_sand_rocks_02/coast_sand_rocks_02_rough_2k.jpg",
+    "sha256": "1751909cb470fb6cb2a7e01b2dfb9e009088a0dafa5ea6fba43fb5a1215ec6fa"
+  }
+]

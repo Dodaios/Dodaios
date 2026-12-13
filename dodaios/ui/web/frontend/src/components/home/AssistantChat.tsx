@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect } from "react";
 
 import { useT } from "@/i18n";
+import { AssistantHistory } from "./conversationHistory";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
-const ChatStage = lazy(() =>
-  import("@/components/home/ChatStage").then((module) => ({ default: module.ChatStage })),
+const DodaiosChatView = lazy(() =>
+  import("@/components/dodaiosChat/DodaiosChatView").then((module) => ({ default: module.DodaiosChatView })),
 );
 // An agent's own chat, opened from the sidebar — society code, its own chunk.
 const HomeAgentChat = lazy(() => import("@/components/home/HomeAgentChat"));
@@ -61,13 +62,14 @@ export function AssistantChat() {
   // The browser stage (components/home/chatBrowser) wraps the chat: a live
   // tile in its corner while the assistant browses, the chat on the left and
   // the browser on the right once the person opens it large.
-  return (
+  const conversation = (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid="assistant-chat">
       <Suspense fallback={loading}>
         <ChatWithBrowser>
-          <ChatStage />
+          <DodaiosChatView />
         </ChatWithBrowser>
       </Suspense>
     </div>
   );
+  return <AssistantHistory.Provider value>{conversation}</AssistantHistory.Provider>;
 }

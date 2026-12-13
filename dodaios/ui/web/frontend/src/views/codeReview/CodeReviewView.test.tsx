@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loadLocaleChunk } from "@/i18n";
+import { loadDeferredLocalePartition, loadLocaleChunk } from "@/i18n";
 import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
 import { useReviewFocus } from "@/store/reviewFocus";
 import type { AgentChatCatalog } from "@/lib/agentChatApi";
@@ -36,7 +36,8 @@ function mount() {
 }
 
 beforeEach(async () => {
-  await loadLocaleChunk("agent_reviews");
+  await loadDeferredLocalePartition("ide", "en");
+  await loadLocaleChunk("agent_reviews", "en");
   offline = false;
   useThreadChatStore.setState({ catalog: {
     providers: [{ id: "local", label: "Studio", agent: "glm" }],

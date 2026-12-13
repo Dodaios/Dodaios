@@ -17,6 +17,8 @@ import { PaneChangesDialog } from "../PaneChangesDialog";
 import { prefetchPaneChanges } from "../paneChangesApi";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
+import { forkCodingThread } from "./forkThread";
+import { ThreadTitleText } from "./ThreadTitleText";
 import { threadTitle, useThreadChatStore } from "./threadModel";
 
 const ContextHandoverDialog = lazy(() => import("./ContextHandoverDialog").then((m) => ({ default: m.ContextHandoverDialog })));
@@ -101,10 +103,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
   };
   const fork = async (worktree: boolean) => {
     try {
-      const { forkAgentChatSession } = await import("@/lib/threadSessionsApi");
-      const copy = await forkAgentChatSession(session.session_id, { worktree, title: fill(t("ide_threads.fork_title"), { thread: title }) });
-      await useThreadChatStore.getState().loadSessions();
-      useIdeThreadsStore.getState().openThread(copy.session_id, projectId);
+      await forkCodingThread({ sessionId: session.session_id, projectId, title, worktree });
     } catch (error) {
       pushToast("error", error instanceof Error ? error.message : String(error));
     }
@@ -145,7 +144,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
       {renaming === null
         ? <div className="flex min-w-0 flex-1 items-center gap-2" onDoubleClick={() => setRenaming(title)}>
           {mark && <AgentMark agent={mark.agent} label={mark.label} variant="plain" size="sm" />}
-          <span data-testid="thread-header-title" className="truncate text-sm font-medium text-foreground" title={title}>{title}</span>
+          <ThreadTitleText session={listed ?? session} testId="thread-header-title" className="text-sm font-medium text-foreground" />
           {code && <button type="button" data-testid="thread-header-code" onClick={() => void copyThreadCode(code)}
             onDoubleClick={(event) => event.stopPropagation()}
             title={fill(t("ide_threads.code.hint"), { code })} aria-label={fill(t("ide_threads.code.hint"), { code })}

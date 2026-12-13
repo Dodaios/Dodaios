@@ -16,7 +16,11 @@ import { SettingsRow } from "@/views/settings/SettingsLayout";
 export function LookPickerRow() {
   const t = useT();
   const activeLook = useActiveLook(); // loads the list on first open
-  const { active, looks, loaded, failed, pick } = useLooksStore();
+  const active = useLooksStore((s) => s.active);
+  const looks = useLooksStore((s) => s.looks);
+  const loaded = useLooksStore((s) => s.loaded);
+  const failed = useLooksStore((s) => s.failed);
+  const pick = useLooksStore((s) => s.pick);
   const pushToast = useEventStore((s) => s.pushToast);
   const [saving, setSaving] = useState(false);
 

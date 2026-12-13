@@ -66,8 +66,11 @@ export function usePaneStageSwitch({ active, containerRef, termRef, parkedRef, r
     let frame: number | undefined;
     const returningViewport = preservedViewportRef.current;
     const restoreViewport = () => {
-      resizeRef.current?.();
-      (returning ? returnResizeRef : claimResizeRef).current?.();
+      // `returnResizeRef`/`claimResizeRef` already invoke `sendResize(...)`;
+      // calling `resizeRef` first forced a duplicate synchronous `fit()` on
+      // every pane during a stage switch.
+      const resize = (returning ? returnResizeRef : claimResizeRef).current ?? resizeRef.current;
+      resize?.();
       restoreTerminalViewport(termRef.current, returningViewport);
     };
     // Measure the now-mounted stage before parsing held output. Once xterm has
@@ -76,7 +79,7 @@ export function usePaneStageSwitch({ active, containerRef, termRef, parkedRef, r
     restoreViewport();
     const settle = () => {
       if (cancelled || !activeRef.current) return;
-      restoreViewport();
+      restoreTerminalViewport(termRef.current, returningViewport);
       frame = requestAnimationFrame(() => {
         if (cancelled || !activeRef.current) return;
         restoreViewport();
@@ -106,9 +109,12 @@ export function usePaneStageSwitch({ active, containerRef, termRef, parkedRef, r
         else reveal();
       });
     };
+    let syncFlush = true;
     const afterFlush = () => {
       if (cancelled || !activeRef.current) return;
-      restoreViewport();
+      // When no parked output was flushed asynchronously, `restoreViewport`
+      // just ran synchronously above with identical geometry.
+      if (!syncFlush) restoreViewport();
       // The held flush joins the END of xterm's write queue, but a write that
       // reached the terminal earlier — a replay flushed while this pane was
       // hidden — may still be mid-parse, and settling now would lift the
@@ -126,6 +132,7 @@ export function usePaneStageSwitch({ active, containerRef, termRef, parkedRef, r
     const visibility = visibilityRef.current;
     if (visibility) visibility.show(afterFlush);
     else afterFlush();
+    syncFlush = false;
     return () => {
       cancelled = true;
       if (frame !== undefined) cancelAnimationFrame(frame);

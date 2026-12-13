@@ -9,6 +9,7 @@
     "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
     "local_only": "Open Dodaios on the computer with the microphone and speakers.",
     "busy": "Another Antigravity call is already open.",
+    "tools_unavailable": "Dodaios tools are still starting. Wait a moment and try calling again.",
     "greeting": "Hi, this is {assistant}. What can I do for you?"
   },
   "brain": {
@@ -564,7 +565,7 @@
       "hang_up": "Hang up",
       "speaker_mute": "Mute voice",
       "speaker_unmute": "Unmute voice",
-      "compose": "New chat",
+      "compose": "Chat",
       "stop_dictation": "Stop dictation",
       "prompt_pause": "Pause Prompt Mode",
       "prompt_resume": "Resume Prompt Mode"

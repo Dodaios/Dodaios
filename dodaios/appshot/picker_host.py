@@ -29,12 +29,14 @@ from dodaios.appshot import region
 
 log = logging.getLogger(__name__)
 _START_TIMEOUT_S = 5.0
+#: Idle timeout before a warm picker sidecar exits to reclaim ~84 MB RAM.
+_IDLE_DISPOSE_S = 300.0
 #: Opening on the press needs the overlay hidden from captures meanwhile.
 FAST_OPEN = sys.platform == "win32"
 
 
 class PickerHost:
-    def __init__(self) -> None:
+    def __init__(self, *, idle_dispose_s: float = _IDLE_DISPOSE_S) -> None:
         self._lock = asyncio.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._active: asyncio.Task | None = None
@@ -46,6 +48,9 @@ class PickerHost:
         self._shielded = False
         self._language = "en"
         self._keep_area = False
+        self._idle_dispose_s = max(0.0, float(idle_dispose_s))
+        self._idle_timer: asyncio.TimerHandle | None = None
+        self._idle_task: asyncio.Task[None] | None = None
 
     def configure(self, language: str, keep_area: bool) -> None:
         """What the next press opens with, before the config is read again."""
@@ -127,7 +132,48 @@ class PickerHost:
         with self._io:
             self._send(proc, payload)
 
+    def _cancel_idle_dispose(self) -> None:
+        timer, self._idle_timer = self._idle_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _arm_idle_dispose(self) -> None:
+        self._cancel_idle_dispose()
+        if self._idle_dispose_s <= 0 or self._proc is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("appshot: no running loop for picker idle timer")
+            return
+        self._idle_timer = loop.call_later(self._idle_dispose_s, self._trigger_idle_dispose)
+
+    def _trigger_idle_dispose(self) -> None:
+        self._idle_timer = None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("appshot: loop closed before picker idle disposal")
+            return
+        if self._idle_task is not None and not self._idle_task.done():
+            return
+        self._idle_task = loop.create_task(self._dispose_if_idle(), name="appshot-picker-idle")
+
+    async def _dispose_if_idle(self) -> None:
+        async with self._lock:
+            with self._io:
+                if self._picking or self._opened_at is not None:
+                    return
+            if self._proc is None or self._proc.poll() is not None:
+                return
+            log.info(
+                "appshot: releasing idle picker sidecar after %.0f s",
+                self._idle_dispose_s,
+            )
+            await self._dispose()
+
     async def _dispose(self) -> None:
+        self._cancel_idle_dispose()
         proc, self._proc = self._proc, None
         if proc is None:
             return
@@ -139,6 +185,7 @@ class PickerHost:
 
     async def _ensure(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
+            self._arm_idle_dispose()
             return self._proc
         await self._dispose()
         spawn = asyncio.create_task(asyncio.to_thread(region._spawn, resident=True))
@@ -155,6 +202,7 @@ class PickerHost:
             if not ready:
                 code = self._proc.poll()
                 raise region.RegionUnavailable(region._exit_message(code or 1))
+            self._arm_idle_dispose()
             return self._proc
         except BaseException:
             await self._dispose()
@@ -173,12 +221,14 @@ class PickerHost:
                 opened_at, self._opened_at = self._opened_at, None
                 opened_proc = self._proc if opened_at is not None else None
             try:
+                self._cancel_idle_dispose()
                 return await self._pick(timeout_s, language, keep_area, opened_at, opened_proc)
             finally:
                 with self._io:
                     self._picking = False
                     self._shielded = False
                 self._active = None
+                self._arm_idle_dispose()
 
     async def _pick(
         self,
@@ -255,6 +305,12 @@ class PickerHost:
         return payload, proc.poll(), timed_out
 
     async def close(self) -> None:
+        self._cancel_idle_dispose()
+        idle_task, self._idle_task = self._idle_task, None
+        if idle_task is not None and not idle_task.done():
+            idle_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await idle_task
         active = self._active
         if active is not None and active is not asyncio.current_task():
             active.cancel()

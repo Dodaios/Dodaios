@@ -49,23 +49,23 @@ def test_prepare_opens_an_existing_file_or_folder(tmp_path: Path) -> None:
     clip.write_bytes(b"video")
     folder = tmp_path / "exports"
     folder.mkdir()
-    assert prepare_chat_open(str(clip)) == clip.resolve()
-    assert prepare_chat_open(clip.as_uri()) == clip.resolve()
-    assert prepare_chat_open(str(folder)) == folder.resolve()
+    assert prepare_chat_open(str(clip), roots=(tmp_path,)) == clip.resolve()
+    assert prepare_chat_open(clip.as_uri(), roots=(tmp_path,)) == clip.resolve()
+    assert prepare_chat_open(str(folder), roots=(tmp_path,)) == folder.resolve()
 
 
 def test_prepare_refuses_a_program(tmp_path: Path) -> None:
     program = tmp_path / "run.exe"
     program.write_bytes(b"nope")
     with pytest.raises(ChatOpenRejected) as caught:
-        prepare_chat_open(str(program))
+        prepare_chat_open(str(program), roots=(tmp_path,))
     assert caught.value.reason == "refused-program"
 
 
 def test_prepare_misses_a_path_that_is_not_there(tmp_path: Path) -> None:
     missing = tmp_path / "gone.mp4"
     with pytest.raises(ChatOpenRejected) as caught:
-        prepare_chat_open(str(missing))
+        prepare_chat_open(str(missing), roots=(tmp_path,))
     assert caught.value.reason == "not-found"
 
 
@@ -75,28 +75,27 @@ def test_prepare_rejects_a_word_that_is_not_a_file() -> None:
     assert caught.value.reason == "not-a-local-path"
 
 
-def test_a_filename_opens_from_downloads_whatever_the_type(tmp_path: Path, monkeypatch) -> None:
+def test_only_granted_roots_participate_in_name_lookups(tmp_path: Path) -> None:
     downloads = tmp_path / "Downloads"
     downloads.mkdir()
     notes = downloads / "notes.md"
     notes.write_text("hello", encoding="utf-8")
     picture = downloads / "shot.png"
     picture.write_bytes(b"png")
-    monkeypatch.setattr(
-        "dodaios.platform.open_path._user_file_roots", lambda: [downloads]
-    )
-    assert prepare_chat_open("notes.md") == notes.resolve()
-    assert prepare_chat_open("shot.png") == picture.resolve()
+    with pytest.raises(ChatOpenRejected):
+        prepare_chat_open("notes.md")
+    assert prepare_chat_open("notes.md", roots=(downloads,)) == notes.resolve()
+    assert prepare_chat_open("shot.png", roots=(downloads,)) == picture.resolve()
 
 
-def test_a_full_path_wins_over_another_file_with_the_same_name(tmp_path: Path, monkeypatch) -> None:
-    downloads = tmp_path / "Downloads"
-    downloads.mkdir()
-    other = downloads / "clip.mp4"
-    other.write_bytes(b"other")
+def test_a_full_path_never_falls_back_to_another_file_with_the_same_name(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "clip.mp4").write_bytes(b"other")
     exact = tmp_path / "clip.mp4"
     exact.write_bytes(b"exact")
-    monkeypatch.setattr(
-        "dodaios.platform.open_path._user_file_roots", lambda: [downloads]
-    )
-    assert prepare_chat_open(str(exact)) == exact.resolve()
+    with pytest.raises(ChatOpenRejected):
+        prepare_chat_open(str(exact), roots=(shared,))
+    assert prepare_chat_open(str(exact), roots=(tmp_path,)) == exact.resolve()
+    with pytest.raises(ChatOpenRejected):
+        prepare_chat_open("clip.mp4", roots=(tmp_path, shared))

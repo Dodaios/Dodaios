@@ -41,8 +41,8 @@ export interface HandheldProps {
   followed: string | null;
   stopOf: (sessionId: string) => number | null;
   onFollow: (sessionId: string | null) => void;
-  onTram: (stop: number) => void;
-  onReplay: (sessionId: string) => void;
+  onTram?: (stop: number) => void;
+  onReplay?: (sessionId: string) => void;
   onOpenThread: (sessionId: string) => void;
   settings: FactorySettings;
   onSettings: (settings: FactorySettings) => void;
@@ -216,12 +216,12 @@ function OrderDetail({ order, props }: { order: FactoryOrder; props: HandheldPro
           <Crosshair className="h-3.5 w-3.5" />{say(following ? "handheld.following" : "handheld.follow")}
         </button>
         {stop !== null && (
-          <button type="button" className="factory-button" onClick={() => props.onTram(stop)}>
+          <button type="button" className="factory-button" onClick={() => props.onTram?.(stop)}>
             <TramFront className="h-3.5 w-3.5" />{say("handheld.tram_to", { n: stop + 1 })}
           </button>
         )}
         {stop !== null && (
-          <button type="button" className="factory-button" onClick={() => props.onReplay(order.session_id)}>
+          <button type="button" className="factory-button" onClick={() => props.onReplay?.(order.session_id)}>
             <History className="h-3.5 w-3.5" />{say("handheld.replay")}
           </button>
         )}

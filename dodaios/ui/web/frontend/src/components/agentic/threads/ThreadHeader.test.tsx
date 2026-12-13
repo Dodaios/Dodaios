@@ -82,10 +82,10 @@ describe("ThreadHeader", () => {
     expect((screen.getByTestId("thread-header-close") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("names the thread the way the sidebar does: the coding CLI's own title", () => {
+  it("names the thread the way the sidebar does: the coding CLI's own title", async () => {
     useThreadChatStore.setState({ sessions: [{ ...SESSION, cli_title: "Thread header polish" } as AgentChatSession] });
     render(<ThreadHeader session={{ ...SESSION, title: "Hello, I would like you to ..." } as AgentChatSession} projectId="p1" folder="/repo" workspaceId="w1" />);
-    expect(screen.getByTestId("thread-header-title").textContent).toBe("Thread header polish");
+    await waitFor(() => expect(screen.getByTestId("thread-header-title").textContent).toBe("Thread header polish"));
   });
 
   it("shows the thread's code and copies it for Dodaios", async () => {

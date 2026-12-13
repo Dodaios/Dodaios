@@ -1,4 +1,6 @@
+import type { DiffFile } from "@/components/agentchat/toolDiff";
 import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/editorApi";
+import type { ChatDragRef } from "@/components/agentic/paneDrop";
 import { fetchTypeahead } from "@/lib/agentChatApi";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { matchProjectPath } from "./projectPathMatch";
@@ -26,7 +28,15 @@ async function findInProject(path: string, folder: string): Promise<string | nul
   const name = target.slice(target.lastIndexOf("/") + 1);
   if (!name) return null;
   try {
-    const found = await fetchTypeahead({ surface: "agent", provider: "", cwd: folder, trigger: "@", q: name, limit: LOOKUP_LIMIT });
+    const found = await fetchTypeahead({
+      surface: "agent",
+      provider: "",
+      cwd: folder,
+      trigger: "@",
+      q: name,
+      limit: LOOKUP_LIMIT,
+      includeIgnored: true,
+    });
     // Folders come back as `path/`, which is how the match tells them from files.
     const entries = found.items.filter((item) => item.kind === "file" || item.kind === "folder").map((item) => item.value);
     const match = matchProjectPath(path, folder, entries);
@@ -76,6 +86,49 @@ export async function resolveChatPath(
   return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
 }
 
-export function openPathBeside(path: string, folder: string, line?: number, folders?: string[]): void {
-  useSideFileStore.getState().show({ path, folder, diff: null, fromChat: true, line, folders });
+/**
+ * Resolve a file reference dragged out of a chat answer into its concrete
+ * filesystem path before attaching it to a composer. Bare names and shortened
+ * package paths are matched against the thread's project index (including
+ * gitignored build outputs).
+ */
+export async function resolveDroppedChatPath(
+  ref: ChatDragRef,
+  fallbackFolder = "",
+): Promise<string> {
+  const baseFolder = ref.folder || fallbackFolder;
+  const raw = ref.rawPath.trim();
+  if (!raw) return "";
+  if (!isRelative(raw) || !baseFolder) return absoluteFilePath(raw, baseFolder);
+  const inProject = await findInProject(raw, baseFolder);
+  if (inProject) return inProject;
+  if (ref.answerFolders?.length) return absoluteFilePath(raw, ref.answerFolders[0]);
+  return absoluteFilePath(raw, baseFolder);
+}
+
+export interface BesideDiffContext {
+  diff?: DiffFile[] | null;
+  commits?: string[];
+  sinceMs?: number;
+  preferGitDiff?: boolean;
+}
+
+export function openPathBeside(
+  path: string,
+  folder: string,
+  line?: number,
+  folders?: string[],
+  context?: BesideDiffContext,
+): void {
+  useSideFileStore.getState().show({
+    path,
+    folder,
+    diff: context?.diff?.length ? context.diff : null,
+    fromChat: true,
+    line,
+    folders,
+    ...(context?.commits?.length ? { commits: context.commits } : {}),
+    ...(context?.sinceMs ? { sinceMs: context.sinceMs } : {}),
+    ...(context?.preferGitDiff ? { preferGitDiff: true } : {}),
+  });
 }
