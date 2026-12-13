@@ -1,4 +1,4 @@
-"""Out-of-process Jarvis Bar surface — the macOS hosting fix (BUG-057).
+"""Bar host for Windows responsiveness and macOS main-thread ownership.
 
 ``SubprocessBarOverlay`` implements the duck-typed surface API
 ``OrbBusBridge`` drives, but renders nothing itself: it spawns
@@ -22,8 +22,8 @@ daemon thread, never the caller's) — after which the last known
 visibility/mode/mute/level state is re-applied so the bar comes back looking
 right instead of blank. Once every attempt is spent the bar reverts to the
 original contract: it stays hidden until the next overlay swap or app
-restart. Deliberately defines no ``_root`` attribute so the bridge's reset
-path early-returns (same contract as ``NullOverlay``).
+restart. The proxy has no native root. Position resets cross the same pipe
+as other commands and run on the window thread.
 """
 
 from __future__ import annotations
@@ -37,6 +37,8 @@ import time
 import weakref
 from collections.abc import Callable
 from typing import IO, Any
+
+from dodaios.ui.dodaiosbar.bar_writer import BarWriter
 
 # The SAME coarse-mode tuple every other layer validates against — imported,
 # never copied. ``dodaios.ui.dodaiosbar.modes`` has no imports at all, so this
@@ -123,6 +125,8 @@ class SubprocessBarOverlay:
         self._last_level: float | None = None
         self._proc: subprocess.Popen[str] | None = None
         self._send_lock = threading.Lock()
+        self._writer: BarWriter | None = None
+        self._background_input = False
         self._ready = threading.Event()
         self._stopping = False
         self._dead_logged = False
@@ -148,6 +152,9 @@ class SubprocessBarOverlay:
         """Spawn the bar host process (name kept for the surface contract)."""
         if self._proc is not None and self._proc.poll() is None:
             return
+        # Zero means the desktop does not wait for a cold renderer. No pipe
+        # write from an audio callback may then wait for the child to boot.
+        self._background_input = timeout == 0
         self._spawn_process(timeout)
 
     def _spawn_process(self, timeout: float) -> bool:
@@ -183,9 +190,15 @@ class SubprocessBarOverlay:
             log.exception("JarvisBar host spawn failed — bar runs as a no-op")
             self._proc = None
             return False
-        self._proc = proc
-
-        self._write_line(self._init_payload())
+        # The init line must precede any state replay, including on respawn.
+        if self._background_input and proc.stdin is not None:
+            writer = BarWriter(proc.stdin)
+            writer.send(self._init_payload())
+            self._writer = writer
+            self._proc = proc
+        else:
+            self._proc = proc
+            self._write_line(self._init_payload())
 
         # Use the LOCAL ``proc`` reference for both threads, not ``self._proc``
         # again — a fast enough death can already have a respawn attempt
@@ -205,7 +218,7 @@ class SubprocessBarOverlay:
             daemon=True,
         ).start()
 
-        if not self._ready.wait(timeout=timeout):
+        if timeout > 0 and not self._ready.wait(timeout=timeout):
             log.error("JarvisBar host not ready within %.1fs", timeout)
         return True
 
@@ -228,9 +241,12 @@ class SubprocessBarOverlay:
         if proc is None:
             return
         try:
-            self._send({"op": "stop"})
-            if proc.stdin is not None:
-                proc.stdin.close()
+            if self._writer is not None:
+                self._writer.send({"op": "stop"})
+            else:
+                self._send({"op": "stop"})
+                if proc.stdin is not None:
+                    proc.stdin.close()
         except Exception:  # noqa: BLE001
             log.debug("JarvisBar host stop write failed", exc_info=True)
         try:
@@ -367,8 +383,12 @@ class SubprocessBarOverlay:
     def set_on_speaker_toggle(self, callback: Callable[[], None] | None) -> None:
         self._on_speaker_toggle = callback
 
-    def _on_reset_double_click(self, _event: Any = None) -> None:
+    def reset_position(self) -> None:
+        """The host routes this command to its own window thread."""
         self._send({"op": "reset_position"})
+
+    def _on_reset_double_click(self, _event: Any = None) -> None:
+        self.reset_position()
 
     # ``set_bar_persistent`` live-flips ``bar._persistent`` directly; keep
     # that contract while forwarding the flip to the host process.
@@ -385,6 +405,9 @@ class SubprocessBarOverlay:
     # IPC plumbing                                                       #
     # ------------------------------------------------------------------ #
     def _send(self, msg: dict[str, Any]) -> None:
+        if self._writer is not None:
+            self._writer.send(msg)
+            return
         proc = self._proc
         if proc is None or proc.poll() is not None or proc.stdin is None:
             self._log_dead_once()
@@ -528,6 +551,7 @@ class SubprocessBarOverlay:
             self._send({"op": "set_level", "level": self._last_level})
 
     def _pump_events(self, stream: IO[str] | None) -> None:
+        writer = self._writer
         if stream is None:
             return
         try:
@@ -544,14 +568,28 @@ class SubprocessBarOverlay:
         except Exception:  # noqa: BLE001
             log.debug("bar host event pump failed", exc_info=True)
         finally:
+            if writer is not None:
+                writer.send({"op": "stop"})
             if not self._stopping:
                 self._log_dead_once()
+
+    @staticmethod
+    def _notify(callback: Callable[[], None] | None) -> None:
+        if callback is not None:
+            callback()
 
     def _dispatch_event(self, msg: dict[str, Any]) -> None:
         event = msg.get("event")
         try:
             if event == "ready":
+                if self._writer is not None:
+                    self._writer.ready()
                 self._ready.set()
+            elif event == "position":
+                from dodaios.ui.dodaiosbar.pacing import save_position
+
+                rx, ry = msg["rel"]
+                save_position(int(msg["x"]), int(msg["y"]), (float(rx), float(ry)))
             elif event == "talk":
                 self._dispatch_talk_action()
             elif event == "hangup":
@@ -559,21 +597,15 @@ class SubprocessBarOverlay:
             elif event == "dictation_stop":
                 self._dispatch_dictation_stop_action()
             elif event == "mute_toggle":
-                cb = self._on_mute_toggle
-                if cb is not None:
-                    cb()
+                self._notify(self._on_mute_toggle)
             elif event == "prompt_mode_toggle":
-                cb_prompt = self._on_prompt_mode_toggle
-                if cb_prompt is not None:
-                    cb_prompt()
+                self._notify(self._on_prompt_mode_toggle)
             elif event == "feedback":
                 pub = self._feedback_publisher
                 if pub is not None:
                     pub(str(msg.get("kind", "")), dict(msg.get("payload") or {}))
             elif event == "show_window":
-                cb_show = self._on_show_window
-                if cb_show is not None:
-                    cb_show()
+                self._notify(self._on_show_window)
             elif event == "compose":
                 callback = self._on_compose or self._on_show_window
                 if callback is not None:
