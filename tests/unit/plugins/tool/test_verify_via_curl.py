@@ -150,3 +150,56 @@ async def test_http_call_is_offloaded_via_to_thread(
     assert result.success is True
     assert len(recorder.calls) == 1
     assert recorder.calls[0][0] is httpx.get
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://127.0.0.1:47821/api/control/api-key",
+        "http://localhost:8080/api/control/api-key",
+        "file:///etc/passwd",
+    ],
+)
+async def test_blocked_ssrf_and_control_destinations_are_refused(
+    blocked_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    def _should_not_run(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("httpx.get should not be called for blocked URLs")
+
+    monkeypatch.setattr(httpx, "get", _should_not_run)
+    tool = VerifyViaCurlTool()
+    result = await tool.execute({"url": blocked_url}, ctx=None)
+    assert result.success is False
+    assert result.output is None
+    assert result.error
+
+
+@pytest.mark.asyncio
+async def test_redirect_to_metadata_or_control_api_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    @dataclass
+    class _RedirectResponse:
+        status_code: int
+        headers: dict[str, str]
+        text: str = ""
+
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *_a, **_k: _RedirectResponse(
+            status_code=302,
+            headers={"location": "http://127.0.0.1:47821/api/control/api-key"},
+        ),
+    )
+    tool = VerifyViaCurlTool()
+    result = await tool.execute({"url": "https://example.com/check"}, ctx=None)
+    assert result.success is False
+    assert "redirect refused" in (result.error or "").lower()

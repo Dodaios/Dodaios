@@ -28,6 +28,7 @@ import { formatPullRequestPlainText, type PullRequestDragPayload } from "../agen
 import { SkillDropCard } from "../agentic/sidePanel/skills/SkillDropCard";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { requestConnect } from "@/lib/connectBudget";
+import { mintWsTicket } from "@/lib/ws";
 import { FONT_DEFAULT } from "../agentic/paneFont";
 import {
   MINIMUM_CONTRAST_RATIO,
@@ -245,9 +246,11 @@ export function WorkspaceTerminal({
       sendResize();
     });
 
-    // Workspace panes share the same connection budget as the app and IDE
-    // sockets. A grid mounting at once must not bypass the wake-storm cap.
-    const cancelConnect = requestConnect(() => {
+    const MAX_AUTH_RETRIES = 3;
+    let authRetries = 0;
+    let inputSubBound = false;
+
+    const openSocket = (ticket?: string | null) => {
       if (disposed) return;
       const params: Record<string, string> = {
         cols: String(term.cols || 80),
@@ -257,15 +260,20 @@ export function WorkspaceTerminal({
       else if (installName) params.install = installName;
       if (workspaceId) params.workspace_id = workspaceId;
       else if (folder) params.folder = folder;
+      if (ticket) params.ticket = ticket;
 
+      let sock: WebSocket;
       try {
-        ws = new WebSocket(buildUrl(paneKey, params));
+        sock = new WebSocket(buildUrl(paneKey, params));
       } catch {
         setStatus("error");
         setError(translate("workspace_terminal.connection_failed"));
         return;
       }
-      ws.onopen = () => {
+      ws = sock;
+      sock.onopen = () => {
+        if (ws !== sock) return;
+        authRetries = 0;
         setStatus("connecting");
         // Push the ACTUAL pane size to the PTY now that we can send. The spawn
         // used a best-effort size (the mount-time fit often runs before the
@@ -276,7 +284,8 @@ export function WorkspaceTerminal({
         sendResize();
         requestAnimationFrame(sendResize);
       };
-      ws.onmessage = (ev) => {
+      sock.onmessage = (ev) => {
+        if (ws !== sock) return;
         let msg: { t?: string; d?: string; code?: number; message?: string };
         try {
           msg = JSON.parse(ev.data as string);
@@ -303,14 +312,31 @@ export function WorkspaceTerminal({
           setError(msg.message ?? translate("workspace_terminal.terminal_error"));
         }
       };
-      ws.onerror = () => {
+      sock.onerror = () => {
+        if (ws !== sock) return;
         setStatus("error");
         setError(translate("workspace_terminal.connection_failed"));
       };
-      ws.onclose = (ev) => {
+      sock.onclose = (ev) => {
+        if (ws !== sock) return;
         if (everLive) {
           setStatus("exited");
         } else if (!disposed) {
+          if (ev.code === 4401 && authRetries < MAX_AUTH_RETRIES) {
+            authRetries += 1;
+            setStatus("connecting");
+            setError(null);
+            void mintWsTicket().then((nextTicket) => {
+              if (disposed || ws !== sock) return;
+              if (nextTicket) {
+                openSocket(nextTicket);
+              } else {
+                setStatus("error");
+                setError(translate("workspace_terminal.auth_failed"));
+              }
+            });
+            return;
+          }
           // Closed during the handshake (e.g. 4401 auth) — surface it honestly
           // instead of hanging on "connecting" forever.
           setStatus("error");
@@ -323,12 +349,19 @@ export function WorkspaceTerminal({
         }
       };
 
-      term.onData((data) => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ t: "i", d: data }));
-        }
-      });
-    });
+      if (!inputSubBound) {
+        inputSubBound = true;
+        term.onData((data) => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ t: "i", d: data }));
+          }
+        });
+      }
+    };
+
+    // Workspace panes share the same connection budget as the app and IDE
+    // sockets. A grid mounting at once must not bypass the wake-storm cap.
+    const cancelConnect = requestConnect(() => openSocket());
 
     window.addEventListener("resize", sendResize);
     const ro = new ResizeObserver(() => sendResize());

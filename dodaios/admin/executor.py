@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import os
 import subprocess
 import tempfile
 import time
@@ -627,11 +628,35 @@ class AdminExecutor:
 
         def _do_write() -> dict[str, Any]:
             try:
+                # Reject symlinks on the target or any existing ancestor so a
+                # dangling symlink cannot bypass overwrite=False or redirect an
+                # elevated write to an arbitrary protected file.
+                if target.is_symlink() or any(parent.is_symlink() for parent in target.parents):
+                    return {
+                        "success": False,
+                        "error_code": "symlink_refused",
+                        "error_message": f"refusing symlink path: {target}",
+                    }
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
+                flags = os.O_WRONLY | os.O_CREAT
+                flags |= os.O_TRUNC if op.overwrite else os.O_EXCL
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                if hasattr(os, "O_BINARY"):
+                    flags |= os.O_BINARY
+                fd = os.open(str(target), flags, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(content)
                 return {
                     "success": True,
                     "result": {"path": str(target), "bytes_written": len(content)},
+                }
+            except FileExistsError:
+                logger.debug("admin_exec.write_protected_path exists: {}", target)
+                return {
+                    "success": False,
+                    "error_code": "path_exists",
+                    "error_message": f"{target} exists and overwrite=False",
                 }
             except OSError as exc:
                 return {
@@ -686,8 +711,9 @@ class AdminExecutor:
 
     async def _do_systemctl(self, op: SystemctlOp) -> dict[str, Any]:
         # ``op.action`` is a Literal (start|stop|enable|disable|restart) and
-        # ``op.unit`` is regex-validated — both land as separate argv segments.
-        argv = ["systemctl", op.action, op.unit]
+        # ``op.unit`` is regex-validated — both land as separate argv segments,
+        # with ``--`` terminating option parsing before the unit name.
+        argv = ["systemctl", op.action, "--", op.unit]
         rc, stdout, stderr = await self._run_subprocess(
             argv, timeout_s=self._default_timeout_s
         )

@@ -422,6 +422,7 @@ class SpawnWorkerTool:
                 "SpawnWorkerTool requires either 'manager' or 'manager_resolver'"
             )
         self._bus = bus
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._manager = manager
         self._manager_resolver = manager_resolver
         self._controller = controller
@@ -711,7 +712,7 @@ class SpawnWorkerTool:
             #    Der Router-Brain ist dadurch sofort wieder frei fuer neue
             #    User-Utterances. Das Completion-Event publisht der Voice-
             #    Listener als JarvisAgentBackgroundCompleted.
-            asyncio.create_task(
+            bg_task = asyncio.create_task(
                 self._background_dispatch(
                     mission_prompt, utterance, manager, controller,
                     mission_language=mission_language,
@@ -729,6 +730,8 @@ class SpawnWorkerTool:
                 # agents. Do not rename without updating that matcher too.
                 name=f"jarvis-agent-{ctx.trace_id.hex[:8]}",
             )
+            self._bg_tasks.add(bg_task)
+            bg_task.add_done_callback(self._bg_tasks.discard)
             launched = True
         finally:
             if not launched:

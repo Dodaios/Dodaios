@@ -18,6 +18,7 @@ source never yields a torn file.
 from __future__ import annotations
 
 import logging
+import contextlib
 import shutil
 import sqlite3
 from pathlib import Path
@@ -37,8 +38,8 @@ SEED_FILES: tuple[str, ...] = (
 
 def _copy_sqlite(src: Path, dst: Path) -> None:
     """Consistent copy of a possibly-open SQLite database (WAL-safe)."""
-    with sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True) as source:
-        with sqlite3.connect(dst) as target:
+    with contextlib.closing(sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)) as source:
+        with contextlib.closing(sqlite3.connect(dst)) as target:
             source.backup(target)
 
 

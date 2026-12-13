@@ -58,7 +58,7 @@ _APT_PACKAGE = Field(
 _SYSTEMD_UNIT = Field(
     min_length=1,
     max_length=256,
-    pattern=r"^[A-Za-z0-9@._\-]{1,247}(?:\.[A-Za-z]{1,8})?$",
+    pattern=r"^[A-Za-z0-9][A-Za-z0-9@._\-]{0,246}(?:\.[A-Za-z]{1,8})?$",
 )
 
 # Homebrew formula/cask name: lowercase start, then lowercase alnum plus

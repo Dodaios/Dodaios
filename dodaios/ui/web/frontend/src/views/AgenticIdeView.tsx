@@ -136,8 +136,12 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   // maintainer does not want a per-user zoom for the workspace terminals.
   const fontSize = FONT_DEFAULT;
   const [appearance, setAppearance] = useState<"light" | "dark" | null>(() => {
-    const stored = localStorage.getItem(APPEARANCE_KEY);
-    return stored === "light" || stored === "dark" ? stored : null;
+    try {
+      const stored = localStorage.getItem(APPEARANCE_KEY);
+      return stored === "light" || stored === "dark" ? stored : null;
+    } catch {
+      return null;
+    }
   });
   const [paneStyle, setPaneStyle] = useState<PaneStyle>(storedPaneStyle);
   const handledAction = useRef(0);

@@ -187,6 +187,7 @@ class WorkflowRunner:
         self._executor = tool_executor
         #: Keyed by workflow id — see :class:`FailureAnnouncer`.
         self._failures = FailureAnnouncer()
+        self._run_tasks: set[asyncio.Task[Any]] = set()
 
     # ------------------------------------------------------------------
     # Runtime dependency swap (the BrainManager is only built after the
@@ -247,10 +248,12 @@ class WorkflowRunner:
         )
         token = current_trigger_path.set(path + (marker,))
         try:
-            asyncio.create_task(
+            task = asyncio.create_task(
                 self._run_workflow(wf, run_id, trigger_reason, input_data or {}),
                 name=f"workflow-{wf.name}-{run_id[:8]}",
             )
+            self._run_tasks.add(task)
+            task.add_done_callback(self._run_tasks.discard)
         finally:
             current_trigger_path.reset(token)
         return run_id

@@ -16,6 +16,7 @@ brain-stream consumers.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sqlite3
 import threading
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from dodaios.core.events import (
@@ -211,10 +212,12 @@ class CostMeter:
         self._now_ns = now_ns
         self._today = today_date
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._task_totals_usd: dict[UUID, float] = defaultdict(float)
         self._task_provider_model: dict[UUID, tuple[str, str]] = {}
         self._task_warned: set[UUID] = set()
+        self._daily_day: str = self._today()
         self._daily_total_usd: float = 0.0
         self._daily_warned: bool = False
         self._cooldown = CooldownState.load(cooldown_path)
@@ -236,18 +239,32 @@ class CostMeter:
 
     # ---- DB ----
 
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._db_path, timeout=5.0)
+        conn.execute("PRAGMA busy_timeout=5000")
+        return conn
+
     def _init_db(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self._db_path) as conn:
+        with contextlib.closing(self._connect()) as conn:
             conn.executescript(_LEDGER_DDL)
 
     def _load_today_total(self) -> None:
-        with sqlite3.connect(self._db_path) as conn:
+        today = self._today()
+        with contextlib.closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT COALESCE(SUM(cost_usd), 0.0) FROM cost_ledger WHERE day = ?",
-                (self._today(),),
+                (today,),
             ).fetchone()
+        self._daily_day = today
         self._daily_total_usd = float(row[0]) if row else 0.0
+
+    def _rollover_day_if_needed(self) -> None:
+        today = self._today()
+        if today != self._daily_day:
+            self._daily_day = today
+            self._daily_total_usd = 0.0
+            self._daily_warned = False
 
     def _flush_ledger(self) -> None:
         """Persist the in-memory buffer to the database. Idempotent."""
@@ -255,24 +272,35 @@ class CostMeter:
             return
         snapshot = dict(self._ledger_buffer)
         self._ledger_buffer.clear()
-        with sqlite3.connect(self._db_path) as conn:
-            for (day, provider, model), agg in snapshot.items():
-                conn.execute(
-                    """
-                    INSERT INTO cost_ledger(day, provider, model,
-                                            tokens_in, tokens_out, tokens_cache_hit, cost_usd)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(day, provider, model) DO UPDATE SET
-                        tokens_in = tokens_in + excluded.tokens_in,
-                        tokens_out = tokens_out + excluded.tokens_out,
-                        tokens_cache_hit = tokens_cache_hit + excluded.tokens_cache_hit,
-                        cost_usd = cost_usd + excluded.cost_usd
-                    """,
-                    (day, provider, model,
-                     agg["tokens_in"], agg["tokens_out"], agg["tokens_cache_hit"],
-                     agg["cost_usd"]),
-                )
-            conn.commit()
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                for (day, provider, model), agg in snapshot.items():
+                    conn.execute(
+                        """
+                        INSERT INTO cost_ledger(day, provider, model,
+                                                tokens_in, tokens_out, tokens_cache_hit, cost_usd)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(day, provider, model) DO UPDATE SET
+                            tokens_in = tokens_in + excluded.tokens_in,
+                            tokens_out = tokens_out + excluded.tokens_out,
+                            tokens_cache_hit = tokens_cache_hit + excluded.tokens_cache_hit,
+                            cost_usd = cost_usd + excluded.cost_usd
+                        """,
+                        (day, provider, model,
+                         agg["tokens_in"], agg["tokens_out"], agg["tokens_cache_hit"],
+                         agg["cost_usd"]),
+                    )
+                conn.commit()
+        except sqlite3.Error:
+            # Re-merge uncommitted records back into the buffer so a transient
+            # SQLite error never silently drops spend tracking.
+            for key, agg in snapshot.items():
+                buf = self._ledger_buffer[key]
+                buf["tokens_in"] += agg["tokens_in"]
+                buf["tokens_out"] += agg["tokens_out"]
+                buf["tokens_cache_hit"] += agg["tokens_cache_hit"]
+                buf["cost_usd"] += agg["cost_usd"]
+            raise
 
     # ---- Protocol API ----
 
@@ -283,9 +311,10 @@ class CostMeter:
 
     def add(self, record: CostRecord) -> None:
         with self._lock:
+            self._rollover_day_if_needed()
             self._task_totals_usd[record.trace_id] += record.usd
             self._daily_total_usd += record.usd
-            key = (self._today(), record.provider, record.model)
+            key = (self._daily_day, record.provider, record.model)
             agg = self._ledger_buffer[key]
             agg["tokens_in"] += record.tokens_in
             agg["tokens_out"] += record.tokens_out
@@ -296,10 +325,13 @@ class CostMeter:
             self._maybe_trip(record.trace_id)
 
     def total_for(self, trace_id: UUID) -> float:
-        return self._usd_to_eur(self._task_totals_usd.get(trace_id, 0.0))
+        with self._lock:
+            return self._usd_to_eur(self._task_totals_usd.get(trace_id, 0.0))
 
     def total_today(self) -> float:
-        return self._usd_to_eur(self._daily_total_usd)
+        with self._lock:
+            self._rollover_day_if_needed()
+            return self._usd_to_eur(self._daily_total_usd)
 
     def over_task_budget(self, trace_id: UUID) -> bool:
         if not self._config.enabled:
@@ -350,11 +382,13 @@ class CostMeter:
 
     def vision_screenshots_for(self, trace_id: UUID) -> int:
         """Return the current screenshot count for ``trace_id`` (read-only)."""
-        return self._task_vision_screenshots.get(trace_id, 0)
+        with self._lock:
+            return self._task_vision_screenshots.get(trace_id, 0)
 
     def vision_tokens_for(self, trace_id: UUID) -> int:
         """Return the current vision-token count for ``trace_id`` (read-only)."""
-        return self._task_vision_tokens.get(trace_id, 0)
+        with self._lock:
+            return self._task_vision_tokens.get(trace_id, 0)
 
     def check_vision_cap(self, trace_id: UUID) -> None:
         """Raise :class:`CostCapExceeded` if ``trace_id`` has consumed
@@ -372,21 +406,27 @@ class CostMeter:
     # ---- Cooldown ----
 
     def is_in_cooldown(self) -> bool:
-        now_ns = self._now_ns()
-        if not self._cooldown.is_active(now_ns):
-            if self._cooldown.until_ns > 0:
-                # Cooldown was active and has now expired → emit event + reset.
-                self._cooldown = CooldownState()
-                self._cooldown.save(self._cooldown_path)
-                self._publish(CooldownEnded())
-            return False
-        return True
+        with self._lock:
+            now_ns = self._now_ns()
+            if not self._cooldown.is_active(now_ns):
+                if self._cooldown.until_ns > 0:
+                    # Cooldown was active and has now expired → emit event + reset.
+                    self._cooldown = CooldownState()
+                    self._cooldown.save(self._cooldown_path)
+                    self._publish(CooldownEnded())
+                return False
+            return True
 
     def start_cooldown(self, reason: str) -> None:
-        until_ns = self._now_ns() + self._config.cooldown_minutes * 60 * 1_000_000_000
-        self._cooldown = CooldownState(until_ns=until_ns, reason=reason)
-        self._cooldown.save(self._cooldown_path)
-        self._publish(CooldownStarted(until_ns=until_ns, reason=reason))
+        with self._lock:
+            until_ns = self._now_ns() + self._config.cooldown_minutes * 60 * 1_000_000_000
+            self._cooldown = CooldownState(until_ns=until_ns, reason=reason)
+            self._cooldown.save(self._cooldown_path)
+            self._publish(CooldownStarted(until_ns=until_ns, reason=reason))
+
+    def _track_task(self, task: asyncio.Task[Any]) -> None:
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     @property
     def cooldown_until_ns(self) -> int:
@@ -458,7 +498,7 @@ class CostMeter:
         except RuntimeError:
             loop = None
         if loop is not None:
-            loop.create_task(self._kill_switch.trip(reason=reason))
+            self._track_task(loop.create_task(self._kill_switch.trip(reason=reason)))
             return
         # No loop is running in this thread — cancel tokens synchronously.
         # The KillSwitch.trip() side-path with ack_bus etc. is skipped,
@@ -477,4 +517,4 @@ class CostMeter:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        loop.create_task(self._bus.publish(event))
+        self._track_task(loop.create_task(self._bus.publish(event)))

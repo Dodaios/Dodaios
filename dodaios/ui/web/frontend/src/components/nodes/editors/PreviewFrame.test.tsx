@@ -31,6 +31,13 @@ describe("preparePreviewHtml", () => {
     expect(PREVIEW_CSP).toContain("connect-src 'none'");
     expect(preparePreviewHtml('<html data-theme="light"><head></head></html>', "dark")).toContain('<html data-theme="dark">');
   });
+
+  it("ignores HTML comments containing a fake <head> tag when injecting CSP", () => {
+    const poisoned = "<!-- <head> --><!doctype html><html><head><title>Real</title></head><body>ok</body></html>";
+    const html = preparePreviewHtml(poisoned, "light");
+    expect(html).toContain("<!-- <head> -->");
+    expect(html).toContain(`<head><meta http-equiv="Content-Security-Policy" content="${previewCsp()}"><title>Real</title>`);
+  });
 });
 
 describe("PreviewFrame", () => {

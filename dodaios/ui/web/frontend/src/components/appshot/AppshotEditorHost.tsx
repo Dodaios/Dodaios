@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 
 import { useT } from "@/i18n";
+import { ViewErrorBoundary } from "@/components/ViewErrorBoundary";
 import { useAppshotEditor } from "@/store/appshotEditor";
 
 // The editor and its strings load only when someone edits an appshot.
@@ -47,18 +48,20 @@ export function AppshotEditorHost() {
         >
           <Dialog.Title className="sr-only">{t("appshots.editor_title")}</Dialog.Title>
           {openId !== null && (
-            <Suspense fallback={<div className="h-full w-full bg-background" />}>
-              <AppshotEditor
-                key={openId}
-                appshotId={openId}
-                onClose={(exit) => {
-                  // Saved or used: the picture flies back to the bottom of the card stack.
-                  if (exit?.flyFrom) returnToCorner(openId, exit.flyFrom);
-                  close();
-                }}
-                onApplied={applied}
-              />
-            </Suspense>
+            <ViewErrorBoundary resetKey={openId} viewName="AppshotEditor" onRecover={close}>
+              <Suspense fallback={<div className="h-full w-full bg-background" />}>
+                <AppshotEditor
+                  key={openId}
+                  appshotId={openId}
+                  onClose={(exit) => {
+                    // Saved or used: the picture flies back to the bottom of the card stack.
+                    if (exit?.flyFrom) returnToCorner(openId, exit.flyFrom);
+                    close();
+                  }}
+                  onApplied={applied}
+                />
+              </Suspense>
+            </ViewErrorBoundary>
           )}
         </Dialog.Content>
       </Dialog.Portal>

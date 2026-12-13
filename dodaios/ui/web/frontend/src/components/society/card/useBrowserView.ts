@@ -144,6 +144,7 @@ export function useBrowserView(agentId: string, enabled = true, panel = false) {
       image.onerror = () => {
         decodeBusy = false;
         if (!disposed) setState((s) => ({ ...s, error: translate("society.browser_live.error_image") }));
+        decodeFrame();
       };
       image.src = "data:image/jpeg;base64," + frame.data;
     };
