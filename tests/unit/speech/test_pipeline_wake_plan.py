@@ -1,6 +1,7 @@
 """The production pipeline hands off a real local hit without transcribing."""
 
 import asyncio
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -48,3 +49,33 @@ async def test_local_hit_hands_the_session_a_single_capture(monkeypatch):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     assert mic.closed
+
+
+@pytest.mark.asyncio
+async def test_own_playback_and_device_tail_cannot_wake_but_next_word_can(monkeypatch):
+    mic = _ControlledMic([])
+    monkeypatch.setattr(pl, "MicrophoneCapture", lambda **kwargs: mic)
+    monkeypatch.setattr(pl, "_owns_ambient_duties", lambda: True)
+    pipe = pl.SpeechPipeline(tts=_FakeTTS(), enable_wake=True, enable_local_whisper=False)
+    now = 10.0
+    monkeypatch.setattr(pl, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(pl.level_tap, "playback_active", lambda: now == 10.0)
+    word = AudioChunk(pcm=clip("target").tobytes(), sample_rate=16000, timestamp_ns=0)
+    scores = pipe._wake.stream()
+    task = asyncio.create_task(pipe._run_parallel_wake())
+    try:
+        await asyncio.wait_for(mic.entered.wait(), timeout=2)
+        for timestamp in (10.0, 10.4):
+            now = timestamp
+            await mic.frames.put(word)
+            # Wait for the real detector to drain the block before advancing time.
+            assert await asyncio.wait_for(anext(scores), timeout=5) == 0
+            assert pipe._wake.stats()["triggers"] == 0
+        now = 10.6
+        await mic.frames.put(word)
+        await asyncio.wait_for(pipe._call_event.wait(), timeout=5)
+        assert pipe._wake.stats()["triggers"] == 1
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await scores.aclose()

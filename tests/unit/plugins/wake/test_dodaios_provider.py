@@ -21,7 +21,7 @@ async def chunks(pcm):
         yield AudioChunk(pcm=pcm[i : i + 1024], sample_rate=16000, timestamp_ns=i * 31250)
 
 
-@pytest.mark.parametrize("gain", [0.02, 0.25, 1, 2])
+@pytest.mark.parametrize("gain", [0.005, 0.02, 0.25, 1, 2])
 async def test_quiet_and_normal_microphones_trigger_only_dodaios(gain):
     provider = DodaiosWakeProvider()
     assert provider._model is None
@@ -38,6 +38,24 @@ async def test_negatives_silence_and_fan_noise_stay_idle():
     fan = np.random.default_rng(42).normal(0, 1000, 160000).astype("<i2")
     for samples in (clip("close"), clip("other"), fan, np.zeros(48000, "<i2")):
         assert not [word async for word in provider.detect(chunks(samples.tobytes()))]
+
+
+async def test_near_silent_bleed_and_unvoiced_noise_stay_idle_across_rearms():
+    target = clip("target")
+    # A faint copy just clears the old single-sample peak gate. Randomizing
+    # phase every 2.5 ms keeps the spectral envelope but breaks periodicity.
+    bleed = (target * 0.003).astype("<i2")
+    blocks = np.pad(target, (0, -len(target) % 40)).reshape(-1, 40)
+    magnitude = np.abs(np.fft.rfft(blocks))
+    phase = np.random.default_rng(42).uniform(0, 2 * np.pi, magnitude.shape)
+    noise = np.fft.irfft(magnitude * np.exp(1j * phase)).astype("<i2")
+    provider = DodaiosWakeProvider()
+    for samples in (bleed, noise, bleed, noise):
+        before = provider.stats()["unvoiced_windows"]
+        assert not [word async for word in provider.detect(chunks(samples.tobytes()))]
+        assert provider.stats()["unvoiced_windows"] > before
+    assert provider.stats()["triggers"] == 0
+    assert [word async for word in provider.detect(chunks(target.tobytes()))] == ["Dodaios"]
 
 
 async def test_cooldown_survives_rearming(monkeypatch):
