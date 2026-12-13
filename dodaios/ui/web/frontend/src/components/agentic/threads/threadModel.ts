@@ -152,12 +152,13 @@ export function threadOrderMs(session: Pick<AgentChatSession, "updated_ms" | "la
   return session.last_message_ms || session.updated_ms;
 }
 
-/** Every project's threads, newest first until the person sets a manual order. */
+/** Every project's threads, most recently prompted first; a manual order holds until a thread is prompted again. */
 export function threadsByProject(
   sessions: readonly AgentChatSession[],
   projects: readonly IdeProject[],
   projectOf: Readonly<Record<string, string>>,
   threadOrder: Readonly<Record<string, readonly string[]>> = {},
+  threadOrderAt: Readonly<Record<string, number>> = {},
 ): Map<string, AgentChatSession[]> {
   const out = new Map<string, AgentChatSession[]>();
   for (const session of sessions) {
@@ -168,9 +169,16 @@ export function threadsByProject(
     else out.set(projectId, [session]);
   }
   for (const [projectId, list] of out) {
-    // New threads enter above the saved ones in activity order.
+    // New threads — and any existing thread prompted after the manual order was
+    // saved — enter above the saved ones in most-recently-prompted order.
     const rank = new Map(threadOrder[projectId]?.map((id, index) => [id, index]));
-    list.sort((a, b) => (rank.get(a.session_id) ?? -1) - (rank.get(b.session_id) ?? -1) || threadOrderMs(b) - threadOrderMs(a));
+    const cutoff = threadOrderAt[projectId] ?? 0;
+    const rankOf = (session: AgentChatSession) => {
+      const saved = rank.get(session.session_id);
+      if (saved === undefined) return -1;
+      return threadOrderMs(session) > cutoff ? -1 : saved;
+    };
+    list.sort((a, b) => rankOf(a) - rankOf(b) || threadOrderMs(b) - threadOrderMs(a));
   }
   return out;
 }
