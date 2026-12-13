@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS memory (
 CREATE INDEX IF NOT EXISTS memory_hash ON memory(content_hash);
 CREATE INDEX IF NOT EXISTS memory_kind ON memory(kind);
 CREATE INDEX IF NOT EXISTS memory_supersedes ON memory(supersedes_id);
+CREATE INDEX IF NOT EXISTS memory_active_kind ON memory(expired_at, kind, recorded_at);
 CREATE TABLE IF NOT EXISTS entity (
     id         TEXT PRIMARY KEY,
     name       TEXT NOT NULL,
@@ -566,22 +567,37 @@ class MemoryVault:
             groups.setdefault("pinned" if m.pinned else m.kind, []).append(m)
         sections: _List[tuple[str, _List[Memory]]] = []
         budget = max_chars
+        has_prefs_or_rules = bool(groups.get("preference") or groups.get("procedural"))
         for key in ("pinned", *_PROFILE_ORDER):
-            items = sorted(
-                groups.get(key, []),
-                key=lambda m: (m.use_count, m.recorded_at),
-                reverse=True,
-            )
+            if key in ("preference", "procedural"):
+                # Explicit user preferences and newer updates outrank older/inferred ones.
+                items = sorted(
+                    groups.get(key, []),
+                    key=lambda m: (m.origin == "user", m.recorded_at, m.use_count),
+                    reverse=True,
+                )
+            else:
+                items = sorted(
+                    groups.get(key, []),
+                    key=lambda m: (m.origin == "user", m.use_count, m.recorded_at),
+                    reverse=True,
+                )
             if not items:
                 continue
             heading = f"{_PROFILE_HEADINGS[key]}:"
+            # Keep long profile lists from crowding out active preferences/rules.
+            section_budget = (
+                max(len(heading) + 1, budget // 2)
+                if key == "profile" and has_prefs_or_rules
+                else budget
+            )
             if len(heading) + 1 > budget:
                 break
             chosen: _List[Memory] = []
             used = len(heading) + 1
             for m in items:
                 line = f"- {m.text}"
-                if used + len(line) + 1 > budget:
+                if used + len(line) + 1 > section_budget:
                     break
                 chosen.append(m)
                 used += len(line) + 1
@@ -694,6 +710,10 @@ class MemoryVault:
         if "due_at" not in columns:
             self._db.execute("ALTER TABLE memory ADD COLUMN due_at TEXT")
         self._db.execute("CREATE INDEX IF NOT EXISTS memory_due ON memory(due_at)")
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS memory_active_kind "
+            "ON memory(expired_at, kind, recorded_at)"
+        )
         self._db.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",

@@ -213,6 +213,17 @@ export interface AddServerInput {
   private_key?: string;
   passphrase?: string;
   provider?: ProviderId;
+  /** Verified OpenSSH public host key pinned before sending credentials. */
+  host_key?: string;
+  require_host_key?: boolean;
+}
+
+export interface HostKeyProbe {
+  host_key: string;
+  host_fingerprint: string;
+  algorithm: string;
+  pinned_fingerprint?: string | null;
+  matches_pinned?: boolean;
 }
 
 export type ProviderCategory = "cloud" | "hosting" | "home" | "other";
@@ -244,6 +255,7 @@ export type TestKind =
   | "unreachable"
   | "timeout"
   | "host_key_changed"
+  | "host_key_unverified"
   | "protocol"
   | "bad_key"
   /** "auto" found no key that opens the server; its password would. */
@@ -256,7 +268,9 @@ export interface ConnectionTest {
   ok: boolean;
   kind: TestKind | null;
   message: string | null;
+  host_key?: string | null;
   host_fingerprint: string | null;
+  host_key_algorithm?: string | null;
   facts: ComputerFacts | null;
   latency_ms: number | null;
 }
@@ -355,6 +369,10 @@ export const computersApi = {
   list: () => request<{ computers: Computer[] }>("").then((r) => r.computers),
   thisComputer: () => request<ThisComputer>("/this"),
   providers: () => request<{ providers: ProviderInfo[] }>("/providers").then((r) => r.providers),
+  probeHostKey: (host: string, port = 22) =>
+    request<HostKeyProbe>("/probe-host-key", post({ host, port })),
+  probeComputerHostKey: (id: string) =>
+    request<HostKeyProbe>(`/${encodeURIComponent(id)}/probe-host-key`, post()),
   test: (input: AddServerInput) => request<ConnectionTest>("/test", post(input)),
   setCredentials: (id: string, input: CredentialsInput) =>
     request<Computer>(`/${encodeURIComponent(id)}/credentials`, {
@@ -382,8 +400,11 @@ export const computersApi = {
     request<CommandResult>(`/${encodeURIComponent(id)}/run`, post({ command, timeout_s: timeoutS })),
   installKey: (id: string, password: string) =>
     request<Computer>(`/${encodeURIComponent(id)}/install-key`, post({ password })),
-  trustHostKey: (id: string) =>
-    request<Computer>(`/${encodeURIComponent(id)}/trust-host-key`, post()),
+  trustHostKey: (id: string, hostKey?: string) =>
+    request<Computer>(
+      `/${encodeURIComponent(id)}/trust-host-key`,
+      post(hostKey ? { host_key: hostKey } : undefined),
+    ),
   power: (id: string, action: "start" | "stop") =>
     request<Computer>(`/${encodeURIComponent(id)}/power`, post({ action })),
   cloudProviders: () =>
