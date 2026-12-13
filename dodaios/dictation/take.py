@@ -464,6 +464,7 @@ class Take:
         language: str = "auto",
         language_hint: str = "",
         read_ahead: bool = True,
+        allow_sync_speech_map: bool = True,
     ) -> None:
         # ``None`` means "not known yet": the recording starts at once and the
         # caller hands the recognizers over with ``set_recognizers`` while it
@@ -475,7 +476,7 @@ class Take:
         self._language = (language or "auto").strip().lower() or "auto"
         self._language_hint = (language_hint or "").strip().lower()
         self._audio = bytearray()
-        self._mapper = SpeechMapper()
+        self._mapper = SpeechMapper(allow_sync_load=allow_sync_speech_map)
         self._pieces: list[_Piece] = []
         self._piece_start = 0
         #: Seconds of speech the recording held when the open piece began.
