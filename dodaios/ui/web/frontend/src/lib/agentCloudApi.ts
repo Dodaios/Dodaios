@@ -13,6 +13,8 @@ export interface CloudCapability {
   portal_url: string;
   supports_apply: boolean;
   supports_diff: boolean;
+  supports_model?: boolean;
+  supports_effort?: boolean;
 }
 
 export interface CloudEnvironmentOption {

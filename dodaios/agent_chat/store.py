@@ -908,7 +908,7 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin):
             cur = self._conn.execute(
                 "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
                 "WHERE session_id = ? AND provider = ? AND account_id = ? AND runtime = ? "
-                "AND cwd = ? AND computer_id = ?",
+                "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
                     vendor,
                     ts,
@@ -918,6 +918,8 @@ class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin):
                     session.runtime,
                     session.cwd,
                     session.computer_id,
+                    session.cloud_repo,
+                    session.cloud_branch,
                 ),
             )
             if cur.rowcount and vendor and not vendor.startswith("fork:"):

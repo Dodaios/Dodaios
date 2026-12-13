@@ -494,6 +494,7 @@ def _apply_cloud_fields_patch(
         clean_branch = body.cloud_branch.strip()
         if clean_branch != current.cloud_branch:
             fields["cloud_branch"] = clean_branch
+            fields["vendor_session"] = ""
 
 
 def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, Any]:
@@ -504,6 +505,17 @@ def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, 
         # Entering Plan records the mode to return to, leaving it drops that.
         changed["build_mode"] = session.build_mode
     return changed
+
+
+def _reset_acp_vendor_on_model_change(
+    runner: str, current: Any, fields: dict[str, Any]
+) -> None:
+    """Clear vendor_session when an ACP runtime's model changes mid-thread."""
+    if "model" in fields and fields["model"] != current.model:
+        from dodaios.agent_chat.runner_acp import supports_runner as supports_acp_runner
+
+        if supports_acp_runner(runner):
+            fields["vendor_session"] = ""
 
 
 @router.patch("/sessions/{session_id}")
@@ -580,6 +592,7 @@ async def patch_session(
         account_id=effective_account,
         runtime=str(getattr(current, "runtime", "") or ""),
     )
+    _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
     ladder = ladder_key(current.surface, runner)
     if body.permission_mode is not None:

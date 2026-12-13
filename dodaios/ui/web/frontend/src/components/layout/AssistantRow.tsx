@@ -9,7 +9,8 @@ import { useT } from "@/i18n";
 import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { cn } from "@/lib/utils";
-import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
+import { useAgentChatStore } from "@/store/agentChat";
+import { readLeadSessionId } from "@/store/agentChatSnapshots";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 

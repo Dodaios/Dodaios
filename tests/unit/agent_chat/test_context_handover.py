@@ -326,10 +326,16 @@ async def test_cli_turn_injects_handover_on_provider_switch_and_not_on_resume(
 
 
 @pytest.mark.asyncio
-async def test_cli_turn_hands_over_context_when_resume_is_lost(tmp_path, monkeypatch):
+@pytest.mark.parametrize("computer", ["", "cloud"])
+async def test_cli_turn_hands_over_context_when_resume_is_lost(tmp_path, monkeypatch, computer):
     store = AgentChatStore(tmp_path / "chat.db")
     session = store.create_session(
-        provider="openai-codex", model="gpt-5.6-sol", effort="", cwd=str(tmp_path), surface="agent"
+        provider="openai-codex",
+        model="gpt-5.6-sol",
+        effort="",
+        cwd=str(tmp_path),
+        surface="agent",
+        computer_id=computer,
     )
     session = store.update_session(session.session_id, vendor_session="dead-session-id")
     assert session is not None
@@ -362,6 +368,12 @@ async def test_cli_turn_hands_over_context_when_resume_is_lost(tmp_path, monkeyp
         history=history,
     )
     vendor = await runner_cli.run_cli_turn(handle, "Keep going", "codex-cli")
+    if computer == "cloud":
+        assert [resume for _, resume in calls] == ["dead-session-id"]
+        assert emitted[-1]["payload"]["status"] == "error"
+        assert store.get_session(session.session_id).vendor_session == "dead-session-id"
+        store.close()
+        return
     assert vendor == "fresh-codex-id"
     assert len(calls) == 2
     assert calls[0][1] == "dead-session-id"

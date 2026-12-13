@@ -534,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "The cloud turn finished without a reply or a patch.",
+      "unavailable": "Dodaios could not read the last turn. Open the cloud task to check its status and account.",
+      "busy": "The previous cloud turn is still running. Wait for it to finish before sending another message.",
+      "unconfirmed": "The cloud service did not confirm delivery. Check the task in the provider portal before sending the message again.",
+      "stopped_waiting": "Dodaios stopped waiting. The task can continue in the cloud.",
+      "check_progress": "The result is still unavailable. Open the cloud task or refresh its status.",
+      "failed": "The cloud turn failed."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " The {name} is installed but not connected yet — say the word and we'll set it up.",

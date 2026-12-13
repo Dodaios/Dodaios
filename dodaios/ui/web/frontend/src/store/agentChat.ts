@@ -1,6 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
+import { readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatSnapshots";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 
@@ -262,63 +263,6 @@ export interface AgentChatStore {
   /** Tests and the socket: fold one event into the active timeline. */
   ingest: (event: AgentChatEvent) => void;
   disconnect: () => void;
-}
-
-/**
- * Where the id of the lead's one conversation is kept between starts, so the
- * front page opens it at once instead of waiting for `/api/agent-chat/lead`,
- * which answers slowly while the backend is busy starting up (seen 1.1 s).
- * The route still answers and corrects a stale id.
- */
-const LEAD_SESSION_KEY = "jarvis.agentChat.leadSession.v1";
-
-export function readLeadSessionId(): string | null {
-  try {
-    return window.localStorage.getItem(LEAD_SESSION_KEY) || null;
-  } catch {
-    return null; // storage blocked: wait for the route
-  }
-}
-
-function writeLeadSessionId(sessionId: string): void {
-  try {
-    window.localStorage.setItem(LEAD_SESSION_KEY, sessionId);
-  } catch {
-    /* storage blocked: the next start waits for the route */
-  }
-}
-
-/** Where the last catalog a surface read is kept between starts. */
-function catalogCacheKey(surface: AgentChatSurface): string {
-  return `jarvis.agentChat.catalog.${surface}.v1`;
-}
-
-interface CatalogSnapshot {
-  catalog: AgentChatCatalog;
-  connections: AgentConnectionRow[];
-}
-
-function readCatalogSnapshot(surface: AgentChatSurface): CatalogSnapshot | null {
-  try {
-    const raw = window.localStorage.getItem(catalogCacheKey(surface));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CatalogSnapshot>;
-    if (!parsed.catalog || !Array.isArray(parsed.catalog.providers)) return null;
-    return {
-      catalog: parsed.catalog,
-      connections: Array.isArray(parsed.connections) ? parsed.connections : [],
-    };
-  } catch {
-    return null; // storage blocked or a damaged copy — wait for the route
-  }
-}
-
-function writeCatalogSnapshot(surface: AgentChatSurface, snapshot: CatalogSnapshot): void {
-  try {
-    window.localStorage.setItem(catalogCacheKey(surface), JSON.stringify(snapshot));
-  } catch {
-    /* storage blocked or full — the next start just waits for the route */
-  }
 }
 
 function errorText(err: unknown): string {
@@ -1092,7 +1036,9 @@ export function createAgentChatStore(
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) { // A refused pick goes back to what the thread runs.
             if (get().activeSessionId === sid && patchRevisions.get(sid) === revision) {
-              set((s) => ({ lastError: errorText(err), draft: s.activeSession ? draftFromSession(s.activeSession) : s.draft }));
+              const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+              set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
+              if (back) writeDraft(DRAFT_KEY, back);
             }
           } finally {
             if (patchRevisions.get(sid) === revision) {
@@ -1303,6 +1249,7 @@ export function createAgentChatStore(
             }
           }
           const sid = lane.sessionId;
+          await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           // A message sent right after Stop waits for the stopped turn to unwind.
           await stopping.get(sid);
           await passDevinGates(get().sessions.find((row) => row.session_id === sid));
