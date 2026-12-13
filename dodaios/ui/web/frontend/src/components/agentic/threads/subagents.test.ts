@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TextBlock, type ToolBlock, type TurnItem } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
-import { isSpawnTool, listSubagents, mergeDiscovered, modelName, subagentCounts, subagentPath, subagentTurn, type DiscoveredAgent } from "./subagents";
+import { isSpawnTool, listSubagents, mergeDiscovered, modelName, subagentCounts, subagentPath, subagentTimeline, subagentTurn, type DiscoveredAgent } from "./subagents";
 
 let seq = 0;
 const ev = (kind: string, payload: Record<string, unknown>, ts = 1000 + seq): AgentChatEvent =>
@@ -285,6 +285,25 @@ describe("sub-agents the CLI filed on its own", () => {
     expect(second.status).toBe("done");
     expect(second.summary).toBe("All checked.");
     expect(second.blocks).toHaveLength(2);
+  });
+
+  it("renders a sub-agent's prompt as a normal user message ahead of its turn", () => {
+    const [entry] = listSubagents([turnOf([...claudeRun(), ...finished()])]);
+    const timeline = subagentTimeline(entry);
+    expect(timeline.map((item) => item.type)).toEqual(["user", "turn"]);
+    expect(timeline[0].type === "user" && timeline[0].text).toBe("Run echo");
+  });
+
+  it("upgrades a stopped spawn to done when its discovered rollout finished cleanly", () => {
+    const turn = turnOf([
+      ev("turn_started", { turn_id: "t1", provider: "openai-codex" }, 1000),
+      ev("subagent_started", { turn_id: "t1", agent_id: "item_3", thread_id: "child-1", background: true }, 1500),
+      ev("turn_finished", { turn_id: "t1", status: "done" }, 7000),
+    ]);
+    expect(listSubagents([turn])[0].status).toBe("stopped");
+    const [merged] = listSubagents(mergeDiscovered([turn], [discovered({ status: "done" })], "root"));
+    expect(merged.status).toBe("done");
+    expect(merged.streamed).toBe(true);
   });
 });
 

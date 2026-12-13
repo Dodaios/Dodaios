@@ -127,13 +127,20 @@ describe("thread sub-agents", () => {
     expect(screen.queryByTestId("thread-subagent-dock")).toBeNull();
   });
 
-  it("opens with the task it was given and a way back", () => {
+  it("opens with a compact breadcrumb header and a way back", () => {
     const [entry] = listSubagents([turn([spawn("a1")])]);
     const onOpen = vi.fn();
     render(<SubagentHeader entry={entry} path={[entry]} onOpen={onOpen} />);
-    expect(screen.getByRole("region", { name: "Task" }).textContent).toContain("Find where tokens are checked.");
+    expect(screen.getByTestId("thread-subagent-header").textContent).toContain("Explore the auth code");
     fireEvent.click(screen.getByTestId("thread-subagent-back"));
     expect(onOpen).toHaveBeenCalledWith(null);
+  });
+
+  it("hides the unstreamed notice when the runner discovers transcripts on disk", () => {
+    const block: ToolBlock = { kind: "tool", callId: "c1", name: "spawn_agent", input: { description: "Campus" }, output: null, isError: false, durationMs: null, approval: null, startedMs: 1 };
+    const [entry] = listSubagents([turn([block], "running")]);
+    render(<SubagentHeader entry={entry} path={[entry]} onOpen={() => {}} canDiscover />);
+    expect(screen.queryByTestId("thread-subagent-unstreamed")).toBeNull();
   });
 
   it("says so when the CLI reports only the task and the answer", () => {
