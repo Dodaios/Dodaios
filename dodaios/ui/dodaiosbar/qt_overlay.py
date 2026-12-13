@@ -417,6 +417,7 @@ class QtJarvisBarOverlay:
         size_scale: float = 1.0,
         follow_cursor_monitor: bool = True,
     ) -> None:
+        self._chat_expanded = False
         self._persistent_flag = bool(persistent)
         self._accent = accent
         self._opacity = max(0.2, min(1.0, float(opacity)))
@@ -899,10 +900,17 @@ class QtJarvisBarOverlay:
         self._static_tick_key = None
         self._static_tick_count = 0
 
+    def chat_anchor(self) -> dict[str, int]:
+        return renderer.chat_anchor(self._x, self._y, self._prompt_mode)
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        self._enqueue_if_started(self._sync_visibility_ui)
+
     def _sync_visibility_ui(self) -> None:
         if self._window is None:
             return
-        if self._desired_visible and not self._startup_gated:
+        if self._desired_visible and not self._startup_gated and not self._chat_expanded:
             self._do_show_ui()
         else:
             self._set_hovered_ui(False)
@@ -959,7 +967,7 @@ class QtJarvisBarOverlay:
         window.raise_()
 
     def _z_order_guard_ui(self) -> None:
-        if self._desired_visible:
+        if self._desired_visible and not self._chat_expanded:
             self._reconcile_dynamic_position_ui()
             self._raise_ui()
 
@@ -1550,7 +1558,7 @@ class QtJarvisBarOverlay:
         if action == "talk":
             self._call_ring_started_t = time.perf_counter()
         if action == "compose":
-            self._invoke_callback(self._on_compose or self._on_show_window, "compose")
+            self._invoke_callback(self._on_compose, "compose")
         elif action == "speaker":
             self._invoke_callback(self._on_speaker_toggle, "speaker-toggle")
         elif action == "mute":

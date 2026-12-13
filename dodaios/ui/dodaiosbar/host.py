@@ -112,8 +112,10 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         # no change here. The surface re-validates against the one canonical
         # tuple (``dodaios.ui.dodaiosbar.modes.MODES``).
         _call(surface, "show", str(msg.get("mode", "listen")))
-    elif op == "hide":
-        _call(surface, "hide")
+    elif op in ("hide", "release_startup_gate", "reassert_z_order", "hide_comment"):
+        _call(surface, op)
+    elif op == "chat_expanded":
+        _call(surface, "set_chat_expanded", bool(msg.get("expanded")))
     elif op == "set_level":
         _deliver_level(surface, msg)
     elif op == "set_muted":
@@ -135,10 +137,6 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         # Live flag flip — the same plain attribute write the in-process
         # set_bar_persistent path performs (no Tk marshal needed).
         surface._persistent = bool(msg.get("enabled", True))  # noqa: SLF001
-    elif op == "release_startup_gate":
-        _call(surface, "release_startup_gate")
-    elif op == "reassert_z_order":
-        _call(surface, "reassert_z_order")
     elif op == "play_animation":
         _call(
             surface,
@@ -155,8 +153,6 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
             str(msg.get("text", "")),
             int(msg.get("duration_ms", 30000)),
         )
-    elif op == "hide_comment":
-        _call(surface, "hide_comment")
     elif op == "set_style":
         # The orb window keeps the voice orb whatever style is named. The bar
         # has no styles, so there the op degrades to the no-op _call() logs.
@@ -424,9 +420,13 @@ def _wire_surface_events(surface: Any) -> None:
         lambda kind, payload: emit("feedback", kind=kind, payload=payload),
     )
     _call(surface, "set_on_show_window", lambda: emit("show_window"))
-    # The bar's pen: raising the window (and the new chat) happens in the
-    # parent, where the bus and the window live.
-    _call(surface, "set_on_compose", lambda: emit("compose"))
+
+    # The parent owns the chat window and the event bus.
+    def compose() -> None:
+        anchor = getattr(surface, "chat_anchor", None)
+        emit("compose", anchor=anchor() if callable(anchor) else None)
+
+    _call(surface, "set_on_compose", compose)
     _wire_drop_forwarding()
 
 

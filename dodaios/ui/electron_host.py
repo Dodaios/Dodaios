@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,7 @@ class ElectronDesktopHost:
         self._lock = threading.RLock()
         self._ready = threading.Event()
         self._ready_error = ""
+        self.on_chat_visibility: Callable[[bool], None] | None = None
         self._closed = False
         self._stdout_thread: threading.Thread | None = None
         self._stderr_thread: threading.Thread | None = None
@@ -205,6 +207,11 @@ class ElectronDesktopHost:
                 self._control_url = str(payload.get("control_url") or "")
                 self._cdp_url = str(payload.get("cdp_url") or "")
                 self._ready.set()
+            elif kind == "chat_visibility" and self.on_chat_visibility:
+                try:
+                    self.on_chat_visibility(payload.get("visible") is True)
+                except (OSError, RuntimeError):
+                    log.exception("Could not switch between the bar and its chat")
             elif kind == "error":
                 self._ready_error = str(payload.get("error") or "Electron shell error")
                 log.warning("Electron shell reported error: %s", self._ready_error)
@@ -259,11 +266,29 @@ class ElectronDesktopHost:
 
     # ---- DesktopApp shell contract -----------------------------------------
 
+    def _repeatable_window_request(
+        self, method: str, path: str, body: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Retry only window reads and idempotent show requests after a lost socket.
+
+        Windows can abort an idle keep-alive connection on the first click
+        (WSAECONNABORTED, 10053). The transport discards the failed connection
+        before returning, so a second call uses a fresh one. Never replay a
+        toggle, close, or navigation to new content.
+        """
+        result = self._rpc(method, path, body)
+        if not result.get("ok") and result.get("reason") in {
+            "ConnectionAbortedError", "ConnectionResetError", "RemoteDisconnected",
+            "BrokenPipeError", "TimeoutError", "URLError",
+        }:
+            return self._rpc(method, path, body)
+        return result
+
     def focus_window(self) -> dict[str, Any]:
-        return self._rpc("POST", "/window/focus", {})
+        return self._repeatable_window_request("POST", "/window/focus", {})
 
     def window_chrome_snapshot(self) -> dict[str, Any]:
-        res = self._rpc("GET", "/window/chrome")
+        res = self._repeatable_window_request("GET", "/window/chrome")
         if not res.get("ok"):
             return {"ok": False, "frameless": False, "controls": "none", "shell": "electron"}
         return res
@@ -278,16 +303,17 @@ class ElectronDesktopHost:
         return self._rpc("POST", "/window/fullscreen", {"enabled": bool(enabled)})
 
     def open_detached_window(
-        self, view: str, *, title: str = "", url_path: str = ""
+        self, view: str, *, title: str = "", url_path: str = "",
+        anchor: dict[str, int] | None = None,
     ) -> dict[str, Any]:
-        return self._rpc(
-            "POST",
-            "/window/detach",
-            {"view": view, "title": title, "url_path": url_path},
-        )
+        body = {"view": view, "title": title, "url_path": url_path, "anchor": anchor}
+        if view == "quick-chat":
+            # The shell focuses an existing bar chat without reloading its draft.
+            return self._repeatable_window_request("POST", "/window/detach", body)
+        return self._rpc("POST", "/window/detach", body)
 
     def detached_views_snapshot(self) -> list[str]:
-        res = self._rpc("GET", "/window/detached")
+        res = self._repeatable_window_request("GET", "/window/detached")
         views = res.get("views")
         return [str(v) for v in views] if isinstance(views, list) else []
 
