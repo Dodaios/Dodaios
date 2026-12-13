@@ -8,6 +8,7 @@ from dodaios.core.speech_sync import (
     DEFAULT_WEIGHT_PER_S,
     AudioAnchoredCuePlanner,
     PlaybackCursorTracker,
+    combine_said_and_heard,
     merge_live_user_transcript,
     pcm16_first_audible_ms,
     spoken_utf16_for_elapsed,
@@ -92,6 +93,14 @@ def test_spoken_utf16_handles_surrogate_pairs_and_onset():
     text = "Hi 😀 there"
     assert spoken_utf16_for_elapsed(text, 0.01) == utf16_len("Hi")
     assert spoken_utf16_for_elapsed(text, 2.0) == utf16_len(text)
+
+
+def test_window_offsets_survive_expanding_unicode_case_folds():
+    prefix = "Groß, Straße, "  # i18n-allow: speech with expanding letters
+    before = prefix + "send it on Friday"
+    revision = "send it on Tuesday"
+    assert merge_live_user_transcript(before, "…" + revision) == prefix + revision
+    assert combine_said_and_heard(before, revision) == prefix + revision
 
 
 def test_merge_live_user_transcript_covers_sliding_cumulative_and_chunk_modes():

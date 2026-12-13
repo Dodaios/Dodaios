@@ -429,6 +429,61 @@ def ensure_cuda_libraries_findable() -> None:
         return
 
 
+def _single_window_model(base: Any) -> Any:
+    """Reuse the language detector's encoder output for the same audio window.
+
+    Some faster-whisper versions encode the first 30 s twice in auto mode.
+    Compare the actual padded features before reuse. No assumption about
+    padding, clipping, VAD, or the number of detection windows is needed.
+    """
+    if not isinstance(base, type) or not callable(getattr(base, "encode", None)):
+        return base
+
+    class WindowModel(base):
+        _first_encoding: tuple[np.ndarray, Any] | None = None
+        _capture_encoding = False
+
+        def detect_language(self, *args: Any, **kwargs: Any) -> Any:
+            features = kwargs.get("features")
+            if (self._capture_encoding and isinstance(features, np.ndarray)
+                    and features.ndim == 2 and features.shape[1] > 1):
+                # The decoder counts the last spectrogram column as the
+                # endpoint. Give detection that same span. All audio and
+                # the original features still go to the transcription pass.
+                kwargs["features"] = features[:, :-1]
+            return super().detect_language(*args, **kwargs)
+
+        def encode(self, features: np.ndarray, *args: Any, **kwargs: Any) -> Any:
+            cached, self._first_encoding = self._first_encoding, None
+            capture, self._capture_encoding = self._capture_encoding, False
+            if args or kwargs or not isinstance(features, np.ndarray):
+                return super().encode(features, *args, **kwargs)
+            if cached is not None:
+                previous, encoded = cached
+                if previous.dtype == features.dtype and np.array_equal(previous, features):
+                    return encoded
+            result = super().encode(features)
+            if capture:
+                self._first_encoding = (features.copy(), result)
+            return result
+
+    return WindowModel
+
+
+@contextlib.contextmanager
+def _first_window(model: Any, detect: bool) -> Iterator[None]:
+    """Keep the optimization strictly inside one locked, lazy decode."""
+    if not detect or not hasattr(model, "_capture_encoding"):
+        yield
+        return
+    model._capture_encoding = True
+    try:
+        yield
+    finally:
+        model._capture_encoding = False
+        model._first_encoding = None
+
+
 def _new_whisper_model(
     model_name: str, device: str, compute_type: str, cpu_threads: int = 0
 ) -> Any:
@@ -457,6 +512,7 @@ def _new_whisper_model(
     with inference_only_import_shield():
         from faster_whisper import WhisperModel
 
+    model_class = _single_window_model(WhisperModel)
     # Preserve the requested precision. Relative int8/float16 performance and
     # memory use vary across GPUs; one host's benchmark is not a safe default.
     kwargs: dict[str, Any] = {"device": device, "compute_type": compute_type}
@@ -469,7 +525,7 @@ def _new_whisper_model(
     # the machine boots faster than its network comes up. Only a genuine cache
     # miss goes online.
     try:
-        return WhisperModel(model_name, local_files_only=True, **kwargs)
+        return model_class(model_name, local_files_only=True, **kwargs)
     except OSError as exc:
         # huggingface_hub raises LocalEntryNotFoundError (a FileNotFoundError)
         # on a cache miss; engine/CUDA build failures are RuntimeError and
@@ -479,7 +535,7 @@ def _new_whisper_model(
             model_name,
             exc.__class__.__name__,
         )
-    return WhisperModel(model_name, **kwargs)
+    return model_class(model_name, **kwargs)
 
 
 # --- Boot-time wake-model prefetch (TTU iteration 10) -----------------------
@@ -1003,23 +1059,19 @@ class FasterWhisperProvider:
             decode_opts: dict[str, Any] = {}
             if self._temperature is not None:
                 decode_opts["temperature"] = self._temperature
-            segments_iter, info = model.transcribe(
-                audio_np,
-                language=effective_lang,
-                beam_size=self._beam_size,
-                vad_filter=self._vad_filter,
-                condition_on_previous_text=False,
-                **decode_opts,
-                # Echo-confirm support: the caller may run one UNPRIMED pass
-                # over the same audio to tell a genuine wake from the prompt
-                # echoing back on noise (2026-07-02 ghost activations).
-                initial_prompt=(
-                    None if ignore_initial_prompt else self._initial_prompt
-                ),
-                no_speech_threshold=self._no_speech_threshold,
-            )
-            # segments_iter is a generator — iterating over it materializes it
-            segments = list(segments_iter)
+            with _first_window(model, effective_lang is None):
+                segments_iter, info = model.transcribe(
+                    audio_np,
+                    language=effective_lang,
+                    beam_size=self._beam_size,
+                    vad_filter=self._vad_filter,
+                    condition_on_previous_text=False,
+                    **decode_opts,
+                    # Echo confirmation compares an unprimed decode on the same audio.
+                    initial_prompt=None if ignore_initial_prompt else self._initial_prompt,
+                    no_speech_threshold=self._no_speech_threshold,
+                )
+                segments = list(segments_iter)
         finally:
             lock.release()
         text = "".join(s.text for s in segments).strip()

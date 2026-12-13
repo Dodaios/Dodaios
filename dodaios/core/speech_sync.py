@@ -151,6 +151,18 @@ def strip_leading_ellipsis(text: str) -> tuple[bool, str]:
     return False, clean
 
 
+def _aligned_case(text: str) -> str:
+    """Keep one character per source position when comparing splice offsets.
+
+    Unicode case folding can expand a single letter. Using a folded index to
+    slice the original string then duplicates letters at a sliding boundary.
+    """
+    folded = text.casefold()
+    if len(folded) == len(text):
+        return folded
+    return "".join(c if len(lower := c.lower()) != 1 else lower for c in text)
+
+
 def merge_heard(accumulated: str, incoming: str) -> str:
     """Stitch single-line sliding status-row transcripts into one full paragraph."""
     ellipsized, body = strip_leading_ellipsis(incoming)
@@ -166,8 +178,8 @@ def merge_heard(accumulated: str, incoming: str) -> str:
 
     window_start = max(0, len(accumulated) - max(len(body) * 2, 140))
     tail = accumulated[window_start:]
-    tail_low = tail.casefold()
-    body_low = body.casefold()
+    tail_low = _aligned_case(tail)
+    body_low = _aligned_case(body)
 
     min_prefix = min(len(body_low), 6)
     for k in range(len(body_low), min_prefix - 1, -1):
@@ -200,8 +212,8 @@ def combine_said_and_heard(said: str, heard: str) -> str:
     if said.casefold().startswith(heard.casefold()):
         return said
     window_start = max(0, len(said) - max(len(heard) * 2, 140))
-    tail_low = said[window_start:].casefold()
-    heard_low = heard.casefold()
+    tail_low = _aligned_case(said[window_start:])
+    heard_low = _aligned_case(heard)
     min_prefix = min(len(heard_low), 8)
     for k in range(len(heard_low), min_prefix - 1, -1):
         pos = tail_low.rfind(heard_low[:k])

@@ -52,6 +52,11 @@ def test_dictionary_failure_keeps_the_words(monkeypatch):
     assert user_words("Git Hub") == "Git Hub"
 
 
+def test_explicit_user_model_spelling_wins(glossary):
+    glossary.add("GPT 5,12")
+    assert user_words("GPT 5,12") == "GPT 5,12"
+
+
 async def test_user_display_and_archived_turn_use_one_pass_and_keep_the_answer():
     events = []
 
@@ -83,23 +88,31 @@ async def test_status_repaints_wake_the_reader_and_keep_revised_sliding_windows(
     screen.active = True
     observed = []
 
+    async def publish(event):
+        observed.append(event.text)
+
+    captions = CallCaptions(publish, "call")
+
     async def draw(state):
         frame = f"\x1b[1;1H\x1b[2K● Live 00:11 · {state} · f6 mute · esc hang up"
         screen.reply(frame)
         await screen.output("", frame)
 
     async def words(heard, _line, _answer):
-        observed.append(heard)
+        await captions.show(heard, "", "")
         if len(observed) == 1:
             await draw("You: …working copy on Git Hub")
 
     follow = asyncio.create_task(_follow(screen, None, words=words))
     try:
         await asyncio.sleep(0)
-        await draw("You: Check the working copy on Friday")
+        await draw("You: Groß, check the working copy on Friday")  # i18n-allow: speech
         for _ in range(3):
             await asyncio.sleep(0)
-        assert observed == ["Check the working copy on Friday", "Check the working copy on Git Hub"]
+        assert observed == [
+            "Groß, check the working copy on Friday",  # i18n-allow: speech
+            "Groß, check the working copy on GitHub",  # i18n-allow: speech
+        ]
         await draw("thinking")
         assert not screen.heard
         await draw("You: Start again")

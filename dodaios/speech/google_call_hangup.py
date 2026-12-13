@@ -83,14 +83,6 @@ class GoogleCallHangup:
         self, heard: str, line: str, answer: str, *, desk: Any,
     ) -> None:
         """Process one caption update from the Google client with host hang-up control."""
-        # A repaint of the same answer must not first simulate an empty
-        # answer: that would open a new user turn on every streamed token.
-        if self._same_answer(line, answer):
-            if desk is None or not desk._suppress_answer:
-                await self._captions.show(
-                    heard, line, answer, timed=desk is not None and desk.carries,
-                )
-            return
         timed = desk is not None and desk.carries
         clean_line = " ".join(line.split())
         has_answer = bool(" ".join(answer.split()))
@@ -125,12 +117,6 @@ class GoogleCallHangup:
             await self._captions.show_answer(turn_index, answer, timed=timed)
         if heard and self._captions._answered:
             await self._captions.show_heard(heard, said=clean_line)
-
-    def _same_answer(self, line: str, answer: str) -> bool:
-        return bool(
-            answer.strip() and self._captions._answered and self._captions._said
-            and self._last_observed == (len(self._captions._said) - 1, " ".join(line.split()))
-        )
 
     def _is_same_armed_request(self, clean_line: str) -> bool:
         return (

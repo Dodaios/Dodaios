@@ -337,8 +337,7 @@ class _Screen:
         word = live[1]
         heard = re.match(r"^(?:listening\s*·\s*)?you:\s*(.*)$", word, re.I)
         if heard:
-            self.state = "listening"
-            self.heard = _status_words(self.heard, heard.group(1).strip())
+            self.state, self.heard = "listening", heard.group(1).strip()
         elif word.lower() in _STATES:
             self.state, self.heard = word.lower(), ""
 
@@ -430,27 +429,6 @@ class _Screen:
         self.finished.set()
         self.repainted.set()
         self.exited.set()
-
-
-def _status_words(previous: str, incoming: str) -> str:
-    """Keep the start of a line when the client scrolls its left edge away.
-
-    Only join an explicitly elided window with a reliable overlap. The new
-    window can revise its end, including names. A fresh snapshot replaces it.
-    """
-    if not previous or not incoming.startswith(("…", "...")):
-        return incoming
-    body = incoming.removeprefix("…").removeprefix("...").lstrip()
-    if not body:
-        return previous
-    # The terminal is 120 columns. A repeated phrase should anchor to the
-    # last occurrence in the visible tail, never to an earlier sentence.
-    tail = previous[-120:]
-    for size in range(min(len(body), len(tail)), 7, -1):
-        offset = tail.rfind(body[:size])
-        if offset >= 0:
-            return (previous[:len(previous) - len(tail) + offset] + body)[-32000:]
-    return incoming
 
 
 @asynccontextmanager
