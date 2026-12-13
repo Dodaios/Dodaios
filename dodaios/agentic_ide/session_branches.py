@@ -170,7 +170,7 @@ def _created_in(run: ToolRun, folder: str) -> Iterator[CreatedBranch]:
     """The branches one call may have created, confirmed where its result says so."""
     candidates = [
         created
-        for command in commands(run, folder)
+        for command in commands(run, folder, looking_for="git")
         for created in created_by_command(command.text, command.folder)
     ]
     names = set(_CREATED.findall(run.output))
@@ -249,7 +249,7 @@ _PATH_KEYS = ("file_path", "filePath", "notebook_path", "path", "Path", "TargetF
 
 def _written_in(run: ToolRun, folder: str) -> Iterator[str]:
     """The folders one call changed."""
-    for command in commands(run, folder):
+    for command in commands(run, folder, looking_for="git"):
         yield from written_by_command(command.text, command.folder)
     if run.tool in _FILE_TOOLS:
         target = next(

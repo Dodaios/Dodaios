@@ -182,6 +182,8 @@ class BackendBoot:
 
     def start_prefetch(self) -> None:
         """Warm independent audio devices and TTS imports off the boot path."""
+        if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
+            return
         from dodaios.speech.warmup_prefetch import start_tts_import_prefetch
 
         start_tts_import_prefetch()
@@ -354,6 +356,7 @@ class BackendBoot:
         # Local desktop run: the user IS at this machine, so reveal/open-with-
         # default-app target their own desktop. Enable the native file actions.
         server.app.state.native_file_actions = True
+        self.bootstrap.set_desktop_config(server.cfg)
 
     def setup_brain(self) -> None:
         """Deferred brain build: holder, ready event and the background builder."""

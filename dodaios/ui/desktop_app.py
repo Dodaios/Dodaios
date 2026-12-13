@@ -2932,6 +2932,15 @@ class DesktopApp:
                 )
             last_completed = time.monotonic()
 
+    def _release_voice_boot_waiters(self) -> None:
+        """Skip the wake timeout if no detector will ever send a ready signal."""
+        from dodaios.core import runtime_refs
+
+        gate = getattr(self, "_wake_model_loaded", None)
+        if gate is not None:
+            gate.set()
+        runtime_refs.signal_wake_model_ready()
+
     async def _start_speech_and_orb(
         self,
         loop: asyncio.AbstractEventLoop,
@@ -2956,6 +2965,7 @@ class DesktopApp:
         if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
             from loguru import logger
 
+            self._release_voice_boot_waiters()
             logger.info("Voice stack disabled via JARVIS_VOICE=0.")
             return
 
@@ -3370,6 +3380,7 @@ class DesktopApp:
         except Exception as exc:  # noqa: BLE001
             from loguru import logger
 
+            self._release_voice_boot_waiters()
             # FAIL-LOUD (2026-05-28 "Hey Jarvis silently dead" incident): a
             # fatal speech-pipeline init crash used to degrade to a SILENT
             # warning, so voice went dead with no signal at all. Degrading is
