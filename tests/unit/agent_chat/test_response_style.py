@@ -1,5 +1,6 @@
 """Human-facing chat runners share the reporting policy; voice keeps spoken rules."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -81,8 +82,12 @@ def test_plan_mode_keeps_its_read_only_contract(tmp_path: Path) -> None:
 def test_both_voice_personas_include_reporting_without_losing_spoken_rules() -> None:
     for prompt in (load_persona_prompt(), load_compact_persona_prompt()):
         assert "REPORTING RESULTS" in prompt
-        assert "SPOKEN" in prompt
-        assert "spell every number" in prompt
+        assert "SPOKEN OUTPUT (voice turns):" in prompt
+        spoken = prompt.split("SPOKEN OUTPUT (voice turns):", 1)[1].split("\n\n", 1)[0]
+        # Both singular and plural wording must retain all spoken quantities.
+        assert re.search(r"\bspell (?:every )?numbers?, dates?, times? and units?\b", spoken)
+        assert "without Markdown, lists, emojis or dashes" in spoken
+        assert re.search(r"never read URLs, paths or raw (?:tool )?output aloud", spoken)
 
 
 @pytest.mark.parametrize("briefed", [True, False])

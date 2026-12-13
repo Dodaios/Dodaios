@@ -289,7 +289,7 @@ def authorize_key_command(public_key: str) -> str:
     keys = "~/.ssh/authorized_keys"
     return (
         f"umask 077 && mkdir -p ~/.ssh && touch {keys} && "
-        f"(grep -qxF {quoted} {keys} || "
+        f"(grep -qxF -e {quoted} -e \"$(printf '%s\\r' {quoted})\" {keys} || "
         f'{{ if [ -s {keys} ] && [ -n "$(tail -c 1 {keys})" ]; then echo >> {keys}; fi; '
         f"printf '%s\\n' {quoted} >> {keys}; }}) && "
         f"chmod 700 ~/.ssh && chmod 600 {keys}"

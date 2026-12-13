@@ -32,7 +32,7 @@
 
 - [ ] Resolve PR #2 failures without bypassing gates or protected voice policy.
 - [ ] Merge using a merge commit; retain installed commit d2b135b17 as an ancestor.
-- [ ] Back up installation refs and preserve local config-soll.json and bin/ edits.
+- [ ] Back up installation references and preserve all local configuration and helper files.
 - [ ] Repair the detached installation and origin/main fetch mapping after checks pass.
 - [ ] Fast-forward the existing app, build its frontend and use its protected restart flow.
 - [ ] Record live orchestration evidence and all remaining integration limitations.
@@ -125,3 +125,11 @@ Modify: the existing job/permission integration points identified by Task 1.
 - Completed CI logs also expose failures in recovery event assertions, spoken
   prompt rules, shared prompt expectations, route ordering, signature fixtures
   and Windows key authorization. These remain unresolved; Task 0 is not complete.
+- 2026-12-13: User approved targeted repairs. Recovery and spoken-rule tests now
+  check their intended behavior; signature fixtures use independent HMAC values.
+  The shared briefing boundary handles current and legacy policy wording, and
+  the route snapshot resolves lazy routers to actual endpoints. A Linux CRLF
+  key-duplication bug was reproduced and fixed without rewriting existing keys.
+  Combined affected and orchestration tests: 206 passed. The original Windows CI
+  key failure was not reproduced locally; failure diagnostics were added. Remote
+  CI and installed-app delivery are still required before Task 0 is complete.

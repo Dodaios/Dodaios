@@ -11,6 +11,8 @@ single authoritative output-language decision still reaches the CLI model.
 """
 from __future__ import annotations
 
+import pytest
+
 from dodaios.plugins.brain.cli_prompt_context import (
     extract_reply_language_directive,
     render_cli_standing_instructions,
@@ -236,7 +238,8 @@ def test_society_briefing_survives_all_cli_brains() -> None:
         assert "REPLY LANGUAGE" in prompt, provider
 
 
-def test_society_sandbox_briefing_survives_cli_flattening() -> None:
+@pytest.mark.parametrize("tool_call", ["a tool call", "a verified tool call"])
+def test_society_sandbox_briefing_survives_cli_flattening(tool_call: str) -> None:
     from dodaios.core.protocols import BrainMessage, BrainRequest
     from dodaios.plugins.brain.cli_prompt_context import extract_society_briefing
 
@@ -246,7 +249,7 @@ def test_society_sandbox_briefing_survives_cli_flattening() -> None:
     )
     system = (
         f"{briefing}\n\n"
-        "Never claim an action or result unless a tool call in this turn returned it;\n\n"
+        f"Never claim an action or result unless {tool_call} in this turn returned it;\n\n"
         f"{_MANDATORY}"
     )
     assert extract_society_briefing(system) == briefing
@@ -257,6 +260,7 @@ def test_society_sandbox_briefing_survives_cli_flattening() -> None:
     prompt = _render_cli_brain_prompt("codex", req)
     assert "Execution environment: isolated Linux code sandbox" in prompt
     assert "one to three short sentences" not in prompt
+    assert "Never claim an action or result" not in prompt
 
 
 def test_render_structured_prompt_preserves_multiturn_assistant_messages() -> None:

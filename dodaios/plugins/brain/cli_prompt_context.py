@@ -94,9 +94,7 @@ _IDENTITY_MAX_CHARS = 600
 SOCIETY_HEAD_PREFIX = "## You are "
 SOCIETY_SANDBOX_MARKER = "\nExecution environment: isolated Linux code sandbox"
 SOCIETY_FALLBACK_PREFIX = "Your private agent context is unavailable; do not invent it."
-_CORE_CONTRACT_PREFIX = (
-    "Never claim an action or result unless a tool call in this turn returned it;"
-)
+_CORE_CONTRACT_PREFIX = "Never claim an action or result unless "
 _SOCIETY_MAX_CHARS = 24_000
 _CLI_SOCIETY_BOUNDARY = (
     "Reply directly as this agent from the briefing and conversation below. "

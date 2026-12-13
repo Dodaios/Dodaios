@@ -738,7 +738,12 @@ async def test_recovery_preserves_context_and_waits_for_new_input(ledger, monkey
     )
     assert session._tools.accepting
     assert session._reconnect_attempts == 0
-    assert sent[-1]["start_ms"] == 11
+    # Tool declarations may refresh after the UI transcript is delivered.
+    transcripts = [event for event in sent if event.get("type") == "transcript"]
+    assert len(transcripts) == 1
+    assert transcripts[0]["role"] == "user"
+    assert transcripts[0]["text"] == "continue"
+    assert (transcripts[0]["start_ms"], transcripts[0]["end_ms"]) == (11, 21)
     await session.end()
 
 
