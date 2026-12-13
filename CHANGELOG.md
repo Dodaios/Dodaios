@@ -11,6 +11,14 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.0.1] — 2026-12-13
+
+### Fixed
+
+- Reduce recognition backlog and preserve long spoken turns (#2480)
+
+---
+
 ## [7.0.0] — 2026-12-13
 
 ### Upgrade notes
