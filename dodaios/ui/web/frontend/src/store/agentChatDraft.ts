@@ -1,4 +1,5 @@
 import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
+import { onLadder } from "@/lib/effortLadder";
 
 export interface ComposerDraft {
   provider: string;
@@ -78,6 +79,44 @@ export function draftFromSession(session: AgentChatSession): ComposerDraft {
     computerId: session.computer_id ?? "",
     cloudRepo: session.cloud_repo ?? "",
     cloudBranch: session.cloud_branch ?? "",
+  };
+}
+
+/** The provider fields the permission fold reads — a catalog row or a joined option. */
+export interface PermissionLadderSource {
+  permission_modes?: readonly { id: string }[];
+  default_permission_mode?: string;
+}
+
+/**
+ * A permission pick the provider's ladder does not offer — a vendor word
+ * carried over from another runner (a handover, a restored session, an old
+ * draft) — snaps to the row's default, the same fold the catalog settle
+ * applies, so the picker never shows a stance the runner cannot take (a
+ * Devin thread must never wear another CLI's "full-access"). Plan is the
+ * composer's own switch and passes through untouched.
+ */
+export function foldPermissionMode(mode: string, provider: PermissionLadderSource | null | undefined): string {
+  if (mode === "plan") return mode;
+  const ids = (provider?.permission_modes ?? []).map((entry) => entry.id);
+  return onLadder(mode, ids, provider?.default_permission_mode ?? "");
+}
+
+/** The mode Build returns to: a foreign pick drops to none rather than riding onto the new runner. */
+export function foldBuildMode(mode: string, provider: PermissionLadderSource | null | undefined): string {
+  if (!mode || mode === "plan") return mode;
+  const ids = (provider?.permission_modes ?? []).map((entry) => entry.id).filter((id) => id !== "plan");
+  return onLadder(mode, ids, "");
+}
+
+/** A seat read back into the draft keeps only the permission picks its provider's ladder offers. */
+export function foldDraftPermissions<T extends Pick<ComposerDraft, "permissionMode" | "buildMode">>(
+  draft: T, provider: PermissionLadderSource | null | undefined,
+): T {
+  return {
+    ...draft,
+    permissionMode: foldPermissionMode(draft.permissionMode, provider),
+    buildMode: foldBuildMode(draft.buildMode, provider),
   };
 }
 

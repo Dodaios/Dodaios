@@ -93,7 +93,7 @@ it("opens every folder that has threads until the person shuts it, and remembers
   expect(ids(screen.getByTestId("thread-project-p2"), "thread-row-")).toEqual(["busy", "asks"]);
 });
 
-it("shows twenty threads of a folder, the rest behind Show more, and cuts a long title with the full one on hover", () => {
+it("folds a folder's threads in stages — three, five, fifteen, all — and cuts a long title with the full one on hover", () => {
   const long = "A very long thread title that would never fit into a sidebar row of any sensible width at all";
   useThreadChatStore.setState({ sessions: [
     session("long", long, "p1", 1),
@@ -101,14 +101,18 @@ it("shows twenty threads of a folder, the rest behind Show more, and cuts a long
   ] });
   render(<ThreadTree />);
   const folder = screen.getByTestId("thread-project-p1");
-  expect(ids(folder, "thread-row-")).toHaveLength(20);
+  expect(ids(folder, "thread-row-")).toHaveLength(3);
   const title = within(screen.getByTestId("thread-row-long")).getByText(long);
   expect(title.className).toContain("truncate");
   expect(title.getAttribute("title")).toBe(long);
-  fireEvent.click(within(folder).getByText("Show 21 more"));
+  fireEvent.click(within(folder).getByText("Show 38 more"));
+  expect(ids(folder, "thread-row-")).toHaveLength(5);
+  fireEvent.click(within(folder).getByText("Show 36 more"));
+  expect(ids(folder, "thread-row-")).toHaveLength(15);
+  fireEvent.click(within(folder).getByText("Show 26 more"));
   expect(ids(folder, "thread-row-")).toHaveLength(41);
   fireEvent.click(within(folder).getByText("Show less"));
-  expect(ids(folder, "thread-row-")).toHaveLength(20);
+  expect(ids(folder, "thread-row-")).toHaveLength(3);
 });
 
 it("shows on each row what the thread is doing, from the session itself", () => {

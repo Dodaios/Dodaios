@@ -96,6 +96,9 @@ it("drops chats before or after each other across dates and persists the resulti
   act(() => useThreadChatStore.setState({
     sessions: [session("new", 0), session("first", -1), session("second", 1), session("third", 2)],
   }));
+  // Four threads fold at three until "Show more" opens the next stage.
+  expect(rows()).toEqual(["new", "second", "third"]);
+  fireEvent.click(within(screen.getByTestId("thread-project-p1")).getByText("Show 1 more"));
   expect(rows()).toEqual(["new", "second", "third", "first"]);
 });
 

@@ -1,5 +1,8 @@
 import { type CSSProperties, useEffect, useState } from "react";
 
+import { PetFigure } from "@/components/pets/PetFigure";
+import { useActivePet } from "@/hooks/usePets";
+
 /**
  * The boot splash, as React renders it.
  *
@@ -27,6 +30,18 @@ interface BootSplashProps {
 /** Where the static HTML's own creep animation leaves the line. */
 const HANDOFF_PROGRESS = 0.3;
 
+/**
+ * The mark's edge in CSS pixels — the same 96/64 the `.jbs-mark` rule picks
+ * (`max-height: 420px` shrinks it), so the pet fills the box on both.
+ */
+function useMarkSize(): number {
+  const [short] = useState(
+    () => typeof window !== "undefined" && typeof window.matchMedia === "function"
+      && window.matchMedia("(max-height: 420px)").matches,
+  );
+  return short ? 64 : 96;
+}
+
 export function BootSplash({
   name,
   status,
@@ -44,6 +59,13 @@ export function BootSplash({
     return () => cancelAnimationFrame(frame);
   }, [progress]);
 
+  // The person's own pet stands in for the emblem while the app loads — its
+  // idle row is the look-around hello. Until `/api/pets` answers (and in the
+  // static HTML phase before this component exists) the Gigi emblem stays,
+  // so the hand-off markup is identical and nothing flashes empty.
+  const pet = useActivePet();
+  const markSize = useMarkSize();
+
   return (
     <div
       id="jarvis-boot-splash"
@@ -55,7 +77,11 @@ export function BootSplash({
     >
       <div className="jbs-group">
         <div className="jbs-mark" aria-hidden="true">
-          <img src="/dodaios-gigi-256.png?v=hood" alt="" width={256} height={256} />
+          {pet ? (
+            <PetFigure pet={pet} state="idle" size={markSize} className="rounded-[24%]" />
+          ) : (
+            <img src="/dodaios-gigi-256.png?v=hood" alt="" width={256} height={256} />
+          )}
         </div>
         <div className="name">{name}</div>
         <div

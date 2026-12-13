@@ -39,8 +39,8 @@ import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThr
  * half a day on 2026-12-01 and taken out again: it said everything twice).
  */
 const EXPANSION_KEY = "jarvis.ide.threadExpansion.v2";
-/** Threads a project shows before "Show more": enough to fill a tall sidebar. */
-const FOLDED_COUNT = 20;
+/** Threads a project shows before "Show more", in stages: each click opens the next, the last shows all. */
+const FOLD_STAGES = [3, 5, 15] as const;
 /** How often the list asks for fresh session rows while a coding view is in the main area. */
 const POLL_MS = 4000;
 /** And while another page is: the rows only carry their marks then, so they are read less often. */
@@ -100,7 +100,8 @@ function saveExpansion(value: Record<string, boolean>): void {
  * click opens it in the main area, whatever was there.
  *
  * A project row opens and folds; open (as it is until the person shuts it) it
- * lists its own threads, newest activity first, twenty before "Show more",
+ * lists its own threads, newest activity first, three before "Show more"
+ * (then five, fifteen, all),
  * and its "+" starts a new thread in it. A thread dragged onto the thread
  * view opens side by side; dragged onto "Pinned", or with the pin on its row,
  * it is kept atop the list; from the row menu it is archived into a folded
@@ -144,7 +145,7 @@ export function ThreadTree() {
   const setThreadOrder = useIdeThreadsStore((state) => state.setThreadOrder);
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
   const [expansion, setExpansion] = useState(readExpansion);
-  const [showAll, setShowAll] = useState<Record<string, boolean>>({});
+  const [foldStage, setFoldStage] = useState<Record<string, number>>({});
   // A thread row is over "Pinned": dropped there, it is pinned.
   const [pinDrop, setPinDrop] = useState(false);
   const [renaming, setRenaming] = useState<{ sessionId: string; title: string; list: RowList } | null>(null);
@@ -576,7 +577,10 @@ export function ThreadTree() {
     const open = expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere);
     // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
-    const shown = showAll[project.id] ? inFolder : inFolder.slice(0, FOLDED_COUNT);
+    const stage = foldStage[project.id] ?? 0;
+    const foldLimit = stage >= FOLD_STAGES.length ? inFolder.length : FOLD_STAGES[stage];
+    const shown = inFolder.slice(0, foldLimit);
+    const hidden = inFolder.length - shown.length;
     const running = threads.filter((thread) => thread.running).length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
@@ -699,10 +703,10 @@ export function ThreadTree() {
         {shown.map((session, index) => threadRow(session, project, "project",
           manualOrder ? null : threadDayBreak(threadOrderMs(session), index > 0 ? threadOrderMs(shown[index - 1]) : null, locale),
           shown[index - 1], shown[index + 1]))}
-        {inFolder.length > FOLDED_COUNT && <button type="button"
-          onClick={() => setShowAll((current) => ({ ...current, [project.id]: !current[project.id] }))}
+        {inFolder.length > FOLD_STAGES[0] && (hidden > 0 || stage > 0) && <button type="button"
+          onClick={() => setFoldStage((current) => ({ ...current, [project.id]: hidden > 0 ? Math.min((current[project.id] ?? 0) + 1, FOLD_STAGES.length) : 0 }))}
           className={cn("flex min-h-[30px] items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
-          {showAll[project.id] ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: inFolder.length - FOLDED_COUNT })}
+          {hidden > 0 ? fill(t("ide_threads.show_more"), { count: hidden }) : t("ide_threads.show_less")}
         </button>}
         {threads.length === 0 && !draftHere && !teamDraftHere && <button type="button" onClick={() => newThread(project.id)}
           className={cn("flex min-h-[30px] items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>

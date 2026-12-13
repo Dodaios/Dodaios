@@ -4,6 +4,7 @@ import { fill, useT } from "@/i18n";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import { cn } from "@/lib/utils";
 import { createAgentChatStore } from "@/store/agentChat";
+import { foldDraftPermissions } from "@/store/agentChatDraft";
 import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
 import { PaneColumn } from "./PaneColumn";
 import { ThreadView } from "./ThreadView";
@@ -170,7 +171,10 @@ function SideColumn({ thread, onScreen }: { thread: SplitThread; onScreen: boole
       sessions: main.sessions,
       catalog: main.catalog,
       draft: row
-        ? { ...state.draft, provider: row.provider, model: row.model, effort: row.effort, permissionMode: row.permission_mode, cwd: row.cwd }
+        ? foldDraftPermissions(
+          { ...state.draft, provider: row.provider, model: row.model, effort: row.effort, permissionMode: row.permission_mode, cwd: row.cwd },
+          main.catalog?.providers.find((entry) => entry.id === row.provider) ?? null,
+        )
         : state.draft,
     }));
     return created;

@@ -1,5 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, foldDraftPermissions, foldPermissionMode, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatSnapshots";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
@@ -539,6 +539,15 @@ export function createAgentChatStore(
 
   const chatStore = create<AgentChatStore>((set, get) => {
     /**
+     * A seat read back into the draft keeps only the permission picks its
+     * provider's ladder offers: a mode stored under another runner (a
+     * handover, an old session) folds to the row's default instead of
+     * reaching the picker as a stance the runner cannot take.
+     */
+    const foldSeatDraft = (draft: ComposerDraft): ComposerDraft =>
+      foldDraftPermissions(draft, get().providerById(draft.provider));
+
+    /**
      * Drop the open session's socket and connect again from the last seq,
      * right now: no backoff, since something says the stream fell behind
      * (a silent socket, a poll that disagrees, the window coming back).
@@ -634,7 +643,7 @@ export function createAgentChatStore(
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
             timeline: { ...tl, sessionPatch: null },
             opening: false,
-            draft: draftFromSession(session),
+            draft: foldSeatDraft(draftFromSession(session)),
           });
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, get().draft);
           if (typeof session.running === "boolean") announceRunning(session.session_id, session.running);
@@ -889,7 +898,7 @@ export function createAgentChatStore(
             // socket snapshot arrives. The first row supplies its own seat.
             const opening = surface === "agent" && sid && !state.activeSession
               ? shared.find((row) => row.session_id === sid) : undefined;
-            if (opening) return { sessions: shared, activeSession: opening, draft: draftFromSession(opening) };
+            if (opening) return { sessions: shared, activeSession: opening, draft: foldSeatDraft(draftFromSession(opening)) };
             const active = state.activeSession && state.activeSession.session_id === sid
               ? align(state.activeSession)
               : state.activeSession;
@@ -958,7 +967,17 @@ export function createAgentChatStore(
         const st = get();
         const changesSelection = patch.provider !== undefined || patch.model !== undefined || patch.effort !== undefined;
         if (changesSelection) ++selectionRevision;
-        let draft: ComposerDraft = { ...st.draft, ...patch };
+        // A permission pick folds onto the ladder of the seat it lands on —
+        // the incoming provider's when the patch switches, the current one's
+        // otherwise — so a vendor word carried over never reaches the picker
+        // or the session payload.
+        const pickedMode = patch.permissionMode === undefined
+          ? undefined
+          : foldPermissionMode(
+            patch.permissionMode,
+            st.providerById(patch.provider && patch.provider !== st.draft.provider ? patch.provider : st.draft.provider),
+          );
+        let draft: ComposerDraft = { ...st.draft, ...patch, ...(pickedMode !== undefined ? { permissionMode: pickedMode } : {}) };
         // A provider change re-seats model / effort / permission on the new
         // provider's defaults unless the caller set them explicitly.
         if (patch.provider && patch.provider !== st.draft.provider) {
@@ -970,14 +989,14 @@ export function createAgentChatStore(
               accountId: patch.accountId ?? "",
               effort: patch.effort ?? p.default_effort,
               speed: patch.speed ?? "",
-              permissionMode: patch.permissionMode ?? p.default_permission_mode,
-              buildMode: patch.permissionMode ?? p.default_permission_mode,
+              permissionMode: pickedMode ?? p.default_permission_mode,
+              buildMode: pickedMode ?? p.default_permission_mode,
               ...clearUnsupportedCloud(draft, Boolean(p.cloud)),
             };
           }
           void get().loadModels(patch.provider);
-        } else if (patch.permissionMode && patch.permissionMode !== "plan") {
-          draft = { ...draft, buildMode: patch.permissionMode };
+        } else if (pickedMode && pickedMode !== "plan") {
+          draft = { ...draft, buildMode: pickedMode };
         }
         set({ draft });
         writeDraft(DRAFT_KEY, draft);
@@ -1024,7 +1043,7 @@ export function createAgentChatStore(
             set((s) => {
               const latest = patchRevisions.get(sid) === revision;
               const active = s.activeSessionId === sid && latest;
-              if (active) reconciledDraft = draftFromSession(session);
+              if (active) reconciledDraft = foldSeatDraft(draftFromSession(session));
               return {
                 activeSession: active ? session : s.activeSession,
                 draft: reconciledDraft ?? s.draft,
@@ -1036,7 +1055,7 @@ export function createAgentChatStore(
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) { // A refused pick goes back to what the thread runs.
             if (get().activeSessionId === sid && patchRevisions.get(sid) === revision) {
-              const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+              const back = get().activeSession?.session_id === sid ? foldSeatDraft(draftFromSession(get().activeSession!)) : null;
               set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
               if (back) writeDraft(DRAFT_KEY, back);
             }
@@ -1124,7 +1143,7 @@ export function createAgentChatStore(
           // A thread opened from the list already has a runner and model
           // before its transcript arrives. Never paint the previous seat.
           ...(surface === "agent" && {
-            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "" },
+            draft: row ? foldSeatDraft(draftFromSession(row)) : { ...prev.draft, provider: "", model: "" },
           }),
           timeline,
           opening: known === null,
@@ -1441,7 +1460,7 @@ export function createAgentChatStore(
         if (patch.timeline && tl.sessionPatch && session) {
           session = { ...session, ...tl.sessionPatch } as AgentChatSession;
           patch.activeSession = session;
-          patch.draft = draftFromSession(session);
+          patch.draft = foldSeatDraft(draftFromSession(session));
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, patch.draft);
         }
         const sid = st.activeSessionId;

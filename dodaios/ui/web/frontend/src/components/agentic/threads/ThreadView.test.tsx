@@ -894,16 +894,21 @@ describe("ThreadTree", () => {
     expect(mark("s3").queryByRole("img", { name: "Waiting for your answer" })).toBeNull();
   });
 
-  it("lists threads newest first and folds the rest behind Show more after 20", async () => {
+  it("lists threads newest first and folds the rest behind Show more in stages", async () => {
     // Stamps 0..22 in a shuffled order, so the list has to sort them itself.
     api.fetchAgentChatSessions.mockResolvedValue(Array.from({ length: 23 }, (_, index) =>
       sessionRow({ session_id: `s${index}`, cli_title: `Thread ${index}`, updated_ms: (index * 7) % 23 })));
     render(<ThreadTree />);
     const stamps = () => screen.queryAllByTestId(/^thread-row-s\d+$/)
       .map((row) => (Number(row.getAttribute("data-testid")?.slice("thread-row-s".length)) * 7) % 23);
-    await waitFor(() => expect(stamps()).toEqual(Array.from({ length: 20 }, (_, index) => 22 - index)));
-    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
-    expect(stamps()).toEqual(Array.from({ length: 23 }, (_, index) => 22 - index));
+    const all = Array.from({ length: 23 }, (_, index) => 22 - index);
+    await waitFor(() => expect(stamps()).toEqual(all.slice(0, 3)));
+    fireEvent.click(screen.getByRole("button", { name: "Show 20 more" }));
+    expect(stamps()).toEqual(all.slice(0, 5));
+    fireEvent.click(screen.getByRole("button", { name: "Show 18 more" }));
+    expect(stamps()).toEqual(all.slice(0, 15));
+    fireEvent.click(screen.getByRole("button", { name: "Show 8 more" }));
+    expect(stamps()).toEqual(all);
   });
 
   it("draws a day line where the threads cross into an earlier day, and none over today's", async () => {

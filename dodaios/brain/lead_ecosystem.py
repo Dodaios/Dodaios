@@ -30,6 +30,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "chat-workspace": ("agentic-ide-status",),
     "factory": ("GET /api/agent-chat/factory/orders",),
     "chats": ("GET /api/chats",),
+    "work-resume": ("GET /api/work-resume/summary",),
     "sessions": ("session-latest-turn", "GET /api/sessions"),
     "board": ("GET /api/board/personal/summary",),
     "costs": ("costs_summary",),
@@ -103,7 +104,9 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Jobs",
-        "everything you start gets a job id; read what became of it; multi-day work is a project",
+        "everything you start gets a job id; read what became of it; multi-day work is a project; "
+        "work-resume lists the fronts of work waiting to be picked up again",
+        sections=("work-resume",),
         reads=("work_board", "job_status", "await_jobs", "project"),
         acts=("delegate", "verify_delegate", "job_stop", "project"),
     ),

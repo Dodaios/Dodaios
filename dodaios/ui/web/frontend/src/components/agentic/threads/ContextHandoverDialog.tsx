@@ -7,6 +7,7 @@ import { effortLadder, snapEffort } from "@/lib/effortLadder";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { joinProviderOptions, type ComposerDraft } from "@/store/agentChat";
+import { foldBuildMode, foldPermissionMode } from "@/store/agentChatDraft";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { AgentModelPicker, EffortPicker, modelsOf } from "./ThreadPickers";
@@ -90,12 +91,14 @@ export function ContextHandoverDialog({
       model: targetModel,
       effort: targetEffort,
       speed: targetSpeed,
-      permissionMode: session.permission_mode,
-      buildMode: session.build_mode ?? "",
+      // The source thread's mode folds onto the TARGET's ladder: a word the
+      // new runner does not offer (another CLI's "full-access") never shows.
+      permissionMode: foldPermissionMode(session.permission_mode, pickedProvider),
+      buildMode: foldBuildMode(session.build_mode ?? "", pickedProvider),
       cwd: folder,
       computerId: "",
     }),
-    [targetProvider, targetModel, targetEffort, targetSpeed, session.permission_mode, session.build_mode, folder],
+    [targetProvider, targetModel, targetEffort, targetSpeed, session.permission_mode, session.build_mode, folder, pickedProvider],
   );
 
   const onPickModel = (nextProvider: string, nextModel: string) => {
@@ -131,6 +134,7 @@ export function ContextHandoverDialog({
         useIdeThreadsStore.getState().openThread(result.session_id, projectId);
       } else {
         // Keep the active column in sync even if the WebSocket frame lags slightly.
+        const resultProvider = providers.find((row) => row.id === result.provider) ?? null;
         chat.setState((state) => (
           state.activeSessionId === result.session_id
             ? {
@@ -141,8 +145,8 @@ export function ContextHandoverDialog({
                   model: result.model,
                   effort: result.effort,
                   speed: result.speed ?? "",
-                  permissionMode: result.permission_mode,
-                  buildMode: result.build_mode ?? "",
+                  permissionMode: foldPermissionMode(result.permission_mode, resultProvider),
+                  buildMode: foldBuildMode(result.build_mode ?? "", resultProvider),
                 },
               }
             : state
