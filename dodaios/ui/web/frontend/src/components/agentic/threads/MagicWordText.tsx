@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { splitMagicWords } from "@/lib/magicWords";
 import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { PULL_REQUEST_LOOK } from "./ThreadPullRequests";
-import { splitPullRequestLinks, type PullRequestMention, type PullRequestMentionSpan } from "./prMentions";
+import { splitPullRequestLinks, usePullRequestState, type PullRequestMention, type PullRequestMentionSpan } from "./prMentions";
 import type { MentionSpan } from "./threadMentions";
 
 /** The coding agent behind a mentioned thread, for its logo. */
@@ -97,14 +97,21 @@ export function MagicWordText({ text, magic = true, commands = [], mentions = []
   return <>{parts}</>;
 }
 
+/** One sent GitHub PR link pill, matching `PullRequestMentionPill` with its live GitHub state icon and colour. */
+function SentPullRequestChip({ label, url, repo, number }: { label: string; url: string; repo: string; number: number }) {
+  const state = usePullRequestState(repo, number);
+  const look = PULL_REQUEST_LOOK[state] ?? PULL_REQUEST_LOOK.open;
+  return <button type="button" data-testid={`sent-pr-link-${number}`} data-pr-state={state}
+    onClick={() => void openLinkInIdeBrowser(url)} title={`${repo} #${number}`}
+    className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md bg-foreground/[0.07] px-1.5 py-0.5 align-baseline text-[0.95em] leading-snug text-foreground ring-1 ring-inset ring-foreground/15 transition-colors hover:bg-foreground/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <GitHubIcon name={look.icon} width={13} height={13} className={cn("shrink-0", look.tone)} />
+    <span>{label}</span>
+  </button>;
+}
+
 /** Plain text with inline GitHub PR links rendered as clickable chips (for sent user bubbles). */
 export function SentTextWithPullRequests({ text, magic }: { text: string; magic: boolean }) {
   return <>{splitPullRequestLinks(text).map((chunk, i) => "url" in chunk
-    ? <button key={i} type="button" data-testid={`sent-pr-link-${chunk.number}`}
-        onClick={() => void openLinkInIdeBrowser(chunk.url)} title={`${chunk.repo} #${chunk.number}`}
-        className="mx-0.5 inline-flex items-center gap-1 rounded-md bg-foreground/[0.07] px-1.5 py-0.5 align-baseline text-[0.92em] text-foreground ring-1 ring-inset ring-foreground/15 transition-colors hover:bg-foreground/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <GitHubIcon name="git-pull-request" width={12} height={12} className="shrink-0 text-accent" />
-        <span>{chunk.label}</span>
-      </button>
+    ? <SentPullRequestChip key={i} label={chunk.label} url={chunk.url} repo={chunk.repo} number={chunk.number} />
     : <MagicWordText key={i} text={chunk.text} magic={magic} />)}</>;
 }

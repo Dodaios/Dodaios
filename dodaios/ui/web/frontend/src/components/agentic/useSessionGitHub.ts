@@ -2,6 +2,7 @@ import { translate } from "@/i18n";
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
+import { rememberPullRequestStates } from "./threads/prMentions";
 
 export interface SessionGitHubStatus {
   repo: string;
@@ -107,6 +108,16 @@ function start(workspaceId: string): Entry {
   const publish = (board: Board) => {
     entry.board = board;
     remembered.set(workspaceId, board);
+    const prs: { repo: string; number: number; state: PullRequestState }[] = [];
+    for (const status of Object.values(board.panes)) {
+      if (!status) continue;
+      for (const row of [status, ...(status.others ?? [])]) {
+        if (row.repo && row.number !== null && row.state !== "branch") {
+          prs.push({ repo: row.repo, number: row.number, state: row.state });
+        }
+      }
+    }
+    if (prs.length) rememberPullRequestStates(prs);
     entry.listeners.forEach((listener) => listener());
   };
   const unavailable = (reason: string) => {

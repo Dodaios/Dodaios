@@ -142,7 +142,7 @@ class AgentChatHostState:
     def deferred_approvals(self) -> DeferredApprovals:
         raise NotImplementedError
 
-    def ensure_remote_reattach(self, session_id: str, *, force: bool = False) -> bool:
+    async def ensure_remote_reattach(self, session_id: str, *, force: bool = False) -> bool:
         raise NotImplementedError
 
     def is_running(self, session_id: str) -> bool:

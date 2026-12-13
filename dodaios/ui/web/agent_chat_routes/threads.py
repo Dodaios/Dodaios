@@ -296,7 +296,7 @@ async def get_session(
         await close_orphans(svc, session_id)
     ensure = getattr(svc, "ensure_remote_reattach", None)
     if callable(ensure):
-        ensure(session_id)
+        await ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     fetch_tail = tail + 1 if tail is not None else None
@@ -317,7 +317,9 @@ async def get_session(
     return {"session": d, "events": events, "has_older": has_older}
 
 
-_SUBAGENT_DISCOVERY_INFLIGHT: dict[tuple[str, str, str], asyncio.Task[list[dict[str, Any]]]] = {}
+_SUBAGENT_DISCOVERY_INFLIGHT: dict[
+    tuple[str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+] = {}
 
 
 @router.get(
@@ -325,7 +327,12 @@ _SUBAGENT_DISCOVERY_INFLIGHT: dict[tuple[str, str, str], asyncio.Task[list[dict[
     summary="The sub-agents a coding agent spawned, read from the CLI's own session files",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
+async def list_subagents(
+    session_id: str,
+    request: Request,
+    summary: bool = False,
+    thread_id: str | None = None,
+) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
     CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
@@ -346,7 +353,8 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
-    key = (runner, parent, account)
+    target = (thread_id or "").strip()
+    key = (runner, parent, account, summary, target)
     task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
     if task is None or task.done():
 
@@ -354,7 +362,12 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
             # Reading session transcripts is file / SQLite work: off the event loop.
             discovered = await asyncio.to_thread(
                 lambda: discover_subagents(
-                    runner, parent, since_ms=since, account_id=account or None
+                    runner,
+                    parent,
+                    since_ms=since,
+                    account_id=account or None,
+                    include_events=not summary,
+                    thread_id=target or None,
                 )
             )
             return [agent.to_dict() for agent in discovered]

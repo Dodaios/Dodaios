@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TextBlock, type ToolBlock, type TurnItem } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
-import { isSpawnTool, listSubagents, mergeDiscovered, modelName, subagentCounts, subagentPath, subagentTimeline, subagentTurn, type DiscoveredAgent } from "./subagents";
+import { combineDiscoveredAgents, isSpawnTool, listSubagents, mergeDiscovered, modelName, subagentCounts, subagentPath, subagentTimeline, subagentTurn, type DiscoveredAgent } from "./subagents";
 
 let seq = 0;
 const ev = (kind: string, payload: Record<string, unknown>, ts = 1000 + seq): AgentChatEvent =>
@@ -304,6 +304,15 @@ describe("sub-agents the CLI filed on its own", () => {
     const [merged] = listSubagents(mergeDiscovered([turn], [discovered({ status: "done" })], "root"));
     expect(merged.status).toBe("done");
     expect(merged.streamed).toBe(true);
+  });
+
+  it("combines lightweight summaries with on-demand full transcripts", () => {
+    const summary = discovered({ status: "done", events: [] });
+    const full = discovered({ status: "done" });
+    const combined = combineDiscoveredAgents([summary], new Map([[full.thread_id, full]]));
+    expect(combined).toHaveLength(1);
+    expect(combined[0].events).toHaveLength(full.events.length);
+    expect(combined[0].status).toBe("done");
   });
 });
 

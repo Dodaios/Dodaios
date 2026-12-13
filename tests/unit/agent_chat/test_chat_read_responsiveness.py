@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -86,7 +88,9 @@ def test_open_and_poll_read_off_loop_and_load_only_the_requested_history():
             assert client.get(path + "?tail=1").json()["events"] == [notice]
             with client.websocket_connect(path + "/ws?after=2") as ws:
                 assert ws.receive_json()["events"] == [notice]
+        # One history read per transport. Reattachment reads only the turn marker.
         assert store.reads.count(("history", False)) == 2
+        assert store.reads.count(("turn", False)) == 2
         assert not any(on_loop for _, on_loop in store.reads)
     finally:
         store.close()
@@ -119,4 +123,30 @@ def test_turn_lookup_ignores_notices_and_respects_conversation_clears():
         store.append_event(sid, make_event("conversation_cleared", {}))
         assert store.latest_turn_event(sid) is None
     finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_reattach_does_not_replace_a_turn_started_during_the_read(monkeypatch):
+    store = AgentChatStore()
+    service = AgentChatService(store)
+    sid = _session(store)
+    entered, finish = threading.Event(), threading.Event()
+
+    def delayed_candidate(_sid: str) -> tuple[str, int, dict[str, Any]]:
+        entered.set()
+        assert finish.wait(3)
+        return "old", 123, {"kind": "cloud"}
+
+    monkeypatch.setattr(service, "_reattach_candidate", delayed_candidate)
+    opening = asyncio.create_task(service.ensure_remote_reattach(sid))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        newer = service._hold_for_reattach(sid, "new")
+        finish.set()
+        assert not await opening
+        assert service._running[sid] is newer
+    finally:
+        finish.set()
+        await opening
         store.close()

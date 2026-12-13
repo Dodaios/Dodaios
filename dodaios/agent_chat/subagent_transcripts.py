@@ -44,8 +44,18 @@ _MAX_OUTPUT: Final = 8000
 _MAX_ROLLOUT_CACHE: Final = 128
 #: Maximum rollout header entries cached across polls.
 _MAX_HEADER_CACHE: Final = 2048
+#: Maximum rollout summary entries cached across polls.
+_MAX_SUMMARY_CACHE: Final = 256
+#: Bytes read from the head/tail of a rollout in fast summary mode.
+_SUMMARY_WINDOW_BYTES: Final = 262_144
+#: Raw tool-output lines larger than this skip full JSON decoding (output is truncated anyway).
+_LARGE_OUTPUT_BYTES: Final = 65_536
 #: Raw byte markers for rollout lines that can affect sub-agent state or steps.
 _RELEVANT_LINE_MARKERS: Final = (b'"event_msg"', b'"response_item"', b'"turn_context"')
+_LARGE_OUTPUT_MARKERS: Final = (b'"custom_tool_call_output"', b'"function_call_output"')
+_CALL_ID_RE: Final = re.compile(rb'"call_id"\s*:\s*"([^"]+)"')
+_TIMESTAMP_RE: Final = re.compile(rb'"timestamp"\s*:\s*"([^"]+)"')
+_ORDINAL_RE: Final = re.compile(rb'"ordinal"\s*:\s*(\d+)')
 
 
 @dataclass
@@ -62,9 +72,20 @@ class _RolloutCacheEntry:
     events: list[dict[str, Any]]
 
 
+@dataclass(slots=True)
+class _SummaryCacheEntry:
+    size: int
+    mtime_ns: int
+    status: str
+    last_text: str
+    model: str
+    updated_ms: int
+
+
 _CACHE_LOCK: Final = threading.Lock()
 _HEADER_CACHE: OrderedDict[str, tuple[int, dict[str, Any] | None]] = OrderedDict()
 _ROLLOUT_CACHE: OrderedDict[str, _RolloutCacheEntry] = OrderedDict()
+_SUMMARY_CACHE: OrderedDict[str, _SummaryCacheEntry] = OrderedDict()
 
 
 def clear_rollout_cache() -> None:
@@ -72,6 +93,7 @@ def clear_rollout_cache() -> None:
     with _CACHE_LOCK:
         _HEADER_CACHE.clear()
         _ROLLOUT_CACHE.clear()
+        _SUMMARY_CACHE.clear()
 
 
 @dataclass(slots=True)
@@ -369,12 +391,51 @@ def _store_rollout_cache(key: str, entry: _RolloutCacheEntry) -> None:
             _ROLLOUT_CACHE.popitem(last=False)
 
 
+def _apply_event_msg(obj: dict[str, Any], state: _RolloutCacheEntry | _SummaryCacheEntry) -> None:
+    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
+    raw_event = obj.get("payload")
+    if not isinstance(raw_event, dict):
+        return
+    etype = str(raw_event.get("type") or "")
+    if etype == "task_started":
+        state.status = "running"
+    elif etype == "task_complete":
+        state.status = "done"
+        message = raw_event.get("last_agent_message")
+        if isinstance(message, str) and message.strip():
+            state.last_text = message
+    elif etype == "turn_aborted":
+        state.status = "stopped"
+    elif etype == "error":
+        state.status = "failed"
+        state.last_text = str(raw_event.get("message") or state.last_text)
+
+
+def _base_codex_agent(meta: dict[str, Any]) -> tuple[DiscoveredSubagent, dict[str, Any]]:
+    raw_payload = meta.get("payload")
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    parent_id, nickname, role, agent_path = _codex_subagent_meta(payload)
+    agent = DiscoveredSubagent(
+        thread_id=str(payload.get("id") or ""),
+        parent_thread_id=parent_id,
+        nickname=nickname,
+        role=role,
+        path=agent_path,
+        runner="codex-cli",
+        started_ms=_ms(payload.get("timestamp")) or _ms(meta.get("timestamp")),
+    )
+    return agent, payload
+
+
 def _apply_rollout_record(obj: dict[str, Any], state: _RolloutCacheEntry) -> None:
     ordinal = obj.get("ordinal")
     if isinstance(ordinal, int) and ordinal < state.start:
         return
-    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
     obj_type = obj.get("type")
+    if obj_type == "event_msg":
+        _apply_event_msg(obj, state)
+        return
+    state.updated_ms = max(state.updated_ms, _ms(obj.get("timestamp")))
     if obj_type == "turn_context":
         raw_ctx = obj.get("payload")
         ctx: dict[str, Any] = raw_ctx if isinstance(raw_ctx, dict) else {}
@@ -382,29 +443,44 @@ def _apply_rollout_record(obj: dict[str, Any], state: _RolloutCacheEntry) -> Non
         if ctx_model:
             state.model = ctx_model
         return
-    if obj_type == "event_msg":
-        raw_event = obj.get("payload")
-        event: dict[str, Any] = raw_event if isinstance(raw_event, dict) else {}
-        etype = str(event.get("type") or "")
-        if etype == "task_started":
-            state.status = "running"
-        elif etype == "task_complete":
-            state.status = "done"
-            message = event.get("last_agent_message")
-            if isinstance(message, str) and message.strip():
-                state.last_text = message
-        elif etype == "turn_aborted":
-            state.status = "stopped"
-        elif etype == "error":
-            state.status = "failed"
-            state.last_text = str(event.get("message") or state.last_text)
-        return
     if obj_type != "response_item":
         return
     for step in _step_events(obj, state.seen):
         if step["kind"] == "assistant_text":
             state.last_text = str(step["payload"]["text"])
         state.events.append(step)
+
+
+def _fast_large_tool_result(raw_line: bytes, state: _RolloutCacheEntry) -> bool:
+    """Fast-path huge tool-output lines (e.g. base64 screenshots) without full JSON decoding."""
+    if len(raw_line) <= _LARGE_OUTPUT_BYTES:
+        return False
+    head = raw_line[:1024]
+    if not any(marker in head for marker in _LARGE_OUTPUT_MARKERS):
+        return False
+    ord_match = _ORDINAL_RE.search(head)
+    if ord_match and int(ord_match.group(1)) < state.start:
+        return True
+    call_match = _CALL_ID_RE.search(head)
+    if not call_match:
+        return False
+    ts_match = _TIMESTAMP_RE.search(head)
+    stamp = _ms(ts_match.group(1).decode("utf-8", errors="replace")) if ts_match else 0
+    if stamp:
+        state.updated_ms = max(state.updated_ms, stamp)
+    event = make_event(
+        "tool_result",
+        {
+            "call_id": call_match.group(1).decode("utf-8", errors="replace"),
+            "output": "(large tool output)",
+            "is_error": False,
+            "duration_ms": None,
+        },
+    )
+    if stamp:
+        event["ts_ms"] = stamp
+    state.events.append(event)
+    return True
 
 
 def _parse_rollout_tail(path: Path, state: _RolloutCacheEntry) -> bool:
@@ -432,6 +508,8 @@ def _parse_rollout_tail(path: Path, state: _RolloutCacheEntry) -> bool:
                 continue
             if not any(marker in raw_line for marker in _RELEVANT_LINE_MARKERS):
                 continue
+            if _fast_large_tool_result(raw_line, state):
+                continue
             try:
                 obj = json.loads(raw_line.decode("utf-8", errors="replace"))
             except ValueError:  # a torn or partial transcript line is skipped
@@ -441,20 +519,99 @@ def _parse_rollout_tail(path: Path, state: _RolloutCacheEntry) -> bool:
     return True
 
 
+def _scan_summary_chunk(chunk: bytes, *, find_model: bool, state: _SummaryCacheEntry) -> None:
+    """Inspect a head/tail byte window for model and terminal/live status."""
+    for raw_line in chunk.splitlines():
+        if find_model and not state.model and b'"turn_context"' in raw_line:
+            try:
+                obj = json.loads(raw_line.decode("utf-8", errors="replace"))
+            except ValueError:  # a torn or partial transcript line is skipped
+                continue
+            raw_ctx = obj.get("payload") if isinstance(obj, dict) else None
+            if isinstance(raw_ctx, dict) and obj.get("type") == "turn_context":
+                state.model = str(raw_ctx.get("model") or "").strip()
+            continue
+        if b'"event_msg"' not in raw_line:
+            continue
+        try:
+            obj = json.loads(raw_line.decode("utf-8", errors="replace"))
+        except ValueError:  # a torn or partial transcript line is skipped
+            continue
+        if isinstance(obj, dict) and obj.get("type") == "event_msg":
+            _apply_event_msg(obj, state)
+
+
+def read_codex_subagent_summary(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
+    """Fast head+tail summary of a Codex sub-agent (status, model, last message, no events)."""
+    agent, _ = _base_codex_agent(meta)
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        log.debug("codex rollout unreadable %s: %s", path.name, exc)
+        return agent
+
+    key = str(path)
+    with _CACHE_LOCK:
+        full_hit = _ROLLOUT_CACHE.get(key)
+        if (
+            full_hit is not None
+            and full_hit.size == stat.st_size
+            and full_hit.mtime_ns == stat.st_mtime_ns
+        ):
+            agent.model = full_hit.model
+            agent.updated_ms = full_hit.updated_ms
+            agent.status = full_hit.status
+            agent.summary = full_hit.last_text
+            return agent
+        sum_hit = _SUMMARY_CACHE.get(key)
+        if (
+            sum_hit is not None
+            and sum_hit.size == stat.st_size
+            and sum_hit.mtime_ns == stat.st_mtime_ns
+        ):
+            _SUMMARY_CACHE.move_to_end(key)
+            agent.model = sum_hit.model
+            agent.updated_ms = sum_hit.updated_ms
+            agent.status = sum_hit.status
+            agent.summary = sum_hit.last_text
+            return agent
+
+    summary = _SummaryCacheEntry(
+        size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        status="running",
+        last_text="",
+        model="",
+        updated_ms=agent.started_ms,
+    )
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(min(stat.st_size, _SUMMARY_WINDOW_BYTES))
+            _scan_summary_chunk(head, find_model=True, state=summary)
+            if stat.st_size > _SUMMARY_WINDOW_BYTES:
+                handle.seek(max(0, stat.st_size - _SUMMARY_WINDOW_BYTES))
+                tail = handle.read()
+                _scan_summary_chunk(tail, find_model=False, state=summary)
+    except OSError as exc:
+        log.debug("codex rollout unreadable %s: %s", path.name, exc)
+        return agent
+
+    with _CACHE_LOCK:
+        _SUMMARY_CACHE[key] = summary
+        _SUMMARY_CACHE.move_to_end(key)
+        while len(_SUMMARY_CACHE) > _MAX_SUMMARY_CACHE:
+            _SUMMARY_CACHE.popitem(last=False)
+
+    agent.model = summary.model
+    agent.updated_ms = summary.updated_ms
+    agent.status = summary.status
+    agent.summary = summary.last_text
+    return agent
+
+
 def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
     """One sub-agent's own conversation and how it stands, from its rollout."""
-    raw_payload = meta.get("payload")
-    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
-    parent_id, nickname, role, agent_path = _codex_subagent_meta(payload)
-    agent = DiscoveredSubagent(
-        thread_id=str(payload.get("id") or ""),
-        parent_thread_id=parent_id,
-        nickname=nickname,
-        role=role,
-        path=agent_path,
-        runner="codex-cli",
-        started_ms=_ms(payload.get("timestamp")) or _ms(meta.get("timestamp")),
-    )
+    agent, payload = _base_codex_agent(meta)
     try:
         start = int(payload.get("subagent_history_start_ordinal") or 0)
     except (TypeError, ValueError):  # a missing or bad ordinal means read from the start
@@ -500,11 +657,17 @@ def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
 
 
 def codex_subagents(
-    parent_thread_id: str, *, since_ms: int, homes: list[Path] | None = None
+    parent_thread_id: str,
+    *,
+    since_ms: int,
+    homes: list[Path] | None = None,
+    include_events: bool = True,
+    thread_id: str | None = None,
 ) -> list[DiscoveredSubagent]:
     """Every sub-agent below ``parent_thread_id``, nested ones after their parent."""
     if not _THREAD_ID.match(parent_thread_id or ""):
         return []
+    target = (thread_id or "").strip()
     children: dict[str, list[tuple[Path, dict[str, Any]]]] = {}
     for path in _rollouts_since(homes if homes is not None else codex_homes(), since_ms):
         meta = _first_line(path)
@@ -515,14 +678,21 @@ def codex_subagents(
         if parent:
             children.setdefault(parent, []).append((path, meta))  # type: ignore[arg-type]
     out: list[DiscoveredSubagent] = []
+    reader = read_codex_subagent if include_events else read_codex_subagent_summary
 
-    def walk(thread_id: str, depth: int) -> None:
+    def walk(tid: str, depth: int) -> None:
         if depth > _MAX_DEPTH:
             return
-        for path, meta in sorted(children.get(thread_id, []), key=lambda row: row[0].name):
-            agent = read_codex_subagent(path, meta)
+        for path, meta in sorted(children.get(tid, []), key=lambda row: row[0].name):
+            raw_payload = meta.get("payload")
+            child_id = str(raw_payload.get("id") or "") if isinstance(raw_payload, dict) else ""
+            if target and child_id != target:
+                walk(child_id, depth + 1)
+                continue
+            agent = reader(path, meta)
             out.append(agent)
-            walk(agent.thread_id, depth + 1)
+            if not target:
+                walk(agent.thread_id, depth + 1)
 
     walk(parent_thread_id, 0)
     return out
@@ -534,24 +704,37 @@ def discover_subagents(
     *,
     since_ms: int = 0,
     account_id: str | None = None,
+    include_events: bool = True,
+    thread_id: str | None = None,
 ) -> list[DiscoveredSubagent]:
     """Discover sub-agents filed on disk for ``runner`` under ``vendor_session``."""
     if not vendor_session or not supports_subagent_discovery(runner):
         return []
     if runner == "codex-cli":
         return codex_subagents(
-            vendor_session, since_ms=since_ms, homes=codex_homes(account_id or None)
+            vendor_session,
+            since_ms=since_ms,
+            homes=codex_homes(account_id or None),
+            include_events=include_events,
+            thread_id=thread_id,
         )
     from dodaios.agent_chat import subagent_discovery
 
+    agents: list[DiscoveredSubagent] = []
     if runner == "agy-cli":
-        return subagent_discovery.agy_subagents(
+        agents = subagent_discovery.agy_subagents(
             vendor_session, roots=subagent_discovery.agy_roots(account_id or None)
         )
-    if runner == "opencode-cli":
-        return subagent_discovery.opencode_subagents(vendor_session)
-    if runner == "grok-cli":
-        return subagent_discovery.grok_subagents(
+    elif runner == "opencode-cli":
+        agents = subagent_discovery.opencode_subagents(vendor_session)
+    elif runner == "grok-cli":
+        agents = subagent_discovery.grok_subagents(
             vendor_session, homes=subagent_discovery.grok_homes(account_id or None)
         )
-    return []
+    target = (thread_id or "").strip()
+    if target:
+        agents = [agent for agent in agents if agent.thread_id == target]
+    if not include_events:
+        for agent in agents:
+            agent.events = []
+    return agents

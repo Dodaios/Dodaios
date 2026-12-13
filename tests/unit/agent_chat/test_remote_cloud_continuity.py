@@ -527,7 +527,7 @@ async def test_claude_cloud_reattach_retries_offline_and_wakes_on_open(
         await asyncio.wait_for(first_fail.wait(), timeout=5.0)
         # Network comes back and user opens the thread -> immediate wake!
         online["ok"] = True
-        assert svc.ensure_remote_reattach(session.session_id) is True
+        assert await svc.ensure_remote_reattach(session.session_id) is True
         await asyncio.wait_for(svc.wait_turn(session.session_id), timeout=5.0)
 
         events = store.list_events(session.session_id)
@@ -647,7 +647,7 @@ async def test_legacy_app_restarted_claude_cloud_turn_recovers_on_open(
     svc = AgentChatService(store, default_cwd=lambda *_: str(tmp_path))
     sub = svc.subscribe(session.session_id)
     try:
-        assert svc.ensure_remote_reattach(session.session_id) is True
+        assert await svc.ensure_remote_reattach(session.session_id) is True
         # Wait for background probe -> reopen -> resume -> finish.
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
@@ -1187,7 +1187,7 @@ async def test_legacy_app_restarted_codex_cloud_turn_recovers_on_open(
     svc = AgentChatService(store, default_cwd=lambda *_: str(tmp_path))
     sub = svc.subscribe(session.session_id)
     try:
-        assert svc.ensure_remote_reattach(session.session_id) is True
+        assert await svc.ensure_remote_reattach(session.session_id) is True
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
             if _terminal_status(store, session.session_id, "t_cdx_old") == "done":
@@ -1237,7 +1237,7 @@ def test_cloud_sync_route_triggers_remote_reattach(
 
     calls: list[tuple[str, bool]] = []
 
-    def _fake_ensure(sid: str, *, force: bool = False) -> bool:
+    async def _fake_ensure(sid: str, *, force: bool = False) -> bool:
         calls.append((sid, force))
         return True
 

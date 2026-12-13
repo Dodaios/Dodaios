@@ -833,7 +833,7 @@ describe("ThreadTree", () => {
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Fix login test")).toBeTruthy());
     const rows = own().getAllByTestId("thread-tree-subagent");
-    expect(rows.map((row) => row.textContent)).toEqual(["Explore the auth code", "Read the tests"]);
+    expect(rows.map((row) => row.textContent)).toEqual(["Explore the auth codeWorking", "Read the testsDone"]);
     expect(rows.map((row) => row.getAttribute("data-status"))).toEqual(["running", "done"]);
     expect(rows[1].style.paddingLeft).toBe("46px");
 
