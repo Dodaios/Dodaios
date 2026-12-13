@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -23,9 +23,10 @@ const RANK: Record<PullRequestState, number> = { queued: 0, open: 1, draft: 2, m
 
 /** Only a GitHub pull request link is opened from the card. */
 const PULL_URL = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+\/pull\/[1-9]\d*$/;
+const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 
 /** How long the card stays while the pointer travels from the symbol to it. */
-const CLOSE_DELAY_MS = 150;
+export const CLOSE_DELAY_MS = 150;
 const CARD_WIDTH = 360;
 /** Space between the symbol and the card, and between the card and the window's edge. */
 const CARD_GAP = 6;
@@ -73,6 +74,7 @@ export function pullRequestsOf(status: SessionGitHubStatus | null): ThreadPullRe
   const out: ThreadPullRequest[] = [];
   for (const row of [status, ...(status.others ?? [])]) {
     if (!row.owned || !row.published || row.number === null || row.state === "branch" || !(row.state in PULL_REQUEST_LOOK)) continue;
+    if (!REPO_NAME.test(row.repo)) continue;
     // A thread may open pull requests in several repositories, with the same number in each.
     const key = `${row.repo}#${row.number}`.toLowerCase();
     if (seen.has(key)) continue;
@@ -107,6 +109,53 @@ function PullRequestRow({ request, onOpen }: { request: ThreadPullRequest; onOpe
       </span>}
     </span>
   </button>;
+}
+
+/** The popover card shared by the sidebar row mark and header PR badges. */
+export function PullRequestCard({
+  requests,
+  position,
+  onOpen,
+  onMouseEnter,
+  onMouseLeave,
+  onKeyDown,
+  cardRef,
+  id,
+  testId,
+}: {
+  requests: ThreadPullRequest[];
+  position: CardPosition;
+  onOpen: (url: string) => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  cardRef?: Ref<HTMLDivElement>;
+  id?: string;
+  testId: string;
+}) {
+  const t = useT();
+  return createPortal(
+    <div
+      ref={cardRef}
+      id={id}
+      role="menu"
+      aria-label={t("ide_threads.pull_requests")}
+      data-testid={testId}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={onKeyDown}
+      style={{ ...position, width: CARD_WIDTH }}
+      className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+    >
+      {requests.map((request) => (
+        <PullRequestRow key={`${request.repo}#${request.number}`} request={request} onOpen={onOpen} />
+      ))}
+    </div>,
+    document.body,
+  );
 }
 
 /**
@@ -182,14 +231,14 @@ export function ThreadPullRequests({
       <GitHubIcon name={lead.icon} width={16} height={16} className="shrink-0" />
       {(requests.length > 1 || more) && <span>{requests.length}{more ? "+" : ""}</span>}
     </span>
-    {position && createPortal(<div ref={card} role="menu" aria-label={t("ide_threads.pull_requests")}
-      data-testid={`thread-pr-card-${sessionId}`}
-      onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      style={{ ...position, width: CARD_WIDTH }}
-      className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-      {requests.map((request) => <PullRequestRow key={`${request.repo}#${request.number}`} request={request} onOpen={open} />)}
-    </div>, document.body)}
+    {position && <PullRequestCard
+      cardRef={card}
+      testId={`thread-pr-card-${sessionId}`}
+      requests={requests}
+      position={position}
+      onOpen={open}
+      onMouseEnter={() => clearTimeout(timer.current)}
+      onMouseLeave={hide}
+    />}
   </>;
 }
