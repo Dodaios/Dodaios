@@ -12,9 +12,15 @@ from dodaios.plugins.wake.dodaios_provider import STRIDE, Detector, DodaiosWakeP
 FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "dodaios-wake.npz"
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def quiet_output(monkeypatch):
     monkeypatch.setattr(dodaios_provider, "_output_active", lambda: False)
+
+
+async def test_output_probe_works_on_detector_worker():
+    import asyncio
+
+    assert isinstance(await asyncio.to_thread(dodaios_provider._output_active), bool)
 
 
 async def test_playback_rejects_faint_copy_but_allows_speech(monkeypatch):
@@ -42,7 +48,7 @@ async def chunks(pcm):
 
 
 @pytest.mark.parametrize("gain", [0.005, 0.02, 0.25, 1, 2])
-async def test_quiet_and_normal_microphones_trigger_only_dodaios(gain):
+async def test_quiet_and_normal_microphones_trigger_only_dodaios(gain, quiet_output):
     provider = DodaiosWakeProvider()
     assert provider._model is None
     assert provider.supported_keywords == ("Dodaios",)

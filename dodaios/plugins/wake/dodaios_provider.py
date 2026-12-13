@@ -66,7 +66,7 @@ def _output_active() -> bool:
     """Sample only the default render peak, never the playback audio."""
     if sys.platform != "win32":
         return False
-    from ctypes import COMError
+    from _ctypes import COMError
 
     try:
         import comtypes
