@@ -94,6 +94,9 @@ def work(
     pending: bool = False,
 ) -> dict:
     """One review per coding session, even before GitHub is connected."""
+    from dataclasses import replace
+    from functools import lru_cache
+
     from dodaios.ui.web.agentic_ide_git_routes import (
         _pane_records,
         _thread_and_agent,
@@ -118,6 +121,9 @@ def work(
         record = match
     else:
         raise HTTPException(422, "invalid")
+    if record.events:
+        # Branch attribution, shared edits and checks use the same event snapshot.
+        record = replace(record, events=lru_cache(maxsize=1)(record.events))
     if file and not revision:
         raise HTTPException(422, "invalid")
     try:

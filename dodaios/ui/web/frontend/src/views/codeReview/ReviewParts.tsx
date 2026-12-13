@@ -141,9 +141,9 @@ export function LocalFiles({ work, card }: { work: Work; card: Card }) {
   if (!work.pending?.length && !work.files?.length) return <p className="cr-empty">{t("emptyFiles")}</p>;
   return <div className="cr-rows">
     {work.pending?.length ? <h3>{t("uncommitted")}</h3> : null}
-    {work.pending?.map((file) => <LocalPatch key={file.commit + ":" + file.path} file={file} card={card} work={work} pending/>)}
+    {work.pending?.map((file) => <LocalPatch key={(file.commit ?? "pending") + ":" + file.path} file={file} card={card} work={work} pending/>)}
     {work.pending?.length && work.files?.length ? <h3>{t("committed")}</h3> : null}
-    {work.files?.map((file) => <LocalPatch key={file.commit + ":" + file.path} file={file} card={card} work={work} pending={false}/>)}
+    {work.files?.map((file) => <LocalPatch key={(file.commit ?? "pending") + ":" + file.path} file={file} card={card} work={work} pending={false}/>)}
     {work.partial && <p>{t("limited")}</p>}
   </div>;
 }

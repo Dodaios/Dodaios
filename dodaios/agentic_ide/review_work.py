@@ -91,7 +91,7 @@ def in_main(root: Path, *revisions: str) -> bool | None:
     return None
 
 
-def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]], str, bool]:
+def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]], str]:
     """Bound the range by the branch creation, including after a local fast-forward.
 
     A shared checkout's complete history never stands in for an agent's work.
@@ -109,7 +109,7 @@ def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]]
             base = sha
             break
     if not base or not _SHA.fullmatch(base):
-        return [], "", False
+        return [], ""
     series = _text(
         root,
         "log",
@@ -135,7 +135,7 @@ def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]]
                 "timestamp": int(date),
             }
         )
-    return rows, base, False
+    return rows, base
 
 
 def _patch(root: Path, before: str, tip: str, path: str) -> dict[str, Any]:
@@ -223,6 +223,18 @@ def _shared_work(
         if revision != head or not dirty or not any(f.path == file for f in dirty.files):
             raise github_link.GitHubError("Unknown file.", code="stale")
         return asdict(git_changes.file_diff(root, file))
+    return _receipt_changes(root, ids, file, revision, head, dirty)
+
+
+def _receipt_changes(
+    root: Path,
+    ids: dict[str, int],
+    file: str,
+    revision: str,
+    head: str,
+    dirty: git_changes.WorkspaceChanges | None,
+) -> dict[str, Any]:
+    """Diff each confirmed commit against its parent, excluding intervening work."""
     commits = []
     files = []
     partial = bool(dirty and dirty.truncated)
@@ -283,7 +295,7 @@ def snapshot(
         return _shared_work(record, file, revision, pending)
     if revision and revision != tip:
         raise github_link.GitHubError("Revision changed.", code="stale")
-    commits, base, limited = _history(root, ref, max(record.started_at, branch.called_at))
+    commits, base = _history(root, ref, max(record.started_at, branch.called_at))
     files, more = branch_contents._files(root, f"{base}..{tip}") if commits else ([], False)
     checkout, dirty, unlisted = _uncommitted(root, ref)
     if file:
@@ -294,7 +306,7 @@ def snapshot(
         "commits": commits,
         "files": [asdict(item) for item in files],
         "pending": [asdict(item) for item in dirty],
-        "partial": limited or more or unlisted,
+        "partial": more or unlisted,
         "localMain": in_main(root, tip) if commits else None,
         "repo": github_link.bound_repository(root) or github_link.remote_repository(root),
     }
