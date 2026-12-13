@@ -170,6 +170,7 @@ export default function QuickChatWindow() {
       className="quick-chat"
       data-testid="quick-chat"
       data-browser={!hasEmbeddedDesktopBridge() ? "" : undefined}
+      data-native-frame={getElectronDesktopBridge() && /Windows NT/i.test(navigator.userAgent) ? "" : undefined}
       data-phase={phase}
       onAnimationEnd={(event) => {
         if (event.target === event.currentTarget && phase === "opening") setPhase("open");

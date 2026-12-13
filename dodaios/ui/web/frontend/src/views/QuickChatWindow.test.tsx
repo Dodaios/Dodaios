@@ -28,6 +28,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it.each([
+  ["Windows NT 10.0; Win64; x64", true, true],
+  ["Windows NT 10.0; Win64; x64", false, false],
+  ["Macintosh; Intel Mac OS X", true, false],
+  ["X11; Linux x86_64", true, false],
+] as const)("uses the system outline for %s with Electron=%s only when opaque", async (platform, desktop, native) => {
+  const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(`Mozilla/5.0 (${platform})`);
+  try {
+    embedded.mockReturnValue(desktop);
+    if (desktop) vi.stubGlobal("dodaiosDesktop", { shell: "electron", windowCommand: async () => ({ ok: true }) });
+    render(<QuickChatWindow />);
+    const chat = screen.getByTestId("quick-chat");
+    const check = () => expect(chat.hasAttribute("data-native-frame")).toBe(native);
+    check();
+    await act(() => vi.advanceTimersByTimeAsync(370));
+    check();
+    fireEvent.click(screen.getByTestId("collapse-chat"));
+    check();
+  } finally {
+    ua.mockRestore();
+  }
+});
+
 it("folds into the bar and keeps the original composer and unsent text", async () => {
   const { container } = render(<QuickChatWindow />);
   const field = screen.getByRole("textbox");

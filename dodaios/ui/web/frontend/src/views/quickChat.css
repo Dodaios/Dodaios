@@ -195,6 +195,21 @@ html:has(.quick-chat[data-browser]) {
   0%, 36% { opacity: 0; transform: translateY(6px); }
   100% { opacity: 1; transform: none; }
 }
+/* The opaque Windows window owns its outline and clips the client at
+   the system radius. A second inset mask would expose the window behind
+   it, including mid-transition. Keep the panel's one-pixel layout inset. */
+.quick-chat[data-native-frame] { border-radius: 0; }
+.quick-chat[data-native-frame] .quick-chat-panel {
+  border-color: transparent;
+  animation: none;
+}
+.quick-chat[data-native-frame]:is([data-phase="opening"], [data-phase="closing"]) {
+  animation-name: bar-fade;
+}
+@keyframes bar-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 @media (prefers-reduced-motion: reduce) {
   /* The global 1ms transition on inherited visibility can blur the composer
      just after the bar returns focus. Show the whole panel in one frame. */
