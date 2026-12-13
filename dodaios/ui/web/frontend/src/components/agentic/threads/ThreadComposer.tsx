@@ -382,7 +382,9 @@ export function ThreadComposer({
   const [dropCaret, setDropCaret] = useState<{ offset: number; left: number; top: number; height: number } | null>(null);
   const [mentionDrag, setMentionDrag] = useState(false);
   // A thread row or PR is being dragged somewhere in the app: the card says it takes it.
-  const carrying = useDraggedThread() !== null || useDraggedPullRequest() !== null;
+  const draggingThread = useDraggedThread();
+  const draggingPr = useDraggedPullRequest();
+  const carrying = draggingThread !== null || draggingPr !== null;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const magicRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
