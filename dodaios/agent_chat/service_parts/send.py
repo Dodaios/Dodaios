@@ -102,6 +102,7 @@ class _SendState:
     bus: Any = None
     lead_contract: bool = False
     lead_pre: Any = None
+    fast_ack: Any = None
     handle: TurnHandle = field(init=False)
 
 
@@ -771,6 +772,8 @@ class SendMixin(_HostBase):
             await self._send_make_handle(st)
         except BaseException as exc:
             try:
+                if st.fast_ack is not None:
+                    await st.fast_ack.close()
                 if st.turn_started_emitted:
                     await self._emit(
                         session_id,
@@ -1002,6 +1005,8 @@ class SendMixin(_HostBase):
                     spoken,
                     getattr(manager, "reply_language", "auto"),
                 )
+            # Run concurrently with recall, which can outlast the first visible update.
+            st.fast_ack = self._start_fast_ack(st)
             if (
                 st.runner != "brain"
                 and _s.supports_cli_runner(st.runner)
@@ -1085,7 +1090,7 @@ class SendMixin(_HostBase):
             if completion is not None
             else st.handle
         )
-        fast_ack = self._start_fast_ack(st)
+        fast_ack = st.fast_ack
         if fast_ack is not None:
             upstream_emit = run_handle.emit
 
@@ -1164,14 +1169,27 @@ class SendMixin(_HostBase):
         """Start a fast confirmation bubble for direct Dodaios Chat turns."""
         if not st.lead_contract or st.background_result:
             return None
-        from dodaios.agent_chat.fast_ack import FastAckGuard, should_fast_ack
+        from dodaios.agent_chat.fast_ack import (
+            FAST_ACK_BUDGET_MS,
+            SUBSCRIPTION_ACK_BUDGET_MS,
+            FastAckGuard,
+            should_fast_ack,
+            subscription_ack,
+        )
+        from dodaios.agent_chat.progress_caption import split_ack
 
         sample = st.display_text if st.display_text is not None else st.text
         if not should_fast_ack(sample):
             return None
         from dodaios.agent_chat.runner_brain import brain_manager
 
+        brain = brain_manager()
+        generate = subscription_ack(brain, st.session.provider, st.session.model, st.runner)
+
         async def _emit_ack(line: str) -> None:
+            caption, message = split_ack(line, st.output_language)
+            if not caption and not message:
+                return
             await self._emit(
                 st.session_id,
                 _s.make_event(
@@ -1179,8 +1197,9 @@ class SendMixin(_HostBase):
                     {
                         "turn_id": st.turn_id,
                         "message_id": f"fast-ack-{st.turn_id[:12]}",
-                        "text": line,
+                        "text": message,
                         "fast_ack": True,
+                        **({"progress_caption": caption} if caption else {}),
                     },
                 ),
             )
@@ -1190,7 +1209,9 @@ class SendMixin(_HostBase):
             language=st.output_language or "",
             emit_ack=_emit_ack,
             cancel_event=st.run.cancel,
-            brain=brain_manager(),
+            brain=brain,
+            ai_generate=generate,
+            budget_ms=SUBSCRIPTION_ACK_BUDGET_MS if generate else FAST_ACK_BUDGET_MS,
             agent_brand=self._assistant_name(),
         )
         guard.start()

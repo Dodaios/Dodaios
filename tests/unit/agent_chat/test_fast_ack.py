@@ -564,3 +564,51 @@ def test_side_thread_context_note_grounds_reply_in_shared_dodaios_chat() -> None
     assert "one Dodaios Chat" in note
     assert "cannot open a side thread separately" in note
     assert "Recent chat summary." in note
+
+
+async def test_subscription_ack_is_one_request_and_splits_the_public_caption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.agent_chat.fast_ack import subscription_ack
+    from dodaios.agent_chat.progress_caption import split_ack
+    from dodaios.brain.task_seats import subscription_seats
+
+    manager = SimpleNamespace(_config=SimpleNamespace())
+    fake = _FakeStreamingBrain(["[[progress:Compare fares]] I am checking the rail fares."])
+
+    async def resolve(config: Any, seat: Any, *, caller: str) -> Any:
+        assert config is manager._config
+        assert seat.model == "selected"
+        assert caller == "chat-fast-ack"
+        return fake
+
+    monkeypatch.setattr("dodaios.society.seat_brain.seat_brain", resolve)
+    provider, runner = next(iter(subscription_seats().values()))
+    assert subscription_ack(manager, provider, "selected", "api") is None
+    generate = subscription_ack(manager, provider, "selected", runner)
+    assert generate is not None
+    line = await compose_fast_ack_line(
+        "Compare rail fares", language="en", brain=manager, ai_generate=generate
+    )
+    assert split_ack(line, "en") == ("Compare fares", "I am checking the rail fares.")
+    assert len(fake.requests) == 1
+    assert "[[progress:" in (fake.requests[0].system or "")
+    assert not fake.requests[0].tools
+    assert split_ack("[[progress:input_token=abcd]] On it.", "en") == ("", "On it.")
+    assert split_ack("[[progress:unfinished", "en") == ("", "")
+    assert split_ack("Just a message.", "en") == ("", "Just a message.")
+
+
+async def test_action_suppresses_late_opening_caption() -> None:
+    calls: list[str] = []
+    guard = FastAckGuard(
+        text="Find the event",
+        emit_ack=lambda message: asyncio.sleep(0, result=calls.append(message)),
+        delay_s=0.01,
+        brain=_FakeStreamingBrain(["[[progress:Find event]] On it."]),
+    )
+    guard.start()
+    guard.on_event({"kind": "tool_call", "payload": {"name": "lookup"}})
+    await asyncio.sleep(0.03)
+    await guard.close()
+    assert not calls

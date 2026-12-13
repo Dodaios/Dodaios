@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { resolvePetAnimation, type PetState } from "@/lib/petStates";
 import type { Pet } from "@/lib/petsApi";
@@ -175,7 +175,9 @@ export function PetSprite({
   const swing = !activeAct && state === "talking";
   const drawable = animation !== null;
 
-  useEffect(() => {
+  // Reset the transform in the same commit as the sheet and row. A passive
+  // effect lets a shorter row paint once with the previous strip's offset.
+  useLayoutEffect(() => {
     const cell = cellRef.current;
     if (!cell || !drawable) return;
     let currentFrame = -1;
