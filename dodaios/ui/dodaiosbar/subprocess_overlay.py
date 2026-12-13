@@ -102,6 +102,8 @@ class SubprocessBarOverlay:
         size_scale: float = 1.0,
         follow_cursor_monitor: bool = True,
     ) -> None:
+        self._chat_expanded = False
+        self._chat_anchor: dict[str, int] | None = None
         self._persistent_flag = bool(persistent)
         self._accent = accent
         self._opacity = opacity
@@ -288,6 +290,13 @@ class SubprocessBarOverlay:
     def hide(self) -> None:
         self._visible = False
         self._send({"op": "hide"})
+
+    def chat_anchor(self) -> dict[str, int] | None:
+        return self._chat_anchor
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        self._send({"op": "chat_expanded", "expanded": expanded})
 
     def reassert_z_order(self) -> None:
         self._send({"op": "reassert_z_order"})
@@ -530,6 +539,8 @@ class SubprocessBarOverlay:
         OUTSIDE the init line — shown/hidden, mode, mute, last level — needs
         a dedicated re-send here.
         """
+        if getattr(self, "_chat_expanded", False):
+            self.set_chat_expanded(True)
         if self._visible:
             self._send({"op": "show", "mode": self._mode})
         else:
@@ -607,7 +618,8 @@ class SubprocessBarOverlay:
             elif event == "show_window":
                 self._notify(self._on_show_window)
             elif event == "compose":
-                callback = self._on_compose or self._on_show_window
+                self._chat_anchor = msg.get("anchor")
+                callback = self._on_compose
                 if callback is not None:
                     callback()
             elif event == "speaker_toggle":

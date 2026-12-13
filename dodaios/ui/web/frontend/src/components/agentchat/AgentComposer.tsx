@@ -32,6 +32,7 @@ import { useComposerDictation } from "@/components/agentchat/useComposerDictatio
 import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
+import { usePullRequestTextDrop } from "@/components/agentic/threads/prMentions";
 import { usePasteRescue } from "@/components/agentchat/usePasteRescue";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
@@ -260,15 +261,12 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     },
     [t],
   );
+  const { carryingPr, onDropPullRequest } = usePullRequestTextDrop({
+    fieldRef, inputRef: textareaRef, getText: () => readComposerDraft(store, activeSessionId).text, setText: setValue,
+  });
   const files = useChatAttachments(
-    {
-      sessionId: activeSessionId,
-      cwd: draft.cwd,
-      provider: draft.provider,
-      surface,
-    },
-    onAttachProblem,
-    { owner: store, key: activeSessionId ?? "" },
+    { sessionId: activeSessionId, cwd: draft.cwd, provider: draft.provider, surface },
+    onAttachProblem, { owner: store, key: activeSessionId ?? "" }, onDropPullRequest,
   );
   // A shortcut appshot parked for "the next message" joins this one.
   useAppshotClaim(files.attachFiles, surface === "jarvis", activeSessionId ?? "new");
@@ -838,7 +836,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         minimal
           ? "composer-pill"
           : "gap-2 rounded-2xl border border-border-strong bg-card p-3 shadow-rim focus-within:border-primary/40",
-        files.dragging && "border-primary/60",
+        files.dragging && "border-primary/60", carryingPr && "border-accent ring-2 ring-accent/25", files.prDragging && "ring-accent/50",
       )}
     >
       {files.dragging && (

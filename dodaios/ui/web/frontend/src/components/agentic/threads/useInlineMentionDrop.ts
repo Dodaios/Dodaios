@@ -16,6 +16,10 @@ import {
   type FileMention,
 } from "./fileMentions";
 
+import {
+  PR_DRAG_MIME, prepareDroppedPrMention, readPullRequestDrag, type PullRequestMention,
+} from "./prMentions";
+
 export interface InlineMentionDropOptions {
   threadKey: string;
   keyRef: RefObject<string>;
@@ -24,6 +28,8 @@ export interface InlineMentionDropOptions {
   setValue: (next: string) => void;
   mentions: readonly ThreadMention[];
   setMentions: (next: ThreadMention[]) => void;
+  prMentions: readonly PullRequestMention[];
+  setPrMentions: (next: PullRequestMention[]) => void;
   fileMentions: readonly FileMention[];
   setFileMentions: (next: FileMention[]) => void;
   setFileMentionsState: (next: FileMention[]) => void;
@@ -35,7 +41,7 @@ export interface InlineMentionDropOptions {
 }
 
 /**
- * Handles dragging a coding-agent thread row OR a chat-output file link into
+ * Handles dragging a thread, pull request or chat-output file link into
  * the thread composer: measures the live drop caret on the text mirror and
  * inserts `@<label>` right at the dropped offset.
  */
@@ -44,7 +50,7 @@ export function useInlineMentionDrop(opts: InlineMentionDropOptions) {
   const [mentionDrag, setMentionDrag] = useState(false);
 
   const carriesInline = (event: DragEvent<HTMLElement>) =>
-    event.dataTransfer.types.includes(THREAD_DRAG_MIME) || event.dataTransfer.types.includes(CHAT_FILE_DRAG_MIME);
+    [THREAD_DRAG_MIME, CHAT_FILE_DRAG_MIME, PR_DRAG_MIME].some(type => event.dataTransfer.types.includes(type));
 
   const offsetAt = (event: DragEvent<HTMLElement>): number | null => {
     const mirror = opts.magicRef.current;
@@ -98,13 +104,20 @@ export function useInlineMentionDrop(opts: InlineMentionDropOptions) {
     onDrop: (event: DragEvent<HTMLDivElement>) => {
       const isThread = event.dataTransfer.types.includes(THREAD_DRAG_MIME);
       const isFile = !isThread && event.dataTransfer.types.includes(CHAT_FILE_DRAG_MIME);
-      if (!isThread && !isFile) return;
+      const isPr = !isThread && !isFile && event.dataTransfer.types.includes(PR_DRAG_MIME);
+      if (!isThread && !isFile && !isPr) return;
       event.preventDefault();
       event.stopPropagation();
       const offset = dropCaret?.offset ?? offsetAt(event) ?? opts.value.length;
       endMentionDrag();
       let placed: { text: string; caret: number };
-      if (isFile) {
+      if (isPr) {
+        const payload = readPullRequestDrag(event.dataTransfer);
+        if (!payload) return;
+        const { mention, isNew } = prepareDroppedPrMention(payload, opts.prMentions);
+        placed = insertMention(opts.value, offset, mention.label);
+        if (isNew) opts.setPrMentions([...opts.prMentions, mention]);
+      } else if (isFile) {
         const payload = readChatFileDrag(event.dataTransfer);
         if (!payload) return;
         const key = opts.threadKey;

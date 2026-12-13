@@ -28,6 +28,10 @@ import { rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThread
 import { linksToMentions, mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
 import { draftFileMentions, fileMentionSpans, fileMentionsToLinks, linksToFileMentions, type FileMention } from "./fileMentions";
 import { useInlineMentionDrop } from "./useInlineMentionDrop";
+import {
+  draftPrMentions, linksToPullRequestMentions, prMentionSpans, prMentionsToLinks,
+  useDraggedPullRequest, type PullRequestMention,
+} from "./prMentions";
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
 import { ComposerBrowserAnnotationsStrip, useComposerBrowserAnnotations } from "./ComposerBrowserAnnotationsStrip";
 import { ComposerFileCommentsStrip, useComposerFileComments } from "./ComposerFileCommentsStrip";
@@ -381,11 +385,13 @@ export function ThreadComposer({
   const [starting, setStarting] = useState(false);
   const [mentions, setMentionsState] = useState<ThreadMention[]>(() => draftMentions.get(threadKey) ?? []);
   const [fileMentions, setFileMentionsState] = useState<FileMention[]>(() => draftFileMentions.get(threadKey) ?? []);
+  const [prMentions, setPrMentionsState] = useState<PullRequestMention[]>(() => draftPrMentions.get(threadKey) ?? []);
   const quotes = useComposerQuotesStore((state) => state.byTarget[threadKey] ?? NO_QUOTES);
   const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[threadKey] ?? 0);
   const lastQuoteFocus = useRef(quoteFocusNonce);
-  // A thread row is being dragged somewhere in the app: the card says it takes it.
-  const carrying = useDraggedThread() !== null;
+  const draggingThread = useDraggedThread();
+  const draggingPr = useDraggedPullRequest();
+  const carrying = draggingThread !== null || draggingPr !== null;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const magicRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -457,6 +463,12 @@ export function ThreadComposer({
     else draftFileMentions.delete(threadKey);
   }, [threadKey]);
 
+  const setPrMentions = useCallback((next: PullRequestMention[]) => {
+    setPrMentionsState(next);
+    if (next.length) draftPrMentions.set(threadKey, next);
+    else draftPrMentions.delete(threadKey);
+  }, [threadKey]);
+
   // The dictated words append to whatever the box holds when they land — in
   // the one composer that owns the dictation, never in a hidden one.
   const setDictated = useCallback((next: string | ((current: string) => string)) => {
@@ -470,6 +482,7 @@ export function ThreadComposer({
     setValueState(drafts.get(threadKey) ?? "");
     setMentionsState(draftMentions.get(threadKey) ?? []);
     setFileMentionsState(draftFileMentions.get(threadKey) ?? []);
+    setPrMentionsState(draftPrMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
   }, [threadKey]);
@@ -537,7 +550,8 @@ export function ThreadComposer({
   const commands = useMemo(() => typeahead.tokenSpans(value), [typeahead.tokenSpans, value]);
   const named = useMemo(() => mentionSpans(value, mentions), [value, mentions]);
   const namedFiles = useMemo(() => fileMentionSpans(value, fileMentions), [value, fileMentions]);
-  const allNamed = useMemo(() => [...named, ...namedFiles], [named, namedFiles]);
+  const namedPrs = useMemo(() => prMentionSpans(value, prMentions), [value, prMentions]);
+  const allNamed = useMemo(() => [...named, ...namedFiles, ...namedPrs], [named, namedFiles, namedPrs]);
   const agentOf = useMemo(() => {
     const map = new Map<string, { agent: string; label: string }>();
     for (const row of catalog?.providers ?? []) if (row.agent) map.set(row.id, { agent: row.agent, label: row.label });
@@ -554,6 +568,8 @@ export function ThreadComposer({
     fileMentions,
     setFileMentions,
     setFileMentionsState,
+    prMentions,
+    setPrMentions,
     allNamed,
     textareaRef,
     magicRef,
@@ -609,11 +625,12 @@ export function ThreadComposer({
     if (sentAnnotations.length > 0) useBrowserAnnotationsStore.getState().restoreBundles(key, sentAnnotations);
     if (sentFileComments.length > 0) useFileCommentsStore.getState().restoreComments(key, sentFileComments);
     if (!sentText) return;
-    // The thread and file links it was sent with stand as inline mentions again.
+    // The thread, file and PR links it was sent with stand as inline mentions again.
     const threadBack = linksToMentions(sentText, providerOfThread);
     const fileBack = linksToFileMentions(threadBack.text);
+    const prBack = linksToPullRequestMentions(fileBack.text);
     const current = drafts.get(key) ?? "";
-    const restored = current.trim() ? `${fileBack.text}\n${current}` : fileBack.text;
+    const restored = current.trim() ? `${prBack.text}\n${current}` : prBack.text;
     drafts.set(key, restored);
     const held = draftMentions.get(key) ?? [];
     const merged = [...held, ...threadBack.mentions.filter((row) => !held.some((old) => old.label === row.label))];
@@ -621,10 +638,14 @@ export function ThreadComposer({
     const heldFiles = draftFileMentions.get(key) ?? [];
     const mergedFiles = [...heldFiles, ...fileBack.files.filter((row) => !heldFiles.some((old) => old.label === row.label))];
     if (mergedFiles.length) draftFileMentions.set(key, mergedFiles);
+    const heldPrs = draftPrMentions.get(key) ?? [];
+    const mergedPrs = [...heldPrs, ...prBack.prs.filter((row) => !heldPrs.some((old) => old.label === row.label))];
+    if (mergedPrs.length) draftPrMentions.set(key, mergedPrs);
     if (key === keyRef.current) {
       setValueState(restored);
       setMentionsState(merged);
       setFileMentionsState(mergedFiles);
+      setPrMentionsState(mergedPrs);
     }
   }, []);
 
@@ -642,9 +663,12 @@ export function ThreadComposer({
     // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
-    const typedText = fileMentionsToLinks(
-      mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []),
-      draftFileMentions.get(threadKey) ?? [],
+    const typedText = prMentionsToLinks(
+      fileMentionsToLinks(
+        mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []),
+        draftFileMentions.get(threadKey) ?? [],
+      ),
+      draftPrMentions.get(threadKey) ?? [],
     );
     const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
     const pendingAnnotations = useBrowserAnnotationsStore.getState().byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS;
@@ -674,6 +698,7 @@ export function ThreadComposer({
     setValue("");
     setMentions([]);
     setFileMentions([]);
+    setPrMentions([]);
     setProblem("");
     if (running || busy) {
       // A message typed while the agent works waits for its answer and runs as
@@ -810,7 +835,7 @@ export function ThreadComposer({
       {mirrored && <div ref={magicRef} aria-hidden data-testid="thread-composer-magic"
         className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground",
           !ink && "text-transparent")}>
-        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} agentOf={agentOf} />{"​"}
+        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />{"​"}
       </div>}
       {dropCaret && <span aria-hidden data-testid="thread-mention-caret"
         className="pointer-events-none absolute z-10 w-0.5 rounded-full bg-accent"

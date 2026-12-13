@@ -34,7 +34,16 @@ from dodaios.core.config import DATA_DIR, JarvisConfig, load_config
 from dodaios.core.instance import current_instance
 from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure_standard_streams
 from dodaios.i18n import catalog as i18n_catalog
-from dodaios.ui.section_windows import section_window
+from dodaios.ui.section_windows import (
+    EDITOR_MIN_SIZE,
+    bar_anchor,
+    bind_bar_visibility,
+    detached_window_options,
+    detached_window_path,
+    detached_window_size,
+    section_window,
+    set_chat_expanded,
+)
 
 if TYPE_CHECKING:
     from dodaios.ui.desktop_background import BackgroundStatus
@@ -98,6 +107,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 DETACHABLE_VIEWS: dict[str, str] = {
     "appshot-editor": "Appshot Editor",
     "call-transcript": "Call Transcript",
+    "quick-chat": "Chat",
     # The Jarvis X annotation editor. Never a section of the main window: it
     # opens from a capture's thumbnail card or the library, always on one
     # item (``&item=<id>``), and ONE editor window is reused — opening another
@@ -992,27 +1002,6 @@ def window_restores_maximized(title: str) -> bool:
         return _placement_restores_maximized(hwnd, user32)
     except Exception:  # noqa: BLE001 - unknown state: restore as before
         return False
-
-
-def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int, int]:
-    """Opening size of a detached window.
-
-    The appshot editor opens in compact proportions: about two fifths of
-    the screen's width and a little under half its height, centred — a tool
-    window in front of the app, never one that looks like the app shrunk. It
-    never goes below the size its whole toolbar needs. Every other view keeps
-    the compact default.
-    """
-    if view != "appshot-editor" or not screen:
-        return 1100, 750
-    screen_w, screen_h = screen
-    width = min(screen_w, max(_EDITOR_MIN_SIZE[0], int(screen_w * 0.4)))
-    height = min(screen_h, max(_EDITOR_MIN_SIZE[1], int(screen_h * 0.46)))
-    return width, height
-
-
-#: The smallest appshot editor window that still shows every toolbar button.
-_EDITOR_MIN_SIZE = (900, 600)
 
 
 def _primary_screen_size(webview_module: Any) -> tuple[int, int] | None:
@@ -2333,36 +2322,25 @@ class DesktopApp:
         signal. Runtime surfaces keep their immediate behavior. A non-persistent
         bar / the voice orb still starts withdrawn and pops on a real session.
         """
-        if sys.platform == "darwin":
-            # This runs on the jarvis-backend worker thread; Aqua-Tk (like
-            # AppKit) is main-thread-only on macOS, so an in-process bar or
-            # orb Tk root here aborts the WHOLE process natively — the
-            # second macOS first-boot crash (BUG-057; the first was the
-            # BUG-056 tray). Both surfaces therefore live in their own
-            # companion process whose MAIN thread owns the Tk mainloop
-            # (dodaios.ui.dodaiosbar.host), remote-driven over stdio; the init
-            # line's "surface" key selects bar vs. orb.
-            if style != "none":
-                hosted = self._build_hosted_surface(
-                    style, gate_until_voice_ready=gate_until_voice_ready
-                )
-                if hosted is not None:
-                    return hosted
-            from dodaios.ui.dodaiosbar import NullOverlay
+        # Cocoa needs a main-thread GUI. On Windows a dedicated bar host also
+        # keeps pointer feedback independent of the backend's interpreter lock.
+        if style != "none" and (
+            sys.platform == "darwin" or (sys.platform == "win32" and style == "jarvis_bar")
+        ):
+            hosted = self._build_hosted_surface(
+                style, gate_until_voice_ready=gate_until_voice_ready
+            )
+            if hosted is not None:
+                return hosted
+            if sys.platform == "darwin":
+                from dodaios.ui.dodaiosbar import NullOverlay
 
-            return NullOverlay()
+                return NullOverlay()
         if style == "none":
             from dodaios.ui.dodaiosbar import NullOverlay
 
             return NullOverlay()
         if style == "jarvis_bar":
-            if sys.platform == "win32":
-                # Keep pointer events and animation independent of backend GIL stalls.
-                hosted = self._build_hosted_surface(
-                    style, gate_until_voice_ready=gate_until_voice_ready
-                )
-                if hosted is not None:
-                    return hosted
             from dodaios.ui.dodaiosbar import JarvisBarOverlay
 
             # The startup gate is stronger than merely starting withdrawn: early
@@ -2413,14 +2391,10 @@ class DesktopApp:
                 surface = SubprocessMascotOverlay(style=style)
             else:
                 return None
-            # The host imports its renderer before it reports ready; give a
-            # cold interpreter more room than the 3 s default.
-            # A startup-gated Windows bar warms up alongside voice. The host
-            # receives its initial state before it can reveal the window.
-            if sys.platform == "win32" and style == BAR_STYLE:
-                surface.start_in_thread(timeout=0.0)
-            else:
-                surface.start_in_thread(timeout=10.0)
+            # Startup already has a visibility gate. Let the bar initialize
+            # in parallel while the backend brings up voice.
+            asynchronous = gate_until_voice_ready or (sys.platform == "win32" and style == BAR_STYLE)
+            surface.start_in_thread(timeout=0.0 if asynchronous else 10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
             return None
@@ -3656,16 +3630,18 @@ class DesktopApp:
     def _open_detached_window(self, view: str, query: str) -> dict[str, Any]:
         requested = view
         view = section_window(view)
-        suffix = f"&{query}" if query else ""
-        identity = f"&window={view}" if requested != view else ""
-        fallback = f"/?view={requested}&solo=1{identity}{suffix}"
+        fallback = detached_window_path(requested, view, query)
         if view not in DETACHABLE_VIEWS:
             return {"ok": False, "reason": "unknown_view"}
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
+        anchor = bar_anchor(self, view)
         if (host := active_electron_host(self)) is not None:
+            if view == "quick-chat":
+                host.on_chat_visibility = lambda visible: set_chat_expanded(self, visible)
             return host.open_detached_window(
-                view, title=self._detached_title(view), url_path=fallback
+                view, title=self._detached_title(view), url_path=fallback,
+                **({"anchor": anchor} if anchor else {}),
             )
         existing = self._detached_windows.get(view)
         if existing is not None and view == "appshot-editor":
@@ -3683,7 +3659,7 @@ class DesktopApp:
 
                     logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
                     return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-            if sys.platform == "darwin":
+            if sys.platform == "darwin" or view == "quick-chat":
                 try:
                     # The title-based foreground helper is Windows-only. Cocoa
                     # needs both show and deminiaturize to reopen a Dock window.
@@ -3700,6 +3676,8 @@ class DesktopApp:
                     }
             else:
                 _bring_window_to_front_by_title(self._detached_title(view))
+            if view == "quick-chat":
+                set_chat_expanded(self, True)
             return {"ok": True, "already_open": True, "view": view}
         if self._window is None and not self._detached_windows:
             # No live window means no running GUI loop to attach to —
@@ -3710,13 +3688,10 @@ class DesktopApp:
             import webview  # noqa: PLC0415 — [desktop] extra, never module-level
 
             title = self._detached_title(view)
-            width, height = detached_window_size(view, _primary_screen_size(webview))
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
-                width=width,
-                height=height,
-                min_size=(800, 520),
+                **detached_window_options(view, _primary_screen_size(webview), anchor),
                 resizable=True,
                 frameless=sys.platform != "darwin" and view != "call-transcript",
                 easy_drag=False,
@@ -3738,6 +3713,8 @@ class DesktopApp:
             }
         self._detached_windows[view] = window
         self._arm_window_frame(window)
+        if view == "quick-chat":
+            bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)
         window.events.closing += lambda w=window: self._release_browser_panel(w)
         window.events.closed += lambda v=view: self._on_detached_closed(v)
@@ -3817,7 +3794,7 @@ class DesktopApp:
                 f"{self._url()}/?view={view}&solo=1",
                 width=width,
                 height=height,
-                min_size=_EDITOR_MIN_SIZE,
+                min_size=EDITOR_MIN_SIZE,
                 resizable=True,
                 # The warm path needs the same Cocoa controls as a cold open.
                 frameless=sys.platform != "darwin",
@@ -3867,6 +3844,8 @@ class DesktopApp:
         last window closes" mandate, held.
         """
         self._detached_windows.pop(view, None)
+        if view == "quick-chat":
+            set_chat_expanded(self, False)
         self._publish_detached_event_threadsafe(view, opened=False)
         if not self._detached_windows and self._window is None:
             if not self._background_keeps_running():

@@ -7,6 +7,35 @@ contextBridge.exposeInMainWorld("__JARVIS_EMBEDDED_DESKTOP", true);
 contextBridge.exposeInMainWorld("__DODAIOS_SHELL", "electron");
 contextBridge.exposeInMainWorld("__DODAIOS_NATIVE_TEXT_MENU", true);
 
+if (new URLSearchParams(location.search).get("view") === "quick-chat") {
+  window.addEventListener("dodaios:bar-ready", () => ipcRenderer.send("dodaios:bar-ready"));
+  let currentTicket;
+  ipcRenderer.on("dodaios:bar-expand", (_event, rect, ticket) => {
+    currentTicket = ticket;
+    const root = document.documentElement;
+    for (const key of ["x", "y", "width", "height"]) {
+      root.style.setProperty("--bar-" + key, rect[key] + "px");
+    }
+    window.dispatchEvent(new Event("dodaios:bar-expand"));
+    // A native show event alone says nothing about the rendered document.
+    // Wait for the actual composer and the end of the reveal animation.
+    const deadline = performance.now() + 11500;
+    function confirmPaint() {
+      if (currentTicket !== ticket || performance.now() > deadline) return;
+      const panel = document.querySelector(".quick-chat");
+      const field = panel?.querySelector(".dodaios-composer-textarea, [data-jarvis-chat-input]");
+      if (document.visibilityState === "visible" && panel?.dataset.phase === "open" &&
+          field?.getBoundingClientRect().height > 0 &&
+          field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+        ipcRenderer.send("dodaios:bar-painted", ticket);
+        return;
+      }
+      setTimeout(confirmPaint, 60);
+    }
+    requestAnimationFrame(() => requestAnimationFrame(confirmPaint));
+  });
+}
+
 function markElectronShell() {
   if (document.documentElement) {
     document.documentElement.dataset.dodaiosShell = "electron";
