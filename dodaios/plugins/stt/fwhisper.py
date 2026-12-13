@@ -48,6 +48,26 @@ def _only_background(samples: np.ndarray) -> bool:
     return bool(np.all(np.abs(correlation) < 0.25 * power))
 
 
+def _speech_window(
+    samples: np.ndarray, beam_size: int | None, *, timed: bool,
+) -> tuple[np.ndarray, int, float, bool]:
+    """Prepare a bounded voice window without waiting for more microphone audio.
+
+    The encoder already pads to 30 seconds. A small amount of room before
+    the first phoneme helps avoid clipped beginnings. Preserve the full
+    segmentation path for long recordings, timed integrations and explicit
+    search settings. The input is already checked for silence.
+    """
+    if timed or not 16_000 <= samples.size <= 20 * 16_000:
+        return samples, 5 if beam_size is None else beam_size, 0.0, False
+    # Text-only voice snapshots fit in one window. Timestamp prediction can
+    # split them into several autoregressive passes during a natural pause.
+    single = beam_size is None
+    lead = 0.32 if single else 0.25
+    beam = 3 if beam_size is None else beam_size
+    return np.pad(samples, (int(lead * 16_000), 0)), beam, lead, single
+
+
 class TranscribeBusy(Exception):
     """Raised when a transcription is skipped because another is already in
     flight on the SAME (shared) model. ctranslate2 is not thread-safe for
@@ -471,7 +491,7 @@ def _single_window_model(base: Any) -> Any:
 
 
 @contextlib.contextmanager
-def _first_window(model: Any, detect: bool) -> Iterator[None]:
+def reuse_first_window(model: Any, detect: bool) -> Iterator[None]:
     """Keep the optimization strictly inside one locked, lazy decode."""
     if not detect or not hasattr(model, "_capture_encoding"):
         yield
@@ -628,7 +648,7 @@ class FasterWhisperProvider:
         device: str = "cpu",
         compute_type: str = "int8_float16",
         language: str | None = None,  # None = auto-detect (bilingual DE+EN)
-        beam_size: int = 5,
+        beam_size: int | None = None,
         vad_filter: bool = False,  # we have an external Silero VAD in front of this
         # No initial prompt in the hot path: fixed example sentences were
         # hallucinated as the transcript on quiet audio and sent to the brain.
@@ -1059,11 +1079,17 @@ class FasterWhisperProvider:
             decode_opts: dict[str, Any] = {}
             if self._temperature is not None:
                 decode_opts["temperature"] = self._temperature
-            with _first_window(model, effective_lang is None):
+            samples, beam, lead, single = _speech_window(
+                audio_np, self._beam_size,
+                timed=self._vad_filter or self._temperature is not None or ignore_initial_prompt,
+            )
+            if single:
+                decode_opts["without_timestamps"] = True
+            with reuse_first_window(model, effective_lang is None):
                 segments_iter, info = model.transcribe(
-                    audio_np,
+                    samples,
                     language=effective_lang,
-                    beam_size=self._beam_size,
+                    beam_size=beam,
                     vad_filter=self._vad_filter,
                     condition_on_previous_text=False,
                     **decode_opts,
@@ -1079,8 +1105,8 @@ class FasterWhisperProvider:
         # Segment tuples as metadata for debugging/flight-recorder
         seg_dicts = tuple(
             {
-                "start": s.start,
-                "end": s.end,
+                "start": max(0.0, s.start - lead),
+                "end": max(0.0, s.end - lead),
                 "text": s.text,
                 "avg_logprob": s.avg_logprob,
                 "no_speech_prob": getattr(s, "no_speech_prob", None),

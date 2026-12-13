@@ -14,7 +14,7 @@ from dodaios.speech import stt_dictionary
 from dodaios.speech.google_call_captions import CallCaptions
 from dodaios.speech.google_call_hangup import GoogleCallHangup
 from dodaios.speech.google_subscription_call import _file_turns
-from dodaios.speech.live_words import display_caption, user_words
+from dodaios.speech.live_words import display_caption, stable_spelling, user_words
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +81,43 @@ async def test_user_display_and_archived_turn_use_one_pass_and_keep_the_answer()
     archived, = [e for e in events if isinstance(e, VoiceTurnCompleted)]
     assert archived.user_text == shown[-1].text
     assert archived.jarvis_text == "Git Hub here"
+
+
+async def test_repeated_alias_survives_a_late_onset_revision_and_the_call_record():
+    events = []
+
+    async def publish(event):
+        events.append(event)
+
+    captions = CallCaptions(publish, "call")
+    await captions.show("Open Githab with", "", "")
+    await captions.show("Open Githab with my", "", "")
+    raw = "Open Dithab with my browser."
+    expected = "Open GitHub with my browser."
+    await captions.show("", raw, "")
+    assert events[-1].text == expected
+    assert captions.fallback_turns()[0].user == raw
+    turns = (Turn(raw, "Dithab"),)
+    await captions.settle(turns)
+    await _file_turns(
+        SimpleNamespace(_publish_event=publish), "call", "en", turns, [], captions=captions,
+    )
+    assert events[-1].user_text == expected
+    assert events[-1].jarvis_text == "Dithab"
+    assert captions.archived_words(0, "Open a different site") == "Open a different site"
+    await captions.show("Open Dithab with friends", raw, "Dithab")
+    assert events[-1].text == "Open Dithab with friends"
+
+
+def test_revision_requires_consensus_and_respects_the_current_dictionary(glossary):
+    a, b = "Use Githab for", "Use Githab for our"
+    raw = "Use Dithab for our project"
+    assert stable_spelling("", b, raw) == raw
+    assert stable_spelling(a, a, raw) == raw
+    assert stable_spelling(a, b, "Use Dithab on Monday") == "Use Dithab on Monday"
+    assert stable_spelling(a, b, "Use other for now") == "Use other for now"
+    glossary.add("Dithab")
+    assert stable_spelling(a, b, raw) == raw
 
 
 async def test_status_repaints_wake_the_reader_and_keep_revised_sliding_windows():

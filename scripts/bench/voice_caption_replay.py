@@ -17,6 +17,7 @@ import re
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import wave
 from pathlib import Path
@@ -269,13 +270,23 @@ async def run(args: argparse.Namespace) -> None:
             rows.append(await measure(item, display, engine, args.lead_ms))
             print(item.id, rows[-1]["final_ms"], flush=True)
         await browser.close()
+    tags = sorted({tag for row in rows for tag in row["tags"]})
     report = {
         "manifest_sha256": hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
         "device": args.device, "compute_type": args.compute_type, "language": args.language,
         "beam": args.beam, "lead_ms": args.lead_ms, "summary": summary(rows), "items": rows,
+        "load_workers": args.load_workers,
+        "subsets": {tag: summary([r for r in rows if tag in r["tags"]]) for tag in tags},
     }
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["summary"], indent=2))
+
+
+def _cpu_load(stop: threading.Event) -> None:
+    """Fixed-size hashing releases the GIL so load is outside the serving loop."""
+    data = bytes(256 * 1024)
+    while not stop.is_set():
+        hashlib.sha256(data).digest()
 
 
 def main() -> None:
@@ -285,13 +296,31 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--compute-type", default="int8")
     parser.add_argument("--language", default="auto")
-    parser.add_argument("--beam", type=int, default=5)
+    search = parser.add_mutually_exclusive_group()
+    search.add_argument("--beam", type=int, default=5)
+    search.add_argument("--provider-defaults", action="store_true",
+                        help="Measure the provider's automatic voice policy instead of beam 5.")
+    parser.add_argument("--load-workers", type=int, choices=range(9), default=0,
+                        help="Background CPU workers for a reproducible contention test.")
     parser.add_argument("--lead-ms", type=int, default=0)
     args = parser.parse_args()
+    if args.provider_defaults:
+        args.beam = None
+    stop = threading.Event()
+    workers = [threading.Thread(target=_cpu_load, args=(stop,), daemon=True)
+               for _ in range(args.load_workers)]
     with tempfile.TemporaryDirectory() as root, patch.object(
         stt_dictionary, "stt_dictionary_path", return_value=Path(root) / "empty.json",
     ):
-        asyncio.run(run(args))
+        try:
+            for worker in workers:
+                worker.start()
+            asyncio.run(run(args))
+        finally:
+            stop.set()
+            for worker in workers:
+                if worker.is_alive():
+                    worker.join()
 
 
 if __name__ == "__main__":

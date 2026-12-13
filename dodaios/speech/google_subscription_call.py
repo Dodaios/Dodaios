@@ -192,7 +192,7 @@ def _tools_of(turns: tuple[Any, ...], used: list[tuple[int, str]]) -> list[tuple
 
 async def _file_turns(
     pipe: Any, call_id: str, language: str, turns: tuple[Any, ...],
-    used: list[tuple[int, str]], *, voice_name: str = "",
+    used: list[tuple[int, str]], *, voice_name: str = "", captions: CallCaptions | None = None,
 ) -> None:
     """Publish what was said as this call's turns, like every other live call.
 
@@ -218,9 +218,10 @@ async def _file_turns(
             source_layer=layer, session_id=call_id, turn_id=turn_id, turn_index=index, **began,
         ))
         model = getattr(pipe, "_active_realtime_model", "") or "Gemini Live"
+        user = captions.archived_words(index, turn.user) if captions else user_words(turn.user)
         await pipe._publish_event(VoiceTurnCompleted(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
-            user_text=user_words(turn.user), user_lang=spoken, jarvis_text=turn.voice,
+            user_text=user, user_lang=spoken, jarvis_text=turn.voice,
             jarvis_lang=spoken,
             tier="realtime", provider=PROVIDER, model=model,
             voice=voice_name, voice_provider=PROVIDER,
@@ -493,7 +494,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             # The chat keeps what the client wrote down (or live captions if no record arrived).
             await captions.settle(turns)
             await _file_turns(
-                pipe, call_id, language, turns, used, voice_name=options.voice,
+                pipe, call_id, language, turns, used, voice_name=options.voice, captions=captions,
             )
         if sounded is not None:
             # Played out before the session goes on to open the microphone again.

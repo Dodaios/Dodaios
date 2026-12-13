@@ -965,6 +965,41 @@ def test_wrapped_user_caption_keeps_its_speaker():
                  "  First part of the answer.\r\n")
     assert screen.exchange() == ("First part of the question?", "First part of the answer.")
 
+
+def test_exchange_ignores_old_prompts_and_stops_at_the_current_call():
+    screen = handoff._Screen()
+    screen.reply("> stale prompt\r\n  stale reply\r\n" * 150 + "Started voice chat\r\n")
+    assert screen.exchange() == ("", "")
+    screen.reply("> new prompt\r\n  new reply\r\n> \r\n")
+    assert screen.exchange() == ("new prompt", "new reply")
+
+
+async def test_quiet_heartbeat_does_not_reparse_terminal_history(monkeypatch):
+    screen = handoff._Screen()
+    reads = []
+    original = screen.exchange
+
+    def exchange():
+        reads.append(1)
+        return original()
+
+    async def words(*_args):
+        return None
+
+    monkeypatch.setattr(screen, "exchange", exchange)
+    follow = asyncio.create_task(handoff._follow(screen, None, words=words))
+    try:
+        await wait_for(lambda: reads)
+        await asyncio.sleep(.24)
+        assert len(reads) == 1
+        screen.active = True
+        screen.reply(row("You: fresh"))
+        await screen.output("", "fresh")
+        await wait_for(lambda: len(reads) == 2)
+    finally:
+        await screen.closed("", 0)
+        await follow
+
 async def test_partial_words_follow_the_listening_status_on_the_same_row():
     screen = handoff._Screen()
     screen.active = True

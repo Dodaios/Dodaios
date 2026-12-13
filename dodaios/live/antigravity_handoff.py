@@ -358,28 +358,27 @@ class _Screen:
                 return
             paragraphs.append(para)
 
-        for styled in self._display.rows_text().split("\r\n"):
+        # A new prompt supersedes all earlier paragraphs. Walk back to it
+        # once, so every partial does not re-parse the entire call history.
+        following: list[tuple[str, str]] = []
+        for styled in reversed(self._display.rows_text().split("\r\n")):
             row = strip_ansi(styled)
             if is_permission_prompt_line(row):
-                flush()
+                following.append(("", ""))
                 continue
             if "started voice chat" in row.lower():
-                said = ""
-                paragraphs.clear()
-                current.clear()
-            elif row.startswith("> ") and row[2:].strip():
+                break
+            if row.startswith("> ") and row[2:].strip():
                 said = " ".join(row[2:].split())
-                paragraphs.clear()
-                current.clear()
-            elif (
-                said
-                and not paragraphs
-                and not current
-                and styled.lstrip().startswith("\x1b[0;1;34m")
-            ):
+                break
+            following.append((styled, row))
+        if not said:
+            return "", ""
+        for styled, row in reversed(following):
+            if not paragraphs and not current and styled.lstrip().startswith("\x1b[0;1;34m"):
                 # The client wraps a question in the same bold blue as its prompt.
                 said = " ".join((said + " " + row).split())
-            elif said and _ANSWER_ROW.match(row):
+            elif _ANSWER_ROW.match(row):
                 current.append(" ".join(row.split()))
             else:
                 flush()
@@ -640,9 +639,11 @@ async def _follow(
     drawn: tuple[str, str, str] = ("", "", "")
     awaiting_answer = False
     last_dismissed = float("-inf")
+    read_words = True
     while not screen.finished.is_set():
         last_dismissed = _maybe_dismiss_permission_prompt(screen, manager, tid, last_dismissed)
-        if words is not None and (seen := (screen.heard, *screen.exchange())) != drawn:
+        if (read_words and words is not None
+                and (seen := (screen.heard, *screen.exchange())) != drawn):
             if seen[0]:
                 awaiting_answer = False
             elif seen[1] and (seen[1] != drawn[1] or drawn[0]):
@@ -679,9 +680,10 @@ async def _follow(
             async with asyncio.timeout(0.1):
                 await screen.repainted.wait()
                 screen.repainted.clear()
+                read_words = True
         except TimeoutError:
             # Spinner and speaker timeouts also advance on a quiet terminal.
-            continue
+            read_words = False
 
 
 async def _hang_up(manager: PtyManager, tid: str, screen: _Screen) -> None:

@@ -83,6 +83,8 @@ class CallCaptions:
         self._shown: dict[str, tuple[int, str, int]] = {}
         #: segment id -> latest end_ms observed for that segment
         self._last_ms: dict[str, int] = {}
+        self._previous_user: tuple[str, str] = ("", "")
+        self._stable: dict[str, str] = {}
 
     async def observe_user(
         self, heard: str, said: str, *, has_answer: bool = False,
@@ -314,6 +316,31 @@ class CallCaptions:
     def _ms(self, at_ns: int) -> int | None:
         return max(0, (at_ns - self._began_ns) // 1_000_000) if at_ns else None
 
+    def archived_words(self, turn: int, raw: str) -> str:
+        """Only reuse a revision when the client's own record agrees with it."""
+        from dodaios.speech.live_words import user_words
+
+        key = f"{self._call_id}:u{turn}"
+        shown = self._shown.get(key)
+        if shown and shown[1] == " ".join(raw.split()):
+            raw = self._stable.get(key, raw)
+        return user_words(raw)
+
+    def _user_display(self, segment: str, raw: str) -> str:
+        from dodaios.speech.live_words import stable_spelling, user_words
+
+        last = self._shown.get(segment)
+        if last is None or raw != last[1]:
+            key, older = self._previous_user
+            previous = last[1] if last else ""
+            self._previous_user = segment, previous
+            self._stable.pop(segment, None)
+            if segment == key and raw:
+                supported = stable_spelling(older, previous, raw)
+                if supported != raw:
+                    self._stable[segment] = supported
+        return user_words(self._stable.get(segment, raw))
+
     async def _caption(
         self, turn: int, role: str, text: str, start_ms: int | None = None,
     ) -> None:
@@ -335,18 +362,15 @@ class CallCaptions:
     async def _emit(
         self, segment: str, role: str, text: str, start_ms: int, revision: int,
     ) -> None:
+        # Preserve provider text for comparison, fallback and hang-up control.
+        visible = self._user_display(segment, text) if role == "user" else text
         self._shown[segment] = (revision, text, start_ms)
-        if role == "user":
-            # Keep raw snapshots for comparison, fallback and hang-up control.
-            from dodaios.speech.live_words import user_words
-
-            text = user_words(text)
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
         end_ms = max(start_ms, now_ms)
         self._last_ms[segment] = end_ms
         await self._publish(VoiceTranscriptUpdated(
             session_id=self._call_id, segment_id=segment, role=role,  # type: ignore[arg-type]
-            text=redact_secrets(text), start_ms=start_ms, end_ms=end_ms,
+            text=redact_secrets(visible), start_ms=start_ms, end_ms=end_ms,
             revision=revision, source_layer=_LAYER,
             estimated_spoken_chars=self._cursor if segment == self._tracking else None,
         ))

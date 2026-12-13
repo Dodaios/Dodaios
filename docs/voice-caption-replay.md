@@ -16,6 +16,9 @@ sliding windows, applies the local vocabulary to user captions and publishes
 `VoiceTranscriptUpdated`. The home store accepts increasing revisions by
 segment ID. The client's post-call record supersedes provisional text. The
 archive applies the same spelling rules once, including on the fallback path.
+A late onset change can keep a previously recognized dictionary spelling
+when two distinct hypotheses agreed on the same alias and adjacent words.
+The guard respects dictionary overrides, recognized words and turn boundaries.
 A corrected caption cannot change what the remote model already heard.
 
 The API path has a different boundary. The Gemini adapter projects interim
@@ -62,6 +65,23 @@ home store and React transcript component in headless Chromium. A local
 Playwright bridge replaces desktop WebSocket delivery. The observer checks
 the text and its layout after two animation frames. This approximates a
 visible line and includes observer overhead.
+
+The default comparison pins beam 5 to match the original benchmark. Pass
+`--provider-defaults` to exercise automatic short-utterance decoding on
+the new revision. For one to twenty seconds of voice audio, that path uses
+three hypotheses and a single text window with 320 ms of leading context.
+Explicit beam settings keep timestamp prediction and use 250 ms of leading
+context. Both paths add the context in memory after silence filtering and
+subtract its duration from returned timestamps. The automatic path reports
+coarse window timing. Full segmentation remains available for longer
+recordings, VAD-filtered input, temperature-pinned probes and timed dictation.
+
+Use `--load-workers 4` for identical CPU contention in both runs. The runner
+hashes fixed-size buffers on four background threads until the test finishes.
+Record other GPU activity separately. Compare the same audio hashes, use
+alternating execution order when load changes, and report unsuccessful runs.
+The `subsets` field reports each tag independently. Overlapping tags must
+not be added together.
 
 ## Interpret the results
 
