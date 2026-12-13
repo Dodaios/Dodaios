@@ -20,7 +20,7 @@ import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { newestSent } from "@/hooks/useChatScrollFollow";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import { createAgentChatStore } from "@/store/agentChat";
-import { collectWaitingAgents, resolveBottomWorkingStatus } from "./DodaiosChatView";
+import { collectWaitingAgents, liveWorkingStatus, resolveBottomWorkingStatus } from "./DodaiosChatView";
 import {
   formatCompactNoticeText,
   isSuppressedDodaiosNotice,
@@ -40,6 +40,25 @@ afterEach(() => {
   useThreadChatStore.setState({ sessions: [], activeSession: null });
   useStatusLightStore.setState({ light: null, error: false });
   vi.unstubAllGlobals();
+});
+
+describe("current work in a long-lived chat", () => {
+  it.each(["done", "cancelled", "error"])("ignores an older orphan after the latest turn is %s", (status) => {
+    const prior = reduceEvent(EMPTY_TIMELINE, {
+      seq: 1, ts_ms: 100, kind: "turn_started", payload: { turn_id: "lost" },
+    });
+    const active = reduceEvent(prior, {
+      seq: 2, ts_ms: 200, kind: "turn_started", payload: { turn_id: "current" },
+    });
+    expect(liveWorkingStatus(chronological(active.items), "current", false)?.turn?.id).toBe("current");
+    const ended = reduceEvent(active, {
+      seq: 3, ts_ms: 300, kind: "turn_finished", payload: { turn_id: "current", status },
+    });
+    const ordered = chronological(ended.items);
+    expect(typingRow(ordered)).toBe("lost");
+    expect(liveWorkingStatus(ordered, null, false)).toBeNull();
+    expect(liveWorkingStatus(ordered, null, true)?.testId).toBe("dodaios-awaiting-turn");
+  });
 });
 
 describe("DodaiosMessageRow", () => {

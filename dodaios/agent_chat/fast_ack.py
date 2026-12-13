@@ -140,7 +140,11 @@ def build_fast_ack_prompt(*, language: str = "", agent_brand: str = "") -> str:
         "- Use only details present in the user's message; never invent facts, names, or numbers.\n"
         "- No questions, no markdown, no bullet points, no quotation marks, no apologies, "
         "and no generic stock fillers.\n"
-        "Output ONLY the single sentence."
+        "Before that sentence, on the SAME line, put [[progress:…]] replacing … with "
+        "a dedicated activity caption in the reply language. Use two to four words "
+        "naming this task and the starting action, at most 32 characters. Letters "
+        "and spaces only. Never include people, private thoughts, secrets, IDs, "
+        "commands or tool names. Do not execute anything."
     )
 
 
@@ -565,6 +569,35 @@ async def compose_fast_ack_line(
     )
 
 
+def subscription_ack(
+    brain: Any, provider: str, model: str, runner: str
+) -> AckGeneratorFn | None:
+    """Use the chat's own subscription for the existing acknowledgement, without key fallback."""
+    from dodaios.brain.task_seats import subscription_seats
+
+    config = getattr(brain, "_config", None)
+    if config is None or (provider, runner) not in subscription_seats().values():
+        return None
+
+    async def generate(request: str, _language: str, system: str) -> str:
+        from dodaios.society.seat_brain import Seat, bills_per_token, seat_brain
+
+        seat = Seat(provider, model, runner)
+        if bills_per_token(seat):
+            return ""
+        instance = await seat_brain(config, seat, caller="chat-fast-ack")
+        return await _complete_brain_instance(
+            instance, request, system, timeout_s=SUBSCRIPTION_ACK_BUDGET_MS / 1000
+        )
+
+    return generate
+
+
+# A subscription may need to start a local process. The guard cancels it
+# as soon as the lead speaks, a tool starts or the turn ends.
+SUBSCRIPTION_ACK_BUDGET_MS: Final = 15000
+
+
 class FastAckGuard:
     """Race-free guard that emits one fast AI confirmation bubble if the turn is quiet."""
 
@@ -617,6 +650,9 @@ class FastAckGuard:
             return
         kind = str(event.get("kind") or "")
         payload = event.get("payload") or {}
+        if kind == "tool_call" and not payload.get("agent_id"):
+            self.suppress()
+            return
         if kind in _SUPPRESSING_EVENT_KINDS:
             if kind in ("text_delta", "assistant_text"):
                 if payload.get("agent_id") or payload.get("fast_ack"):

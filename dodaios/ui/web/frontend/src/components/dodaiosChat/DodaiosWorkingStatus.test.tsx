@@ -51,7 +51,7 @@ describe("the live chat bar", () => {
   });
 
   it.each(["Mails durchsuchen", "Check train fares", "予定を確認", "Réviser le budget"])(
-    "preserves the model's language and keeps a fast call readable once: %s", (text) => {
+    "preserves the model's language and keeps a fast call visible across the following pause: %s", (text) => {
       const turn = action("a", text);
       const tl = reduceEvent({ ...EMPTY_TIMELINE, items: [turn] }, {
         kind: "tool_result", seq: 3, ts_ms: 32,
@@ -61,12 +61,39 @@ describe("the live chat bar", () => {
       expect(label()).toBe(text);
       advance(1200);
       expect(label()).toBe(text);
-      advance(300);
-      expect(label()).toBe("");
-      advance(5000);
-      expect(label()).toBe("");
+      advance(15000);
+      expect(label()).toBe(text);
     },
   );
+
+  it("starts with a dedicated model caption and keeps it through tools, pauses and commentary", () => {
+    let tl = reduceEvent(EMPTY_TIMELINE, {
+      kind: "turn_started", payload: { turn_id: "t" }, seq: 1, ts_ms: 10,
+    });
+    const view = render(<DodaiosWorkingStatus turn={runningTurn(tl)!} />);
+    const initial = sprite();
+    const send = (kind: string, payload: Record<string, unknown>) => {
+      tl = reduceEvent(tl, { kind, payload: { turn_id: "t", ...payload }, seq: tl.lastSeq + 1, ts_ms: 20 });
+      view.rerender(<DodaiosWorkingStatus turn={tl.items[0] as TurnItem} />);
+      advance(1600);
+    };
+    send("assistant_text", { message_id: "ack", fast_ack: true, text: "On it.", progress_caption: "Check calendar" });
+    expect(label()).toBe("Check calendar");
+    advance(55000);
+    expect(label()).toBe("Check calendar");
+    send("assistant_text", { message_id: "step", phase: "commentary", text: "Update", progress_caption: "Compare rooms" });
+    expect(label()).toBe("Compare rooms");
+    send("tool_call", { call_id: "a", name: "lookup", progress_caption: "Read bookings" });
+    send("tool_result", { call_id: "a", output: "private" });
+    send("tool_call", { call_id: "b", name: "lookup" });
+    send("assistant_text", { message_id: "late", fast_ack: true, text: "Late", progress_caption: "Check calendar" });
+    send("assistant_text", { message_id: "c", phase: "commentary", text: "Public update" });
+    advance(60000);
+    expect(label()).toBe("Read bookings");
+    expect(sprite()).toBe(initial);
+    send("turn_finished", { status: "done", duration_ms: 180000 });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 
   it("drops intermediate captions, resets across turns and never remounts the sprite", () => {
     const { rerender } = render(<DodaiosWorkingStatus turn={action("a", "Read notes")} />);

@@ -111,5 +111,6 @@ async def test_lead_completion_separates_public_copy_before_the_normal_event_sin
     await gate.emit(event("assistant_text", text="[[progress:Compare fares]]\nOn it."))
     await gate.emit(action())
     assert gate.last_text == events[0]["payload"]["text"] == "On it."
+    assert events[0]["payload"]["progress_caption"] == "Compare fares"
     assert events[1]["payload"]["progress_caption"] == "Compare fares"
     assert len(events) == 2

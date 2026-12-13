@@ -3,7 +3,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 
 import { activityOf } from "@/components/agentchat/activity/activityModel";
 import { usePacedActivity } from "@/components/agentchat/activity/usePacedActivity";
-import type { ToolBlock, TurnBlock, TurnItem, WaitingAgent } from "@/components/agentchat/reduce";
+import type { TurnBlock, TurnItem, WaitingAgent } from "@/components/agentchat/reduce";
 import { PetSprite } from "@/components/pets/PetSprite";
 import { petStateForBlocks, petStateForTurn } from "@/components/pets/dodaiosPetState";
 import { petActivityForBlocks, useWorkingAct } from "@/components/pets/petWorking";
@@ -21,32 +21,30 @@ import sheet from "../../../../../pets/builtin/dodaios/sheet.png?inline";
 const pet = { ...manifest, sheet_url: sheet, acts_sheet_url: acts };
 const MIN_READ_MS = 1400;
 
-function latestAction(blocks?: readonly TurnBlock[]): ToolBlock | undefined {
+// A single model update often covers several calls and their results. Keep it
+// through the whole group, including pauses, until the next caption or turn end.
+function taskCaption(blocks: readonly TurnBlock[] | undefined, current?: string): string {
   for (let i = (blocks?.length ?? 0) - 1; i >= 0; i--) {
     const block = blocks?.[i];
-    if (block?.kind === "tool") return block;
-    if (block?.kind === "text" && block.text.trim() && !block.id.startsWith("fast-ack-")) break;
+    if (block?.kind === "tool" && block.progressCaption) {
+      if (block.isError && (!current || current === block.progressCaption)) return "";
+      return current || block.progressCaption;
+    }
   }
+  return current ?? "";
 }
 
-// A burst can replace a pending caption, never build a backlog. Let even a
-// sub-frame action be read once, then retire it when its result has arrived.
-function Caption({ action }: { action?: ToolBlock }) {
-  const next = action?.isError ? "" : action?.progressCaption ?? "";
-  const done = action?.output !== null;
-  const [shown, setShown] = useState(() => ({ text: next, since: Date.now(), retired: "" }));
+function Caption({ next }: { next: string }) {
+  const [shown, setShown] = useState(() => ({ text: next, since: Date.now() }));
 
   useEffect(() => {
-    const id = action?.callId ?? "";
-    if (done && shown.retired === id && !shown.text) return;
-    if (next === shown.text && (!done || !next)) return;
-    const remaining = shown.text ? Math.max(0, MIN_READ_MS - (Date.now() - shown.since)) : 0;
+    if (next === shown.text) return;
+    const remaining = shown.text && next ? Math.max(0, MIN_READ_MS - (Date.now() - shown.since)) : 0;
     const timer = window.setTimeout(() => {
-      const retire = done && next === shown.text;
-      setShown({ text: retire ? "" : next, since: Date.now(), retired: retire ? id : "" });
+      setShown({ text: next, since: Date.now() });
     }, remaining);
     return () => window.clearTimeout(timer);
-  }, [next, done, shown, action?.callId]);
+  }, [next, shown]);
 
   return (
     <span className="dodaios-status-label-slot">
@@ -85,8 +83,6 @@ function SyncedPet(props: Motion) {
 }
 
 export interface DodaiosWorkingStatusProps {
-  /** Older chat views may still pass this. Never use prompt text as a caption. */
-  promptHint?: string;
   blocks?: readonly TurnBlock[];
   waitingAgents?: readonly WaitingAgent[];
   turn?: TurnItem;
@@ -114,6 +110,8 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
   const PetView = useContext(QueryClientContext) ? SyncedPet : WorkingPet;
   const { cue } = petActivityForBlocks(steps);
 
+  if (turn && turn.status !== "running" && !waiting) return null;
+
   return (
     <div
       role="status"
@@ -130,7 +128,7 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
           {waiting}
         </span>
       ) : (
-        <Caption key={turn?.id ?? testId} action={latestAction(steps)} />
+        <Caption key={turn?.id ?? testId} next={taskCaption(steps, turn?.progressCaption)} />
       )}
     </div>
   );

@@ -41,6 +41,29 @@ def _caption(value: str) -> str:
     return " ".join(text.split())
 
 
+def public_caption(value: str, language: str) -> str:
+    """Apply the same output guard to the opening caption and later actions."""
+    from dodaios.core.turn_language import validate_output_language
+
+    label = _caption(value)
+    if (
+        not label
+        or validate_output_language(label, resolved_language=language).status == "mismatch"
+    ):
+        return ""
+    return label
+
+
+def split_ack(line: str, language: str) -> tuple[str, str]:
+    """Separate the dedicated first caption from the acknowledgement in one completion."""
+    if not line.startswith(_OPEN):
+        return "", line
+    value, closed, body = line[len(_OPEN) :].partition(_CLOSE)
+    if not closed:
+        return "", ""
+    return public_caption(value, language), body.lstrip("]").strip()
+
+
 class ProgressCaption:
     """One lead turn. Only a public assistant prefix can label the next real action.
 
@@ -63,11 +86,7 @@ class ProgressCaption:
         if kind == "tool_call":
             label, self._pending = self._pending, ""
             if label:
-                from dodaios.core.turn_language import validate_output_language
-
-                check = validate_output_language(label, resolved_language=self._language)
-                if check.status != "mismatch":
-                    return {**event, "payload": {**payload, "progress_caption": label}}
+                return {**event, "payload": {**payload, "progress_caption": label}}
             return event
         if kind == "turn_finished":
             self._prefixes.clear()
@@ -80,6 +99,15 @@ class ProgressCaption:
         text = self._public_body(key, str(payload.get("text") or ""), live=kind == "text_delta")
         if not text:
             return None
+        if (
+            kind == "assistant_text"
+            and self._pending
+            and str(payload.get("text")).lstrip().startswith(_OPEN)
+        ):
+            return {
+                **event,
+                "payload": {**payload, "text": text, "progress_caption": self._pending},
+            }
         if text == payload.get("text"):
             return event
         return {**event, "payload": {**payload, "text": text}}
@@ -115,7 +143,7 @@ class ProgressCaption:
         # A finished snapshot can arrive after the matching tool started.
         # Do not let that duplicate prime the next unrelated action.
         if live or key not in self._streamed:
-            self._pending = _caption(value)
+            self._pending = public_caption(value, self._language)
         if live:
             self._streamed.add(key)
         else:
