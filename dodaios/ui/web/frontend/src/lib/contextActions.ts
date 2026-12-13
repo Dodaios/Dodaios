@@ -19,8 +19,14 @@ export interface ContextAction {
   id: string;
   label: string;
   icon?: LucideIcon;
+  /** Optional app logo URL (e.g. VS Code, Cursor), used instead of `icon`. */
+  image?: string;
+  /** True when `image` is a single-colour glyph that should take the text ink. */
+  imageMono?: boolean;
   /** Shown right-aligned, e.g. "Ctrl+L". Display only. */
   shortcut?: string;
+  /** Muted right-aligned hint, e.g. "Not installed". */
+  hint?: string;
   disabled?: boolean;
   run: () => void | Promise<void>;
 }
@@ -70,6 +76,49 @@ export function collectContextActions(target: Element | null): ContextAction[][]
 export function linkUnder(target: Element | null): string | null {
   const anchor = target?.closest?.<HTMLAnchorElement>("a[href]") ?? null;
   if (!anchor) return null;
+  const rawHref = anchor.getAttribute("href") ?? "";
+  if (rawHref.startsWith("#")) return null;
   const href = anchor.href;
   return /^(https?:|mailto:)/i.test(href) ? href : null;
+}
+
+const LOCAL_HREF_PREFIX = "#jarvis-local=";
+const LOCATION_SUFFIX = /(?:#L[1-9]\d*(?:C[1-9]\d*|-L?[1-9]\d*)?|:[1-9]\d*(?::[1-9]\d*|-[1-9]\d*)?|\([1-9]\d*(?:,[1-9]\d*)?\))$/;
+
+export interface FileContextTarget {
+  /** The file or folder path as written on the element (without any `:line` suffix). */
+  path: string;
+  /** Enclosing thread/project directory from `data-file-cwd`, if any. */
+  cwd?: string;
+  /** True when clicking the element opens it in the built-in side editor. */
+  canOpenInEditor: boolean;
+  /** The clicked file element. */
+  element: HTMLElement;
+}
+
+/** The local file or folder link under a right-click, if any. */
+export function fileUnder(target: Element | null): FileContextTarget | null {
+  const el = target?.closest?.<HTMLElement>("[data-file-path], a[href^='#jarvis-local=']") ?? null;
+  if (!el) return null;
+  let raw = el.getAttribute("data-file-path") ?? "";
+  if (!raw) {
+    const href = el.getAttribute("href") ?? "";
+    if (href.startsWith(LOCAL_HREF_PREFIX)) {
+      const encoded = href.slice(LOCAL_HREF_PREFIX.length);
+      try {
+        raw = decodeURIComponent(encoded);
+      } catch {
+        raw = encoded;
+      }
+    }
+  }
+  const path = raw.trim().replace(LOCATION_SUFFIX, "");
+  if (!path) return null;
+  const cwd = el.closest<HTMLElement>("[data-file-cwd]")?.getAttribute("data-file-cwd") || undefined;
+  return {
+    path,
+    cwd,
+    canOpenInEditor: el.hasAttribute("data-open-in-editor"),
+    element: el,
+  };
 }

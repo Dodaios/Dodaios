@@ -57,6 +57,7 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
     return (
       <ChatPromptCard
         testId="connect-card"
+        cardRef={credential.requestId}
         tile={tile}
         title={fill(t("connect_card.title"), { label })}
         settled={{
@@ -80,6 +81,7 @@ export const ConnectCard = memo(function ConnectCard({ credential }: { credentia
     <div className="flex flex-col">
       <ChatPromptCard
         testId="connect-card"
+        cardRef={credential.requestId}
         tile={tile}
         title={fill(t("connect_card.title"), { label })}
         subtitle={subtitle}

@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { fill, useT } from "@/i18n";
 import { SettingsCard, SettingsNote, SettingsRow, SettingsSection, SettingsSegmented } from "@/views/settings/SettingsLayout";
 
@@ -17,6 +18,7 @@ export type AgentMode = "bypass" | "ask" | "always_ask";
 interface Modes {
   app_mode: AppMode;
   agent_mode: AgentMode;
+  confirm_reversibles: boolean;
 }
 
 const APP_MODES: readonly AppMode[] = ["bypass", "ask"];
@@ -60,7 +62,11 @@ export function ApprovalModesGroup() {
       });
       if (!res.ok) throw new Error(await readError(res));
       const data = (await res.json()) as Modes;
-      setModes({ app_mode: data.app_mode, agent_mode: data.agent_mode });
+      setModes({
+        app_mode: data.app_mode,
+        agent_mode: data.agent_mode,
+        confirm_reversibles: Boolean(data.confirm_reversibles),
+      });
     } catch (err) {
       setError(fill(t("settings_view.approvals.save_error"), { detail: (err as Error).message }));
     } finally {
@@ -134,6 +140,27 @@ export function ApprovalModesGroup() {
                 {t("settings_view.approvals.apply_all")}
               </Button>
             </div>
+          </SettingsRow>
+          <SettingsRow
+            id="settings-approvals-reversibles"
+            testId="approvals-confirm-reversibles"
+            title={t("settings_view.approvals.reversibles_title")}
+            description={t("settings_view.approvals.reversibles_description")}
+            control={
+              <Switch
+                checked={Boolean(modes.confirm_reversibles)}
+                disabled={busy}
+                aria-label={t("settings_view.approvals.reversibles_title")}
+                data-testid="approvals-confirm-reversibles-switch"
+                onCheckedChange={(checked) => void save({ confirm_reversibles: checked })}
+              />
+            }
+          >
+            {modes.confirm_reversibles && modes.app_mode === "bypass" && modes.agent_mode === "bypass" && (
+              <SettingsNote tone="warning">
+                {t("settings_view.approvals.reversibles_bypass_hint")}
+              </SettingsNote>
+            )}
           </SettingsRow>
         </SettingsCard>
       )}

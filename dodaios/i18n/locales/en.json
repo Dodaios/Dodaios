@@ -9,6 +9,7 @@
     "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
     "local_only": "Open Dodaios on the computer with the microphone and speakers.",
     "busy": "Another Antigravity call is already open.",
+    "tools_unavailable": "Dodaios tools are still starting. Wait a moment and try calling again.",
     "greeting": "Hi, this is {assistant}. What can I do for you?"
   },
   "brain": {

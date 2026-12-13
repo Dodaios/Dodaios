@@ -67,6 +67,7 @@ export async function mintWsTicket(): Promise<string | null> {
 const MIN_BACKOFF = MIN_BACKOFF_MS;
 const MAX_BACKOFF = MAX_BACKOFF_MS;
 const PING_INTERVAL = 30_000;
+const PING_FRAME = JSON.stringify({ type: "command", action: "ping", payload: {} });
 
 /**
  * How long an OPEN socket may stay completely silent before it is declared
@@ -335,7 +336,7 @@ export class WSClient {
       }
       // Backend uses receive_json + WSCommand discriminator — a bare
       // "ping" string would trigger a JSONDecodeError and tip over the session.
-      this.ws.send(JSON.stringify({ type: "command", action: "ping", payload: {} }));
+      this.ws.send(PING_FRAME);
     }, PING_INTERVAL);
   }
 

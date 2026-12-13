@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -274,6 +274,38 @@ class ThreadStates:
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
 
+    def _resolve_locked(
+        self,
+        store: AgentChatStore,
+        session: AgentChatSession,
+        last: int,
+        running: bool,
+        now_val: int,
+    ) -> ThreadState:
+        session_id = session.session_id
+        entry = self._entries.get(session_id)
+        if entry is not None and (
+            entry.created_ms != session.created_ms
+            or entry.cleared_seq != session.cleared_seq
+            or last < entry.fold.seq
+        ):
+            entry = None
+        if entry is None:
+            entry = self._opened(session, max(0, last - _REST_TAIL))
+        self._feed(store, session_id, entry.fold, last)
+        if running and not entry.fold.whole:
+            # A turn longer than the tail: its open calls and its wait can
+            # lie anywhere in it.
+            floor, _ = store.latest_turn_window(session_id)
+            entry = self._opened(session, floor)
+            entry.fold.whole = True
+            self._feed(store, session_id, entry.fold, last)
+        self._entries[session_id] = entry
+        self._entries.move_to_end(session_id)
+        while len(self._entries) > self._limit:
+            self._entries.popitem(last=False)
+        return entry.fold.state(running=running, now=now_val)
+
     def read(
         self,
         store: AgentChatStore,
@@ -282,31 +314,39 @@ class ThreadStates:
         running: bool,
         now: int | None = None,
     ) -> ThreadState:
-        session_id = session.session_id
         with self._lock:
-            last = store.last_seq(session_id)
-            entry = self._entries.get(session_id)
-            if entry is not None and (
-                entry.created_ms != session.created_ms
-                or entry.cleared_seq != session.cleared_seq
-                or last < entry.fold.seq
-            ):
-                entry = None
-            if entry is None:
-                entry = self._opened(session, max(0, last - _REST_TAIL))
-            self._feed(store, session_id, entry.fold, last)
-            if running and not entry.fold.whole:
-                # A turn longer than the tail: its open calls and its wait can
-                # lie anywhere in it.
-                floor, _ = store.latest_turn_window(session_id)
-                entry = self._opened(session, floor)
-                entry.fold.whole = True
-                self._feed(store, session_id, entry.fold, last)
-            self._entries[session_id] = entry
-            self._entries.move_to_end(session_id)
-            while len(self._entries) > self._limit:
-                self._entries.popitem(last=False)
-            return entry.fold.state(running=running, now=now_ms() if now is None else now)
+            last = store.last_seq(session.session_id)
+            return self._resolve_locked(
+                store, session, last, running, now_ms() if now is None else now
+            )
+
+    def read_many(
+        self,
+        store: AgentChatStore,
+        sessions: Sequence[AgentChatSession],
+        running_ids: Collection[str],
+        now: int | None = None,
+    ) -> dict[str, ThreadState]:
+        """Batch-read states for many threads with ONE ``last_seqs`` query."""
+        if not sessions:
+            return {}
+        ids = [s.session_id for s in sessions]
+        batch_fn = getattr(store, "last_seqs", None)
+        lasts = (
+            batch_fn(ids)
+            if callable(batch_fn)
+            else {sid: store.last_seq(sid) for sid in ids}
+        )
+        running_set = set(running_ids)
+        now_val = now_ms() if now is None else now
+        out: dict[str, ThreadState] = {}
+        with self._lock:
+            for session in sessions:
+                sid = session.session_id
+                out[sid] = self._resolve_locked(
+                    store, session, int(lasts.get(sid, 0)), sid in running_set, now_val
+                )
+        return out
 
     @staticmethod
     def _opened(session: AgentChatSession, floor: int) -> _Entry:

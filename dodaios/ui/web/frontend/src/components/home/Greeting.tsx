@@ -44,13 +44,14 @@ export function Greeting({
       )}
       data-testid="home-greeting"
     >
-      {/* The user's pet above, the line under it in regular weight — the
-          a quiet opening, softer than a bold headline beside a logo.
-          The pet follows the voice: it listens, thinks and talks along. */}
-      <PetMark size={48} reactive className="mb-3" />
-      <h1 className="text-2xl font-normal tracking-tight text-foreground [text-wrap:balance]">
-        {text}
-      </h1>
+      <div className="flex items-center justify-center gap-3.5">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent ring-1 ring-accent/25">
+          <PetMark size={30} reactive />
+        </span>
+        <h1 className="font-display-serif text-[32px] font-normal leading-tight tracking-tight text-foreground-strong [text-wrap:balance] sm:text-[38px]">
+          {text}
+        </h1>
+      </div>
       {subtitle && !muted && (
         <p className="mt-2 max-w-md text-base text-muted-foreground">{subtitle}</p>
       )}

@@ -84,10 +84,24 @@ describe("retained workspace terminals", () => {
     expect(screen.getByLabelText("third")).toBeTruthy();
   });
 
+  it("keeps DOM sibling order stable across workspace switches without reparenting", () => {
+    const first = session("first");
+    const second = session("second");
+    const view = render(<RetainedWorkspaceGrid {...props} session={first} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={second} />);
+    const orderOnSecond = Array.from(document.querySelectorAll<HTMLElement>("[data-workspace-terminal-view]"))
+      .map((node) => node.dataset.workspaceTerminalView);
+    expect(orderOnSecond).toEqual(["first", "second"]);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={first} />);
+    const orderOnFirst = Array.from(document.querySelectorAll<HTMLElement>("[data-workspace-terminal-view]"))
+      .map((node) => node.dataset.workspaceTerminalView);
+    expect(orderOnFirst).toEqual(["first", "second"]);
+  });
+
   it("releases all retained views on unmount", () => {
     const view = render(<RetainedWorkspaceGrid {...props} session={session("first")} />);
     view.rerender(<RetainedWorkspaceGrid {...props} session={session("second")} />);
     view.unmount();
-    expect(lifecycle.unmount.mock.calls).toEqual([["second"], ["first"]]);
+    expect(lifecycle.unmount.mock.calls).toEqual([["first"], ["second"]]);
   });
 });

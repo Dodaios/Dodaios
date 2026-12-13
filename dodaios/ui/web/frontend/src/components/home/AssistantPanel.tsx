@@ -121,7 +121,7 @@ export default function AssistantPanel({
     .sort((a, b) => Number(b.state === "active") - Number(a.state === "active") || a.name.localeCompare(b.name));
   // The name the person gave the assistant; the product's name while there is none.
   const ownName = assistantName.trim();
-  const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
+  const name = ownName && ownName !== "Assistant" ? ownName : NEUTRAL_ASSISTANT_NAME;
 
   return (
     <aside

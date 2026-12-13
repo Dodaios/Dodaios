@@ -972,3 +972,28 @@ async def test_partial_words_follow_the_listening_status_on_the_same_row():
     screen.reply(frame)
     await screen.output("", frame)
     assert (screen.phase(), screen.heard) == ("listening", "How many")
+
+
+def test_exchange_deduplicates_thinking_and_voice_duplicate_paragraphs():
+    """The thinking model prints a reply and the voice then streams the same
+    text again; exchange() must not duplicate it in the live caption."""
+    screen = handoff._Screen()
+    screen.reply(
+        "> Start a Gemini Neon agent.\r\n"
+        "  Starting your request now.\r\n"
+        "\r\n"
+        "  I do not have agent tools in this call, so I cannot spawn it.\r\n"
+        "\r\n"
+        "  I do not have\r\n"
+    )
+    assert screen.exchange() == (
+        "Start a Gemini Neon agent.",
+        "Starting your request now. I do not have agent tools in this call, so I cannot spawn it.",
+    )
+    screen.reply(
+        "  agent tools in this call, so I cannot spawn it.\r\n"
+    )
+    assert screen.exchange() == (
+        "Start a Gemini Neon agent.",
+        "Starting your request now. I do not have agent tools in this call, so I cannot spawn it.",
+    )

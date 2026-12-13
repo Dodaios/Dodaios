@@ -1,43 +1,148 @@
 import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "framer-motion";
 
 import { resolvePetAnimation, type PetState } from "@/lib/petStates";
 import type { Pet } from "@/lib/petsApi";
 import { cn } from "@/lib/utils";
+import {
+  isWindowPaused,
+  subscribeWindowActivity,
+  usePrefersReducedMotion,
+  useWindowActive,
+} from "@/lib/windowActivity";
+
+/**
+ * Shared sprite animation clock: all mounted PetSprites share a single timer
+ * instead of each spawning its own independent `setInterval`. The clock only
+ * runs while at least one visible sprite needs stepping and the window is
+ * active.
+ */
+interface SpriteTickerEntry {
+  intervalMs: number;
+  lastStepAt: number;
+  tick: (now: number) => boolean;
+}
+
+const spriteTickers = new Set<SpriteTickerEntry>();
+let sharedClockTimer: number | null = null;
+let sharedClockPeriodMs = 0;
+let sharedClockEpoch: number | null = null;
+let windowUnsubscribe: (() => void) | null = null;
+
+function getSharedClockEpoch(now: number): number {
+  if (sharedClockEpoch === null) {
+    sharedClockEpoch = now;
+  }
+  return sharedClockEpoch;
+}
+
+function synchronizedStepAt(now: number, epoch: number, intervalMs: number): number {
+  return Math.max(0, Math.floor((now - epoch + 1e-6) / intervalMs));
+}
+
+function stopSharedClock(): void {
+  if (sharedClockTimer !== null) {
+    window.clearInterval(sharedClockTimer);
+    sharedClockTimer = null;
+    sharedClockPeriodMs = 0;
+  }
+}
+
+function stepSharedClock(): void {
+  if (isWindowPaused() || spriteTickers.size === 0) {
+    stopSharedClock();
+    return;
+  }
+  const now = Date.now();
+  let removed = false;
+  for (const entry of [...spriteTickers]) {
+    if (now - entry.lastStepAt + 1 < entry.intervalMs) continue;
+    // Advance by whole intervals so fake-timer leaps stay phase-accurate.
+    const steps = Math.max(1, Math.floor((now - entry.lastStepAt + 1) / entry.intervalMs));
+    entry.lastStepAt += steps * entry.intervalMs;
+    for (let i = 0; i < steps; i += 1) {
+      if (!entry.tick(now)) {
+        spriteTickers.delete(entry);
+        removed = true;
+        break;
+      }
+    }
+  }
+  if (removed) syncSharedClock();
+}
+
+function syncSharedClock(): void {
+  if (typeof window === "undefined") return;
+  if (spriteTickers.size === 0 || isWindowPaused()) {
+    stopSharedClock();
+    if (spriteTickers.size === 0) {
+      sharedClockEpoch = null;
+      if (windowUnsubscribe) {
+        windowUnsubscribe();
+        windowUnsubscribe = null;
+      }
+    }
+    return;
+  }
+  if (!windowUnsubscribe) {
+    windowUnsubscribe = subscribeWindowActivity(() => syncSharedClock());
+  }
+  let fastest = Number.POSITIVE_INFINITY;
+  for (const entry of spriteTickers) {
+    if (entry.intervalMs < fastest) fastest = entry.intervalMs;
+  }
+  const desired = Math.max(16, Math.round(fastest));
+  if (sharedClockTimer !== null && sharedClockPeriodMs === desired) return;
+  stopSharedClock();
+  sharedClockPeriodMs = desired;
+  sharedClockTimer = window.setInterval(stepSharedClock, desired);
+}
+
+function registerSpriteTicker(
+  intervalMs: number,
+  tick: (now: number) => boolean,
+  initialLastStepAt?: number,
+): () => void {
+  const safeInterval = Math.max(16, intervalMs);
+  const now = Date.now();
+  const entry: SpriteTickerEntry = {
+    intervalMs: safeInterval,
+    lastStepAt: initialLastStepAt ?? now,
+    tick,
+  };
+  spriteTickers.add(entry);
+  syncSharedClock();
+  return () => {
+    spriteTickers.delete(entry);
+    syncSharedClock();
+  };
+}
 
 /**
  * One pet, one state, drawn straight from its sprite sheet.
  *
- * The frame is a `frame_size` square of the sheet shown as a CSS background,
- * then enlarged by an INTEGER factor with nearest-neighbour sampling, so the
- * pixels stay crisp squares the way the desktop draws them. The sheet's own
- * size is never needed: the cell is cut at source scale and the whole box is
- * scaled with a transform.
- *
- * Frames advance on a small timer that writes the background position
- * directly (no React render per frame), at the manifest's fps — the same
- * order the desktop plays (`spriteFrameAt`): a looping row wraps and shows its
- * accent cells (a blink) only every few loops, a one-shot row holds its last
- * frame, and the talking row (drawn closed to widest) swings back and forth.
- * The timer stops while the sprite is off-screen, and under
- * `prefers-reduced-motion` the sprite shows frame 0 and never moves.
- *
- * `px` asks for an exact edge length instead: the app's own marks (the
- * sidebar, the greeting, a trace's live line) are smaller than one source
- * frame. A whole-number factor stays pixel-crisp; a fractional one is
- * resampled smoothly, because nearest-neighbour at, say, 0.42 drops whole
- * rows of the outline.
+ * The active row strip (`frames * frame_size` wide) is placed inside an
+ * `overflow: hidden` box sized to one scaled cell, and each animation step
+ * shifts the strip purely via GPU compositor `transform: scale(f) translate3d(...)`
+ * rather than mutating `backgroundPosition` (avoiding main-thread Paint/Raster
+ * and AXTree invalidation on every tick). All visible sprites share one clock
+ * and stop automatically when off-screen, paused, or under reduced motion.
  */
 export function PetSprite({
   pet,
   state,
+  act,
+  onActComplete,
   scale = 1,
   px,
   label,
   className,
 }: {
-  pet: Pick<Pet, "sheet_url" | "frame_size" | "animations">;
+  pet: Pick<Pet, "sheet_url" | "frame_size" | "animations" | "acts" | "acts_sheet_url">;
   state: PetState;
+  /** Optional one-shot act name from `pet.acts` (played from `pet.acts_sheet_url`). */
+  act?: string | null;
+  /** Called once a one-shot `act` finishes playing its last frame. */
+  onActComplete?: () => void;
   /** Display factor; rounded to a whole number so pixels stay square. */
   scale?: number;
   /** Exact edge length in CSS pixels; overrides `scale`. */
@@ -48,44 +153,79 @@ export function PetSprite({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const cellRef = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const onActCompleteRef = useRef(onActComplete);
+  onActCompleteRef.current = onActComplete;
+  const reduced = usePrefersReducedMotion();
+  const windowActive = useWindowActive();
   const onScreen = useOnScreen(boxRef);
 
   const size = pet.frame_size;
   const factor = px !== undefined && px > 0 ? px / size : Math.max(1, Math.round(scale));
   const crisp = Number.isInteger(factor);
-  const animation = resolvePetAnimation(pet.animations, state);
+  const actSpec = act && pet.acts_sheet_url ? pet.acts?.[act] ?? null : null;
+  const activeAct = actSpec ? act ?? null : null;
+  const animation = actSpec ?? resolvePetAnimation(pet.animations, state);
+  const sheetUrl = actSpec && pet.acts_sheet_url ? pet.acts_sheet_url : pet.sheet_url;
   const row = animation?.row ?? 0;
   const frames = animation?.frames ?? 1;
   const fps = animation?.fps ?? 1;
   const loop = animation?.loop ?? true;
   const accentFrames = animation?.accent_frames ?? 0;
   const accentEvery = animation?.accent_every ?? 1;
-  const swing = state === "talking";
+  const swing = !activeAct && state === "talking";
   const drawable = animation !== null;
 
   useEffect(() => {
     const cell = cellRef.current;
     if (!cell || !drawable) return;
+    let currentFrame = -1;
     const place = (frame: number) => {
-      cell.style.backgroundPosition = `${-frame * size}px ${-row * size}px`;
+      if (frame === currentFrame) return;
+      currentFrame = frame;
+      cell.style.transform = `scale(${factor}) translate3d(${-frame * size}px, 0px, 0)`;
     };
+    if (frames <= 1 || reduced || !onScreen || !windowActive) {
+      place(0);
+      return;
+    }
+    const intervalMs = 1000 / Math.max(1, fps);
+    if (loop || swing) {
+      // Lock all looping/swinging sprites to the shared clock epoch so two
+      // mounted PetMarks playing the same state always render the exact same
+      // frame in lockstep, regardless of when each instance mounted.
+      const now = Date.now();
+      const epoch = getSharedClockEpoch(now);
+      const initialStep = synchronizedStepAt(now, epoch, intervalMs);
+      place(spriteFrameAt(initialStep, frames, { loop, accentFrames, accentEvery, swing }));
+      const alignedLastStepAt = epoch + initialStep * intervalMs;
+      return registerSpriteTicker(
+        intervalMs,
+        (tickNow) => {
+          const step = synchronizedStepAt(tickNow, epoch, intervalMs);
+          place(spriteFrameAt(step, frames, { loop, accentFrames, accentEvery, swing }));
+          return true;
+        },
+        alignedLastStepAt,
+      );
+    }
     place(0);
-    if (frames <= 1 || reduced || !onScreen) return;
     let step = 0;
-    const timer = window.setInterval(() => {
+    return registerSpriteTicker(intervalMs, () => {
       step += 1;
-      if (!loop && !swing && step >= frames) {
-        window.clearInterval(timer);
-        return;
+      if (step >= frames) {
+        if (activeAct) {
+          onActCompleteRef.current?.();
+        }
+        return false;
       }
       place(spriteFrameAt(step, frames, { loop, accentFrames, accentEvery, swing }));
-    }, 1000 / Math.max(1, fps));
-    return () => window.clearInterval(timer);
+      return true;
+    });
     // Primitives only: the animation object is rebuilt on every render, and
     // depending on it would restart the row each time a parent repaints.
   }, [
     drawable,
+    activeAct,
     row,
     frames,
     fps,
@@ -94,9 +234,11 @@ export function PetSprite({
     accentEvery,
     swing,
     size,
+    factor,
     reduced,
     onScreen,
-    pet.sheet_url,
+    windowActive,
+    sheetUrl,
   ]);
 
   return (
@@ -107,6 +249,7 @@ export function PetSprite({
       aria-hidden={label ? undefined : true}
       data-testid="pet-sprite"
       data-state={state}
+      data-act={activeAct ?? undefined}
       className={cn("relative shrink-0 overflow-hidden", className)}
       style={{ width: size * factor, height: size * factor }}
     >
@@ -116,11 +259,11 @@ export function PetSprite({
           data-testid="pet-sprite-cell"
           className={cn("absolute left-0 top-0 bg-no-repeat", crisp && "[image-rendering:pixelated]")}
           style={{
-            width: size,
+            width: size * Math.max(1, frames),
             height: size,
-            backgroundImage: `url("${pet.sheet_url.replace(/"/g, "%22")}")`,
+            backgroundImage: `url("${sheetUrl.replace(/"/g, "%22")}")`,
             backgroundPosition: `0px ${-row * size}px`,
-            transform: `scale(${factor})`,
+            transform: `scale(${factor}) translate3d(0px, 0px, 0)`,
             transformOrigin: "0 0",
           }}
         />

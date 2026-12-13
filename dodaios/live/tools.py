@@ -951,15 +951,28 @@ class LiveTools:
             # unanswerable until its report was told (``approval_presented``).
             asked_at = sys.maxsize if call_id in self._released else self.revision
             self._pending[approval_id] = (trace, canonical, dict(args), asked_at)
-            return {
+            out = result.output if isinstance(result.output, dict) else {}
+            draft_in_chat = bool(out.get("draft_in_chat"))
+            spoken_hint = str(out.get("spoken_hint") or "").strip()
+            next_step = (
+                f"{spoken_hint} {_APPROVAL_NEXT_STEP}"
+                if spoken_hint
+                else _APPROVAL_NEXT_STEP
+            )
+            payload: dict[str, Any] = {
                 "success": False,
                 "confirmation_required": True,
                 "approval_id": approval_id,
                 "tool": canonical,
                 "arguments": args,
                 "impact": result.output,
-                "next_step": _APPROVAL_NEXT_STEP,
+                "next_step": next_step,
             }
+            if draft_in_chat:
+                payload["draft_in_chat"] = True
+                if out.get("draft_id"):
+                    payload["draft_id"] = str(out["draft_id"])
+            return payload
         return self._result(result)
 
     async def _execute_gateway_tool(self, name: str, args: dict, trace: UUID) -> ToolResult:

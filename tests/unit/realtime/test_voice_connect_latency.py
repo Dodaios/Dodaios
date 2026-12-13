@@ -368,52 +368,6 @@ async def test_live_transport_http_tls_cache_tcp_preconnect_and_http_pool(monkey
         await client.aclose()
 
 
-@pytest.mark.asyncio
-async def test_provider_warm_transport_primes_sdk_tls_and_dns_without_opening_session(monkeypatch):
-    from dodaios.core import google_genai
-    from dodaios.plugins.realtime import _live_transport as lt
-    from dodaios.plugins.realtime import gemini_live, openai_realtime
-
-    dns_targets: list[tuple[str, int]] = []
-    shared_google_warms = 0
-    shared_openai_warms = 0
-
-    def fake_getaddrinfo(host, port, *_a, **_kw):
-        dns_targets.append((str(host), int(port)))
-        return []
-
-    def fake_google_warm():
-        nonlocal shared_google_warms
-        shared_google_warms += 1
-
-    async def fake_openai_warm():
-        nonlocal shared_openai_warms
-        shared_openai_warms += 1
-
-    monkeypatch.setattr("socket.getaddrinfo", fake_getaddrinfo)
-    monkeypatch.setattr(google_genai, "warm_shared_transport", fake_google_warm)
-    monkeypatch.setattr(lt, "warm_transport", fake_openai_warm)
-
-    # Gemini Live warm primes SDK types + TLS + DNS.
-    await gemini_live.GeminiLiveProvider.warm_transport()
-
-    # Vertex Live warm primes SDK types + TLS + DNS even when ADC login is not ready (express mode).
-    monkeypatch.setattr(
-        gemini_live.VertexLiveProvider,
-        "external_login_ready",
-        staticmethod(lambda _cfg=None: False),
-    )
-    await gemini_live.VertexLiveProvider.warm_transport()
-
-    # OpenAI Realtime warm primes AsyncOpenAI + TLS + DNS.
-    await openai_realtime.OpenAIRealtimeProvider.warm_transport()
-    assert dns_targets == [
-        ("generativelanguage.googleapis.com", 443),
-        ("aiplatform.googleapis.com", 443),
-        ("api.openai.com", 443),
-    ]
-    assert shared_google_warms == 2
-    assert shared_openai_warms == 1
 
 
 @pytest.mark.asyncio

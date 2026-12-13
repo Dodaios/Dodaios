@@ -42,7 +42,9 @@ _HELLO_WAIT = 0.5
 #: How long a call waits to learn which side a connection just made is.
 _SETTLE_WAIT = 2.0
 #: The client sends a frame about every 0.18 s while it talks (measured).
-_ANSWER_GAP = 0.6
+#: Keep enough margin for natural phrasing pauses and network jitter so an
+#: answer is never prematurely ended mid-sentence.
+_ANSWER_GAP = 1.2
 #: A muted or just reopening microphone sends nothing; the line stays open on silence.
 _MIC_GAP = 0.1
 _SILENCE = bytes(int(MIC_RATE * _MIC_GAP) * 2)
@@ -242,6 +244,22 @@ class ClientAudio:
         self.heard.set()
         log.info("Call audio: the client sends its voice to the app at %d Hz", rate)
         talking = False
+        finishing: asyncio.Task[None] | None = None
+
+        async def _finish_when_idle() -> None:
+            try:
+                await self._finish()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # broad-except: finish callback errors must not break the reader
+                log.debug("Call audio: finish callback failed", exc_info=True)
+
+        async def _await_finishing() -> None:
+            nonlocal finishing
+            task, finishing = finishing, None
+            if task is not None:
+                await asyncio.gather(task, return_exceptions=True)
+
         try:
             while True:
                 try:
@@ -249,7 +267,11 @@ class ClientAudio:
                 except TimeoutError:  # a pause in the frames is the end of an answer
                     if talking:
                         talking = False
-                        await self._finish()
+                        # Drain in the background so the socket stays live for
+                        # immediate barge-in (``C``) or late continuation frames.
+                        finishing = asyncio.create_task(
+                            _finish_when_idle(), name="client-audio-finish",
+                        )
                     continue
                 kind, size = head[:1], int.from_bytes(head[1:], "little")
                 if size > _MAX_FRAME:
@@ -258,12 +280,16 @@ class ClientAudio:
                 payload = await reader.readexactly(size) if size else b""
                 if kind == b"A":
                     if payload:
+                        if finishing is not None:
+                            await _await_finishing()
                         talking = True
                         self._voice_at = time.monotonic()
                         await self._play(payload, rate)
                 elif kind == b"C":
                     talking = False
                     await self._clear()
+                    if finishing is not None:
+                        await _await_finishing()
                 elif kind not in self._unknown:
                     # A newer client may say more; what it says is skipped whole.
                     self._unknown.add(kind)
@@ -271,6 +297,8 @@ class ClientAudio:
         finally:
             if talking:
                 await self._finish()
+            elif finishing is not None:
+                await _await_finishing()
 
 
 def _holds_connection(owner: int, port: int, own_port: int) -> bool | None:

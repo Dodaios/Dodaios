@@ -33,6 +33,11 @@ PNG = bytes.fromhex(
 )
 
 
+@pytest.fixture(autouse=True)
+def _approved_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("dodaios.agentic_ide.thread_folders._known_roots", lambda: [tmp_path])
+
+
 def _app(tmp_path: Path) -> FastAPI:
     app = FastAPI()
     app.include_router(router)

@@ -134,6 +134,42 @@ def test_the_shown_title_is_the_persons_own_when_they_renamed_it(tmp_path: Path)
     assert thread_finder.shown_title(store, store.get_session(A)) == "Login rework"
 
 
+def test_shown_title_uses_native_cli_title_and_ignores_chat_titles_book(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from dodaios.agentic_ide import cli_title
+    from dodaios.sessions import chat_titles
+
+    store = AgentChatStore(tmp_path / "agent_chat.db")
+    _thread(store, tmp_path, A, "")
+    _say(store, A, "Hello, check the login flow")
+    store.update_session(A, vendor_session="6f1c2d1e-0000-4000-8000-000000000001")
+
+    # Seed a stale Dodaios titler entry next to the store; coding threads must ignore it.
+    book = chat_titles.TitleBook(tmp_path / "chat_titles.db")
+    try:
+        book.put(
+            chat_titles.KIND_TYPED,
+            A,
+            chat_titles.TitleEntry(
+                title="Stale Dodaios title",
+                writer=chat_titles.WRITER_MODEL,
+                version="1",
+                messages_at=1,
+            ),
+        )
+    finally:
+        book.close()
+    monkeypatch.setattr(cli_title, "session_title", lambda *args, **kwargs: "")
+    assert thread_finder.shown_title(store, store.get_session(A)) == "Hello, check the login flow"
+
+    monkeypatch.setattr(cli_title, "session_title", lambda *args, **kwargs: "Fix login flow")
+    assert thread_finder.shown_title(store, store.get_session(A)) == "Fix login flow"
+
+    store.update_session(A, title="My manual title")
+    assert thread_finder.shown_title(store, store.get_session(A)) == "My manual title"
+
+
 def test_the_link_is_markdown_that_names_the_thread() -> None:
     assert thread_finder.thread_link(A, "Fix the login") == f"[Fix the login](thread:{A})"
     assert thread_finder.thread_link(A, "Fix [urgent] bug") == f"[Fix (urgent) bug](thread:{A})"
@@ -162,8 +198,18 @@ def test_the_session_list_carries_the_code_and_a_link_resolves(tmp_path: Path) -
         assert by_id["found"] is True and by_id["session_id"] == A
         assert by_id["title"] == "Fix the login" and by_id["code"] == "3f9a2c"
         assert by_id["agent"] == "claude" and by_id["agent_label"]
+        assert by_id["state"] == "idle"
         by_code = client.get("/api/agent-chat/thread-links/3f9a2c").json()
         assert by_code["session_id"] == A
+        assert by_code["state"] == "idle"
+
+        # A failed turn reports needs_attention on the thread-link endpoint.
+        store.append_event(
+            A,
+            make_event("turn_finished", {"turn_id": "t1", "status": "error", "error": "boom"}),
+        )
+        failed = client.get(f"/api/agent-chat/thread-links/{A}").json()
+        assert failed["state"] == "needs_attention"
 
         # A front-page chat is not a coding thread, and a code nobody carries names none.
         assert client.get("/api/agent-chat/thread-links/aaaa11").json()["found"] is False

@@ -196,6 +196,11 @@ def create_worktree(folder: str | Path, name: str) -> Worktree:
     if _branch_exists(root, branch):
         raise ForkError(f"A branch called {branch!r} already exists — pick another name.")
     target = root / WORKTREE_DIR / _dir_name(branch)
+    try:
+        if target.resolve().parent != root.resolve(strict=True) / WORKTREE_DIR:
+            raise ForkError("The worktree folder must stay inside the project.")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ForkError("Cannot resolve the worktree folder.") from exc
     if target.exists():
         raise ForkError(f"The folder {target} already exists — pick another name.")
     head = _git(["rev-parse", "--verify", "--quiet", "HEAD"], root)
@@ -220,5 +225,14 @@ def create_worktree(folder: str | Path, name: str) -> Worktree:
     pane_folder = target / relative if inside else target
     if not pane_folder.is_dir():
         pane_folder = target
+    from dodaios.agentic_ide.project_scripts import run_worktree_setup
+
+    setup_res = run_worktree_setup(target, source_root=root)
+    if setup_res.source and setup_res.steps and not setup_res.ok:
+        logger.warning(
+            "Agentic IDE: worktree setup from {} reported an error in {}",
+            setup_res.source,
+            target,
+        )
     logger.info("Agentic IDE: created worktree {} on branch {}", target, branch)
     return Worktree(branch=branch, root=target, folder=pane_folder)

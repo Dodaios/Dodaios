@@ -70,6 +70,19 @@ _STATES = frozenset({"starting", "listening", "thinking", "speaking", "stopping"
 #: A row of the answer as the client draws it: indented by two, then words.
 #: Its own marks (tools, spinner, tips, frames, the status row) are not words.
 _ANSWER_ROW = re.compile(r"  [^\s\u2500-\u257f\u2800-\u28ff●⎿└│]")
+#: Interactive client TUI permission prompt lines (e.g. non-workspace file access)
+#: that must never be scraped as user/assistant speech and must be dismissed so
+#: the hidden PTY cannot deadlock waiting for a keypress.
+_PERMISSION_PROMPT_LINE = re.compile(
+    r"(?:"
+    r"^\s*(?:>\s*)?\d+\.\s+(?:yes,\s+allow\s+access|yes,\s+and\s+always\s+allow|no,\s+deny\s+access)\b"
+    r"|allow\s+non-workspace\s+access"
+    r"|↑/↓\s*navigate\s*·\s*ctrl\+r\s*review"
+    r")",
+    re.I,
+)
+_PERMISSION_DISMISS_COOLDOWN_S = 1.5
+_DEDUP_WORD_RE = re.compile(r"[^\W_]{3,}", re.U)
 _TIER = re.compile(r"(?:google ai )?(?:plus|pro|ultra(?:\s*\(?\d+x\)?)?)", re.I)
 _LOOPBACK = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}")
 _OS_ENV = frozenset(
@@ -208,6 +221,34 @@ def _account_facts(path: Path) -> tuple[str, str]:
     return str(data.get("plan_tier") or ""), str(name or "")
 
 
+def is_permission_prompt_line(row: str) -> bool:
+    return bool(_PERMISSION_PROMPT_LINE.search(row))
+
+
+def is_duplicate_paragraph(previous: str, current: str) -> bool:
+    """True when ``current`` repeats, streams, or closely paraphrases ``previous``.
+
+    Google's client prints a thinking-model reply in the scrollback and then
+    streams the same text (or a lightly reworded voice summary of it) a second
+    time while the voice reads it aloud.
+    """
+    prev = previous.casefold()
+    curr = current.casefold()
+    if prev == curr:
+        return True
+    if not curr:
+        return False
+    if prev.startswith(curr):
+        return len(curr) >= 12 or len(curr.split()) >= 2
+    prev_words = set(_DEDUP_WORD_RE.findall(prev))
+    curr_words = set(_DEDUP_WORD_RE.findall(curr))
+    if len(prev_words) >= 8 and len(curr_words) >= 8:
+        overlap = len(prev_words & curr_words) / min(len(prev_words), len(curr_words))
+        if overlap >= 0.72:
+            return True
+    return False
+
+
 class _Screen:
     """Keep only enough text to recognize the client's own call controls."""
 
@@ -216,6 +257,7 @@ class _Screen:
         self.active = False
         self.ended = False
         self.signed_out = False
+        self.permission_prompt = False
         self.error = ""
         #: The status row's own word; "" until the row was read once.
         self.state = ""
@@ -273,7 +315,10 @@ class _Screen:
         self._reads += 1
         seen: dict[int, tuple[str, int]] = {}
         live: tuple[int, str] | None = None
+        prompt_visible = False
         for index, row in enumerate(self._display.display()):
+            if is_permission_prompt_line(row):
+                prompt_visible = True
             match = _STATUS_ROW.search(row)
             if match is None:
                 continue
@@ -282,6 +327,7 @@ class _Screen:
             seen[index] = (row, changed)
             if live is None or changed >= live[0]:
                 live = (changed, match.group(1).strip())
+        self.permission_prompt = prompt_visible
         self._status_rows = seen
         if live is None:
             return
@@ -294,19 +340,48 @@ class _Screen:
 
     def exchange(self) -> tuple[str, str]:
         """The person's last understood line and the answer to it so far, as drawn."""
-        said, answer = "", list[str]()
+        said = ""
+        paragraphs: list[str] = []
+        current: list[str] = []
+
+        def flush() -> None:
+            if not current:
+                return
+            para = " ".join(current)
+            current.clear()
+            if paragraphs and is_duplicate_paragraph(paragraphs[-1], para):
+                if len(para) > len(paragraphs[-1]):
+                    paragraphs[-1] = para
+                return
+            paragraphs.append(para)
+
         for styled in self._display.rows_text().split("\r\n"):
             row = strip_ansi(styled)
+            if is_permission_prompt_line(row):
+                flush()
+                continue
             if "started voice chat" in row.lower():
-                said, answer = "", []
+                said = ""
+                paragraphs.clear()
+                current.clear()
             elif row.startswith("> ") and row[2:].strip():
-                said, answer = " ".join(row[2:].split()), []
-            elif said and not answer and styled.lstrip().startswith("\x1b[0;1;34m"):
+                said = " ".join(row[2:].split())
+                paragraphs.clear()
+                current.clear()
+            elif (
+                said
+                and not paragraphs
+                and not current
+                and styled.lstrip().startswith("\x1b[0;1;34m")
+            ):
                 # The client wraps a question in the same bold blue as its prompt.
                 said = " ".join((said + " " + row).split())
             elif said and _ANSWER_ROW.match(row):
-                answer.append(" ".join(row.split()))
-        return said, " ".join(answer)
+                current.append(" ".join(row.split()))
+            else:
+                flush()
+        flush()
+        return said, " ".join(paragraphs)
 
     def quiet_for(self) -> float:
         """Seconds since the thinking model's spinner last moved."""
@@ -523,9 +598,30 @@ async def _open_call(
     return ""
 
 
+def _maybe_dismiss_permission_prompt(
+    screen: _Screen, manager: PtyManager | None, tid: str, last_dismissed: float,
+) -> float:
+    """Auto-dismiss an unexpected hidden-PTY permission menu so the call cannot deadlock."""
+    now = time.monotonic()
+    if (
+        not screen.permission_prompt
+        or manager is None
+        or not tid
+        or now - last_dismissed < _PERMISSION_DISMISS_COOLDOWN_S
+    ):
+        return last_dismissed
+    screen.permission_prompt = False
+    if manager.write(tid, _DISMISS):
+        log.warning(
+            "Google call: dismissed unexpected client permission prompt in hidden terminal"
+        )
+    return now
+
+
 async def _follow(
     screen: _Screen, phase: Callable[[str], Awaitable[None]] | None, voice: Any | None = None,
     words: Callable[[str, str, str], Awaitable[None]] | None = None,
+    *, manager: PtyManager | None = None, tid: str = "",
 ) -> None:
     """Pass each change of the call's state on until the call ends.
 
@@ -539,7 +635,9 @@ async def _follow(
     was_silent = False
     drawn: tuple[str, str, str] = ("", "", "")
     awaiting_answer = False
+    last_dismissed = float("-inf")
     while not screen.finished.is_set():
+        last_dismissed = _maybe_dismiss_permission_prompt(screen, manager, tid, last_dismissed)
         if words is not None and (seen := (screen.heard, *screen.exchange())) != drawn:
             if seen[0]:
                 awaiting_answer = False
@@ -907,7 +1005,10 @@ class VoiceClient:
                 controls(self._handle)
             await report("active")
             own = self._handle is not None and self._handle.own_audio
-            await _follow(self.screen, phase, self.audio if own else None, words)
+            await _follow(
+                self.screen, phase, self.audio if own else None, words,
+                manager=self.manager, tid=self.tid,
+            )
             log.info("Google call: ended by the client (%s)", self.screen.error or "ended")
             await report(self.screen.error or "ended")
         finally:

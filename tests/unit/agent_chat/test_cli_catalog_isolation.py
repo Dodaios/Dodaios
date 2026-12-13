@@ -61,7 +61,10 @@ def test_cache_separates_accounts_refreshes_unknown_models_and_bounds_failures(m
     assert cache.read("failed", load) == rows
 
 
-async def test_catalog_route_uses_session_seat_and_keeps_empty_results(monkeypatch, tmp_path):
+async def test_catalog_route_uses_session_seat_and_keeps_empty_results(
+    monkeypatch, approved_chat_folder
+):
+    tmp_path = approved_chat_folder
     from dodaios import agent_accounts
     from dodaios.ui.web import agent_chat_routes as routes
 

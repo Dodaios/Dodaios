@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DiffFile } from "@/components/agentchat/toolDiff";
-import { UNPLACED_HUNK_HEADER, editHunks } from "./editHunks";
+import { UNPLACED_HUNK_HEADER, editHunks, expandFullFileHunks } from "./editHunks";
 
 const edit = (lines: DiffFile["lines"]): DiffFile => ({
   path: "a.py", lines, added: 0, removed: 0, created: false, truncated: 0,
@@ -40,5 +40,53 @@ describe("editHunks", () => {
   it("reads a file with Windows line ends", () => {
     const [hunk] = editHunks(edit([{ kind: "add", text: "b" }]), "a\r\nb\r\n");
     expect(hunk.lines[0].new_no).toBe(2);
+  });
+});
+
+describe("expandFullFileHunks", () => {
+  it("fills unchanged lines before, between, and after hunks with continuous line numbers", () => {
+    const text = "l1\nl2\nNEW3\nl4\nl5\nADD6\nl7\n";
+    const expanded = expandFullFileHunks([
+      {
+        header: "@@ -3,1 +3,1 @@",
+        lines: [
+          { kind: "del", text: "old3", old_no: 3, new_no: null },
+          { kind: "add", text: "NEW3", old_no: null, new_no: 3 },
+        ],
+      },
+      {
+        header: "@@ -6,0 +6,1 @@",
+        lines: [{ kind: "add", text: "ADD6", old_no: null, new_no: 6 }],
+      },
+    ], text);
+    expect(expanded).toHaveLength(1);
+    expect(expanded[0].header).toBe("");
+    expect(expanded[0].lines).toEqual([
+      { kind: "ctx", text: "l1", old_no: 1, new_no: 1 },
+      { kind: "ctx", text: "l2", old_no: 2, new_no: 2 },
+      { kind: "del", text: "old3", old_no: 3, new_no: null },
+      { kind: "add", text: "NEW3", old_no: null, new_no: 3 },
+      { kind: "ctx", text: "l4", old_no: 4, new_no: 4 },
+      { kind: "ctx", text: "l5", old_no: 5, new_no: 5 },
+      { kind: "add", text: "ADD6", old_no: null, new_no: 6 },
+      { kind: "ctx", text: "l7", old_no: 6, new_no: 7 },
+    ]);
+  });
+
+  it("places pure-deletion hunks at the exact spot in the full file", () => {
+    const expanded = expandFullFileHunks([{
+      header: "@@ -2,1 +1,0 @@",
+      lines: [{ kind: "del", text: "gone", old_no: 2, new_no: null }],
+    }], "first\nthird\n");
+    expect(expanded[0].lines).toEqual([
+      { kind: "ctx", text: "first", old_no: 1, new_no: 1 },
+      { kind: "del", text: "gone", old_no: 2, new_no: null },
+      { kind: "ctx", text: "third", old_no: 3, new_no: 2 },
+    ]);
+  });
+
+  it("falls back to the original hunks when a hunk is unplaced", () => {
+    const raw = [{ header: UNPLACED_HUNK_HEADER, lines: [{ kind: "add" as const, text: "x", old_no: null, new_no: null }] }];
+    expect(expandFullFileHunks(raw, "other\n")).toBe(raw);
   });
 });

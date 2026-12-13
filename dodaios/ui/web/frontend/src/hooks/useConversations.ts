@@ -68,8 +68,9 @@ export function useConversations({ poll = false }: { poll?: boolean } = {}) {
   const seedThinkingTraces = useEventStore((s) => s.seedThinkingTraces);
 
   const refresh = refreshConversations;
-  const voiceEvent = useEventStore((s) => s.events.find((event) =>
-    event.name === "VoiceSessionStarted" || event.name === "VoiceSessionEnded")?.id ?? "");
+  const voiceEvent = useEventStore((s) =>
+    s.events.length === 0 ? "" : (s.lastVoiceSessionEvent?.id ?? ""),
+  );
   useEffect(() => {
     if (!poll || !voiceEvent || voiceEvent === observedVoiceEvent) return;
     observedVoiceEvent = voiceEvent;

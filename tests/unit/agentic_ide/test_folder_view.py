@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -141,18 +140,16 @@ def test_a_view_of_an_unconnected_folder_is_not_found(client: TestClient, tmp_pa
     )
 
 
-def test_a_worktree_outside_the_project_folder_is_read(
+def test_external_worktree_needs_an_independent_grant(
     project: Path, tmp_path: Path, monkeypatch
 ) -> None:
-    """An agent's worktree may sit beside the repository, not inside it."""
     worktree = tmp_path / "mit-feature"
     _git(["worktree", "add", "-q", "-b", "feature", str(worktree)], project)
-    monkeypatch.setattr(thread_folders, "_known_roots", lambda: [project.resolve()])
-    monkeypatch.setattr(
-        folder_view.library,
-        "list_projects",
-        lambda include_archived=False: [SimpleNamespace(path=str(project))],
-    )
-    monkeypatch.setattr(folder_view, "_worktree_answers", {})
-
-    assert folder_view.folder_of(folder_view.view_id(worktree)) == worktree
+    roots = [project.resolve()]
+    monkeypatch.setattr(thread_folders, "_known_roots", lambda: roots)
+    view = folder_view.view_id(worktree)
+    assert folder_view.folder_of(view) is None
+    roots.append(worktree.resolve())
+    assert folder_view.folder_of(view) == worktree.resolve()
+    roots.pop()
+    assert folder_view.folder_of(view) is None

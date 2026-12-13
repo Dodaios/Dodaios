@@ -6,18 +6,42 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { Clipboard, Copy, ExternalLink, Link2, Scissors, TextSelect } from "lucide-react";
+import {
+  Clipboard,
+  Copy,
+  ExternalLink,
+  FileCode2,
+  FolderOpen,
+  Link2,
+  Scissors,
+  SquareCode,
+  TextSelect,
+} from "lucide-react";
 
-import { useT } from "@/i18n";
+import { fill, useT } from "@/i18n";
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { useEventStore } from "@/store/events";
 import { robustCopy, robustPaste, robustPasteFiles } from "@/lib/clipboard";
 import {
   collectContextActions,
+  fileUnder,
   linkUnder,
   type ContextAction,
+  type FileContextTarget,
 } from "@/lib/contextActions";
 import { openExternalUrl } from "@/lib/openExternal";
+import {
+  cachedFileLaunchers,
+  loadFileLaunchers,
+  openLocalPath,
+  resolveFileDisplayPath,
+  type FileLaunchers,
+} from "@/lib/openLocalPath";
+import {
+  EDITOR_LOGOS,
+  FILE_MANAGER_LABEL,
+  MONO_EDITOR_LOGOS,
+} from "@/components/agentic/projectLaunchers";
 import {
   capabilitiesFor,
   captureEditSnapshot,
@@ -49,10 +73,11 @@ import { cn } from "@/lib/utils";
  * opens the native menu, keeping the developer escape hatch intact.
  */
 
-const MENU_WIDTH = 210;
+const MENU_WIDTH = 240;
 const VIEWPORT_MARGIN = 8;
 
 interface MenuState {
+  id: number;
   x: number;
   y: number;
   snapshot: EditSnapshot;
@@ -70,8 +95,12 @@ export function EditContextMenu() {
   const pushToast = useEventStore((s) => s.pushToast);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuIdRef = useRef(0);
 
-  const close = useCallback(() => setMenu(null), []);
+  const close = useCallback(() => {
+    menuIdRef.current += 1;
+    setMenu(null);
+  }, []);
 
   // Read through a ref so the document listener is installed once.
   const tRef = useRef(t);
@@ -87,13 +116,30 @@ export function EditContextMenu() {
       const caps = capabilitiesFor(snapshot);
       const target = event.target instanceof Element ? event.target : null;
       const groups = collectContextActions(target);
-      const link = linkUnder(target);
-      if (link) groups.unshift(linkActions(link, tRef.current));
+      const file = fileUnder(target);
+      const cachedLaunchers = file ? cachedFileLaunchers() : null;
+      if (file) {
+        groups.unshift(fileActions(file, cachedLaunchers, tRef.current));
+      } else {
+        const link = linkUnder(target);
+        if (link) groups.unshift(linkActions(link, tRef.current));
+      }
       // Nothing useful to offer (e.g. a right-click on empty chrome with no
       // selection) — stay out of the way rather than show a dead menu.
       if (groups.length === 0 && !hasEditEntry(caps)) return;
       event.preventDefault();
-      setMenu({ x: event.clientX, y: event.clientY, snapshot, caps, groups });
+      const id = ++menuIdRef.current;
+      setMenu({ id, x: event.clientX, y: event.clientY, snapshot, caps, groups });
+      if (file && !cachedLaunchers) {
+        void loadFileLaunchers().then((launchers) => {
+          if (menuIdRef.current !== id) return;
+          setMenu((current) => {
+            if (!current || current.id !== id) return current;
+            const nextGroups = [fileActions(file, launchers, tRef.current), ...current.groups.slice(1)];
+            return { ...current, groups: nextGroups };
+          });
+        });
+      }
     };
 
     document.addEventListener("contextmenu", onContextMenu);
@@ -231,8 +277,11 @@ export function EditContextMenu() {
             <MenuItem
               key={action.id}
               icon={action.icon}
+              image={action.image}
+              imageMono={action.imageMono}
               label={action.label}
               shortcut={action.shortcut}
+              hint={action.hint}
               disabled={Boolean(action.disabled)}
               onSelect={() => runArea(action)}
             />
@@ -272,6 +321,76 @@ export function EditContextMenu() {
       </>}
     </div>
   );
+}
+
+/** File actions for a right-click on a local file link anywhere in chat. */
+function fileActions(
+  file: FileContextTarget,
+  launchers: FileLaunchers | null,
+  t: (key: string) => string,
+): ContextAction[] {
+  const actions: ContextAction[] = [];
+  if (file.canOpenInEditor) {
+    actions.push({
+      id: "open-in-editor",
+      label: t("edit_menu.open_in_editor"),
+      icon: FileCode2,
+      run: () => {
+        file.element.click();
+      },
+    });
+  }
+  if (launchers === null || launchers.file_manager) {
+    actions.push({
+      id: "open-file-default",
+      label: t("edit_menu.open_file"),
+      icon: ExternalLink,
+      run: async () => {
+        if (!(await openLocalPath(file.path, { cwd: file.cwd }))) {
+          throw new Error("could not open file");
+        }
+      },
+    });
+  }
+  for (const editor of launchers?.editors ?? []) {
+    const installed = editor.installed !== false;
+    actions.push({
+      id: `open-file-editor-${editor.id}`,
+      label: fill(t("ide_projects.open_in"), { editor: editor.label }),
+      icon: SquareCode,
+      image: EDITOR_LOGOS[editor.id],
+      imageMono: MONO_EDITOR_LOGOS.has(editor.id),
+      disabled: !installed,
+      hint: installed ? undefined : t("ide_projects.not_installed"),
+      run: async () => {
+        if (!(await openLocalPath(file.path, { cwd: file.cwd, opener: editor.id }))) {
+          throw new Error(`could not open file in ${editor.label}`);
+        }
+      },
+    });
+  }
+  if (launchers?.file_manager) {
+    actions.push({
+      id: "reveal-file",
+      label: t(FILE_MANAGER_LABEL),
+      icon: FolderOpen,
+      run: async () => {
+        if (!(await openLocalPath(file.path, { cwd: file.cwd, opener: "reveal" }))) {
+          throw new Error("could not reveal file");
+        }
+      },
+    });
+  }
+  const fullPath = resolveFileDisplayPath(file.path, file.cwd);
+  actions.push({
+    id: "copy-file-path",
+    label: t("edit_menu.copy_path"),
+    icon: Copy,
+    run: async () => {
+      if (!(await robustCopy(fullPath))) throw new Error("clipboard refused the path");
+    },
+  });
+  return actions;
 }
 
 /** Open link / Copy link address, for a right-click on a link anywhere. */
@@ -323,17 +442,49 @@ export function wantsNativeTextMenu(snapshot: EditSnapshot): boolean {
 
 function MenuItem({
   icon: Icon,
+  image,
+  imageMono,
   label,
   shortcut,
+  hint,
   disabled,
   onSelect,
 }: {
   icon?: ContextAction["icon"];
+  image?: string;
+  imageMono?: boolean;
   label: string;
   shortcut?: string;
+  hint?: string;
   disabled: boolean;
   onSelect: () => void;
 }) {
+  const glyph = image ? (
+    imageMono ? (
+      <span
+        aria-hidden
+        data-logo={image}
+        className={cn("h-3.5 w-3.5 shrink-0 bg-current", disabled && "opacity-60")}
+        style={{
+          WebkitMask: `url("${image}") center / contain no-repeat`,
+          mask: `url("${image}") center / contain no-repeat`,
+        }}
+      />
+    ) : (
+      <img
+        src={image}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className={cn("h-3.5 w-3.5 shrink-0 object-contain", disabled && "grayscale opacity-60")}
+      />
+    )
+  ) : Icon ? (
+    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+  ) : (
+    <span className="h-3.5 w-3.5 shrink-0" aria-hidden />
+  );
+
   return (
     <button
       type="button"
@@ -350,15 +501,17 @@ function MenuItem({
           : "text-foreground hover:bg-primary/10 focus:bg-primary/10 focus:outline-none",
       )}
     >
-      {Icon ? (
-        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      ) : (
-        <span className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      )}
-      <span className="flex-1">{label}</span>
-      <span className="text-micro tracking-wider text-muted-foreground">
-        {shortcut}
-      </span>
+      {glyph}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {shortcut ? (
+        <span className="shrink-0 text-micro tracking-wider text-muted-foreground">
+          {shortcut}
+        </span>
+      ) : hint ? (
+        <span className="shrink-0 text-micro text-muted-foreground/70">
+          {hint}
+        </span>
+      ) : null}
     </button>
   );
 }

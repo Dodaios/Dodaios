@@ -8,6 +8,7 @@ stays the one place that owns and patches them.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import TYPE_CHECKING
 
@@ -1003,15 +1004,19 @@ class DictationControlMixin(_HostBase):
             language_hint=self._recent_dictation_language,
         )
 
-    def _schedule_dictation_warmup(self, provider: Any = None) -> None:  # noqa: ARG002
+    def _schedule_dictation_warmup(
+        self, provider: Any = None, *, force: bool = False  # noqa: ARG002
+    ) -> None:
         """Start the local Whisper worker off the key-press path. Never raises.
 
-        Only that engine is started ahead: on a machine with a graphics card
-        its first start can take minutes. A cloud provider has nothing to
-        load, and the Parakeet model loads in about a second when the key
-        goes down.
+        Lazy by default: ``_dictation_session`` calls ``take.warm()`` as soon as
+        the user starts speaking, avoiding a 2+ GB CUDA worker sitting idle from
+        boot. Set ``JARVIS_DICTATION_BOOT_WARMUP=1`` (or pass ``force=True``) to
+        prewarm eagerly.
         """
         if getattr(self, "_dictation_warmup_shutdown", False):
+            return
+        if not force and os.environ.get("JARVIS_DICTATION_BOOT_WARMUP") != "1":
             return
         try:
             loop = asyncio.get_running_loop()

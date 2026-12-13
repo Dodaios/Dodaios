@@ -109,3 +109,92 @@ def test_switch_without_a_reference_file_still_saves(
 
     assert not missing.exists()
     assert _restart(config_path) == "gemini-live"
+
+
+def test_switching_away_from_live_clears_stale_model_and_cache(
+    paths: tuple[Path, Path],
+) -> None:
+    config_path, baseline_path = paths
+    config_writer.set_live_profile(_CHATGPT_LIVE_PROFILE, path=config_path)
+    assert load_config(config_path).brain.realtime.model == "gpt-live-1-codex"
+
+    config_writer.set_realtime_provider("gemini-live", path=config_path)
+
+    # Without calling clear_config_cache() manually, load_config reflects the switch.
+    reloaded = load_config(config_path)
+    assert reloaded.brain.realtime.provider == "gemini-live"
+    assert reloaded.brain.realtime.model == ""
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))  # i18n-allow
+    assert baseline["brain.realtime"]["provider"] == "gemini-live"
+    assert baseline["brain.realtime"]["model"] == ""
+
+
+def test_google_live_access_clears_stale_realtime_model(
+    paths: tuple[Path, Path],
+) -> None:
+    config_path, baseline_path = paths
+    config_writer.set_live_profile(_CHATGPT_LIVE_PROFILE, path=config_path)
+
+    set_google_live_access("subscription", path=config_path)
+
+    reloaded = load_config(config_path)
+    assert reloaded.brain.realtime.provider == "gemini-live"
+    assert reloaded.brain.realtime.model == ""
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))  # i18n-allow
+    assert baseline["brain.realtime"]["model"] == ""
+
+
+def test_set_live_profile_preserves_fallbacks_and_syncs_env_overrides(
+    paths: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path, _baseline_path = paths
+    config_path.write_text(
+        '[brain]\nprimary = "gemini"\n'
+        '[brain.realtime]\nprovider = "gemini-live"\n'
+        'fallback_provider = "grok-realtime"\n'
+        'fallback_provider_2 = "vertex-live"\n',
+        encoding="utf-8",
+    )
+    # Simulate stale ENV left by the drift guard from an earlier subscription save.
+    monkeypatch.setenv("JARVIS__LIVE__AUTH_MODE", "chatgpt_subscription")
+    monkeypatch.setenv("JARVIS__LIVE__SUBSCRIPTION_BACKEND_MODEL", "old-sub-model")
+
+    config_writer.set_live_profile(
+        {
+            "configured": True,
+            "auth_mode": "api_key",
+            "voice": "gleam",
+            "backend_model": "gpt-6-luna",
+            "subscription_backend_model": "new-sub-model",
+        },
+        path=config_path,
+    )
+
+    saved = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    assert saved["brain"]["realtime"]["fallback_provider"] == "grok-realtime"
+    assert saved["brain"]["realtime"]["fallback_provider_2"] == "vertex-live"
+    loaded = load_config(config_path)
+    assert loaded.live.auth_mode == "api_key"
+    assert loaded.live.subscription_backend_model == "new-sub-model"
+    assert loaded.brain.realtime.provider == "openai-live"
+    assert loaded.brain.realtime.fallback_provider == "grok-realtime"
+
+
+def test_retired_voice_pipeline_migration_moves_drift_pin(
+    paths: tuple[Path, Path],
+) -> None:
+    config_path, baseline_path = paths
+    config_path.write_text(
+        '[brain.realtime]\nprovider = "gemini-live"\n'
+        '[voice]\nmode = "realtime"\nprofile = "codex-subscription-voice"\n',
+        encoding="utf-8",
+    )
+    baseline_path.write_text(
+        json.dumps({"brain.realtime": {"provider": "gemini-live", "model": "old-model"}}),
+        encoding="utf-8",
+    )
+
+    assert config_writer.migrate_retired_voice_pipeline(path=config_path) is True
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))  # i18n-allow
+    assert baseline["brain.realtime"]["provider"] == "openai-live-subscription"
+    assert baseline["brain.realtime"]["model"] == "gpt-live-1-codex"

@@ -34,6 +34,7 @@ from dodaios.brain.cu_gate import (
     llm_computer_use_allowed as llm_computer_use_allowed,
 )
 from dodaios.brain.spawn_gate import (
+    is_spawn_decline_or_feature_talk,
     is_spawn_vehicle_call,
 )
 from dodaios.brain.spawn_gate import (
@@ -44,6 +45,12 @@ from dodaios.brain.spawn_gate import (
 )
 from dodaios.brain.spawn_gate import (
     spawn_blocked_feedback as spawn_blocked_feedback,
+)
+from dodaios.brain.turn_planner import is_action_order, is_assistant_tasking
+from dodaios.core.agent_orchestration import (
+    AGENT_HANDOFF_TOOLS,
+    NON_EXTERNAL_SYSTEM_TOOLS,
+    normalized_tool_name,
 )
 from dodaios.core.bounded_json import bound_json
 from dodaios.core.protocols import (
@@ -58,8 +65,8 @@ from dodaios.core.protocols import (
 from dodaios.core.tool_call_ids import history_tool_call_ids, reserve_tool_call_id
 from dodaios.core.tool_read_only import allows_read
 from dodaios.core.turn_language import TURN_LANGUAGE, resolve_output_language
-from dodaios.i18n.locales import phrase_locale
 from dodaios.i18n import catalog as i18n_catalog
+from dodaios.i18n.locales import phrase_locale
 from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL, ToolExecutor
 from dodaios.trust.expectations import schema_for
 
@@ -297,6 +304,8 @@ _IMPERATIVE_VERB_RE = re.compile(
     r"wechsle|wechsel|setz|setze|stell|stelle|"  # i18n-allow: input data
     r"leg|lege|hol|hole|nimm|geh|fahr|fahre|"  # i18n-allow: input-matching data
     r"aktivier|aktiviere|deaktivier|deaktiviere|"  # i18n-allow: input data
+    r"spawn|spawne|delegier|delegiere|delegate|"  # i18n-allow: input data
+    r"launch|fix|fixe|debug|debugge|"  # i18n-allow: input data
     r"open|close|restart|reboot|run|launch|play|send|install|uninstall|delete|"
     r"remove|click|type|switch|show|list|turn|stop|start|"
     r"abre|cierra|inicia|reinicia|ejecuta|envia|envía|"  # i18n-allow: input data
@@ -497,24 +506,35 @@ def _has_indicative_subject_before(text: str, end: int) -> bool:
 
 
 def _has_trailing_imperative(utterance: str) -> bool:
-    """True when a command follows the question inside the SAME turn.
+    """True when a command or explicit request follows the question in the SAME turn.
 
     Only the part after the FIRST clause break is searched. In "How do I open
     Spotify?" the verb belongs to the question itself and must not defuse the
-    guard. In "Warum ist Spotify nicht offen, mach es auf" the order  # i18n-allow
-    sits behind the comma, and it is what the user actually wants done.
+    guard. In "Warum ist Spotify nicht offen, mach es auf" or "Warum hat der  # i18n-allow
+    Voice Call gebuggt? Kannst du einen Agenten starten?" the order sits behind  # i18n-allow
+    the break, and it is what the user actually wants done.
     """
     parts = _CLAUSE_BREAK_RE.split(utterance or "", maxsplit=1)
     if len(parts) < 2:
         return False
-    tail = parts[1]
+    tail = parts[1].strip()
+    if not tail:
+        return False
     for match in _IMPERATIVE_VERB_RE.finditer(tail):
         if _INDICATIVE_SUBJECT_RE.match(tail, match.end()):
             continue
         if _has_indicative_subject_before(tail, match.start()):
             continue
         return True
-    return False
+    if _INSTRUCTIONAL_QUESTION_RE.search(tail):
+        return False
+    # Polite 2nd-person tasking ("Kannst du ... starten?", "Please open ...")
+    # or an explicit agent order behind a question opener is a real request,
+    # never a pure how-to question.
+    explicit_agent = names_spawn_vehicle(tail) and not is_spawn_decline_or_feature_talk(tail)
+    if is_assistant_tasking(tail) and (is_action_order(tail) or explicit_agent):
+        return True
+    return explicit_agent
 
 
 def _is_instructional_question(utterance: str) -> bool:
@@ -559,10 +579,8 @@ def _is_action_tool(tool: Any) -> bool:
     return bool(getattr(tool, "is_action_tool", False))
 
 
-# Handing work to one of the user's own agents is never a query against a
-# connected system: a research agent asked to research is the intended route,
-# so the research guard below must not turn the hand-off into a denial.
-_AGENT_HANDOFF_TOOLS = frozenset({"delegate_to_agent", "message_agent", "ask_agent"})
+# Backwards-compatible alias for tests/callers inspecting the handoff tool set.
+_AGENT_HANDOFF_TOOLS = AGENT_HANDOFF_TOOLS
 
 
 def _should_block_action_as_research(
@@ -572,9 +590,10 @@ def _should_block_action_as_research(
     intent_level: str | None,
     evidence_required_tool: str = "",
 ) -> bool:
-    """Research-intent sanity guard: block an action tool (CLI/MCP) when the
-    utterance is research-shaped — UNLESS the evidence gate already mandated
-    THIS exact tool for the turn.
+    """Research-intent sanity guard: block an external action tool (CLI/MCP)
+    when the utterance is research-shaped — UNLESS the tool is one of Dodaios's
+    own agent/workspace/app orchestration tools, or the evidence gate already
+    mandated THIS exact tool for the turn.
 
     The evidence mandate is the *more specific* rule (it named a concrete tool
     for a concrete data lookup, e.g. ``cli_gcloud`` for "...meine Google-Cloud-
@@ -594,7 +613,8 @@ def _should_block_action_as_research(
     """
     if tool is None or not _is_action_tool(tool):
         return False
-    if tool_name in _AGENT_HANDOFF_TOOLS:
+    canonical = normalized_tool_name(tool_name or getattr(tool, "name", ""))
+    if canonical in NON_EXTERNAL_SYSTEM_TOOLS:
         return False
     if tool_name and tool_name == evidence_required_tool:
         return False

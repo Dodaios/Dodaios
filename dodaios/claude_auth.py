@@ -33,11 +33,19 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+try:
+    import orjson as _orjson_module
+except ImportError:  # The base install uses the standard fallback.
+    _orjson = None
+else:
+    _orjson = _orjson_module
 
 from dodaios.claude_credentials import ClaudeOAuthSnapshot, freshest_claude_oauth
 from dodaios.core.interactive_terminal import (
@@ -73,7 +81,15 @@ _AUTH_STATUS_CACHE: dict[
 _SAFE_MODE_CACHE: dict[tuple[str, ...], bool] = {}
 _THINKING_DISPLAY_CACHE: dict[tuple[str, ...], bool] = {}
 _ALLOW_BYPASS_CACHE: dict[tuple[str, ...], bool] = {}
-_AUTH_STATUS_TTL_S = 5.0
+_AUTH_STATUS_TTL_S = 45.0
+_JSON_CACHE_LOCK = threading.Lock()
+_JSON_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any] | None]] = {}
+_AUTH_CACHE_GEN: int = 0
+
+
+def auth_cache_generation() -> int:
+    """Monotonic counter bumped whenever Claude CLI auth caches are cleared."""
+    return _AUTH_CACHE_GEN
 
 
 def claude_install_command(platform: str | None = None) -> str:
@@ -94,6 +110,8 @@ def claude_install_hint(platform: str | None = None) -> str:
 
 def clear_version_cache() -> None:
     """Drop cached Claude CLI probes (tests / install or login changes)."""
+    global _AUTH_CACHE_GEN
+    _AUTH_CACHE_GEN += 1
     _VERSION_CACHE.clear()
     _AUTH_LOGIN_CACHE.clear()
     _AUTH_LOGOUT_CACHE.clear()
@@ -101,6 +119,8 @@ def clear_version_cache() -> None:
     _SAFE_MODE_CACHE.clear()
     _THINKING_DISPLAY_CACHE.clear()
     _ALLOW_BYPASS_CACHE.clear()
+    with _JSON_CACHE_LOCK:
+        _JSON_CACHE.clear()
 
 
 # ----------------------------------------------------------------------
@@ -109,16 +129,33 @@ def clear_version_cache() -> None:
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
-    """Parse a JSON file into a dict; ``None`` if absent/unreadable/not-a-dict."""
+    """Parse a JSON file into a dict; ``None`` if absent/unreadable/not-a-dict.
+
+    Stat-cached by ``(mtime_ns, size)`` and parsed via ``orjson`` when installed
+    so repeated reads of a multi-megabyte ``~/.claude.json`` cost microseconds.
+    """
     try:
-        raw = path.read_text(encoding="utf-8")
-    except (FileNotFoundError, OSError):
+        st = path.stat()
+        identity = (st.st_mtime_ns, st.st_size)
+    except OSError:
         return None
+    with _JSON_CACHE_LOCK:
+        cached = _JSON_CACHE.get(path)
+        if cached is not None and cached[0] == identity:
+            return cached[1]
     try:
-        data = json.loads(raw)
-    except (ValueError, json.JSONDecodeError):
-        return None
-    return data if isinstance(data, dict) else None
+        if _orjson is not None:
+            data = _orjson.loads(path.read_bytes())
+        else:
+            data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    result = data if isinstance(data, dict) else None
+    with _JSON_CACHE_LOCK:
+        if len(_JSON_CACHE) >= 32:
+            _JSON_CACHE.clear()
+        _JSON_CACHE[path] = (identity, result)
+    return result
 
 
 def _account_from_claude_json(

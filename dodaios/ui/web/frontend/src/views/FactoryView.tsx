@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
+import { AlpineBase } from "@/components/alpine/AlpineBase";
 import { FactoryWorld } from "@/components/factory/FactoryWorld";
 import { forget } from "@/components/factory/data/memory";
 import { fixtureWanted, orderSource } from "@/components/factory/data/source";
@@ -39,6 +40,20 @@ function storedSettings(): FactorySettings {
 }
 
 export function FactoryView() {
+  const supported = typeof RTCPeerConnection !== "undefined";
+  const [fjord, setFjord] = useState(supported);
+  const ready = useLocaleChunk("factory");
+  const t = useT();
+  const say: Say = (key, vars) => fill(t(`factory.${key}`), vars ?? {});
+  if (!ready) return <div className="factory-root" />;
+  if (fjord) return <AlpineBase say={say} supported={supported} onOrders={() => setFjord(false)} />;
+  return <>
+    <OrderView showOrders={supported} />
+    <button className="alpine-return" onClick={() => setFjord(true)}>{say("alpine.title")}</button>
+  </>;
+}
+
+function OrderView({ showOrders }: { showOrders: boolean }) {
   const ready = useLocaleChunk("factory");
   const t = useT();
   const language = useUiLanguage();
@@ -64,7 +79,7 @@ export function FactoryView() {
 
   const [hud, setHud] = useState<HudState | null>(null);
   const [handheld, setHandheld] = useState<{ open: boolean; tab: HandheldTab; selected: string | null }>({
-    open: false,
+    open: showOrders,
     tab: "orders",
     selected: null,
   });

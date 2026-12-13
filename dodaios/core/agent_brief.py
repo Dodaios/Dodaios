@@ -39,30 +39,24 @@ from typing import Final
 #: What "done" means for a change unless the person said otherwise: the agent
 #: checks its own work and ships it the way the repository lands work.
 SHIP_DEFAULT: Final[str] = (
-    "A change ends shipped: after its own review, with tests and CI green, the agent "
-    "commits, pushes and merges it itself. Add no git limits (no push or merge, hold "
-    "labels, worktree or folder rules) unless the person asked for them, in the request "
-    "or in their standing brief wishes."
+    "The agent reviews, tests, commits, pushes and merges with CI green. Add no git "
+    "limits unless the person or their standing brief wishes asked for them."
 )
 
 #: The limits that are not about git and hold whenever a task touches them.
 REAL_LIMITS: Final[str] = (
-    "Name the real limits only when a task touches them, and keep them unless the person "
-    "asked for that very step: nothing posted or sent in their name, no payments, no "
-    "untrusted code run with their real credentials."
+    "Keep real limits when touched unless explicitly asked: nothing posted or sent in "
+    "their name, no payments, no untrusted code run with their real credentials."
 )
 
 #: Appended to every tool description / instruction that makes Jarvis write a
-#: brief for another agent. Kept short: it rides in the voice tool catalog,
-#: which has a byte budget (``dodaios.live.tools._CATALOG_BYTE_BUDGET``).
+#: brief for another agent. Kept lean: frontier models write better briefs from
+#: clear intent and boundaries than from rigid style prescriptions.
 AGENT_BRIEF_RULE: Final[str] = (
-    "The agent sees only this brief, never this chat. Lead with the outcome and why; give "
-    "what it cannot see (errors verbatim, real files, decisions made), the fact where the "
-    "person's words leave one open, a done it can check itself and only the limits the "
-    "person set. State the goal, never a step script; mark a suspected cause unverified "
-    "(guide: skill:agent-brief). It is a work order: find the cause and make the change; "
-    "'check' or 'deep dive' include fixing; never add read-only limits unless the user "
-    "explicitly asked for analysis only. " + SHIP_DEFAULT + " " + REAL_LIMITS
+    "The agent sees only this brief, never this chat. State the outcome, non-obvious "
+    "context, and only the limits the person set. It is a work order: find the cause and "
+    "make the change; 'check' or 'deep dive' include fixing; never add read-only limits "
+    "unless the user explicitly asked for analysis only. " + SHIP_DEFAULT + " " + REAL_LIMITS
 )
 
 __all__ = ["AGENT_BRIEF_RULE", "REAL_LIMITS", "SHIP_DEFAULT"]

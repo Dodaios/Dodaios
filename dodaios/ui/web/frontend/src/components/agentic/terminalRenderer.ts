@@ -54,6 +54,7 @@
 import { CanvasAddon } from "@xterm/addon-canvas";
 import { WebglAddon } from "@xterm/addon-webgl";
 import type { ITerminalAddon, Terminal } from "@xterm/xterm";
+import { releaseWebglContext } from "@/hooks/useWebglSurface";
 
 /**
  * How many panes may draw with WebGL at once.
@@ -208,6 +209,10 @@ function handleAtlasMerge(): void {
 export interface AttachedRenderer {
   /** What is drawing right now — changes from "webgl" to "canvas" on a loss. */
   readonly kind: TerminalRendererKind;
+  /** Release the WebGL2 context while the pane is hidden/inactive to free GPU VRAM. */
+  suspend(): void;
+  /** Re-attach WebGL2 (or canvas fallback) when the pane returns on screen. */
+  resume(): void;
   /** Release the renderer's slot. The terminal's own dispose frees the addon. */
   dispose(): void;
 }
@@ -227,17 +232,52 @@ export function attachTerminalRenderer(
   let kind: TerminalRendererKind = "dom";
   let counted = false;
   let released = false;
+  let contextLost = false;
+  let activeWebgl: WebglLike | null = null;
+  let activeLossSub: { dispose(): void } | null = null;
+  let activeMergeSub: { dispose(): void } | null = null;
+  let activeCanvas: ITerminalAddon | null = null;
 
-  const release = () => {
+  const releaseWebglSlot = () => {
     if (!counted) return;
     counted = false;
     webglPanes = Math.max(0, webglPanes - 1);
     webglTerminals.delete(term);
   };
 
+  const releaseTermWebglContext = () => {
+    const gl = (term as unknown as WebglRendererInternals)._core?._renderService?._renderer
+      ?.value?._gl;
+    const canvas = gl?.canvas;
+    if (canvas instanceof HTMLCanvasElement) {
+      releaseWebglContext(canvas);
+    }
+  };
+
+  const disposeWebglAddon = (loseContext: boolean) => {
+    activeLossSub?.dispose();
+    activeLossSub = null;
+    activeMergeSub?.dispose();
+    activeMergeSub = null;
+    if (loseContext) releaseTermWebglContext();
+    const addon = activeWebgl;
+    activeWebgl = null;
+    if (addon) {
+      try {
+        addon.dispose();
+      } catch {
+        /* the context is already gone; dispose only tidies listeners */
+      }
+    }
+    releaseWebglSlot();
+  };
+
   const loadCanvas = (): TerminalRendererKind => {
+    if (activeCanvas) return "canvas";
     try {
-      term.loadAddon(deps.createCanvas());
+      const addon = deps.createCanvas();
+      term.loadAddon(addon);
+      activeCanvas = addon;
       return "canvas";
     } catch {
       // No 2D canvas either: xterm keeps its DOM renderer, which draws
@@ -246,7 +286,20 @@ export function attachTerminalRenderer(
     }
   };
 
-  if (webglPanes < MAX_WEBGL_PANES) {
+  const disposeCanvasAddon = () => {
+    const addon = activeCanvas;
+    activeCanvas = null;
+    if (addon) {
+      try {
+        addon.dispose();
+      } catch {
+        /* already torn down with the terminal */
+      }
+    }
+  };
+
+  const attachWebgl = (): boolean => {
+    if (contextLost || webglPanes >= MAX_WEBGL_PANES) return false;
     let webgl: WebglLike | null = null;
     try {
       webgl = deps.createWebgl();
@@ -255,6 +308,7 @@ export function attachTerminalRenderer(
       webglPanes += 1;
       webglTerminals.add(term);
       counted = true;
+      activeWebgl = webgl;
       kind = "webgl";
     } catch {
       // No usable WebGL here — canvas is the answer, and that is not an error.
@@ -263,35 +317,40 @@ export function attachTerminalRenderer(
       } catch {
         /* a half-activated addon has nothing left worth releasing */
       }
-      webgl = null;
+      return false;
     }
-    if (webgl) {
-      const mergeSubscription = webgl.onRemoveTextureAtlasCanvas?.(handleAtlasMerge);
-      const lossSubscription = webgl.onContextLoss(() => {
-        lossSubscription.dispose();
-        mergeSubscription?.dispose();
-        release();
-        try {
-          webgl?.dispose();
-        } catch {
-          /* the context is already gone; dispose only tidies listeners */
-        }
-        webgl = null;
-        if (released) return;
-        kind = loadCanvas();
-        onFallback?.();
-      });
-    }
-  }
-  if (kind === "dom") kind = loadCanvas();
+    activeMergeSub = webgl.onRemoveTextureAtlasCanvas?.(handleAtlasMerge) ?? null;
+    activeLossSub = webgl.onContextLoss(() => {
+      contextLost = true;
+      disposeWebglAddon(false);
+      if (released) return;
+      kind = loadCanvas();
+      onFallback?.();
+    });
+    return true;
+  };
+
+  if (!attachWebgl()) kind = loadCanvas();
 
   return {
     get kind() {
       return kind;
     },
+    suspend() {
+      if (released || kind !== "webgl") return;
+      disposeWebglAddon(true);
+      kind = loadCanvas();
+    },
+    resume() {
+      if (released || kind === "webgl" || contextLost) return;
+      disposeCanvasAddon();
+      if (!attachWebgl()) kind = loadCanvas();
+      else onFallback?.();
+    },
     dispose() {
       released = true;
-      release();
+      disposeWebglAddon(true);
+      disposeCanvasAddon();
     },
   };
 }
