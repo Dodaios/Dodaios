@@ -44,6 +44,7 @@ Household data reveals presence, routines and access state. History, logbook and
 | Service call fails | Service, fields, target | `list_services domain: …`; `get_state full_attributes` limits. | Retrying is safe. |
 | Configuration problem after a change | Config validity | `check_config`; `list_issues`; `get_logs`. | The last save is the cause without evidence. |
 | Integration errors | Integration | `get_logs` (logger name), `list_issues`, `list_devices` for disabled devices. | Network is fine. |
+| `changed: []` or stale state after `call_service` | Cloud push/MQTT timeout | `get_logs` for `TimeoutError` (e.g. `tuya_sharing`) | Assume the physical device ignored the command; ask the person or reload the entry before retrying. |
 | List count exceeds 60 | Truncation | Narrow by area, domain or query. | Other entities do not exist. |
 
 Official guides: [troubleshooting](https://www.home-assistant.io/docs/configuration/troubleshooting/), [automation troubleshooting](https://www.home-assistant.io/docs/automation/troubleshooting/).
@@ -54,4 +55,4 @@ Do not assume the user's HA runs in Docker, at `localhost:8123`, on Windows, or 
 
 ## Escalation
 
-Dashboard editing, backup restore or delete, integration setup or removal, users and permissions, helper creation, blueprint import, events, cameras and add-ons are outside the connector. Explain the HA UI path for them. If the person wants Nelson to do them in future, that is a new connector capability with its own design, tests and approval, not something a skill text grants.
+Dashboard editing, backup restore or delete, integration setup or removal, users and permissions, helper creation, blueprint import, events, cameras and add-ons are outside the connector. Explain the HA UI path for them (for Tuya reauth: copy the app's **User Code** in *Settings → Account and Security* first so the QR code step appears, and note that OEM brand apps are separate accounts from Tuya Smart/Smart Life even with the same email). If the person wants Nelson to do them in future, that is a new connector capability with its own design, tests and approval, not something a skill text grants.

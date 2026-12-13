@@ -6,7 +6,7 @@ when_to_use: Use when the person asks about Home Assistant, device or room state
 category: home
 plugin_id: home_assistant
 intent_verbs: [schalte, mach, dimm, stell, öffne, schließ, zeig, turn, switch, dim, set, open, close, show, enciende, apaga, abre, cierra, pon]  # i18n-allow: spoken-input vocabulary, de/en/es
-intent_objects: [home assistant, homeassistant, licht, lichter, lampe, light, lights, lamp, luz, luces, heizung, heating, calefacción, thermostat, temperatur, temperature, temperatura, rollladen, blinds, persiana, garagentor, garage door, steckdose, socket, enchufe, szene, scene, escena, smart home, automation, automatisierung, automatización]  # i18n-allow: spoken-input vocabulary, de/en/es
+intent_objects: [home assistant, homeassistant, tv, fernseher, television, televisión, televisor, licht, lichter, lampe, light, lights, lamp, luz, luces, heizung, heating, calefacción, thermostat, temperatur, temperature, temperatura, rollladen, blinds, persiana, garagentor, garage door, steckdose, socket, enchufe, szene, scene, escena, smart home, automation, automatisierung, automatización]  # i18n-allow: spoken-input vocabulary, de/en/es
 triggers:
   - type: voice
     pattern: '(home ?assistant|smart ?home|hausautomation|dom[oó]tica)'  # i18n-allow: spoken-input vocabulary
@@ -30,6 +30,7 @@ For detail, call `run-skill` again with `skill_name: "plugin-home_assistant"` an
 | "What changed?", "When did the door open?" | `get_history`, `get_logbook` | [Operations](references/operations.md) |
 | "Turn on", "set", "open", "activate" | `list_services domain=…` then one `call_service` (asks first) | [Operations](references/operations.md), [Safety](references/safety-and-diagnostics.md) |
 | "Why did the automation not run?", "Something is broken" | `get_traces`, `get_logs`, `list_issues`, `check_config`, `get_logbook` | [Safety and diagnostics](references/safety-and-diagnostics.md) |
+| "What is on the TV?", "Turn the volume down", "Switch to HDMI" | `list_entities domain_filter=media_player`, `get_state full_attributes=true`, then one `call_service` (asks first) | [TVs and media](references/tv-and-media.md) |
 | "Show / create / change an automation, script or scene" | `get_definition`, then `save_automation` / `save_script` / `save_scene` (asks first) | [Design and configuration](references/design-and-configuration.md) |
 | "How does HA work?", "Give me an overview of my home" | `get_overview`, `search_related` | [Model and capabilities](references/model-and-capabilities.md) |
 

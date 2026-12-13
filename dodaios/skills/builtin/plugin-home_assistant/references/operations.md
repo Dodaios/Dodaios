@@ -51,7 +51,7 @@ Read services that only return data (`weather.get_forecasts`, `calendar.get_even
 
 | Intent | Common action | Check before use |
 | --- | --- | --- |
-| Light on | `light.turn_on` + `brightness_pct`/`color_temp_kelvin` | `supported_color_modes`, exact target. |
+| Light on | `light.turn_on` + `brightness_pct`/`color_temp_kelvin`/`rgb_color` | `supported_color_modes`, exact target; on some Tuya RGBCW bulbs, `rgb_color` switches out of `color_temp` more reliably than `hs_color` alone. |
 | Switch off | `switch.turn_off` | Whether it powers something critical. |
 | Climate target | `climate.set_temperature` | `hvac_modes`, min/max, units, cost. |
 | Cover | `cover.open_cover` / `set_cover_position` | Position support, obstruction risk. |
@@ -67,7 +67,7 @@ Read services that only return data (`weather.get_forecasts`, `calendar.get_even
 2. **Observed in HA:** `changed` and the follow-up state.
 3. **Unverified:** physical movement, cloud completion, automations it may have triggered.
 
-After an uncertain outcome, read the state before any new decision; never auto-retry. A momentary button, script or scene may leave no state change.
+After an uncertain outcome, read the state before any new decision; never auto-retry. A momentary button, script or scene may leave no state change. On cloud integrations (such as Tuya), if the push channel timed out, `get_state` can stay stale after a valid `call_service` until the config entry is reloaded or the person checks physically.
 
 ## 5. Response patterns
 
