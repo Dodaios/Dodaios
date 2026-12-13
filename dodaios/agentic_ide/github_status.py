@@ -14,6 +14,7 @@ import hashlib
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
@@ -445,6 +446,48 @@ def _each(function: Callable[[Any], Any], items: Sequence[Any]) -> list[Any]:
         return list(pool.map(function, items))
 
 
+#: Item-level failures are logged once per ``what`` per window, with the count
+#: of suppressed repeats; every failure also feeds the burst counter that
+#: slows board reads while the failure path is systemic.
+_FAILURE_LOG_EVERY_S = 60.0
+_failure_log_lock = threading.Lock()
+_failure_log_state: dict[str, list[float]] = {}
+_item_failure_times: deque[float] = deque(maxlen=2048)
+_ITEM_FAILURE_WINDOW_S = 60.0
+#: This many item failures inside the window reads as a broken path (e.g. a
+#: git that cannot spawn on this machine), not one bad pane: every board rests.
+_ITEM_FAILURE_BURST = 10
+
+
+def _note_failure(what: str) -> None:
+    """Count one tolerant-read failure; log the first of a burst, then summaries."""
+    now = time.monotonic()
+    with _failure_log_lock:
+        _item_failure_times.append(now)
+        state = _failure_log_state.setdefault(what, [0.0, 0])
+        if now - state[0] < _FAILURE_LOG_EVERY_S:
+            state[1] += 1
+            return
+        suppressed = state[1]
+        state[0], state[1] = now, 0
+    if suppressed:
+        logger.warning(
+            "Session GitHub status: {} failed ({} more since the last report)", what, suppressed
+        )
+    else:
+        # Inside the caller's ``except``: the traceback belongs to this failure.
+        logger.opt(exception=True).warning("Session GitHub status: {} failed", what)
+
+
+def _item_failure_burst() -> int:
+    """Item failures inside the recent window; holds ``_failure_log_lock`` briefly."""
+    cutoff = time.monotonic() - _ITEM_FAILURE_WINDOW_S
+    with _failure_log_lock:
+        while _item_failure_times and _item_failure_times[0] < cutoff:
+            _item_failure_times.popleft()
+        return len(_item_failure_times)
+
+
 def _tolerant(function: Callable[[Any], Any], fallback: Any, what: str) -> Callable[[Any], Any]:
     """``function``, answering ``fallback`` where it fails for one item.
 
@@ -456,7 +499,7 @@ def _tolerant(function: Callable[[Any], Any], fallback: Any, what: str) -> Calla
         try:
             return function(item)
         except Exception:  # noqa: BLE001 - logged; the other panes still get read
-            logger.opt(exception=True).warning("Session GitHub status: {} failed", what)
+            _note_failure(what)
             return fallback
 
     return run
@@ -800,6 +843,8 @@ class _Board:
     settled: bool = False
     # The last read failed: what is on the board is no longer being kept current.
     failed: bool = False
+    # Consecutive failed reads; drives the retry backoff.
+    failures: int = 0
     # Monotonic: when the last read started, and when the board was last asked for.
     tried_at: float = float("-inf")
     used_at: float = 0
@@ -812,6 +857,9 @@ _SETTLED_BOARD_TTL = 300
 #: A board whose panes changed, or that has no answer yet, waits only this long
 #: between attempts, so a read that fails is not retried on every request.
 _RETRY_S = 1
+#: A failing board backs off exponentially from ``_RETRY_S`` up to this cap, so
+#: a broken git/GitHub path is not re-run on every poll.
+_FAILURE_BACKOFF_CAP_S = 60.0
 #: A tab behind the front one is read again once its answer is this old, so a
 #: switch to it finds an answer recent enough to show without a spinner.
 _WARM_S = 50
@@ -913,6 +961,7 @@ def _read(
                 entry.settled = _is_settled_board(records, panes)
                 entry.read_at = time.time()
             entry.failed = panes is None
+            entry.failures = 0 if panes is not None else entry.failures + 1
             entry.reading = False
             if front:
                 _front_reads -= 1
@@ -949,11 +998,20 @@ def _cold_seeds(key: str, records: list[PaneBranchRecord]) -> dict[str, dict[str
     return seeded
 
 
+def _failure_pause(entry: _Board) -> float:
+    """Seconds a failed board rests before the next read is allowed."""
+    return min(_FAILURE_BACKOFF_CAP_S, _RETRY_S * (2 ** min(max(entry.failures - 1, 0), 6)))
+
+
 def _board_pause(
     entry: _Board,
     current: dict[str, str],
     record_stamps: dict[str, int | None],
 ) -> float:
+    if entry.failed:
+        return _failure_pause(entry)
+    if _item_failure_burst() >= _ITEM_FAILURE_BURST:
+        return _FAILURE_BACKOFF_CAP_S
     changed = any(entry.read_for.get(pane) != identity for pane, identity in current.items())
     grew = any(
         stamp is not None and entry.stamps.get(pane) != stamp
@@ -1027,8 +1085,14 @@ def board(key: str, records: list[PaneBranchRecord], *, wait: float = 0) -> dict
 def _due(entry: _Board | None) -> bool:
     """Is a board behind the front one worth reading now? Holds ``_boards_lock``."""
     if entry is None:
-        return True
-    if entry.reading or time.monotonic() - entry.tried_at < _WARM_S:
+        return _item_failure_burst() < _ITEM_FAILURE_BURST
+    if entry.reading:
+        return False
+    if entry.failed:
+        return time.monotonic() - entry.tried_at >= _failure_pause(entry)
+    if _item_failure_burst() >= _ITEM_FAILURE_BURST:
+        return time.monotonic() - entry.tried_at >= _FAILURE_BACKOFF_CAP_S
+    if time.monotonic() - entry.tried_at < _WARM_S:
         return False
     return entry.read_at is None or time.time() - entry.read_at >= _WARM_S
 

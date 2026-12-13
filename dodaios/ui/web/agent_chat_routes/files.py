@@ -286,7 +286,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
             from dodaios.agent_chat.send_queue import close_orphans
 
             await close_orphans(svc, session_id)
-        events = svc.store.list_events(session_id, after_seq=after)
+        events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
         if session.surface == "jarvis":
             events = await asyncio.to_thread(
                 mark_archived_speech, events, getattr(ws.app.state, "session_store", None)

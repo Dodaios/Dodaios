@@ -84,6 +84,7 @@ def _gh_token() -> str | None:
     try:
         result = subprocess.run(
             ["gh", "auth", "token"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -400,6 +401,7 @@ def folder_key(folder: str | Path) -> str:
         result = subprocess.run(
             ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
             cwd=str(path),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -473,6 +475,7 @@ def remote_repository(folder: str | Path) -> str:
         result = subprocess.run(
             ["git", "remote", "-v"],
             cwd=str(path),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",

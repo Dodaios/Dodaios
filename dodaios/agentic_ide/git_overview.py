@@ -339,6 +339,7 @@ def _run(args: list[str], cwd: Path, *, timeout: float = _GIT_TIMEOUT_S, program
         return subprocess.run(
             command,
             cwd=str(cwd),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",

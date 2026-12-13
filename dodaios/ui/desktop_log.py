@@ -300,6 +300,12 @@ def _install_desktop_log_sink(log_path: Path) -> None:
     if root.level > _logging.INFO or root.level == 0:
         root.setLevel(_logging.INFO)
 
+    # Per-request HTTP client chatter is the loudest thing in the file (one
+    # line per call, ~10 MB/hour on a busy day) and carries no diagnostic
+    # value at INFO: WARNING+ still flows, so real failures are kept.
+    for noisy in ("httpx", "httpcore", "urllib3", "openai", "anthropic"):
+        _logging.getLogger(noisy).setLevel(_logging.WARNING)
+
     logger.info("Desktop log sink active: {}", log_path)
     # Which interpreter is running the app is the first question a boot failure
     # raises, and the log never answered it. A machine carries several Python
