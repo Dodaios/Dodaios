@@ -106,6 +106,12 @@ html:has(.quick-chat[data-browser]) {
   padding: 14px;
   gap: 12px;
 }
+/* Skip offscreen text reflow during live horizontal window resizes while
+   keeping the newest rows eager for streaming and auto-scroll. */
+.quick-chat .dodaios-chat-column[data-select-all] > :nth-last-child(n + 9) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
 .quick-chat .dodaios-chat-root[data-empty="false"] > .dodaios-chat-column {
   padding: 6px 10px 10px;
 }
@@ -197,7 +203,17 @@ html:has(.quick-chat[data-browser]) {
 }
 /* The opaque Windows window owns its outline and clips the client at
    the system radius. A second inset mask would expose the window behind
-   it, including mid-transition. Keep the panel's one-pixel layout inset. */
+   it, including mid-transition. Keep the panel's one-pixel layout inset,
+   and paint html/body in the same surface so interactive resizes never
+   reveal a black backing gap. */
+html:has(.quick-chat[data-native-frame]),
+html:has(.quick-chat[data-native-frame]) body {
+  background: hsl(var(--background));
+}
+html.dark:has(.quick-chat[data-native-frame]),
+html.dark:has(.quick-chat[data-native-frame]) body {
+  background: color-mix(in srgb, hsl(var(--card)) 70%, hsl(var(--background)));
+}
 .quick-chat[data-native-frame] { border-radius: 0; }
 .quick-chat[data-native-frame] .quick-chat-panel {
   border-color: transparent;
