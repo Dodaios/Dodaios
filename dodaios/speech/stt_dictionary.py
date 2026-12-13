@@ -228,6 +228,10 @@ DEFAULT_TERMS: tuple[DefaultTerm, ...] = (
 )
 
 _DEFAULTS_BY_ID: dict[str, DefaultTerm] = {t.entry_id: t for t in DEFAULT_TERMS}
+_LIVE_ALIASES = {
+    variant.casefold(): term.word for term in DEFAULT_TERMS for variant in term.misheard
+    if variant.isalpha() and len(variant) >= 6
+}
 
 
 def active_default_entries(
@@ -700,6 +704,7 @@ class TranscriptCorrector:
         # as the entry still stands for that word, edited or not — and step
         # aside for anything the user registered under the same spelling.
         taken = protected | {v.casefold() for e in entries for v in e.misheard}
+        self._registered = frozenset(taken)
         for entry in entries:
             term = _DEFAULTS_BY_ID.get(entry.id)
             if term is None or term.word.casefold() != entry.word.casefold():
@@ -723,6 +728,18 @@ class TranscriptCorrector:
             entries if echo_entries is None else echo_entries
         )
         self.rule_count = len(self._replacements) + len(self._casing)
+
+    def revision_target(self, alias: str, revised: str) -> str | None:
+        """Only stabilize an active alias against an unregistered, unknown token."""
+        target = _LIVE_ALIASES.get(alias.casefold())
+        if target is None or revised.casefold() in self._registered:
+            return None
+        words = common_words()
+        if words is None or revised.casefold() in words:
+            return None
+        if self.correct(alias) == target and self.correct(revised) == revised:
+            return target
+        return None
 
     def strip_prompt_echo(self, text: str) -> str:
         """Drop a recited bias prompt from ``text``, wherever it stands.

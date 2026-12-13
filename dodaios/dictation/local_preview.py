@@ -596,17 +596,20 @@ class LocalPreviewTranscriber:
         model = self._model if model is None else model
         if model is None:  # pragma: no cover — transcribe() gates on ready
             return "", "", 0.0, []
-        segments, info = model.transcribe(
-            samples,
-            language=language,
-            beam_size=max(1, int(beam_size)),
-            # A tuple/default enables Whisper's temperature fallback ladder and
-            # may decode the same stale preview repeatedly. One fixed pass
-            # keeps the measured preview path in the tens-of-milliseconds range.
-            temperature=0.0,
-            condition_on_previous_text=False,
-        )
-        decoded = list(segments)
+        from dodaios.plugins.stt.fwhisper import _first_window
+
+        # Keep the detector's encoder output only through this lazy decode.
+        # The worker still returns full timings for paragraph and tail checks.
+        with _first_window(model, not language):
+            segments, info = model.transcribe(
+                samples,
+                language=language,
+                beam_size=max(1, int(beam_size)),
+                # Never run the temperature fallback ladder for a stale preview.
+                temperature=0.0,
+                condition_on_previous_text=False,
+            )
+            decoded = list(segments)
         text = " ".join(seg.text for seg in decoded).strip()
         # A language the CALLER pinned is not a detection — reporting it back as
         # one would let a pin confirm itself forever.

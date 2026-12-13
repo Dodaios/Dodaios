@@ -9,6 +9,7 @@ from dodaios.plugins.stt.fwhisper import (
     _first_window,
     _only_background,
     _single_window_model,
+    _speech_window,
 )
 
 
@@ -30,6 +31,36 @@ def test_quiet_voicing_short_speech_and_a_late_syllable_survive():
     bed[-800:] += voice[:800] * 2
     assert not _only_background(bed)
     assert not _only_background(np.concatenate((np.zeros(32000), voice[:300])))
+
+
+@pytest.mark.parametrize(("beam", "expected", "lead"), [(None, 3, .32), (5, 5, .25)])
+async def test_short_voice_windows_keep_the_input_clock(beam, expected, lead):
+    from types import SimpleNamespace
+
+    pcm = b"\x00\x08\x00\xf8" * 8000
+
+    def decode(samples, **options):
+        assert samples.size == 16000 + int(lead * 16000)
+        assert not samples[: -16000].any()
+        assert np.allclose(samples[-16000:], np.frombuffer(pcm, "<i2") / 32768)
+        assert options["beam_size"] == expected
+        assert options.get("without_timestamps", False) is (beam is None)
+        line = SimpleNamespace(start=.1, end=lead + .9, text="heard", avg_logprob=-.1)
+        return iter([line]), SimpleNamespace(language="en")
+
+    provider = FasterWhisperProvider(beam_size=beam)
+    provider._model = SimpleNamespace(transcribe=decode)
+    transcript = await provider.transcribe_pcm(pcm)
+    assert transcript.segments[0]["start"] == 0
+    assert transcript.segments[0]["end"] == pytest.approx(.9)
+
+
+@pytest.mark.parametrize(("size", "timed"), [(8000, False), (320001, False), (32000, True)])
+def test_short_probes_long_input_and_timed_audio_keep_the_original_path(size, timed):
+    samples = np.ones(size, dtype="f")
+    original, width, offset, single = _speech_window(samples, None, timed=timed)
+    assert original is samples
+    assert (width, offset, single) == (5, 0., False)
 
 
 class _Encoder:
