@@ -201,15 +201,14 @@ async def handle_live_transcript_event(
         start_ms=fragment.start_ms, end_ms=fragment.end_ms, snapshot=is_final,
     )
     session._captions[role] = caption.text
-    caption = display_caption(caption)
     if session._bus is not None:
-        await session._bus.publish(caption)
+        await session._bus.publish(display_caption(caption))
     current = fragment.end_ms >= session._last_end[role]
     session._last_end[role] = max(session._last_end[role], fragment.end_ms)
     if role == "user" and current:
         _note_live_user_turn(session, caption.segment_id, delta, is_final, says_something)
     await session._send_json({
-        "type": "transcript", "role": role, "text": caption.text,
+        "type": "transcript", "role": role, "text": session._captions[role],
         "is_final": is_final, "fragment": delta, "event_id": fragment.event_id,
         "start_ms": fragment.start_ms, "end_ms": fragment.end_ms,
     })
