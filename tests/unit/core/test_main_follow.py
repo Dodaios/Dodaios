@@ -511,6 +511,22 @@ def test_a_checkout_moved_by_somebody_else_is_rebuilt_and_restarted(
     assert status.reason == ""
 
 
+def test_bar_shell_change_waits_for_idle_without_rebuilding_the_frontend(
+    setup: tuple[Path, Path],
+) -> None:
+    app, other = setup
+    recorder = Recorder(idle=False)
+    follower = recorder.follower(app)
+    follower.tick()
+    _land(other, {"dodaios/ui/electron_shell/bar_chat.js": "void 0;\n"}, "change bar window")
+    _git(app, "pull", "-q", "--ff-only")
+    status = follower.tick()
+    assert status.restart_pending and recorder.restarts == 0 and recorder.builds == []
+    recorder.idle = True
+    follower.tick()
+    assert recorder.restarts == 1 and not status.restart_pending
+
+
 def test_an_outside_move_waits_for_idle_and_is_handled_once(setup: tuple[Path, Path]) -> None:
     app, other = setup
     recorder = Recorder(idle=False)

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 
 import { useEventStore } from "@/store/events";
+import { listenForQuickChat } from "@/lib/quickChat";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useBrainStatus } from "@/hooks/useBrainStatus";
 import { useVoiceStatus } from "@/hooks/useVoiceStatus";
@@ -168,6 +169,9 @@ export default function App() {
 
   useMacWindowCloseFallback();
   useWebSocket();
+  useEffect(() => {
+    if (!useEventStore.getState().solo) return listenForQuickChat();
+  }, []);
   useBrainStatus();
   useVoiceStatus();
   useVoiceStateResync();

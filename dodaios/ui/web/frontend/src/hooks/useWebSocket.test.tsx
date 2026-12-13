@@ -800,6 +800,15 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     },
   );
 
+  it("leaves the workspace alone when the bar opens quick chat", async () => {
+    useEventStore.setState({ solo: false, activeSection: "settings", activeThreadId: "old-thread" });
+    render(<Harness />);
+    await Promise.resolve();
+    MockWebSocket.last!.deliver(envelope("ComposeRequested", { source: "jarvis_bar" }));
+    expect(useEventStore.getState().activeSection).toBe("settings");
+    expect(useEventStore.getState().activeThreadId).toBe("old-thread");
+  });
+
   it("opens an empty typed chat when a new chat is requested from outside the window", async () => {
     useEventStore.setState({
       solo: false,

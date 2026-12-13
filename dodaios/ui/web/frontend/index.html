@@ -51,7 +51,10 @@
         root.style.colorScheme = mode;
         // The appshot editor window shows no boot splash: it is the editor or
         // nothing, never the app's start-up screen in front of a picture.
-        if (new URLSearchParams(location.search).get("view") === "appshot-editor") {
+        const tool = new URLSearchParams(location.search);
+        if (tool.get("view") === "quick-chat" && tool.get("solo") === "1") {
+          root.classList.add("jarvis-quiet-boot", "bar-chat-window");
+        } else if (tool.get("view") === "appshot-editor") {
           root.classList.add("jarvis-quiet-boot");
         } else {
           // The person's design (docs/designs.md): its colours, from the copy
@@ -137,6 +140,7 @@
         height: 100%;
         min-height: 100%;
       }
+      html.bar-chat-window, html.bar-chat-window body { background: transparent; }
       .jarvis-quiet-boot #jarvis-boot-splash { display: none !important; }
       #jarvis-boot-splash {
         position: fixed; inset: 0; z-index: 2147483000;

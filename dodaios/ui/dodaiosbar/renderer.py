@@ -303,6 +303,17 @@ def pill_center_y(height: float) -> float:
     return WIN_H - design.BOTTOM_PAD * design_scale() - height / 2.0
 
 
+def chat_anchor(x: int, y: int, prompt_mode: bool) -> dict[str, int]:
+    """The visible pill in screen coordinates, excluding the tooltip and clear margins."""
+    w, h = target_pill_size("idle", hovered=True, prompt_mode=prompt_mode)
+    return {
+        "x": round(x + pill_center_x(w) - w / 2),
+        "y": round(y + pill_center_y(h) - h / 2),
+        "width": w,
+        "height": h,
+    }
+
+
 class JarvisBarRenderer:
     """Frames for one surface. Keeps the easing state between frames, so each
     surface owns exactly one renderer."""
