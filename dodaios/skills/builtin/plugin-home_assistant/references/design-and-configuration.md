@@ -1,57 +1,67 @@
-# Design Home Assistant solutions without claiming installation
+# Design, create and change Home Assistant configuration
 
-Use for explanatory or planning requests. Nelson's three-action connector cannot create, inspect, edit or test HA automations, scripts, scenes, blueprints, helpers, dashboards, templates, integrations, backups or system settings. A design here is a proposal until another authorized path applies it and verifies the result. Reviewed 2026-12-12.
+Use for explanatory, planning and configuration requests. Nelson can read and save automations, scripts and scenes through the connector, after the person approves the exact definition. It cannot create helpers, import blueprints, edit dashboards, set up integrations or restore backups; for those a design remains a proposal. Reviewed 2026-12-12.
 
 ## Choose the right HA object
 
 | Need | Usually use | Why / key distinction |
 | --- | --- | --- |
-| React when a state, time, location or event occurs | Automation | Trigger + optional conditions + actions; choose a concurrency mode. |
-| Run a reusable sequence on demand | Script | Starts when invoked; no built-in trigger. |
-| Apply a known set of states together | Scene | Fast multi-entity target state, no branching or waits. Activation is a physical action. |
-| Reuse a design across devices/rooms | Blueprint | Parameters shape a generated automation/script; review third-party content. |
-| Store a toggle, choice, number, timer or derived value | Helper | Logical entity; may be consumed by automations and dashboards. |
-| Present and control devices | Dashboard/cards | A view; does not itself add an integration or make an entity available. |
-| Integrate a device or cloud service | Integration | Creates configuration entries and often devices/entities; available controls vary by vendor. |
+| React when a state, time, location or event occurs | Automation | Trigger + optional conditions + actions; choose a mode. |
+| Run a reusable sequence on demand | Script | Starts when invoked; no trigger. |
+| Apply a known set of states together | Scene | Multi-entity target state, no branching. Activation is a physical action. |
+| Reuse a design across rooms | Blueprint | An automation can use an installed blueprint (`use_blueprint`). |
+| Store a toggle, choice, number, timer | Helper | Created in the HA UI; Nelson can read and set it. |
+| Present and control devices | Dashboard | `get_dashboard` reads it; editing is in the HA UI. |
+| Integrate a device or cloud service | Integration | HA UI; Nelson sees the result in `get_overview`. |
 
 Source: [which tool to use](https://www.home-assistant.io/docs/automation/which-tool-to-use/), [configuration overview](https://www.home-assistant.io/docs/configuration/overview/).
 
+## Change workflow: read, draft, show, save, verify
+
+1. **Read the current state.** For an existing object: `get_definition entity_id: automation.…`. Resolve every target entity live (`list_entities area/query`, `get_state full_attributes`) and every action's fields with `list_services`. YAML-defined objects are read-only; say so.
+2. **Draft.** Build the definition in the HA storage format (the same structure the HA UI editor saves): automation `alias`, `description`, `triggers`, `conditions`, `actions`, `mode`; script `alias`, `sequence`, `mode`, optional `fields`; scene `name`, `entities` with target states. Use current syntax (`triggers`/`trigger:`, `actions`/`action:`) for HA 2024.10 and later; check `get_overview` for the version.
+3. **Show it.** Explain in plain language what will happen, when, to which exact entities, with which mode, and what happens when an entity is unavailable. Mention any lock, alarm, garage, gate, valve, siren or camera explicitly. Offer the configuration text.
+4. **Save after approval.** `save_automation config: {…}` (add `entity_id` to replace an existing one), `save_script object_id: "<key>" config: {…}`, `save_scene config: {…}`. The app asks for confirmation. Before a large or risky change, offer `create_backup` first. HA validates the definition; a rejection comes back as an error with HA's message: fix and show again, never report it saved.
+5. **Verify.** After a save, `get_definition` shows what HA stored; `list_entities query: …` shows the new entity after the reload; `check_config` confirms configuration validity. Once the automation has run, `get_traces` shows whether triggers, conditions and actions behaved. Do not call it "working" before a trace or an observed effect.
+
+Deleting (`delete_definition entity_id: …`) is a change: show what will be lost and confirm. Prefer disabling (`automation.turn_off` through `call_service`) when the person may want it back.
+
 ## Draft an automation
 
-Ask for the desired outcome and identify these fields before generating YAML or visual-editor steps:
+Identify before drafting:
 
-1. **Trigger:** what changes or time occurs; entity/device/event, thresholds and duration. A condition does not start an automation. For a noisy sensor, consider debounce/duration and unavailable states.
-2. **Conditions:** time, presence, state, safety constraints and null/unavailable behavior. State whether they apply at trigger time or later within actions.
-3. **Actions:** exact targets and order; delays, waits, branches, notifications and rollback/recovery if needed. A script may reduce duplication.
-4. **Mode:** `single`, `restart`, `queued` or `parallel` depending on overlapping triggers. Explain the chosen behavior and max concurrency if relevant.
-5. **Scope and failure:** affected devices, permissions, network dependence, what happens when one entity is unavailable, and whether an action might run twice.
-6. **Validation:** how a person will inspect the automation trace, test a condition/trigger, and confirm physical effect under explicit authorization. A syntax check alone is not a physical test.
+1. **Trigger:** what changes or time occurs; thresholds and `for:` durations. A condition does not start an automation. Handle noisy sensors and `unavailable`.
+2. **Conditions:** time, presence, state, safety constraints; evaluated at trigger time unless inside actions.
+3. **Actions:** exact targets and order; delays, waits, `choose`/`if` branches, notifications. A script reduces duplication.
+4. **Mode:** `single`, `restart`, `queued` or `parallel` for overlapping triggers.
+5. **Scope and failure:** affected devices, network/cloud dependence, behavior when an entity is unavailable, double runs.
+6. **Validation:** what trace or observation will prove it works.
 
-Return a concise plain-language flow first. Supply configuration text only when the user wants it, label it **proposed**, and include the target HA version or note that syntax requires version verification. Do not claim the draft is active. Official references: [automation basics](https://www.home-assistant.io/docs/automation/basics/), [triggers](https://www.home-assistant.io/docs/automation/trigger/), [conditions](https://www.home-assistant.io/docs/scripts/conditions/), [actions](https://www.home-assistant.io/docs/automation/action/), [modes](https://www.home-assistant.io/docs/automation/modes/), [traces](https://www.home-assistant.io/docs/automation/troubleshooting/).
+Official references: [automation basics](https://www.home-assistant.io/docs/automation/basics/), [triggers](https://www.home-assistant.io/docs/automation/trigger/), [conditions](https://www.home-assistant.io/docs/scripts/conditions/), [actions](https://www.home-assistant.io/docs/automation/action/), [modes](https://www.home-assistant.io/docs/automation/modes/), [traces](https://www.home-assistant.io/docs/automation/troubleshooting/).
 
-## Scripts, scenes and helpers
+## Scripts, scenes, helpers and templates
 
-- **Script:** decide inputs/fields, action order, error/timeout handling and whether repeated calls are safe. It can call physical services; triggering it is not a read-only operation. [Scripts](https://www.home-assistant.io/docs/script/).
-- **Scene:** list every intended entity and target state; activation may immediately affect several devices. Do not invoke an unknown scene via Nelson to discover what it does. [Scenes](https://www.home-assistant.io/docs/scene/).
-- **Blueprint:** inspect the source, required inputs, update behavior and action scope. A blueprint is a template, not an installed automation. [Blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/).
-- **Helper:** choose stored versus computed state. A helper can change automation behavior; changing it is not automatically harmless. [Helpers](https://www.home-assistant.io/docs/configuration/helpers/).
-- **Template:** state source and type, fallback for `unknown`/`unavailable`, unit and time zone. Do not claim a template's result without running it in HA's Template editor or another authorized tool. [Templating](https://www.home-assistant.io/docs/templating/).
+- **Script:** inputs/fields, order, error and timeout handling, whether repeated runs are safe. Running it is a change. [Scripts](https://www.home-assistant.io/docs/script/).
+- **Scene:** every entity and its target state; activation affects all of them at once. Read an unknown scene with `get_definition` instead of activating it. [Scenes](https://www.home-assistant.io/docs/scene/).
+- **Blueprint:** an installed blueprint can back a saved automation via `use_blueprint` with its `inputs`. [Blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/).
+- **Helper:** created in the HA UI; changing its value with `call_service` can alter automation behavior. [Helpers](https://www.home-assistant.io/docs/configuration/helpers/).
+- **Template:** test it with `render_template` before putting it in a definition; handle `unknown`/`unavailable` and units. [Templating](https://www.home-assistant.io/docs/templating/).
 
 ## Entity and integration organization
 
-Ask whether the user means to rename an entity, change its area, add a label, assign a floor, expose it to Assist, or alter a device/integration. Those operations have different ownership and effects. An entity can override the device's area. A name change may break configuration that refers to its entity ID; inspect references before proposing it. A disabled or unavailable entity is not the same as a device removed from an integration. Official references: [areas/floors/labels](https://www.home-assistant.io/docs/organizing/), [devices and services](https://www.home-assistant.io/docs/configuration/integration/), [Assist exposure](https://www.home-assistant.io/voice_control/voice_remote_expose_devices/).
+Renaming entities, changing areas, labels, floors, Assist exposure or integration options are done in the HA UI; Nelson can tell the person exactly where and what to change. A rename can break definitions that refer to the old entity ID: `search_related item_type: entity` lists the automations, scripts and scenes that use it. An entity can override its device's area. [Areas/floors/labels](https://www.home-assistant.io/docs/organizing/), [devices and services](https://www.home-assistant.io/docs/configuration/integration/).
 
-For a vendor-specific request, determine the integration and device model from current HA UI or an authorized inventory, then consult that integration's official HA page and, when needed, the vendor's own documentation. Do not generalize from `light` or `lock` domain alone. Custom integrations may differ from official ones and can change independently of HA Core.
+For vendor-specific behavior, find the integration in `get_overview` and the device in `list_devices`, then use that integration's official HA page. Custom integrations can differ from official ones.
 
 ## Dashboards, history, energy, notifications and voice
 
-- **Dashboard:** define audience, read/control separation, card states and mobile layout. A dashboard control can call an action; design permissions and confirmation accordingly. [Dashboard docs](https://www.home-assistant.io/dashboards/).
-- **History/logbook:** distinguish state history from events and recorder retention. The native Nelson tool only returns a current summary, so it cannot answer “what happened yesterday?” from HA history. [History integration](https://www.home-assistant.io/integrations/history/), [Logbook](https://www.home-assistant.io/integrations/logbook/).
-- **Energy:** distinguish power (instantaneous) from energy (accumulated) and check units/statistics before drawing conclusions. Nelson cannot inspect the Energy dashboard through this connector. [Energy management](https://www.home-assistant.io/docs/energy/).
-- **Notifications and calendar/to-do:** explain that services and data may exist, but this tool cannot read calendars, to-do items or notification history. Avoid sending a notification as a “test” without an authorized action request. [Notifications](https://www.home-assistant.io/integrations/notify/).
-- **Voice/Assist:** HA Assist, speech pipelines, wake words and exposed entities are separate from Nelson's voice and skill routing. A Home Assistant Assist capability is not automatically available through this native connector. [Voice control](https://www.home-assistant.io/voice_control/).
-- **Backups, updates and repairs:** explain the HA UI process and side effects; do not restore, update or restart via a guessed service. [Backups](https://www.home-assistant.io/common-tasks/general/#backups), [Settings](https://www.home-assistant.io/integrations/config/).
+- **Dashboard:** `get_dashboard` (optionally `url_path`) returns views and card types; an auto-generated default dashboard has no stored layout. Propose layout changes for the HA UI. [Dashboards](https://www.home-assistant.io/dashboards/).
+- **History/logbook:** `get_history` and `get_logbook` answer "what happened" within recorder retention. [History](https://www.home-assistant.io/integrations/history/), [Logbook](https://www.home-assistant.io/integrations/logbook/).
+- **Energy:** distinguish power (W) from energy (kWh); read the sensors and their history. [Energy](https://www.home-assistant.io/docs/energy/).
+- **Notifications, calendar, to-do:** `list_calendar_events` reads calendars; `todo.get_items` with `return_response` reads lists; sending a notification is a real message and a change. [Notifications](https://www.home-assistant.io/integrations/notify/).
+- **Voice/Assist:** HA Assist is separate from Nelson's voice. [Voice control](https://www.home-assistant.io/voice_control/).
+- **Backups, updates, repairs:** `get_backups`, `create_backup`, `list_issues`; installing an update or restarting is a `call_service` change with side effects; restore happens in the HA UI.
 
 ## Design response contract
 
-State the goal, assumptions, HA objects involved, a proposed flow, exact affected targets if known, expected failure modes, and a verification plan. Distinguish **observed current configuration** from **proposed change**. If the native connector cannot retrieve the required configuration, say exactly what is missing and where the owner can inspect it in HA. Do not invent approval, installation, execution or physical validation.
+State the goal, assumptions, objects involved, the flow, exact targets, failure modes and how it will be verified. Distinguish **observed configuration** (from tool output) from **proposed change**. Never claim a definition is saved, active or working without the tool result and a verification read.

@@ -8,7 +8,7 @@ order: 10
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-07-30
+last_reviewed: 2026-12-12
 phase: "-"
 audience: end-user
 tags: [home-assistant, plugins, smart-home, access-token, safety, self-hosting]
@@ -59,23 +59,39 @@ address, account, or token.
 
 ## Read and Control Your Home
 
-Name the room or device clearly. The connector can:
+Name the room or device clearly. Without asking first, the connector can read:
 
-- find Home Assistant entities, optionally narrowing them to lights, switches,
-  climate controls, covers, sensors, or locks;
-- read one entity's state, friendly name, brightness, temperature, battery, or
-  unit; and
-- call a service for one entity, such as changing a light, switch, thermostat,
-  cover, lock, or scene.
+- entities by room, type, or name, plus areas, floors, labels, and devices;
+- one entity's state, all its attributes (credentials removed), and when it
+  last changed;
+- the services each integration offers and their fields;
+- state history and the logbook for up to seven days back;
+- automation, script, and scene definitions and their run traces;
+- repair issues, the system log, a configuration check, dashboards,
+  calendars, backups, a rendered template, and an overview of the installation
+  (version, integrations, counts, without coordinates or addresses).
+
+After you approve each one, it can:
+
+- call a service, such as changing a light, switch, thermostat, cover, lock,
+  or scene;
+- create, change, or delete an automation, script, or scene that was made in
+  the Home Assistant UI (YAML-defined ones stay read-only); and
+- start a backup.
 
 Available changes depend on that entity's Home Assistant services. The skill
-finds the entity first, prefers one device over an area, and reports what Home
-Assistant says actually changed.
+finds the entity first, checks the service's fields, prefers one device over an
+area, and reports what Home Assistant says actually changed. It does not edit
+dashboards, restore backups, add or remove integrations, manage users, or show
+camera images.
 
-The default risk tier is **Ask** because a call can physically affect a home.
-Approve only the expected device, room, and change. Safety rules can block an
-action; a deliberate allowlist can reduce prompts. Home Assistant account
-permissions remain the outer boundary.
+Reads are **Safe**; every change is **Ask** because it can physically affect a
+home or its future behavior. Approve only the expected device, room, and
+change, and read a proposed automation before saving it. Safety rules can block
+an action; a deliberate allowlist can reduce prompts. Home Assistant account
+permissions remain the outer boundary: traces, logs, templates, the
+configuration check, backups, and definition edits need an administrator's
+token, and a non-admin token gets a clear refusal for them.
 
 ## Protect the Network and Your Privacy
 
@@ -129,6 +145,7 @@ the state Home Assistant reports.
 | **Connected** but no **Live** badge | The running app has not exposed the shipped native tool | Confirm the app is current, restart it, and reconnect if the badge remains absent. |
 | Device cannot be found | Its entity was renamed, removed, or the request was ambiguous | Ask for a narrow list by device type, then retry with the friendly room and device name. |
 | Read works but a change fails | The user lacks permission or that entity does not offer the requested service | Check the account and entity in Home Assistant; choose an action it exposes. |
+| "Needs an administrator token" | Traces, logs, backups, and definition edits require an admin account | Keep the non-admin token and use the Home Assistant UI for those, or connect an admin token knowingly. |
 | It works on desktop but not headless | The headless host cannot reach the home LAN or resolve its local name | Give that host a secure network route and a resolvable server address. |
 
 ## Next Steps

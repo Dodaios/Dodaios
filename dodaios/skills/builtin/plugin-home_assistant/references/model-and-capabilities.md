@@ -1,79 +1,84 @@
 # Home Assistant model and Nelson capability map
 
-Read this for conceptual questions, integration discovery, or when a request crosses an HA object boundary. Reviewed against the official documentation on 2026-12-12. HA evolves: use the linked official pages for version-sensitive details.
+Read this for conceptual questions, an overview of the installation, or when a request crosses an HA object boundary. Reviewed against the official documentation and the Home Assistant 2026.6 source on 2026-12-12. HA evolves: use the linked official pages for version-sensitive details.
 
 ## The hierarchy
 
 | Object | Meaning | Common mistake to avoid |
 | --- | --- | --- |
-| Installation | One HA server with its own users, configuration and integrations. | A “connected” plugin card does not mean every entity is reachable. |
+| Installation | One HA server with its own users, configuration and integrations. | A "connected" plugin card does not mean every entity is reachable. |
 | Integration / config entry | Connects a protocol, vendor, cloud or local service to HA. It can create devices and entities. | One integration is not one physical device. |
 | Device | A physical or logical unit, often with several entities. | A device is not necessarily controllable; some are read-only. |
 | Entity | A single observable or controllable function with `domain.object_id`, state and attributes. | An entity ID is not a permanent human-readable room label. |
 | Domain | Namespace such as `light`, `switch`, `sensor`, `climate`, `cover` or `lock`. | A domain does not guarantee every service or feature for every entity. |
 | State | Current HA representation of one entity's value. | `unknown`, `unavailable`, `off`, false, zero and missing entity differ. |
-| Attributes | Additional state data such as unit, brightness or target temperature. | The Nelson tool returns only selected attributes, not the raw object. |
-| Action/service | Operation registered by an integration under a domain. | `POST /api/states` changes HA's representation; it does not control a real device. |
-| Event | An occurrence on the HA event bus; automations can react to events. | The current Nelson tool cannot subscribe to or fire events. |
+| Attributes | Additional state data such as unit, brightness, supported modes. | The summary omits most; ask `get_state full_attributes: true`. |
+| Action/service | Operation registered by an integration under a domain. | Fields differ per integration; read them with `list_services`. |
+| Event | An occurrence on the HA event bus; automations can react to events. | Nelson cannot subscribe to or fire events; the logbook shows their effects. |
 
-HA's [entity overview](https://www.home-assistant.io/docs/configuration/entities_domains/) and [REST state contract](https://contributors.home-assistant.io/core/internals/rest-api/) are the source of truth for the current terminology and payloads. A device can inherit an area's assignment, but an entity may override it; do not infer room membership from its name alone. See [areas, floors and labels](https://www.home-assistant.io/docs/organizing/).
+HA's [entity overview](https://www.home-assistant.io/docs/configuration/entities_domains/) and [REST state contract](https://contributors.home-assistant.io/core/internals/rest-api/) are the source of truth for terminology and payloads. An entity inherits its device's area unless it has its own; `list_entities area=…` applies exactly that rule. See [areas, floors and labels](https://www.home-assistant.io/docs/organizing/).
 
 ## Organization and user-facing surfaces
 
 | Feature | Role | Nelson native connector |
 | --- | --- | --- |
-| Area | Physical room/zone grouping for devices and entities. | No registry read; entity names are weak hints only. |
-| Floor | Groups areas. | No floor registry. |
-| Label | Flexible tag across many object kinds. | No label registry. |
-| Category | Organizes items within a table. | No category API. |
-| Group | Presents several entities as one logical entity, sometimes with its own state. | Can read an exposed group entity, but must not assume membership. |
-| Helper | User-created logical entity: toggle, timer, input, aggregate sensor, schedule and more. | Can read an exposed helper entity; no create/edit support. |
-| Dashboard/card | Presents states and controls. | Cannot inspect or edit dashboard layout. |
-| History/logbook | Past state or human-readable activity. | No history or logbook action. |
-| Energy | Consumption and production analysis from configured sources. | Can read an exposed energy-related sensor only; cannot claim Energy dashboard access. |
-| People/zones/presence | Person and location state, often privacy sensitive. | Read only an exposed entity when authorized and needed; do not infer exact location. |
-| Assist/voice | HA's voice and conversation stack. | Nelson's native tool is not the HA Assist pipeline. |
+| Area, floor, label | Rooms, floors and free tags. | `list_areas`; `list_entities area=…`; `list_devices area=…`; `search_related item_type=area`. |
+| Category | Organizes items within a settings table. | Not exposed. |
+| Group | Several entities as one logical entity. | Read its state; `search_related item_type=entity` shows what refers to it. |
+| Helper | User-created logical entity (toggle, timer, input, schedule…). | Read and use through services; creating helpers is not supported. |
+| Dashboard/card | Presents states and controls. | `get_dashboard` reads views and card types; no editing. |
+| History/logbook | Past state changes and human-readable activity. | `get_history` (state changes per entity), `get_logbook` (events), up to 7 days back within recorder retention. |
+| Calendar | Events from calendar integrations. | `list_calendar_events`. |
+| Energy | Consumption and production analysis. | Read energy sensors and their history; the Energy dashboard's statistics are not exposed. |
+| People/zones/presence | Person and location state, privacy sensitive. | Read only when needed; never infer exact location. |
+| Assist/voice | HA's voice and conversation stack. | Separate from Nelson's own voice. |
+| Repairs, logs, config check | Health of the installation. | `list_issues`, `get_logs`, `check_config`. |
+| Backups | Snapshots of configuration and data. | `get_backups`, `create_backup` (asks first); no restore or delete. |
 
 Official anchors: [organizing](https://www.home-assistant.io/docs/organizing/), [helpers](https://www.home-assistant.io/docs/configuration/helpers/), [dashboards](https://www.home-assistant.io/dashboards/), [energy](https://www.home-assistant.io/docs/energy/), [voice](https://www.home-assistant.io/voice_control/).
 
 ## Automation objects
 
-| Object | Typical purpose | Core behavior |
-| --- | --- | --- |
-| Automation | React to a trigger with optional conditions and actions. | Mode controls concurrent/repeated runs; a trigger is not the same as a continuously true condition. |
-| Script | Reusable ordered actions started by a person, automation or another action. | No intrinsic trigger; may have fields, waits and branches. |
-| Scene | Apply a saved set of target states. | Activating it can change multiple devices; there is no sequential logic. |
-| Blueprint | Reusable template for automation, script or template entity. | Requires filled inputs; imported blueprints should be reviewed. |
-| Template | Compute values/text from current HA context, often with Jinja-like syntax. | Evaluation can be version-sensitive; do not claim a rendered result without execution. |
+| Object | Typical purpose | Core behavior | Nelson |
+| --- | --- | --- | --- |
+| Automation | React to a trigger with optional conditions and actions. | Mode controls concurrent runs; a trigger is not a continuously true condition. | Read, save, delete, trace. |
+| Script | Reusable ordered actions started on demand. | No trigger; may have fields, waits and branches. | Read, save, delete, trace; run with `call_service`. |
+| Scene | Apply a saved set of target states. | Activation can change several devices at once. | Read, save, delete; activate with `call_service`. |
+| Blueprint | Template for an automation or script. | Requires inputs; review imported ones. | Can save an automation that uses an installed blueprint; cannot import blueprints. |
+| Template | Compute values from HA state with Jinja. | Version-sensitive. | `render_template` evaluates it live. |
 
-Use [which tool to use](https://www.home-assistant.io/docs/automation/which-tool-to-use/), [automations](https://www.home-assistant.io/docs/automation/), [scripts](https://www.home-assistant.io/docs/script/), [scenes](https://www.home-assistant.io/docs/scene/), [blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/) and [templating](https://www.home-assistant.io/docs/templating/). The Nelson tool can call an existing scene or script service only when the exact service and target have been independently verified and approved. It cannot list, create, edit, trace or test these objects directly.
+Only automations, scripts and scenes created in the UI (stored with an `id`) are editable. A YAML-defined one is read-only for the connector, which says so. Use [which tool to use](https://www.home-assistant.io/docs/automation/which-tool-to-use/), [automations](https://www.home-assistant.io/docs/automation/), [scripts](https://www.home-assistant.io/docs/script/), [scenes](https://www.home-assistant.io/docs/scene/), [blueprints](https://www.home-assistant.io/docs/automation/using_blueprints/) and [templating](https://www.home-assistant.io/docs/templating/).
 
 ## Domain families
 
-The list below is a map for reasoning, not a promise that an entity or service exists in this installation. Confirm live state and supported features for the exact entity. A [current HA integration page](https://www.home-assistant.io/integrations/) is needed for vendor-specific behavior.
+A map for reasoning, not a promise that an entity or service exists in this installation. Confirm the exact entity with `get_state full_attributes: true` and its services with `list_services`. Vendor behavior lives on the [integration page](https://www.home-assistant.io/integrations/).
 
 | Family | Examples | Typical questions and constraints |
 | --- | --- | --- |
-| Environment and sensors | `sensor`, `binary_sensor`, `weather`, `sun`, `air_quality` | Unit, device class, freshness, availability, thresholds. A binary sensor's `on` meaning depends on device class. |
+| Environment and sensors | `sensor`, `binary_sensor`, `weather`, `sun`, `air_quality` | Unit, device class, freshness, thresholds. `weather.get_forecasts` returns forecasts with `return_response: true`. |
 | Lighting and power | `light`, `switch`, `number`, `select`, `button` | On/off, brightness, color, energy. A button press may be non-idempotent. |
-| Climate and water | `climate`, `fan`, `humidifier`, `water_heater`, `valve` | Target versus current value, units, modes, range and physical side effects. |
-| Openings and security | `cover`, `lock`, `alarm_control_panel`, `siren` | Position, state and high-risk actions. Do not infer safe access from a friendly name. |
-| Media and imagery | `media_player`, `camera`, `image`, `remote` | Playback/source/privacy. This tool does not fetch camera frames or media streams. |
-| Presence and movement | `person`, `device_tracker`, `zone`, `proximity` | Sensitive occupancy/location and confidence. |
-| Scheduling and communication | `calendar`, `todo`, `notify`, `event`, `automation`, `script`, `scene` | Data access and service semantics differ; tool has no list/history methods for these surfaces. |
-| Maintenance and configuration | `update`, `backup`, `persistent_notification`, repairs, integrations | Updates, backups, logs and diagnostics are outside this connector. |
-| Connected ecosystems | Matter, MQTT, Zigbee, Z-Wave, Thread, Bluetooth, cloud vendor integrations, custom integrations | The integration determines capabilities; never infer them from a protocol or brand alone. |
+| Climate and water | `climate`, `fan`, `humidifier`, `water_heater`, `valve` | Target versus current value, modes, range, physical side effects. |
+| Openings and security | `cover`, `lock`, `alarm_control_panel`, `siren` | High-risk actions. Never infer safe access from a friendly name. |
+| Media and imagery | `media_player`, `camera`, `image`, `remote` | Playback/source/privacy. No camera frames or streams. |
+| Presence and movement | `person`, `device_tracker`, `zone`, `proximity` | Sensitive occupancy/location. |
+| Scheduling and communication | `calendar`, `todo`, `notify`, `event` | `calendar.get_events` and `todo.get_items` are read services with `return_response: true`; `notify` sends a real message. |
+| Maintenance | `update`, `backup`, repairs, integrations | Read updates as entities, repairs with `list_issues`; installing an update is a `call_service` change. |
+| Connected ecosystems | Matter, MQTT, Zigbee, Z-Wave, Thread, Bluetooth, cloud and custom integrations | The integration determines capabilities. `get_overview` lists the loaded integrations. |
 
-## What the current native tool actually returns
+## What each action returns
 
-`list_entities` reads `GET /api/states` and optionally filters one domain locally. It reports `total`, `returned`, and at most 60 summarized entities; a count above 60 means a partial list. `get_state` reads one ID and returns `entity_id`, `state` and only these attributes when present: `friendly_name`, `brightness`, `current_temperature`, `temperature`, `battery_level`, `unit_of_measurement`. It omits HA's timestamps, device/area registry data, supported features and most domain-specific attributes. `call_service` posts a domain/service and data, then returns `called` and the summarized `changed` states from the response. No service catalog validation is built into this tool.
-
-The official [REST API](https://contributors.home-assistant.io/core/internals/rest-api/) documents additional endpoints; the official [WebSocket API](https://contributors.home-assistant.io/core/internals/websocket-api/) documents subscriptions and registry-related commands. Those APIs are **not** Nelson native tool actions. Do not call them via an alternate route merely because this document mentions them.
+- `list_entities`: `total`, `returned` and up to 60 summaries (`entity_id`, `state`, a few spoken attributes, `area` when filtered by area).
+- `get_state`: the summary, or with `full_attributes: true` every attribute plus `last_changed`/`last_updated`; credential-like attributes are always removed.
+- `get_overview`: HA version, location name, time zone, units, whether the token's user is an admin, entity counts per domain, area/device counts, loaded integrations, active repairs. No coordinates or URLs.
+- `list_services`: without `domain`, every domain's service names; with `domain`, each service's description, fields (`required`, `example`, type) and whether it accepts a target or returns a response.
+- `get_history`: per entity, the latest 50 state changes in the window (default 24 h, max 168 h). `get_logbook`: the latest 50 entries.
+- `get_traces`: recent runs with result and error; with `run_id`, each step's result or error.
+- `get_definition`: the stored configuration. `save_*` return `saved` and the `id`; HA validated it and reloads.
 
 ## Capability classification for answers
 
-- **Available now:** list summarized entity states, read one summarized state, call an exact verified service subject to approval.
-- **Requires another authorized tool or connector extension:** service discovery, raw attributes, timestamps, area/device/entity registries, history, logbook, events, WebSocket, config entries, dashboard editing, automation/script/scene editing, template evaluation, backups, updates, health diagnostics, admin settings and camera/media data.
-- **Knowledge only:** explain concepts, compare designs, draft examples and point to official UI documentation. A draft must be labelled uninstalled and untested.
+- **Available now:** every action listed in the entry point, with changes confirmed first.
+- **Requires another authorized tool:** dashboard editing, backup restore/delete, integration setup/removal/reload, user and permission management, helper creation, blueprint import, firing events, camera images, add-ons/Supervisor.
+- **Knowledge only:** concepts, comparisons and drafts for anything above. Label a draft as not installed.
 
-Never store a snapshot of one person's real home inside this packaged skill. For an installed configuration, obtain a current, permission-appropriate observation and state the date and completeness limit.
+Never store a snapshot of one person's real home inside this packaged skill. Observe the installation live and state the time and completeness of the observation.
