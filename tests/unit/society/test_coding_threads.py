@@ -609,3 +609,22 @@ async def test_each_person_message_keeps_its_own_answer(society: Society, tmp_pa
     await approve(rt, thread, "a1")
     await finish(rt, thread, "Done with the traces.")
     assert len(owner_prompts(rt)) == 5
+
+
+def test_deferred_question_and_late_completion_are_one_piece_of_news():
+    question = {"question_id": "q", "turn_id": "t", "deferred": True}
+
+    def keys(turn):
+        return coding_threads.attention_keys(
+            [], question=question, plan=None, approvals=[], finished_turn=turn
+        )
+
+    assert keys("") == keys("t")
+    assert "turn:next" in keys("next")
+
+
+def test_a_concurrent_reader_cannot_consume_the_terminal_event_before_delivery():
+    update = {"seen_seq": 8}
+    terminal = [{"kind": "plan_ready"}, {"kind": "turn_finished"}]
+    assert coding_threads._while_running(terminal, update) is None
+    assert coding_threads._while_running(terminal + [{"kind": "turn_started"}], update) == update
