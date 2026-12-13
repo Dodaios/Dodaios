@@ -86,6 +86,9 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
       SPLASH_COMPLETE_MS,
       SPLASH_MIN_MS - (performance.now() - openedAt),
     );
+    // Covered windows can receive timers but no animation frames. Once
+    // access is settled the splash must never hide the app or login form.
+    const fallback = window.setTimeout(() => setSplash("gone"), wait + SPLASH_EXIT_FALLBACK_MS);
     let frame = 0;
     const startExit = () => {
       frame = requestAnimationFrame(() => {
@@ -99,6 +102,7 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
     const timer = window.setTimeout(startExit, wait);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(fallback);
       cancelAnimationFrame(frame);
     };
   }, [state, splash]);

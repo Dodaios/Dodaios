@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -296,6 +297,10 @@ def build_pointers(spec: dict[str, Any]) -> dict[str, Pointer]:
     return out
 
 
+# Multiple desktop tools can ask for the first schema at once. Serialize
+# construction and pin its identity so Python cannot reuse a retired id.
+_catalog_lock = threading.RLock()
+_current_spec: dict[str, Any] | None = None
 _cache: dict[int, dict[str, ActionEntry]] = {}
 _pointer_cache: dict[int, dict[str, Pointer]] = {}
 
@@ -307,12 +312,21 @@ def live_catalog() -> dict[str, ActionEntry]:
     app = runtime_refs.get_web_app()
     if app is None:
         return {}
+    with _catalog_lock:
+        key = _spec_key(app)
+        if key not in _cache:
+            _cache[key] = build_catalog(_current_spec or {})
+        return _cache[key]
+
+
+def _spec_key(app: Any) -> int:
+    global _current_spec
     spec = app.openapi()
-    key = id(spec)
-    if key not in _cache:
+    if spec is not _current_spec:
         _cache.clear()
-        _cache[key] = build_catalog(spec)
-    return _cache[key]
+        _pointer_cache.clear()
+        _current_spec = spec
+    return id(spec)
 
 
 def live_pointers() -> dict[str, Pointer]:
@@ -322,9 +336,8 @@ def live_pointers() -> dict[str, Pointer]:
     app = runtime_refs.get_web_app()
     if app is None:
         return {}
-    spec = app.openapi()
-    key = id(spec)
-    if key not in _pointer_cache:
-        _pointer_cache.clear()
-        _pointer_cache[key] = build_pointers(spec)
-    return _pointer_cache[key]
+    with _catalog_lock:
+        key = _spec_key(app)
+        if key not in _pointer_cache:
+            _pointer_cache[key] = build_pointers(_current_spec or {})
+        return _pointer_cache[key]

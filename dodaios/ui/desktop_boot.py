@@ -180,7 +180,7 @@ class BackendBoot:
                 _boot_logger.info("Desktop boot shell painted; heavy initialization released.")
             else:
                 _boot_logger.warning(
-                    "Desktop boot shell paint was not acknowledged within 12s; "
+                    "Desktop boot shell paint was not acknowledged in time; "
                     "releasing heavy initialization through the bounded fallback."
                 )
 
@@ -351,6 +351,7 @@ class BackendBoot:
         # Local desktop run: the user IS at this machine, so reveal/open-with-
         # default-app target their own desktop. Enable the native file actions.
         server.app.state.native_file_actions = True
+        self.bootstrap.set_desktop_config(server.cfg)
 
     def setup_brain(self) -> None:
         """Deferred brain build: holder, ready event and the background builder."""

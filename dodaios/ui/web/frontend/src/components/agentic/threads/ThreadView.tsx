@@ -28,7 +28,7 @@ import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
-import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTurn, type DiscoveredAgent } from "./subagents";
+import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTimeline, type DiscoveredAgent } from "./subagents";
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
@@ -317,26 +317,36 @@ export function ThreadView({ onScreen, column }: {
       return;
     }
     let stopped = false;
+    let timer: number | undefined;
+    let controller: AbortController | null = null;
+    const schedule = () => {
+      if (stopped || !running) return;
+      timer = window.setTimeout(load, 4000);
+    };
     const load = () => {
-      fetchDiscoveredAgents(id)
+      if (stopped || controller || (running && (isWindowPaused() || document.hidden))) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      controller = new AbortController();
+      fetchDiscoveredAgents(id, controller.signal)
         .then((agents) => { if (!stopped) setDiscovered({ sessionId: id, agents }); })
         // A failed read leaves the cards the stream reported; the next poll or visit tries again.
-        .catch((error: unknown) => console.debug("thread sub-agents unavailable", error));
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === "AbortError") return;
+          console.debug("thread sub-agents unavailable", error);
+        })
+        .finally(() => {
+          controller = null;
+          schedule();
+        });
     };
     load();
-    const timer = running
-      ? window.setInterval(() => {
-          if (!isWindowPaused() && !document.hidden) load();
-        }, 4000)
-      : undefined;
-    const unsubActivity = running
-      ? subscribeWindowActivity(() => {
-          if (!isWindowPaused() && !document.hidden) load();
-        })
-      : undefined;
+    const unsubActivity = running ? subscribeWindowActivity(() => {
+      if (!isWindowPaused() && !document.hidden) load();
+    }) : undefined;
     return () => {
       stopped = true;
-      if (timer !== undefined) window.clearInterval(timer);
+      controller?.abort();
+      if (timer !== undefined) window.clearTimeout(timer);
       unsubActivity?.();
     };
   }, [discoversSubagents, selection.sessionId, running, onScreen]);
@@ -351,7 +361,7 @@ export function ThreadView({ onScreen, column }: {
   const agents = useMemo(() => listSubagents(items), [items]);
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const agent = agentPath.length ? agentPath[agentPath.length - 1] : null;
-  const agentItems = useMemo(() => (agent ? [subagentTurn(agent)] : []), [agent]);
+  const agentItems = useMemo(() => (agent ? subagentTimeline(agent) : []), [agent]);
   const userCount = timeline.items.filter((item) => item.type === "user").length;
 
   // The sidebar lists the open thread's sub-agents under it — the main
@@ -546,7 +556,7 @@ export function ThreadView({ onScreen, column }: {
           ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
-            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
+            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} />} />
           : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}

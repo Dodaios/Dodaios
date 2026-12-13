@@ -8,7 +8,67 @@ contextBridge.exposeInMainWorld("__DODAIOS_SHELL", "electron");
 contextBridge.exposeInMainWorld("__DODAIOS_NATIVE_TEXT_MENU", true);
 
 if (new URLSearchParams(location.search).get("view") === "quick-chat") {
-  window.addEventListener("dodaios:bar-ready", () => ipcRenderer.send("dodaios:bar-ready"));
+  let lastSurface = "";
+  function cssColorToHex(value) {
+    if (!value || value === "transparent") return "";
+    const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)$/i.exec(value);
+    if (rgb) {
+      if (rgb[4] !== undefined && Number(rgb[4]) === 0) return "";
+      const hex = (n) => Math.max(0, Math.min(255, Math.round(Number(n)))).toString(16).padStart(2, "0");
+      return "#" + hex(rgb[1]) + hex(rgb[2]) + hex(rgb[3]);
+    }
+    const srgb = /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(value);
+    if (srgb) {
+      if (srgb[4] !== undefined && Number(srgb[4]) === 0) return "";
+      const hex = (n) => Math.max(0, Math.min(255, Math.round(Number(n) * 255))).toString(16).padStart(2, "0");
+      return "#" + hex(srgb[1]) + hex(srgb[2]) + hex(srgb[3]);
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = value;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+        if (a > 0) {
+          const hex = (n) => n.toString(16).padStart(2, "0");
+          return "#" + hex(r) + hex(g) + hex(b);
+        }
+      }
+    } catch {
+      // Canvas readback unavailable; skip surface color sync.
+    }
+    return "";
+  }
+  function syncBarSurface() {
+    const panel = document.querySelector(".quick-chat");
+    if (!panel) return;
+    const hex = cssColorToHex(getComputedStyle(panel).backgroundColor);
+    if (hex && hex !== lastSurface) {
+      lastSurface = hex;
+      ipcRenderer.send("dodaios:bar-surface", hex);
+    }
+  }
+  const observeSurface = () => {
+    syncBarSurface();
+    if (typeof MutationObserver !== "function" || !document.documentElement) return;
+    const observer = new MutationObserver(() => requestAnimationFrame(syncBarSurface));
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-design"],
+    });
+  };
+  if (document.readyState === "loading") {
+    window.addEventListener("DOMContentLoaded", observeSurface, { once: true });
+  } else {
+    observeSurface();
+  }
+  window.addEventListener("dodaios:bar-ready", () => {
+    requestAnimationFrame(syncBarSurface);
+    ipcRenderer.send("dodaios:bar-ready");
+  });
   let currentTicket;
   ipcRenderer.on("dodaios:bar-expand", (_event, rect, ticket) => {
     currentTicket = ticket;
@@ -27,6 +87,7 @@ if (new URLSearchParams(location.search).get("view") === "quick-chat") {
       if (document.visibilityState === "visible" && panel?.dataset.phase === "open" &&
           field?.getBoundingClientRect().height > 0 &&
           field.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+        syncBarSurface();
         ipcRenderer.send("dodaios:bar-painted", ticket);
         return;
       }

@@ -20,6 +20,7 @@ const {
   applyWindowIdentity,
   readDesktopIdentity,
 } = require("./app_identity");
+const { allowStartupPaint } = require("./startup_paint");
 const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
@@ -293,16 +294,14 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: ENABLE_SPELLCHECK,
-      backgroundThrottling: true,
+      backgroundThrottling: false, // restored by allowStartupPaint
     },
   });
   mainWindow.contentView.addChildView(mainView);
   layoutMainView();
 
   const wc = mainView.webContents;
-  if (typeof wc.setBackgroundThrottling === "function") {
-    wc.setBackgroundThrottling(true);
-  }
+  allowStartupPaint(wc, sameAppOrigin);
   attachHostTextContextMenu(wc, mainWindow);
 
   let revealed = false;
