@@ -282,7 +282,7 @@ class FastBootstrap:
         if scope.get("method") == "GET" and scope.get("path") == "/api/config":
             try:
                 await asyncio.wait_for(self._config_ready.wait(), timeout=self._hold_timeout)
-            except TimeoutError:
+            except TimeoutError:  # The warming response tells the client to retry.
                 await self._warming(scope, send)
                 return
             if self._config is not None and not self._ready.is_set():
