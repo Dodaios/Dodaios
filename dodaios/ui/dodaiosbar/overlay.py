@@ -160,10 +160,6 @@ _IDLE_SETTLE_TICKS = 30
 # longer until pointer input or a state change requests a fresh frame.
 TARGET_FRAME_MS = 40
 MIN_FRAME_DELAY_MS = 1
-_Z_ORDER_GUARD_IDLE_MS = 2500
-_CURSOR_MONITOR_IDLE_MS = 1000
-_WATCHDOG_IDLE_MS = 2000
-_LOOP_WAKER_IDLE_S = 2.0
 
 # Once the close-X is accepted, suppress rapid follow-up clicks long enough for
 # the authoritative IDLE state to arrive. Without this guard a double-click can
@@ -1586,7 +1582,7 @@ class JarvisBarOverlay:
             if self._running and self._root is not None:
                 try:
                     wd_ms = (
-                        _WATCHDOG_IDLE_MS
+                        pacing.WATCHDOG_IDLE_MS
                         if getattr(self, "_is_settled_idle", False)
                         else WATCHDOG_INTERVAL_MS
                     )
@@ -1654,7 +1650,7 @@ class JarvisBarOverlay:
         stop_ev = getattr(self, "_waker_stop", None)
         while self._running:
             wait_s = (
-                _LOOP_WAKER_IDLE_S
+                pacing.LOOP_WAKER_IDLE_S
                 if getattr(self, "_is_settled_idle", False)
                 else LOOP_WAKER_POLL_S
             )
@@ -1716,7 +1712,7 @@ class JarvisBarOverlay:
             if self._running and self._root is not None:
                 try:
                     z_ms = (
-                        _Z_ORDER_GUARD_IDLE_MS
+                        pacing.Z_ORDER_GUARD_IDLE_MS
                         if getattr(self, "_is_settled_idle", False)
                         else Z_ORDER_GUARD_INTERVAL_MS
                     )
@@ -1789,7 +1785,7 @@ class JarvisBarOverlay:
             if self._running and self._root is not None:
                 try:
                     cm_ms = (
-                        _CURSOR_MONITOR_IDLE_MS
+                        pacing.CURSOR_MONITOR_IDLE_MS
                         if getattr(self, "_is_settled_idle", False)
                         else CURSOR_MONITOR_POLL_MS
                     )

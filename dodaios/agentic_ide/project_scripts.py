@@ -354,6 +354,26 @@ def _run_shell_command(
         )
 
 
+def _copy_setup_files(src: Path, wt: Path, paths: tuple[str, ...]) -> list[str]:
+    """Copy only new files whose source and destination both stay in their checkout."""
+    copied: list[str] = []
+    for rel in paths:
+        src_file = _safe_relative_path(src, rel)
+        dst_file = _safe_relative_path(wt, rel)
+        if src_file is None or dst_file is None:
+            log.warning("project_scripts: skipping unsafe copy_files path %r", rel)
+            continue
+        if not src_file.is_file() or dst_file.exists():
+            continue
+        try:
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dst_file)
+            copied.append(rel)
+        except OSError as exc:
+            log.warning("project_scripts: failed copying %s: %s", rel, exc)
+    return copied
+
+
 def run_worktree_setup(
     worktree_root: str | Path,
     *,
@@ -375,22 +395,7 @@ def run_worktree_setup(
     if cfg.error:
         return WorktreeSetupResult(source=cfg.source, skipped_reason=cfg.error)
 
-    copied: list[str] = []
-    if source_root is not None and src.resolve() != wt.resolve():
-        for rel in cfg.copy_files:
-            src_file = _safe_relative_path(src, rel)
-            dst_file = _safe_relative_path(wt, rel)
-            if src_file is None or dst_file is None:
-                log.warning("project_scripts: skipping unsafe copy_files path %r", rel)
-                continue
-            if not src_file.is_file() or dst_file.exists():
-                continue
-            try:
-                dst_file.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_file, dst_file)
-                copied.append(rel)
-            except OSError as exc:
-                log.warning("project_scripts: failed copying %s: %s", rel, exc)
+    copied = _copy_setup_files(src, wt, cfg.copy_files) if src.resolve() != wt.resolve() else []
 
     commands: list[str] = list(cfg.setup)
     for act in cfg.actions:
