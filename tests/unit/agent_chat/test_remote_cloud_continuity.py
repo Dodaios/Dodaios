@@ -1213,7 +1213,7 @@ async def test_legacy_app_restarted_codex_cloud_turn_recovers_on_open(
 
 
 def test_cloud_sync_route_triggers_remote_reattach(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved_chat_folder
 ) -> None:
     """POST /api/agent-chat/sessions/{id}/cloud/sync calls ensure_remote_reattach(force=True)."""
     from dodaios.ui.web.agent_chat_routes import router as agent_chat_router
