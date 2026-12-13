@@ -431,6 +431,8 @@ async def continue_after_network_drop(
     Works uniformly across all CLI runners (native-resume and stateless) and ACP
     runtimes. Local-model providers and remote cloud targets are skipped.
     """
+    if outcome.status != "error" or handle.cancel.is_set():
+        return outcome
     session = getattr(handle, "session", None)
     computer_id = str(getattr(session, "computer_id", "") or "")
     provider = str(getattr(session, "provider", "") or "")

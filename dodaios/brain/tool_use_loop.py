@@ -1186,7 +1186,7 @@ class ToolUseLoop(_GuardsMixin):
                 else:
                     agg = await aggregate(stream)
                 break
-            except Exception as exc:
+            except Exception as exc:  # broad-except: provider SDK errors vary; re-raise unless retried
                 retry = self._control.retry_model if self._control else None
                 paused = time.monotonic()
                 if retry is None or not await retry(exc, attempt):

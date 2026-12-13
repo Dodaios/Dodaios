@@ -37,6 +37,17 @@ export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timelin
     kind: field("kind"), text: field("text"), agentName: field("agent_name"), agentId: field("agent_id"),
     status: field("status"), data: p, resolved: "",
   };
+  if (typeof p.turn_id === "string" && (notice.kind === "network_waiting" || notice.kind === "network_resumed")) {
+    const index = base.items.findIndex((item) => item.type === "turn" && item.id === p.turn_id);
+    const turn = base.items[index];
+    if (turn?.type === "turn") {
+      // Messenger views still consume the standalone notice.
+      notice.inWorkLog = true;
+      const items = base.items.slice();
+      items[index] = { ...turn, networkNotices: [...(turn.networkNotices ?? []), notice] };
+      return { ...base, items: [...items, notice] };
+    }
+  }
   // Node edits post the page again. Keep one stable row while the node is
   // built, including on replay, so edits never remount the card or move it
   // below intervening messages. A later request gets its own card.

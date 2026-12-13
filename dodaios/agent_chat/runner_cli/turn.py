@@ -799,20 +799,19 @@ async def run_cli_turn(
                 ),
                 recovery,
             )
-        if outcome.status == "error" and not handle.cancel.is_set():
-            from dodaios.agent_chat.network_resume import continue_after_network_drop
+        from dodaios.agent_chat.network_resume import continue_after_network_drop
 
-            outcome = await continue_after_network_drop(
-                handle,
-                outcome,
-                runner,
-                started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
-                run_again=lambda prompt, conversation: _rc._run_cli_once(
-                    handle, prompt, runner, conversation, identity=ident, bridge=bridge
-                ),
-                user_text=user_text,
-                resume=resume,
-            )
+        outcome = await continue_after_network_drop(
+            handle,
+            outcome,
+            runner,
+            started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
+            run_again=lambda prompt, conversation: _rc._run_cli_once(
+                handle, prompt, runner, conversation, identity=ident, bridge=bridge
+            ),
+            user_text=user_text,
+            resume=resume,
+        )
         receipt_hint = recovery.hint() if identity else None
         if (
             (

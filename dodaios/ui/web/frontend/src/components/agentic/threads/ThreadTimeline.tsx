@@ -11,7 +11,7 @@ import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
-import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
+import { ClearedLine, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
@@ -967,11 +967,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   // The agent ended its message and waits for its background tasks: the answer
   // above reads finished, so the live line says what it still waits for.
   const waitingOn = running ? turn.waitingOn ?? [] : [];
-  const network = turn.networkNotices ?? [];
-  const offline = network.at(-1)?.kind === "network_waiting";
-  const extraRows = [...(extras ?? []), ...network.map((notice) => ({
-    key: notice.id, node: quietNoticeLine(notice),
-  }))];
+  const { offline, extraRows } = networkWorkLog(turn.networkNotices, extras);
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (work.length > 0 || extraRows.length > 0);

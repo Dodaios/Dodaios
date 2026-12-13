@@ -1847,18 +1847,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           };
         }
       }
-      const next = appendChatNotice(base, ev);
-      if (turnId && (kind === "network_waiting" || kind === "network_resumed")) {
-        const notice = next.items[next.items.length - 1];
-        if (notice?.type === "notice" && findTurn(base.items, turnId) >= 0) {
-          // Other chat surfaces still consume the standalone notice.
-          notice.inWorkLog = true;
-          return updateTurn(next, turnId, (turn) => ({
-            ...turn, networkNotices: [...(turn.networkNotices ?? []), notice],
-          }));
-        }
-      }
-      return next;
+      return appendChatNotice(base, ev);
     }
 
     default:

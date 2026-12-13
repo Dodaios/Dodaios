@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { ArrowLeftRight, MoveRight, Wifi, WifiOff } from "lucide-react";
 import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
@@ -101,6 +101,15 @@ export function ThreadMovedLine({ item }: { item: NoticeItem }) {
       <span aria-hidden className="h-px flex-1 bg-border/80" />
     </div>
   );
+}
+
+export function networkWorkLog(network: NoticeItem[] = [], extras: { key: string; node: ReactNode }[] = []) {
+  return {
+    offline: network.at(-1)?.kind === NETWORK_WAITING_KIND,
+    extraRows: network.length ? [...extras, ...network.map((notice) => ({
+      key: notice.id, node: <NetworkResumeLine item={notice} />,
+    }))] : extras,
+  };
 }
 
 /** Quiet inline divider pill when a turn pauses offline or resumes automatically once internet returns. */
