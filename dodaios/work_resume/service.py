@@ -100,6 +100,8 @@ class Front:
     scheduled_resume_at: float | None = None
     provider: str = ""
     concluded_ms: int = 0
+    owner_started: bool = True
+    focused: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -118,6 +120,8 @@ class Front:
             "scheduled_resume_at": self.scheduled_resume_at,
             "provider": self.provider,
             "concluded_ms": self.concluded_ms,
+            "owner_started": self.owner_started,
+            "focused": self.focused,
         }
 
 
@@ -167,6 +171,7 @@ def _session_front(
     marks: dict[str, int],
     sources: FrontSources,
     now: int,
+    focus_ids: frozenset[str] = frozenset(),
 ) -> Front | None:
     """One chat session as a front; ``None`` for drafts and hidden chats."""
     sid = str(session.session_id)
@@ -190,6 +195,7 @@ def _session_front(
         concluded=marks.get(f"chat:{sid}", 0),
         sources=sources,
         now=now,
+        focused=sid in focus_ids,
     )
 
 
@@ -198,6 +204,8 @@ def _finished_reason(
 ) -> str:
     """Why a Finished chat front is Finished; other states keep their reason."""
     if front_state != "finished":
+        return base
+    if base in {"cancelled", "idle_out"}:
         return base
     if concluded and concluded >= last_activity:
         return "concluded"
@@ -221,6 +229,7 @@ def _chat_front(
     concluded: int,
     sources: FrontSources,
     now: int,
+    focused: bool = False,
 ) -> Front:
     """Build the Front for one chat session from its gathered signals."""
     key = f"chat:{sid}"
@@ -237,6 +246,7 @@ def _chat_front(
         last_activity=last_activity,
         concluded=concluded,
         now=now,
+        focused=focused,
     )
     reason = _finished_reason(
         front_state=front_state,
@@ -276,6 +286,8 @@ def _chat_front(
         scheduled_resume_at=scheduled,
         provider=provider,
         concluded_ms=concluded,
+        owner_started=not bool(getattr(session, "started_by", "")),
+        focused=focused,
     )
 
 
@@ -290,6 +302,7 @@ def _chat_state(
     last_activity: int,
     concluded: int,
     now: int,
+    focused: bool = False,
 ) -> tuple[str, str]:
     """The front state of one chat session, in priority order."""
     if concluded and concluded >= last_activity:
@@ -304,12 +317,18 @@ def _chat_state(
         return "running", ""
     if pending and pending.get("status") == "waiting":
         return "interrupted", "limit"
-    if outcome in ("error", "cancelled"):
-        return "interrupted", outcome
+    if outcome == "cancelled":
+        return "finished", "cancelled"
+    if outcome == "error":
+        if not focused and now - last_activity > IDLE_OUT_MS:
+            return "finished", "idle_out"
+        return "interrupted", "error"
     if not outcome:
         # A turn was opened and never finished: the app closed mid-turn.
+        if not focused and now - last_activity > IDLE_OUT_MS:
+            return "finished", "idle_out"
         return "interrupted", "stopped_on_close"
-    if now - last_activity > IDLE_OUT_MS:
+    if not focused and now - last_activity > IDLE_OUT_MS:
         return "finished", "idle_out"
     return "open", ""
 
@@ -479,7 +498,8 @@ def _team_front(
 
 
 def collect_fronts(
-    sources: FrontSources, store: WorkResumeStore, *, now: int | None = None
+    sources: FrontSources, store: WorkResumeStore, *, now: int | None = None,
+    focus_ids: frozenset[str] = frozenset(),
 ) -> tuple[list[Front], dict[str, str]]:
     """Every front, grouped-ready; ``(fronts, unreadable_kinds)``.
 
@@ -509,7 +529,8 @@ def collect_fronts(
         surface = str(getattr(session, "surface", ""))
         kind = "conversation" if surface == "jarvis" else "coding"
         front = _session_front(
-            session, kind=kind, team_id="", marks=marks, sources=sources, now=now
+            session, kind=kind, team_id="", marks=marks, sources=sources, now=now,
+            focus_ids=focus_ids,
         )
         if front is not None:
             fronts.append(front)
@@ -548,6 +569,48 @@ def group_fronts(fronts: list[Front]) -> dict[str, list[dict[str, Any]]]:
         groups[front.state].append(front.to_dict())
         groups["all"].append(front.to_dict())
     return groups
+
+
+def _in_progress(front: Front, *, now: int) -> bool:
+    """A front worth surfacing as ongoing, beyond its last-turn status."""
+    if front.state == "finished":
+        return False
+    if front.state in {"running", "needs_you"} or front.focused:
+        return True
+    if front.state != "interrupted":
+        return False
+    if front.reason == "limit":
+        return True
+    return (
+        front.owner_started
+        and front.reason in {"error", "stopped_on_close"}
+        and now - front.last_activity_ms <= 24 * 3600 * 1000
+    )
+
+
+def _recent_fronts(fronts: list[Front], *, now: int) -> list[Front]:
+    """Keep deliberate work and live fronts ahead of auxiliary failures."""
+    def score(front: Front) -> tuple[int, int]:
+        if front.focused and front.state != "finished":
+            tier = 5
+        elif front.state in {"needs_you", "running"}:
+            tier = 4
+        elif _in_progress(front, now=now):
+            tier = 3
+        elif front.owner_started and front.state == "open":
+            tier = 2
+        elif front.owner_started:
+            tier = 1
+        else:
+            tier = 0
+        return tier, front.last_activity_ms
+
+    rows = sorted(fronts, key=score, reverse=True)
+    # Repeated agent-created failed turns can still be found under All.
+    return [
+        front for front in rows
+        if front.owner_started or front.state in {"running", "needs_you"}
+    ][:QUICK_RECENT]
 
 
 # --------------------------------------------------------------------------- #
@@ -649,17 +712,27 @@ class WorkResumeService:
             cost_class=cost_class,
         )
 
-    def collect(self) -> tuple[list[Front], dict[str, str]]:
-        return collect_fronts(self._sources(), self.store)
+    def collect(
+        self, focus_ids: frozenset[str] = frozenset()
+    ) -> tuple[list[Front], dict[str, str]]:
+        return collect_fronts(self._sources(), self.store, focus_ids=focus_ids)
 
     # -------------------------------------------------------------- reads
 
-    def summary(self, *, stamp_visit: bool = True) -> dict[str, Any]:
+    def summary(
+        self, *, stamp_visit: bool = True, focus_ids: frozenset[str] = frozenset()
+    ) -> dict[str, Any]:
         """The full page payload; only a deliberate open stamps last visit."""
-        fronts, unreadable = self.collect()
+        fronts, unreadable = self.collect(focus_ids)
         store = self.store
         last_visit = store.get_int(KV_LAST_VISIT)
         groups = group_fronts(fronts)
+        now = now_ms()
+        active_keys = {f.key for f in fronts if _in_progress(f, now=now)}
+        for state in ("interrupted", "open"):
+            groups[state] = [
+                row for row in groups[state] if row["key"] in active_keys
+            ]
         # Recently finished: since the last visit, never less than 24 h (AC-02).
         cutoff = max(last_visit - IDLE_OUT_MS if last_visit else 0, now_ms() - 24 * 3600 * 1000)
         groups["recently_finished"] = [
@@ -736,22 +809,24 @@ class WorkResumeService:
         payload["ai_line_unavailable"] = unavailable
         return payload
 
-    def tile(self) -> dict[str, Any]:
+    def tile(self, focus_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
         """What the rail tile needs: fronts not Finished, and whether any needs you."""
-        fronts, _ = self.collect()
-        active = [f for f in fronts if f.state != "finished"]
+        fronts, _ = self.collect(focus_ids)
+        now = now_ms()
+        active = [f for f in fronts if _in_progress(f, now=now)]
         return {
             "count": len(active),
             "needs_you": any(f.state == "needs_you" for f in active),
         }
 
-    def quick(self, tab: str) -> dict[str, Any]:
+    def quick(self, tab: str, focus_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
         """The resume tile's four tabs (spec CONTEXT "Quick list")."""
-        fronts, unreadable = self.collect()
+        fronts, unreadable = self.collect(focus_ids)
+        now = now_ms()
         if tab == "recent":
-            rows = fronts[:QUICK_RECENT]
+            rows = _recent_fronts(fronts, now=now)
         elif tab == "progress":
-            rows = [f for f in fronts if f.state != "finished"]
+            rows = [f for f in fronts if _in_progress(f, now=now)]
         elif tab == "finished":
             cutoff = now_ms() - 24 * 3600 * 1000
             rows = [f for f in fronts if f.state == "finished" and f.last_activity_ms >= cutoff]
@@ -777,9 +852,11 @@ class WorkResumeService:
         self.store.reopen(key)
         return True
 
-    async def resume(self, key: str) -> dict[str, Any]:
+    async def resume(
+        self, key: str, focus_ids: frozenset[str] = frozenset()
+    ) -> dict[str, Any]:
         """Continue one Interrupted front; the caller already confirmed cost."""
-        fronts, _ = self.collect()
+        fronts, _ = self.collect(focus_ids)
         front = next((f for f in fronts if f.key == key), None)
         if front is None:
             return {"ok": False, "error": "unknown_front"}
@@ -820,19 +897,23 @@ class WorkResumeService:
             return await _resume_pane(state, front)
         return {"ok": False, "error": "not_resumable"}
 
-    def resume_all_preview(self) -> dict[str, Any]:
+    def resume_all_preview(
+        self, focus_ids: frozenset[str] = frozenset()
+    ) -> dict[str, Any]:
         """What the Resume-all confirmation must state (spec AC-09, AC-12)."""
-        fronts, _ = self.collect()
+        fronts, _ = self.collect(focus_ids)
+        now = now_ms()
+        active = [f for f in fronts if _in_progress(f, now=now)]
         candidates = [
-            f for f in fronts
+            f for f in active
             if f.state == "interrupted" and f.resumable and f.scheduled_resume_at is None
         ]
         scheduled = [
-            f for f in fronts
+            f for f in active
             if f.state == "interrupted" and f.scheduled_resume_at is not None
         ]
         unresumable = [
-            f for f in fronts
+            f for f in active
             if f.state == "interrupted" and not f.resumable
         ]
         included = sum(1 for f in candidates if f.cost == "included")
@@ -847,19 +928,21 @@ class WorkResumeService:
             "fronts": [f.to_dict() for f in candidates],
         }
 
-    async def resume_all(self, *, confirmed: bool) -> dict[str, Any]:
+    async def resume_all(
+        self, *, confirmed: bool, focus_ids: frozenset[str] = frozenset()
+    ) -> dict[str, Any]:
         """Resume every Interrupted front, at most 3 turns at once (NFR)."""
         if not confirmed:
             return {"ok": False, "error": "confirmation_required"}
         import asyncio
 
-        preview = self.resume_all_preview()
+        preview = self.resume_all_preview(focus_ids)
         results: list[dict[str, Any]] = []
         semaphore = asyncio.Semaphore(3)
 
         async def one(front_dict: dict[str, Any]) -> None:
             async with semaphore:
-                outcome = await self.resume(str(front_dict["key"]))
+                outcome = await self.resume(str(front_dict["key"]), focus_ids)
                 results.append({"key": front_dict["key"], **outcome})
 
         await asyncio.gather(*(one(f) for f in preview["fronts"]))
@@ -873,14 +956,15 @@ class WorkResumeService:
 
     # ------------------------------------------------------------- notice
 
-    def notice(self) -> dict[str, Any]:
+    def notice(self, focus_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
         """The first-open notice: once per app start AND once per local day.
 
         The marker is claimed on first read, so a second window of the same
         start on the same day sees ``show: false`` (spec AC-03).
         """
-        fronts, _ = self.collect()
-        open_fronts = [f for f in fronts if f.state != "finished"]
+        fronts, _ = self.collect(focus_ids)
+        now = now_ms()
+        open_fronts = [f for f in fronts if _in_progress(f, now=now)]
         if not open_fronts:
             return {"show": False, "counts": {}}
         day = time.strftime("%Y-%m-%d")

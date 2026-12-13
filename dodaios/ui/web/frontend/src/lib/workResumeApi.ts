@@ -1,6 +1,7 @@
 // Thin client for the work summary REST API
 // (dodaios/ui/web/work_resume_routes.py). Shapes mirror
 // dodaios/work_resume/service.py one-to-one; nothing here decides behaviour.
+import { useThreadFlagsStore } from "@/store/threadFlags";
 
 export type FrontState = "needs_you" | "interrupted" | "running" | "open" | "finished";
 export type FrontKind = "coding" | "team" | "conversation" | "terminal" | "routine";
@@ -29,6 +30,8 @@ export interface WorkFront {
   scheduled_resume_at: number | null;
   provider: string;
   concluded_ms: number;
+  owner_started: boolean;
+  focused: boolean;
 }
 
 export interface WorkSummary {
@@ -89,13 +92,29 @@ const post = (url: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+function focusParams(): URLSearchParams {
+  const params = new URLSearchParams();
+  const red = Object.entries(useThreadFlagsStore.getState().flags)
+    .filter(([, kind]) => kind === "red")
+    .slice(0, 50);
+  for (const [sessionId] of red) {
+    params.append("focus", sessionId);
+  }
+  return params;
+}
+
+function focusIds(): string[] {
+  return [...focusParams().getAll("focus")].slice(0, 50);
+}
+
 export function fetchWorkSummary(refresh = false): Promise<WorkSummary> {
-  const suffix = refresh ? "?refresh=true" : "";
-  return fetch(`/api/work-resume/summary${suffix}`, { cache: "no-store" }).then((r) => json<WorkSummary>(r, "summary-failed"));
+  const params = focusParams();
+  if (refresh) params.set("refresh", "true");
+  return fetch(`/api/work-resume/summary?${params}`, { cache: "no-store" }).then((r) => json<WorkSummary>(r, "summary-failed"));
 }
 
 export function fetchWorkTile(): Promise<{ count: number; needs_you: boolean }> {
-  return fetch("/api/work-resume/tile", { cache: "no-store" }).then((r) => json(r, "tile-failed"));
+  return fetch(`/api/work-resume/tile?${focusParams()}`, { cache: "no-store" }).then((r) => json(r, "tile-failed"));
 }
 
 export function fetchWorkQuick(tab: QuickTab): Promise<{
@@ -105,11 +124,13 @@ export function fetchWorkQuick(tab: QuickTab): Promise<{
   ai_line_pending?: boolean;
   ai_line_unavailable?: boolean;
 }> {
-  return fetch(`/api/work-resume/quick?tab=${tab}`, { cache: "no-store" }).then((r) => json(r, "quick-failed"));
+  const params = focusParams();
+  params.set("tab", tab);
+  return fetch(`/api/work-resume/quick?${params}`, { cache: "no-store" }).then((r) => json(r, "quick-failed"));
 }
 
 export function fetchWorkNotice(): Promise<{ show: boolean; counts: Partial<Record<FrontState, number>> }> {
-  return fetch("/api/work-resume/notice", { cache: "no-store" }).then((r) => json(r, "notice-failed"));
+  return fetch(`/api/work-resume/notice?${focusParams()}`, { cache: "no-store" }).then((r) => json(r, "notice-failed"));
 }
 
 export function concludeFront(key: string): Promise<{ ok: boolean }> {
@@ -121,15 +142,15 @@ export function reopenFront(key: string): Promise<{ ok: boolean }> {
 }
 
 export function resumeFront(key: string): Promise<{ ok: boolean }> {
-  return post("/api/work-resume/fronts/resume", { key }).then((r) => json(r, "resume-failed"));
+  return post("/api/work-resume/fronts/resume", { key, focus: focusIds() }).then((r) => json(r, "resume-failed"));
 }
 
 export function fetchResumeAllPreview(): Promise<ResumeAllPreview> {
-  return fetch("/api/work-resume/resume-all", { cache: "no-store" }).then((r) => json(r, "resume-all-failed"));
+  return fetch(`/api/work-resume/resume-all?${focusParams()}`, { cache: "no-store" }).then((r) => json(r, "resume-all-failed"));
 }
 
 export function resumeAllFronts(): Promise<ResumeAllResult> {
-  return post("/api/work-resume/resume-all", { confirm: true }).then((r) => json(r, "resume-all-failed"));
+  return post("/api/work-resume/resume-all", { confirm: true, focus: focusIds() }).then((r) => json(r, "resume-all-failed"));
 }
 
 export function fetchWorkResumeSettings(): Promise<WorkResumeSettings> {

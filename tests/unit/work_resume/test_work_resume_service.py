@@ -37,6 +37,7 @@ def _session(
     title: str = "fix the bug",
     provider: str = "claude",
     account_id: str = "seat-1",
+    started_by: str = "",
 ) -> SimpleNamespace:
     return SimpleNamespace(
         session_id=sid,
@@ -50,6 +51,7 @@ def _session(
         cwd="/code/app",
         provider=provider,
         account_id=account_id,
+        started_by=started_by,
     )
 
 
@@ -117,13 +119,15 @@ def _by_key(fronts, key: str):
     return next(f for f in fronts if f.key == key)
 
 
-def _front(key: str, state: str, *, last_ms: int = NOW) -> Any:
+def _front(
+    key: str, state: str, *, last_ms: int = NOW, focused: bool = False
+) -> Any:
     """A minimal Front for the service-level tests."""
     from dodaios.work_resume import service as svc_mod
 
     return svc_mod.Front(
         key=key, kind="coding", title=key, project="", state=state,
-        last_activity_ms=last_ms,
+        last_activity_ms=last_ms, focused=focused,
     )
 
 
@@ -176,6 +180,35 @@ def test_error_outcome_is_interrupted_and_resumable():
     assert front.state == "interrupted"
     assert front.resumable is True
     assert front.resume_via == "chat"
+
+
+def test_cancelled_turn_is_finished_even_when_flagged():
+    fronts, _ = collect_fronts(
+        _sources(
+            sessions=[_session("cancelled")],
+            states={"cancelled": _state(outcome="cancelled")},
+        ),
+        WorkResumeStore(":memory:"),
+        now=NOW,
+        focus_ids=frozenset({"cancelled"}),
+    )
+    front = _by_key(fronts, "chat:cancelled")
+    assert (front.state, front.reason, front.resumable) == ("finished", "cancelled", False)
+
+
+def test_old_error_expires_unless_the_person_kept_it_in_focus():
+    old = NOW - IDLE_OUT_MS - 1
+    sources = _sources(
+        sessions=[_session("old-error", last_ms=old)],
+        states={"old-error": _state(outcome="error")},
+    )
+    fronts, _ = collect_fronts(sources, WorkResumeStore(":memory:"), now=NOW)
+    assert _by_key(fronts, "chat:old-error").state == "finished"
+    fronts, _ = collect_fronts(
+        sources, WorkResumeStore(":memory:"), now=NOW,
+        focus_ids=frozenset({"old-error"}),
+    )
+    assert _by_key(fronts, "chat:old-error").state == "interrupted"
 
 
 def test_turn_cut_mid_flight_is_interrupted():
@@ -340,7 +373,7 @@ def test_service_summary_stamps_last_visit_and_counts(monkeypatch):
         _front("chat:a", "needs_you", last_ms=NOW - 1000),
         _front("chat:b", "finished", last_ms=NOW - 1000),
     ]
-    monkeypatch.setattr(service, "collect", lambda: (fake_fronts, {}))
+    monkeypatch.setattr(service, "collect", lambda focus_ids=frozenset(): (fake_fronts, {}))
     out = service.summary()
     assert out["counts"]["needs_you"] == 1
     assert out["counts"]["finished"] == 1
@@ -351,17 +384,17 @@ def test_service_summary_stamps_last_visit_and_counts(monkeypatch):
     assert store.get_int("last_visit_ms") == 42
 
 
-def test_service_tile_counts_only_non_finished():
+def test_service_tile_counts_only_real_work():
 
     store = WorkResumeStore(":memory:")
     service = WorkResumeService(lambda: None)
     service._store = store  # noqa: SLF001
     fake = [
-        _front("chat:a", "open"),
+        _front("chat:a", "open", focused=True),
         _front("chat:b", "finished"),
         _front("chat:c", "needs_you"),
     ]
-    service.collect = lambda: (fake, {})  # type: ignore[method-assign]
+    service.collect = lambda focus_ids=frozenset(): (fake, {})  # type: ignore[method-assign]
     tile = service.tile()
     assert tile == {"count": 2, "needs_you": True}
 
@@ -371,8 +404,8 @@ def test_notice_claimed_once_per_marker():
     store = WorkResumeStore(":memory:")
     service = WorkResumeService(lambda: None)
     service._store = store  # noqa: SLF001
-    fake = [_front("chat:a", "open")]
-    service.collect = lambda: (fake, {})  # type: ignore[method-assign]
+    fake = [_front("chat:a", "open", focused=True)]
+    service.collect = lambda focus_ids=frozenset(): (fake, {})  # type: ignore[method-assign]
     first = service.notice()
     assert first["show"] is True
     assert first["counts"]["open"] == 1
@@ -386,8 +419,41 @@ def test_notice_hidden_when_nothing_is_open():
     service = WorkResumeService(lambda: None)
     service._store = store  # noqa: SLF001
     fake = [_front("chat:a", "finished")]
-    service.collect = lambda: (fake, {})  # type: ignore[method-assign]
+    service.collect = lambda focus_ids=frozenset(): (fake, {})  # type: ignore[method-assign]
     assert service.notice() == {"show": False, "counts": {}}
+
+
+def test_quick_list_favors_owner_work_over_newer_auxiliary_failures(monkeypatch):
+    from dodaios.work_resume import service as svc_mod
+
+    monkeypatch.setattr(svc_mod, "now_ms", lambda: NOW)
+    service = WorkResumeService(lambda: None)
+    service._store = WorkResumeStore(":memory:")  # noqa: SLF001
+    focused = [
+        _front(f"chat:focus-{i}", "running", last_ms=NOW - i, focused=True)
+        for i in range(5)
+    ]
+    auxiliary = [
+        _front(f"chat:auto-{i}", "interrupted", last_ms=NOW - i)
+        for i in range(4)
+    ]
+    for front in auxiliary:
+        front.owner_started = False
+        front.reason = "error"
+    owner_recent = _front("chat:owner", "open", last_ms=NOW - 60_000)
+    rows = [*auxiliary, *focused, owner_recent]
+    service.collect = lambda focus_ids=frozenset(): (rows, {})  # type: ignore[method-assign]
+
+    assert [row["key"] for row in service.quick("progress")["fronts"]] == [
+        front.key for front in focused
+    ]
+    recent = service.quick("recent")["fronts"]
+    assert [row["key"] for row in recent[:5]] == [front.key for front in focused]
+    assert [row["key"] for row in recent[5:]] == ["chat:owner"]
+    assert service.tile()["count"] == 5
+    summary = service.summary(stamp_visit=False)
+    assert summary["counts"]["open"] == 0
+    assert {row["key"] for row in summary["all"]} == {front.key for front in rows}
 
 
 def test_conclude_and_reopen_roundtrip():

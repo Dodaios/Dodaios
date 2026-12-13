@@ -119,7 +119,7 @@ Traceability:
 ### AC-01 (US-01) — happy path
 **Given** the person has coding threads in two projects, a team thread, a terminal front, a routine run and a side chat, in mixed states
 **When** the person opens the work summary
-**Then** each of those fronts that is not Finished, or finished within the Recently finished window, appears exactly once among the state sections, in the order Needs you, Interrupted, Running, Open, Recently finished; every front, however old, also appears in All fronts; each row shows its title, kind, project, how long ago it last moved, its state reason and its front line
+**Then** fronts with evidence of ongoing work appear once among Needs you, Interrupted, Running and Open, followed by Recently finished; cancelled turns, stale failures and ordinary idle conversations remain findable under All fronts, which contains every front however old; each row shows its title, kind, project, age, state reason and front line
 
 ### AC-02 (US-01) — happy path
 **Given** the person last opened the work summary three days ago, and fronts finished yesterday and two days ago
@@ -147,17 +147,17 @@ Traceability:
 **Then** the front is still in Needs you with what it waits on, never in Open or Finished; opening it lands on the waiting card
 
 ### AC-07 (US-03) — happy path
-**Given** four fronts are not Finished, one of them in Needs you
+**Given** four fronts have evidence of ongoing work, one of them in Needs you
 **When** the person looks at the conversation rail
-**Then** the resume tile shows the in-progress symbol with the count four and a mark that one front needs the person; clicking it opens the quick list on the In progress tab, and clicking a row opens that front where the person left it
+**Then** the resume tile shows the in-progress symbol with the count four and a mark that one front needs the person; clicking it opens the quick list, and its In progress tab contains only fronts with live turns, needs-you cards, red flags, pending usage-limit resumes or recent recoverable owner-started failures; clicking a row opens that front where the person left it
 
 ### AC-08 (US-03) — happy path
 **Given** no front is in progress
 **When** the person looks at the rail
-**Then** the resume tile is still there in a calm state without the in-progress symbol, and its quick list still opens on Recent, which holds the 20 fronts with the most recent activity in any state, with Recently finished and All one click away
+**Then** the resume tile is still there in a calm state without the in-progress symbol, and its quick list still opens on Recent, which ranks up to 20 fronts by deliberate focus, live state, owner initiation and then activity time, without letting repeated auxiliary failures crowd out owner work; Recently finished and All remain one click away
 
 ### AC-09 (US-04) — happy path
-**Given** three fronts are Interrupted, two on subscription seats and one on a paid key
+**Given** three ongoing fronts are Interrupted, two on subscription seats and one on a paid key
 **When** the person chooses Resume all
 **Then** one confirmation states three fronts, two Included and one billed to which provider; after confirming, each front continues from where it stopped in its own conversation, and its state moves to Running, or stays Interrupted marked as queued until a slot frees
 
@@ -197,9 +197,14 @@ Traceability:
 **Then** the Concluded mark clears and the front reappears in the state that activity implies
 
 ### AC-16 (US-05) — domain invariant
-**Given** an Open front with no activity for longer than the idle-out period of 3 days
+**Given** an unflagged Open front with no activity for longer than the idle-out period of 3 days
 **When** the person opens the work summary
 **Then** the front is in Recently finished, labelled as finished by inactivity rather than concluded
+
+### AC-16b (US-01, US-03) — relevance correction
+**Given** five owner-started coding threads have red flags and live turns, four newer auxiliary turns failed, and several old turns were cancelled
+**When** the person opens In progress and Recent
+**Then** In progress contains the five live threads, Recent ranks them ahead of the auxiliary failures, cancelled turns do not count as ongoing, and all historic turns remain searchable under All; a red-flagged front stays in focus after an ordinary turn ends until the person concludes or clears it
 
 ### AC-17 (US-06) — happy path
 **Given** AI front lines are off
