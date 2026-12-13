@@ -23,6 +23,7 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
       super();
       this.options = options;
       this.visible = options.show;
+      this.bgChanges = [];
       this.webContents = Object.assign(new EventEmitter(), {
         ipc: new EventEmitter(),
         invalidate: () => {},
@@ -30,6 +31,7 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
         send: (name, value, ticket) => origins.push([name, value, ticket]),
       });
     }
+    setBackgroundColor(color) { this.bgChanges.push(color); }
     getSize() { return [424, 476]; }
     isMinimized() { return false; }
     isVisible() { return this.visible; }
@@ -63,6 +65,14 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
   assert.deepEqual(events, [true]);
   assert.equal(win.throttled, true);
+  win.webContents.ipc.emit("dodaios:bar-surface", {}, "#1c1e21");
+  win.webContents.ipc.emit("dodaios:bar-surface", {}, "#1c1e21");
+  win.webContents.ipc.emit("dodaios:bar-surface", {}, "not-a-color");
+  if (process.platform === "win32") assert.deepEqual(win.bgChanges, ["#1c1e21"]);
+  win.emit("will-resize");
+  assert.equal(win.throttled, false, "resizing suspends background throttling");
+  win.emit("resized");
+  assert.equal(win.throttled, true, "finishing resize restores background throttling");
   assert.equal(win.bounds.x + origins[0][1].x, 120);
   win.hide();
   assert.equal(openBarChat({ ...input, anchor: { ...input.anchor, x: 720 } }).already_open, true);
