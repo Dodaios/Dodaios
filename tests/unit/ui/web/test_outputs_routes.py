@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -274,10 +275,10 @@ async def test_list_outputs_counts_artifacts_off_the_event_loop(
 
     original = outputs_routes._count_deliverables
 
-    def assert_worker_thread(path: Path) -> int:
+    def assert_worker_thread(path: Path, view) -> int:
         with pytest.raises(RuntimeError, match="no running event loop"):
             asyncio.get_running_loop()
-        return original(path)
+        return original(path, view)
 
     monkeypatch.setattr(outputs_routes, "_count_deliverables", assert_worker_thread)
 
@@ -1973,3 +1974,96 @@ def test_an_old_report_is_served_in_the_current_look(app):
     )
     kept = client.get(f"/api/outputs/mission_019ed2dfd0fab/files/{rel}/page")
     assert kept.status_code == 200 and 'class="masthead"' in kept.text
+
+
+@pytest.mark.asyncio
+async def test_list_batches_prefixes_and_bounds_each_event_history(
+    app: FastAPI, db_conn: aiosqlite.Connection, tmp_path: Path
+) -> None:
+    # One short prefix collides with all modern directories. Even when
+    # several cards map to one ID they must share the same latest outcome.
+    (tmp_path / "mission_019f0000").mkdir()
+    for i in range(70):
+        mid = f"019f0000-{i:04X}-7000-8000-000000000001"
+        _make_mission_dir(tmp_path, mid.lower())
+        await _insert_mission(db_conn, mission_id=mid, state="APPROVED", updated_ms=1000 + i)
+        await _insert_terminal_event(
+            db_conn, mission_id=mid, event_type="MissionApproved", payload={"summary_de": str(i)}
+        )
+    for _ in range(49):
+        await _insert_terminal_event(
+            db_conn, mission_id=mid, event_type="MissionStateChanged", payload={}
+        )
+    queries: list[str] = []
+    await db_conn.set_trace_callback(queries.append)
+    with TestClient(app) as client:
+        cards = client.get("/api/outputs").json()["sessions"]
+        assert len(cards) == 71
+        # SQLite traces nested PRAGMAs as comments as well as their parent query.
+        assert len([q for q in queries if not q.startswith("--")]) <= 7
+        queries.clear()
+        assert client.get("/api/outputs").json()["sessions"] == cards
+        assert len([q for q in queries if not q.startswith("--")]) == 1
+        summaries = {card["slug"]: card["summary"] for card in cards}
+        assert summaries["mission_019f0000"] == "69"
+        for i in range(70):
+            assert summaries[f"mission_019f0000-{i:04x}"] == str(i)
+        await _insert_terminal_event(
+            db_conn, mission_id=mid, event_type="MissionStateChanged", payload={}
+        )
+        newest = client.get("/api/outputs").json()["sessions"]
+        assert all(card["summary"] is None for card in newest if card["mission_id"] == mid)
+
+
+def test_archive_scan_prunes_scratch_and_reads_fresh_previews_off_loop(
+    app: FastAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.ui.web import outputs_routes
+
+    session = _make_mission_dir(tmp_path, "12345678")
+    files = session / "tasks/a/artifacts/files"
+    _seed(session / "tasks/a/workspace/private.txt")
+    _seed(files / "node_modules/private.txt")
+    _seed(files / ".uv-cache-test/private.txt")
+    report = _seed(files / "dist/report.txt", "first")
+    scan = outputs_routes.os.scandir
+
+    def checked_scan(path):
+        if isinstance(path, (str, Path)) and Path(path).is_relative_to(session):
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                asyncio.get_running_loop()
+            assert Path(path).name not in {"workspace", "node_modules", ".uv-cache-test"}
+        return scan(path)
+
+    monkeypatch.setattr(outputs_routes.os, "scandir", checked_scan)
+    with TestClient(app) as client:
+        url = f"/api/outputs/{session.name}/artifacts"
+        assert [f["preview"] for f in client.get(url).json()["files"]] == ["first"]
+        report.write_text("second", encoding="utf-8")
+        assert client.get(url).json()["files"][0]["preview"] == "second"
+        assert client.get("/api/outputs").json()["sessions"][0]["artifact_count"] == 1
+        report.unlink()
+        assert client.get(url).json() == {"files": []}
+        assert client.get("/api/outputs").json()["sessions"][0]["artifact_count"] == 0
+
+
+def test_preview_never_follows_archive_links(app: FastAPI, tmp_path: Path) -> None:
+    session = _make_mission_dir(tmp_path, "12345678")
+    files = session / "tasks/a/artifacts/files"
+    _seed(files / "visible.txt", "visible")
+    private = _seed(session / "workspace/private.txt", "private")
+    if os.name == "nt":
+        # A junction needs no developer mode or symlink privilege.
+        import _winapi
+
+        _winapi.CreateJunction(str(private.parent), str(files / "linked"))
+    else:
+        (files / "linked.txt").symlink_to(private)
+        (files / "linked").symlink_to(private.parent, target_is_directory=True)
+
+    with TestClient(app) as client:
+        url = f"/api/outputs/{session.name}"
+        assert client.get("/api/outputs").json()["sessions"][0]["artifact_count"] == 1
+        assert [f["preview"] for f in client.get(url + "/artifacts").json()["files"]] == ["visible"]
+        linked = url + "/files/tasks/a/artifacts/files/linked/private.txt/raw"
+        assert client.get(linked).status_code == 404

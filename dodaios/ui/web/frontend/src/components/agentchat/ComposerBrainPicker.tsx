@@ -1,3 +1,4 @@
+import { ComposerSpeed } from "./ComposerSpeed";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Eye, EyeOff, MoreHorizontal, RotateCcw, Star } from "lucide-react";
 
@@ -373,6 +374,7 @@ export function ComposerBrainPicker({
   );
 
   return (
+    <>
     <span className={cn("inline-flex min-w-0 items-center", className)} title={title}>
       <Combobox
         value={value}
@@ -421,6 +423,8 @@ export function ComposerBrainPicker({
         className={COMPOSER_CONTROL_CLASS}
       />
     </span>
+    {!agentRail && <ComposerSpeed />}
+    </>
   );
 }
 

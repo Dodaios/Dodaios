@@ -181,17 +181,9 @@ class BackendBoot:
                 )
 
     def start_prefetch(self) -> None:
-        """Start the wake/TTS import prefetch, audio device settle and wake-model prefetch."""
-        app = self.app
-        from dodaios.speech.warmup_prefetch import (
-            start_tts_import_prefetch,
-            start_wake_import_prefetch,
-        )
+        """Warm independent audio devices and TTS imports off the boot path."""
+        from dodaios.speech.warmup_prefetch import start_tts_import_prefetch
 
-        start_wake_import_prefetch()
-        # Same idea for the default TTS SDK (google-genai). This is disjoint
-        # from the wake import and remains a logged no-op for another provider
-        # or a headless host without the optional dependency.
         start_tts_import_prefetch()
         # Background providers import their SDK when their actual consumer
         # needs it. Warming every installed SDK here competes with voice and
@@ -202,20 +194,6 @@ class BackendBoot:
         from dodaios.audio.device_init import start_audio_device_prefetch
 
         start_audio_device_prefetch()
-
-        # Wake-model prefetch overlaps the heavy backend build and is adopted by
-        # the later provider warm-up. It is a no-op when voice is disabled and
-        # must never make the visible desktop startup load-bearing.
-        # ``app_cfg`` lets it skip itself on a host whose wake engine never
-        # builds a Whisper to adopt the weights (vosk_kws, custom_onnx, OWW):
-        # there the load was ~50 s of cold disk for nothing, in front of the
-        # models the user is actually waiting for (BUG-214).
-        try:
-            from dodaios.plugins.stt import start_wake_model_prefetch
-
-            start_wake_model_prefetch(app.cfg.stt, app_cfg=app.cfg)
-        except Exception:  # noqa: BLE001, S110 — prefetch never blocks boot
-            pass
 
     def build_server(self) -> None:
         """Import the heavy modules and build the WebServer in a worker thread."""
@@ -1096,71 +1074,9 @@ class BackendBoot:
 
         self.start_enabled_mcps = _start_enabled_mcps
 
-    def setup_conductor(self) -> None:
-        """Conductor store, runner and scheduler (not fatal on failure)."""
-        app = self.app
-        server = self.server
-        _make_conductor_announcer = _da._make_conductor_announcer
-        try:
-            from conductor import ConductorStore as _CStore
-            from conductor import Runner as _CRunner
-            from conductor import Scheduler as _CSched
-
-            conductor_store = _CStore()  # ~/.conductor/conductor.sqlite
-            # The bus reaches Conductor through its ``on_event`` seam, not the
-            # other way round (Conductor never imports ``jarvis``). Without
-            # this, every scheduled job ran into its own SQLite and the user
-            # never learned that anything had happened at all (audit AU-01).
-            conductor_runner = _CRunner(
-                conductor_store,
-                on_event=_make_conductor_announcer(
-                    server.bus,
-                    lambda: getattr(server.app.state, "brain", None),
-                    lambda: getattr(app.cfg.brain, "reply_language", ""),
-                ),
-            )
-            conductor_scheduler = _CSched(conductor_store, conductor_runner)
-            server.app.state.conductor_store = conductor_store
-            server.app.state.conductor_runner = conductor_runner
-            server.app.state.conductor_scheduler = conductor_scheduler
-            app._conductor_store = conductor_store
-            app._conductor_scheduler = conductor_scheduler
-        except Exception as exc:  # noqa: BLE001
-            from loguru import logger
-
-            logger.opt(exception=exc).warning(
-                "Conductor setup failed — the Conductor view stays empty."
-            )
-            server.app.state.conductor_store = None
-            server.app.state.conductor_runner = None
-            server.app.state.conductor_scheduler = None
-            app._conductor_store = None
-            app._conductor_scheduler = None
-
     def define_service_bootstraps(self) -> None:
-        """The conductor and workflow bootstrap coroutines the heavy backend task schedules."""
+        """The workflow bootstrap coroutine the heavy backend task schedules."""
         server = self.server
-
-        async def _bootstrap_conductor() -> None:
-            """Conductor store init + seed jobs + scheduler start."""
-            from loguru import logger as _logger
-
-            store = server.app.state.conductor_store
-            scheduler = server.app.state.conductor_scheduler
-            if store is None:
-                return
-            try:
-                await store.init()
-                await store.cleanup_interrupted_runs()
-                from conductor import ensure_seed_jobs
-
-                added = await ensure_seed_jobs(store)
-                _logger.info("Conductor store ready ({} new seed job(s)).", added)
-                if scheduler is not None:
-                    scheduler.start()
-                    _logger.info("Conductor scheduler started.")
-            except Exception as exc:  # noqa: BLE001
-                _logger.opt(exception=exc).warning("Conductor bootstrap failed")
 
         async def _bootstrap_workflows() -> None:
             """Store init + seed workflows + scheduler start.
@@ -1194,7 +1110,6 @@ class BackendBoot:
                     "Workflow bootstrap failed",
                 )
 
-        self.bootstrap_conductor = _bootstrap_conductor
         self.bootstrap_workflows = _bootstrap_workflows
 
     async def heavy_backend(self) -> None:
@@ -1211,7 +1126,6 @@ class BackendBoot:
         _build_brain_bg = self.build_brain_bg
         _start_enabled_mcps = self.start_enabled_mcps
         _bootstrap_workflows = self.bootstrap_workflows
-        _bootstrap_conductor = self.bootstrap_conductor
         # Wake-model CPU/disk priority: hold the ENTIRE heavy backend
         # (server.start's mission/wiki/session/channel init + git-prune,
         # then the brain + MCP build) until the wake model has loaded.
@@ -1292,59 +1206,6 @@ class BackendBoot:
         # MCP autostart as a fire-and-forget task — doesn't block backend-ready.
         loop.create_task(_start_enabled_mcps())
         loop.create_task(_bootstrap_workflows(), name="workflow-bootstrap")
-        loop.create_task(_bootstrap_conductor(), name="conductor-bootstrap")
-
-        # One-shot: provision the Vosk wake model if missing, off the boot
-        # path (AP-26). Runs behind the live wake listener (this whole
-        # function already waited on ``app._wake_model_loaded`` above), so
-        # a fresh install that skipped/failed the installer prefetch still
-        # app-heals without editing jarvis.toml. Never fatal — the wake
-        # word degrades honestly until the model lands.
-        async def _provision_wake_model() -> None:
-            try:
-                from dodaios.core.config import load_config
-                from dodaios.speech import wake_model_fetch as _wmf
-
-                cfg = load_config()
-                lang = _wmf.resolve_wake_language(cfg)
-                if _wmf.vosk_model_present(lang):
-                    return
-                landed = await asyncio.to_thread(_wmf.ensure_vosk_model, lang)
-                if landed is None:
-                    return
-                # The matching-language model just landed. Re-resolve the
-                # wake plan and live-switch the running detector to
-                # vosk_kws so the user's word works immediately — no
-                # restart (mirrors the settings PUT live-apply). A
-                # headless/absent pipeline just means it applies on the
-                # next voice start.
-                import importlib.util as _ilu
-
-                from dodaios.core.runtime_refs import get_speech_pipeline
-                from dodaios.speech.wake_phrase import resolve_wake_plan
-
-                pipeline = get_speech_pipeline()
-                if pipeline is not None and hasattr(pipeline, "set_wake_plan"):
-                    plan = resolve_wake_plan(
-                        cfg.trigger.wake_word,
-                        local_whisper_available=(_ilu.find_spec("faster_whisper") is not None),
-                        language=lang,
-                    )
-                    if plan.engine == "vosk_kws":
-                        pipeline.set_wake_plan(plan)
-                        from loguru import logger as _wmf_ok
-
-                        _wmf_ok.info(
-                            "Wake model for '{}' provisioned off-boot; "
-                            "live-switched detector to vosk_kws.",
-                            lang,
-                        )
-            except Exception:  # noqa: BLE001 — a background probe never crashes boot
-                from loguru import logger as _wmf_log
-
-                _wmf_log.opt(exception=True).debug("Off-boot wake-model provision skipped.")
-
-        loop.create_task(_provision_wake_model(), name="wake-model-provision")
 
     def start_voice_and_backend_tasks(self) -> None:
         """Arm the wake listener first, then the realtime warm and the heavy backend task."""

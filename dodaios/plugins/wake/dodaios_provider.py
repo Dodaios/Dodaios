@@ -1,0 +1,151 @@
+"""Streaming, CPU-only detector for the single bundled word Dodaios."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import time
+from collections.abc import AsyncIterator
+from copy import copy
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE, PRODUCTION_WAKE_THRESHOLD
+from dodaios.core.wake_model import read_wake_model
+
+if TYPE_CHECKING:
+    from dodaios.core.protocols import AudioChunk
+
+RATE = 16_000
+HOP = 240
+FRAME = 400
+STEPS = 64
+WINDOW = HOP * (STEPS - 1) + FRAME
+STRIDE = 4 * HOP
+
+
+def _filters() -> np.ndarray:
+    """Triangular filters equally spaced in mel from 80 Hz to 7600 Hz."""
+    edges = np.geomspace(780, 8300, 34) - 700
+    bins = np.fft.rfftfreq(512, 1 / RATE)[:, None]
+    left = (bins - edges[:-2]) / (edges[1:-1] - edges[:-2])
+    right = (edges[2:] - bins) / (edges[2:] - edges[1:-1])
+    return np.maximum(0, np.minimum(left, right)).astype(np.float32)
+
+
+_FILTERS = _filters()
+_HANN = np.hanning(FRAME).astype(np.float32)
+
+
+def features(pcm: np.ndarray) -> np.ndarray:
+    """Identical front end for training and inference, including quiet mics."""
+    frames = np.lib.stride_tricks.sliding_window_view(pcm, FRAME, axis=-1)[..., ::HOP, :]
+    power = np.abs(np.fft.rfft(frames * _HANN, 512)) ** 2
+    bands = np.log(1e-10 + power.astype(np.float32) @ _FILTERS)
+    relative = bands - bands.max(axis=(-2, -1), keepdims=True)
+    return (np.maximum(relative, -14) + 8) / 4
+
+
+def predict(x: np.ndarray, params: list[tuple[np.ndarray, np.ndarray]]) -> float:
+    """Evaluate the exported weights in time-major feature order."""
+    for weight, bias in params[:-1]:
+        # Same-padded temporal convolution, ReLU and max-pooling by two.
+        padded = np.pad(x, ((1, 1), (0, 0)))
+        patches = np.lib.stride_tricks.sliding_window_view(padded, 3, axis=0)
+        x = patches.reshape(len(x), -1) @ weight + bias
+        x = np.maximum(0, np.maximum(x[0::2], x[1::2]))
+    weight, bias = params[-1]
+    logit = (x.T.reshape(-1) @ weight + bias).item()
+    return float(1 / (1 + np.exp(-np.clip(logit, -50, 50))))
+
+
+class Detector:
+    """One second of audio, evaluated every 60 ms with two-hit confirmation."""
+
+    def __init__(self) -> None:
+        data = read_wake_model()
+        with np.load(io.BytesIO(data), allow_pickle=False) as archive:
+            self.params = [(archive[f"w{i}"], archive[f"b{i}"]) for i in range(4)]
+        self.reset()
+
+    def reset(self) -> None:
+        self.audio = np.zeros(WINDOW, np.float32)
+        self.pending = b""
+        self.last_score = 0.0
+
+    def score(self, pcm: np.ndarray) -> float:
+        if np.max(np.abs(pcm)) < 0.001:
+            return 0.0
+        return predict(features(pcm), self.params)
+
+    def feed(self, pcm: bytes) -> list[float]:
+        """Accept arbitrary fragments of mono 16 kHz signed PCM16."""
+        buf = self.pending + pcm
+        used = len(buf) // (2 * STRIDE) * 2 * STRIDE
+        self.pending = buf[used:]
+        scores = []
+        for block in np.frombuffer(buf[:used], dtype="<i2").reshape(-1, STRIDE):
+            self.audio[:-STRIDE] = self.audio[STRIDE:]
+            self.audio[-STRIDE:] = block / 32768.0
+            current = self.score(self.audio)
+            scores.append(min(current, self.last_score))
+            self.last_score = current
+        return scores
+
+
+class DodaiosWakeProvider:
+    name = "dodaios"
+    coalesce_catchup_s = 0.24
+    supported_keywords = (DEFAULT_WAKE_PHRASE,)
+    _keywords = supported_keywords
+
+    def __init__(
+        self, *, activation_threshold: float = PRODUCTION_WAKE_THRESHOLD, cooldown_s: float = 2.0
+    ) -> None:
+        self._threshold = activation_threshold
+        self._cooldown_s = cooldown_s
+        self._model: Detector | None = None
+        self._scores: asyncio.Queue[float | None] = asyncio.Queue(maxsize=1)
+        self._last_trigger = -float("inf")
+        self._peak = 0.0
+        self._frames = self._triggers = 0
+
+    async def start(self) -> None:
+        if self._model is None:
+            self._model = await asyncio.to_thread(Detector)
+
+    async def stop(self) -> None:
+        self._model = None
+        self._publish_score(None)
+
+    def _publish_score(self, score: float | None) -> None:
+        if self._scores.full():
+            self._scores.get_nowait()
+        self._scores.put_nowait(score)
+
+    def stats(self) -> dict[str, float]:
+        return {"frames": self._frames, "max_score": self._peak, "triggers": self._triggers}
+
+    async def detect(self, chunks: AsyncIterator[AudioChunk]) -> AsyncIterator[str]:
+        await self.start()
+        # A cancelled worker thread can finish after a capture handoff.
+        # Only the read-only weights are shared between listening sessions.
+        assert self._model is not None
+        model = copy(self._model)
+        model.reset()
+        async for chunk in chunks:
+            for score in await asyncio.to_thread(model.feed, chunk.pcm):
+                self._publish_score(score)
+                self._frames += 1
+                self._peak = max(score, self._peak)
+                now = time.monotonic()
+                if score >= self._threshold and now - self._last_trigger >= self._cooldown_s:
+                    self._last_trigger = now
+                    self._triggers += 1
+                    yield DEFAULT_WAKE_PHRASE
+
+    async def stream(self) -> AsyncIterator[float]:
+        """Observe current confidence without opening a second microphone."""
+        while (score := await self._scores.get()) is not None:
+            yield score

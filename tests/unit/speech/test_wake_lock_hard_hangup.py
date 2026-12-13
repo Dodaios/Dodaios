@@ -41,8 +41,7 @@ def _pipe() -> SpeechPipeline:
     return SpeechPipeline(
         tts=_FakeTTS(),
         bus=None,
-        enable_openwakeword=False,
-        enable_whisper_wake=False,
+        enable_wake=False,
         enable_local_whisper=False,
         config=SimpleNamespace(stt=STTConfig(provider="groq-api")),
     )

@@ -29,6 +29,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "agentic-ide-classic": ("agentic-ide-status",),
     "chat-workspace": ("agentic-ide-status",),
     "factory": ("GET /api/agent-chat/factory/orders",),
+    "code-review": ("GET /api/agentic-ide/git/github/review/threads",),
     "chats": ("GET /api/chats",),
     "sessions": ("session-latest-turn", "GET /api/sessions"),
     "board": ("GET /api/board/personal/summary",),
@@ -93,7 +94,7 @@ AREAS: Final[tuple[Area, ...]] = (
         "(how a new one opens) and as terminal panes in grid workspaces, addressed by stable "
         "id. workspace-orchestrate find reaches any thread, old ones too, by its code "
         "(#3f9a2c) or by words, and returns the link that shows it in your answer",
-        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "factory"),
+        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "factory", "code-review"),
         acts=("delegate", "workspace-orchestrate", "workspace-git"),
     ),
     Area(

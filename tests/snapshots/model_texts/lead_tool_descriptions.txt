@@ -368,7 +368,7 @@ wake-word-get
 Show the current wake word and wake-engine settings.
 
 wake-word-set
-Set the phrase that wakes Dodaios up.
+Turn local listening for Dodaios on or off. The word is fixed. Asks the user to confirm first.
 
 watchdog_act
 Run one action a watchdog finding offers. 'id' is the finding id from the notice or watchdog_status; 'action' must be one of the actions listed on that finding: nudge (ask a silent turn for a status), stop_turn, close_turn (a turn nothing runs any more), requeue (run interrupted work again, once), mark_interrupted (give up on stuck work), resume_project / rescope_project / close_project (a project with no progress for days), dismiss. Also set_judge / set_checks with 'enabled' to switch the optional progress judge (subscription or local models only, off by default) or the checks themselves.

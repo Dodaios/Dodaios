@@ -32,6 +32,24 @@ def test_tool_calls_and_answers_leave_the_order_key_alone() -> None:
     peer = store.get_session(session.session_id)
     assert peer is not None and peer.last_message_ms == 4_000
 
+    store.append_event(
+        session.session_id,
+        {
+            "kind": "notice",
+            "ts_ms": 5_000,
+            "payload": {"kind": "message_queued", "queue_id": "q1", "text": "follow up"},
+        },
+    )
+    queued = store.get_session(session.session_id)
+    assert queued is not None and queued.last_message_ms == 5_000
+
+    store.append_event(
+        session.session_id,
+        _event("user_message", 6_000, text="from dodaios", author={"agent_id": "jarvis"}),
+    )
+    authored = store.get_session(session.session_id)
+    assert authored is not None and authored.last_message_ms == 6_000
+
 
 def test_an_old_database_takes_each_thread_s_newest_message(tmp_path: Path) -> None:
     db = tmp_path / "agent_chat.db"

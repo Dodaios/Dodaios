@@ -21,6 +21,8 @@ import { ProjectMenu, type ProjectMenuActions } from "./ProjectMenu";
 import { ThreadRowMenu } from "./ThreadRowMenu";
 import { TerminalsGroup } from "../TerminalsGroup";
 import { SubagentFoldToggle, ThreadTreeSubagents } from "./ThreadTreeSubagents";
+import { REVIEW_ROW, ReviewLocation, useSidebarReview } from "./ReviewLocation";
+import { useThreadMarks } from "./threadMarks";
 import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
@@ -142,6 +144,7 @@ export function ThreadTree() {
   const archived = useIdeThreadsStore((state) => state.archived);
   const pinned = useIdeThreadsStore((state) => state.pinned);
   const threadOrder = useIdeThreadsStore((state) => state.threadOrder);
+  const threadOrderAt = useIdeThreadsStore((state) => state.threadOrderAt);
   const setThreadOrder = useIdeThreadsStore((state) => state.setThreadOrder);
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
   const [expansion, setExpansion] = useState(readExpansion);
@@ -184,8 +187,8 @@ export function ThreadTree() {
   const visible = useMemo(() => projects.filter((project) => !project.archived && !project.scratch), [projects]);
   // A team thread's members are read inside their team, not as threads of their own.
   const grouped = useMemo(
-    () => threadsByProject(sessions.filter((session) => !session.team_id), visible, projectOf, threadOrder),
-    [sessions, visible, projectOf, threadOrder],
+    () => threadsByProject(sessions.filter((session) => !session.team_id), visible, projectOf, threadOrder, threadOrderAt),
+    [sessions, visible, projectOf, threadOrder, threadOrderAt],
   );
   const teamsOf = useMemo(() => {
     const map = new Map<string, TeamThreadRow[]>();
@@ -195,13 +198,7 @@ export function ThreadTree() {
     }
     return map;
   }, [teams, visible, projectOf]);
-  const agentOf = useMemo(() => {
-    const map = new Map<string, { agent: string; label: string }>();
-    for (const provider of catalog?.providers ?? []) {
-      if (provider.agent) map.set(provider.id, { agent: provider.agent, label: provider.label });
-    }
-    return map;
-  }, [catalog]);
+  const agentOf = useThreadMarks();
   const cloudOf = useMemo(() => {
     const map = new Map<string, CloudCapability>();
     for (const provider of catalog?.providers ?? []) {
@@ -226,6 +223,12 @@ export function ThreadTree() {
     () => listed.filter((session) => session.session_id in pinned).sort((a, b) => (pinned[b.session_id] ?? 0) - (pinned[a.session_id] ?? 0)),
     [listed, pinned],
   );
+
+  const review = useSidebarReview();
+  const reviewedId = review.focus?.thread && projectOfRow.has(review.focus.thread)
+    ? review.focus.thread : null;
+  const reviewedProject = reviewedId && !(reviewedId in pinned) && !review.folded
+    ? projectOfRow.get(reviewedId)?.id : undefined;
 
   const setProjectOpen = (id: string, open: boolean) => setExpansion((previous) => {
     const next = { ...previous, [id]: open };
@@ -264,13 +267,15 @@ export function ThreadTree() {
   const clearProjectDrag = () => { setDraggedProject(null); setProjectDrop(null); };
 
   const moveThread = (projectId: string, sourceId: string, targetId: string, before: boolean) => {
-    const ids = (grouped.get(projectId) ?? []).map((thread) => thread.session_id);
+    const projectThreads = grouped.get(projectId) ?? [];
+    const ids = projectThreads.map((thread) => thread.session_id);
     if (!orderAfterMove(ids.filter((id) => !(id in archived)), sourceId, targetId, before)) return;
     // Keep ranks for archived rows and older sessions outside the current list limit.
     const saved = threadOrder[projectId] ?? [];
-    const ranked = new Set(saved);
-    const next = orderAfterMove([...ids.filter((id) => !ranked.has(id)), ...saved], sourceId, targetId, before);
-    if (next) setThreadOrder(projectId, next);
+    const visibleSet = new Set(ids);
+    const next = orderAfterMove([...ids, ...saved.filter((id) => !visibleSet.has(id))], sourceId, targetId, before);
+    const orderedAt = projectThreads.reduce((max, thread) => Math.max(max, threadOrderMs(thread)), Date.now());
+    if (next) setThreadOrder(projectId, next, orderedAt);
   };
 
   /** Moves a folder before or after another one of its section: shown at once, then stored. */
@@ -415,11 +420,13 @@ export function ThreadTree() {
     day: string | null = null, above?: AgentChatSession, below?: AgentChatSession,
   ) => {
     const selected = session.session_id === openSessionId && staged?.sessionId != null;
+    const reviewing = reviewedId === session.session_id;
     const inProject = list === "project";
     const tag = listTag(list);
     const isPinned = session.session_id in pinned;
     const dayLine = day && <DayLine label={day} />;
     const status = threadStatus(session, seen, openSessionId);
+    const waiting = status === "question" || status === "approval";
     const mark = agentOf.get(session.provider);
     const inCloud = isCloudTarget(session.computer_id);
     const cloud = inCloud ? cloudOf.get(session.provider) : undefined;
@@ -446,6 +453,7 @@ export function ThreadTree() {
     const canDrop = inProject && dragged?.projectId === project.id && dragged.sessionId !== session.session_id;
     const dropHere = threadDrop?.id === session.session_id ? threadDrop : null;
     return <Fragment key={session.session_id}>{dayLine}<div data-testid={`thread-${tag}row-${session.session_id}`}
+      ref={reviewing ? review.reveal : undefined} data-review-current={reviewing ? review.focus?.id : undefined}
       draggable
       onDragStart={(event) => {
         readAhead.stop();
@@ -481,6 +489,7 @@ export function ThreadTree() {
       className={cn(
         "group/thread relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted",
         ((selected && !onSubagent) || menuOpen) && "bg-muted",
+        reviewing && REVIEW_ROW,
         dragged?.sessionId === session.session_id && "opacity-40",
         dropHere?.before && "before:pointer-events-none before:absolute before:inset-x-2 before:-top-0.5 before:z-10 before:h-0.5 before:rounded-full before:bg-primary",
         dropHere?.before === false && "after:pointer-events-none after:absolute after:inset-x-2 after:-bottom-0.5 after:z-10 after:h-0.5 after:rounded-full after:bg-primary",
@@ -494,7 +503,7 @@ export function ThreadTree() {
       }}>
       {subRows.length > 0 && <SubagentFoldToggle open={subOpen} count={subRows.length} title={threadTitle(session)}
         onToggle={() => setSubagentsFolded((current) => ({ ...current, [session.session_id]: subOpen }))} />}
-      <button type="button" aria-current={selected ? (onSubagent ? "true" : "page") : undefined}
+      <button type="button" aria-current={reviewing ? "true" : selected ? (onSubagent ? "true" : "page") : undefined}
         aria-keyshortcuts={inProject ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
         onClick={() => {
           // The thread's own row leads back from a sub-agent to the main conversation.
@@ -511,7 +520,7 @@ export function ThreadTree() {
         onDoubleClick={() => setRenaming({ sessionId: session.session_id, title: threadTitle(session), list })}
         className={cn(
           ROW, "flex-1 cursor-grab active:cursor-grabbing", FOCUS_RING,
-          selected ? "text-foreground-strong" : "text-foreground-secondary group-hover/thread:text-foreground",
+          selected || reviewing ? "text-foreground-strong" : "text-foreground-secondary group-hover/thread:text-foreground",
         )}>
         {/* The coding agent's own logo leads the row, where a plain list keeps a bullet;
             a thread Dodaios opened carries its mark on the logo's lower right. */}
@@ -529,19 +538,18 @@ export function ThreadTree() {
         <ThreadPullRequests
           sessionId={session.session_id}
           running={Boolean(session.running)}
-          waiting={Boolean(session.pending_questions?.length) || Boolean(session.pending_approvals?.length)}
+          waiting={waiting}
           updatedMs={session.updated_ms}
         />
-        {/* The pull request and worktree marks stay in sight on hover; only
-            the status mark gives its place to the actions. */}
+        {/* Requests for input stay visible alongside row actions, including on touchscreens. */}
         {worktree && <span role="img" aria-label={fill(t("ide_threads.in_worktree"), { worktree })}
           title={fill(t("ide_threads.in_worktree"), { worktree })}
           data-testid={`thread-${tag}worktree-${session.session_id}`}
           className="flex shrink-0 items-center">
           <GitBranch aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
         </span>}
-        <span className={cn("flex w-3.5 shrink-0 items-center justify-center", menuOpen ? "hidden" : ROW_HOVER_HIDDEN)}>
-          {busy === session.session_id
+        <span className={cn("flex w-3.5 shrink-0 items-center justify-center", !waiting && (menuOpen ? "hidden" : ROW_HOVER_HIDDEN))}>
+          {!waiting && busy === session.session_id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : <StatusMark status={status} />}
         </span>
@@ -581,18 +589,22 @@ export function ThreadTree() {
   const projectRow = (project: IdeProject) => {
     const all = grouped.get(project.id) ?? [];
     const threads = all.filter((thread) => !(thread.session_id in archived));
-    const manualOrder = Boolean(threadOrder[project.id]);
+    const manualOrder = Boolean(threadOrder[project.id]?.length && (threadOrderAt[project.id] ?? 0) > 0);
     const stored = all.filter((thread) => thread.session_id in archived)
       .sort((a, b) => (archived[b.session_id] ?? 0) - (archived[a.session_id] ?? 0));
-    const archiveShown = archiveOpen[project.id] ?? false;
+    const reviewingHere = project.id === reviewedProject;
+    const archiveShown = Boolean(archiveOpen[project.id] || (reviewingHere && reviewedId && reviewedId in archived));
     const teamRows = teamsOf.get(project.id) ?? [];
     const draftHere = staged !== null && staged.sessionId === null && !staged.team && staged.projectId === project.id;
     const teamDraftHere = staged?.team === TEAM_DRAFT && staged.projectId === project.id;
-    const open = expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere);
+    const open = reviewingHere || (expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere));
     // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
-    const shown = showAll[project.id] ? inFolder : inFolder.slice(0, FOLDED_COUNT);
-    const running = threads.filter((thread) => thread.running).length;
+    const hasQuestion = (thread: AgentChatSession) => threadStatus(thread, seen, openSessionId) === "question";
+    // Keep requests visible even beyond the usual limit, without polling every older thread.
+    const shown = showAll[project.id] ? inFolder : inFolder.filter((thread, index) =>
+      index < FOLDED_COUNT || (reviewingHere && thread.session_id === reviewedId) || hasQuestion(thread));
+    const running = threads.filter((thread) => thread.running && !hasQuestion(thread)).length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
     const menuOpenHere = projectMenu?.projectId === project.id;
@@ -656,7 +668,7 @@ export function ThreadTree() {
             className="rounded p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
         </form> : <>
         <button type="button" aria-expanded={open} aria-label={fill(t(open ? "ide_projects.collapse_named" : "ide_projects.expand_named"), { target: project.name })}
-          onClick={() => setProjectOpen(project.id, !open)}
+          onClick={() => { if (reviewingHere && open) review.hide(); setProjectOpen(project.id, !open); }}
           onKeyDown={(event) => {
             // Alt with an arrow moves the folder one place, for those who do not drag.
             if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -670,6 +682,7 @@ export function ThreadTree() {
             ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             : <Folder aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
           <span className="min-w-0 flex-1 truncate">{project.name}</span>
+          {!open && inFolder.some(hasQuestion) && <StatusMark status="question" />}
           {projectBusy === project.id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : !open && running > 0 && <Loader2 aria-label={fill(t("ide_threads.count_working"), { count: running })} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
@@ -714,10 +727,10 @@ export function ThreadTree() {
         {shown.map((session, index) => threadRow(session, project, "project",
           manualOrder ? null : threadDayBreak(threadOrderMs(session), index > 0 ? threadOrderMs(shown[index - 1]) : null, locale),
           shown[index - 1], shown[index + 1]))}
-        {inFolder.length > FOLDED_COUNT && <button type="button"
+        {(inFolder.length > shown.length || (showAll[project.id] && inFolder.length > FOLDED_COUNT)) && <button type="button"
           onClick={() => setShowAll((current) => ({ ...current, [project.id]: !current[project.id] }))}
           className={cn("flex min-h-[30px] items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
-          {showAll[project.id] ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: inFolder.length - FOLDED_COUNT })}
+          {showAll[project.id] ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: inFolder.length - shown.length })}
         </button>}
         {threads.length === 0 && !draftHere && !teamDraftHere && <button type="button" onClick={() => newThread(project.id)}
           className={cn("flex min-h-[30px] items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
@@ -725,23 +738,28 @@ export function ThreadTree() {
         </button>}
         {stored.length > 0 && <button type="button" aria-expanded={archiveShown}
           data-testid={`thread-archived-${project.id}`}
-          onClick={() => setArchiveOpen((current) => ({ ...current, [project.id]: !archiveShown }))}
+          onClick={() => {
+            if (reviewingHere && archiveShown && reviewedId && reviewedId in archived) review.hide();
+            setArchiveOpen((current) => ({ ...current, [project.id]: !archiveShown }));
+          }}
           className={cn("flex min-h-[30px] items-center gap-1 rounded-md pl-[30px] text-left text-sm text-muted-foreground hover:text-foreground", FOCUS_RING)}>
           {archiveShown ? <ChevronDown aria-hidden className="h-3.5 w-3.5" /> : <ChevronRight aria-hidden className="h-3.5 w-3.5" />}
           {fill(t("ide_threads.archived_count"), { count: stored.length })}
         </button>}
         {archiveShown && stored.map((session) => {
           const selected = session.session_id === openSessionId && staged?.sessionId != null;
+          const reviewing = reviewedId === session.session_id;
           const menuOpen = menu?.sessionId === session.session_id && menu.list === "project";
           return <div key={session.session_id} data-testid={`thread-archived-row-${session.session_id}`}
-            className={cn("group/thread relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted", (selected || menuOpen) && "bg-muted")}
+            ref={reviewing ? review.reveal : undefined} data-review-current={reviewing ? review.focus?.id : undefined}
+            className={cn("group/thread relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted", (selected || menuOpen) && "bg-muted", reviewing && REVIEW_ROW)}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
               menuAnchor.current = event.currentTarget;
               setMenu({ sessionId: session.session_id, projectId: project.id, list: "project" });
             }}>
-            <button type="button" aria-current={selected ? "page" : undefined}
+            <button type="button" aria-current={reviewing ? "true" : selected ? "page" : undefined}
               onClick={() => openThread(session.session_id, project.id)} title={threadTitle(session)}
               className={cn(ROW, "flex-1 text-muted-foreground", TITLE_INSET, FOCUS_RING)}>
               <span className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
@@ -774,6 +792,7 @@ export function ThreadTree() {
   return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
+    {review.focus && !reviewedId && <ReviewLocation focus={review.focus} reveal={review.reveal}/>}
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
     {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {

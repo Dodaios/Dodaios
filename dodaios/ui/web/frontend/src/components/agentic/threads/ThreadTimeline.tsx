@@ -2,7 +2,9 @@ import { createContext, memo, startTransition, useCallback, useContext, useEffec
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
-import { isRemoteMedia, MediaViewerContent } from "@/components/agentchat/MediaPreview";
+import { pictureUrls } from "./threadPictures";
+export { pictureUrls } from "./threadPictures";
+import { MediaViewerContent } from "@/components/agentchat/MediaPreview";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
@@ -11,6 +13,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
 import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
 import { localeForUiLanguage } from "@/components/runs/format";
@@ -180,11 +183,12 @@ const CallMedia = createContext<ReadonlyMap<string, string[]>>(new Map());
  * belongs to the call: it shows once the call's line is opened, never in the
  * answer. A picture after the agent's own prose stays where it is.
  */
-export function callPictures(blocks: TurnBlock[]): CallPictures {
+export function callPictures(blocks: TurnBlock[], hidden?: ReadonlySet<string>): CallPictures {
   const byCall = new Map<string, string[]>();
   const moved = new Set<string>();
   let call: string | null = null;
   for (const block of blocks) {
+    if (block.kind === "text" && hidden?.has(block.id)) { moved.add(block.id); continue; }
     if (block.kind === "tool") call = block.callId;
     else if (block.kind === "text" && block.id.startsWith("media-") && call) {
       byCall.set(call, [...(byCall.get(call) ?? []), block.text]);
@@ -407,20 +411,6 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
     </>}>
     <CallDetails call={call} className="" />
   </StepRow>;
-}
-
-/**
- * The address of every picture in a call's media texts ("![image](<url>)")
- * that the app holds itself. A remote address is not drawn on the line: the
- * opened call lists it as a link (`MediaPreview`).
- */
-export function pictureUrls(texts: readonly string[]): string[] {
-  const urls: string[] = [];
-  for (const text of texts) {
-    for (const match of text.matchAll(/!\[[^\]]*\]\(<?([^)>\s]+)>?\)/g)) urls.push(match[1]);
-  }
-  // Status badges and logos are pictures of nothing the agent did.
-  return urls.filter((url) => !/\.svg(?:[?#]|$)/i.test(url) && !/badge/i.test(url) && !isRemoteMedia(url));
 }
 
 /** How many pictures a line shows at its end before the rest read "+3". */
@@ -951,7 +941,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const lang = t("trace_report.locale");
   const running = turn.status === "running";
   const inline = prompts === "inline";
-  const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
+  const images = useImageActivity(turn);
+  const pictures = useMemo(() => callPictures(turn.blocks, images.hidden), [turn.blocks, images.hidden]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   // Keep credential fields mounted while the surrounding work folds at turn end.
   // The pasted value lives only in the field, so a remount would discard it.
@@ -981,7 +972,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (work.length > 0 || extraRows.length > 0);
   const duration = turn.durationMs != null ? traceDuration(turn.durationMs) : "";
-  const timed = (key: string) => duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
+  const timed = (key: string) => key === "no_answer" && images.generated ? "" : duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
   const workedFor = duration ? fill(t("thread_turn.worked_for"), { duration }) : "";
   const foldLabel = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
@@ -1028,6 +1019,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         : !answer ? timed("no_answer") : "";
     return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
+      {images.strip}
       {textRows.map(renderRow)}
       {!running && <>
         <ActionLinkCards turn={turn} />
@@ -1068,6 +1060,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
+    {images.strip}
     {running
       ? waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
@@ -1079,7 +1072,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <ChangedFiles turn={turn} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
-          {folded && !answer && <span>{t("thread_turn.no_answer")}</span>}
+          {folded && !answer && !images.generated && <span>{t("thread_turn.no_answer")}</span>}
           {receipt && <span className="inline-flex items-center gap-1.5 tabular-nums">
             {((!folded && closing) || (folded && !answer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
             {receipt}
