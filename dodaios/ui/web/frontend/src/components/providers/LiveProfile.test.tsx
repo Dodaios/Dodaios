@@ -197,6 +197,7 @@ it("opens a dedicated subscription row in its own mode without rewriting the sto
   expect(screen.queryByRole("radiogroup", { name: "live.billing_method" })).toBeNull();
   expect(screen.getByText("providers_page.access_subscription")).toBeTruthy();
   await waitFor(() => expect(screen.getByRole("combobox", { name: "live.voice" }).textContent).toContain("Cove"));
+  expect(await screen.findByText("live.save_choose_model")).toBeTruthy();
   expect(onAuthModeChange).toHaveBeenLastCalledWith("chatgpt_subscription", true);
   expect(writes).toHaveLength(0);
   expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(true);
