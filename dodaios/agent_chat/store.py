@@ -52,6 +52,7 @@ from dodaios.agent_chat.devin_store import (
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.pending_resume_store import PendingResumeStoreMixin
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
+from dodaios.agent_chat.retention import RetentionStoreMixin
 
 log = logging.getLogger(__name__)
 
@@ -352,7 +353,7 @@ def _snippet(text: str, needle: str) -> str:
     return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
 
 
-class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin):
+class AgentChatStore(DevinStoreMixin, PendingResumeStoreMixin, RetentionStoreMixin):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:

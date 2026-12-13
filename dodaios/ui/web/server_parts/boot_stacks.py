@@ -820,6 +820,14 @@ class BootStacksMixin(_HostBase):
             remember_app_loop(app_loop)
         data_dir = Path(getattr(getattr(self.cfg, "memory", None), "data_dir", None) or "data")
         store = AgentChatStore(data_dir / "agent_chat.db")
+        # Opt-in: shorten old tool output in the background (off at 0, the default).
+        retention_days = int(
+            getattr(getattr(self.cfg, "memory", None), "chat_tool_output_retention_days", 0) or 0
+        )
+        if retention_days > 0:
+            from dodaios.agent_chat.retention import start_retention
+
+            start_retention(store, retention_days)
 
         def _name() -> str:
             try:

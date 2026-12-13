@@ -29,6 +29,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -78,6 +79,31 @@ _RAM_SHARE = 0.6
 # Warm pings are memoized; profile existence is checked each time because a
 # server restart or an explicit model removal can invalidate a previous create.
 _warmed: set[tuple[str, str, str]] = set()
+
+# A server that does not answer at all (connect refused or timed out) is not asked
+# again for a few minutes: every turn would otherwise pay the connect timeout and
+# log a warning for a service that is simply not running. Only transport errors
+# count; an HTTP error means the server is up and said no.
+_DOWN_TTL_S = 300.0
+_down_since: dict[str, float] = {}
+
+
+def _is_down(root: str) -> bool:
+    since = _down_since.get(root)
+    if since is None:
+        return False
+    if time.monotonic() - since >= _DOWN_TTL_S:
+        del _down_since[root]
+        return False
+    return True
+
+
+def _note_reply(root: str, exc: BaseException | None = None) -> None:
+    """Record that ``root`` answered (``exc`` None) or did not answer at all."""
+    if exc is None:
+        _down_since.pop(root, None)
+    elif isinstance(exc, httpx.TransportError):
+        _down_since.setdefault(root, time.monotonic())
 
 # Creating a derived model or loading weights for the warm ping can take a
 # while on a CPU box; connecting to a dead server must still fail fast.
@@ -150,10 +176,17 @@ async def ensure_profile(
     if not has_bakeable(opts):
         return base
     alias = profile_name(base, opts)
+    if _is_down(root):
+        raise RuntimeError(
+            f"Ollama at {root} did not answer a moment ago; not asking again for "
+            f"{int(_DOWN_TTL_S // 60)} minutes (profile for {base})"
+        )
     async with httpx.AsyncClient(timeout=_TIMEOUT, transport=transport, headers=headers) as client:
         try:
             names = await _tag_names(client, root)
+            _note_reply(root)
         except Exception as exc:
+            _note_reply(root, exc)
             raise RuntimeError(
                 f"Ollama at {root} did not answer /api/tags while preparing the "
                 f"profile for {base}: {type(exc).__name__}"
@@ -201,14 +234,19 @@ async def warm(
     key = (root, model, str(keep_alive))
     if key in _warmed:
         return True
+    if _is_down(root):
+        log.debug("ollama profile: skipping the warm ping, %s did not answer recently", root)
+        return False
     payload = {"model": model, "keep_alive": keep_alive, "stream": False}
     try:
         async with httpx.AsyncClient(
             timeout=_TIMEOUT, transport=transport, headers=headers,
         ) as client:
             resp = await client.post(f"{root}/api/generate", json=payload)
+            _note_reply(root)
             resp.raise_for_status()
     except Exception as exc:  # noqa: BLE001 — the warm ping is best-effort
+        _note_reply(root, exc)
         log.warning(
             "ollama profile: warm ping for %s (keep_alive=%s) failed: %s: %s",
             model,
@@ -257,8 +295,9 @@ _PRELOAD_TIMEOUT = 120.0
 
 
 def reset_process_memo() -> None:
-    """Forget warm pings (tests, or after a server restart)."""
+    """Forget warm pings and unreachable servers (tests, or after a server restart)."""
     _warmed.clear()
+    _down_since.clear()
 
 
 def to_v1_kwargs(opts: OllamaModelOptions | None) -> dict[str, Any]:

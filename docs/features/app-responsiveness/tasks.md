@@ -14,33 +14,33 @@ worktree off `origin/main` (AGENTS.md).
 
 ## Phase 1 — stop the bleeding (small, independent)
 
-- [ ] **T1. Demote chatty loggers** (R5)
+- [x] **T1. Demote chatty loggers** (R5)
   `httpx`, `httpcore`, `openai`, `anthropic` (and `telegram`/`telegram.ext`
   if they log per-poll) to WARNING in the desktop process unless a debug
   env/flag is set. Verify: boot the app, tail `data/jarvis_desktop.log` for
   10 min — no `HTTP Request:` INFO lines; normal app logs still appear.
 
-- [ ] **T2. Backoff instead of 1 s retry** (R4, partial)
+- [x] **T2. Backoff instead of 1 s retry** (R4, partial)
   `_Board` gains `failures: int`; `_board_pause` returns
   `min(60, 2 ** min(failures, 6))` after a failed read, reset on success.
   Also skip `_read` entirely while in backoff. Verify: unit test + the
   `pane-github-status` thread idles during an injected failure.
 
-- [ ] **T3. One-line-per-board failure logging** (R5)
+- [x] **T3. One-line-per-board failure logging** (R5)
   `_tolerant` (and the board-level equivalent) logs the first traceback,
   then counts; a single WARNING per board per minute carries the count.
   Verify: induce a failure, confirm ≤ 1 traceback + periodic counts.
 
 ## Phase 2 — root-cause the Windows spawn failure
 
-- [ ] **T4. Minimal repro of WinError 6** (R3)
+- [ ] **T4. Minimal repro of WinError 6** (R3) — *not done: the spawns got `stdin=DEVNULL` (PR #44) as the likely cause; the standalone repro was never run*
   Script/spike: `ThreadPoolExecutor(6)` looping
   `subprocess.run(["git","--version"], capture_output=True,
   creationflags=NO_WINDOW_CREATIONFLAGS)` for ~60 s inside the app venv.
   Record whether it reproduces standalone vs only in-process. Output goes
   in the PR description — it decides the fix shape.
 
-- [ ] **T5. Fix the spawn path** (R3)
+- [~] **T5. Fix the spawn path** (R3) — *mitigated in PR #44, unverified on the owner's machine*
   Per the repro: serialise `_run` (semaphore) or move pane reads to one
   worker; keep `_PARALLEL_READS` only if it stays correct. Verify: the
   repro script clean for 5 min; `github_status` reads return real data on
@@ -48,11 +48,11 @@ worktree off `origin/main` (AGENTS.md).
 
 ## Phase 3 — bounded transcripts
 
-- [ ] **T6. Backend: expose `before_seq` on the session route** (R2)
+- [x] **T6. Backend: expose `before_seq` on the session route** (R2)
   `GET /sessions/{id}` accepts `tail` + `before_seq` (map to
   `list_events(through_seq=…)`); response marks `has_older`. Route tests.
 
-- [ ] **T7. Frontend: partial timeline + "load earlier"** (R2)
+- [x] **T7. Frontend: partial timeline + "load earlier"** (R2)
   `reduceEvents`/`EMPTY_TIMELINE` gains `hasOlder`/`oldestSeq`; timeline
   renders a "Show earlier messages" row at top that fetches the previous
   chunk and prepends; `preloadSession` and cold `openSession` use
@@ -62,7 +62,7 @@ worktree off `origin/main` (AGENTS.md).
 
 ## Phase 4 — bounded mounting
 
-- [ ] **T8. Window the timeline** (R1)
+- [x] **T8. Window the timeline** (R1)
   Implement the chosen shape from sad.md §R1 (manual windowing preferred).
   Move per-row `useMemo` work (plan views, stretch joins, telemetry) so it
   runs for mounted rows only. Verify: jsdom test mounts bounded nodes for
@@ -71,14 +71,15 @@ worktree off `origin/main` (AGENTS.md).
 
 ## Phase 5 — hygiene (proposal first)
 
-- [ ] **T9. Retention design note** (R6)
-  Write the `agent_chat_events` retention proposal (what is trimmed, config
-  gate, migration) as an ADR; do **not** implement without owner approval —
-  it mutates stored history.
+- [x] **T9. Retention** (R6) — [ADR-0048](../../adr/0048-chat-tool-output-retention.md).
+  The owner approved implementing it; it stays opt-in
+  (`[memory] chat_tool_output_retention_days`, default 0) because it mutates
+  stored history. `dodaios/agent_chat/retention.py`.
 
-- [ ] **T10. Dead-service circuit breakers** (R6b, optional)
-  Cache Ollama probe failure ~5 min; exponential backoff for plugin connect
-  failures. Bundle into whichever PR is convenient.
+- [x] **T10. Dead-service circuit breakers** (R6b)
+  Ollama: a server that does not answer (transport error) is not probed or
+  warmed again for 5 min (`ollama_profiles._down_since`). Plugins: the registry
+  already retries with exponential backoff (`_retry_connection`), so nothing to add.
 
 ## Verification (feature-level)
 

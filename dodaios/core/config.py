@@ -1322,6 +1322,10 @@ class MemoryConfig(BaseModel):
     # No chroma backend exists any more; default to the sqlite store.
     archival_store: str = "sqlite"
     retention_days_recall: int = 90
+    #: Days to keep the full output of a tool call in a chat thread; older ones keep a
+    #: short preview (``dodaios.agent_chat.retention``). 0 = keep everything (the
+    #: default, since this rewrites stored history); 1-6 are raised to 7.
+    chat_tool_output_retention_days: int = Field(default=0, ge=0, le=3650)
     data_dir: str = "./data"
     legacy_curator: LegacyCuratorConfig = Field(default_factory=LegacyCuratorConfig)
     learning: JarvisLearningConfig = Field(default_factory=JarvisLearningConfig)
