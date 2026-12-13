@@ -1,10 +1,11 @@
-import type { ReactElement } from "react";
-import { ArrowLeftRight, MoveRight, RotateCcw, Wifi, WifiOff } from "lucide-react";
+import type { ReactElement, ReactNode } from "react";
+import { ArrowLeftRight, MoveRight, RotateCcw } from "lucide-react";
 import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
 import { RUNNER_SWITCHED, type NoticeItem, type TimelineItem } from "@/components/agentchat/reduce";
 import { useRunLocale } from "@/components/runs/format";
 import { fill, useT } from "@/i18n";
+import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { cn } from "@/lib/utils";
 
 /** The thread moved to another model at a limit, or every model is limited: one quiet line. */
@@ -172,29 +173,11 @@ export function ThreadMovedLine({ item }: { item: NoticeItem }) {
   );
 }
 
-/** Quiet inline divider pill when a turn pauses offline or resumes automatically once internet returns. */
-export function NetworkResumeLine({ item }: { item: NoticeItem }) {
-  const t = useT();
-  const waiting = item.kind === NETWORK_WAITING_KIND;
-  const label = waiting
-    ? (t("thread_turn.network_waiting") || item.text)
-    : (t("thread_turn.network_resumed") || item.text);
-  return (
-    <div
-      data-testid={waiting ? "network-waiting-notice" : "network-resumed-notice"}
-      role="status"
-      className="flex items-center gap-3 py-1 text-xs text-muted-foreground"
-    >
-      <span aria-hidden className="h-px flex-1 bg-border/80" />
-      <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
-        {waiting ? (
-          <WifiOff aria-hidden className="h-3 w-3 shrink-0 text-warning" />
-        ) : (
-          <Wifi aria-hidden className="h-3 w-3 shrink-0 text-accent" />
-        )}
-        <span className="truncate">{label}</span>
-      </span>
-      <span aria-hidden className="h-px flex-1 bg-border/80" />
-    </div>
-  );
+export function networkWorkLog(network: NoticeItem[] = [], extras: { key: string; node: ReactNode }[] = []) {
+  return {
+    offline: network.at(-1)?.kind === NETWORK_WAITING_KIND,
+    extraRows: network.length ? [...extras, ...network.map((notice) => ({
+      key: notice.id, node: <NetworkResumeLine item={notice} />,
+    }))] : extras,
+  };
 }

@@ -16,7 +16,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
-import { ClearedLine, filterThreadTimelineItems, quietNoticeLine } from "./ThreadNoticeLines";
+import { ClearedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
@@ -901,7 +901,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   // The agent ended its message and waits for its background tasks: the answer
   // above reads finished, so the live line says what it still waits for.
   const waitingOn = running ? turn.waitingOn ?? [] : [];
-  const extraRows = extras ?? [];
+  const { offline, extraRows } = networkWorkLog(turn.networkNotices, extras);
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
@@ -1032,7 +1032,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
     {running
-      ? waitingOn.length > 0
+      ? offline ? null : waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
@@ -1112,6 +1112,7 @@ const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisable
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
+    if (item.inWorkLog) return null;
     const quiet = quietNoticeLine(item);
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;

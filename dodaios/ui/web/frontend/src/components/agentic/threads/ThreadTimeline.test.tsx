@@ -675,6 +675,29 @@ describe("model fallback line", () => {
 });
 
 describe("network resume notices", () => {
+  it("shows a pause once in the live trace and folds both transitions with finished work", () => {
+    const live = reduceEvents(EMPTY_TIMELINE, [
+      { seq: 1, ts_ms: 1, kind: "turn_started", payload: { turn_id: "t1" } },
+      { seq: 2, ts_ms: 2, kind: "reasoning", payload: { turn_id: "t1", text: "Checking files" } },
+      { seq: 3, ts_ms: 3, kind: "notice", payload: { turn_id: "t1", kind: "network_waiting" } },
+    ]);
+    const draw = (items: typeof live.items) => <ThreadTimeline items={items} sessionId="s1" bottomInset={0} />;
+    const view = render(draw(live.items));
+    expect(screen.getByTestId("network-waiting-notice")).toBeTruthy();
+    const back = reduceEvents(live, [
+      { seq: 4, ts_ms: 4, kind: "notice", payload: { turn_id: "t1", kind: "network_resumed" } },
+    ]);
+    view.rerender(draw(back.items));
+    expect(screen.getByTestId("network-resumed-notice")).toBeTruthy();
+    const done = reduceEvents(back, [
+      { seq: 5, ts_ms: 5, kind: "turn_finished", payload: { turn_id: "t1", status: "done" } },
+    ]);
+    view.rerender(draw(done.items));
+    expect(screen.queryByTestId("network-waiting-notice")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    expect(screen.getByTestId("network-resumed-notice")).toBeTruthy();
+  });
+
   it("renders waiting and resumed notices as quiet status pills", () => {
     const waiting: NoticeItem = {
       type: "notice", id: "net-1", kind: "network_waiting", text: "Connection lost — waiting for internet to return before continuing…",

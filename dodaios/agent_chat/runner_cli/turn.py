@@ -677,7 +677,7 @@ async def run_cli_turn(
 
     async def observe(event: dict[str, Any]) -> None:
         nonlocal saw_assistant_output
-        if event.get("kind") in {"text_delta", "assistant_message"}:
+        if event.get("kind") in {"text_delta", "assistant_message", "assistant_text"}:
             saw_assistant_output = True
         recovery.observe(event)
         if lead_record is not None:
@@ -803,20 +803,19 @@ async def run_cli_turn(
                 ),
                 recovery,
             )
-        if outcome.status == "error" and not handle.cancel.is_set():
-            from dodaios.agent_chat.network_resume import continue_after_network_drop
+        from dodaios.agent_chat.network_resume import continue_after_network_drop
 
-            outcome = await continue_after_network_drop(
-                handle,
-                outcome,
-                runner,
-                started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
-                run_again=lambda prompt, conversation: _rc._run_cli_once(
-                    handle, prompt, runner, conversation, identity=ident, bridge=bridge
-                ),
-                user_text=user_text,
-                resume=resume,
-            )
+        outcome = await continue_after_network_drop(
+            handle,
+            outcome,
+            runner,
+            started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
+            run_again=lambda prompt, conversation: _rc._run_cli_once(
+                handle, prompt, runner, conversation, identity=ident, bridge=bridge
+            ),
+            user_text=user_text,
+            resume=resume,
+        )
         outcome = await _recover_tool_abort(
             handle,
             outcome,

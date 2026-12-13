@@ -107,6 +107,7 @@ _NETWORK_ERROR_RE: Final = re.compile(
     r"failed to connect|unable to connect|cannot connect|"
     r"socket hang up|broken pipe|unexpected eof|early eof|"
     r"stream disconnected|transport error|apiconnectionerror|"
+    r"readtimeout|apitimeouterror|serverdisconnectederror|connection lost|connection aborted|"
     r"connecterror|connecttimeout|readerror|remoteprotocolerror|clientconnectorerror|"
     r"provider_unreachable|could not be reached|no internet|internet disconnected|"
     r"\boffline\b|tls handshake|ssl handshake",
@@ -183,6 +184,9 @@ async def check_online(*, probe: Callable[[], Awaitable[bool]] | None = None) ->
     return bool(await probe_internet())
 
 
+ProbeProgress = Callable[[int, int], Awaitable[None]]
+
+
 class _ConnectivityMonitor:
     """Shared per-event-loop polling hook so parallel agents share one probe loop."""
 
@@ -190,6 +194,25 @@ class _ConnectivityMonitor:
         self._green_light: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
         self._waiters: int = 0
+        self._changed = asyncio.Event()
+        self._progress: tuple[int, int] | None = None
+
+    def _publish(self, number: int, delay: float = 0) -> None:
+        # The deadline is absolute so late joiners see the same countdown.
+        self._progress = (number, int((time.time() + delay) * 1000) if delay else 0)
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    async def _report(self, callback: ProbeProgress) -> None:
+        # Per waiter: a slow chat must never stall the shared probe or another turn.
+        while True:
+            changed = self._changed
+            if self._progress:
+                try:
+                    await callback(*self._progress)
+                except (OSError, RuntimeError) as exc:
+                    log.debug("Network status unavailable: %s", exc)
+            await changed.wait()
 
     async def wait_for_online(
         self,
@@ -197,6 +220,7 @@ class _ConnectivityMonitor:
         *,
         initial_delay_s: float | None = None,
         max_delay_s: float | None = None,
+        on_probe: ProbeProgress | None = None,
     ) -> float | None:
         """Wait until internet returns (elapsed seconds) or ``cancel`` fires (None)."""
         if cancel.is_set():
@@ -206,6 +230,7 @@ class _ConnectivityMonitor:
         started = time.monotonic()
         self._waiters += 1
         if self._green_light is None or self._task is None or self._task.done():
+            self._progress = None
             self._green_light = asyncio.Event()
             self._task = asyncio.create_task(
                 self._poll_loop(self._green_light, init_delay, max_delay),
@@ -213,6 +238,7 @@ class _ConnectivityMonitor:
             )
         green = self._green_light
         try:
+            reporter = asyncio.create_task(self._report(on_probe)) if on_probe else None
             green_task = asyncio.create_task(green.wait())
             cancel_task = asyncio.create_task(cancel.wait())
             try:
@@ -224,18 +250,22 @@ class _ConnectivityMonitor:
                     return None
                 return max(0.0, time.monotonic() - started)
             finally:
+                if reporter is not None:
+                    reporter.cancel()
+                    await asyncio.gather(reporter, return_exceptions=True)
                 for task in (green_task, cancel_task):
                     if not task.done():
                         task.cancel()
                 await asyncio.gather(green_task, cancel_task, return_exceptions=True)
         finally:
             self._waiters = max(0, self._waiters - 1)
-            if self._waiters == 0 and self._task is not None and not self._task.done():
-                self._task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await self._task
-                self._task = None
+            if self._waiters == 0:
+                # Detach before yielding so a new waiter cannot inherit a cancelled poll.
+                task, self._task = self._task, None
                 self._green_light = None
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
 
     async def _poll_loop(
         self,
@@ -245,8 +275,12 @@ class _ConnectivityMonitor:
     ) -> None:
         delay = max(0.005, initial_delay_s)
         cap = max(delay, max_delay_s)
+        number = 0
         while not green_light.is_set():
+            number += 1
+            self._publish(number, delay)
             await asyncio.sleep(delay)
+            self._publish(number)
             try:
                 if await check_online():
                     green_light.set()
@@ -363,13 +397,28 @@ async def _wait_for_offline_recovery(
             "notice",
             {
                 "kind": NETWORK_WAITING_KIND,
+                "turn_id": handle.turn_id,
                 "text": "Connection lost — waiting for internet to return before continuing…",
                 "runner": runner,
                 "attempt": attempt,
             },
         )
     )
-    elapsed = await wait_for_internet(handle.cancel)
+
+    async def progress(number: int, deadline: int) -> None:
+        await handle.emit(
+            make_event(
+                "network_probe",
+                {
+                    "turn_id": handle.turn_id,
+                    "attempt": attempt,
+                    "probe": number,
+                    "next_check_ms": deadline,
+                },
+            )
+        )
+
+    elapsed = await _loop_monitor().wait_for_online(handle.cancel, on_probe=progress)
     if elapsed is None or handle.cancel.is_set():
         return False
     offline_seconds = max(1, int(round(elapsed)))
@@ -384,6 +433,7 @@ async def _wait_for_offline_recovery(
             "notice",
             {
                 "kind": NETWORK_RESUMED_KIND,
+                "turn_id": handle.turn_id,
                 "text": "Internet connection is back — continuing automatically.",
                 "runner": runner,
                 "offline_seconds": offline_seconds,
@@ -427,6 +477,8 @@ async def continue_after_network_drop(
     Works uniformly across all CLI runners (native-resume and stateless) and ACP
     runtimes. Local-model providers and remote cloud targets are skipped.
     """
+    if outcome.status != "error" or handle.cancel.is_set():
+        return outcome
     session = getattr(handle, "session", None)
     computer_id = str(getattr(session, "computer_id", "") or "")
     provider = str(getattr(session, "provider", "") or "")
@@ -443,6 +495,8 @@ async def continue_after_network_drop(
 
         looks_network = looks_like_network_error(outcome.error)
         online = await check_online()
+        if handle.cancel.is_set():
+            return _cancelled_outcome(outcome, current_resume)
 
         if not online:
             if offline_episodes >= MAX_OFFLINE_EPISODES:
@@ -485,6 +539,32 @@ async def continue_after_network_drop(
     return outcome
 
 
+def brain_network_retry(handle: Any) -> Callable[[Exception, int], Awaitable[bool]]:
+    """One chat turn shares its outage count, each model round has its own backoff."""
+    episodes = transient = 0
+
+    async def retry(exc: Exception, attempt: int) -> bool:
+        nonlocal episodes, transient
+        error = f"{type(exc).__name__}: {exc}"
+        if not isinstance(exc, (ConnectionError, TimeoutError)) and not looks_like_network_error(
+            error
+        ):
+            return False
+        action, episodes, transient = await recover_api_network_error(
+            handle,
+            error,
+            provider=handle.session.provider,
+            offline_episodes=episodes,
+            transient_retries=transient if attempt else 0,
+            runner="brain",
+        )
+        if action == "cancelled":
+            raise asyncio.CancelledError
+        return action == "retry"
+
+    return retry
+
+
 async def recover_api_network_error(
     handle: Any,
     error: str,
@@ -492,6 +572,7 @@ async def recover_api_network_error(
     provider: str,
     offline_episodes: int,
     transient_retries: int,
+    runner: str = "api",
 ) -> tuple[str, int, int]:
     """Handle a provider stream error in ``runner_api`` when offline or on a network blip.
 
@@ -499,25 +580,29 @@ async def recover_api_network_error(
     ``action`` is ``"retry"`` (internet is back / backoff elapsed), ``"cancelled"``
     (user hit Stop while waiting), or ``"fail"`` (not a recoverable network error).
     """
-    if handle.cancel.is_set() or is_local_provider(provider) or is_non_network_error(error):
+    if handle.cancel.is_set():
+        return "cancelled", offline_episodes, transient_retries
+    if is_local_provider(provider) or is_non_network_error(error):
         return "fail", offline_episodes, transient_retries
 
     looks_network = looks_like_network_error(error)
     online = await check_online()
+    if handle.cancel.is_set():
+        return "cancelled", offline_episodes, transient_retries
 
     if not online:
         if offline_episodes >= MAX_OFFLINE_EPISODES:
             return "fail", offline_episodes, transient_retries
         next_offline = offline_episodes + 1
         fake_out = _Outcome("error", error, {}, None, None)
-        if not await _wait_for_offline_recovery(handle, fake_out, "api", next_offline):
+        if not await _wait_for_offline_recovery(handle, fake_out, runner, next_offline):
             return "cancelled", next_offline, 0
         return "retry", next_offline, 0
 
     if looks_network and transient_retries < MAX_TRANSIENT_RETRIES:
         next_transient = transient_retries + 1
         fake_out = _Outcome("error", error, {}, None, None)
-        if not await _wait_for_transient_retry(handle, fake_out, "api", next_transient):
+        if not await _wait_for_transient_retry(handle, fake_out, runner, next_transient):
             return "cancelled", offline_episodes, next_transient
         return "retry", offline_episodes, next_transient
 

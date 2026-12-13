@@ -27,6 +27,7 @@ ALL_CODING_AND_ACP_RUNNERS: tuple[tuple[str, str | None], ...] = (
     ("grok-cli", "grok-sess-1"),
     ("agy-cli", "agy-sess-1"),
     ("dsh-cli", None),
+    ("custom-cli", None),
     ("devin-cli", "devin-sess-1"),
     ("hermes-cli", "hermes-sess-1"),
     ("openclaw-cli", "openclaw-sess-1"),
@@ -119,7 +120,7 @@ async def test_all_coding_agents_wait_for_internet_and_resume(
     runner: str,
     vendor_id: str | None,
 ) -> None:
-    """Every coding CLI (all 10) and ACP runtime waits offline and resumes automatically."""
+    """Every coding CLI and ACP runtime waits offline and resumes automatically."""
     monkeypatch.setattr(network_resume, "INITIAL_POLL_DELAY_S", 0.01)
     monkeypatch.setattr(network_resume, "MAX_POLL_DELAY_S", 0.02)
 
@@ -176,6 +177,13 @@ async def test_all_coding_agents_wait_for_internet_and_resume(
         assert "Fix the auth bug" in calls[1][0]
 
     notices = [ev["payload"] for ev in events if ev["kind"] == "notice"]
+    from dodaios.agent_chat.events import is_transient
+
+    progress = [ev for ev in events if ev["kind"] == "network_probe"]
+    assert all(is_transient(ev) and ev["payload"]["turn_id"] == handle.turn_id for ev in progress)
+    scheduled = [ev["payload"] for ev in progress if ev["payload"]["next_check_ms"]]
+    assert [ev["probe"] for ev in scheduled] == [1, 2, 3]
+    assert all(n["turn_id"] == handle.turn_id for n in notices)
     assert [n["kind"] for n in notices] == [
         network_resume.NETWORK_WAITING_KIND,
         network_resume.NETWORK_RESUMED_KIND,
@@ -484,6 +492,8 @@ async def test_delegation_wait_and_subagents_survive_offline_past_deadline(
     waiter = delegation_wait.DelegationWait(parent_handle)
 
     async def probe_sub(key: str) -> dict[str, Any]:
+        if key == "sub-codex" and network_resume.is_waiting_for_internet():
+            raise ConnectionResetError("connection reset")
         if subagent_state[key] == "done":
             return {"status": "done", "report": f"{key} finished after reconnect"}
         return {"status": "running", "progress": "paused"}
@@ -581,3 +591,83 @@ async def test_real_tcp_probe_connects_and_detects_unreachable(
 
 async def _async_val(value: bool) -> bool:
     return value
+
+
+async def test_brain_retries_only_the_failed_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.brain.loop_control import LoopControl
+    from dodaios.brain.tool_use_loop import ToolUseLoop
+    from dodaios.core.protocols import BrainDelta, ToolResult
+
+    checks = iter([False, True])
+    monkeypatch.setattr(network_resume, "probe_internet", lambda: _async_val(next(checks)))
+    monkeypatch.setattr(network_resume, "INITIAL_POLL_DELAY_S", 0.005)
+    handle, events = _make_handle(tmp_path)
+    requests = []
+    executions = []
+
+    class Brain:
+        async def complete(self, req: Any):
+            requests.append(req)
+            if len(requests) == 1:
+                yield BrainDelta(tool_call={"id": "c1", "name": "lookup", "input": {}})
+                yield BrainDelta(finish_reason="tool_use")
+            elif len(requests) == 2:
+                raise ConnectionResetError("connection reset")
+            else:
+                yield BrainDelta(content="Recovered.")
+                yield BrainDelta(finish_reason="stop")
+
+    class Executor:
+        async def execute(self, tool: Any, args: Any, **kwargs: Any) -> ToolResult:
+            executions.append(tool)
+            return ToolResult(success=True, output="verified")
+
+    loop = ToolUseLoop(
+        Brain(),  # type: ignore[arg-type]
+        {"lookup": SimpleNamespace(name="lookup", schema={})},
+        Executor(),  # type: ignore[arg-type]
+        loop_control=LoopControl(retry_model=network_resume.brain_network_retry(handle)),
+    )
+    result = await loop.run([], user_utterance="Check this")
+    assert result.text == "Recovered."
+    assert len(executions) == 1
+    assert requests[1] is requests[2]
+    assert [event["payload"]["kind"] for event in events if event["kind"] == "notice"] == [
+        "network_waiting",
+        "network_resumed",
+    ]
+
+
+async def test_monitor_detaches_before_cancel_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = asyncio.Event()
+    stopping = asyncio.Event()
+    release = asyncio.Event()
+
+    async def probe() -> bool:
+        if started.is_set():
+            return True
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopping.set()
+            await release.wait()
+        return False
+
+    monkeypatch.setattr(network_resume, "probe_internet", probe)
+    cancel = asyncio.Event()
+    async with asyncio.timeout(3):
+        first = asyncio.create_task(network_resume.wait_for_internet(cancel, initial_delay_s=0.005))
+        await started.wait()
+        cancel.set()
+        await stopping.wait()
+        try:
+            assert (
+                await network_resume.wait_for_internet(asyncio.Event(), initial_delay_s=0.005)
+                is not None
+            )
+        finally:
+            release.set()
+            assert await first is None

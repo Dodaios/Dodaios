@@ -1,3 +1,4 @@
+import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { PictureDisplayContext, type PictureDisplay } from "@/components/agentchat/MediaPreview";
@@ -348,6 +349,9 @@ export const AgentTimeline = memo(function AgentTimeline({
       );
     }
     if (item.type === "notice") {
+      if (item.kind === "network_waiting" || item.kind === "network_resumed") {
+        return <NetworkResumeLine key={item.id} item={item} />;
+      }
       if (item.kind === "call_recap") return <CallRecap key={item.id} item={item} />;
       if (item.kind === "native_goal_verdict") return <p key={item.id} className="text-xs text-muted-foreground">{t("slash.verifying")}</p>;
       if (item.kind === "message_queued") {

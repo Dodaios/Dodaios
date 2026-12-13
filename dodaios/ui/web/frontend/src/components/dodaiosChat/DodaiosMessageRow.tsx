@@ -1,3 +1,4 @@
+import { NetworkResumeLine } from "@/components/agentchat/NetworkResumeLine";
 import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon, Reply } from "lucide-react";
 
@@ -634,6 +635,9 @@ export const DodaiosSideAnswerRow = memo(function DodaiosSideAnswerRow({
 });
 
 function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?: boolean }) {
+  if (item.kind === "network_waiting" || item.kind === "network_resumed") {
+    return <NetworkResumeLine item={item} />;
+  }
   if (item.kind === "approval_request") {
     return <ApprovalRequestCard item={item} />;
   }

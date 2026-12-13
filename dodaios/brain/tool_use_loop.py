@@ -1193,15 +1193,27 @@ class ToolUseLoop(_GuardsMixin):
             stream=True,
             reasoning_effort=self._reasoning_effort,
         )
-        stream = self._brain.complete(req)
-        if st.text_consumer is not None:
-            agg = await aggregate_with_consumer(
-                stream,
-                st.text_consumer,
-                delta_consumer=st.delta_progress,
-            )
-        else:
-            agg = await aggregate(stream)
+        attempt = 0
+        while True:
+            try:
+                stream = self._brain.complete(req)
+                if st.text_consumer is not None:
+                    agg = await aggregate_with_consumer(
+                        stream,
+                        st.text_consumer,
+                        delta_consumer=st.delta_progress,
+                    )
+                else:
+                    agg = await aggregate(stream)
+                break
+            except Exception as exc:  # broad-except: provider SDK errors vary; re-raise unless retried
+                retry = self._control.retry_model if self._control else None
+                paused = time.monotonic()
+                if retry is None or not await retry(exc, attempt):
+                    raise
+                st.loop_started += time.monotonic() - paused
+                attempt += 1
+                st.progress()
         # A model round finished — the brain is alive and working. Reset the
         # pipeline's no-progress deadline before the (possibly long) tool
         # execution + next round so a slow-but-working turn is not cut off.

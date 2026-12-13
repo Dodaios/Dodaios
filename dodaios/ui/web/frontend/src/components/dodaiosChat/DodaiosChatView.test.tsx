@@ -190,6 +190,17 @@ describe("DodaiosMessageRow", () => {
     expect(screen.getByTestId("dodaios-working-label").className).toContain("dodaios-status-shimmer");
   });
 
+  it("localizes connection status without exposing the fallback text", () => {
+    const item: NoticeItem = {
+      type: "notice", id: "net", kind: "network_waiting", text: "raw fallback",
+      agentName: "", agentId: "", status: "", tsMs: 1, data: {}, resolved: "",
+    };
+    const view = render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toContain("waiting for internet");
+    view.rerender(<DodaiosMessageRow item={{ ...item, kind: "network_resumed" }} onDecide={vi.fn()} />);
+    expect(screen.getByRole("status").textContent).toContain("continuing automatically");
+  });
+
   it("renders side-thread notices as normal user and assistant bubbles instead of raw notice text", () => {
     const runningSide: NoticeItem = {
       type: "notice",
