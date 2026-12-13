@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Plus } from "lucide-react";
 
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
 import { languageFor } from "@/components/agentic/editor/editorModels";
 import { EDITOR_OPTIONS, applyTheme, monaco } from "@/components/agentic/editor/monacoRuntime";
+import type { DiffHunk } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { extractEditorDiff } from "./editHunks";
 import { discardDraft, getDraft, setDraft } from "./fileDrafts";
 import { InlineCommentComposer } from "./InlineCommentBox";
 
@@ -39,6 +41,7 @@ export default function FileEditor({
   eol,
   line,
   focusSeq,
+  diffHunks,
   onSaved,
   onReload,
   review,
@@ -54,6 +57,8 @@ export default function FileEditor({
   line?: number;
   /** Incremented when an action (like double-clicking a diff line) wants immediate editor focus. */
   focusSeq?: number;
+  /** Diff hunks rendered inline as green added lines and red deleted-line zones inside the editor. */
+  diffHunks?: DiffHunk[] | null;
   onSaved: (saved: SavedFile) => void;
   /** Read the file from disk again, dropping the unsaved text. */
   onReload: () => void;
@@ -71,6 +76,14 @@ export default function FileEditor({
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const diffDecorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const diffZoneIdsRef = useRef<string[]>([]);
+  const diffZoneNodesRef = useRef<HTMLDivElement[]>([]);
+  const scrolledToDiffRef = useRef(false);
+  const diffOverlay = useMemo(
+    () => (diffHunks && diffHunks.length > 0 ? extractEditorDiff(diffHunks) : null),
+    [diffHunks],
+  );
   // What the disk held when this text was read or last saved.
   const base = useRef({ text, version, encoding });
   // The model's version id at that point: dirty is "different from it", so undo clears the mark.
@@ -190,12 +203,29 @@ export default function FileEditor({
       const target = Math.min(line, model.getLineCount());
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target);
+      scrolledToDiffRef.current = true;
     }
     if (focusSeq) {
       editor.focus();
       requestAnimationFrame(() => editorRef.current?.focus());
     }
+    const layoutListener = editor.onDidLayoutChange((info) => {
+      const padLeft = `${Math.max(16, info.contentLeft)}px`;
+      for (const node of diffZoneNodesRef.current) {
+        node.style.paddingLeft = padLeft;
+      }
+    });
     return () => {
+      layoutListener.dispose();
+      diffDecorationsRef.current?.clear();
+      diffDecorationsRef.current = null;
+      if (diffZoneIdsRef.current.length > 0) {
+        editor.changeViewZones((accessor) => {
+          for (const id of diffZoneIdsRef.current) accessor.removeZone(id);
+        });
+        diffZoneIdsRef.current = [];
+        diffZoneNodesRef.current = [];
+      }
       moveListener.dispose();
       scrollListener.dispose();
       listener.dispose();
@@ -205,6 +235,90 @@ export default function FileEditor({
     };
     // The editor is built once for the text it was given; a save keeps it, a reload remounts it.
   }, []);
+
+  // Paint inline green added lines and red deleted-line zones directly inside the editable Monaco editor.
+  useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+
+    const maxLine = model.getLineCount();
+    const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+    if (diffOverlay) {
+      for (const lineNo of diffOverlay.addedLines) {
+        if (lineNo < 1 || lineNo > maxLine) continue;
+        decorations.push({
+          range: new monaco.Range(lineNo, 1, lineNo, 1),
+          options: {
+            isWholeLine: true,
+            className: "jarvis-diff-added-line",
+            linesDecorationsClassName: "jarvis-gutter-added",
+            overviewRuler: {
+              color: "#2ea043",
+              position: monaco.editor.OverviewRulerLane.Left,
+            },
+          },
+        });
+      }
+      for (const block of diffOverlay.deletedBlocks) {
+        const anchorLine = Math.min(maxLine, Math.max(1, block.afterLineNumber));
+        decorations.push({
+          range: new monaco.Range(anchorLine, 1, anchorLine, 1),
+          options: {
+            linesDecorationsClassName: block.afterLineNumber === 0 ? "jarvis-gutter-deleted" : "jarvis-gutter-deleted-below",
+            overviewRuler: {
+              color: "#f85149",
+              position: monaco.editor.OverviewRulerLane.Left,
+            },
+          },
+        });
+      }
+    }
+
+    if (!diffDecorationsRef.current) {
+      diffDecorationsRef.current = editor.createDecorationsCollection(decorations);
+    } else {
+      diffDecorationsRef.current.set(decorations);
+    }
+
+    const contentLeft = Math.max(16, editor.getLayoutInfo().contentLeft);
+    const nextNodes: HTMLDivElement[] = [];
+    editor.changeViewZones((accessor) => {
+      for (const id of diffZoneIdsRef.current) accessor.removeZone(id);
+      diffZoneIdsRef.current = [];
+      if (!diffOverlay) return;
+      for (const block of diffOverlay.deletedBlocks) {
+        const domNode = document.createElement("div");
+        domNode.className = "jarvis-diff-deleted-zone";
+        domNode.style.paddingLeft = `${contentLeft}px`;
+        for (const removedLine of block.lines) {
+          const row = document.createElement("div");
+          row.className = "jarvis-diff-deleted-row";
+          const sign = document.createElement("span");
+          sign.className = "jarvis-diff-deleted-sign";
+          sign.textContent = "−";
+          row.appendChild(sign);
+          row.appendChild(document.createTextNode(removedLine || " "));
+          domNode.appendChild(row);
+        }
+        nextNodes.push(domNode);
+        const zoneId = accessor.addZone({
+          afterLineNumber: Math.min(maxLine, Math.max(0, block.afterLineNumber)),
+          heightInLines: block.lines.length,
+          domNode,
+        });
+        diffZoneIdsRef.current.push(zoneId);
+      }
+    });
+    diffZoneNodesRef.current = nextNodes;
+
+    if (!scrolledToDiffRef.current && diffOverlay?.firstChangedLine) {
+      const target = Math.min(maxLine, Math.max(1, diffOverlay.firstChangedLine));
+      editor.setPosition({ lineNumber: target, column: 1 });
+      editor.revealLineInCenter(target);
+      scrolledToDiffRef.current = true;
+    }
+  }, [diffOverlay]);
 
   useEffect(() => {
     const editor = editorRef.current;

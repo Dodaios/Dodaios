@@ -187,7 +187,10 @@ export function FileTab() {
   const hasChange = hasToolDiff || hasGitDiff;
   const changes = useMemo(() => file?.diff ?? [], [file?.diff]);
   const sameFile = new Set(changes.map((change) => change.path.trim().replace(/\\/g, "/").toLowerCase())).size <= 1;
-  const chosenView = manualView?.nonce === nonce ? manualView.view : hasChange ? "change" : "file";
+  // Open directly in the live Monaco editor (with inline red/green diff overlays) whenever the file
+  // is readable; only fall back to the standalone Change view when the file is deleted/unreadable.
+  const defaultView: "file" | "change" = hasChange && (loaded.state === "unavailable" || !sameFile) ? "change" : "file";
+  const chosenView = manualView?.nonce === nonce ? manualView.view : defaultView;
   const shown = chosenView === "change" && hasChange ? "change" : "file";
   const readyText = loaded.state === "ready" ? loaded.text : null;
   const activeTarget = resolveActiveComposerTarget();
@@ -244,12 +247,17 @@ export function FileTab() {
     () => (useGitDiff && gitDiff ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks) : null),
     [useGitDiff, gitDiff, readyText],
   );
-  const toolFullHunks = useMemo(
+  const toolRawHunks = useMemo(
     () => (!useGitDiff && sameFile && readyText !== null && changes.length
-      ? expandFullFileHunks(changes.flatMap((change) => editHunks(change, readyText)), readyText)
+      ? changes.flatMap((change) => editHunks(change, readyText))
       : null),
     [useGitDiff, sameFile, readyText, changes],
   );
+  const toolFullHunks = useMemo(
+    () => (toolRawHunks && readyText !== null ? expandFullFileHunks(toolRawHunks, readyText) : null),
+    [toolRawHunks, readyText],
+  );
+  const editorDiffHunks = useGitDiff ? (gitDiff?.hunks ?? null) : toolRawHunks;
   const toolExpanded = Boolean(toolFullHunks && toolFullHunks.length === 1 && toolFullHunks[0].header === "");
   const changeScrollKey = JSON.stringify([loadKey, readyText !== null, useGitDiff, file?.line ?? null]);
 
@@ -305,7 +313,7 @@ export function FileTab() {
         <span className="min-w-0 max-w-full shrink-0 truncate font-medium text-foreground" data-testid="side-file-name">{name}</span>
         {(activeEditTarget?.line ?? file.line) && shown === "file" && <span className="ml-1.5 shrink-0 text-muted-foreground" data-testid="side-file-line">L{activeEditTarget?.line ?? file.line}</span>}
       </span>
-      {shown === "change" && <DiffStat added={added} removed={removed} />}
+      {hasChange && <DiffStat added={added} removed={removed} />}
       {hasChange && <div role="tablist" aria-label={t("ide_side_panel.file.views")} className="flex shrink-0 items-center gap-0.5">
         {tabButton("file", t("ide_side_panel.file.view_file"))}
         {tabButton("change", t("ide_side_panel.file.view_change"))}
@@ -378,6 +386,7 @@ export function FileTab() {
               <FileEditor key={loaded.path} workspaceId={workspaceId} path={loaded.path} text={loaded.text}
                 version={loaded.version} encoding={loaded.encoding} eol={loaded.eol}
                 line={activeEditTarget?.line ?? file.line} focusSeq={activeEditTarget?.focusSeq}
+                diffHunks={editorDiffHunks}
                 onSaved={saved} onReload={readAgain} review={reviewConfig ? { displayPath, onAddComment: reviewConfig.onAddComment } : undefined} />
             </Suspense>
             : <Notice message={loaded.state === "unavailable" && named

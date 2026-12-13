@@ -124,3 +124,84 @@ export function editHunks(file: DiffFile, text: string | null): DiffHunk[] {
   }
   return hunks;
 }
+
+export interface DeletedBlock {
+  /** 1-based line number in the current file after which removed lines appear (0 = top of file). */
+  afterLineNumber: number;
+  lines: string[];
+}
+
+export interface EditorDiffOverlay {
+  /** 1-based line numbers added in the current file. */
+  addedLines: number[];
+  /** Removed line blocks anchored after a line in the current file. */
+  deletedBlocks: DeletedBlock[];
+  /** First changed 1-based line number to scroll into view, if any. */
+  firstChangedLine: number | null;
+}
+
+/**
+ * Extract Monaco-ready added line numbers and anchored deleted-line blocks from
+ * diff hunks so the editable FileEditor can show red/green changes inline.
+ */
+export function extractEditorDiff(hunks: readonly DiffHunk[]): EditorDiffOverlay {
+  const addedSet = new Set<number>();
+  const deletedBlocks: DeletedBlock[] = [];
+
+  for (const hunk of hunks) {
+    const headerMatch = HUNK_HEADER.exec(hunk.header);
+    const headerAnchor = headerMatch
+      ? Math.max(0, (headerMatch[4] === "0" ? Number(headerMatch[3]) : Number(headerMatch[3]) - 1))
+      : null;
+
+    const lines = hunk.lines;
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.kind === "add") {
+        if (line.new_no !== null && line.new_no > 0) addedSet.add(line.new_no);
+        i += 1;
+        continue;
+      }
+      if (line.kind === "del") {
+        const start = i;
+        const removed: string[] = [];
+        while (i < lines.length && lines[i].kind === "del") {
+          removed.push(lines[i].text);
+          i += 1;
+        }
+        let anchor: number | null = null;
+        for (let prev = start - 1; prev >= 0; prev--) {
+          if (lines[prev].new_no !== null) {
+            anchor = lines[prev].new_no!;
+            break;
+          }
+        }
+        if (anchor === null) {
+          for (let next = i; next < lines.length; next++) {
+            if (lines[next].new_no !== null) {
+              anchor = Math.max(0, lines[next].new_no! - 1);
+              break;
+            }
+          }
+        }
+        if (anchor === null) anchor = headerAnchor;
+        if (anchor !== null && removed.length > 0) {
+          deletedBlocks.push({ afterLineNumber: Math.max(0, anchor), lines: removed });
+        }
+        continue;
+      }
+      i += 1;
+    }
+  }
+
+  const addedLines = [...addedSet].sort((a, b) => a - b);
+  let firstChangedLine: number | null = addedLines.length ? addedLines[0] : null;
+  for (const block of deletedBlocks) {
+    const candidate = Math.max(1, block.afterLineNumber);
+    if (firstChangedLine === null || candidate < firstChangedLine) {
+      firstChangedLine = candidate;
+    }
+  }
+  return { addedLines, deletedBlocks, firstChangedLine };
+}
