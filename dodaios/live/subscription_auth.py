@@ -149,6 +149,7 @@ class SubscriptionAuth:
         self._last_token = ""
         self._failed_refresh = ""
         self._remote_account_id = ""
+        self.expected_catalog_identity = ""
         self._plan = ""
         self._refreshed_at = 0.0
         self._closing = False
@@ -275,7 +276,20 @@ class SubscriptionAuth:
                 # provider bodies, token metadata, or exception payloads.
                 log.debug("ChatGPT credential work failed (%s).", type(error).__name__)
 
+    @property
+    def catalog_identity(self) -> str:
+        from dodaios.live.subscription_voice_status import identity
+
+        return identity(self._remote_account_id, self._plan)
+
     def _pin_identity(self, credentials: SubscriptionCredentials) -> SubscriptionCredentials:
+        if self.expected_catalog_identity:
+            from dodaios.live.subscription_voice_status import identity
+
+            if identity(credentials.account_id, credentials.plan) != self.expected_catalog_identity:
+                raise SubscriptionAuthError(
+                    "The ChatGPT login or plan changed. Refresh the Live model selection."
+                )
         if self._remote_account_id and credentials.account_id != self._remote_account_id:
             raise SubscriptionAuthError(
                 "The selected ChatGPT account changed. Start a new voice call to use it."

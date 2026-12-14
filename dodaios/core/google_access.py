@@ -25,6 +25,8 @@ SPEED_RANGE: tuple[float, float] = (0.5, 3.0)
 #: 5 s, the client's own default in about 27 s. The client falls back to its
 #: default when an account does not list this id.
 FAST_THINKING_MODEL = "gemini-4-hydrogen-low"
+#: A preference outside the client's model-id grammar, never a command-line id.
+ACCOUNT_DEFAULT = "@account-default"
 INSTRUCTIONS_MAX_CHARS = 4000
 #: The id goes on the client's command line: it must not read as an option.
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
@@ -44,7 +46,9 @@ class CallOptions:
 
     @property
     def model(self) -> str:
-        """The thinking model the client is started with."""
+        """The client's model argument, or empty to follow its account default."""
+        if self.thinking_model == ACCOUNT_DEFAULT:
+            return ""
         return self.thinking_model or FAST_THINKING_MODEL
 
 
@@ -72,7 +76,7 @@ def clean_call_options(
         voice=name if name in VOICES else "",
         interruptions=interruptions is True,
         speed=round(pace, 2),
-        thinking_model=model if model_id_ok(model) else "",
+        thinking_model=model if model == ACCOUNT_DEFAULT or model_id_ok(model) else "",
         instructions=rules[:INSTRUCTIONS_MAX_CHARS],
     )
 

@@ -168,7 +168,7 @@ def test_current_realtime_models_and_voices() -> None:
     } == _ids(REALTIME_MODELS["gemini-live"])
     assert len(_ids(REALTIME_VOICES["gemini-live"])) == 30
     assert _ids(REALTIME_MODELS["vertex-live"]) == {
-        "gemini-live-2.5-flash-native-audio",
+        "gemini-3.8-live",
     }
     assert _ids(REALTIME_VOICES["vertex-live"]) == _ids(REALTIME_VOICES["gemini-live"])
     assert REALTIME_MODELS["grok-realtime"][0].id == "grok-voice-latest"

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from dodaios.core import google_access as core_google_access
 from dodaios.core.config import GoogleAuthConfig
 from dodaios.core.google_access import (
+    ACCOUNT_DEFAULT,
     FAST_THINKING_MODEL,
     VOICES,
     CallOptions,
@@ -128,7 +129,8 @@ def test_the_clients_listing_becomes_models_with_their_effort():
 
 
 class _Process:
-    def __init__(self, output: bytes = b"", hang: bool = False) -> None:
+    def __init__(self, output: bytes = b"", hang: bool = False, returncode: int = 0) -> None:
+        self.returncode = returncode
         self.output = output
         self.hang = hang
         self.killed = False
@@ -158,13 +160,12 @@ def client_runs(monkeypatch):
             raise answer
         return answer
 
-    monkeypatch.setattr(google_access, "_models", None)
     monkeypatch.setattr(google_access, "client_path", lambda: "/opt/client")
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     return runs, answers
 
 
-async def test_the_accounts_models_are_asked_from_the_client_once(client_runs, monkeypatch):
+async def test_the_accounts_models_never_come_from_a_previous_login(client_runs, monkeypatch):
     runs, answers = client_runs
     monkeypatch.setenv("GEMINI_API_KEY", "excluded-test-value")
     answers.append(_Process(LISTING.encode("utf-8")))
@@ -175,9 +176,13 @@ async def test_the_accounts_models_are_asked_from_the_client_once(client_runs, m
     # The account's own login decides, never a key from the environment.
     assert "GEMINI_API_KEY" not in runs[0]["env"]
     assert "creationflags" in runs[0]
-    # The client needs seconds and the network: the picker reuses the answer.
-    assert await google_access.client_models() == models
-    assert len(runs) == 1
+    # A new login can expose different models through the same executable.
+    answers.append(_Process(b"gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"))
+    assert [row["id"] for row in await google_access.client_models()] == ["gemini-4-hydrogen-low"]
+    # A failed command may still have written partial output.
+    answers.append(_Process(LISTING.encode("utf-8"), returncode=1))
+    assert await google_access.client_models() == ()
+    assert len(runs) == 3
 
 
 async def test_an_answer_without_models_is_asked_again(client_runs):
@@ -282,5 +287,30 @@ def test_the_model_picker_lists_what_the_account_offers(app, monkeypatch):
         return (NEON_HIGH,)
 
     monkeypatch.setattr(google_access, "client_models", listed)
+    from dodaios.i18n.catalog import t
+
+    app.state.config.ui = SimpleNamespace(language="de")
+    label = t("live_model.account_default", "de")
     with TestClient(app) as client:
-        assert client.get("/api/voice/gemini/models").json() == {"models": [NEON_HIGH]}
+        assert client.get("/api/voice/gemini/models").json() == {"models": [
+            {"id": ACCOUNT_DEFAULT, "label": label, "family": label, "effort": ""},
+            NEON_HIGH,
+        ]}
+        saved = client.put("/api/voice/gemini/options", json={"thinking_model": ACCOUNT_DEFAULT})
+        assert saved.json()["options"]["thinking_model"] == ACCOUNT_DEFAULT
+    assert not core_google_access.model_id_ok(ACCOUNT_DEFAULT)
+    assert call_options(app.state.config).model == ""
+    assert _saved(app)["live_thinking_model"] == ACCOUNT_DEFAULT
+
+
+def test_an_unavailable_catalog_leaves_the_saved_model_alone(app, monkeypatch):
+    async def unavailable():
+        return ()
+
+    monkeypatch.setattr(google_access, "client_models", unavailable)
+    with TestClient(app) as client:
+        pin = NEON_HIGH["id"]
+        assert client.put("/api/voice/gemini/options", json={"thinking_model": pin}).is_success
+        assert client.get("/api/voice/gemini/models").status_code == 503
+    assert call_options(app.state.config).model == pin
+    assert _saved(app)["live_thinking_model"] == pin

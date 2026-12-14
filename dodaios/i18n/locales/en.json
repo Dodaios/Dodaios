@@ -1,5 +1,11 @@
 {
+  "live_model": {
+    "account_default": "Automatic (account default)",
+    "automatic": "Automatic",
+    "unavailable": "Update unavailable"
+  },
   "google_voice": {
+    "project_required": "Vertex express mode does not support Gemini Live. Choose a Google Cloud project with credentials for Live calls or use a Google AI Studio key.",
     "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
     "plan_required": "This account has no eligible personal Google AI subscription.",
     "quota_exhausted": "Your included Gemini quota is used up. Wait for it to reset.",

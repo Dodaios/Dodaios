@@ -1,5 +1,11 @@
 {
+  "live_model": {
+    "account_default": "Automatisch (Kontostandard)",
+    "automatic": "Automatisch",
+    "unavailable": "Aktualisierung nicht verfügbar"
+  },
   "google_voice": {
+    "project_required": "Vertex Express unterstützt Gemini Live nicht. Wähle für Live-Gespräche ein Google Cloud-Projekt mit Anmeldedaten oder verwende einen Schlüssel von Google AI Studio.",
     "sign_in": "Melde dich in Antigravity erneut mit deinem persönlichen Google-Konto an und versuche es noch einmal.",
     "plan_required": "Für dieses Konto ist kein passendes persönliches Google-Abo freigeschaltet.",
     "quota_exhausted": "Dein enthaltenes Gemini-Kontingent ist aufgebraucht. Warte, bis es erneuert wird.",

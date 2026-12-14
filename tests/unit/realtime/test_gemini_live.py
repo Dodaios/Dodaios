@@ -584,6 +584,7 @@ def _patch_genai_client(monkeypatch: pytest.MonkeyPatch) -> dict:
     def _make_client(*, api_key=None, **_transport):  # http_options: shared TLS
         client = _FakeGenaiClient(api_key=api_key)
         holder["client"] = client
+        holder["transport"] = _transport
         return client
 
     from google import genai
@@ -622,6 +623,95 @@ async def test_every_selectable_model_uses_live_audio_and_transcriptions(
     assert config.speech_config.voice_config.prebuilt_voice_config.voice_name == "Puck"
     await session.close()
     assert holder["client"].closed is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_cls", "pin", "expected", "blocking"),
+    [
+        (GeminiLiveProvider, "", "gemini-4-live", True),
+        (GeminiLiveProvider, "gemini-3.8-live", "gemini-3.8-live", True),
+        (GeminiLiveProvider, "custom-pin", "custom-pin", False),
+        (VertexLiveProvider, "", "gemini-3.8-live", True),
+        (VertexLiveProvider, "custom-pin", "custom-pin", False),
+    ],
+)
+async def test_conversational_models_wait_for_tools_without_background_thinking(
+    monkeypatch, provider_cls, pin, expected, blocking
+):
+    from dodaios.core import google_genai
+
+    holder = _patch_genai_client(monkeypatch)
+    project = google_genai.VertexProject("test-project", "global", None, "eu")
+    monkeypatch.setattr(google_genai, "vertex_project_settings", lambda: project)
+    monkeypatch.setattr(google_genai, "_adc_for_sync_build", lambda: None)
+    monkeypatch.setattr(google_genai, "vertex_credentials_missing_reason", lambda: "")
+    tool = {"name": "check_status"}
+    session = await provider_cls(api_key="test-key").open_session(
+        RealtimeSessionConfig(model=pin, tools=(tool,))
+    )
+    selected, setup = holder["client"].aio.live.connect_calls[0]
+    assert selected == session.model == expected
+    fields = setup.model_dump(exclude_none=True)
+    assert "thinking_config" not in fields
+    declaration = fields["tools"][0]["function_declarations"][0]
+    assert declaration.get("behavior") == ("BLOCKING" if blocking else None)
+    assert tool == {"name": "check_status"}
+    if provider_cls is VertexLiveProvider:
+        assert holder["client"].api_key is None
+        assert holder["transport"]["project"] == "test-project"
+        assert holder["transport"]["location"] == "eu"
+    else:
+        assert holder["client"].api_key == "test-key"
+        assert "project" not in holder["transport"]
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_cls", [GeminiLiveProvider, VertexLiveProvider])
+async def test_express_key_cannot_open_live_or_spend_an_unrelated_project(
+    monkeypatch, provider_cls
+):
+    from dodaios.core import google_genai
+    from dodaios.core.protocols import VoiceStartError
+    from dodaios.i18n import t
+
+    holder = _patch_genai_client(monkeypatch)
+
+    async def express_route(_key):
+        assert provider_cls is GeminiLiveProvider
+        return "vertex"
+
+    def project_settings():
+        # A Gemini key must never be replaced by an ambient Cloud account.
+        assert provider_cls is VertexLiveProvider
+        return google_genai.VertexProject(None, "global", None)
+
+    monkeypatch.setattr(google_genai, "resolve_google_key_route_async", express_route)
+    monkeypatch.setattr(google_genai, "vertex_project_settings", project_settings)
+    with pytest.raises(VoiceStartError) as refusal:
+        await provider_cls(api_key="test-key").open_session(RealtimeSessionConfig(language="de"))
+    assert refusal.value.user_message == t("google_voice.project_required", "de")
+    assert refusal.value.code == "model_unavailable"
+    assert not holder
+
+
+@pytest.mark.asyncio
+async def test_verified_model_is_private_to_the_provider_instance_and_preserves_pins(monkeypatch):
+    holder = _patch_genai_client(monkeypatch)
+    provider = GeminiLiveProvider(api_key="test-key")
+    provider.set_verified_live_model("verified-new-version")
+    config = RealtimeSessionConfig(tools=({"name": "check_status"},))
+    for _ in range(2):
+        session = await provider.open_session(config)
+        selected, setup = holder["client"].aio.live.connect_calls[0]
+        assert selected == "verified-new-version"
+        assert setup.tools[0].function_declarations[0].behavior == "BLOCKING"
+        await session.close()
+    session = await provider.open_session(RealtimeSessionConfig(model="custom-pin"))
+    assert session.model == "custom-pin"
+    await session.close()
+    assert GeminiLiveProvider.default_model == "gemini-4-live"
 
 
 @pytest.mark.asyncio
@@ -855,6 +945,40 @@ async def test_tools_are_declared_mapped_and_answered(
     assert live.responses[0].id == "call-1"
     assert live.responses[0].name == "open_app"
     await provider_session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [("first",), ("first", "second")])
+async def test_only_the_cancelled_blocking_tool_loses_its_wire_reply(cancelled):
+    replies = []
+
+    async def receive():
+        yield _fake_message(
+            tool_call=SimpleNamespace(function_calls=[
+                SimpleNamespace(id=identifier, name="check_status", args={})
+                for identifier in ("first", "second")
+            ])
+        )
+        yield SimpleNamespace(
+            tool_call_cancellation=SimpleNamespace(ids=cancelled),
+            server_content=SimpleNamespace(interrupted=True),
+        )
+
+    async def reply(*, function_responses):
+        replies.extend(response.id for response in function_responses)
+
+    session = _GeminiLiveSession(
+        session=SimpleNamespace(receive=receive, send_tool_response=reply),
+        connection_cm=SimpleNamespace(),
+        client=SimpleNamespace(),
+        session_id="cancel",
+    )
+    events = [event async for event in session.receive()]
+    for event in events:
+        if event.type == "tool_call":
+            await session.send_tool_result(event.call_id, event.tool_name, {"success": True})
+    assert replies == (["second"] if len(cancelled) == 1 else [])
+    assert any(event.type == "interrupted" for event in events) == (len(cancelled) == 2)
 
 
 @pytest.mark.asyncio
