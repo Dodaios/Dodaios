@@ -1420,6 +1420,8 @@
     "input_placeholder": "Mensagem para o teu assistente… (Enter para enviar)",
     "dictation_start": "Ditar",
     "dictation_stop": "Parar ditado",
+    "dictation_cancel": "Cancelar ditado",
+    "dictation_starting": "A iniciar o microfone…",
     "dictation_listening": "A ouvir… fala agora",
     "dictation_transcribing": "A transcrever…",
     "dictation_send_queued": "Será enviada ao terminar…",

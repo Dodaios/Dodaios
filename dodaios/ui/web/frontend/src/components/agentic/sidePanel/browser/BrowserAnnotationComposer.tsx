@@ -147,7 +147,7 @@ export function BrowserAnnotationComposer({
     onSave(trimmed);
   };
 
-  const dictation = useComposerDictation(setText, commit);
+  const dictation = useComposerDictation(setText, commit, { ref: inputRef, value: text });
 
   const handleSave = () => {
     if (dictation.awaitingText) {

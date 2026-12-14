@@ -277,6 +277,12 @@ class SubprocessBarOverlay:
     # ------------------------------------------------------------------ #
     # Surface API consumed by OrbBusBridge                               #
     # ------------------------------------------------------------------ #
+    def note_shortcut(self, edge: str, observed: float) -> None:
+        # Never write a pipe synchronously from the OS hotkey callback.
+        writer = self._writer
+        if writer is not None and self._ready.is_set() and not self._stopping:
+            writer.send({"op": "shortcut", "edge": edge, "observed": observed})
+
     def show(self, mode: str = "listen") -> None:
         if mode not in _MODES:
             return

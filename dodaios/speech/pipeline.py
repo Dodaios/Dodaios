@@ -50,6 +50,7 @@ from dodaios.core.events import (
     ActionProposed,
     AnnouncementRequested,
     AudioOutFirst,
+    DictationCaptureReady,
     DictationCompleted,
     DictationPromptModePauseToggleRequested,
     DictationRefused,
