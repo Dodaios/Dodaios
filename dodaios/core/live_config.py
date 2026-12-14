@@ -30,6 +30,7 @@ class LiveConfig(BaseModel):
     subscription_voice: str = "cove"
     subscription_backend_model: str = ""
     subscription_reasoning_effort: str = "medium"
+    subscription_speed: Literal["standard", "fast"] = "standard"
 
     @property
     def provider_id(self) -> str:

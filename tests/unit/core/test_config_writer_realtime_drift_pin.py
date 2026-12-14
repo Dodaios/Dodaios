@@ -198,3 +198,14 @@ def test_retired_voice_pipeline_migration_moves_drift_pin(
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))  # i18n-allow
     assert baseline["brain.realtime"]["provider"] == "openai-live-subscription"
     assert baseline["brain.realtime"]["model"] == "gpt-live-1-codex"
+
+
+def test_voice_speed_survives_reload_without_changing_billing(paths: tuple[Path, Path]) -> None:
+    config_path, baseline_path = paths
+    for speed in ("fast", "standard"):
+        config_writer.set_live_profile(
+            {**_CHATGPT_LIVE_PROFILE, "subscription_speed": speed}, path=config_path
+        )
+        _run_drift_guard(config_path, baseline_path)
+        assert _restart(config_path) == "openai-live-subscription"
+        assert load_config(config_path).live.for_session().subscription_speed == speed
