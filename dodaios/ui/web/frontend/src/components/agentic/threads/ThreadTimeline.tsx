@@ -1170,16 +1170,24 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
-  const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
-  const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
-    items: useMemo(() => filterThreadTimelineItems(items), [items]),
+  const filteredItems = useMemo(() => filterThreadTimelineItems(items), [items]);
+  const lastUserItemId = useMemo(() => {
+    for (let index = filteredItems.length - 1; index >= 0; index -= 1) {
+      const entry = filteredItems[index];
+      if (entry.type === "user" && entry.origin !== "background") return entry.id;
+    }
+    return null;
+  }, [filteredItems]);
+  const { shown, hiddenCount, expandEarlier, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
+    items: filteredItems,
     sessionId,
     scroller,
     pinned,
     bottomInset,
     lead,
-    onResetAway: resetAway,
+    onAwayChange: setAway,
+    lastUserItemId,
   });
 
   const itemsRef = useRef(items);
@@ -1198,15 +1206,11 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     [folder],
   );
 
+  const scrollNewestLabel = t("ide_threads.scroll_newest");
+
   return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
-      onScroll={(event) => {
-        const box = event.currentTarget;
-        const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
-        pinned.current = atBottom;
-        setAway(!atBottom);
-        if (hiddenCount > 0 && box.scrollTop < 240) expandEarlier();
-      }}
+      onScroll={handleScroll}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
       style={rightInset ? { paddingRight: rightInset } : undefined}
@@ -1217,24 +1221,24 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
         <ThreadTimelineShowEarlier hiddenCount={hiddenCount} onExpand={expandEarlier} />
         <ThreadSessionId.Provider value={sessionId}>
           {shown.map((item, index) => (
-            index < deferThreshold ? (
-              <div key={item.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_140px]">
-                <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
-              </div>
-            ) : (
-              <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
-            )
+            <div
+              key={item.id}
+              data-timeline-item-id={item.id}
+              className={index < deferThreshold ? "[content-visibility:auto] [contain-intrinsic-size:auto_140px]" : undefined}
+            >
+              <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+            </div>
           ))}
         </ThreadSessionId.Provider>
       </div>
     </div>
     <SelectionActionBar containerRef={scroller} onQuote={onQuote} onAskSideChat={onAskSideChat} />
-    {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
-      onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
+    {away && <button type="button" data-testid="thread-scroll-end" aria-label={scrollNewestLabel} title={scrollNewestLabel}
+      onClick={jumpToEnd}
       // Centred under the conversation, which the overview card may have moved over.
       style={{ bottom: bottomInset + 12, left: rightInset ? `calc(50% - ${rightInset / 2}px)` : undefined }}
-      className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <ArrowDown className="h-4 w-4" />
+      className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-float transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
+      <ArrowDown aria-hidden className="h-4 w-4" />
     </button>}
   </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });
