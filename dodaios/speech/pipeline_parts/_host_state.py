@@ -243,7 +243,14 @@ class SpeechPipelineHostState:
         raise NotImplementedError
         yield
 
-    def _commit_dictation(self, loop: asyncio.AbstractEventLoop, *, target: str, source: str=..., beside_call: bool=...) -> bool:
+    def _commit_dictation(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        *,
+        target: str,
+        source: str = ...,
+        beside_call: bool = ...,
+    ) -> bool:
         raise NotImplementedError
 
     def _defer_agent_reply(self, event: AnnouncementRequested) -> None:
@@ -278,7 +285,14 @@ class SpeechPipelineHostState:
     async def _dictation_session(self) -> None:
         raise NotImplementedError
 
-    def _emit_spoken(self, text: str, language: str | None, kind: str, detail: str | None=..., tts: Any | None=...) -> None:
+    def _emit_spoken(
+        self,
+        text: str,
+        language: str | None,
+        kind: str,
+        detail: str | None = ...,
+        tts: Any | None = ...,
+    ) -> None:
         raise NotImplementedError
 
     def _ensure_microphone(self, feature: str) -> str | None:
@@ -313,7 +327,12 @@ class SpeechPipelineHostState:
     def _note_instant_ack_spoken(self, text: str, at: float | None=...) -> None:
         raise NotImplementedError
 
-    async def _on_announcement(self, event: AnnouncementRequested, *, cancel_heartbeats: bool=...) -> None:
+    async def _on_announcement(
+        self,
+        event: AnnouncementRequested,
+        *,
+        cancel_heartbeats: bool = ...,
+    ) -> None:
         raise NotImplementedError
 
     def _output_language(self, stt_language: object, text: str) -> str:
@@ -322,7 +341,9 @@ class SpeechPipelineHostState:
     def _permission_service(self) -> Any:
         raise NotImplementedError
 
-    async def _play_earcon(self, pcm: bytes, *, sample_rate: int=...) -> None:
+    async def _play_earcon(
+        self, pcm: bytes, *, sample_rate: int = ..., dictation: bool = ...
+    ) -> None:
         raise NotImplementedError
 
     def _playback_confirmed(self, result: object) -> bool:
@@ -364,7 +385,12 @@ class SpeechPipelineHostState:
     def _schedule_dictation_warmup(self, provider: Any=...) -> None:
         raise NotImplementedError
 
-    async def _set_turn_state(self, new_state: TurnTakingState, *, only_from: TurnTakingState | None=...) -> None:
+    async def _set_turn_state(
+        self,
+        new_state: TurnTakingState,
+        *,
+        only_from: TurnTakingState | None = ...,
+    ) -> None:
         raise NotImplementedError
 
     def _speech_trace(self) -> str:

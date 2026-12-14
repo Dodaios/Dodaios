@@ -896,13 +896,22 @@ class AudioPlayer:
         stream produces no clicks. For streaming TTS playback see
         ``play_chunks``, which keeps a persistent stream open.
         """
+        await self._play_one_shot(pcm, sample_rate, cue=False)
+
+    async def play_dictation_cue(self, pcm: bytes, *, sample_rate: int) -> None:
+        """A fully synthesized acknowledgement needs no inter-sentence reserve."""
+        await self._play_one_shot(pcm, sample_rate, cue=True)
+
+    async def _play_one_shot(
+        self, pcm: bytes, sample_rate: int | None, *, cue: bool
+    ) -> None:
+        submitted = time.monotonic() if cue else None
         output_generation = self.output_generation
         if self.output_muted:
             return
         if self._native_playback_poisoned():
             log.error("One-shot playback skipped: native audio worker is still wedged.")
             return
-        self._log_device_once()
         rate = sample_rate or self._sample_rate
         pcm = _apply_edge_fades(pcm, rate)
         async with self._get_play_lock():
@@ -915,15 +924,21 @@ class AudioPlayer:
                 )
                 return
             playback_generation = getattr(self, "_playback_generation", 0)
-            worker = asyncio.create_task(
-                asyncio.to_thread(
-                    self._play_blob,
-                    pcm,
-                    rate,
-                    playback_generation,
-                    output_generation,
+            if cue:
+                # The playback lock already serializes this player. Reserve
+                # capacity even when all default workers are doing disk I/O.
+                from anyio import CapacityLimiter
+                from anyio.to_thread import run_sync
+
+                work = run_sync(
+                    self._play_blob, pcm, rate, playback_generation, output_generation,
+                    submitted, limiter=CapacityLimiter(1),
                 )
-            )
+            else:
+                work = asyncio.to_thread(
+                    self._play_blob, pcm, rate, playback_generation, output_generation
+                )
+            worker = asyncio.create_task(work)
             try:
                 await asyncio.shield(worker)
             except asyncio.CancelledError:
@@ -956,8 +971,10 @@ class AudioPlayer:
     def _play_blob(
         self, pcm: bytes, source_rate: int, playback_generation: int,
         output_generation: int | None = None,
+        cue_submitted: float | None = None,
     ) -> None:
         """Sync: open, register, write, and close one cancellation-safe stream."""
+        self._log_device_once()
         arr = np.frombuffer(pcm, dtype=np.int16)
         if output_generation is None:
             output_generation = self.output_generation
@@ -980,7 +997,10 @@ class AudioPlayer:
                     self._unclean_stream = old_stream
                 raise _PlaybackSuperseded
 
-        stream, device_rate = self._open_output_stream(source_rate)
+        if cue_submitted is not None:
+            stream, device_rate = self._open_output_stream(source_rate, cue=True)
+        else:
+            stream, device_rate = self._open_output_stream(source_rate)
         with state_lock:
             superseded = (
                 getattr(self, "_playback_generation", 0) != playback_generation
@@ -1003,6 +1023,12 @@ class AudioPlayer:
         tail = np.zeros(_drain_tail_samples(stream, source_rate), dtype=np.int16)
         arr = np.concatenate([arr, tail])
         try:
+            if cue_submitted is not None:
+                delay_ms = (time.monotonic() - cue_submitted) * 1000
+                log.log(
+                    logging.WARNING if delay_ms >= 100 else logging.DEBUG,
+                    "Dictation cue reached the output stream in %.1f ms", delay_ms,
+                )
             self._write_samples(
                 stream,
                 arr,
@@ -1030,7 +1056,9 @@ class AudioPlayer:
                         self._unclean_stream = stream
 
     @topology.native_stream_operation()
-    def _open_output_stream(self, source_rate: int) -> tuple[sd.OutputStream, int]:
+    def _open_output_stream(
+        self, source_rate: int, *, cue: bool = False
+    ) -> tuple[sd.OutputStream, int]:
         """Open a persistent ``sd.OutputStream`` (float32 stereo or mono).
 
         Tries candidate rates (device default → 48 kHz → 44.1 kHz → source)
@@ -1132,7 +1160,9 @@ class AudioPlayer:
                         channels=stream_channels,
                         dtype="float32",
                         blocksize=0,
-                        latency=self._output_buffer_seconds(),
+                        # The entire dictation tone is ready in one write.
+                        # Keep the deep jitter buffer for all streamed speech.
+                        latency=0.04 if cue else self._output_buffer_seconds(),
                     )
                     topology.register_native_stream(stream)
                     try:
@@ -1153,6 +1183,11 @@ class AudioPlayer:
                 )
                 return stream, target_rate
             except _PortAudioError as exc:
+                if cue:
+                    # An endpoint may reject a small buffer. Give the usual
+                    # rate and device recovery path a chance before giving up.
+                    log.debug("Low-latency cue unavailable; using normal playback: %s", exc)
+                    return self._open_output_stream(source_rate)
                 last_exc = exc
                 if "-9997" not in str(exc) and "Invalid sample rate" not in str(exc):
                     if is_local_output_error(exc) and self.recover_output_device():

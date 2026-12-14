@@ -470,3 +470,98 @@ async def test_a_quiet_room_is_not_reported_as_a_silent_microphone(
     completed = next(e for e in events if isinstance(e, DictationCompleted))
     assert completed.outcome == "empty"
     assert not [e for e in events if isinstance(e, MicrophoneTrouble)]
+
+
+async def test_release_reads_the_last_piece_during_teardown_but_waits_to_deliver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closing, closed = asyncio.Event(), asyncio.Event()
+    reading, spoken = asyncio.Event(), asyncio.Event()
+
+    class SlowClose(_Mic):
+        async def __aexit__(self, *_exc: object) -> bool:
+            closing.set()
+            await closed.wait()
+            return False
+
+    class Observed(_Recognizer):
+        async def transcribe_pcm(self, pcm: bytes, language: str | None = None) -> Any:
+            reading.set()
+            return await super().transcribe_pcm(pcm, language)
+
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **kw: SlowClose(_loud(2), spoken))
+    recognizer = Observed("The last words.", "en")
+    pipe, events = _pipeline(recognizer)
+    task = asyncio.create_task(pipe._dictation_session())
+    try:
+        await asyncio.wait_for(spoken.wait(), 3)
+        pipe._dictation_stop_event.set()
+        await asyncio.wait_for(closing.wait(), 3)
+        await asyncio.wait_for(reading.wait(), 3)
+        assert not task.done()
+        assert [type(event) for event in events] == [DictationCaptureReady]
+    finally:
+        closed.set()
+        await asyncio.wait_for(task, 5)
+    assert recognizer.calls == 1
+    assert [type(event) for event in events] == [
+        DictationCaptureReady, DictationTranscribing, DictationTranscript, DictationCompleted
+    ]
+
+
+async def test_cancelling_a_release_retires_recognition_and_never_delivers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closing, reading, retired, spoken = (asyncio.Event() for _ in range(4))
+
+    class SlowClose(_Mic):
+        async def __aexit__(self, *_exc: object) -> bool:
+            closing.set()
+            await asyncio.Event().wait()
+            return False
+
+    class Pending(_Recognizer):
+        async def transcribe_pcm(self, pcm: bytes, language: str | None = None) -> Any:
+            reading.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                retired.set()
+
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **kw: SlowClose(_loud(2), spoken))
+    pipe, events = _pipeline(Pending("never delivered", "en"))
+    task = asyncio.create_task(pipe._dictation_session())
+    try:
+        await asyncio.wait_for(spoken.wait(), 3)
+        pipe._dictation_stop_event.set()
+        await asyncio.wait_for(closing.wait(), 3)
+        await asyncio.wait_for(reading.wait(), 3)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 3)
+    assert retired.is_set()
+    assert [type(event) for event in events] == [DictationCaptureReady, DictationCompleted]
+
+
+async def test_optional_voice_activity_model_never_holds_the_final_words(monkeypatch):
+    from dodaios.dictation import speech_map
+
+    warming = asyncio.Event()
+    retired = asyncio.Event()
+
+    async def blocked():
+        warming.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            retired.set()
+
+    monkeypatch.setattr(speech_map, "warm_speech_model", blocked)
+    recognizer = _Recognizer("Release the last words.", "en")
+    pipe, events = _pipeline(recognizer)
+    await asyncio.wait_for(_dictate(monkeypatch, pipe, _loud(0.7)), 4)
+    assert warming.is_set() and retired.is_set()
+    results = [e.text for e in events if isinstance(e, DictationTranscript) and e.is_final]
+    assert results == ["Release the last words."]
+    assert len([event for event in events if isinstance(event, DictationCompleted)]) == 1

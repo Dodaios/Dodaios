@@ -359,6 +359,7 @@ class OrbBusBridge:
         # late partial transcript cannot drag the bar back to the mic look.
         self._dictation_transcribing = False
         self._dictation_standdown_task: asyncio.Task | None = None
+        self._dictation_boundary_ns = 0
         # Expiring fail-safe, armed on DictationStarted and cancelled on
         # DictationCompleted. If the completion event never arrives (a crashed
         # session, a dropped subscriber) the bar would otherwise stay lit
@@ -1341,6 +1342,24 @@ class OrbBusBridge:
         except Exception as exc:  # noqa: BLE001
             log.debug("OrbBridge dictation fallback show suppressed: %s", exc)
 
+    def _stale_dictation(self, event: Any, *, boundary: bool = False) -> bool:
+        """Ignore events queued before the most recent start or completion.
+
+        Bus deliveries can overlap. A wall clock adjustment must never lock
+        out future turns, so discard a boundary that now lies in the future.
+        """
+        stamp = getattr(event, "timestamp_ns", 0)
+        if not stamp:
+            return False
+        previous = getattr(self, "_dictation_boundary_ns", 0)
+        if stamp < previous:
+            if previous <= time.time_ns():
+                return True
+            self._dictation_boundary_ns = 0
+        if boundary:
+            self._dictation_boundary_ns = stamp
+        return False
+
     async def _on_dictation_started(self, event: DictationStarted) -> None:
         """The dictation key went down — raise the bar NOW.
 
@@ -1364,6 +1383,8 @@ class OrbBusBridge:
         released by ``VoiceBootStatus`` stores the mode and stays withdrawn,
         exactly as it does for a wake word (AP-26).
         """
+        if self._stale_dictation(event, boundary=True):
+            return
         # A dictation beside a live call takes the surface over too: the
         # pipeline holds the call's input meanwhile, so the bar shows what is
         # actually listening, and the completion hands the call's look back.
@@ -1398,9 +1419,8 @@ class OrbBusBridge:
         A live voice session ALWAYS wins: dictation cannot start while one is
         running, but a race at the boundary must not repaint a real turn.
 
-        The reveal itself belongs to ``_on_dictation_started``; this handler
-        only re-asserts the recording look for a dictation that is genuinely
-        still recording. Once ``DictationTranscribing`` has arrived it must NOT
+        The start event owns the reveal. Only a missing start warrants
+        another reveal. Once ``DictationTranscribing`` has arrived it must NOT
         drag the bar back to the mic look — a final partial can land after the
         key is released.
 
@@ -1408,24 +1428,23 @@ class OrbBusBridge:
         ``_last_state``) so the four dictation handlers can never disagree about
         who owns the bar.
         """
-        if self._voice_session_active and not self._dictation_active:
+        if self._stale_dictation(event) or (
+            self._voice_session_active and not self._dictation_active
+        ):
             return
         if getattr(event, "is_final", False):
             # The completion handler owns the end of a dictation — it knows the
             # outcome and whether anything needs saying.
             return
         text = (event.text or "").strip()
-        if not self._dictation_transcribing:
+        if not self._dictation_active:
+            # Recover a lost start, but never queue a native reveal per word.
             self._show_dictation_mode("dictate")
-            if not self._dictation_active:
-                # A transcript with no preceding DictationStarted (an older
-                # pipeline, a lost event): this reveal has to arm the fail-safe
-                # itself, or a lane opened here would have nothing bounding it.
-                self._dictation_active = True
-                self._arm_dictation_failsafe()
+            self._dictation_active = True
+            self._arm_dictation_failsafe()
         self._show_listening_transcript(text)
 
-    async def _on_dictation_transcribing(self, _event: DictationTranscribing) -> None:
+    async def _on_dictation_transcribing(self, event: DictationTranscribing) -> None:
         """Recording stopped, the transcription is running — show the work.
 
         The mic feed has ended here, so leaving the equalizer up would claim the
@@ -1433,7 +1452,7 @@ class OrbBusBridge:
         ``dictate_transcribing`` mode renders the orbital core instead, and
         keeps the click surface inert exactly like the recording mode does.
         """
-        if not self._dictation_active:
+        if not self._dictation_active or self._stale_dictation(event):
             return
         self._dictation_transcribing = True
         self._show_dictation_mode("dictate_transcribing")
@@ -1465,7 +1484,9 @@ class OrbBusBridge:
           when there is one, and briefly when there is not: a dictation that
           vanishes in silence is indistinguishable from a dead shortcut.
         """
-        if not getattr(self, "_dictation_active", False):
+        if self._stale_dictation(event, boundary=True) or not getattr(
+            self, "_dictation_active", False
+        ):
             return
         self._dictation_active = False
         self._dictation_transcribing = False
@@ -1478,7 +1499,17 @@ class OrbBusBridge:
         # words are already in the field the user is looking at, and a bubble
         # raised for one frame before the stand-down clears it is a flicker,
         # not a receipt.
-        self._show_listening_transcript("" if quiet else (detail or (event.text or "").strip()))
+        if quiet:
+            # The words have landed. Do not enqueue a zero-delay timer behind
+            # other subscribers while the last working frame stays on screen.
+            self._cancel_dictation_standdown()
+            self._show_listening_transcript("")
+            if self._voice_session_active:
+                self._restore_voice_surface()
+            else:
+                self._idle_after_dictation()
+            return
+        self._show_listening_transcript(detail or (event.text or "").strip())
         if self._voice_session_active:
             # The dictation ran beside a live call: hand the surface back to
             # the call's own look instead of standing it down to idle. The
@@ -1486,7 +1517,7 @@ class OrbBusBridge:
             # dwell, which also clears a sentence shown here.
             if arrived:
                 self._restore_voice_surface()
-                delay = 0.0 if quiet else DICTATION_OUTCOME_DWELL_S
+                delay = DICTATION_OUTCOME_DWELL_S
             else:
                 self._show_notice_mode()
                 delay = (
@@ -1503,9 +1534,8 @@ class OrbBusBridge:
             # sentence came with it, the stand-down is merely deferred so the
             # surfaces that can render it keep it up long enough to read; the
             # bar itself is already back at rest either way.
-            delay = 0.0 if quiet else DICTATION_OUTCOME_DWELL_S
-            if not quiet:
-                self._rest_surface()
+            delay = DICTATION_OUTCOME_DWELL_S
+            self._rest_surface()
         else:
             self._show_notice_mode()
             delay = (
@@ -1569,6 +1599,8 @@ class OrbBusBridge:
                 "OrbBridge: refusal %r left the running dictation untouched.",
                 reason,
             )
+            return
+        if self._stale_dictation(event, boundary=True):
             return
         # Nothing is recording: a refusal means the session never opened. Drop
         # the lane's latches and both of its timers so a stale one can neither
@@ -1645,6 +1677,21 @@ class OrbBusBridge:
             return "think"
         return "idle"
 
+    def _idle_after_dictation(self) -> None:
+        """Reset the mode and visibility in one command on a native bar.
+
+        A temporary hide (for example during an expanded chat) keeps the
+        previous mode. A completed recording must not survive the next reveal.
+        The native bar's idle mode already implements the persistence setting.
+        """
+        if self._hides_when_idle() and getattr(self._orb, "_persistent", None) is not False:
+            try:
+                self._orb.hide()
+            except Exception as exc:  # noqa: BLE001 — cosmetic only
+                log.debug("OrbBridge dictation hide suppressed: %s", exc)
+        else:
+            self._rest_surface()
+
     def _schedule_notice_standdown(self, delay_s: float) -> None:
         """Clear a notice after its dwell and put the surface back where it was.
 
@@ -1673,8 +1720,8 @@ class OrbBusBridge:
             self._show_listening_transcript("")
             restore = self._current_voice_mode() if self._voice_session_active else "idle"
             try:
-                if restore == "idle" and self._hides_when_idle():
-                    self._orb.hide()
+                if restore == "idle":
+                    self._idle_after_dictation()
                 else:
                     self._orb.show(mode=restore)
             except Exception as exc:  # noqa: BLE001
@@ -1736,13 +1783,7 @@ class OrbBusBridge:
             # IDLE, and a stale state left by a missed edge is exactly the
             # situation this fail-safe exists for.
             self._show_listening_transcript("")
-            try:
-                if self._hides_when_idle():
-                    self._orb.hide()
-                else:
-                    self._orb.show(mode="idle")
-            except Exception as exc:  # noqa: BLE001
-                log.debug("OrbBridge dictation fail-safe repaint suppressed: %s", exc)
+            self._idle_after_dictation()
 
         self._dictation_failsafe_task = asyncio.create_task(
             _expire(), name="orb-dictation-failsafe"
@@ -1765,13 +1806,7 @@ class OrbBusBridge:
             if self._dictation_active or self._voice_session_active:
                 return
             self._show_listening_transcript("")
-            try:
-                if self._hides_when_idle():
-                    self._orb.hide()
-                else:
-                    self._orb.show(mode="idle")
-            except Exception as exc:  # noqa: BLE001
-                log.debug("OrbBridge dictation idle repaint suppressed: %s", exc)
+            self._idle_after_dictation()
 
         self._dictation_standdown_task = asyncio.create_task(
             _standdown(), name="orb-dictation-standdown"

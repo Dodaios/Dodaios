@@ -612,7 +612,9 @@ class Take:
 
         async def _load() -> None:
             try:
-                await asyncio.to_thread(loader)
+                from dodaios.dictation.recognition_io import run_recognizer_setup
+
+                await run_recognizer_setup(loader)
             except Exception as exc:  # noqa: BLE001 - the first piece reports it properly
                 log.debug("dictation recognizer warm-up failed: %s", exc)
 

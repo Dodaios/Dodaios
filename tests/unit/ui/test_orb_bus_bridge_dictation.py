@@ -266,12 +266,8 @@ async def test_completion_stands_the_bar_down_and_closes_it() -> None:
     assert bridge._dictation_active is False
     assert bridge._dictation_transcribing is False
 
-    # Run the stand-down without waiting out its real dwell.
-    task = bridge._dictation_standdown_task
-    assert task is not None
-    bridge._schedule_dictation_standdown(0.0)
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
+    # The receipt is quiet. Even a single event loop turn can take seconds.
+    assert bridge._dictation_standdown_task is None
     assert ("hide", None) in orb.calls
     await _quiesce(bridge)
 
@@ -282,13 +278,9 @@ async def test_a_persistent_bar_repaints_idle_instead_of_being_withdrawn() -> No
     orb = _FakeOrb()
     bridge = _bridge(orb, hide_on_idle=False)
     await bridge._on_dictation_started(DictationStarted(target="insert"))
-    await bridge._on_dictation_completed(DictationCompleted(text="hi", outcome="inserted"))
     orb.calls.clear()
-
-    bridge._schedule_dictation_standdown(0.0)
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-
+    await bridge._on_dictation_completed(DictationCompleted(text="hi", outcome="inserted"))
+    assert bridge._dictation_standdown_task is None
     assert ("hide", None) not in orb.calls
     assert orb.modes == ["idle"]
     await _quiesce(bridge)
@@ -403,7 +395,9 @@ async def test_a_new_dictation_cancels_the_previous_stand_down() -> None:
     orb = _FakeOrb()
     bridge = _bridge(orb)
     await bridge._on_dictation_started(DictationStarted(target="insert"))
-    await bridge._on_dictation_completed(DictationCompleted(text="hi", outcome="inserted"))
+    await bridge._on_dictation_completed(
+        DictationCompleted(text="hi", outcome="paste_sent", detail="Paste sent")
+    )
     first = bridge._dictation_standdown_task
     assert first is not None
 
@@ -618,4 +612,40 @@ async def test_a_real_refusal_still_reaches_the_user() -> None:
 
     assert orb.modes == ["notice"]
     assert ("transcript", "A voice conversation is running.") in orb.calls
+    await _quiesce(bridge)
+
+
+async def test_word_updates_do_not_reveal_again_or_revive_a_finished_recording() -> None:
+    from dodaios.core.events import DictationRefused
+
+    orb = _FakeOrb()
+    bridge = _bridge(orb)
+    await bridge._on_dictation_started(DictationStarted(timestamp_ns=10))
+    for stamp in range(11, 51):
+        await bridge._on_dictation_transcript(
+            DictationTranscript(text="still speaking", timestamp_ns=stamp)
+        )
+    assert orb.modes == ["dictate"]
+    await bridge._on_dictation_completed(DictationCompleted(outcome="inserted", timestamp_ns=60))
+    await bridge._on_dictation_transcript(DictationTranscript(text="late", timestamp_ns=55))
+    await bridge._on_dictation_started(DictationStarted(timestamp_ns=10))
+    assert not bridge._dictation_active
+    assert orb.modes == ["dictate"]
+    assert ("transcript", "late") not in orb.calls
+    await bridge._on_dictation_started(DictationStarted(timestamp_ns=70))
+    await bridge._on_dictation_transcribing(DictationTranscribing(timestamp_ns=59))
+    await bridge._on_dictation_refused(DictationRefused(reason="no_stt", timestamp_ns=58))
+    await bridge._on_dictation_completed(DictationCompleted(outcome="inserted", timestamp_ns=60))
+    assert bridge._dictation_active and not bridge._dictation_transcribing
+    await _quiesce(bridge)
+
+
+async def test_clock_adjustment_does_not_strand_a_recording(monkeypatch) -> None:
+    orb = _FakeOrb()
+    bridge = _bridge(orb)
+    await bridge._on_dictation_started(DictationStarted(timestamp_ns=500))
+    monkeypatch.setattr(bridge_mod.time, "time_ns", lambda: 100)
+    await bridge._on_dictation_completed(DictationCompleted(outcome="inserted", timestamp_ns=90))
+    assert not bridge._dictation_active
+    assert ("hide", None) in orb.calls
     await _quiesce(bridge)

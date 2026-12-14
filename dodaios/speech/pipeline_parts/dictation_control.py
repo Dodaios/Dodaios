@@ -454,15 +454,17 @@ class DictationControlMixin(_HostBase):
                 source_layer="speech.dictation", target=self._dictation_target
             )
         )
-        self._dictation_task = loop.create_task(
-            self._dictation_session(), name="dictation"
-        )
         # A solo hold key starts on approval (``_on_dictate_early``): the hold
         # may still turn out to be a shortcut, and a shortcut must not beep.
         # Its cue waits for the confirmation in ``_on_dictate_press``.
         self._dictation_cue_owed = bool(getattr(self, "_dictate_early_pending", False))
         if not self._dictation_cue_owed:
             self._dictation_cue("start")
+        # Enqueue the confirmation ahead of capture setup. The microphone
+        # and sound remain independent and never wait for each other.
+        self._dictation_task = loop.create_task(
+            self._dictation_session(), name="dictation"
+        )
         if beside_call:
             self._dictation_task.add_done_callback(self._on_beside_call_dictation_done)
         _pl.log.info(
@@ -498,7 +500,9 @@ class DictationControlMixin(_HostBase):
         if pending is None:
             pending = set()
             self._dictation_cue_tasks = pending
-        task = loop.create_task(self._play_earcon(pcm), name=f"dictation-cue-{kind}")
+        task = loop.create_task(
+            self._play_earcon(pcm, dictation=True), name=f"dictation-cue-{kind}"
+        )
         pending.add(task)
         task.add_done_callback(pending.discard)
 
@@ -1054,7 +1058,9 @@ class DictationControlMixin(_HostBase):
         async def _warm() -> None:
             started = time.monotonic()
             try:
-                await asyncio.to_thread(warm)
+                from dodaios.dictation.recognition_io import run_recognizer_setup
+
+                await run_recognizer_setup(warm)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the first press loads it instead
