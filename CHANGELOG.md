@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [7.1.0] — 2026-12-14
+
 ### Added
 
 - Jump between your own messages in a coding thread with the prompt rail: one line per message at the conversation's edge, a preview of the message and its answer on hover, and a click or arrow keys to scroll there. It works the same for every coding-agent runner (#2523)
