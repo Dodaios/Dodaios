@@ -1,3 +1,11 @@
+/* Prevent Monaco's default built-in `vs` light (#ffffff) theme from ever flashing before our theme applies. */
+.monaco-editor,
+.monaco-editor .monaco-editor-background,
+.monaco-editor .margin,
+.monaco-diff-editor {
+  background-color: hsl(var(--background));
+}
+
 /* Gutter markers against the last commit (see lineDiff.ts), in theme colours. */
 .monaco-editor .jarvis-gutter-added,
 .monaco-editor .jarvis-gutter-modified {
@@ -23,6 +31,37 @@
 }
 .monaco-editor .jarvis-gutter-deleted-below::before {
   bottom: -4px;
+}
+
+/* Inline diff highlights inside the editable File tab editor (VS Code-like red/green changes). */
+.monaco-editor .jarvis-diff-added-line {
+  background: hsl(var(--success) / 0.14);
+}
+.monaco-editor .jarvis-diff-deleted-zone {
+  background: hsl(var(--destructive) / 0.13);
+  border-left: 3px solid hsl(var(--destructive) / 0.8);
+  color: hsl(var(--destructive));
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 20px;
+  overflow: hidden;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.monaco-editor .jarvis-diff-deleted-row {
+  position: relative;
+  height: 20px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.monaco-editor .jarvis-diff-deleted-sign {
+  position: absolute;
+  left: -18px;
+  width: 14px;
+  text-align: center;
+  opacity: 0.85;
+  user-select: none;
 }
 
 /* The diff overview's "you are here" box. Monaco fills the whole 30 px column

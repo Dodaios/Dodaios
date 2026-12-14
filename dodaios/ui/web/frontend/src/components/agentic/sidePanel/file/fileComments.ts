@@ -40,10 +40,11 @@ export function normalizeCommentFileKey(path: string): string {
   return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-/** `L65` for a single line, `L65–L72` for a multi-line range. */
+/** `L65` for a single line, `L65–L72` for a multi-line range, or `diff` for unplaced lines. */
 export function formatLineRange(startLine: number, endLine: number, side: "new" | "old" = "new"): string {
   const lo = Math.min(startLine, endLine);
   const hi = Math.max(startLine, endLine);
+  if (lo <= 0 && hi <= 0) return side === "old" ? "diff (−)" : "diff";
   const range = lo === hi ? `L${lo}` : `L${lo}–L${hi}`;
   return side === "old" ? `${range} (−)` : range;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DiffFile } from "@/components/agentchat/toolDiff";
-import { UNPLACED_HUNK_HEADER, editHunks, expandFullFileHunks } from "./editHunks";
+import { UNPLACED_HUNK_HEADER, editHunks, expandFullFileHunks, extractEditorDiff } from "./editHunks";
 
 const edit = (lines: DiffFile["lines"]): DiffFile => ({
   path: "a.py", lines, added: 0, removed: 0, created: false, truncated: 0,
@@ -88,5 +88,43 @@ describe("expandFullFileHunks", () => {
   it("falls back to the original hunks when a hunk is unplaced", () => {
     const raw = [{ header: UNPLACED_HUNK_HEADER, lines: [{ kind: "add" as const, text: "x", old_no: null, new_no: null }] }];
     expect(expandFullFileHunks(raw, "other\n")).toBe(raw);
+  });
+});
+
+describe("extractEditorDiff", () => {
+  it("extracts added lines, anchored deleted blocks, and the first changed line", () => {
+    const overlay = extractEditorDiff([
+      {
+        header: "@@ -1,3 +1,3 @@",
+        lines: [
+          { kind: "ctx", text: "one", old_no: 1, new_no: 1 },
+          { kind: "del", text: "old_two", old_no: 2, new_no: null },
+          { kind: "add", text: "NEW_TWO", old_no: null, new_no: 2 },
+          { kind: "ctx", text: "three", old_no: 3, new_no: 3 },
+        ],
+      },
+    ]);
+    expect(overlay).toEqual({
+      addedLines: [2],
+      deletedBlocks: [{ afterLineNumber: 1, lines: ["old_two"] }],
+      firstChangedLine: 1,
+    });
+  });
+
+  it("anchors top-of-file deletions at line 0", () => {
+    const overlay = extractEditorDiff([
+      {
+        header: "@@ -1,2 +1,1 @@",
+        lines: [
+          { kind: "del", text: "removed_first", old_no: 1, new_no: null },
+          { kind: "ctx", text: "kept", old_no: 2, new_no: 1 },
+        ],
+      },
+    ]);
+    expect(overlay).toEqual({
+      addedLines: [],
+      deletedBlocks: [{ afterLineNumber: 0, lines: ["removed_first"] }],
+      firstChangedLine: 1,
+    });
   });
 });

@@ -40,10 +40,12 @@ describe("fileComments store and formatter", () => {
     expect(useFileCommentsStore.getState().byTarget.s1).toBeUndefined();
   });
 
-  it("formats single-line, multi-line, and deleted-line ranges", () => {
+  it("formats single-line, multi-line, deleted-line, and unplaced diff ranges", () => {
     expect(formatLineRange(5, 5)).toBe("L5");
     expect(formatLineRange(10, 14)).toBe("L10–L14");
     expect(formatLineRange(8, 8, "old")).toBe("L8 (−)");
+    expect(formatLineRange(0, 0)).toBe("diff");
+    expect(formatLineRange(0, 0, "old")).toBe("diff (−)");
   });
 
   it("formats staged comments into a clean structured prompt block", () => {

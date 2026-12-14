@@ -1,0 +1,378 @@
+import {
+  fetchHeadText,
+  loadTextFile,
+  openOutsideFile,
+  type OpenedPath,
+  type TextFile,
+} from "./editorApi";
+import { viewKindOf } from "./fileKinds";
+import {
+  fetchFileDiff,
+  fetchFolderFileDiff,
+  type FileDiff,
+} from "@/components/agentic/sidePanel/explorer/explorerApi";
+import { resolveChatPath } from "@/components/agentic/threads/openPathBeside";
+import { absoluteFilePath, type SideFile } from "@/store/sideFile";
+
+/** Max entries per LRU cache so memory stays bounded across long sessions. */
+const MAX_CACHE_ENTRIES = 64;
+
+/**
+ * If a hover-prefetch finished within this window, an immediate click reuses
+ * the result without firing a redundant back-to-back request. Older hits still
+ * render synchronously on frame 0 and quietly revalidate in the background.
+ */
+export const FRESH_PREFETCH_MS = 1500;
+
+interface CacheEntry<T> {
+  value: T;
+  fetchedAt: number;
+}
+
+const textCache = new Map<string, CacheEntry<TextFile>>();
+const inFlightText = new Map<string, Promise<TextFile>>();
+
+const grantCache = new Map<string, CacheEntry<{ target: OpenedPath; absolute: string }>>();
+const inFlightGrant = new Map<string, Promise<{ target: OpenedPath; absolute: string }>>();
+
+const diffCache = new Map<string, CacheEntry<FileDiff | null>>();
+const inFlightDiff = new Map<string, Promise<FileDiff | null>>();
+
+const headTextCache = new Map<string, CacheEntry<string | null>>();
+const inFlightHeadText = new Map<string, Promise<string | null>>();
+
+function lruSet<T>(map: Map<string, T>, key: string, value: T): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function normalizePath(path: string): string {
+  return path.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function isAbsolutePath(path: string): boolean {
+  return /^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(path.trim());
+}
+
+/** True when `absolute` sits inside `folder` (case-insensitive on Windows drive paths). */
+export function isInsideFolderPath(absolute: string, folder: string): boolean {
+  const clean = normalizePath(absolute);
+  const root = normalizePath(folder);
+  if (!clean || !root) return false;
+  const fold = /^[a-z]:\//i.test(clean) || /^[a-z]:\//i.test(root);
+  return (fold ? clean.toLowerCase() : clean).startsWith(`${fold ? root.toLowerCase() : root}/`);
+}
+
+/**
+ * Compute the workspace-relative POSIX path for `absolute` when it lies inside
+ * `workspacePath`, or null otherwise. Lets callers read workspace files in 1
+ * roundtrip directly via `/text-file` instead of serializing `/outside-files`.
+ */
+export function workspaceRelativePath(absolute: string, workspacePath: string | null | undefined): string | null {
+  if (!workspacePath) return null;
+  const clean = normalizePath(absolute);
+  const root = normalizePath(workspacePath);
+  if (!clean || !root || !isInsideFolderPath(clean, root)) return null;
+  const relative = clean.slice(root.length + 1);
+  if (!relative || relative.split("/").some((segment) => segment === "..")) return null;
+  return relative;
+}
+
+const textKey = (workspaceId: string, path: string) => `${workspaceId}\0${path.replace(/\\/g, "/")}`;
+const grantKey = (workspaceId: string, requested: string) => `${workspaceId}\0${normalizePath(requested)}`;
+const headKey = (workspaceId: string, path: string, ref = "") => `${workspaceId}\0${path.replace(/\\/g, "/")}\0${ref}`;
+
+export function diffCacheKey(
+  workspaceId: string,
+  pathOrAbsolute: string,
+  file: Pick<SideFile, "commits" | "sinceMs">,
+): string {
+  return `${workspaceId}\0${normalizePath(pathOrAbsolute)}\0${(file.commits ?? []).join(",")}\0${file.sinceMs ?? ""}`;
+}
+
+export function peekCachedTextFile(workspaceId: string, path: string): CacheEntry<TextFile> | null {
+  const entry = textCache.get(textKey(workspaceId, path));
+  return entry ?? null;
+}
+
+export function seedCachedTextFile(workspaceId: string, path: string, file: TextFile): void {
+  const key = textKey(workspaceId, path);
+  lruSet(textCache, key, { value: file, fetchedAt: Date.now() });
+  // A save changes git diff and head-vs-disk status for this path.
+  const norm = normalizePath(path).toLowerCase();
+  for (const existing of [...diffCache.keys()]) {
+    if (existing.toLowerCase().includes(norm)) diffCache.delete(existing);
+  }
+}
+
+export function loadTextFileCached(
+  workspaceId: string,
+  path: string,
+  { force = false }: { force?: boolean } = {},
+): Promise<TextFile> {
+  const key = textKey(workspaceId, path);
+  if (!force) {
+    const cached = textCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < FRESH_PREFETCH_MS) {
+      return Promise.resolve(cached.value);
+    }
+    const existing = inFlightText.get(key);
+    if (existing) return existing;
+  }
+  const req = loadTextFile(workspaceId, path)
+    .then((file) => {
+      lruSet(textCache, key, { value: file, fetchedAt: Date.now() });
+      return file;
+    })
+    .finally(() => {
+      if (inFlightText.get(key) === req) inFlightText.delete(key);
+    });
+  inFlightText.set(key, req);
+  return req;
+}
+
+export function peekCachedGrant(
+  workspaceId: string,
+  requested: string,
+): CacheEntry<{ target: OpenedPath; absolute: string }> | null {
+  return grantCache.get(grantKey(workspaceId, requested)) ?? null;
+}
+
+export function resolveGrantedPathCached(
+  workspaceId: string,
+  file: Pick<SideFile, "path" | "folder" | "folders" | "fromChat">,
+  requested: string,
+  { force = false }: { force?: boolean } = {},
+): Promise<{ target: OpenedPath; absolute: string }> {
+  const key = grantKey(workspaceId, requested);
+  if (!force) {
+    const cached = grantCache.get(key);
+    if (cached) return Promise.resolve(cached.value);
+    const existing = inFlightGrant.get(key);
+    if (existing) return existing;
+  }
+  const req = (async () => {
+    const resolved = file.fromChat
+      ? await resolveChatPath(workspaceId, file.path, file.folder, file.folders)
+      : { target: await openOutsideFile(workspaceId, requested), absolute: requested };
+    lruSet(grantCache, key, { value: resolved, fetchedAt: Date.now() });
+    return resolved;
+  })().finally(() => {
+    if (inFlightGrant.get(key) === req) inFlightGrant.delete(key);
+  });
+  inFlightGrant.set(key, req);
+  return req;
+}
+
+export function peekCachedDiff(
+  workspaceId: string,
+  pathOrAbsolute: string,
+  file: Pick<SideFile, "commits" | "sinceMs">,
+): CacheEntry<FileDiff | null> | null {
+  return diffCache.get(diffCacheKey(workspaceId, pathOrAbsolute, file)) ?? null;
+}
+
+export function loadGitDiffCached(
+  workspaceId: string,
+  grantedPath: string | null,
+  absolute: string,
+  file: Pick<SideFile, "folder" | "folders" | "commits" | "sinceMs">,
+  { force = false }: { force?: boolean } = {},
+): Promise<FileDiff | null> {
+  const key = diffCacheKey(workspaceId, grantedPath || absolute, file);
+  if (!force) {
+    const cached = diffCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < FRESH_PREFETCH_MS) {
+      return Promise.resolve(cached.value);
+    }
+    const existing = inFlightDiff.get(key);
+    if (existing) return existing;
+  }
+  const options = { commits: file.commits, sinceMs: file.sinceMs };
+  const matchingFolder = [file.folder, ...(file.folders ?? [])].find((root) => root && isInsideFolderPath(absolute, root));
+  const req = (async () => {
+    try {
+      let diff: FileDiff;
+      if (grantedPath && !isAbsolutePath(grantedPath)) {
+        diff = await fetchFileDiff(workspaceId, grantedPath, options);
+      } else if (matchingFolder) {
+        diff = await fetchFolderFileDiff(matchingFolder, absolute, options);
+      } else {
+        return null;
+      }
+      const value = diff.hunks.length > 0 ? diff : null;
+      lruSet(diffCache, key, { value, fetchedAt: Date.now() });
+      return value;
+    } catch {
+      return null; // Git diff is best-effort; outside files or non-git folders open as plain files.
+    }
+  })().finally(() => {
+    if (inFlightDiff.get(key) === req) inFlightDiff.delete(key);
+  });
+  inFlightDiff.set(key, req);
+  return req;
+}
+
+export function peekCachedHeadText(workspaceId: string, path: string, ref = ""): CacheEntry<string | null> | null {
+  return headTextCache.get(headKey(workspaceId, path, ref)) ?? null;
+}
+
+export function fetchHeadTextCached(
+  workspaceId: string,
+  path: string,
+  ref = "",
+  { force = false }: { force?: boolean } = {},
+): Promise<string | null> {
+  const key = headKey(workspaceId, path, ref);
+  if (!force) {
+    const cached = headTextCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < FRESH_PREFETCH_MS) {
+      return Promise.resolve(cached.value);
+    }
+    const existing = inFlightHeadText.get(key);
+    if (existing) return existing;
+  }
+  const req = fetchHeadText(workspaceId, path, ref)
+    .then((text) => {
+      lruSet(headTextCache, key, { value: text, fetchedAt: Date.now() });
+      return text;
+    })
+    .finally(() => {
+      if (inFlightHeadText.get(key) === req) inFlightHeadText.delete(key);
+    });
+  inFlightHeadText.set(key, req);
+  return req;
+}
+
+export function invalidateFileCache(workspaceId: string, path: string, requested?: string): void {
+  textCache.delete(textKey(workspaceId, path));
+  if (requested) grantCache.delete(grantKey(workspaceId, requested));
+  headTextCache.delete(headKey(workspaceId, path));
+  const norm = normalizePath(path).toLowerCase();
+  const reqNorm = requested ? normalizePath(requested).toLowerCase() : "";
+  for (const key of [...diffCache.keys()]) {
+    const low = key.toLowerCase();
+    if (low.includes(norm) || (reqNorm && low.includes(reqNorm))) diffCache.delete(key);
+  }
+}
+
+export function clearFilePrefetchCaches(): void {
+  textCache.clear();
+  inFlightText.clear();
+  grantCache.clear();
+  inFlightGrant.clear();
+  diffCache.clear();
+  inFlightDiff.clear();
+  headTextCache.clear();
+  inFlightHeadText.clear();
+}
+
+// ---- Lazy chunk warmers (strictly off the boot critical path) ----------------
+
+let sideEditorWarmed = false;
+let codeEditorWarmed = false;
+let ideIdleScheduled = false;
+
+const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
+
+/** Preload the side File tab + Monaco runtime chunk so clicking a file opens in < 1 ms. */
+export function warmSideFileEditor(): void {
+  if (sideEditorWarmed || isTestEnv) return;
+  sideEditorWarmed = true;
+  void import("./monacoRuntime").catch(() => { sideEditorWarmed = false; /* best-effort preload; retry on next open */ });
+  void import("../sidePanel/file/FileTab").catch(() => { /* best-effort chunk preload */ });
+  void import("../sidePanel/file/FileEditor").catch(() => { /* best-effort chunk preload */ });
+}
+
+/** Preload CodeEditorStage + EditorSurface + Monaco runtime so Folder/Changes clicks are instant. */
+export function warmCodeEditor(): void {
+  if (codeEditorWarmed || isTestEnv) return;
+  codeEditorWarmed = true;
+  void import("./monacoRuntime").catch(() => { codeEditorWarmed = false; /* best-effort preload; retry on next open */ });
+  void import("./CodeEditorStage").catch(() => { /* best-effort chunk preload */ });
+  void import("./EditorSurface").catch(() => { /* best-effort chunk preload */ });
+}
+
+/**
+ * Schedule background preloading of the editor chunks once the IDE is idle.
+ * Never runs on boot: called only after the Agentic IDE mounts, delayed behind
+ * a timer + requestIdleCallback so startup latency stays untouched.
+ */
+export function scheduleIdeEditorWarmup(): () => void {
+  if (ideIdleScheduled || isTestEnv || typeof window === "undefined") return () => {};
+  ideIdleScheduled = true;
+  let idleId: number | null = null;
+  const run = () => {
+    warmSideFileEditor();
+    warmCodeEditor();
+  };
+  const timer = window.setTimeout(() => {
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (typeof ric === "function") {
+      idleId = ric(run, { timeout: 2000 });
+    } else {
+      run();
+    }
+  }, 1200);
+  return () => {
+    window.clearTimeout(timer);
+    if (idleId !== null) {
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      cic?.(idleId);
+    }
+  };
+}
+
+/** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */
+export function prefetchWorkspaceFile(
+  workspaceId: string | null | undefined,
+  path: string,
+  { withHead = false }: { withHead?: boolean } = {},
+): void {
+  if (!workspaceId || !path || isTestEnv) return;
+  warmCodeEditor();
+  if (viewKindOf(path)) return;
+  void loadTextFileCached(workspaceId, path).catch(() => { /* speculative hover prefetch; click handles errors */ });
+  if (withHead) void fetchHeadTextCached(workspaceId, path).catch(() => { /* speculative hover prefetch */ });
+}
+
+/** Hover-prefetch a file referenced in chat so opening it in the side File tab is instant. */
+export function prefetchSideFile(
+  workspaceId: string | null | undefined,
+  workspacePath: string | null | undefined,
+  file: Pick<SideFile, "path" | "folder" | "folders" | "fromChat" | "diff" | "commits" | "sinceMs" | "lookupGitDiff" | "preferGitDiff">,
+): void {
+  if (!workspaceId || !file.path || isTestEnv) return;
+  warmSideFileEditor();
+  const requested = absoluteFilePath(file.path, file.folder);
+  if (!requested) return;
+  const media = viewKindOf(requested.toLowerCase());
+  if (media && media !== "document") return;
+  const shouldLookupGitDiff = Boolean(
+    (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
+  );
+  const fastRelative = workspaceRelativePath(requested, workspacePath);
+  if (fastRelative) {
+    void loadTextFileCached(workspaceId, fastRelative).catch(() => { /* speculative hover prefetch */ });
+    if (shouldLookupGitDiff) {
+      void loadGitDiffCached(workspaceId, fastRelative, requested, file).catch(() => { /* speculative hover prefetch */ });
+    }
+    return;
+  }
+  void resolveGrantedPathCached(workspaceId, file, requested)
+    .then(({ target, absolute }) => {
+      if (target.kind !== "file") return;
+      const kind = viewKindOf(target.path.toLowerCase());
+      if (kind && kind !== "document") return;
+      void loadTextFileCached(workspaceId, target.path).catch(() => { /* speculative hover prefetch */ });
+      if (shouldLookupGitDiff) {
+        void loadGitDiffCached(workspaceId, target.path, absolute, file).catch(() => { /* speculative hover prefetch */ });
+      }
+    })
+    .catch(() => { /* speculative hover prefetch; click handles missing paths */ });
+}

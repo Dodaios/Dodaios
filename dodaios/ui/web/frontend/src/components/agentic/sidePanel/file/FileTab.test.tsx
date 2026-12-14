@@ -9,6 +9,7 @@ import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { useFileCommentsStore } from "./fileComments";
+import { clearFilePrefetchCaches } from "@/components/agentic/editor/filePrefetch";
 import { getDraft, setDraft } from "./fileDrafts";
 import { FileTab, fileLanguage } from "./FileTab";
 
@@ -44,6 +45,7 @@ const textFile = (text: string | null, over: Record<string, unknown> = {}) => ({
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  clearFilePrefetchCaches();
   editorProps.mockClear();
   useSideFileStore.setState({ file: null, nonce: 0 });
   useFileCommentsStore.setState({ byTarget: {}, focusNonce: {} });
@@ -144,14 +146,22 @@ describe("the side panel's File tab", () => {
     expect(getDraft("w1", "C:/demo/app.py")).toBeUndefined();
   });
 
-  it("opens a clicked edit on its change, numbered like the Changes view, and switches to the file", async () => {
+  it("opens a clicked edit directly in the editor with inline diff hunks, and lets you flip to Change view", async () => {
     fetchMock
       .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
       .mockResolvedValueOnce(answer(textFile("import os\nprint('new')\n")));
     act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff }));
     render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      diffHunks: [expect.objectContaining({
+        lines: [expect.objectContaining({ kind: "add", text: "print('new')", new_no: 2 })],
+      })],
+    }));
+    // Switching to Change renders the full continuous diff with the added line numbered.
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
     expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
-    // Once the file is read, the whole file renders continuously with the added line numbered.
     await waitFor(() => expect(screen.getByText("import os")).toBeTruthy());
     const row = screen.getByText("print('new')").closest("[data-kind]");
     expect(row?.getAttribute("data-kind")).toBe("add");
@@ -164,11 +174,11 @@ describe("the side panel's File tab", () => {
     expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
   });
 
-  it("says when the file cannot be read and still offers the change", async () => {
+  it("falls back to Change when the file cannot be read, and still offers File notice", async () => {
     fetchMock.mockResolvedValueOnce(answer({ detail: "That file is unavailable." }, 404));
     act(() => useSideFileStore.getState().show({ path: "C:/demo/gone.py", folder: "", diff }));
     render(<FileTab />);
-    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
+    await waitFor(() => expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change"));
     fireEvent.click(screen.getByRole("tab", { name: "File" }));
     await waitFor(() => expect(screen.getByText(/This file cannot be read/)).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Show the change" }));
@@ -205,7 +215,7 @@ describe("the side panel's File tab", () => {
     await waitFor(() => expect(screen.getByText(/This file is not text/)).toBeTruthy());
   });
 
-  it("opens a clicked chat file on Change when git reports modifications, and lets you flip to File", async () => {
+  it("opens a clicked chat file directly in File editor with git diff hunks, and lets you flip to Change", async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
       if (url.includes("/text-file?")) return answer(textFile("one\nTWO\nthree\n", { path: "src/app.py" }));
@@ -233,19 +243,22 @@ describe("the side panel's File tab", () => {
     });
     act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, { commits: ["1517ad4449"], sinceMs: 1_700_000_000_000 }));
     render(<FileTab />);
-    await screen.findByTestId("side-file-change");
-    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
-    expect(screen.getByText("two").closest("[data-kind]")?.getAttribute("data-kind")).toBe("del");
-    expect(screen.getByText("TWO").closest("[data-kind]")?.getAttribute("data-kind")).toBe("add");
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
     expect(screen.getByText("+1")).toBeTruthy();
     expect(screen.getByText("−1")).toBeTruthy();
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      diffHunks: [expect.objectContaining({ header: "@@ -1,3 +1,3 @@" })],
+    }));
     // Commit and turn-start hints travel to the backend diff route for landed changes.
     const diffUrl = fetchMock.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/diff?"));
     expect(diffUrl).toContain("commits=1517ad4449");
     expect(diffUrl).toContain("since_ms=1700000000000");
-    // Flipping to File shows the editable file.
-    fireEvent.click(screen.getByRole("tab", { name: "File" }));
-    await screen.findByTestId("side-file-editor");
+    // Flipping to Change shows the standalone diff view.
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
+    await screen.findByTestId("side-file-change");
+    expect(screen.getByText("two").closest("[data-kind]")?.getAttribute("data-kind")).toBe("del");
+    expect(screen.getByText("TWO").closest("[data-kind]")?.getAttribute("data-kind")).toBe("add");
   });
 
   it("stays on File with no Change tab when a clicked chat file is unchanged in git", async () => {
@@ -295,6 +308,8 @@ describe("the side panel's File tab", () => {
       .mockResolvedValueOnce(answer(textFile("top\nfirst_new\nmid\nsecond_new\n")));
     act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff: multi }));
     render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
     await waitFor(() => expect(screen.getByText("top")).toBeTruthy());
     expect(screen.getByText("mid")).toBeTruthy();
     expect(screen.getByText("first_new").closest("[data-kind]")?.getAttribute("data-new-line")).toBe("2");
@@ -331,6 +346,8 @@ describe("the side panel's File tab", () => {
     });
     act(() => openPathBeside("src/app.py", "C:/Repo"));
     render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
     await waitFor(() => expect(screen.getByText("line_1")).toBeTruthy());
     expect(screen.getByText("line_40")).toBeTruthy();
     const firstChanged = screen.getByText("line_25").closest("[data-kind]");
@@ -343,6 +360,8 @@ describe("the side panel's File tab", () => {
       .mockResolvedValueOnce(answer(textFile("import os\nprint('new')\n")));
     act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff }));
     render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
     await waitFor(() => expect(screen.getByText("import os")).toBeTruthy());
     const triggers = screen.getAllByTestId("diff-line-comment-trigger");
     fireEvent.mouseDown(triggers[1], { button: 0 });
@@ -360,6 +379,52 @@ describe("the side panel's File tab", () => {
       endLine: 2,
       comment: "Use logger instead of print",
     });
+  });
+
+  it("shows the blue comment indicator on unplaced diff hunks without line numbers", async () => {
+    const unplacedDiff: DiffFile[] = [{
+      path: "C:/demo/app.py", added: 1, removed: 1, created: false, truncated: 0,
+      lines: [
+        { kind: "del", text: "removed_line()" },
+        { kind: "add", text: "replaced_later_in_file()" },
+      ],
+    }];
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("completely_different_content()\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff: unplacedDiff }));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
+    await waitFor(() => expect(screen.getByText("replaced_later_in_file()")).toBeTruthy());
+    const triggers = screen.getAllByTestId("diff-line-comment-trigger");
+    expect(triggers).toHaveLength(2);
+    fireEvent.mouseDown(triggers[1], { button: 0 });
+    fireEvent.mouseUp(window);
+    const input = await screen.findByTestId("inline-comment-input");
+    fireEvent.change(input, { target: { value: "Check this unplaced line" } });
+    fireEvent.click(screen.getByTestId("inline-comment-submit"));
+    expect(await screen.findByTestId("inline-comment-card")).toBeTruthy();
+    expect(screen.getByText("Check this unplaced line")).toBeTruthy();
+  });
+
+  it("switches to the focused editable file at the clicked line when double-clicking in Change view", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("import os\nprint('new')\nreturn 0\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff }));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
+    await waitFor(() => expect(screen.getByText("print('new')")).toBeTruthy());
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
+    fireEvent.doubleClick(screen.getByText("print('new')"));
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      line: 2,
+      focusSeq: 1,
+    }));
   });
 
   it("prefers git diff over fallback tool diff when preferGitDiff is set, and falls back when git is unchanged", async () => {
@@ -398,7 +463,8 @@ describe("the side panel's File tab", () => {
     render(<FileTab />);
     await waitFor(() => expect(screen.getByText("+21")).toBeTruthy());
     expect(screen.getByText("−1")).toBeTruthy();
-    expect(screen.getByText("new full line")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
+    expect(await screen.findByText("new full line")).toBeTruthy();
 
     // When git reports no diff (e.g. unlanded external worktree), fallback tool diff stays visible.
     fetchMock.mockImplementation(async (url: string) => {
@@ -417,7 +483,46 @@ describe("the side panel's File tab", () => {
       preferGitDiff: true,
     }));
     await waitFor(() => expect(screen.getByText("+6")).toBeTruthy());
-    expect(screen.getByText("truncated")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Change" }));
+    expect(await screen.findByText("truncated")).toBeTruthy();
+  });
+
+  it("opens the editor immediately when text resolves without blocking on a slow git diff", async () => {
+    let resolveDiff!: (res: Response) => void;
+    const pendingDiff = new Promise<Response>((resolve) => { resolveDiff = resolve; });
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("/text-file?")) {
+        return Promise.resolve(answer(textFile("const x = 1;\n", { path: "src/fast.ts" })));
+      }
+      if (url.includes("/diff?")) return pendingDiff;
+      return Promise.resolve(answer({}, 404));
+    });
+    act(() => openPathBeside("src/fast.ts", "C:/Repo"));
+    render(<FileTab />);
+    // Editor is already visible and editable BEFORE git diff has returned!
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByText(/const x = 1;/)).toBeTruthy();
+    expect(screen.queryByText("+1")).toBeNull();
+    // Once git diff resolves, the diff stats and hunks stream into the already-open editor.
+    act(() => {
+      resolveDiff(answer({
+        workspace_id: "w1",
+        path: "src/fast.ts",
+        status: "modified",
+        binary: false,
+        added: 1,
+        removed: 0,
+        truncated: false,
+        hunks: [{
+          header: "@@ -1,0 +1,1 @@",
+          lines: [{ kind: "add", text: "const x = 1;", old_no: null, new_no: 1 }],
+        }],
+      }));
+    });
+    await waitFor(() => expect(screen.getByText("+1")).toBeTruthy());
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      diffHunks: [expect.objectContaining({ header: "@@ -1,0 +1,1 @@" })],
+    }));
   });
 });
 

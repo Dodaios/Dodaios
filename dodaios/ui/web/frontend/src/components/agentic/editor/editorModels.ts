@@ -10,11 +10,18 @@ import {
   putEditorBackup,
   type EditorBackup,
   fetchFileVersion,
-  fetchHeadText,
   loadTextFile,
   saveTextFile,
   type LineEnding,
+  type TextFile,
 } from "./editorApi";
+import {
+  fetchHeadTextCached,
+  loadTextFileCached,
+  peekCachedHeadText,
+  peekCachedTextFile,
+  seedCachedTextFile,
+} from "./filePrefetch";
 
 /**
  * The open files' text, held in the editor engine's models.
@@ -64,9 +71,11 @@ const store = () => useCodeEditorStore.getState();
 /** The engine's language id for a file name, `plaintext` when nothing claims it. */
 export function languageFor(path: string): string {
   if (!api) return "plaintext";
-  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const name = (path.split(/[\\/]/).pop() ?? path).toLowerCase();
   const dot = name.lastIndexOf(".");
   const extension = dot > 0 ? name.slice(dot) : "";
+  if (extension === ".toml") return "ini";
+  if (extension === ".jsonc") return "json";
   const languages = api.languages.getLanguages();
   const byName = languages.find((language) => language.filenames?.some((entry) => entry.toLowerCase() === name));
   if (byName) return byName.id;
@@ -97,6 +106,15 @@ function syncDirty(fileKey: string): void {
   if (dirty !== file.dirty) store().patchFile(fileKey, { dirty });
 }
 
+function forceTokenizeEntry(model: Monaco.editor.ITextModel, targetLine = 1): void {
+  if (model.isDisposed()) return;
+  const lineCount = model.getLineCount();
+  if (lineCount <= 0) return;
+  const endLine = Math.min(lineCount, Math.min(Math.max(200, targetLine + 140), 4000));
+  const tokenization = (model as unknown as { tokenization?: { forceTokenization?: (line: number) => void } }).tokenization;
+  tokenization?.forceTokenization?.(endLine);
+}
+
 function createEntry(
   fileKey: string,
   file: Pick<EditorFile, "workspaceId" | "path">,
@@ -108,6 +126,8 @@ function createEntry(
   // Text without a line break says nothing about its line ending; set it
   // before the saved marker is taken so a fresh load is never dirty.
   model.setEOL(eolSequence(eol));
+  // Synchronously tokenize visible lines right at creation so frame 0 is never uncolored white text.
+  forceTokenizeEntry(model, 1);
   const entry: Entry = {
     model,
     saved: saved ? model.getAlternativeVersionId() : -1,
@@ -278,6 +298,52 @@ function applyRestore(fileKey: string, diskVersion: string | null): void {
   syncDirty(fileKey);
 }
 
+function applyLoadedTextFile(fileKey: string, file: EditorFile, loaded: TextFile): void {
+  if (!store().files[fileKey]) return;
+  if (loaded.text === null) {
+    store().patchFile(fileKey, { status: loaded.too_large ? "too_large" : "binary", version: loaded.version });
+    return;
+  }
+  const existing = entries.get(fileKey);
+  if (existing) replaceFromDisk(existing, loaded.text, loaded.eol);
+  else createEntry(fileKey, file, loaded.text, loaded.eol, true);
+  store().patchFile(fileKey, {
+    status: "ready",
+    error: "",
+    version: loaded.version,
+    encoding: loaded.encoding,
+    eol: loaded.eol,
+    mixedEol: loaded.mixed_eol ?? false,
+    deleted: false,
+    conflict: null,
+    dirty: false,
+  });
+  applyRestore(fileKey, loaded.version);
+}
+
+/**
+ * Synchronously hydrate an editor file from the warm hover/SWR cache if present
+ * so Explorer clicks render fully syntax-colored on frame 0 with zero spinner.
+ * Returns true when hydrated synchronously.
+ */
+export function hydrateFileSync(fileKey: string): boolean {
+  const file = store().files[fileKey];
+  if (!file || !api || file.status !== "loading") return false;
+  const kind = viewKindOf(file.path);
+  if (kind) {
+    store().patchFile(fileKey, { status: kind });
+    return true;
+  }
+  const cached = peekCachedTextFile(file.workspaceId, file.path);
+  if (!cached) return false;
+  applyLoadedTextFile(fileKey, file, cached.value);
+  // Quietly verify disk version in the background if the cached copy is older than the hover window.
+  if (Date.now() - cached.fetchedAt >= 1500) {
+    void checkDisk(fileKey);
+  }
+  return true;
+}
+
 /** Load a file's text from disk into its model (or record why it cannot be edited). */
 export async function loadFile(fileKey: string): Promise<void> {
   const file = store().files[fileKey];
@@ -287,28 +353,16 @@ export async function loadFile(fileKey: string): Promise<void> {
     store().patchFile(fileKey, { status: kind });
     return;
   }
+  const cached = peekCachedTextFile(file.workspaceId, file.path);
+  if (cached && file.status === "loading") {
+    applyLoadedTextFile(fileKey, file, cached.value);
+    if (Date.now() - cached.fetchedAt < 1500) return;
+    void checkDisk(fileKey);
+    return;
+  }
   try {
-    const loaded = await loadTextFile(file.workspaceId, file.path);
-    if (!store().files[fileKey]) return;
-    if (loaded.text === null) {
-      store().patchFile(fileKey, { status: loaded.too_large ? "too_large" : "binary", version: loaded.version });
-      return;
-    }
-    const existing = entries.get(fileKey);
-    if (existing) replaceFromDisk(existing, loaded.text, loaded.eol);
-    else createEntry(fileKey, file, loaded.text, loaded.eol, true);
-    store().patchFile(fileKey, {
-      status: "ready",
-      error: "",
-      version: loaded.version,
-      encoding: loaded.encoding,
-      eol: loaded.eol,
-      mixedEol: loaded.mixed_eol ?? false,
-      deleted: false,
-      conflict: null,
-      dirty: false,
-    });
-    applyRestore(fileKey, loaded.version);
+    const loaded = await loadTextFileCached(file.workspaceId, file.path);
+    applyLoadedTextFile(fileKey, file, loaded);
   } catch (error) {
     if (!store().files[fileKey]) return;
     // A file deleted on disk (a deleted entry in Changes) opens as an empty
@@ -343,8 +397,8 @@ export function loadHead(fileKey: string): Promise<Monaco.editor.ITextModel | nu
       const base = store().diffBases[fileKey];
       // A file-to-file compare reads the other file from disk; any other diff asks git.
       text = base?.path
-        ? (await loadTextFile(file.workspaceId, base.path)).text
-        : await fetchHeadText(file.workspaceId, file.path, base?.ref);
+        ? (await loadTextFileCached(file.workspaceId, base.path)).text
+        : await fetchHeadTextCached(file.workspaceId, file.path, base?.ref);
     } catch (error) {
       toast((error as Error).message);
     }
@@ -355,6 +409,7 @@ export function loadHead(fileKey: string): Promise<Monaco.editor.ITextModel | nu
       return existing;
     }
     const model = api.editor.createModel(text ?? "", languageFor(file.path), uriFor(file.workspaceId, file.path, "jarvis-head"));
+    forceTokenizeEntry(model, 1);
     heads.set(fileKey, model);
     return model;
   })().finally(() => headLoads.delete(fileKey));
@@ -366,8 +421,10 @@ export function loadHead(fileKey: string): Promise<Monaco.editor.ITextModel | nu
 export async function loadHeadText(fileKey: string): Promise<string | null> {
   const file = store().files[fileKey];
   if (!file) return null;
+  const cached = peekCachedHeadText(file.workspaceId, file.path);
+  if (cached && Date.now() - cached.fetchedAt < 1500) return cached.value;
   try {
-    return await fetchHeadText(file.workspaceId, file.path);
+    return await fetchHeadTextCached(file.workspaceId, file.path);
   } catch {
     return null; // no markers is the honest answer when git cannot say
   }
@@ -400,6 +457,7 @@ export async function saveFile(
       encoding: encoding ?? file.encoding,
       create,
     });
+    seedCachedTextFile(file.workspaceId, file.path, { ...saved, text: entry.model.getValue() });
     entry.saved = sent;
     if (entry.model.getAlternativeVersionId() === sent) forgetBackup(fileKey);
     bumpEpoch(fileKey);

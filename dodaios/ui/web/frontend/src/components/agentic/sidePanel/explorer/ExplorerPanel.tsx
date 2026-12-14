@@ -19,6 +19,7 @@ import {
 import { setWorkspaceDragPaths } from "@/components/agentic/paneDrop";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { TrashUnavailableError } from "@/components/agentic/editor/editorApi";
+import { prefetchWorkspaceFile } from "@/components/agentic/editor/filePrefetch";
 import { forgetFileList } from "@/components/agentic/editor/QuickOpen";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { useCodeEditorStore, isUnder } from "@/store/codeEditor";
@@ -401,6 +402,7 @@ export function ExplorerPanel({ view }: { view: ExplorerView }) {
                       type="button"
                       draggable
                       onDragStart={(event) => startFileDrag(event, absolute(file.path))}
+                      onPointerEnter={() => !file.is_directory && prefetchWorkspaceFile(workspaceId, file.path, { withHead: true })}
                       onClick={() => !file.is_directory && editor.openFile(workspaceId, file.path, { mode: "diff" })}
                       onDoubleClick={() => !file.is_directory && editor.openFile(workspaceId, file.path, { mode: "diff", preview: false })}
                       data-testid="explorer-change-row"
@@ -1263,6 +1265,7 @@ function FileTree({
                   event.stopPropagation();
                   dropOn(event, folderFor(item.path));
                 }}
+                onPointerEnter={() => !item.is_directory && prefetchWorkspaceFile(workspaceId, item.path, { withHead: Boolean(change) })}
                 onClick={(event) => {
                   setFocused(item.path);
                   if (event.ctrlKey || event.metaKey) {

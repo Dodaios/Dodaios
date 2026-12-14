@@ -3,6 +3,7 @@ import { isSectionOnScreen } from "@/store/tiling";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { SEARCH_FOCUS_EVENT } from "@/components/agentic/sidePanel/search/searchFocusEvent";
+import { scheduleIdeEditorWarmup } from "./filePrefetch";
 
 const CodeEditorStage = lazy(() =>
   import("./CodeEditorStage").then((module) => ({ default: module.CodeEditorStage })),
@@ -32,10 +33,12 @@ export function CodeEditorHost({
         (state.visible && state.tabs.some((tab) => tab.workspaceId === workspaceId))),
   );
 
-  // Restore saved tabs / unsaved backups lazily for this workspace once per window.
+  // Restore saved tabs / unsaved backups lazily for this workspace once per window,
+  // and warm Monaco chunks during browser idle so the first file click opens instantaneously.
   useEffect(() => {
     if (!workspaceId) return;
     let alive = true;
+    const cancelWarmup = scheduleIdeEditorWarmup();
     void import("./editorPersistence")
       .then((module) => {
         if (alive) void module.restoreWorkspace(workspaceId);
@@ -45,6 +48,7 @@ export function CodeEditorHost({
       });
     return () => {
       alive = false;
+      cancelWarmup();
     };
   }, [workspaceId]);
 

@@ -186,6 +186,8 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
         <FileTab />
       </Suspense>
     ),
+    // Keep the long-lived Monaco instance and model cache alive across tab switches so reopening is < 1 ms.
+    keepAlive: true,
   },
 ];
 
