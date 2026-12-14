@@ -638,8 +638,30 @@ class Take:
         except RuntimeError:  # no running loop: the first piece loads the model
             return
         self._warm_task = task
+        if self._only_local() and self._on_partial is not None:
+            task.add_done_callback(self._preview_after_warmup)
 
     _warm_task: asyncio.Task[None] | None = None
+
+    def _only_local(self) -> bool:
+        return len(self._recognizers) == 1 and self._recognizers[0].on_device
+
+    def _preview_after_warmup(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and not self._closed and self._audio:
+            self._update_preview()
+
+    def _waiting_for_local(self) -> bool:
+        return self._only_local() and self._warm_task is not None and not self._warm_task.done()
+
+    async def _read_when_ready(
+        self, recognizer: Recognizer, clip: bytes, language: str
+    ) -> Any:
+        # A cold start can outlast the entire recording. The normal call
+        # timeout covers both waiting and decoding. When another recognizer
+        # exists, let the chain cross immediately as before.
+        if self._waiting_for_local() and self._warm_task is not None:
+            await asyncio.shield(self._warm_task)
+        return await _transcribe(recognizer.provider, clip, language)
 
     def feed(self, pcm: bytes) -> None:
         """Add 16 kHz mono int16 audio from the microphone."""
@@ -661,6 +683,8 @@ class Take:
         self._update_preview()
 
     def _update_preview(self) -> None:
+        if self._waiting_for_local():
+            return
         try:
             self._maybe_read_ahead()
         except Exception:  # noqa: BLE001 - reading ahead is a help, never a gate
@@ -1198,14 +1222,14 @@ class Take:
             self._reading = recognizer
             try:
                 transcript = await asyncio.wait_for(
-                    _transcribe(recognizer.provider, clip, language), timeout=limit
+                    self._read_when_ready(recognizer, clip, language), timeout=limit
                 )
             except asyncio.CancelledError:
                 raise
             except TimeoutError:  # noted and logged with this piece's other failures
                 timed_out = True
                 self._timed_out.add(recognizer.id)
-                reason = "unavailable"
+                reason = "engine_busy" if self._waiting_for_local() else "unavailable"
                 detail = (
                     f"{recognizer.id} did not answer within {limit:.0f}s "
                     f"for {clip_s:.1f}s of audio"
