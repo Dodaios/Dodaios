@@ -11371,6 +11371,8 @@
     "queue_edit_started": "Essa mensagem já tinha começado. Sua edição voltou para a caixa.",
     "copy_message": "Copiar mensagem",
     "scroll_newest": "Ir para a mensagem mais recente",
+    "prompt_rail": "As suas mensagens nesta conversa",
+    "prompt_rail_jump": "Mensagem {n}: {prompt}",
     "open_side_by_side": "Abrir ao lado",
     "move_up": "Mover para cima",
     "move_down": "Mover para baixo",
