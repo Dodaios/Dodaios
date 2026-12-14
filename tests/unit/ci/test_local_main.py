@@ -287,3 +287,33 @@ def test_blocked_preview_cannot_create_an_approval_record(env_repo):
     assert not local_main.verify_preview("agent/blocked", head, base, wt, number=1).ok
     assert _git(main, "rev-parse", "HEAD").stdout.strip() == base
     assert (main / "shared.txt").read_text() == "work in progress"
+
+
+def test_additive_preview_preserves_live_settings_and_refuses_overlap(env_repo):
+    remote, main = env_repo
+    pusher = main.parent / "upstream"
+    _git(main.parent, "clone", "-q", str(remote), str(pusher))
+    _configure(pusher)
+    path = local_main.SETTINGS_BASELINE
+    base = _commit_file(pusher, path, "baseline", "seed settings")
+    _git(pusher, "push", "-q", "origin", "main")
+    _git(main, "pull", "--ff-only")
+    wt = _make_worktree(main, "agent/preview")
+    head = _commit_file(wt, "feature.txt", "tested change", "feature")
+    settings = main / path
+    original = b"live preferences\r\n"
+    settings.write_bytes(original)
+    stamp = settings.stat().st_mtime_ns
+    result = local_main.integrate_branch("agent/preview", wt, expected_head=head)
+    assert result.ok, result.message
+    assert settings.read_bytes() == original and settings.stat().st_mtime_ns == stamp
+    assert _git(main, "show", f"HEAD:{path}").stdout == "baseline"
+    assert local_main.check_tree("agent/preview", head, base, wt).ok
+    # A reset-based rebuild still refuses a dirty checkout.
+    assert not local_main.sync_local_main(wt).ok
+    _git(main, "add", path)
+    assert not local_main.check_tree("agent/preview", head, base, wt).ok
+    _git(main, "restore", "--staged", path)
+    conflict = _commit_file(wt, path, "changed upstream", "edit baseline")
+    assert not local_main.integrate_branch("agent/preview", wt, expected_head=conflict).ok
+    assert settings.read_bytes() == original

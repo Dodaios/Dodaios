@@ -502,6 +502,10 @@ merges.
    `<git common dir>/dodaios-local-main.json` and rebuilds the frontend when
    needed. Verify the actual local `main` contains both the tested PR head
    and current upstream main. Preserve concurrent previews and local work.
+   An additive preview can keep an unstaged app settings change in
+   in the tracked settings baseline when all incoming commits agree on
+   that file. It checks the bytes after integration. A staged change, a
+   competing edit or a rebuild that would replace the file blocks the preview.
    Run the [done gate](agent-done-gate.md) before handing the draft to the
    user for testing. Leave it open until the user decides.
 5. **Obtain approval for this revision.** Only after the user has tested

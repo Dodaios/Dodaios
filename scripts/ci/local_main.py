@@ -421,7 +421,45 @@ def sync_local_main(
         )
 
 
-def _check_main_worktree(repo_dir: Path, runner: Runner) -> tuple[Path | None, str | None]:
+SETTINGS_BASELINE = "scripts/config-soll.json"  # i18n-allow: existing repository filename
+
+
+def _preserved_settings(main_wt: Path, refs: tuple[str, ...], runner: Runner) -> bool:
+    """The app writes this tracked baseline. An additive merge can leave it in place.
+
+    Only allow an unstaged edit to a regular file. Both incoming trees, the
+    index and the current commit must agree, including mode and filename.
+    A reset or replay must never use this exception.
+    """
+    path = main_wt / SETTINGS_BASELINE
+    if not refs or not path.is_file() or path.is_symlink():
+        return False
+    git = ["git", "-C", str(main_wt)]
+    status = _call(runner, [*git, "status", "--porcelain", "--", SETTINGS_BASELINE])
+    if status.returncode or status.stdout.rstrip() != f" M {SETTINGS_BASELINE}":
+        return False
+    return all(
+        ref
+        and _call(
+            runner,
+            [
+                *git,
+                "diff",
+                "--quiet",
+                "HEAD",
+                ref,
+                "--",
+                SETTINGS_BASELINE,
+            ],
+        ).returncode
+        == 0
+        for ref in refs
+    )
+
+
+def _check_main_worktree(
+    repo_dir: Path, runner: Runner, *, preserve: tuple[str, ...] = ()
+) -> tuple[Path | None, str | None]:
     """Return ``(main_wt, error_message)`` after verifying lock and clean tracked state."""
     main_wt = find_branch_worktree("main", repo_dir, runner)
     if main_wt is None:
@@ -430,6 +468,8 @@ def _check_main_worktree(repo_dir: Path, runner: Runner) -> tuple[Path | None, s
     if lock is not None and lock.exists():
         return None, f"Local main at {main_wt} is locked by another git command; left untouched."
     dirty = _dirty_tracked_paths(main_wt, runner)
+    if dirty == [SETTINGS_BASELINE] and _preserved_settings(main_wt, preserve, runner):
+        return main_wt, None
     if dirty:
         return None, (
             f"Local main at {main_wt} has uncommitted tracked changes "
@@ -501,7 +541,7 @@ def check_tree(
     branch: str, head: str, base_sha: str, repo_dir: Path, *, runner: Runner = default_runner
 ) -> LocalMainResult:
     """Prove that the person's current checkout still carries the tested changes."""
-    main_wt, error = _check_main_worktree(repo_dir, runner)
+    main_wt, error = _check_main_worktree(repo_dir, runner, preserve=(head, base_sha))
     if main_wt is None:
         return LocalMainResult(False, error or "Local main unavailable.")
     tip = _rev_parse(main_wt, "HEAD", runner)
@@ -746,16 +786,19 @@ def _integrate_branch_unlocked(
     check_github: bool,
     runner: Runner,
 ) -> LocalMainResult:
-    main_wt, err = _check_main_worktree(repo_dir, runner)
+    origin_sha = _rev_parse(repo_dir, f"refs/remotes/{remote}/main", runner)
+    refs = (expected_head, origin_sha) if expected_head else ()
+    main_wt, err = _check_main_worktree(repo_dir, runner, preserve=refs)
     if main_wt is None:
         return LocalMainResult(ok=False, message=err or "Local main unavailable.")
     branch_sha = _rev_parse(repo_dir, f"refs/heads/{branch}", runner)
     if not branch_sha:
         return LocalMainResult(ok=False, message=f"Could not resolve branch {branch}.")
-    origin_sha = _rev_parse(repo_dir, f"refs/remotes/{remote}/main", runner)
     main_sha = _rev_parse(main_wt, "refs/heads/main", runner)
     reg = load_registry(common_dir)
     base_sha = str(reg.get("base_sha") or "")
+    settings = main_wt / SETTINGS_BASELINE
+    before = settings.read_bytes() if refs and _preserved_settings(main_wt, refs, runner) else None
     if expected_head:
         # The acceptance path never resets or replays other branches at their
         # moving tips. Bring in upstream additively, retaining all local work.
@@ -798,6 +841,10 @@ def _integrate_branch_unlocked(
                 + (f" with active preview branches ({', '.join(existing)})" if existing else "")
                 + "; aborted cleanly so the app checkout stays intact."
             ),
+        )
+    if before is not None and settings.read_bytes() != before:
+        return LocalMainResult(
+            False, "Settings changed during integration. Verify the preview again."
         )
     tip = detail or _rev_parse(main_wt, "HEAD", runner)
     branches = list(reg.get("branches") or [])

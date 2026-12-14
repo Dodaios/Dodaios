@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -649,18 +650,27 @@ def _publish_github_and_integrate(
         return 6
     # A failed lookup must never be treated as permission to push into
     # a PR with persistent, externally enabled auto-merge.
-    listed = agent_done_gate.Ctx(REPO_ROOT).gh_json_soft(
-        [
-            "pr",
-            "list",
-            "--head",
-            branch,
-            "--state",
-            "open",
-            "--json",
-            "autoMergeRequest,isCrossRepository,labels",
-        ]
-    )
+    ctx = agent_done_gate.Ctx(REPO_ROOT)
+    for attempt in range(3):
+        try:
+            listed = ctx.gh_json(
+                [
+                    "pr",
+                    "list",
+                    "--head",
+                    branch,
+                    "--state",
+                    "open",
+                    "--json",
+                    "autoMergeRequest,isCrossRepository,labels",
+                ]
+            )
+            break
+        except agent_done_gate.GateError as exc:
+            print(f"Cannot verify PR state: {exc}")
+            if attempt == 2:
+                return 7
+            time.sleep(5 * (attempt + 1))
     if not isinstance(listed, list) or len(listed) > 1:
         print("Cannot establish a unique PR state. No push attempted.")
         return 7
