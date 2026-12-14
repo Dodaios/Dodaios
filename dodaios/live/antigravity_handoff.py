@@ -276,6 +276,7 @@ class _Screen:
         self._queries = TerminalQueryResponder()
         self._query_tail = ""
         self._busy_at = float("-inf")
+        self.spinner_updates = 0
         self._status_rows: dict[int, tuple[str, int]] = {}
         self._reads = 0
 
@@ -299,6 +300,7 @@ class _Screen:
         self._observe(text)
         if any("\u2800" <= char <= "\u28ff" for char in plain):
             self._busy_at = time.monotonic()
+            self.spinner_updates += 1
         if self.active:
             self._read_status()
             self.repainted.set()
@@ -532,10 +534,11 @@ async def _send_opening(manager: PtyManager, tid: str, opening: str) -> None:
 async def _answered(screen: _Screen) -> bool:
     """Wait until the thinking model has answered the opening message."""
     sent = time.monotonic()
+    initial_updates = screen.spinner_updates
     while not screen.finished.is_set() and not screen.exited.is_set():
-        quiet = screen.quiet_for()
-        # The spinner moved after the message was sent, and has stood still since.
-        if _ANSWERED_QUIET <= quiet < time.monotonic() - sent:
+        # A reply and the send can share a clock tick. Count movement for
+        # ordering and use the clock only to measure the following silence.
+        if screen.spinner_updates != initial_updates and screen.quiet_for() >= _ANSWERED_QUIET:
             return True
         if time.monotonic() - sent >= _LINE_TIMEOUT:
             log.warning("Google call: the opening message was not answered in time")
