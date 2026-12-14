@@ -33,10 +33,10 @@ import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
-import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
+import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
 import { TeamThreadIcon } from "./ThreadStartIcons";
 import { ThreadTitleText } from "./ThreadTitleText";
-import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
+import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadRowState, threadTitle, threadWorktree, threadsByProject, useThreadChatStore, THREAD_ASKS } from "./threadModel";
 
 /**
  * Which project folders the person opened or shut by hand. A folder nobody
@@ -454,7 +454,7 @@ export function ThreadTree() {
       {team.state === "running"
         ? <Loader2 aria-label={t("team_threads.state.running")} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
         : team.state === "needs_input"
-          ? <span aria-label={t("team_threads.state.needs_input")} className="h-2 w-2 shrink-0 rounded-full bg-warning" />
+          ? <StatusLabel tone="ask" text={t("team_threads.state.needs_input")} status="needs_input" />
           : team.state === "done"
             ? <Check aria-label={t("team_threads.state.done")} className="h-3.5 w-3.5 shrink-0 text-success" />
             : <span className="text-micro tabular-nums text-muted-foreground">{shortAge(team.updated_ms)}</span>}
@@ -476,8 +476,11 @@ export function ThreadTree() {
     const tag = listTag(list);
     const isPinned = session.session_id in pinned;
     const dayLine = day && <DayLine label={day} />;
-    const status = threadStatus(session, seen, openSessionId);
-    const waiting = status === "question" || status === "approval";
+    const status = threadRowState(session, seen, openSessionId);
+    // A thread that needs the person keeps its label on screen while the row's actions show.
+    const waiting = THREAD_ASKS.includes(status);
+    // A card the running turn holds: its pull requests are read as those of a thread at work.
+    const held = status === "question" || status === "approval";
     const mark = agentOf.get(session.provider);
     const inCloud = isCloudTarget(session.computer_id);
     const cloud = inCloud ? cloudOf.get(session.provider) : undefined;
@@ -590,7 +593,7 @@ export function ThreadTree() {
         <ThreadPullRequests
           sessionId={session.session_id}
           running={Boolean(session.running)}
-          waiting={waiting}
+          waiting={held}
           updatedMs={session.updated_ms}
         />
         {/* Requests for input stay visible alongside row actions, including on touchscreens. */}
@@ -600,7 +603,8 @@ export function ThreadTree() {
           className="flex shrink-0 items-center">
           <GitBranch aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
         </span>}
-        <span className={cn("flex w-3.5 shrink-0 items-center justify-center", !waiting && (menuOpen ? "hidden" : ROW_HOVER_HIDDEN))}>
+        {/* What the thread is doing, in a word. The slot keeps a mark's width when it is empty, so the other marks stay in their columns. */}
+        <span className={cn("flex min-w-[14px] shrink-0 items-center justify-center", !waiting && (menuOpen ? "hidden" : ROW_HOVER_HIDDEN))}>
           {!waiting && busy === session.session_id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : <StatusMark status={status} />}
@@ -652,11 +656,14 @@ export function ThreadTree() {
     const open = reviewingHere || (expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere));
     // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
-    const hasQuestion = (thread: AgentChatSession) => threadStatus(thread, seen, openSessionId) === "question";
+    const stateOf = (thread: AgentChatSession) => threadRowState(thread, seen, openSessionId);
+    const asks = (thread: AgentChatSession) => THREAD_ASKS.includes(stateOf(thread));
     // Keep requests visible even beyond the usual limit, without polling every older thread.
     const shown = showAll[project.id] ? inFolder : inFolder.filter((thread, index) =>
-      index < FOLDED_COUNT || (reviewingHere && thread.session_id === reviewedId) || hasQuestion(thread));
-    const running = threads.filter((thread) => thread.running && !hasQuestion(thread)).length;
+      index < FOLDED_COUNT || (reviewingHere && thread.session_id === reviewedId) || asks(thread));
+    const running = threads.filter((thread) => thread.running && !asks(thread)).length;
+    // A folder shut by hand says what the most pressing of its threads needs.
+    const asked = open ? undefined : THREAD_ASKS.find((state) => inFolder.some((thread) => stateOf(thread) === state));
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
     const menuOpenHere = projectMenu?.projectId === project.id;
@@ -734,7 +741,7 @@ export function ThreadTree() {
             ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             : <Folder aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
           <span className="min-w-0 flex-1 truncate">{project.name}</span>
-          {!open && inFolder.some(hasQuestion) && <StatusMark status="question" />}
+          {asked && <StatusMark status={asked} />}
           {projectBusy === project.id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : !open && running > 0 && <Loader2 aria-label={fill(t("ide_threads.count_working"), { count: running })} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}

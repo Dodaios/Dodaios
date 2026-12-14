@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { createAgentChatStore } from "@/store/agentChat";
-import { comparablePath, compactTitle, isInside, projectIdFor, shortAge, threadDayBreak, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
+import { FAILED_SHOWN_MS, THREAD_ASKS, comparablePath, compactTitle, isInside, projectIdFor, shortAge, threadActivity, threadDayBreak, threadRowState, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 function project(id: string, path: string): IdeProject {
   return {
@@ -108,6 +108,60 @@ describe("threadStatus", () => {
     expect(threadStatus(base, { s: 5 }, "s")).toBe("idle");
     // Never looked at in this browser: not news.
     expect(threadStatus(base, {}, null)).toBe("idle");
+  });
+});
+
+describe("threadActivity", () => {
+  const base = session("s", "/code", { updated_ms: 10 });
+
+  it("tells a running thread that waits from one that works, and names what it waits for", () => {
+    expect(threadActivity({ ...base, running: true }, {}, null)).toBe("running");
+    expect(threadActivity({ ...base, running: true, waiting_on: [] }, {}, null)).toBe("running");
+    expect(threadActivity({ ...base, running: true, waiting_on: ["npm test"] }, {}, null)).toBe("waiting");
+    expect(threadActivity({ ...base, running: true, waiting_on: ["npm test"], needs: "credential" }, {}, null)).toBe("access");
+    // A card the turn holds comes before anything the thread list adds.
+    expect(threadActivity({ ...base, running: true, waiting_on: ["npm test"], pending_approvals: ["a"] }, {}, null)).toBe("approval");
+    expect(threadActivity({ ...base, running: true, needs: "credential", pending_questions: ["q"] }, {}, null)).toBe("question");
+  });
+
+  it("names what a finished turn left open, before news", () => {
+    expect(threadActivity({ ...base, needs: "plan" }, { s: 5 }, null)).toBe("plan");
+    expect(threadActivity({ ...base, needs: "failed" }, { s: 5 }, null)).toBe("failed");
+    expect(threadActivity({ ...base, needs: "reply" }, { s: 5 }, null)).toBe("reply");
+    expect(threadActivity({ ...base, needs: "question" }, { s: 5 }, null)).toBe("question");
+    expect(threadActivity(base, { s: 5 }, null)).toBe("unseen");
+    expect(threadActivity(base, {}, null)).toBe("idle");
+  });
+});
+
+describe("threadRowState", () => {
+  const HOUR = 60 * 60 * 1000;
+  const now = 100 * HOUR;
+  const base = session("s", "/code", { updated_ms: now - HOUR });
+
+  it("keeps what the thread needs and what it waits for", () => {
+    expect(threadRowState({ ...base, running: true, pending_approvals: ["a"] }, {}, null, now)).toBe("approval");
+    expect(threadRowState({ ...base, running: true, waiting_on: ["npm test"] }, {}, null, now)).toBe("waiting");
+    expect(threadRowState({ ...base, needs: "plan" }, {}, null, now)).toBe("plan");
+    expect(threadRowState({ ...base, running: true, needs: "credential" }, {}, null, now)).toBe("access");
+  });
+
+  it("reads a message that only ends in a question mark as a thread at rest", () => {
+    expect(threadRowState({ ...base, needs: "reply" }, {}, null, now)).toBe("idle");
+    expect(threadRowState({ ...base, needs: "reply" }, { s: 5 }, null, now)).toBe("unseen");
+  });
+
+  it("names a failed turn for a day, then lets the row rest", () => {
+    const failed = { ...base, needs: "failed" as const };
+    expect(threadRowState(failed, {}, null, now)).toBe("failed");
+    expect(threadRowState(failed, {}, null, base.updated_ms + FAILED_SHOWN_MS - 1)).toBe("failed");
+    expect(threadRowState(failed, {}, null, base.updated_ms + FAILED_SHOWN_MS)).toBe("idle");
+    // Old and never looked at since: still news.
+    expect(threadRowState(failed, { s: 5 }, null, base.updated_ms + FAILED_SHOWN_MS)).toBe("unseen");
+  });
+
+  it("lists the states that need the person, the most pressing first", () => {
+    expect(THREAD_ASKS).toEqual(["question", "approval", "plan", "access"]);
   });
 });
 
