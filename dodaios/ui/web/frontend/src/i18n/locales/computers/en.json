@@ -437,6 +437,15 @@
     "pair_link": "Pairing URL",
     "pair_expires": "Expires at",
     "pair_revoke": "Revoke access",
-    "paired_no_ssh": "No SSH computers yet"
+    "paired_no_ssh": "No SSH computers yet",
+    "wol_title": "Wake-on-LAN",
+    "wol_body": "Turn this machine on over your local network when it is sleeping or powered off.",
+    "wol_mac": "MAC address",
+    "wol_broadcast": "Broadcast IPv4 (optional)",
+    "wol_broadcast_hint": "Leave blank for 255.255.255.255, or enter your subnet broadcast (e.g. 192.168.1.255).",
+    "wol_save": "Save Wake-on-LAN",
+    "wol_saved": "Wake-on-LAN saved.",
+    "wol_wake": "Wake (WoL)",
+    "wol_sent": "Magic packet sent to {mac}. Give the machine a moment to boot."
   }
 }

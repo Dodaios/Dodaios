@@ -1338,6 +1338,74 @@ class ComputerService:
             raise ComputerError(exc.message, status=502) from exc
         return await self.check(computer_id)
 
+    def set_wol(
+        self,
+        computer_id: str,
+        *,
+        mac_address: str | None,
+        wol_broadcast: str | None = None,
+    ) -> Computer:
+        """Save or clear Wake-on-LAN hardware MAC and optional IPv4 broadcast."""
+        from dodaios.computers import wol
+
+        self.get(computer_id)
+        raw_mac = (mac_address or "").strip()
+        raw_bcast = (wol_broadcast or "").strip()
+        try:
+            clean_mac = wol.normalize_mac(raw_mac) if raw_mac else None
+            clean_bcast = (
+                wol.normalize_broadcast(raw_bcast) if (clean_mac and raw_bcast) else None
+            )
+        except ValueError as exc:
+            raise ComputerError(str(exc), status=400, kind="invalid_wol") from exc
+        updated = self._store.update(
+            computer_id,
+            lambda row: row.model_copy(
+                update={"mac_address": clean_mac, "wol_broadcast": clean_bcast}
+            ),
+        )
+        if updated is None:
+            raise ComputerError("This computer does not exist.", status=404)
+        return updated
+
+    async def wake(self, computer_id: str) -> dict[str, Any]:
+        """Broadcast a Wake-on-LAN UDP magic packet for an offline physical machine."""
+        from dodaios.computers import wol
+
+        computer = self.get(computer_id)
+        if not computer.enabled:
+            raise ComputerError("This computer is turned off in settings.", status=400)
+        if not computer.mac_address:
+            raise ComputerError(
+                "Add this computer's MAC address in Access settings before waking it.",
+                status=400,
+                kind="wol_unconfigured",
+            )
+        try:
+            canonical_mac, target = await asyncio.to_thread(
+                wol.send_magic_packet, computer.mac_address, computer.wol_broadcast
+            )
+        except ValueError as exc:
+            raise ComputerError(str(exc), status=400, kind="invalid_wol") from exc
+        except OSError as exc:
+            log.warning("computers: Wake-on-LAN failed for %s: %s", computer_id, exc)
+            raise ComputerError(
+                f"Could not send the Wake-on-LAN packet: {exc}", status=502, kind="wol_failed"
+            ) from exc
+        log.info(
+            "computers: sent Wake-on-LAN magic packet for %s (%s -> %s:%d)",
+            computer_id,
+            canonical_mac,
+            target,
+            wol.WOL_PORT,
+        )
+        return {
+            "ok": True,
+            "mac_address": canonical_mac,
+            "broadcast": target,
+            "port": wol.WOL_PORT,
+        }
+
 
 _SERVICE: ComputerService | None = None
 

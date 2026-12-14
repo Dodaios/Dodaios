@@ -437,6 +437,15 @@
     "pair_link": "URL de emparelhamento",
     "pair_expires": "Expira às",
     "pair_revoke": "Revogar acesso",
-    "paired_no_ssh": "Ainda sem computadores SSH"
+    "paired_no_ssh": "Ainda sem computadores SSH",
+    "wol_title": "Wake-on-LAN",
+    "wol_body": "Liga esta máquina pela rede local quando estiver suspensa ou desligada.",
+    "wol_mac": "Endereço MAC",
+    "wol_broadcast": "Broadcast IPv4 (opcional)",
+    "wol_broadcast_hint": "Deixe em branco para 255.255.255.255 ou informe o broadcast da sub-rede (ex.: 192.168.1.255).",
+    "wol_save": "Salvar Wake-on-LAN",
+    "wol_saved": "Wake-on-LAN salvo.",
+    "wol_wake": "Acordar (WoL)",
+    "wol_sent": "Pacote mágico enviado para {mac}. Aguarde alguns segundos para a máquina iniciar."
   }
 }

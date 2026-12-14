@@ -437,6 +437,15 @@
     "pair_link": "配对链接",
     "pair_expires": "有效期至",
     "pair_revoke": "撤销访问权限",
-    "paired_no_ssh": "尚无 SSH 计算机"
+    "paired_no_ssh": "尚无 SSH 计算机",
+    "wol_title": "网络唤醒 (Wake-on-LAN)",
+    "wol_body": "当此电脑休眠或关机时，通过局域网将其唤醒。",
+    "wol_mac": "MAC 地址",
+    "wol_broadcast": "广播 IPv4（可选）",
+    "wol_broadcast_hint": "留空默认使用 255.255.255.255，或填写子网广播地址（例如 192.168.1.255）。",
+    "wol_save": "保存网络唤醒",
+    "wol_saved": "已保存网络唤醒设置。",
+    "wol_wake": "唤醒 (WoL)",
+    "wol_sent": "已向 {mac} 发送魔术包，请稍候片刻等待设备启动。"
   }
 }

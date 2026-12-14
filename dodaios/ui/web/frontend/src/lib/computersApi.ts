@@ -93,6 +93,9 @@ export interface Computer {
   placement_weight?: number;
   /** When this PC's GitHub login was shared with the agents here; null = not shared. */
   github_shared_at?: number | null;
+  /** Optional Wake-on-LAN MAC address (AA:BB:CC:DD:EE:FF) and IPv4 broadcast. */
+  mac_address?: string | null;
+  wol_broadcast?: string | null;
   /** A background job (VM creation) is still running for this record. */
   busy: boolean;
 }
@@ -407,6 +410,16 @@ export const computersApi = {
     ),
   power: (id: string, action: "start" | "stop") =>
     request<Computer>(`/${encodeURIComponent(id)}/power`, post({ action })),
+  setWol: (id: string, input: { mac_address: string | null; wol_broadcast?: string | null }) =>
+    request<Computer>(`/${encodeURIComponent(id)}/wol`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  wake: (id: string) =>
+    request<{ ok: boolean; mac_address: string; broadcast: string; port: number }>(
+      `/${encodeURIComponent(id)}/wake`,
+      post(),
+    ),
   cloudProviders: () =>
     request<{ providers: CloudProvider[] }>("/cloud").then((r) => r.providers),
   saveCloudToken: (provider: CloudProviderId, token: string) =>

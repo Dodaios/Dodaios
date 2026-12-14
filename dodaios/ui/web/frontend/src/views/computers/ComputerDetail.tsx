@@ -505,11 +505,27 @@ export function ComputerDetail({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [powerBusy, setPowerBusy] = useState(false);
   const [powerError, setPowerError] = useState<string | null>(null);
+  const [wakeNote, setWakeNote] = useState<string | null>(null);
 
   const { facts, health } = computer;
   const online = health.status === "online";
   const tone = statusTone(health.status);
   const isVm = computer.kind === "local_vm";
+  const canWake = computer.kind === "server" && Boolean(computer.mac_address) && !online;
+
+  async function wakeMachine() {
+    setPowerBusy(true);
+    setPowerError(null);
+    setWakeNote(null);
+    try {
+      const res = await computersApi.wake(computer.id);
+      setWakeNote(t("computers.wol_sent").replace("{mac}", res.mac_address));
+    } catch (e) {
+      setPowerError(errorText(e));
+    } finally {
+      setPowerBusy(false);
+    }
+  }
 
   async function saveName() {
     const name = draftName.trim();
@@ -616,6 +632,18 @@ export function ComputerDetail({
               {t("computers.stop_vm")}
             </Button>
           )}
+          {canWake && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={powerBusy}
+              onClick={() => void wakeMachine()}
+              data-testid="computer-wake-wol"
+            >
+              {powerBusy ? <Loader2 className="animate-spin" /> : <Power />}
+              {t("computers.wol_wake")}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -642,6 +670,7 @@ export function ComputerDetail({
         <RemoveConfirm computer={computer} onCancel={() => setConfirmRemove(false)} onRemoved={onBack} />
       )}
       {powerError && <p role="alert" className="text-sm text-destructive">{powerError}</p>}
+      {wakeNote && <p role="status" className="text-sm text-success">{wakeNote}</p>}
 
       <AttentionBanner computer={computer} />
 

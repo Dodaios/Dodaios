@@ -437,6 +437,15 @@
     "pair_link": "Pairing-URL",
     "pair_expires": "Gültig bis",
     "pair_revoke": "Zugang widerrufen",
-    "paired_no_ssh": "Noch keine SSH-Computer"
+    "paired_no_ssh": "Noch keine SSH-Computer",
+    "wol_title": "Wake-on-LAN",
+    "wol_body": "Wecke diesen Rechner über das lokale Netzwerk auf, wenn er im Ruhezustand oder ausgeschaltet ist.",
+    "wol_mac": "MAC-Adresse",
+    "wol_broadcast": "Broadcast-IPv4 (optional)",
+    "wol_broadcast_hint": "Leer lassen für 255.255.255.255 oder Subnetz-Broadcast angeben (z. B. 192.168.1.255).",
+    "wol_save": "Wake-on-LAN speichern",
+    "wol_saved": "Wake-on-LAN gespeichert.",
+    "wol_wake": "Aufwecken (WoL)",
+    "wol_sent": "Magic Packet an {mac} gesendet. Warte kurz, bis der Rechner hochfährt."
   }
 }

@@ -365,6 +365,8 @@ export function ApiKeyForm({ secretKey, dashboardUrl, configured, credentialHelp
             aria-label={fill(t("apikeys_view.enter_key_named"), { key: secretKey })}
             value={value}
             onChange={(e) => setValue(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
             // Human words, not the internal slot name: `Enter openai_api_key…`
             // is developer vocabulary. The slot id stays in the aria-label so
             // assistive tech (and tests) still identify the exact field.

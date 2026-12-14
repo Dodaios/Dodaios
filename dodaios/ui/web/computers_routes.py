@@ -124,6 +124,11 @@ class TrustHostKeyBody(BaseModel):
     host_key: str | None = Field(default=None, max_length=4096)
 
 
+class WolBody(BaseModel):
+    mac_address: str | None = Field(default=None, max_length=32)
+    wol_broadcast: str | None = Field(default=None, max_length=64)
+
+
 class CredentialsBody(BaseModel):
     auth: AuthLiteral
     password: str | None = Field(default=None, max_length=1024)
@@ -591,6 +596,30 @@ async def trust_host_key(
 async def power_computer(computer_id: str, body: PowerBody) -> dict[str, Any]:
     try:
         return _row(await get_service().power(computer_id, body.action))
+    except ComputerError as exc:
+        raise _fail(exc) from exc
+
+
+@router.put("/{computer_id}/wol")
+def set_computer_wol(computer_id: str, body: WolBody) -> dict[str, Any]:
+    """Save or clear a computer's Wake-on-LAN MAC address and optional broadcast IPv4."""
+    try:
+        return _row(
+            get_service().set_wol(
+                computer_id,
+                mac_address=body.mac_address,
+                wol_broadcast=body.wol_broadcast,
+            )
+        )
+    except ComputerError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/{computer_id}/wake")
+async def wake_computer(computer_id: str) -> dict[str, Any]:
+    """Broadcast a Wake-on-LAN magic packet to turn on a sleeping/offline LAN machine."""
+    try:
+        return await get_service().wake(computer_id)
     except ComputerError as exc:
         raise _fail(exc) from exc
 

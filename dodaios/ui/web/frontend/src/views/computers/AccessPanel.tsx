@@ -26,6 +26,32 @@ export function AccessPanel({ computer }: { computer: Computer }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [macAddress, setMacAddress] = useState(computer.mac_address ?? "");
+  const [wolBroadcast, setWolBroadcast] = useState(computer.wol_broadcast ?? "");
+  const [wolBusy, setWolBusy] = useState(false);
+  const [wolError, setWolError] = useState<string | null>(null);
+  const [wolSaved, setWolSaved] = useState(false);
+
+  async function saveWol() {
+    if (wolBusy) return;
+    setWolBusy(true);
+    setWolError(null);
+    setWolSaved(false);
+    try {
+      const updated = await computersApi.setWol(computer.id, {
+        mac_address: macAddress.trim() || null,
+        wol_broadcast: wolBroadcast.trim() || null,
+      });
+      upsert(updated);
+      setMacAddress(updated.mac_address ?? "");
+      setWolBroadcast(updated.wol_broadcast ?? "");
+      setWolSaved(true);
+    } catch (e) {
+      setWolError(errorText(e));
+    } finally {
+      setWolBusy(false);
+    }
+  }
 
   const changed = method !== computer.auth || method !== "key";
   // To {name}'s key: the current login plants it, nothing to type.
@@ -195,6 +221,59 @@ export function AccessPanel({ computer }: { computer: Computer }) {
             copyLabel={t("computers.copy")}
             copiedLabel={t("computers.copied")}
           />
+        )}
+        {computer.kind === "server" && (
+          <div className="space-y-3 border-t border-border pt-4" data-testid="wol-settings">
+            <div>
+              <h4 className="text-sm font-semibold text-foreground-strong">{t("computers.wol_title")}</h4>
+              <p className="mt-0.5 text-xs text-muted-foreground">{t("computers.wol_body")}</p>
+            </div>
+            <Field label={t("computers.wol_mac")}>
+              <input
+                type="text"
+                className={inputClass}
+                value={macAddress}
+                onChange={(e) => {
+                  setMacAddress(e.target.value);
+                  setWolSaved(false);
+                }}
+                placeholder="AA:BB:CC:DD:EE:FF"
+                autoComplete="off"
+                spellCheck={false}
+                data-testid="wol-mac-input"
+              />
+            </Field>
+            <Field label={t("computers.wol_broadcast")} hint={t("computers.wol_broadcast_hint")}>
+              <input
+                type="text"
+                className={inputClass}
+                value={wolBroadcast}
+                onChange={(e) => {
+                  setWolBroadcast(e.target.value);
+                  setWolSaved(false);
+                }}
+                placeholder="255.255.255.255"
+                autoComplete="off"
+                spellCheck={false}
+                data-testid="wol-broadcast-input"
+              />
+            </Field>
+            <ErrorNote message={wolError} />
+            <div className="flex items-center justify-end gap-3">
+              {wolSaved && <span className="text-xs text-success">{t("computers.wol_saved")}</span>}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={wolBusy}
+                onClick={() => void saveWol()}
+                data-testid="wol-save"
+              >
+                {wolBusy && <Loader2 className="animate-spin" />}
+                {t("computers.wol_save")}
+              </Button>
+            </div>
+          </div>
         )}
       </Panel>
     </div>
