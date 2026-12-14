@@ -1810,6 +1810,7 @@ class LiveVoiceSession:
             async with asyncio.timeout_at(self._recovery_deadline):
                 restored = await retry_connection(self, session_expired=session_expired)
         except TimeoutError:
+            log.warning("Live control recovery timed out after %d attempts", self._recovery_tries)
             restored = False
         if self._closing or self._closed.is_set():
             return False
