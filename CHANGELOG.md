@@ -11,6 +11,20 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.0.2] — 2026-12-14
+
+### Added
+
+- Sharpen persistent user preferences, reconciliation, and opt-out handling (#2485)
+
+### Fixed
+
+- Install the merge train tools from hash-verified wheels in the project lock (#2498)
+- Verify the uv bootstrap wheel by hash for every desktop installer (#2494)
+- Exercise the shipped fixed identity and wake activation API in frozen installers (#2491)
+
+---
+
 ## [7.0.1] — 2026-12-13
 
 ### Fixed
