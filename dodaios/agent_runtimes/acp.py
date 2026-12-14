@@ -38,7 +38,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
-from dodaios.agent_chat.events import make_event, plan_steps, plan_update_events
+from dodaios.agent_chat.events import (
+    make_event,
+    plan_steps,
+    plan_update_events,
+    prompt_suggestion_event,
+)
 from dodaios.agent_chat.subagent_events import (
     is_spawn_tool,
     make_subagent_finished,
@@ -1056,6 +1061,15 @@ class AcpTurn:
             self._on_available_commands(update)
         elif kind == "session_info_update":
             self._on_session_info(update)
+        elif kind == "prompt_suggestion":
+            # Not in the protocol today: a runtime that predicts the person's
+            # next message sends it as an update of its own, read here so the
+            # composer shows it like any other runner's.
+            suggestion = prompt_suggestion_event(
+                update.get("suggestion") or update.get("text"), self.turn_id
+            )
+            if suggestion is not None:
+                await io.emit(suggestion)
         # user_message_chunk: nothing the timeline shows.
 
     def _on_session_info(self, update: dict[str, Any]) -> None:
