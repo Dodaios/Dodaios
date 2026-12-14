@@ -628,8 +628,12 @@ def _wait_for_head(branch: str) -> int:
         return 7
     from scripts.previews import center, client
 
-    key = client.register(pr["number"], head, os.environ.get("DODAIOS_PREVIEW_AGENT", ""),
-                          os.environ.get("DODAIOS_PREVIEW_VIEW", "chats"))
+    key = client.register(
+        pr["number"],
+        head,
+        os.environ.get("DODAIOS_PREVIEW_AGENT", ""),
+        os.environ.get("DODAIOS_PREVIEW_VIEW", "chats"),
+    )
     current = center.request(dict(action="status", key=key))
     if not current["row"]["evidence"]:
         client.start(key, wait=False)
@@ -649,10 +653,21 @@ def _wait_for_head(branch: str) -> int:
     status = center.request(dict(action="verified", key=key))
     if not status["row"]["evidence"]:
         client.start(key)
-        print(f"After the walkthrough: python scripts/dev_preview.py {pr['number']} --tested "
-              '"steps and observed result"')
+        print(
+            f"After the walkthrough: python scripts/dev_preview.py {pr['number']} --tested "
+            '"steps and observed result"'
+        )
+        if status["row"].get("ui"):
+            print('Provide 2-5 local PNGs using repeated --screenshot PATH "caption".')
         return 7
     print(f"Send the reviewer this link: {center.URL}/#{key}")
+    if status["row"].get("photos"):
+        from scripts import dev_preview
+        from scripts.previews import runtime, screens
+
+        directory = screens.folder(runtime.cache_root(dev_preview.main_checkout(REPO_ROOT)), key)
+        for photo in status["row"]["photos"]:
+            print(f"![{photo['caption']}]({(directory / (photo['digest'] + '.png')).as_posix()})")
     gate = run([PY, "scripts/agent_done_gate.py"])
     print((gate.stdout + gate.stderr).strip())
     return gate.returncode

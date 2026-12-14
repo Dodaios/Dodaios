@@ -64,6 +64,20 @@ class Repository:
             raise ValueError("changed")
         return facts
 
+    def ui_change(self, number: int) -> bool:
+        from scripts.previews.screens import needs_images
+
+        paths = command(
+            self.path,
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{self.slug}/pulls/{number}/files?per_page=100",
+            "--jq",
+            ".[] | .filename, .previous_filename // empty",
+        )
+        return needs_images(paths.splitlines())
+
     def verify(self, number: int, head: str) -> dict:
         facts = self.facts(number, head)
         result = pr_checks.inspect_pr(

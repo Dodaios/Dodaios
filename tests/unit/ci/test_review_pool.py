@@ -33,6 +33,9 @@ class Origin:
 
     verify = facts
 
+    def ui_change(self, number):
+        return False
+
 
 class Process:
     def poll(self):
@@ -185,3 +188,42 @@ def test_environment_and_badge_are_isolated(tmp_path, monkeypatch):
     )
     assert set(strings) == {"en", "de", "es", "pt", "zh"}
     assert all(value.keys() == strings["en"].keys() for value in strings.values())
+
+
+def test_ui_photos_are_required_deduplicated_and_bound_to_the_revision(pool, tmp_path):
+    import io
+
+    from PIL import Image
+
+    from scripts.previews import screens
+
+    assert screens.needs_images(["dodaios/ui/web/frontend/src/App.tsx"])
+    assert not screens.needs_images(["docs/ci-pipeline.md"])
+    key = pool.register(5, HEAD, "Gallery", "settings")
+    pool.rows[key]["ui"] = True
+    pool.checked(key)
+    pool.launch([key], False)
+    wait(lambda: pool.jobs[key]["state"] == "running")
+    with pytest.raises(ValueError):
+        pool.complete(key, "checked", [])
+    directory = screens.folder(tmp_path, key)
+    directory.mkdir(parents=True)
+    photos = []
+    for color in ("red", "blue"):
+        stream = io.BytesIO()
+        Image.new("RGB", (32, 32), color).save(stream, format="PNG")
+        data = stream.getvalue()
+        digest = screens.check_png(data)
+        (directory / (digest + ".png")).write_bytes(data)
+        photos.append(dict(caption=color, digest=digest))
+    with pytest.raises(ValueError):
+        pool.complete(key, "checked", photos[:1] * 2)
+    with pytest.raises(ValueError):
+        screens.read(tmp_path, key, "../../other")
+    with pytest.raises(ValueError):
+        screens.check_png(b"not an image")
+    with pytest.raises(OSError):
+        screens.read(tmp_path, "5-" + "b" * 40, photos[0]["digest"])
+    pool.complete(key, "checked", photos)
+    assert pool.rows[key]["stage"] == "ready"
+    assert pool.rows[key]["photos"] == photos

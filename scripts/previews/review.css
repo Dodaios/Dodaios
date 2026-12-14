@@ -17,3 +17,12 @@ article.focus{outline:2px solid #745ad7}.info{flex:1;min-width:min(330px,100%)}.
 dialog{margin:auto;max-width:min(480px,95vw)}dialog p{margin:12px 0}textarea{width:100%;border:1px solid #ced5da;border-radius:8px;padding:10px}footer{justify-content:flex-end;margin-top:18px}
 dialog::backdrop{background:#13202c66}.danger{color:#a5382d}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #aa91fb;outline-offset:3px}
 @media(max-width:600px){article{padding:16px;gap:10px}.top{margin:22px 0}.actions button{flex-grow:1}}
+
+.photos{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px}
+.photos button{display:flex;flex-direction:column;text-align:left;overflow:hidden;padding:0;gap:8px}
+.photos img{display:block;width:100%;aspect-ratio:16/10;object-fit:contain;background:#f0f1f3;border-bottom:1px solid #e8e9ee}
+.photos span{padding:0 12px 10px;overflow-wrap:anywhere;line-height:1.45}
+#gallery{max-width:96vw;max-height:96vh;padding:14px}
+#gallery img{display:block;max-width:91vw;max-height:76vh;margin:auto;object-fit:contain}
+#gallery footer{max-width:90vw;gap:8px;margin-top:12px}
+#caption{flex:1;min-width:160px;overflow-wrap:anywhere}

@@ -41,7 +41,10 @@
     "untrusted": "The PR is closed, outdated or not trusted.",
     "empty": "New reviews appear here when an agent pushes a PR.",
     "syncing": "Checking main",
-    "blocked": "Local sync blocked"
+    "blocked": "Local sync blocked",
+    "close": "Close",
+    "prev": "Previous image",
+    "next": "Next image"
   },
   "de": {
     "language": "Deutsch",
@@ -85,7 +88,10 @@
     "untrusted": "Der PR ist geschlossen, veraltet oder nicht vertrauenswürdig.",
     "empty": "Neue Aufgaben erscheinen hier, sobald ein Agent einen PR veröffentlicht.",
     "syncing": "Main wird geprüft",
-    "blocked": "Lokale Synchronisierung blockiert"
+    "blocked": "Lokale Synchronisierung blockiert",
+    "close": "Schließen",
+    "prev": "Vorheriges Bild",
+    "next": "Nächstes Bild"
   },
   "es": {
     "language": "Español",
@@ -129,7 +135,10 @@
     "untrusted": "PR cerrado, obsoleto o sin verificar.",
     "empty": "Las solicitudes aparecerán aquí.",
     "syncing": "Comprobando main",
-    "blocked": "Sincronización local bloqueada"
+    "blocked": "Sincronización local bloqueada",
+    "close": "Cerrar",
+    "prev": "Imagen anterior",
+    "next": "Imagen siguiente"
   },
   "pt": {
     "language": "Português",
@@ -173,7 +182,10 @@
     "untrusted": "PR fechado, desatualizado ou não confiável.",
     "empty": "Novas solicitações aparecem aqui.",
     "syncing": "Verificando main",
-    "blocked": "Sincronização local bloqueada"
+    "blocked": "Sincronização local bloqueada",
+    "close": "Fechar",
+    "prev": "Imagem anterior",
+    "next": "Próxima imagem"
   },
   "zh": {
     "language": "中文",
@@ -217,6 +229,9 @@
     "untrusted": "请求已关闭、过期或不可信。",
     "empty": "智能体提交的请求将在此显示。",
     "syncing": "正在检查主分支",
-    "blocked": "本地同步被阻止"
+    "blocked": "本地同步被阻止",
+    "close": "关闭",
+    "prev": "上一张",
+    "next": "下一张"
   }
 }

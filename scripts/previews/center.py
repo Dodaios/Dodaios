@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from scripts.previews import screens
 from scripts.previews.pool import Pool
 from scripts.previews.repository import Repository
 from scripts.previews.runtime import HOST, cache_root
@@ -44,7 +45,7 @@ def agent_call(pool: Pool, payload: dict) -> dict:
     if action == "start":
         return dict(id=pool.launch([key], False))
     if action == "tested":
-        pool.complete(key, payload["notes"])
+        pool.complete(key, payload["notes"], payload.get("photos"))
     elif action == "verified":
         pool.checked(key)
     elif action == "failed":
@@ -96,6 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
@@ -109,6 +111,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.headers.get("Host") != f"{HOST}:{PORT}":
             return self.send_error(403)
+        if self.path.startswith("/photos/"):
+            try:
+                key, digest = self.path.removeprefix("/photos/").split("/")
+                row = self.server.pool.snapshot()["rows"][key]
+                if digest not in {p["digest"] for p in row.get("photos", [])}:
+                    return self.send_error(404)
+                data = screens.read(self.server.pool.root, key, digest)
+            except (KeyError, OSError, ValueError):
+                return self.send_error(404)
+            return self.send_data(data, "image/png")
         if self.path == "/state":
             return self.json(self.server.pool.snapshot())
         if self.path == "/project":

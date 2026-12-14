@@ -84,18 +84,16 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 
 ## Frontend
 
-Each PR gets an isolated agent preview. Run `python scripts/agent_land.py
---agent "short task name" --view chats` with the relevant section. Use a
-distinct task name across parallel sessions. Run `python scripts/dev_preview.py
-<PR>` in your worktree to obtain the assigned app URL. Verify the served build
-and exercise the change, including layout, interaction and error states.
-Record the actual steps and result in English with `python scripts/dev_preview.py
-<PR> --tested "steps and result"`. This adds Dev-UI evidence for the exact head
-and releases only your agent slot. Never operate the person's acceptance
-controls, replace their preview or use their daily app. Report concrete blockers.
+Name your agent and section via `agent_land.py --agent "task" --view chats`.
+Run `python scripts/dev_preview.py <PR>` for your isolated URL. Check the build,
+layout, interactions and error states. For UI work attach 2–5 distinct local
+PNGs showing steps and results. Check for private data and embed the pictures
+in your reply. Never post screenshots or local paths on GitHub.
+Use `--tested "English steps and result"` with repeated `--screenshot PNG "caption"`
+to record evidence and release your slot. See docs/dev-preview.md. Never use
+the person's app or acceptance controls. Report concrete blockers.
 
 ## Landing
-
 `python scripts/agent_land.py` updates from origin/main, checks the worktree and
 pushes a draft. CI starts before approval. Diagnose and fix failures. Push
 corrections to the same PR and repeat the walkthrough for each new head.
@@ -106,7 +104,6 @@ The person tests the pinned version, confirms their test and approves the merge
 in Feature reviews. CLI `--approve` also requires recorded personal testing
 and explicit user approval of that revision. Combined previews never approve
 individual PRs. Never pass skip flags when publishing. See docs/dev-preview.md.
-
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 

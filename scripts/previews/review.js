@@ -48,6 +48,33 @@ function personal(j){
   if(j.state!=="error")line.append(button(t("stop"),()=>act("stop",{key:"personal",id})));
   panel.append(line);
 }
+function pictures(key,photos){
+  const grid=node("div","","photos");
+  const url=photo=>"/photos/"+key+"/"+photo.digest;
+  function show(index){
+    const photo=photos[index];
+    $("large").src=url(photo);
+    $("large").alt=photo.caption;
+    $("caption").textContent=(index+1)+" / "+photos.length+" · "+photo.caption;
+    $("dismiss").textContent=t("close");
+    $("prev").setAttribute("aria-label",t("prev"));
+    $("next").setAttribute("aria-label",t("next"));
+    $("prev").onclick=()=>show((index+photos.length-1)%photos.length);
+    $("next").onclick=()=>show((index+1)%photos.length);
+    $("dismiss").onclick=()=>$("gallery").close();
+    $("gallery").onkeydown=e=>{
+      if(e.key==="ArrowLeft")$("prev").click();
+      if(e.key==="ArrowRight")$("next").click()
+    };
+    if(!$("gallery").open)$("gallery").showModal();
+  }
+  photos.forEach((photo,i)=>{
+    const image=node("img");image.src=url(photo);image.alt="";image.loading="lazy";
+    const tile=button("",()=>show(i));
+    tile.append(image,node("span",photo.caption));grid.append(tile);
+  });
+  return grid
+}
 function rowView([key,r]){
   const el=node("article","",target()===key?"focus":"");
   const box=node("input");box.type="checkbox";box.setAttribute("aria-label",r.title);
@@ -62,11 +89,14 @@ function rowView([key,r]){
   if(r.evidence){const details=node("details");details.append(node("summary",t("evidence")),node("p",r.evidence));info.append(details)}
   const actions=node("div","","line actions");
   if(!["approved","merged","closed","stale","submitting","blocked","syncing"].includes(r.stage)){
-    actions.append(button(t("feedback"),()=>dialog("feedback",r,body=>act("feedback",{key,body}))),
+    if(["ready","verified","feedback"].includes(r.stage))actions.append(button(t("feedback"),()=>dialog("feedback",r,body=>act("feedback",{key,body}))));
+    actions.append(
       button(t("discard"),()=>dialog("discard",r,()=>act("discard",{key})),"danger"));
     if(r.stage==="ready")actions.append(button(t("test"),()=>test([key]),"primary"));
   }
-  el.append(box,info,actions);return el
+  el.append(box,info,actions);
+  if(r.photos?.length&&r.stage!=="stale")el.append(pictures(key,r.photos));
+  return el
 }
 function controls(){
   $("combine").disabled=selected.size<2||selected.size>5;
@@ -74,7 +104,7 @@ function controls(){
 }
 function draw(){
   $("title").textContent=t("title");$("subtitle").textContent=t("subtitle");document.title=t("title")+" · Dodaios";
-  const rows=Object.entries(state.rows).reverse();
+  const rows=Object.entries(state.rows).reverse().filter(([key,r])=>r.stage!=="stale"||target()===key);
   if(target()&&!state.rows[target()])$("error").textContent=t("changed");
   rows.sort(([a],[b])=>Number(target()===b)-Number(target()===a));
   selected=new Set([...selected].filter(k=>state.rows[k]?.stage==="ready"));

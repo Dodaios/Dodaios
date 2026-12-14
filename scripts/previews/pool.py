@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from scripts.previews import runtime
+from scripts.previews import runtime, screens
 from scripts.previews.repository import Repository, command
 
 LOG = logging.getLogger(__name__)
@@ -44,6 +44,7 @@ class Pool:
     def register(self, number: int, head: str, agent: str, view: str) -> str:
         key = identity(number, head)
         facts = self.repo.facts(number, head)
+        ui = self.repo.ui_change(number)
         if not re.fullmatch("[a-z0-9-]{1,48}", view):
             raise ValueError("invalid")
         with self.lock:
@@ -64,8 +65,9 @@ class Pool:
                     branch=facts["head"]["ref"],
                 ),
             )
+            record.update(title=facts["title"][:160], ui=ui)
             if record["stage"] == "stale":
-                record.update(stage="checking", evidence="", accepted=False)
+                record.update(stage="checking", evidence="", accepted=False, photos=[])
             save(self.file, self.rows)
         return key
 
@@ -77,7 +79,7 @@ class Pool:
                 row["stage"] = "ready" if row["evidence"] else "verified"
             save(self.file, self.rows)
 
-    def complete(self, key: str, notes: str) -> None:
+    def complete(self, key: str, notes: str, photos: list[dict] | None = None) -> None:
         with self.lock:
             job = self.jobs.get(key)
             if not job or job["state"] != "running" or len(notes.strip()) < 4:
@@ -85,6 +87,8 @@ class Pool:
             row = self.rows[key]
             if row["stage"] in {"stale", "closed", "approved"}:
                 raise ValueError("changed")
+            screens.validate(self.root, key, photos or [], row["ui"])
+            row.update(photos=photos or [], accepted=False)
             row["evidence"] = notes.strip()[:900]
             if row["stage"] == "verified":
                 row["stage"] = "ready"
@@ -195,6 +199,7 @@ class Pool:
                 job = self.personal(key, session)
                 if not job["opened"] or body != row["head"] or job["cancel"].is_set():
                     raise ValueError("missing")
+                screens.validate(self.root, key, row.get("photos", []), row.get("ui", True))
                 row["accepted"] = True
                 save(self.file, self.rows)
                 return {}
@@ -284,6 +289,9 @@ class Pool:
             self.repo.facts(number, head)
             command(self.repo.path, "gh", "pr", "close", str(number))
             return
+        screens.validate(
+            self.root, identity(number, head), row.get("photos", []), row.get("ui", True)
+        )
         facts = self.repo.verify(number, head)
         from scripts.ci.agent_integrate import OPT_OUT_LABELS
 

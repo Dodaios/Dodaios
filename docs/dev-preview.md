@@ -15,7 +15,8 @@ the service available while it runs.
 ```bash
 python scripts/agent_land.py --agent "Settings layout" --view settings
 python scripts/dev_preview.py 1423
-python scripts/dev_preview.py 1423 --tested "Opened Settings and verified the compact layout"
+python scripts/dev_preview.py 1423 --capture settings
+python scripts/dev_preview.py 1423 --tested "Opened Settings and verified the compact layout" --screenshot start.png "Open Settings" --screenshot result.png "Compact layout"
 python scripts/agent_land.py --resume
 python scripts/dev_preview.py 1423 --status
 python scripts/dev_preview.py 1423 --stop
@@ -45,6 +46,18 @@ are not a security sandbox. Never run untrusted code. The preview environment
 filters credentials and redirects the home directory and configuration.
 This workflow guards local acceptance, not independent administrator actions
 on GitHub. All preview processes and URLs are local to the development machine.
+
+## UI evidence
+
+Use an isolated test profile and non-sensitive sample data. Show the starting view,
+the changed action and its result. The optional capture command requires Playwright
+with Chromium and only visits the running agent slot or the local review center.
+It saves drafts locally for inspection. Check them before sharing. Manually captured
+PNGs work without Playwright. Use 2–5 distinct PNG files up to 10 MiB each, with
+short captions. The CLI prints the personal link. Include the reviewed images
+inline in the chat reply as well. Only English test notes go in the GitHub PR.
+The review gallery reads images from the local cache by PR, head and content hash.
+A new push requires new evidence. Old images are not attached to new revisions.
 
 ## Legacy desktop mode
 

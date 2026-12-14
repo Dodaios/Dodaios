@@ -496,6 +496,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", default="", help="exact PR commit")
     parser.add_argument("--view", default="chats", help="initial app section")
     parser.add_argument("--tested", help="publish short walkthrough steps and result")
+    parser.add_argument("--capture", metavar="SECTION", help="save local draft PNGs")
+    parser.add_argument("--screenshot", nargs=2, action="append", default=[],
+                        metavar=("PNG", "CAPTION"), help="attach a reviewed PNG locally")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--legacy-desktop", action="store_true", help="single desktop instance")
     parser.add_argument("--no-build", action="store_true", help="skip the frontend build")

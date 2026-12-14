@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from scripts import dev_preview
-from scripts.previews import center
+from scripts.previews import center, runtime, screens
 from scripts.previews.pool import identity
 from scripts.previews.repository import Repository, command
 
@@ -41,7 +41,7 @@ def start(key: str, wait: bool = True) -> None:
         time.sleep(3)
 
 
-def tested(repo: Repository, number: int, head: str, notes: str) -> None:
+def tested(repo: Repository, number: int, head: str, notes: str, files: list[list[str]]) -> None:
     notes = " ".join(notes.split())[:900]
     key = identity(number, head)
     if (
@@ -50,13 +50,16 @@ def tested(repo: Repository, number: int, head: str, notes: str) -> None:
     ):
         raise ValueError("A running agent preview and walkthrough evidence are required.")
     facts = repo.facts(number, head)
+    photos = screens.attach(repo.path, key, files)
+    root = runtime.cache_root(repo.path)
+    screens.validate(root, key, photos, repo.ui_change(number))
     evidence = f"Dev-UI: {head} {notes}"
     body = facts.get("body") or ""
     if evidence not in body.splitlines():
         command(
             repo.path, "gh", "pr", "edit", str(number), "--body", body.rstrip() + "\n\n" + evidence
         )
-    data = center.request(dict(action="tested", key=key, notes=notes))
+    data = center.request(dict(action="tested", key=key, notes=notes, photos=photos))
     print(f"{data['row']['stage']} · {center.URL}/#{key}")
 
 
@@ -70,8 +73,13 @@ def cli(args: argparse.Namespace) -> int:
     number = int(args.target)
     head = args.head or command(Path.cwd(), "git", "rev-parse", "HEAD")
     key = identity(number, head)
-    if args.tested:
-        tested(repo, number, head, args.tested)
+    if args.capture:
+        job = center.request(dict(action="status", key=key))["job"]
+        if not job:
+            raise ValueError("No current preview")
+        screens.capture(repo.path, key, job, args.capture)
+    elif args.tested:
+        tested(repo, number, head, args.tested, args.screenshot)
     elif args.stop:
         job = center.request(dict(action="status", key=key))["job"]
         if job:
