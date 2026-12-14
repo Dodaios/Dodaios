@@ -12930,5 +12930,35 @@
     "resumed": "Frente reanudado.",
     "concluded": "Frente concluido.",
     "reopened": "Frente reabierto."
+  },
+  "workspace_task_activity": {
+    "title": "Actividad de dependencias de tareas",
+    "progress": "{completed}/{total} completadas",
+    "loading": "Cargando dependencias de tareas...",
+    "load_error": "No se pudo cargar el estado de dependencias de tareas.",
+    "empty": "Aún no hay dependencias de tareas registradas.",
+    "ready": "Lista",
+    "blocked_by": "Bloqueada por:",
+    "failed_upstream": "Fallo previo: {deps}",
+    "handoff_label": "Entrega de requisitos previos",
+    "status": {
+      "pending": "Pendiente",
+      "running": "En curso",
+      "completed": "Completada",
+      "failed": "Fallida",
+      "cancelled": "Cancelada"
+    }
+  },
+  "capacity_wait": {
+    "title": "Pausada por capacidad (punto de control guardado)",
+    "summary": "{completed} completadas, {pending} pendientes.",
+    "auto_resume_at": "Reanudación automática después de {time}.",
+    "resume_subscription": "Reanudar con suscripción",
+    "resume_paid": "Reanudar con API de pago",
+    "confirm_paid": "¿Activar la anulación de API de pago para reanudar esta misión de inmediato?",
+    "confirm": "Confirmar reanudación de pago",
+    "cancel": "Cancelar",
+    "error": "No se pudo reanudar la misión: {detail}",
+    "cooldown_active": "El enfriamiento sigue activo; la misión permanece en espera."
   }
 }

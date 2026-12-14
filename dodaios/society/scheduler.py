@@ -98,6 +98,7 @@ class SocietyScheduler:
         self._preflight = preflight
         self._trace_cap = trace_message_cap
         self._delivery_lock = asyncio.Lock()
+        self._delivery_drain_requested = False
         #: run_id → agent_id of work the scheduler started and has not seen end.
         self._running: dict[str, str] = {}
         self._unsubscribe: Callable[[], None] | None = None
@@ -296,32 +297,39 @@ class SocietyScheduler:
                 await self._deliver(target, env)
 
     async def drain_deliveries(self) -> None:
-        """FIFO per conversation. A busy chat never blocks the recipient's others.
+        """Coalesced FIFO per conversation. A busy chat never blocks the recipient's others.
 
         Each sender talks to a recipient in its own chat (the person in the
         canonical one), so ordering only matters within one sender's queue.
+        Concurrent triggers coalesce into a follow-up pass under the lock so
+        newly arrived deliveries are never dropped while a drain is in flight.
         """
+        self._delivery_drain_requested = True
         if self._delivery_lock.locked():
             return
         async with self._delivery_lock:
-            busy: set[tuple[str | None, str]] = set()
-            for env in await self._store.pending_deliveries():
-                if await self._record_assignment_reply(env):
-                    continue
-                conversation = (env.to_agent, env.from_agent)
-                if conversation in busy:
-                    receive = getattr(self._deliver, "receive", None)
-                    target = await self._resolve_target(env)
-                    if receive is not None and isinstance(target, AgentRecord):
-                        try:
-                            await receive(target, env)
-                        except DeliveryBusy:
-                            pass  # No chat service yet; the durable queue will retry.
-                        except Exception:
-                            log.warning("society: queued receipt projection failed", exc_info=True)
-                    continue
-                if not await self._on_deliver(env):
-                    busy.add(conversation)
+            while self._delivery_drain_requested:
+                self._delivery_drain_requested = False
+                busy: set[tuple[str | None, str]] = set()
+                for env in await self._store.pending_deliveries():
+                    if await self._record_assignment_reply(env):
+                        continue
+                    conversation = (env.to_agent, env.from_agent)
+                    if conversation in busy:
+                        receive = getattr(self._deliver, "receive", None)
+                        target = await self._resolve_target(env)
+                        if receive is not None and isinstance(target, AgentRecord):
+                            try:
+                                await receive(target, env)
+                            except DeliveryBusy:
+                                pass  # No chat service yet; the durable queue will retry.
+                            except Exception:
+                                log.warning(
+                                    "society: queued receipt projection failed", exc_info=True
+                                )
+                        continue
+                    if not await self._on_deliver(env):
+                        busy.add(conversation)
 
     async def _record_assignment_reply(self, env: SocietyEnvelope) -> bool:
         """Assignment outcomes belong to the watcher, not a second chat turn."""

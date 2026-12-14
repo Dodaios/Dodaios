@@ -12930,5 +12930,35 @@
     "resumed": "Frente retomada.",
     "concluded": "Frente concluída.",
     "reopened": "Frente reaberta."
+  },
+  "workspace_task_activity": {
+    "title": "Atividade de dependências de tarefas",
+    "progress": "{completed}/{total} concluídas",
+    "loading": "A carregar dependências de tarefas...",
+    "load_error": "Não foi possível carregar o estado das dependências.",
+    "empty": "Ainda não há dependências de tarefas registadas.",
+    "ready": "Pronta",
+    "blocked_by": "Bloqueada por:",
+    "failed_upstream": "Falha anterior: {deps}",
+    "handoff_label": "Transferência de pré-requisitos",
+    "status": {
+      "pending": "Pendente",
+      "running": "Em execução",
+      "completed": "Concluída",
+      "failed": "Falhada",
+      "cancelled": "Cancelada"
+    }
+  },
+  "capacity_wait": {
+    "title": "Pausada por capacidade (checkpoint guardado)",
+    "summary": "{completed} concluídas, {pending} pendentes.",
+    "auto_resume_at": "Retoma automática após {time}.",
+    "resume_subscription": "Retomar na subscrição",
+    "resume_paid": "Retomar com API paga",
+    "confirm_paid": "Ativar exceção de API paga para retomar esta missão de imediato?",
+    "confirm": "Confirmar retoma paga",
+    "cancel": "Cancelar",
+    "error": "Não foi possível retomar a missão: {detail}",
+    "cooldown_active": "O período de espera ainda está ativo; a missão continua pausada."
   }
 }

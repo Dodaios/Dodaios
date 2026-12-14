@@ -12930,5 +12930,35 @@
     "resumed": "Front fortgesetzt.",
     "concluded": "Front abgeschlossen.",
     "reopened": "Front wieder geöffnet."
+  },
+  "workspace_task_activity": {
+    "title": "Aufgabenabhängigkeiten",
+    "progress": "{completed}/{total} abgeschlossen",
+    "loading": "Aufgabenabhängigkeiten werden geladen...",
+    "load_error": "Aufgabenabhängigkeiten konnten nicht geladen werden.",
+    "empty": "Noch keine Aufgabenabhängigkeiten erfasst.",
+    "ready": "Bereit",
+    "blocked_by": "Blockiert durch:",
+    "failed_upstream": "Vorgänger fehlgeschlagen: {deps}",
+    "handoff_label": "Übergabe der Voraussetzungen",
+    "status": {
+      "pending": "Ausstehend",
+      "running": "Läuft",
+      "completed": "Abgeschlossen",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen"
+    }
+  },
+  "capacity_wait": {
+    "title": "Pausiert wegen Kapazität (Checkpoint gespeichert)",
+    "summary": "{completed} abgeschlossen, {pending} ausstehend.",
+    "auto_resume_at": "Automatische Fortsetzung nach {time}.",
+    "resume_subscription": "Mit Abo fortsetzen",
+    "resume_paid": "Mit kostenpflichtiger API fortsetzen",
+    "confirm_paid": "Kostenpflichtige API-Ausnahme aktivieren, um diese Mission sofort fortzusetzen?",
+    "confirm": "Kostenpflichtige Fortsetzung bestätigen",
+    "cancel": "Abbrechen",
+    "error": "Mission konnte nicht fortgesetzt werden: {detail}",
+    "cooldown_active": "Wartezeit läuft noch; Mission bleibt geparkt."
   }
 }

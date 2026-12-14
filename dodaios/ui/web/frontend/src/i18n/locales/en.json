@@ -12930,5 +12930,35 @@
     "resumed": "Front resumed.",
     "concluded": "Front concluded.",
     "reopened": "Front reopened."
+  },
+  "workspace_task_activity": {
+    "title": "Task Dependency Activity",
+    "progress": "{completed}/{total} completed",
+    "loading": "Loading task dependencies...",
+    "load_error": "Could not load task dependency state.",
+    "empty": "No task dependencies recorded yet.",
+    "ready": "Ready",
+    "blocked_by": "Blocked by:",
+    "failed_upstream": "Upstream failed: {deps}",
+    "handoff_label": "Prerequisite handoff",
+    "status": {
+      "pending": "Pending",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    }
+  },
+  "capacity_wait": {
+    "title": "Paused for capacity (checkpoint saved)",
+    "summary": "{completed} completed, {pending} pending.",
+    "auto_resume_at": "Auto-resume after {time}.",
+    "resume_subscription": "Resume on subscription",
+    "resume_paid": "Resume with paid API",
+    "confirm_paid": "Enable paid API override to resume this mission immediately?",
+    "confirm": "Confirm paid resume",
+    "cancel": "Cancel",
+    "error": "Could not resume mission: {detail}",
+    "cooldown_active": "Cooldown is still active; mission stays parked."
   }
 }

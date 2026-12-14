@@ -54,8 +54,9 @@ def compose_worker_prompt(
     *,
     contract: str = WORKER_CONTRACT,
     preferences_block: str | None = None,
+    prerequisite_block: str = "",
 ) -> str:
-    """Contract first, optional user preferences, critic reflections, then the step."""
+    """Contract first, optional preferences, prerequisite handoff, critic reflections, then step."""
     prefs = (
         _user_preferences_block()
         if preferences_block is None
@@ -64,6 +65,8 @@ def compose_worker_prompt(
     parts = [contract]
     if prefs:
         parts.append(prefs)
+    if prerequisite_block and prerequisite_block.strip():
+        parts.append(prerequisite_block.strip())
     if prior_block and prior_block.strip():
         parts.append(prior_block)
     parts.append(step_prompt)

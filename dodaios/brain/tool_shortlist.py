@@ -46,6 +46,8 @@ __all__ = [
     "ROLE_BASE",
     "SurfacePlan",
     "canonical",
+    "canonical_direct_schemas",
+    "order_direct",
     "plan_surface",
     "tool_tokens",
 ]
@@ -213,17 +215,25 @@ def plan_surface(
     kept = {name for name in keep if name in tools}
     rank = {canonical(name): index for index, name in enumerate(priority)}
     allowed = None if only is None else {canonical(name) for name in only}
-    position = {name: index for index, name in enumerate(tools)}
     candidates = [name for name in tools if name not in kept]
     unranked = len(rank)
     candidates.sort(
         key=lambda name: (
             rank.get(canonical(name), unranked),
             1 if getattr(tools[name], "is_mcp_tool", False) else 0,
-            position[name],
+            canonical(name),
+            name,
         )
     )
-    direct: dict[str, Tool] = {name: tools[name] for name in tools if name in kept}
+    ordered_kept = sorted(
+        kept,
+        key=lambda name: (
+            rank.get(canonical(name), unranked),
+            canonical(name),
+            name,
+        ),
+    )
+    direct: dict[str, Tool] = {name: tools[name] for name in ordered_kept}
     spent = sum(tool_tokens(name, tools[name]) for name in direct)
     passed: list[str] = []
     for name in candidates:
@@ -245,15 +255,53 @@ def plan_surface(
 def order_direct(
     direct: Mapping[str, Tool], order: Iterable[str] = DEFAULT_DIRECT
 ) -> dict[str, Tool]:
-    """``direct`` in the frozen order of ``order``; names outside it follow, in their own order.
+    """``direct`` in deterministic canonical order: ``order`` first, extras sorted canonically.
 
-    A tool the turn added (the one a gate mandated) therefore lands at the end
-    instead of shifting every schema behind it.
+    Ensures identical capability sets produce byte-identical wire tool schema
+    arrays across turns regardless of dict registration order, maximizing
+    provider prompt-cache hit rates.
     """
     rank = {canonical(name): index for index, name in enumerate(order)}
     outside = len(rank)
-    names = sorted(direct, key=lambda name: rank.get(canonical(name), outside))
+    names = sorted(
+        direct,
+        key=lambda name: (rank.get(canonical(name), outside), canonical(name), name),
+    )
     return {name: direct[name] for name in names}
+
+
+def _canonicalize_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(k): _canonicalize_value(v)
+            for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
+    if isinstance(value, list):
+        return [_canonicalize_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_canonicalize_value(item) for item in value]
+    return value
+
+
+def canonical_direct_schemas(
+    direct: Mapping[str, Tool],
+    *,
+    order: Iterable[str] = DEFAULT_DIRECT,
+) -> list[dict[str, Any]]:
+    """Build a prompt-cache-stable list of direct tool schemas in canonical order."""
+    ordered = order_direct(direct, order)
+    schemas: list[dict[str, Any]] = []
+    for name, tool in ordered.items():
+        description = str(getattr(tool, "description", "") or "")
+        raw_schema = getattr(tool, "schema", None) or {}
+        schemas.append(
+            {
+                "name": name,
+                "description": description,
+                "input_schema": _canonicalize_value(raw_schema),
+            }
+        )
+    return schemas
 
 
 def _words(text: str) -> set[str]:

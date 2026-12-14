@@ -46,6 +46,30 @@ else:
     _HostBase = object
 
 
+_WEEKDAYS_EN = (
+    "Monday", "Tuesday", "Wednesday", "Thursday",
+    "Friday", "Saturday", "Sunday",
+)
+
+
+def format_prompt_date_context(
+    now: object | None = None, *, include_time: bool = False
+) -> str:
+    """Render prompt-cache-stable date context (date-only ``YYYY-MM-DD`` by default).
+
+    Omitting per-minute/per-second timestamps keeps the prompt prefix stable
+    within a calendar day so provider KV/prefix caches hit across turns.
+    Exact wall-clock time remains available via the local clock fast-path/tool.
+    """
+    from datetime import datetime
+
+    current = now if isinstance(now, datetime) else datetime.now()
+    weekday = _WEEKDAYS_EN[current.weekday()]
+    if include_time:
+        return f"[Current date and time: {weekday}, {current.strftime('%Y-%m-%d %H:%M')}]"
+    return f"[Current date: {weekday}, {current.strftime('%Y-%m-%d')}]"
+
+
 class _PromptMixin(_HostBase):
     """Reply-language handling and system-prompt assembly."""
 
@@ -413,7 +437,7 @@ class _PromptMixin(_HostBase):
             try:
                 parts.append(self._user_profile.render_for_prompt())
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("user profile block unavailable", exc_info=True)
 
         # What Jarvis learned across earlier calls and chats (the background
         # review loop in dodaios/memory/learning). A cached snapshot that only
@@ -433,7 +457,7 @@ class _PromptMixin(_HostBase):
                 if people_block:
                     parts.append(people_block)
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("people block unavailable", exc_info=True)
 
         # Chunk B (contacts): compact name-index of the user-curated contact
         # book (names + relationship only; e-mails/phones/address fetched on
@@ -448,7 +472,7 @@ class _PromptMixin(_HostBase):
                 if contacts_block:
                     parts.append(contacts_block)
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("contacts block unavailable", exc_info=True)
 
         if self._core_memory is not None:
             # Mandatory: re-read BEFORE rendering. Otherwise the LLM only sees
@@ -457,7 +481,7 @@ class _PromptMixin(_HostBase):
             try:
                 self._core_memory.reload()
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("core memory reload skipped", exc_info=True)
             cm = self._core_memory.render_system_prompt_block()
             # A safety cap only (the 2500-character cost cap was retired): cut,
             # and mark the cut, only when the block really is longer.
@@ -696,25 +720,11 @@ class _PromptMixin(_HostBase):
         """
         if not self._cache_optimized():
             return ""
-        from datetime import datetime
-
-        # Deterministic English weekday. ``strftime('%A')`` renders the weekday
-        # name in the process locale ("Freitag" on German Windows, "vendredi" on
-        # French, a CJK string on a Chinese host), leaking a machine-locale,
-        # often non-English token into the LLM context. Index a fixed English
-        # tuple by ``weekday()`` (0=Monday) so the label reads the same English on
-        # every OS. The date is ISO-8601 (unambiguous internationally, unlike a
-        # dotted d.m.Y); wall-clock time stays local (``datetime.now``).
-        _weekdays_en = (
-            "Monday", "Tuesday", "Wednesday", "Thursday",
-            "Friday", "Saturday", "Sunday",
-        )
-        _now = datetime.now()
         parts: list[str] = [
-            # Date/time belongs per-turn, never in the cached prefix (also fixes
-            # the missing BUG-005 date injection).
-            f"[Current date and time: {_weekdays_en[_now.weekday()]}, "
-            f"{_now.strftime('%Y-%m-%d %H:%M')}]"
+            # Date-only (YYYY-MM-DD) by default so per-minute timestamps do not
+            # bust the provider prefix cache across turns; exact time is served
+            # on demand via the local clock fast-path/tool.
+            format_prompt_date_context()
         ]
         private = _TURN_OVERRIDE.get()
         if private is not None and private.tool_context.get("tool_origin") == "society":
@@ -769,8 +779,9 @@ class _PromptMixin(_HostBase):
         """Workspace-awareness block while the Agentic IDE's focus mode is on.
 
         Pure in-memory read (the session's cached project profile + each
-        terminal's ring buffer), so it stays off the latency budget (AP-9). Any failure degrades to no block — a coding-mode
-        convenience must never be able to break a voice turn.
+        terminal's ring buffer), so it stays off the latency budget (AP-9).
+        Any failure degrades to no block — a coding-mode convenience must never
+        be able to break a voice turn.
         """
         try:
             from dodaios.agentic_ide.context import focus_context_block

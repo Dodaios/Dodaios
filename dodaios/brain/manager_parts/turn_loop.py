@@ -1446,8 +1446,11 @@ class _TurnLoopMixin(_TurnChainMixin):
 
         # 4. History + Events
         if use_history:
+            from dodaios.brain.tool_marker import sanitize_history_content
+
+            persisted_assistant = sanitize_history_content(response_text)
             self._history.append(BrainMessage(role="user", content=user_text))
-            self._history.append(BrainMessage(role="assistant", content=response_text))
+            self._history.append(BrainMessage(role="assistant", content=persisted_assistant))
             if len(self._history) > 40:
                 self._history = self._history[-40:]
 

@@ -15,6 +15,8 @@ block. A marker found inside model TEXT is therefore always an imitation.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from typing import Any
 
 #: A marker opening a line, as the replay writes it or as a model copies it:
 #: "[used tool search_web]" or "[used tool search_web: query]". Text that
@@ -53,4 +55,42 @@ def strip_tool_markers(text: str) -> tuple[str, tuple[str, ...]]:
     return cleaned, names
 
 
-__all__ = ["WITHDRAWN_ANSWER_NOTE", "replay_text", "strip_tool_markers"]
+def sanitize_history_content(text: str, *, strip_markers: bool = True) -> str:
+    """Strip synthetic ``[used tool ...]`` markers before persisting chat history.
+
+    Keeps the conversation prefix clean and prompt-cache-stable while preventing
+    models from learning to imitate synthetic tool markers as plain prose.
+    """
+    if not strip_markers or not text:
+        return text
+    cleaned, _ = strip_tool_markers(text)
+    return cleaned
+
+
+def sanitize_history_messages(
+    messages: Sequence[Any], *, strip_markers: bool = True
+) -> list[Any]:
+    """Return a copy of ``messages`` with synthetic ``[used tool ...]`` markers stripped."""
+    if not strip_markers:
+        return list(messages)
+    cleaned_messages: list[Any] = []
+    for msg in messages:
+        content = getattr(msg, "content", None)
+        if isinstance(content, str) and "[used tool" in content:
+            cleaned = sanitize_history_content(content, strip_markers=True)
+            if hasattr(msg, "model_copy"):
+                cleaned_messages.append(msg.model_copy(update={"content": cleaned}))
+            else:
+                cleaned_messages.append(type(msg)(role=msg.role, content=cleaned))
+        else:
+            cleaned_messages.append(msg)
+    return cleaned_messages
+
+
+__all__ = [
+    "WITHDRAWN_ANSWER_NOTE",
+    "replay_text",
+    "sanitize_history_content",
+    "sanitize_history_messages",
+    "strip_tool_markers",
+]

@@ -4,12 +4,14 @@
  * WS hooks so React Query can cache the list/detail queries.
  */
 import type {
+  CapacityCheckpointResponse,
   CapacityDecision,
   CapacityDecisionResponse,
   CriticVerdictReady,
   EventEnvelope,
   MissionChanges,
   MissionBilling,
+  MissionDependenciesResponse,
   MissionDetail,
   MissionResult,
   MissionSummary,
@@ -17,6 +19,7 @@ import type {
   MissionToolApprovalsResponse,
   JarvisAgentWorkerSnapshot,
   PaidOfferResponse,
+  ResumeCapacityResponse,
 } from "@/types/missions";
 
 export interface MissionsListResponse {
@@ -127,6 +130,50 @@ export async function decideCapacity(
         decision,
         provider: offer?.provider ?? null,
         model: offer?.model ?? null,
+      }),
+    },
+  );
+}
+
+export function missionDependenciesQueryKey(missionId: string | null) {
+  return ["missions", "dependencies", missionId] as const;
+}
+
+/** Read-only task dependency DAG and prerequisite handoff activity. */
+export async function fetchMissionDependencies(
+  missionId: string,
+): Promise<MissionDependenciesResponse> {
+  return requestJson(
+    `${API_BASE}/${encodeURIComponent(missionId)}/dependencies`,
+  );
+}
+
+export function capacityCheckpointQueryKey(missionId: string | null) {
+  return ["missions", "capacity-checkpoint", missionId] as const;
+}
+
+/** Read-only WAITING_CAPACITY checkpoint snapshot for a mission. */
+export async function fetchCapacityCheckpoint(
+  missionId: string,
+): Promise<CapacityCheckpointResponse> {
+  return requestJson(
+    `${API_BASE}/${encodeURIComponent(missionId)}/capacity-checkpoint`,
+  );
+}
+
+/** Resume a WAITING_CAPACITY mission from its checkpoint. */
+export async function resumeCapacityWait(
+  missionId: string,
+  options: { approve_paid_api?: boolean; force?: boolean } = {},
+): Promise<ResumeCapacityResponse> {
+  return requestJson(
+    `${API_BASE}/${encodeURIComponent(missionId)}/resume-capacity`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        approve_paid_api: Boolean(options.approve_paid_api),
+        force: Boolean(options.force),
       }),
     },
   );

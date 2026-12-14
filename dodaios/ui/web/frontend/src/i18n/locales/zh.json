@@ -12930,5 +12930,35 @@
     "resumed": "Front resumed.",
     "concluded": "Front concluded.",
     "reopened": "Front reopened."
+  },
+  "workspace_task_activity": {
+    "title": "任务依赖活动",
+    "progress": "已完成 {completed}/{total}",
+    "loading": "正在加载任务依赖状态...",
+    "load_error": "无法加载任务依赖状态。",
+    "empty": "尚未记录任务依赖。",
+    "ready": "就绪",
+    "blocked_by": "阻塞于：",
+    "failed_upstream": "前置任务失败：{deps}",
+    "handoff_label": "前置任务交接摘要",
+    "status": {
+      "pending": "等待中",
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "已失败",
+      "cancelled": "已取消"
+    }
+  },
+  "capacity_wait": {
+    "title": "因配额暂停（已保存检查点）",
+    "summary": "已完成 {completed} 项，待处理 {pending} 项。",
+    "auto_resume_at": "将在 {time} 后自动恢复。",
+    "resume_subscription": "使用订阅恢复",
+    "resume_paid": "使用付费 API 恢复",
+    "confirm_paid": "确认启用付费 API 覆盖以立即恢复此任务吗？",
+    "confirm": "确认付费恢复",
+    "cancel": "取消",
+    "error": "无法恢复任务：{detail}",
+    "cooldown_active": "冷却时间尚未结束，任务保持暂停。"
   }
 }

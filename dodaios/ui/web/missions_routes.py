@@ -100,6 +100,14 @@ def _mission_outputs_root(request: Request) -> Path:
     return resolve_outputs_root(repo_root)
 
 
+def _mission_dir(request: Request, mission_id: str) -> Path:
+    """Resolve the per-mission directory holding checkpoints and task DAG state."""
+    controller = _optional_controller(request)
+    iso = getattr(controller, "_isolation_root", None)
+    root = Path(iso) if iso is not None else _mission_outputs_root(request)
+    return root / f"mission_{mission_id[:13]}"
+
+
 def _prompt_preview(prompt: str, *, max_chars: int = 1_000) -> str:
     """Strip the worker quality directive and bound list-response payloads."""
     cleaned = clean_request_body(prompt or "").strip()
@@ -141,6 +149,13 @@ class CapacityDecisionBody(BaseModel):
     decision: Literal["wait", "approve_paid", "cancel"]
     provider: str | None = None
     model: str | None = None
+
+
+class ResumeCapacityBody(BaseModel):
+    """Payload for POST /{mission_id}/resume-capacity."""
+
+    approve_paid_api: bool = False
+    force: bool = False
 
 
 class AmendBody(BaseModel):
@@ -702,6 +717,104 @@ async def decide_capacity(
     except CapacityDecisionRejected as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return {"ok": True, "mission_id": mission_id, "decision": body.decision, "state": state.value}
+
+
+@router.get("/{mission_id}/dependencies")
+async def get_mission_dependencies(mission_id: str, request: Request) -> dict[str, Any]:
+    """Read-only live task dependency DAG and prerequisite handoff activity."""
+    from dodaios.missions.controller.dependency_context import TaskDependencyGraph
+
+    mgr = _require_manager(request)
+    if await mgr.mission(mission_id) is None:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    mission_dir = _mission_dir(request, mission_id)
+    graph = await asyncio.to_thread(
+        TaskDependencyGraph.load, mission_dir, mission_id=mission_id
+    )
+    if graph is None:
+        return TaskDependencyGraph(mission_id).to_activity_payload()
+    return graph.to_activity_payload()
+
+
+@router.get("/{mission_id}/capacity-checkpoint")
+async def get_capacity_checkpoint(mission_id: str, request: Request) -> dict[str, Any]:
+    """Read-only WAITING_CAPACITY checkpoint snapshot for a mission."""
+    from dodaios.missions.controller.capacity_wait import load_capacity_checkpoint
+
+    mgr = _require_manager(request)
+    view = await mgr.mission(mission_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    mission_dir = _mission_dir(request, mission_id)
+    checkpoint = await asyncio.to_thread(load_capacity_checkpoint, mission_dir)
+    return {
+        "mission_id": mission_id,
+        "state": view.state.value,
+        "checkpoint": checkpoint.to_dict() if checkpoint is not None else None,
+    }
+
+
+@router.post(
+    "/{mission_id}/resume-capacity", openapi_extra={"x-jarvis-dangerous": True}
+)
+async def resume_capacity_mission(
+    mission_id: str,
+    body: ResumeCapacityBody,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    """Resume a WAITING_CAPACITY mission from its persisted checkpoint.
+
+    Paid API override is opt-in (``approve_paid_api: true``) and never enabled
+    implicitly. When ``approve_paid_api`` is false, resumes on subscription only
+    after the cooldown window elapses (unless ``force: true`` is explicitly set).
+    """
+    from dodaios.missions.controller.capacity_wait import (
+        resume_mission_from_capacity_wait,
+    )
+
+    mgr = _require_manager(request)
+    view = await mgr.mission(mission_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    if view.state != MissionState.WAITING_CAPACITY:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Mission is {view.state.value}, not WAITING_CAPACITY",
+        )
+
+    mission_dir = _mission_dir(request, mission_id)
+    result = await asyncio.to_thread(
+        resume_mission_from_capacity_wait,
+        mission_id,
+        mission_dir=mission_dir,
+        approve_paid_api=body.approve_paid_api,
+        force=body.force,
+    )
+    if not result.resumed:
+        return {
+            "ok": False,
+            "state": view.state.value,
+            **result.to_dict(),
+        }
+
+    controller = _optional_controller(request)
+    resume_fn = getattr(controller, "resume_mission", None)
+    if callable(resume_fn):
+        background_tasks.add_task(resume_fn, mission_id)
+    else:
+        await mgr.transition_state(
+            mission_id,
+            MissionState.RUNNING,
+            reason=result.reason,
+            source_actor="ui",
+        )
+
+    return {
+        "ok": True,
+        "state": MissionState.RUNNING.value,
+        **result.to_dict(),
+    }
 
 
 # States from which a mission may be re-run. APPROVED is deliberately excluded
