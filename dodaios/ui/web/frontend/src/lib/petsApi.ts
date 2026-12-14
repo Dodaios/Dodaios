@@ -14,19 +14,37 @@ export interface Pet {
   builtin: boolean;
   /**
    * `sprite` draws from `sheet_url`; `motion` from `motion` (a poster and
-   * video clips). Absent on an older backend, which only had sprites.
+   * video clips); `shader` from `shader` (a procedural WebGL fragment shader).
+   * Absent on an older backend, which only had sprites.
    */
   kind?: PetKind;
-  /** 0 for a motion pet. */
+  /** 0 for a motion or shader pet. */
   frame_size: number;
-  /** Keyed by pet state; a custom pet may leave states out (see STATE_FALLBACKS). Empty for a motion pet. */
+  /** Keyed by pet state; a custom pet may leave states out (see STATE_FALLBACKS). Empty for a motion or shader pet. */
   animations: Partial<Record<string, PetAnimation>>;
-  /** Empty for a motion pet. */
+  /** Empty for a motion or shader pet. */
   sheet_url: string;
   motion?: PetMotionPack;
+  shader?: PetShaderPack;
 }
 
-export type PetKind = "sprite" | "motion";
+export type PetKind = "sprite" | "motion" | "shader";
+
+/** A procedural GLSL fragment shader pet pack (`.frag` / `.glsl`). */
+export interface PetShaderPack {
+  /** Built-in preset id (e.g. `wisp_swarm`, `mandelbulb`, `mirror_fold`). */
+  preset?: string;
+  /** Inline GLSL fragment shader source (validated before WebGL compilation). */
+  source?: string;
+  /** Original `.frag` or `.glsl` filename when uploaded. */
+  filename?: string;
+}
+
+export type ShaderPet = Pet & { kind: "shader"; shader: PetShaderPack };
+
+export function isShaderPet(pet: Pet | null | undefined): pet is ShaderPet {
+  return !!pet && pet.kind === "shader" && !!pet.shader;
+}
 
 /** How a mark frames footage (`dodaios/ui/pets/motion.py`). */
 export type MotionFrame = "circle" | "rounded" | "square";

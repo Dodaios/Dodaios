@@ -44,10 +44,14 @@ def _include_own_work_routes(app: FastAPI) -> None:
 
 
 def _include_work_resume_route(app: FastAPI) -> None:
-    """Mount the work summary endpoints without growing the setup method."""
+    """Mount additional routers without growing ``_finish_app_setup``."""
+    from ..computer_use_routes import cu_runs_router
+    from ..webauthn_routes import router as webauthn_router
     from ..work_resume_routes import router
 
     app.include_router(router)
+    app.include_router(cu_runs_router)
+    app.include_router(webauthn_router)
 
 
 class AppSetupMixin(_HostBase):

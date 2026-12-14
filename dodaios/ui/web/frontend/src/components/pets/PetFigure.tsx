@@ -1,8 +1,9 @@
 import { PetMotion } from "@/components/pets/PetMotion";
 import { PetSprite, integerScaleFor } from "@/components/pets/PetSprite";
+import { ShaderPetCanvas } from "@/components/pets/ShaderPetCanvas";
 import type { PetState } from "@/lib/petStates";
 import type { Gesture } from "@/lib/presence";
-import { isMotionPet, type Pet } from "@/lib/petsApi";
+import { isMotionPet, isShaderPet, type Pet } from "@/lib/petsApi";
 
 /**
  * Any pet, in one state, in a `size` box: the one place that knows a pet can
@@ -40,6 +41,9 @@ export function PetFigure({
   label?: string;
   className?: string;
 }) {
+  if (isShaderPet(pet)) {
+    return <ShaderPetCanvas pet={pet} state={state} size={size} label={label} className={className} />;
+  }
   if (isMotionPet(pet)) {
     return <PetMotion pet={pet} state={state} gesture={gesture} gestureKey={gestureKey} px={size} label={label} className={className} />;
   }

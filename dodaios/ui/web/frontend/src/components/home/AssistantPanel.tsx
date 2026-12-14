@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { ChevronRight, FileText, Sparkles, X } from "lucide-react";
 import { PanelStatus, usePanelNow } from "@/components/home/PanelStatus";
 import { EarlierChatsLink } from "@/components/home/EarlierChatsLink";
+import { ComputerUseRunsCard } from "@/components/home/ComputerUseRunsCard";
 import { PanelActivity } from "@/components/home/PanelActivity";
 import { PanelComputers } from "@/components/home/PanelComputers";
 import { PanelOutputs } from "@/components/home/PanelOutputs";
@@ -162,6 +163,7 @@ export default function AssistantPanel({
           <div role="tabpanel">
             <PanelRoutines onOpen={setRoutineId} />
             <PanelComputers leadComputerId={conversation.computerId} name={name} />
+            <ComputerUseRunsCard />
             <PanelActivity name={name} />
             <PanelOutputs name={name} />
           </div>

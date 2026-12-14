@@ -966,6 +966,41 @@ async def run_cu_loop(
     m.cfg = steps.read_settings(ctx, m.bus)
     m.need_normalize = m.cfg.normalize_window
 
+    # Deterministic launch-only fast-path: pure app-launch goals ("open Notepad")
+    # launch via ToolExecutor and verify locally without spending vision turns.
+    # Any ambiguity, failure, or unverified launch fails open to the loop below.
+    from dodaios.cu.launch_fastpath import try_launch_only_fastpath  # noqa: PLC0415
+
+    fast_result = await try_launch_only_fastpath(
+        m.goal,
+        ctx,
+        trace_id=m.trace_id,
+        cancel_token=cancel_token,
+        settle_scale=m.cfg.settle_scale,
+        dispatch_tool=_dispatch_tool,
+        permission_block=_permission_block,
+    )
+    if fast_result is not None:
+        if fast_result.status == "cancelled":
+            yield m.final(stderr="[cu] cancelled\n", exit_code=_EXIT_CANCEL)
+            return
+        if fast_result.status == "blocked_permission":
+            yield m.final(
+                stderr=(
+                    f"[cu] {CU_REASON_BLOCKED_PERMISSION} at step-0: "
+                    f"{fast_result.detail}\n"
+                ),
+                exit_code=_EXIT_TOOL,
+            )
+            return
+        if fast_result.status == "verified":
+            yield m.progress(f"[cu] fast-path launch: {fast_result.app_name}")
+            yield m.final(
+                stdout=f"[cu] done (verified: {fast_result.proof})\n",
+                exit_code=_EXIT_OK,
+            )
+            return
+
     while m.step_idx < m.cfg.max_steps:
         m.step_idx += 1
         m.flow = steps.GO
