@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import hashlib
 import json
 import os
 import shutil
@@ -167,6 +168,7 @@ def load_registry(common_dir: Path | None) -> dict[str, object]:
         "base_sha": str(raw.get("base_sha") or ""),
         "managed_tip": str(raw.get("managed_tip") or ""),
         "branches": deduped,
+        "heads": raw.get("heads") if isinstance(raw.get("heads"), dict) else {},
     }
 
 
@@ -178,6 +180,7 @@ def save_registry(common_dir: Path | None, data: dict[str, object]) -> None:
     tmp = path.with_suffix(".json.tmp")
     payload = {
         "base_sha": str(data.get("base_sha") or ""),
+        "heads": data.get("heads") or {},
         "managed_tip": str(data.get("managed_tip") or ""),
         "branches": list(dict.fromkeys(str(b) for b in data.get("branches") or [] if b)),
     }
@@ -261,7 +264,7 @@ def _dirty_tracked_paths(
         ["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"],
     )
     if proc.returncode != 0:
-        return []
+        return ["git status failed"]
     dirty: list[str] = []
     for line in proc.stdout.splitlines():
         if len(line) < 4:
@@ -393,6 +396,7 @@ def sync_local_main(
     *,
     remote: str = "origin",
     drop_branches: set[str] | None = None,
+    merged_sha: str = "",
     include_branch: str | None = None,
     check_github: bool = False,
     force: bool = False,
@@ -406,6 +410,10 @@ def sync_local_main(
                 ok=False,
                 message="Local main is locked by another landing command; retry shortly.",
             )
+        if merged_sha:
+            return _sync_merged(
+                repo_dir, common_dir, remote, merged_sha, drop_branches or set(), runner
+            )
         return _sync_local_main_unlocked(
             repo_dir,
             common_dir,
@@ -418,8 +426,44 @@ def sync_local_main(
         )
 
 
+SETTINGS_BASELINE = "scripts/config-soll.json"  # i18n-allow: existing repository filename
+
+
+def _preserved_settings(main_wt: Path, refs: tuple[str, ...], runner: Runner) -> bool:
+    """The app writes this tracked baseline. An additive merge can leave it in place.
+
+    Only allow an unstaged edit to a regular file. Both incoming trees, the
+    index and the current commit must agree, including mode and filename.
+    A reset or replay must never use this exception.
+    """
+    path = main_wt / SETTINGS_BASELINE
+    if not refs or not path.is_file() or path.is_symlink():
+        return False
+    git = ["git", "-C", str(main_wt)]
+    status = _call(runner, [*git, "status", "--porcelain", "--", SETTINGS_BASELINE])
+    if status.returncode or status.stdout.rstrip() != f" M {SETTINGS_BASELINE}":
+        return False
+    return all(
+        ref
+        and _call(
+            runner,
+            [
+                *git,
+                "diff",
+                "--quiet",
+                "HEAD",
+                ref,
+                "--",
+                SETTINGS_BASELINE,
+            ],
+        ).returncode
+        == 0
+        for ref in refs
+    )
+
+
 def _check_main_worktree(
-    repo_dir: Path, runner: Runner
+    repo_dir: Path, runner: Runner, *, preserve: tuple[str, ...] = ()
 ) -> tuple[Path | None, str | None]:
     """Return ``(main_wt, error_message)`` after verifying lock and clean tracked state."""
     main_wt = find_branch_worktree("main", repo_dir, runner)
@@ -429,6 +473,8 @@ def _check_main_worktree(
     if lock is not None and lock.exists():
         return None, f"Local main at {main_wt} is locked by another git command; left untouched."
     dirty = _dirty_tracked_paths(main_wt, runner)
+    if dirty == [SETTINGS_BASELINE] and _preserved_settings(main_wt, preserve, runner):
+        return main_wt, None
     if dirty:
         return None, (
             f"Local main at {main_wt} has uncommitted tracked changes "
@@ -437,8 +483,149 @@ def _check_main_worktree(
     return main_wt, None
 
 
+def _sync_merged(
+    repo_dir: Path,
+    common_dir: Path | None,
+    remote: str,
+    merged_sha: str,
+    drop: set[str],
+    runner: Runner,
+) -> LocalMainResult:
+    """Bring in the squash commit without resetting the checkout or replaying moving branches."""
+    upstream = _rev_parse(repo_dir, f"refs/remotes/{remote}/main", runner)
+    if not _is_ancestor(repo_dir, merged_sha, upstream, runner):
+        return LocalMainResult(False, f"{remote}/main does not yet include {merged_sha[:12]}.")
+    main_wt, err = _check_main_worktree(repo_dir, runner, preserve=(upstream,))
+    if main_wt is None:
+        return LocalMainResult(False, err or "Local main unavailable.")
+    reg = load_registry(common_dir)
+    original = _rev_parse(main_wt, "HEAD", runner)
+    path = main_wt / SETTINGS_BASELINE
+    before = path.read_bytes() if _preserved_settings(main_wt, (upstream,), runner) else None
+    ok, conflicts, tip = _merge_branch_into_main(main_wt, f"{remote}/main", upstream, runner)
+    if not ok:
+        return LocalMainResult(False, f"Upstream merge failed: {tip}", conflicts=conflicts)
+    if before is not None and before != path.read_bytes():
+        return LocalMainResult(False, "Settings changed during sync. Verify local main again.")
+    if not _is_ancestor(main_wt, merged_sha, tip, runner):
+        return LocalMainResult(False, "Local main is still missing the squash commit.")
+    active = [b for b in reg["branches"] if b not in drop]
+    heads = {k: v for k, v in dict(reg.get("heads") or {}).items() if k in active}
+    save_registry(
+        common_dir,
+        {
+            "base_sha": upstream,
+            "branches": active,
+            "heads": heads,
+            "managed_tip": tip if reg["managed_tip"] == original else "",
+        },
+    )
+    return LocalMainResult(
+        True, f"Synced {remote}/main through {upstream[:12]}.", main_sha=tip, active_branches=active
+    )
+
+
+def _evidence_path(repo_dir: Path, branch: str, runner: Runner) -> Path:
+    common_dir = git_common_dir(repo_dir, runner)
+    if not common_dir:
+        raise OSError("Git common directory unavailable")
+    return common_dir / "agent-previews" / (hashlib.sha256(branch.encode()).hexdigest() + ".json")
+
+
+def record_evidence(
+    repo_dir: Path,
+    branch: str,
+    head: str,
+    *,
+    base: str = "",
+    number: int = 0,
+    tip: str = "",
+    runner: Runner = default_runner,
+) -> None:
+    """Keep local checks and the later verified preview separate, outside the worktree."""
+    path = _evidence_path(repo_dir, branch, runner)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    evidence = {"head": head, "branch": branch, "number": number, "base": base, "tip": tip}
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(evidence), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def evidence(repo_dir: Path, branch: str, runner: Runner = default_runner) -> dict:
+    try:
+        data = json.loads(_evidence_path(repo_dir, branch, runner).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}  # No readable record means no permission to resume or approve.
+    return data if isinstance(data, dict) and data.get("branch") == branch else {}
+
+
+def verify_preview(
+    branch: str,
+    head: str,
+    base_sha: str,
+    repo_dir: Path,
+    *,
+    number: int,
+    runner: Runner = default_runner,
+) -> LocalMainResult:
+    """A later approval may only reuse a preview actually prepared for this PR."""
+    record = evidence(repo_dir, branch, runner)
+    if (
+        not number
+        or record.get("number") != number
+        or record.get("head") != head
+        or record.get("base") != base_sha
+        or not record.get("tip")
+    ):
+        return LocalMainResult(False, "No verified preview for this PR head and main revision.")
+    preview = check_tree(branch, head, base_sha, repo_dir, runner=runner)
+    if preview.ok and not _is_ancestor(repo_dir, record["tip"], preview.main_sha, runner):
+        return LocalMainResult(False, "The tested checkout was rebuilt. Prepare a fresh preview.")
+    return preview
+
+
+def check_tree(
+    branch: str, head: str, base_sha: str, repo_dir: Path, *, runner: Runner = default_runner
+) -> LocalMainResult:
+    """Prove that the person's current checkout still carries the tested changes."""
+    main_wt, error = _check_main_worktree(repo_dir, runner, preserve=(head, base_sha))
+    if main_wt is None:
+        return LocalMainResult(False, error or "Local main unavailable.")
+    tip = _rev_parse(main_wt, "HEAD", runner)
+    if not head or _rev_parse(repo_dir, f"refs/heads/{branch}", runner) != head:
+        return LocalMainResult(False, f"{branch} changed since validation.")
+    if not _is_ancestor(main_wt, base_sha, tip, runner):
+        return LocalMainResult(False, "Local main lacks the latest GitHub main commit.")
+    if not _is_ancestor(main_wt, head, tip, runner):
+        return LocalMainResult(False, "Local main lacks the validated PR head.")
+    # Ancestry alone would accept a later revert. Reapply the PR's diff in
+    # memory. Unrelated preview edits must survive, with no change to the tree.
+    common = _call(runner, ["git", "-C", str(repo_dir), "merge-base", head, base_sha])
+    if common.returncode or not common.stdout.strip():
+        return LocalMainResult(False, "Could not resolve the PR diff base.")
+    probe = _call(
+        runner,
+        [
+            "git",
+            "-C",
+            str(repo_dir),
+            "merge-tree",
+            "--write-tree",
+            f"--merge-base={common.stdout.strip()}",
+            tip,
+            head,
+        ],
+    )
+    if probe.returncode or probe.stdout.strip() != _rev_parse(main_wt, f"{tip}^{{tree}}", runner):
+        return LocalMainResult(False, "The PR diff is no longer intact on local main.")
+    if _rev_parse(main_wt, "HEAD", runner) != tip:
+        return LocalMainResult(False, "Local main moved while verifying the preview.")
+    return LocalMainResult(True, f"Verified {head[:12]} on local main {tip[:12]}.", main_sha=tip)
+
+
 def _partition_preview_branches(
     raw_branches: list[str],
+    heads: dict[str, str],
     *,
     origin_sha: str,
     drop_branches: set[str],
@@ -457,7 +644,10 @@ def _partition_preview_branches(
         if name in drop_branches:
             pruned.append(name)
             continue
-        sha = _rev_parse(repo_dir, f"refs/heads/{name}", runner)
+        # Replaying another agent's moving branch would expose untested work.
+        sha = heads.get(name) if name != include_branch else None
+        if not sha:
+            sha = _rev_parse(repo_dir, f"refs/heads/{name}", runner)
         if not sha or _is_ancestor(repo_dir, sha, origin_sha, runner):
             pruned.append(name)
             continue
@@ -538,11 +728,12 @@ def _sync_local_main_unlocked(
             main_sha=main_sha,
             message=(
                 f"Local main has unmanaged commits ahead of {remote}/main; "
-                "left untouched (run with --sync-main --force to reset)."
+                "left untouched. Reconcile local commits before syncing."
             ),
         )
     kept, pruned = _partition_preview_branches(
         list(reg.get("branches") or []),
+        dict(reg.get("heads") or {}),
         origin_sha=origin_sha,
         drop_branches=drop_branches,
         include_branch=include_branch,
@@ -556,7 +747,15 @@ def _sync_local_main_unlocked(
     tip, active, skipped, include_conflicts = _replay_preview_branches(
         main_wt, kept, origin_sha, include_branch, runner
     )
-    save_registry(common_dir, {"base_sha": origin_sha, "managed_tip": tip, "branches": active})
+    save_registry(
+        common_dir,
+        {
+            "base_sha": origin_sha,
+            "managed_tip": tip,
+            "branches": active,
+            "heads": {name: sha for name, sha in kept if name in active},
+        },
+    )
     if include_branch and include_branch in skipped:
         return LocalMainResult(
             ok=False,
@@ -593,6 +792,7 @@ def integrate_branch(
     *,
     remote: str = "origin",
     check_github: bool = False,
+    expected_head: str = "",
     changed_paths: list[str] | None = None,
     rebuild_frontend: bool = True,
     runner: Runner = default_runner,
@@ -610,6 +810,7 @@ def integrate_branch(
             repo_dir,
             common_dir,
             remote=remote,
+            expected_head=expected_head,
             check_github=check_github,
             runner=runner,
         )
@@ -628,22 +829,37 @@ def _integrate_branch_unlocked(
     common_dir: Path | None,
     *,
     remote: str,
+    expected_head: str,
     check_github: bool,
     runner: Runner,
 ) -> LocalMainResult:
-    main_wt, err = _check_main_worktree(repo_dir, runner)
+    origin_sha = _rev_parse(repo_dir, f"refs/remotes/{remote}/main", runner)
+    refs = (expected_head, origin_sha) if expected_head else ()
+    main_wt, err = _check_main_worktree(repo_dir, runner, preserve=refs)
     if main_wt is None:
         return LocalMainResult(ok=False, message=err or "Local main unavailable.")
     branch_sha = _rev_parse(repo_dir, f"refs/heads/{branch}", runner)
     if not branch_sha:
         return LocalMainResult(ok=False, message=f"Could not resolve branch {branch}.")
-    origin_sha = _rev_parse(repo_dir, f"refs/remotes/{remote}/main", runner)
     main_sha = _rev_parse(main_wt, "refs/heads/main", runner)
     reg = load_registry(common_dir)
     base_sha = str(reg.get("base_sha") or "")
-    # If origin/main moved and local main is clean & managed, rebuild onto the newest origin/main
-    # so merged branches are pruned automatically while including this branch.
-    if (
+    settings = main_wt / SETTINGS_BASELINE
+    before = settings.read_bytes() if refs and _preserved_settings(main_wt, refs, runner) else None
+    if expected_head:
+        # The acceptance path never resets or replays other branches at their
+        # moving tips. Bring in upstream additively, retaining all local work.
+        if branch_sha != expected_head or not origin_sha:
+            return LocalMainResult(False, "Branch or upstream changed before integration.")
+        if not _is_ancestor(main_wt, origin_sha, main_sha, runner):
+            ok, conflicts, detail = _merge_branch_into_main(
+                main_wt, f"{remote}/main", origin_sha, runner
+            )
+            if not ok:
+                return LocalMainResult(
+                    False, f"Could not sync {remote}/main: {detail}", conflicts=conflicts
+                )
+    elif (
         origin_sha
         and origin_sha != base_sha
         and _can_reset_main(main_sha, origin_sha, reg, repo_dir, runner, force=False)
@@ -673,6 +889,10 @@ def _integrate_branch_unlocked(
                 + "; aborted cleanly so the app checkout stays intact."
             ),
         )
+    if before is not None and settings.read_bytes() != before:
+        return LocalMainResult(
+            False, "Settings changed during integration. Verify the preview again."
+        )
     tip = detail or _rev_parse(main_wt, "HEAD", runner)
     branches = list(reg.get("branches") or [])
     if branch not in branches:
@@ -686,6 +906,7 @@ def _integrate_branch_unlocked(
             "base_sha": origin_sha or base_sha,
             "managed_tip": tip if was_managed else str(reg.get("managed_tip") or ""),
             "branches": branches,
+            "heads": {**dict(reg.get("heads") or {}), branch: branch_sha},
         },
     )
     return LocalMainResult(

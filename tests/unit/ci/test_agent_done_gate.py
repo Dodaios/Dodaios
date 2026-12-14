@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 
 from scripts import agent_done_gate as gate
-from scripts.ci import merge_freeze
+from scripts.ci import local_main, merge_freeze, pr_checks
 
 REPO = "acme/widget"
 MAIN_SHA = "m" * 40
 MERGE_SHA = "s" * 40
 HEAD_SHA = "h" * 40
+GREEN = pr_checks.Result("green", "GitHub checks passed", base_sha=MAIN_SHA)
 
 
 class FakeWorld:
@@ -35,7 +36,13 @@ class FakeWorld:
         self.main_runs: list[dict] = []
         self.freeze_prs: list[dict] = []
         self.freeze_events: dict[int, list[dict]] = {}
-        self.parked: list[dict] = []
+        self.proof = pr_checks.Result("pending", "checks have not registered")
+        self.probes: list[tuple[str, int, str, list[str]]] = []
+        self.previews: list[tuple[str, str, str, Path, int]] = []
+        self.approved: set[tuple[int, str]] = set()
+        self.github_unavailable = False
+        self.bad_status = False
+        self.fetch_fails = False
         self.queued: set[int] = set()
         # number -> the issue as GitHub's REST API answers it.
         self.issues: dict[int, dict] = {}
@@ -82,7 +89,7 @@ class FakeWorld:
                 lines += [f"worktree {path}", "HEAD x", f"branch refs/heads/{branch}", ""]
             return self.ok(cmd, "\n".join(lines))
         if args[:2] == ["status", "--porcelain"]:
-            return self.ok(cmd, self.status.get(cwd, ""))
+            return self.fail(cmd) if self.bad_status else self.ok(cmd, self.status.get(cwd, ""))
         if args[:3] == ["diff", "--name-only", "HEAD"]:
             lines = self.status.get(cwd, "").splitlines()
             paths = [line[3:] for line in lines if not line.startswith("??")]
@@ -107,11 +114,14 @@ class FakeWorld:
                 return self.ok(cmd, "true")
             return self.fail(cmd)
         if args[0] == "fetch":
-            return self.ok(cmd)
+            return self.fail(cmd) if self.fetch_fails else self.ok(cmd)
         raise AssertionError(f"unexpected git {args}")
 
     def gh(self, cmd: list[str], args: list[str]) -> subprocess.CompletedProcess:
+        if self.github_unavailable:
+            return self.fail(cmd)
         if args[:2] == ["pr", "list"] and "--head" in args:
+            assert args[args.index("--base") + 1] == "main"
             if (
                 self.reject_closing_issues_field
                 and "--json" in args
@@ -130,8 +140,14 @@ class FakeWorld:
             return self.ok(cmd, self.issues[number]) if number in self.issues else self.fail(cmd)
         if args[0] == "api" and "actions/runs?branch=" in args[1]:
             return self.ok(cmd, {"workflow_runs": self.main_runs})
-        if args[0] == "api" and "actions/runs?head_sha=" in args[1]:
-            return self.ok(cmd, {"workflow_runs": self.parked})
+        if args[0] == "api" and args[1].startswith(f"repos/{REPO}/commits/"):
+            sha = args[1].split("/")[4]
+            statuses = [
+                {"context": f"Local preview / PR #{number}", "state": "success"}
+                for number, head in self.approved
+                if head == sha
+            ]
+            return self.ok(cmd, {"sha": sha, "statuses": statuses})
         if args[:2] == ["api", "graphql"]:
             number = int(next(a for a in args if a.startswith("p=")).split("=")[1])
             entry = {"state": "QUEUED"} if number in self.queued else None
@@ -148,7 +164,26 @@ class FakeWorld:
         self.ahead[name] = ahead
         return path
 
-    def pr(self, branch: str, **fields: object) -> dict:
+    def inspect_pr(
+        self, gh_json: object, repo: str, number: int, sha: str, *, required: list[str]
+    ) -> pr_checks.Result:
+        self.probes.append((repo, number, sha, required))
+        return self.proof
+
+    def verify_preview(
+        self, branch: str, sha: str, base_sha: str, cwd: Path, *, number: int, runner: object
+    ) -> local_main.LocalMainResult:
+        self.previews.append((branch, sha, base_sha, cwd, number))
+        ready = (
+            "main" in self.trees
+            and self.local.get("main") == base_sha
+            and (sha, "refs/heads/main") in self.ancestors
+        )
+        return local_main.LocalMainResult(ok=ready, message="checked local main")
+
+    def pr(self, branch: str, *, proof: pr_checks.Result | None = None, **fields: object) -> dict:
+        if proof is not None:
+            self.proof = proof
         pr = {
             "number": 7,
             "state": "OPEN",
@@ -158,16 +193,12 @@ class FakeWorld:
             "mergeCommit": None,
             "mergeStateStatus": "CLEAN",
             "autoMergeRequest": None,
-            "statusCheckRollup": [],
+            "isCrossRepository": False,
             "title": "feat: x",
         }
         pr.update(fields)
         self.prs[branch] = [pr]
         return pr
-
-
-def gate_ci(conclusion: str | None, status: str = "COMPLETED") -> dict:
-    return {"name": "CI gate", "status": status, "conclusion": conclusion}
 
 
 def main_run(sha: str, conclusion: str | None, status: str = "completed") -> dict:
@@ -183,13 +214,15 @@ def main_run(sha: str, conclusion: str | None, status: str = "completed") -> dic
 
 
 @pytest.fixture
-def world(tmp_path: Path) -> FakeWorld:
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeWorld:
     world = FakeWorld(tmp_path)
+    monkeypatch.setattr(pr_checks, "inspect_pr", world.inspect_pr)
+    monkeypatch.setattr(local_main, "verify_preview", world.verify_preview)
     (world.top / ".github").mkdir(parents=True, exist_ok=True)
     (world.top / gate.CONFIG_PATH).write_text(
         json.dumps(
             {
-                "required_checks": ["CI gate"],
+                "required_checks": ["CI gate", "CodeQL"],
                 "main_workflows": [".github/workflows/ci.yml"],
                 "ignore_dirty": ["app/dist/*"],
             }
@@ -264,7 +297,7 @@ def test_uncommitted_work_blocks_but_generated_files_do_not(world: FakeWorld) ->
     world.pr(
         "claude/x",
         labels=[{"name": "auto-merge"}],
-        statusCheckRollup=[gate_ci(None, "IN_PROGRESS")],
+        proof=pr_checks.Result("pending", "CI in progress"),
     )
     world.status[path] = " M app/dist/bundle.js\n?? app/dist/new.css\n"
     assert run_gate(world, ["claude/x"]).verdict == "WAIT"
@@ -279,10 +312,7 @@ def test_red_required_checks_are_named(world: FakeWorld) -> None:
     world.pr(
         "claude/x",
         labels=[{"name": "auto-merge"}],
-        statusCheckRollup=[
-            {"name": "tests-linux (6)", "status": "COMPLETED", "conclusion": "FAILURE"},
-            gate_ci("FAILURE"),
-        ],
+        proof=pr_checks.Result("failed", "tests-linux (6), CI gate"),
     )
     verdict = run_gate(world, ["claude/x"])
     assert verdict.verdict == "FIX"
@@ -298,51 +328,51 @@ def test_a_conflicting_pull_request_must_be_rebased(world: FakeWorld) -> None:
     assert "conflicts" in verdict.reason
 
 
-def test_a_green_pull_request_without_auto_merge_must_request_it(world: FakeWorld) -> None:
+def test_a_green_approved_pull_request_waits_for_the_train(
+    world: FakeWorld,
+) -> None:
+    world.approved.add((7, HEAD_SHA))
     world.branch("claude/x")
     world.pr(
         "claude/x",
         labels=[{"name": "auto-merge"}],
-        statusCheckRollup=[gate_ci("SUCCESS")],
+        proof=GREEN,
     )
     verdict = run_gate(world, ["claude/x"])
-    assert verdict.verdict == "FIX"
-    assert "gh pr merge 7 --auto --squash" in verdict.next
+    assert verdict.verdict == "WAIT"
+    assert "merge train" in verdict.reason
+    assert "gh pr merge" not in verdict.next and "--approve" not in verdict.next
 
 
 def test_unpushed_local_commits_must_be_pushed(world: FakeWorld) -> None:
     world.branch("claude/x", sha="l" * 40)
-    world.pr("claude/x", statusCheckRollup=[gate_ci("SUCCESS")])
+    world.pr("claude/x", proof=GREEN)
     verdict = run_gate(world, ["claude/x"])
     assert verdict.verdict == "FIX"
     assert verdict.checks["D2"] is False
 
 
-def test_a_parked_ci_run_must_be_approved(world: FakeWorld) -> None:
-    world.branch("claude/x")
-    world.pr("claude/x", labels=[{"name": "auto-merge"}])
-    world.parked = [
-        {"id": 99, "conclusion": "action_required", "head_repository": {"full_name": REPO}}
-    ]
-    verdict = run_gate(world, ["claude/x"])
+def test_a_parked_ci_run_never_suggests_automatic_approval(world: FakeWorld) -> None:
+    world.branch("agent/x")
+    world.pr(
+        "agent/x",
+        labels=[{"name": "auto-merge"}],
+        proof=pr_checks.Result("failed", "action_required"),
+    )
+    verdict = run_gate(world, ["agent/x"])
     assert verdict.verdict == "FIX"
-    assert "actions/runs/99/approve" in verdict.next
-
-
-def test_the_parked_run_of_a_fork_at_the_same_commit_is_not_the_agents_to_approve(
-    world: FakeWorld,
-) -> None:
-    """GitHub lists a fork's pull request run under the same head commit."""
-    world.branch("claude/x")
-    world.pr("claude/x", labels=[{"name": "auto-merge"}])
-    world.parked = [
-        {"id": 98, "conclusion": "action_required", "head_repository": {"full_name": "x/widget"}},
-        {"id": 97, "conclusion": "action_required", "head_repository": None},
-        {"id": 96, "conclusion": "action_required"},
-    ]
-    verdict = run_gate(world, ["claude/x"])
-    assert verdict.verdict == "WAIT"
+    assert "action_required" in verdict.reason
     assert "approve" not in verdict.next
+
+
+def test_a_fork_with_the_same_branch_and_commit_cannot_supply_a_verdict(world: FakeWorld) -> None:
+    world.branch("agent/x")
+    world.pr("agent/x", isCrossRepository=True, proof=GREEN)
+    world.ancestors.add((HEAD_SHA, "refs/heads/main"))
+    verdict = run_gate(world, ["agent/x"])
+    assert verdict.verdict == "FIX"
+    assert "approve" not in verdict.next
+    assert not world.probes
 
 
 def test_red_ci_on_main_for_the_merge_commit_is_the_agents_to_fix(world: FakeWorld) -> None:
@@ -359,15 +389,12 @@ def test_red_ci_on_main_for_the_merge_commit_is_the_agents_to_fix(world: FakeWor
 # --------------------------------------------------------------------------
 
 
-def test_running_ci_means_wait_and_names_early_failures(world: FakeWorld) -> None:
+def test_running_ci_means_wait_and_names_pending_checks(world: FakeWorld) -> None:
     world.branch("claude/x")
     world.pr(
         "claude/x",
         labels=[{"name": "auto-merge"}],
-        statusCheckRollup=[
-            {"name": "tests-windows (2)", "status": "COMPLETED", "conclusion": "FAILURE"},
-            {"name": "tests-linux (1)", "status": "IN_PROGRESS", "conclusion": None},
-        ],
+        proof=pr_checks.Result("pending", "tests-windows (2) still running"),
     )
     verdict = run_gate(world, ["claude/x"])
     assert verdict.verdict == "WAIT"
@@ -377,17 +404,21 @@ def test_running_ci_means_wait_and_names_early_failures(world: FakeWorld) -> Non
 
 def test_a_queued_pull_request_waits(world: FakeWorld) -> None:
     world.branch("claude/x")
-    world.pr("claude/x", statusCheckRollup=[gate_ci("SUCCESS")])
+    world.pr("claude/x", proof=GREEN)
     world.queued.add(7)
-    assert run_gate(world, ["claude/x"]).verdict == "WAIT"
+    verdict = run_gate(world, ["claude/x"])
+    assert verdict.verdict == "WAIT"
+    assert "queue" in verdict.reason
+    assert not world.previews
 
 
 def test_a_merge_freeze_by_another_pull_request_means_wait(world: FakeWorld) -> None:
+    world.approved.add((7, HEAD_SHA))
     world.branch("claude/x")
     world.pr(
         "claude/x",
         labels=[{"name": "auto-merge"}],
-        statusCheckRollup=[gate_ci("SUCCESS")],
+        proof=GREEN,
     )
     world.freeze_prs = [{"number": 733, "title": "package move"}]
     world.freeze_events = {
@@ -459,15 +490,15 @@ def test_a_cancelled_main_run_is_forgiven_by_a_later_green_run(world: FakeWorld)
     assert run_gate(world, ["claude/x"]).verdict == "DONE"
 
 
-def test_a_local_main_with_edits_is_left_alone_and_noted(world: FakeWorld) -> None:
+def test_a_local_main_with_edits_is_left_alone_and_blocks_done(world: FakeWorld) -> None:
     world.branch("claude/x")
     world.pr("claude/x", state="MERGED", mergeCommit={"oid": MERGE_SHA})
     world.main_runs = [main_run(MERGE_SHA, "success")]
     world.ff_works = False
     verdict = run_gate(world, ["claude/x"])
-    assert verdict.verdict == "DONE"
+    assert verdict.verdict == "FIX"
     assert verdict.checks["D5"] is False
-    assert "left untouched" in verdict.notes[0]
+    assert "left untouched" in verdict.reason
 
 
 def test_the_fast_forward_of_local_main_is_never_killed_on_a_short_timer(
@@ -489,8 +520,8 @@ def test_a_local_main_another_git_command_is_updating_is_left_as_it_is(
     world.main_runs = [main_run(MERGE_SHA, "success")]
     (world.top / ".git" / "index.lock").write_bytes(b"")
     verdict = run_gate(world, ["claude/x"])
-    assert verdict.verdict == "DONE" and verdict.checks["D5"] is False
-    assert "being updated by another git command" in verdict.notes[0]
+    assert verdict.verdict == "FIX" and verdict.checks["D5"] is False
+    assert "being updated by another git command" in verdict.reason
     assert not any(cmd[1:2] == ["merge"] for cmd in world.commands)
 
 
@@ -517,7 +548,7 @@ def test_the_worst_branch_decides_for_the_session(world: FakeWorld) -> None:
 
 
 # --------------------------------------------------------------------------
-# Budget, transcript, hook dialects, fail-open
+# Budget, transcript, hook dialects and error reports
 # --------------------------------------------------------------------------
 
 
@@ -551,6 +582,8 @@ def test_branches_come_from_commands_never_from_tool_output() -> None:
             "input": {"command": "git worktree add -q -b claude/one ../one origin/main"},
         },
         {"type": "tool_result", "content": "hint: git checkout -b someone-else"},
+        {"type": "custom_tool_call", "input": "git worktree add -b agent/four ../four origin/main"},
+        {"type": "custom_tool_call_output", "input": "git checkout -b agent/unrelated"},
         {
             "payload": {
                 "item": {
@@ -566,7 +599,12 @@ def test_branches_come_from_commands_never_from_tool_output() -> None:
         {"type": "tool_use", "input": {"command": "git worktree add -b <agent>/<topic> <path>"}},
     ]
     text = "\n".join(json.dumps(line) for line in lines)
-    assert gate.branches_in_transcript(text) == ["claude/one", "codex/two", "claude/three"]
+    assert gate.branches_in_transcript(text) == [
+        "claude/one",
+        "agent/four",
+        "codex/two",
+        "claude/three",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -598,7 +636,11 @@ def test_a_crashing_gate_lets_the_session_stop(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(gate, "check", boom)
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(json.dumps({"cwd": "."})))
     assert gate.main(["--hook", "claude", "--wait", "1"]) == 0
-    assert "gh exploded" in capsys.readouterr().out
+    notice = json.loads(capsys.readouterr().out)
+    assert "gh exploded" in notice["systemMessage"]
+    assert "STUCK" in notice["systemMessage"]
+    assert gate.main(["--json"]) == gate.EXIT_STUCK
+    assert json.loads(capsys.readouterr().out)["verdict"] == "STUCK"
 
 
 def test_agent_land_requests_no_auto_merge_during_another_prs_freeze() -> None:
@@ -854,7 +896,7 @@ def test_a_pull_request_that_says_what_it_does_with_an_issue_goes_on(
     world: FakeWorld, body: str
 ) -> None:
     world.branch("claude/x")
-    world.pr("claude/x", body=body, statusCheckRollup=[gate_ci("SUCCESS")], autoMergeRequest={})
+    world.pr("claude/x", body=body, proof=GREEN, autoMergeRequest={})
     world.issues[40] = _issue(is_pr=True)
     world.issues[41] = _issue()
     world.issues[42] = _issue("closed")
@@ -868,7 +910,7 @@ def test_github_s_own_list_of_closed_issues_counts_as_saying_it(world: FakeWorld
         "claude/x",
         body="See the issue #41 for the screenshot.",
         closingIssuesReferences=[{"number": 41}],
-        statusCheckRollup=[gate_ci("SUCCESS")],
+        proof=GREEN,
         autoMergeRequest={},
     )
     world.issues[41] = _issue()
@@ -922,11 +964,14 @@ def test_older_gh_fallback_still_flags_open_fixed_issue_from_body(world: FakeWor
     assert verdict.checks["D6"] is False
 
 
-def test_local_only_mode_marks_branch_done_without_github_calls(world: FakeWorld) -> None:
+def test_local_only_mode_holds_without_claiming_remote_success(world: FakeWorld) -> None:
     world.local_only = True
-    world.branch("claude/local-fix", ahead=0)
-    verdict = run_gate(world, ["claude/local-fix"])
-    assert verdict.verdict == "DONE"
+    world.branch("agent/local-fix", ahead=0)
+    world.ancestors.add((HEAD_SHA, "refs/heads/main"))
+    verdict = run_gate(world, ["agent/local-fix"])
+    assert verdict.verdict == "HOLD"
+    assert "GitHub checks unverified" in verdict.reason
+    assert not verdict.forget
     assert verdict.checks["D1"] is True
     assert verdict.checks["D5"] is True
     assert all(cmd[0] != "gh" for cmd in world.commands)
@@ -943,69 +988,182 @@ def test_local_only_mode_requires_unlanded_commits_to_land_on_local_main(world: 
 
 
 # --------------------------------------------------------------------------
-# Manual approval workflow (local main integration + parallel GitHub CI)
+# Review and merge are separate decisions
 # --------------------------------------------------------------------------
 
 
-def test_unapproved_pr_integrated_in_local_main_hands_off_immediately(world: FakeWorld) -> None:
+def draft(world: FakeWorld, *, proof: pr_checks.Result = GREEN) -> dict:
     world.branch("agent/feature")
-    world.pr(
-        "agent/feature",
-        isDraft=True,
-        labels=[{"name": "awaiting-approval"}],
-        statusCheckRollup=[],
-    )
     world.ancestors.add((HEAD_SHA, "refs/heads/main"))
+    return world.pr(
+        "agent/feature", isDraft=True, labels=[{"name": "awaiting-approval"}], proof=proof
+    )
+
+
+def test_draft_hands_off_only_on_verified_head_and_main(world: FakeWorld) -> None:
+    draft(world)
     ctx = gate.Ctx(cwd=world.top, run=world)
     state: dict = {"branches": ["agent/feature"]}
     verdict = gate.evaluate(ctx, None, state)
     assert verdict.verdict == "DONE"
-    assert verdict.checks == {"D1": True, "D2": True, "D3": False, "D5": True}
-    assert "draft, CI starts on approval" in verdict.reason
+    assert verdict.checks == {"D1": True, "D2": True, "D3": False, "D4": True, "D5": True}
     assert "awaiting approval" in verdict.reason
-    assert "--approve" in verdict.next
-    # Branch stays remembered across follow-up prompts in the same chat.
+    assert "explicit merge approval" in verdict.next
+    assert verdict.sha == HEAD_SHA
+    assert world.probes == [(REPO, 7, HEAD_SHA, ["CI gate", "CodeQL"])]
+    assert world.previews == [("agent/feature", HEAD_SHA, MAIN_SHA, world.top, 7)]
+    assert not any(
+        cmd[:3] in (["gh", "pr", "ready"], ["gh", "pr", "merge"]) for cmd in world.commands
+    )
     assert state["branches"] == ["agent/feature"]
 
+    # A previous success is never cached across follow-ups.
+    world.proof = pr_checks.Result("failed", "CodeQL")
+    assert gate.evaluate(ctx, None, state).verdict == "FIX"
+    assert len(world.probes) == 2
 
-def test_draft_pr_with_awaiting_approval_missing_from_local_main_is_fix(world: FakeWorld) -> None:
-    world.branch("agent/feature")
-    world.pr("agent/feature", isDraft=True, labels=[{"name": "awaiting-approval"}])
+
+@pytest.mark.parametrize(
+    ("state", "reason", "expected"),
+    [
+        ("pending", "checks not registered", "WAIT"),
+        ("pending", "CodeQL pending", "WAIT"),
+        ("pending", "stale test merge", "WAIT"),
+        ("unavailable", "GitHub unavailable", "WAIT"),
+        ("failed", "CI gate skipped", "FIX"),
+        ("failed", "CodeQL found alerts", "FIX"),
+        ("failed", "tests cancelled", "FIX"),
+    ],
+)
+@pytest.mark.parametrize("phase", ["draft", "ready", "approved"])
+def test_failed_or_unproven_checks_block_all_open_pr_phases(
+    world: FakeWorld, phase: str, state: str, reason: str, expected: str
+) -> None:
+    pr = draft(world, proof=pr_checks.Result(state, reason))
+    if phase != "draft":
+        pr["isDraft"] = False
+    if phase == "approved":
+        pr["autoMergeRequest"] = {}
+    verdict = run_gate(world, ["agent/feature"])
+    assert verdict.verdict == expected and not verdict.may_stop
+    assert verdict.checks["D4"] is False
+    assert reason in verdict.reason
+    assert not world.previews and "--approve" not in verdict.next
+    out, _, _ = gate.hook_output("codex", verdict)
+    assert json.loads(out)["decision"] == "block"
+
+
+@pytest.mark.parametrize("missing", ["head", "checkout", "base"])
+def test_an_incomplete_local_preview_blocks_handoff(world: FakeWorld, missing: str) -> None:
+    draft(world)
+    if missing == "head":
+        world.ancestors.clear()
+    elif missing == "checkout":
+        del world.trees["main"]
+    else:
+        world.local["main"] = "old"
     verdict = run_gate(world, ["agent/feature"])
     assert verdict.verdict == "FIX"
-    assert verdict.checks["D5"] is False
+    assert verdict.checks["D4"] and not verdict.checks["D5"]
+    assert "--resume" in verdict.next
     assert "local main" in verdict.reason
 
 
-def test_unapproved_pr_missing_from_local_main_requires_integration(world: FakeWorld) -> None:
-    world.branch("agent/feature")
-    world.pr("agent/feature", statusCheckRollup=[gate_ci(None, "IN_PROGRESS")])
+def test_label_or_old_approval_cannot_authorize_a_new_revision(world: FakeWorld) -> None:
+    pr = draft(world)
+    pr.update(isDraft=False, labels=[{"name": "auto-merge"}])
+    world.approved.update({(7, "old"), (8, HEAD_SHA)})
     verdict = run_gate(world, ["agent/feature"])
-    assert verdict.verdict == "FIX"
-    assert verdict.checks["D5"] is False
-    assert "local main" in verdict.reason
+    assert verdict.verdict == "DONE" and "awaiting approval" in verdict.reason
+    assert verdict.checks["D5"]
+    assert not any(cmd[:3] == ["gh", "pr", "merge"] for cmd in world.commands)
+    pr["autoMergeRequest"] = {}
+    assert run_gate(world, ["agent/feature"]).verdict == "WAIT"
 
 
-def test_unapproved_pr_with_red_ci_hands_off_with_note_until_approved(world: FakeWorld) -> None:
-    world.branch("agent/feature")
-    world.pr(
-        "agent/feature",
-        statusCheckRollup=[
-            {"name": "tests-linux (2)", "status": "COMPLETED", "conclusion": "FAILURE"},
-            gate_ci("FAILURE"),
-        ],
-    )
-    world.ancestors.add((HEAD_SHA, "refs/heads/main"))
+def test_newer_remote_head_cannot_prove_the_preview(world: FakeWorld) -> None:
+    pr = draft(world)
+    pr["headRefOid"] = "newer"
+    world.ancestors.add((HEAD_SHA, "newer"))
     verdict = run_gate(world, ["agent/feature"])
-    assert verdict.verdict == "DONE"
-    assert any("tests-linux (2)" in note for note in verdict.notes)
+    assert verdict.verdict == "FIX" and not verdict.checks["D2"]
+    assert not world.probes and not world.previews
+
+
+def test_followup_commit_during_remote_inspection_needs_a_fresh_check(
+    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft(world)
+
+    def advance(*args: object, **kwargs: object) -> pr_checks.Result:
+        world.local["agent/feature"] = "followup"
+        return GREEN
+
+    monkeypatch.setattr(pr_checks, "inspect_pr", advance)
+    verdict = run_gate(world, ["agent/feature"])
+    assert verdict.verdict == "FIX" and not verdict.checks["D2"]
+
+
+def test_gate_never_falls_back_to_local_success_on_github_or_git_failure(world: FakeWorld) -> None:
+    draft(world)
+    world.github_unavailable = True
+    assert run_gate(world, ["agent/feature"]).verdict == "WAIT"
+    world.github_unavailable = False
+    world.fetch_fails = True
+    assert run_gate(world, ["agent/feature"]).verdict == "WAIT"
+    world.fetch_fails = False
+    world.bad_status = True
+    assert run_gate(world, ["agent/feature"]).verdict == "FIX"
+    assert not world.previews
+
+
+def test_wait_keeps_polling_when_pending_reasons_change(
+    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft(world, proof=pr_checks.Result("pending", "missing runs"))
+    world.current = "agent/feature"
+    clock = [0.0]
+    ctx = gate.Ctx(cwd=world.top, run=world, now=lambda: clock[0])
+    proofs = iter([pr_checks.Result("pending", "CodeQL"), GREEN])
+
+    def tick(seconds: float) -> None:
+        clock[0] += seconds
+        world.proof = next(proofs)
+
+    monkeypatch.setattr(gate.time, "sleep", tick)
+    verdict = gate.check(ctx, session="test", wait_seconds=180)
+    assert verdict.verdict == "DONE" and clock[0] == 180
+    assert len(world.probes) == 3
+    assert gate.load_state(ctx, "test")["last"]["sha"] == HEAD_SHA
+
+
+def test_failed_revision_budget_does_not_follow_the_next_commit(world: FakeWorld) -> None:
+    ctx = gate.Ctx(cwd=world.top, run=world)
+    ctx.config["fix_budget_blocks"] = 1
+    state: dict = {}
+    failure = gate.Verdict("FIX", "CodeQL", sha=HEAD_SHA)
+    assert gate.apply_budget(ctx, failure, state).verdict == "FIX"
+    assert gate.apply_budget(ctx, failure, state).verdict == "STUCK"
+    failure.sha = "followup"
+    assert gate.apply_budget(ctx, failure, state).verdict == "FIX"
+
+
+@pytest.mark.parametrize("result", ["skipped", "neutral", "failure", "cancelled"])
+def test_an_old_green_run_cannot_hide_a_newer_unsuccessful_main_run(
+    world: FakeWorld, result: str
+) -> None:
+    world.branch("agent/x")
+    world.pr("agent/x", state="MERGED", mergeCommit={"oid": MERGE_SHA})
+    world.main_runs = [
+        main_run(MERGE_SHA, result) | {"id": 2},
+        main_run(MERGE_SHA, "success") | {"id": 1},
+    ]
+    assert run_gate(world, ["agent/x"]).verdict == "FIX"
 
 
 def test_merged_pr_triggers_managed_local_main_resync(
     world: FakeWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts.ci import local_main
-
     world.branch("agent/feature")
     world.pr("agent/feature", state="MERGED", mergeCommit={"oid": MERGE_SHA})
     world.main_runs = [main_run(MERGE_SHA, "success")]
@@ -1021,6 +1179,7 @@ def test_merged_pr_triggers_managed_local_main_resync(
 
     def fake_sync(repo_dir: Path, **kwargs: object) -> local_main.LocalMainResult:
         captured.append({"repo_dir": repo_dir, **kwargs})
+        world.ancestors.add((MERGE_SHA, "refs/heads/main"))
         return local_main.LocalMainResult(
             ok=True, message="Synced local main with 1 active preview branch."
         )

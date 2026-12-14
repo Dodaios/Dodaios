@@ -62,9 +62,9 @@ name: CI
 
 on:
   pull_request:
-    # Draft PRs skip CI while iterating locally on main; marking a PR ready
-    # (`--approve` / "Ready for review") starts the full PR CI run.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Validate drafts on the ordinary read-only PR event. Human approval
+    # admits the tested revision to the queue without repeating this run.
+    types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
   push:
@@ -118,7 +118,6 @@ jobs:
   # list. The job id plus the matrix value reads cleanly in both states.
   detect:
     name: detect lanes
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -129,6 +128,7 @@ jobs:
       python: ${{ steps.lanes.outputs.python }}
       frontend: ${{ steps.lanes.outputs.frontend }}
       deps: ${{ steps.lanes.outputs.deps }}
+      dependency_review: ${{ github.event_name == 'pull_request' && github.repository == 'Dodaios/Dodaios' }}
       realtime: ${{ steps.lanes.outputs.realtime }}
       cli: ${{ steps.lanes.outputs.cli }}
       dragdrop: ${{ steps.lanes.outputs.dragdrop }}
@@ -415,7 +415,7 @@ jobs:
   dependency-review:
     name: dependency review
     needs: detect
-    if: github.event_name == 'pull_request' && github.repository == 'Dodaios/Dodaios'
+    if: needs.detect.outputs.dependency_review == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1373,7 +1373,7 @@ jobs:
       - agent-runtimes-unit
       - agent-runtimes-headless
       - agent-runtimes-e2e
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

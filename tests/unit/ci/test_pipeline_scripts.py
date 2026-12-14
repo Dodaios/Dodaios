@@ -149,7 +149,10 @@ def test_unrelated_paths_leave_the_macos_lane_off(path):
 
 def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
     """Guard the data, not just the outcome: a refactor must not drop an entry."""
-    assert {"packaging/dodaios.spec", "dodaios/core/macos_privacy_strings.py"} <= classify_changes._MACOS_FILES
+    assert {
+        "packaging/dodaios.spec",
+        "dodaios/core/macos_privacy_strings.py",
+    } <= classify_changes._MACOS_FILES
     assert "dodaios/ui/web/permissions_routes.py" in classify_changes._MACOS_FILES
     assert {
         "dodaios/plugins/tool/screen_snapshot.py",
@@ -812,8 +815,12 @@ def test_train_ignores_dispatch_runs_because_the_pr_never_sees_them():
 def test_train_approves_a_parked_bot_run_and_reruns_a_cancelled_one():
     parked = _run("pull_request", "completed", "action_required", "4", 7)
     assert agent_integrate.run_state([parked]) == ("approve", 7)
-    cancelled = _run("pull_request", "completed", "cancelled", "5", 8)
+    cancelled = {**_run("pull_request", "completed", "cancelled", "5", 8), "run_attempt": 1}
     assert agent_integrate.run_state([parked, cancelled]) == ("rerun", 8)
+    assert agent_integrate.run_state([{**cancelled, "run_attempt": 2}]) == ("failure", 8)
+    for conclusion in ("skipped", "neutral", "stale", "failure"):
+        run = {**cancelled, "conclusion": conclusion}
+        assert agent_integrate.run_state([run]) == ("failure", 8)
 
 
 def test_train_uses_the_newest_pull_request_verdict():
@@ -1037,6 +1044,7 @@ def test_train_phases_update_a_branch_across_separate_machines(tmp_path, repo, m
     assert "main entry" in changelog and "branch entry" in changelog
     unlabel = ("pr", "edit", "3", "--repo", "example/project", "--remove-label", "needs-rebase")
     assert unlabel in fake.calls
+    assert (*unlabel[:-1], "auto-merge") in fake.calls
 
 
 def test_train_resolver_runs_between_merge_and_finish(tmp_path, repo, monkeypatch):
@@ -1253,7 +1261,14 @@ def test_a_resolution_is_recorded_before_the_phase_that_runs_pull_request_code(t
     agent_integrate.cleanup_worktrees(work, integrate)
 
 
+def _approved_checks(monkeypatch):
+    monkeypatch.setattr(agent_integrate, "_still_approved", lambda *args: True)
+    checks = agent_integrate.pr_checks
+    monkeypatch.setattr(checks, "inspect_pr", lambda *args: checks.Result("green", "verified"))
+
+
 def test_apply_enqueues_green_pull_requests_and_reports_the_rest(tmp_path, monkeypatch):
+    _approved_checks(monkeypatch)
     fake = _FakeGh()
     monkeypatch.setattr(agent_integrate, "gh", fake)
     plan = {
@@ -1290,6 +1305,7 @@ def test_github_token_never_enqueues_because_the_queue_would_stall(tmp_path, mon
 
 
 def test_apply_reruns_only_the_failed_jobs_of_a_cancelled_run(tmp_path, monkeypatch):
+    _approved_checks(monkeypatch)
     fake = _FakeGh()
     monkeypatch.setattr(agent_integrate, "gh", fake)
     plan = {
@@ -1304,6 +1320,7 @@ def test_apply_reruns_only_the_failed_jobs_of_a_cancelled_run(tmp_path, monkeypa
 
 
 def test_apply_without_a_queue_merges_directly_and_pins_the_head(tmp_path, monkeypatch):
+    _approved_checks(monkeypatch)
     fake = _FakeGh()
     monkeypatch.setattr(agent_integrate, "gh", fake)
     plan = {

@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
-from scripts.ci import agent_integrate, merge_freeze
+import pytest
+
+from scripts.ci import agent_integrate, merge_freeze, pr_checks
 
 NOW = datetime(2026, 10, 19, 12, 0, tzinfo=UTC)
 REPO = "example/project"
@@ -68,7 +71,7 @@ def _verdict(**overrides):
 def test_green_but_never_queued_for_half_an_hour_is_stuck():
     verdict = _verdict()
     assert verdict["reason"] == "green-idle" and verdict["comment"]
-    assert verdict["step"] == "Request auto-merge: `gh pr merge 7 --auto --squash`."
+    assert "explicit approval" in verdict["step"] and "gh pr merge" not in verdict["step"]
     assert _verdict(idle_minutes=29.0) is None
     assert _verdict(idle_minutes=None) is None  # CI still running
 
@@ -183,7 +186,7 @@ def test_a_stuck_pull_request_is_labelled_and_told_its_next_step_once(tmp_path, 
     assert ("pr", "edit", "7", "--repo", REPO, "--add-label", "stuck") in fake.calls
     (comment,) = fake.named("pr", "comment")
     body = comment[-1]
-    assert "**Next step:** Request auto-merge: `gh pr merge 7 --auto --squash`." in body
+    assert "**Next step:** Verify PR #7" in body and "explicit approval" in body
     assert agent_integrate.stuck_marker("a" * 40) in body
 
     # The next tick: labelled, and the comment for this head is already there.
@@ -226,6 +229,7 @@ def test_the_stuck_label_goes_once_the_pull_request_moves(tmp_path, monkeypatch)
 def test_enqueueing_a_green_pull_request_is_moving_it(tmp_path, monkeypatch):
     fake = _FakeGh()
     monkeypatch.setattr(agent_integrate, "gh", fake)
+    _approval(monkeypatch)
     verdict = {**_verdict(), "told": False}
     entry = _entry(action="merge", labels=["stuck"], watch=verdict)
     agent_integrate.apply(tmp_path, _plan([entry]), False, False)  # merge bot token
@@ -343,6 +347,98 @@ def _pr(number=7, branch="claude/x", labels=(), **extra):
         "createdAt": _iso(timedelta(days=30)),
         **extra,
     }
+
+
+def _approval(monkeypatch, checks="green"):
+    head = "a" * 40
+    pr = _pr(
+        labels=["auto-merge"], isDraft=False, state="OPEN", headRefOid=head, mergeable="MERGEABLE"
+    )
+    status = {"sha": head, "statuses": [{"context": "Local preview / PR #7", "state": "success"}]}
+    run = {
+        "id": 124,
+        "event": "pull_request",
+        "status": "completed",
+        "conclusion": "success",
+        "head_repository": {"full_name": REPO},
+        "head_sha": head,
+        "pull_requests": [{"number": 7, "head": {"sha": head}}],
+    }
+    answers = {
+        "pr list --repo": [pr],
+        "pr view 7": pr,
+        f"commits/{head}/status": status,
+        "ci.yml/runs?head_sha=": {"workflow_runs": [run]},
+    }
+    monkeypatch.setattr(agent_integrate, "gh_json", _FakeGhJson(answers))
+
+    def inspect(read, repo, number, sha):
+        assert (repo, number, sha) == (REPO, 7, head)
+        return pr_checks.Result(checks, "proof")
+
+    monkeypatch.setattr(pr_checks, "inspect_pr", inspect)
+    return pr, status, run
+
+
+def test_train_needs_approval_for_this_pr_and_revision(monkeypatch):
+    pr, status, run = _approval(monkeypatch)
+    git = SimpleNamespace(stdout="0" * 40, returncode=0)
+    monkeypatch.setattr(agent_integrate, "git", lambda *args, **kwargs: git)
+
+    def entries():
+        return agent_integrate.plan(REPO, max_updates=3, now=NOW)["entries"]
+
+    assert entries()[0]["action"] == "merge"
+    run["pull_requests"][0]["number"] = 8
+    assert entries()[0]["action"] == "wait"
+    run["pull_requests"][0]["number"] = 7
+    # When no head run exists, the shared proof can see the PR test merge.
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_integrate, "gate_runs", lambda *args: [])
+        assert entries()[0]["action"] == "merge"
+    status["statuses"][0]["state"] = "pending"
+    assert not entries()
+    status["statuses"][0]["state"] = "success"
+    status["statuses"][0]["context"] = "Local preview / PR #8"
+    assert not entries()
+    status["statuses"][0]["context"] = "Local preview / PR #7"
+    status["sha"] = "b" * 40
+    assert not entries()
+    status["sha"] = "a" * 40
+    pr["headRefOid"] = "c" * 40  # A train update cannot inherit an old label.
+    assert not entries()
+
+
+@pytest.mark.parametrize("checks", ["failed", "pending", "unavailable"])
+def test_train_holds_both_plan_and_apply_when_checks_are_not_green(tmp_path, monkeypatch, checks):
+    _approval(monkeypatch, checks)
+    git = SimpleNamespace(stdout="0" * 40, returncode=0)
+    monkeypatch.setattr(agent_integrate, "git", lambda *args, **kwargs: git)
+    entries = agent_integrate.plan(REPO, max_updates=3, now=NOW)["entries"]
+    assert entries[0]["action"] == "wait" and entries[0]["watch"] is None
+    fake = _FakeGh()
+    monkeypatch.setattr(agent_integrate, "gh", fake)
+    for queue in (True, False):
+        plan = _plan([_entry(action="merge")], queue=queue)
+        agent_integrate.apply(tmp_path, plan, False, False)
+    assert not fake.calls
+
+
+def test_train_rechecks_approval_before_writing(tmp_path, monkeypatch):
+    fake = _FakeGh()
+    monkeypatch.setattr(agent_integrate, "gh", fake)
+    for action in ("merge", "approve", "rerun"):
+        pr, status, _ = _approval(monkeypatch)
+        plan = _plan([_entry(action=action)])
+        pr["headRefOid"] = "b" * 40
+        agent_integrate.apply(tmp_path, plan, False, False)
+        pr["headRefOid"] = "a" * 40
+        pr["labels"] = [{"name": "auto-merge"}, {"name": "awaiting-approval"}]
+        agent_integrate.apply(tmp_path, plan, False, False)
+        pr["labels"] = [{"name": "auto-merge"}]
+        status.clear()
+        agent_integrate.apply(tmp_path, plan, False, False)
+    assert not fake.calls
 
 
 def test_drafts_count_but_dependabot_forks_and_other_branches_never_do():

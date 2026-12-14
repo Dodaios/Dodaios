@@ -1,49 +1,67 @@
 # Agent done gate
 
-A coding agent ends its turn only when its work is handed off cleanly or landed.
-Hooks enforce this, not instructions: every coding CLI's Stop event runs
-`scripts/agent_done_gate.py`, and while the answer is WAIT or FIX the agent is
-sent back to work with one imperative next step.
+A coding agent hands work back for local testing only when the exact PR head
+has passed its applicable checks and is present on the person's local `main`.
+Stop hooks run `scripts/agent_done_gate.py`. WAIT and FIX send the agent back
+to work. Only DONE confirms completion of the current phase.
 
 ## Two phases of a pull request
 
-1. **Awaiting approval** (open draft PR labelled `awaiting-approval`, or open
-   ready PR without `auto-merge`, auto-merge request, or merge-queue entry): the
-   gate returns **DONE** (`forget=False`, so the session keeps tracking the
-   branch across follow-up prompts) as soon as `D1` (clean worktree), `D2` (all
-   commits pushed to the PR), and `D5` (branch integrated into local `main`)
-   hold and no open issue mention is undecided. Draft PRs defer GitHub CI until
-   approval; plain drafts without `awaiting-approval` remain `HOLD`.
-2. **Approved for merge** (ready PR with `auto-merge` label, auto-merge
-   requested via `python scripts/agent_land.py --approve`, or queued): marking
-   the PR ready starts GitHub CI, and the gate enforces the full lifecycle
-   (`WAIT` / `FIX` until `D1`–`D6` hold), then resyncs managed local `main` onto
-   `origin/main` plus any remaining preview branches.
+1. **Awaiting local testing and approval.** Run `python scripts/agent_land.py`
+   from the branch worktree. It runs the local checks, pushes a draft labelled
+   `awaiting-approval`, waits for GitHub, and integrates the verified revision
+   locally. The gate checks D1, D2, D4 and D5 again and checks for undecided
+   issue mentions. DONE here keeps the branch tracked for follow-up prompts.
+   Leave the PR open and let the user test on local `main`.
+2. **Approved for merge.** Only after the user has tested and explicitly
+   approved that revision, run `python scripts/agent_land.py --approve`.
+   Approval checks the recorded preview, the current checkout and GitHub
+   again. It records `Local preview / PR #<number>` for that head and requests
+   the normal queue for that exact commit. A label alone cannot authorize
+   the train. A changed head needs a new preview, user test and approval.
+   Track the PR through the queue, merge, CI on `main` and local resync.
+   If the approved head is waiting for train admission, wait for the queue
+   without repeating `--approve`.
 
 ## Done
 
 | # | Condition |
 |---|-----------|
-| D1 | the branch's worktree has no uncommitted changes (generated paths in `ignore_dirty` excepted) |
-| D2 | every local commit of the branch is on the remote |
-| D3 | (once approved) the branch's pull request is merged into `main` |
-| D4 | (once approved) the `main_workflows` are green on `main` for the merge commit (or for a later `main` commit that contains it) |
-| D5 | local `main` contains the branch (while awaiting approval) or the merge commit (once merged: managed preview checkouts rebuild onto `origin/main` + remaining open preview branches; unmanaged checkouts fast-forward; dirty or locked checkouts are left alone and noted) |
-| D6 | every issue the pull request fixes is closed: GitHub closes an issue the PR body names with `Fixes #<n>` when the PR merges, and the gate asks the agent to close one that stayed open |
+| D1 | Git confirms no uncommitted changes to tracked files outside `ignore_dirty`. The gate reports untracked files separately. |
+| D2 | Local HEAD matches the open PR head exactly. After merge the PR head includes the local commits. |
+| D3 | After approval, the PR has merged into `main`. |
+| D4 | On an open PR, GitHub confirms the current revision is green, including `CI gate`, `CodeQL` and every applicable check. After merge the configured `main_workflows` succeeded on the merge commit or a later `main` commit containing it. |
+| D5 | The actual local `main` checkout contains the verified PR head and current upstream main for testing, or the landed commit after merge. If a lock, dirty files or a conflict prevents verification, resolve the blocker without disturbing other previews. |
+| D6 | Every issue the merged PR fixes is closed. |
+
+The gate checks live evidence even when the previous landing command succeeded.
+A successful workflow with skipped draft jobs cannot satisfy D4. Selected
+lanes must run, while jobs outside the PR tier and unaffected paths may skip.
+A successful analysis job alone cannot establish that the separate CodeQL
+result passed. See [CI and local testing](ci-pipeline.md#locally-scriptsagent_landpy).
 
 ## Verdicts
 
 | Verdict | Meaning | Stop? |
 |---------|---------|-------|
-| DONE | D1+D2+D5 hold while awaiting approval (CI runs in parallel), or D1–D6 hold after an approved PR merges | yes |
-| NONE | no branch work in this session | yes |
-| HOLD | draft PR, opt-out label (`wip`, `needs-human`, `do-not-merge`, `no-auto-merge`), or `--hold` | yes |
-| WAIT | approved PR's CI running, PR queued, merge freeze, or main CI running | no |
-| FIX | uncommitted work, unpushed commits, branch not integrated into local `main`, undecided issue mention, or (on an approved PR) red checks, conflicts, missing auto-merge request, parked CI run, red main CI, or an unclosed fixed issue | no |
-| STUCK | WAIT longer than `wait_budget_hours` or the same FIX more than `fix_budget_blocks` times | yes, with a report |
+| DONE | D1, D2, D4 and D5 before user testing, or D1 through D6 after merge. | yes |
+| NONE | No branch work in this session. | yes |
+| HOLD | Plain draft, opt-out label (`wip`, `needs-human`, `do-not-merge`, `no-auto-merge`), explicit `--hold`, or verified local-only landing. | yes, report outstanding work |
+| WAIT | Pending or missing evidence, GitHub unavailable, train admission, merge queue, merge freeze or pending main CI. | no |
+| FIX | Dirty branch, unpublished changes, failed or cancelled checks, stale or absent preview, conflicts or unresolved issues. | no |
+| STUCK | Wait budget exhausted, repeated identical FIX or gate failure. | yes, report the blocker |
 
-The gate fails open: if it cannot check (no `gh`, no network, a bug), the
-session may stop and a note says nothing was verified.
+In a hook or named session, the default budget is three hours of WAIT or
+eight identical FIX responses for the same branch, PR and revision. Diagnose
+failures from the check details. Repair actionable problems and run landing
+again for the new commit. Use `python scripts/agent_land.py --resume` to
+continue verification of an already checked head without another push or
+local test run. Never repeatedly rerun the same failing revision.
+
+Only an explicit `git config --bool dodaios.localOnly` value of `true` selects
+offline mode. It verifies the local branch and landing without contacting
+GitHub. The resulting HOLD keeps the branch tracked until online verification.
+An unavailable API never turns an online run into local-only success.
 
 The hooks start the gate with the first `python` or `python3` on `PATH`.
 Where that is older than the repository supports (macOS ships 3.9 as
@@ -96,20 +114,22 @@ an agent does not spin. Agents can also wait explicitly:
 ## Commands
 
 ```
-python scripts/agent_done_gate.py            # verdict, exit 0 = may stop, 3 = continue
+python scripts/agent_done_gate.py            # 0 DONE/NONE/HOLD, 3 WAIT/FIX, 4 STUCK
 python scripts/agent_done_gate.py --json
 python scripts/agent_done_gate.py --wait     # poll while WAIT (up to 9 min)
 python scripts/agent_done_gate.py --hold "the user wants this local"
 python scripts/agent_done_gate.py --release
 ```
 
-Use `--hold` only when the user asked not to land a branch.
+Use `--hold` only when the user asked to keep a branch local. For `--json`,
+read `verdict` before reporting success. `may_stop` also covers HOLD, NONE
+and STUCK.
 
 ## Merge freeze
 
 A pull request labelled `merge-freeze` holds `main` still for up to two hours
 (`scripts/ci/merge_freeze.py`): the gate answers WAIT for other PRs,
-`scripts/agent_land.py` requests no auto-merge, and the merge train enqueues
+`scripts/agent_land.py` defers queue entry, and the merge train enqueues
 nothing. An older label no longer counts.
 
 ## Configuration

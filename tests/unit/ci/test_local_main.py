@@ -115,6 +115,7 @@ def test_parallel_chats_coexist_and_squash_merge_resyncs_cleanly(env_repo):
     assert local_main.integrate_branch("agent/feature-b", wt_b, rebuild_frontend=False).ok
     assert (main_wt / "a.txt").read_text(encoding="utf-8") == "from a\n"
     assert (main_wt / "b.txt").read_text(encoding="utf-8") == "from b\n"
+    _commit_file(wt_b, "b.txt", "unvalidated follow-up", "wip: later edit")
     # Branch B never inherited Branch A's file.
     assert not (wt_b / "a.txt").exists()
 
@@ -230,3 +231,97 @@ def test_check_github_prunes_pr_merged_directly_on_github_ui(env_repo):
     assert synced.active_branches == []
     assert "agent/feature-a" in synced.pruned_branches
     assert _git(main_wt, "rev-parse", "main").stdout.strip() == squash_sha
+
+
+def test_checked_preview_syncs_upstream_without_losing_other_work(env_repo):
+    remote, main = env_repo
+    other = _make_worktree(main, "agent/other")
+    wt = _make_worktree(main, "agent/feature")
+    old = _commit_file(other, "keep.txt", "keep this preview", "other preview")
+    assert local_main.integrate_branch("agent/other", other, expected_head=old).ok
+    _commit_file(other, "keep.txt", "unverified change", "new work")
+    head = _commit_file(wt, "feature.txt", "tested change", "feature")
+    pusher = main.parent / "pusher"
+    _git(main.parent, "clone", "-q", str(remote), str(pusher))
+    _configure(pusher)
+    base = _commit_file(pusher, "upstream.txt", "new main", "upstream")
+    _git(pusher, "push", "-q", "origin", "main")
+    _git(main, "fetch", "-q", "origin", "main")
+
+    def verify():
+        return local_main.verify_preview("agent/feature", head, base, wt, number=12)
+
+    assert not verify().ok
+    assert not local_main.integrate_branch("agent/feature", wt, expected_head=old).ok
+    res = local_main.integrate_branch("agent/feature", wt, expected_head=head)
+    assert res.ok, res.message
+    assert (main / "keep.txt").read_text() == "keep this preview"
+    assert (main / "upstream.txt").read_text() == "new main"
+    assert not verify().ok  # Ancestry by itself is insufficient.
+    local_main.record_evidence(wt, "agent/feature", head, base=base, number=12, tip=res.main_sha)
+    assert verify().ok, verify().message
+    assert not local_main.verify_preview("agent/feature", head, old, wt, number=12).ok
+    assert not local_main.verify_preview("agent/feature", head, base, wt, number=13).ok
+    (main / "shared.txt").write_text("person's unstaged edit")
+    assert not verify().ok
+    assert (main / "shared.txt").read_text() == "person's unstaged edit"
+    _git(main, "checkout", "--", "shared.txt")
+    later = _make_worktree(main, "agent/reverted")
+    _git(later, "merge", "--ff-only", "main")
+    _commit_file(later, "feature.txt", "replaced", "overwrite after preview")
+    assert local_main.integrate_branch("agent/reverted", later).ok
+    assert not verify().ok
+    _commit_file(wt, "new.txt", "new head", "later change")
+    assert not verify().ok
+
+
+def test_blocked_preview_cannot_create_an_approval_record(env_repo):
+    _, main = env_repo
+    wt = _make_worktree(main, "agent/blocked")
+    head = _commit_file(wt, "test.txt", "feature", "change")
+    base = _git(main, "rev-parse", "HEAD").stdout.strip()
+    local_main.record_evidence(wt, "agent/blocked", head)
+    (main / "shared.txt").write_text("work in progress")
+    result = local_main.integrate_branch("agent/blocked", wt, expected_head=head)
+    assert not result.ok
+    assert not local_main.verify_preview("agent/blocked", head, base, wt, number=1).ok
+    assert _git(main, "rev-parse", "HEAD").stdout.strip() == base
+    assert (main / "shared.txt").read_text() == "work in progress"
+
+
+def test_additive_preview_preserves_live_settings_and_refuses_overlap(env_repo):
+    remote, main = env_repo
+    pusher = main.parent / "upstream"
+    _git(main.parent, "clone", "-q", str(remote), str(pusher))
+    _configure(pusher)
+    path = local_main.SETTINGS_BASELINE
+    base = _commit_file(pusher, path, "baseline", "seed settings")
+    _git(pusher, "push", "-q", "origin", "main")
+    _git(main, "pull", "--ff-only")
+    wt = _make_worktree(main, "agent/preview")
+    head = _commit_file(wt, "feature.txt", "tested change", "feature")
+    settings = main / path
+    original = b"live preferences\r\n"
+    settings.write_bytes(original)
+    stamp = settings.stat().st_mtime_ns
+    result = local_main.integrate_branch("agent/preview", wt, expected_head=head)
+    assert result.ok, result.message
+    assert settings.read_bytes() == original and settings.stat().st_mtime_ns == stamp
+    assert _git(main, "show", f"HEAD:{path}").stdout == "baseline"
+    assert local_main.check_tree("agent/preview", head, base, wt).ok
+    # A reset-based rebuild still refuses a dirty checkout.
+    assert not local_main.sync_local_main(wt).ok
+    _git(main, "add", path)
+    assert not local_main.check_tree("agent/preview", head, base, wt).ok
+    _git(main, "restore", "--staged", path)
+    conflict = _commit_file(wt, path, "changed upstream", "edit baseline")
+    assert not local_main.integrate_branch("agent/preview", wt, expected_head=conflict).ok
+    assert settings.read_bytes() == original
+    assert not local_main.sync_local_main(wt, merged_sha=conflict).ok
+    squash = _commit_file(pusher, "feature.txt", "tested change", "squash")
+    _git(pusher, "push", "-q", "origin", "main")
+    _git(main, "fetch", "-q", "origin", "main")
+    synced = local_main.sync_local_main(wt, merged_sha=squash, drop_branches={"agent/preview"})
+    assert synced.ok and not synced.active_branches
+    assert _git(main, "merge-base", "--is-ancestor", squash, "main").returncode == 0
+    assert settings.read_bytes() == original and settings.stat().st_mtime_ns == stamp
