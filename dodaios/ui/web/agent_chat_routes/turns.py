@@ -9,9 +9,11 @@ from fastapi import (
     APIRouter,
     HTTPException,
     Request,
+    Response,
 )
 
 from dodaios.agent_chat import send_queue
+from dodaios.control.stop_tickets import get_stop_fence
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     PreloadBody,
@@ -162,13 +164,16 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
     summary="Emergency stop: cancel all active turns across every chat session",
     openapi_extra={"x-jarvis-dangerous": True},
 )
-async def stop_all_turns(request: Request) -> dict[str, Any]:
+async def stop_all_turns(request: Request, response: Response) -> dict[str, Any]:
     svc = await _r._async_service(request)
     headers = request.headers
+    via = (headers.get("x-jarvis-stop-via") or "unnamed")[:40]
     _r.log.info(
         "agent chat: emergency stop requested over HTTP (via=%s, fetch-site=%s)",
-        (headers.get("x-jarvis-stop-via") or "unnamed")[:40],
+        via,
         (headers.get("sec-fetch-site") or "none")[:20],
     )
+    receipt = get_stop_fence().trigger_stop(reason=f"emergency_stop:{via}")
+    response.headers["X-Stop-Generation"] = str(receipt.generation)
     stopped = await svc.cancel_all(shutdown=False)
     return {"stopped": int(stopped or 0)}

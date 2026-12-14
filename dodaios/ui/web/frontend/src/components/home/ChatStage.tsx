@@ -2,7 +2,7 @@ import { useTranscriptView } from "../society/chat/useTranscriptView";
 import { RoutineChatHost } from "../society/chat/RoutineChatHost";
 import { useRoutineNavigation } from "../society/chat/routineNavigation";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
@@ -13,6 +13,9 @@ import { scrollViewportOf, useStickToBottom } from "@/hooks/useStickToBottom";
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentTimeline } from "@/components/agentchat/AgentTimeline";
 import { ChatTopicBar, TurnTopicPicker } from "@/components/agentchat/ChatTopicBar";
+import { LiveAgentMap } from "@/components/agentchat/LiveAgentMap";
+import { LiveFoldCard } from "@/components/agentchat/LiveFoldCard";
+import { MessageTopicContextMenu } from "@/components/agentchat/MessageTopicContextMenu";
 import { ChatLinkCwd } from "@/components/agentchat/chatPaths";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
@@ -255,6 +258,26 @@ function ChatStageContent() {
     },
     [setDraft],
   );
+  const [topicContextMenu, setTopicContextMenu] = useState<{
+    x: number;
+    y: number;
+    turnId: string;
+  } | null>(null);
+  const onTurnContextMenu = useCallback(
+    (event: MouseEvent<HTMLDivElement>, turn: TurnItem) => {
+      if (!activeSessionId || sessionTopicState.topics.length === 0) return;
+      event.preventDefault();
+      setTopicContextMenu({ x: event.clientX, y: event.clientY, turnId: turn.id });
+    },
+    [activeSessionId, sessionTopicState.topics.length],
+  );
+  const latestTurn = useMemo<TurnItem | null>(() => {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const candidate = items[i];
+      if (candidate.type === "turn") return candidate;
+    }
+    return null;
+  }, [items]);
   const renderTurnFooter = useCallback(
     (turn: TurnItem) => {
       if (!activeSessionId || turn.status === "running" || sessionTopicState.topics.length === 0) {
@@ -471,6 +494,7 @@ function ChatStageContent() {
             // all the same (2026-11-13).
             pictures={isJarvis ? "files" : "shown"}
             renderTurnFooter={renderTurnFooter}
+            onTurnContextMenu={onTurnContextMenu}
           />
           )}
           </ChatLinkCwd.Provider>
@@ -483,8 +507,21 @@ function ChatStageContent() {
       <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="chat-scroll-end" />}
         {isJarvis && <CallSlot />}
+        <LiveAgentMap items={items} />
+        {latestTurn && <LiveFoldCard turn={latestTurn} />}
         <AgentComposer />
       </CallDock>
+      {topicContextMenu && activeSessionId && (
+        <MessageTopicContextMenu
+          x={topicContextMenu.x}
+          y={topicContextMenu.y}
+          turnId={topicContextMenu.turnId}
+          topics={sessionTopicState.topics}
+          assignedTopicId={sessionTopicState.turnTopics[topicContextMenu.turnId]}
+          onAssign={(turnId, topicId) => void assignTurn(activeSessionId, turnId, topicId)}
+          onClose={() => setTopicContextMenu(null)}
+        />
+      )}
     </div>
   );
 }

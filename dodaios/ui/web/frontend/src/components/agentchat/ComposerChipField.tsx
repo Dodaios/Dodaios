@@ -10,6 +10,11 @@ import {
 
 import { cn } from "@/lib/utils";
 import { choiceLookup, choiceToken } from "./composerChips";
+import {
+  ComposerHistoryNavigator,
+  canNavigateHistoryDown,
+  canNavigateHistoryUp,
+} from "./composerHistory";
 import type { ToolChoice } from "./toolChoices";
 import { toolIdentity, toolIdentityStyle } from "./toolIdentity";
 import type { TokenSpan } from "./typeahead";
@@ -242,6 +247,7 @@ export const ComposerChipField = forwardRef<
 ) {
   const elRef = useRef<HTMLDivElement>(null);
   const savedRange = useRef<Range | null>(null);
+  const historyRef = useRef<ComposerHistoryNavigator>(new ComposerHistoryNavigator());
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
   const tokenSpansRef = useRef(tokenSpans);
@@ -387,6 +393,18 @@ export const ComposerChipField = forwardRef<
   }, []);
 
   function onInput(_ev: FormEvent<HTMLDivElement>) {
+    historyRef.current.resetCursor();
+    emit();
+  }
+
+  function applyHistoryText(text: string) {
+    const root = elRef.current;
+    if (!root) return;
+    hydrateRoot(root, text, []);
+    savedRange.current = rangeAtEnd(root).cloneRange();
+    const sel = root.ownerDocument.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(savedRange.current);
     emit();
   }
 
@@ -395,7 +413,31 @@ export const ComposerChipField = forwardRef<
     if (ev.defaultPrevented) return;
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
+      const text = elRef.current ? serialize(elRef.current).text.trim() : "";
+      if (text) historyRef.current.record(text);
       onSubmit();
+      return;
+    }
+    if (!ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey && elRef.current) {
+      if (ev.key === "ArrowUp") {
+        const draft = serialize(elRef.current);
+        if (canNavigateHistoryUp(draft.text, draft.caret)) {
+          const prev = historyRef.current.navigateUp(draft.text);
+          if (prev !== null) {
+            ev.preventDefault();
+            applyHistoryText(prev);
+          }
+        }
+      } else if (ev.key === "ArrowDown") {
+        const draft = serialize(elRef.current);
+        if (canNavigateHistoryDown(draft.text, draft.caret)) {
+          const next = historyRef.current.navigateDown();
+          if (next !== null) {
+            ev.preventDefault();
+            applyHistoryText(next);
+          }
+        }
+      }
     }
   }
 

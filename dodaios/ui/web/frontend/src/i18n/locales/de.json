@@ -1280,7 +1280,19 @@
     "topics_final_only": "Nur Endergebnisse",
     "topics_final_only_hint": "Zwischenschritte wie Denken und Werkzeuge ausblenden",
     "topics_empty_filter": "Diesem Thema sind noch keine Antworten zugeordnet.",
-    "topics_model_badge": "Modell"
+    "topics_model_badge": "Modell",
+    "live_agents_label": "Aktive Agenten",
+    "live_agents_running": "Läuft",
+    "live_agents_done": "Fertig",
+    "live_agents_failed": "Fehlgeschlagen",
+    "live_agents_stopped": "Gestoppt",
+    "live_fold_working": "Aktuelle Arbeit",
+    "live_fold_summary": "Arbeitsübersicht",
+    "live_fold_tools": "Werkzeuge",
+    "live_fold_files_edited": "Dateien bearbeitet",
+    "topic_context_reassign": "Thema zuordnen",
+    "thread_dot_running": "Läuft",
+    "thread_dot_unread": "Ungelesene Antwort"
   },
   "chats_view": {
     "title": "Chat",

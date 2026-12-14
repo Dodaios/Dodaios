@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type MouseEvent, type ReactNode } from "react";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { PictureDisplayContext, type PictureDisplay } from "@/components/agentchat/MediaPreview";
 import { FileText, ImageIcon } from "lucide-react";
@@ -64,6 +64,7 @@ export function AgentTimeline({
   quietTyping = false,
   pictures = "shown",
   renderTurnFooter,
+  onTurnContextMenu,
 }: {
   items: TimelineItem[];
   assistantName: string;
@@ -107,6 +108,8 @@ export function AgentTimeline({
   pictures?: PictureDisplay;
   /** Optional footer control rendered beneath each turn (e.g. topic reclassification). */
   renderTurnFooter?: (turn: TurnItem) => ReactNode;
+  /** Optional right-click handler on a turn (e.g. topic reassignment context menu). */
+  onTurnContextMenu?: (event: MouseEvent<HTMLDivElement>, turn: TurnItem) => void;
 }) {
   const t = useT();
   const presence = usePresenceShown();
@@ -461,6 +464,7 @@ export function AgentTimeline({
         quietTyping={quietTyping || (chat && item.id !== typingId)}
         messages={messagesByTurn.get(item.id)}
         footer={renderTurnFooter ? renderTurnFooter(item) : undefined}
+        onContextMenu={onTurnContextMenu}
       />
     );
   }
@@ -527,7 +531,7 @@ function isDrawnPicture(file: UserAttachment): boolean {
   return kind === "image" || (file.kind === "image" && kind !== "video" && kind !== "audio");
 }
 
-const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName, onDecide, bubbles = false, traceLook, traceCompanion = false, traceFace, latest = false, quietTyping = false, messages, footer }: {
+const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName, onDecide, bubbles = false, traceLook, traceCompanion = false, traceFace, latest = false, quietTyping = false, messages, footer, onContextMenu }: {
   turn: TurnItem; assistantName: string; providerLabel: string; modelName?: string; onDecide: Decide; bubbles?: boolean; traceLook: TraceLook; traceCompanion?: boolean; traceFace?: ReactNode;
   /** The newest turn of the conversation: the assistant's face stands beside it. */
   latest?: boolean;
@@ -537,6 +541,8 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
   messages?: TraceMessage[];
   /** Optional footer control (e.g. topic reclassification). */
   footer?: ReactNode;
+  /** Optional right-click handler on the turn container. */
+  onContextMenu?: (event: MouseEvent<HTMLDivElement>, turn: TurnItem) => void;
 }) {
   const t = useT();
   // A turn the person watched end flashes its outcome on the face once (FR-10).
@@ -555,7 +561,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     const face = traceFace
       ? <PetStageContext.Provider value={pet}>{traceFace}</PetStageContext.Provider>
       : traceCompanion ? <PetMark size={32} state={pet} /> : null;
-    return <div className="lead-turn" data-testid="agent-turn" data-look="lead" data-message-id={turn.id} data-status={turn.status}>
+    return <div className="lead-turn" data-testid="agent-turn" data-look="lead" data-message-id={turn.id} data-status={turn.status} onContextMenu={onContextMenu ? (e) => onContextMenu(e, turn) : undefined}>
       <div className="lead-face-lane" aria-hidden>
         {latest && face ? <span className="lead-face" data-testid="lead-face" data-pet={pet}>{face}</span> : null}
       </div>
@@ -568,7 +574,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
       </div>
     </div>;
   }
-  return <div className="flex min-w-0 flex-col gap-3" data-testid="agent-turn" data-message-id={turn.id} data-status={turn.status}>
+  return <div className="flex min-w-0 flex-col gap-3" data-testid="agent-turn" data-message-id={turn.id} data-status={turn.status} onContextMenu={onContextMenu ? (e) => onContextMenu(e, turn) : undefined}>
     {!bubbles && (
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">{assistantName}</span>

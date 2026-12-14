@@ -1280,7 +1280,19 @@
     "topics_final_only": "Final answers only",
     "topics_final_only_hint": "Hide intermediate thinking and tool steps",
     "topics_empty_filter": "No turns assigned to this topic yet.",
-    "topics_model_badge": "Model"
+    "topics_model_badge": "Model",
+    "live_agents_label": "Active agents",
+    "live_agents_running": "Running",
+    "live_agents_done": "Done",
+    "live_agents_failed": "Failed",
+    "live_agents_stopped": "Stopped",
+    "live_fold_working": "Live work",
+    "live_fold_summary": "Work summary",
+    "live_fold_tools": "tools",
+    "live_fold_files_edited": "files edited",
+    "topic_context_reassign": "Assign to topic",
+    "thread_dot_running": "Running",
+    "thread_dot_unread": "Unread reply"
   },
   "chats_view": {
     "title": "Chat",

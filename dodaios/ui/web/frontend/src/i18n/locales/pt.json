@@ -1280,7 +1280,19 @@
     "topics_final_only": "Apenas respostas finais",
     "topics_final_only_hint": "Ocultar etapas intermediárias de raciocínio e ferramentas",
     "topics_empty_filter": "Nenhum turno atribuído a este tópico ainda.",
-    "topics_model_badge": "Modelo"
+    "topics_model_badge": "Modelo",
+    "live_agents_label": "Agentes ativos",
+    "live_agents_running": "Executando",
+    "live_agents_done": "Concluído",
+    "live_agents_failed": "Falhou",
+    "live_agents_stopped": "Parado",
+    "live_fold_working": "Trabalho ao vivo",
+    "live_fold_summary": "Resumo do trabalho",
+    "live_fold_tools": "ferramentas",
+    "live_fold_files_edited": "arquivos editados",
+    "topic_context_reassign": "Atribuir ao tópico",
+    "thread_dot_running": "Executando",
+    "thread_dot_unread": "Resposta não lida"
   },
   "chats_view": {
     "title": "Chat",

@@ -2871,6 +2871,14 @@ class BriefsConfig(BaseModel):
     record: bool = True
 
 
+class NtfyConfig(BaseModel):
+    """``[ntfy]`` — opt-in push notifications for long-running turns."""
+
+    enabled: bool = False
+    topic_url: str = ""
+    min_duration_s: float = 30.0
+
+
 class JarvisConfig(BaseModel):
     """Root config model."""
 
@@ -2892,6 +2900,7 @@ class JarvisConfig(BaseModel):
     self_build: SelfBuildConfig = Field(default_factory=SelfBuildConfig)
     rsi: RsiConfig = Field(default_factory=RsiConfig)
     briefs: BriefsConfig = Field(default_factory=BriefsConfig)
+    ntfy: NtfyConfig = Field(default_factory=NtfyConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
     harness: HarnessConfig = Field(default_factory=HarnessConfig)
