@@ -131,7 +131,7 @@ class _ImmutableAssets(StaticFiles):
     def _read_compressed_asset(
         self, full_path: Path, mtime_ns: int, size: int, encoding: str
     ) -> tuple[bytes, str]:
-        sidecar = Path(f"{full_path}.{encoding}")
+        sidecar = Path(f"{full_path}.gz" if encoding == "gzip" else f"{full_path}.br")
         try:
             sc_stat = sidecar.stat()
             if sc_stat.st_mtime_ns >= mtime_ns and sc_stat.st_size > 0:
@@ -200,7 +200,9 @@ class _ImmutableAssets(StaticFiles):
             )
 
         _ensure_extra_mime_types()
-        resp = await super().get_response(path, scope)
+        # The validated path and stat above also serve ordinary fonts, icons
+        # and raster images. Avoid a second filesystem round trip per asset.
+        resp = self.file_response(full_path_str, stat_result, scope)
         if resp.status_code == 200:
             resp.headers["Cache-Control"] = _IMMUTABLE_CACHE_CONTROL
             resp.headers.setdefault("ETag", etag)
@@ -268,7 +270,9 @@ class StaticAssetsMixin(_HostBase):
         ) -> FileResponse | HTMLResponse | JSONResponse:
             # API and socket paths never reach this handler: _SpaFallbackRoute
             # declines them, so the router answers 404 / 405 itself.
-            target = server_module().dist_file(server_module().DIST_DIR, full_path)
+            target = await asyncio.to_thread(
+                server_module().dist_file, server_module().DIST_DIR, full_path
+            )
             if target is not None:
                 _ensure_extra_mime_types()
                 return FileResponse(str(target))
@@ -299,7 +303,9 @@ class StaticAssetsMixin(_HostBase):
         # every window that loads during those two seconds is stuck there. The
         # holding page below says what is happening and comes back on its own.
         # See dodaios/ui/web/spa_build.py.
-        if server_module().INDEX_FILE.is_file() and build_is_complete(server_module().INDEX_FILE, server_module().DIST_DIR):
+        if server_module().INDEX_FILE.is_file() and build_is_complete(
+            server_module().INDEX_FILE, server_module().DIST_DIR
+        ):
             server_module().missing_build_watch.clear()
             return FileResponse(
                 str(server_module().INDEX_FILE),
