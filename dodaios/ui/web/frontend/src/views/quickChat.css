@@ -106,12 +106,6 @@ html:has(.quick-chat[data-browser]) {
   padding: 14px;
   gap: 12px;
 }
-/* Skip offscreen text reflow during live horizontal window resizes while
-   keeping the newest rows eager for streaming and auto-scroll. */
-.quick-chat .dodaios-chat-column[data-select-all] > :nth-last-child(n + 9) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
-}
 .quick-chat .dodaios-chat-root[data-empty="false"] > .dodaios-chat-column {
   padding: 6px 10px 10px;
 }

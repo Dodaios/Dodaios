@@ -23,6 +23,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useChatScrollFollow } from "@/hooks/useChatScrollFollow";
 import { useHistoryPolling } from "@/hooks/useHistoryPolling";
+import { revealChatMessage } from "@/lib/revealChatMessage";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
@@ -358,11 +359,16 @@ function DodaiosChatContent() {
         }
       }
       if (!target) return;
-      if (typeof target.scrollIntoView === "function") {
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      revealChatMessage(target);
+      // Restart an existing highlight only on repeated navigation, without
+      // forcing layout across the entire conversation on every jump.
+      if (target.classList.contains("dodaios-reply-target-flash")) {
+        target.getAnimations?.({ subtree: true }).forEach((animation) => {
+          if ("animationName" in animation && animation.animationName === "dodaios-reply-flash") {
+            animation.currentTime = 0;
+          }
+        });
       }
-      target.classList.remove("dodaios-reply-target-flash");
-      void target.offsetWidth;
       target.classList.add("dodaios-reply-target-flash");
       window.setTimeout(() => target?.classList.remove("dodaios-reply-target-flash"), 1400);
     },

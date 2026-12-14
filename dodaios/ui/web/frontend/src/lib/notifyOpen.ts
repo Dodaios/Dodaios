@@ -1,4 +1,5 @@
 import { useEventStore } from "@/store/events";
+import { revealChatMessage } from "./revealChatMessage";
 
 /**
  * A desktop notification was clicked (`NotificationOpened` on the app bus,
@@ -31,7 +32,7 @@ export function scrollToMessage(messageId: string, retries: number): void {
     (node) => node.dataset.messageId === messageId,
   );
   if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    revealChatMessage(el, "navigation");
     return;
   }
   if (retries > 0) window.setTimeout(() => scrollToMessage(messageId, retries - 1), RETRY_MS);
