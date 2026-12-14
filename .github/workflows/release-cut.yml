@@ -554,7 +554,9 @@ jobs:
       - name: Boot the packaged app twice
         if: runner.os != 'Windows'
         shell: bash
-        run: bash scripts/ci/smoke_desktop_package.sh "${{ matrix.arch }}"
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/ci/smoke_desktop_package.sh "$ARCH"
       - name: Preserve candidate evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

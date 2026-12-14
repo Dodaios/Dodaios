@@ -14,6 +14,16 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _SHA = "1" * 40
 _FAKES = r"""
+uname() { printf '%s\n' "$PLATFORM"; }
+mkdir() { :; }
+hdiutil() { printf 'hdiutil %s\n' "$*" >> "$TRACE_FILE"; }
+function dist/installers/Dodaios-Linux-x86_64.AppImage {
+  printf 'AppImage %s\n' "$*" >> "$TRACE_FILE"
+}
+bash() {
+  test "$1" = scripts/ci/smoke_desktop_package.sh
+  source ./smoke.sh "$2"
+}
 git() {
   printf 'git %s\n' "$*" >> "$TRACE_FILE"
   case "$1" in
@@ -199,15 +209,15 @@ _DISPATCH = "Dispatch the publishing workflows on the tag"
 _PUBLISHERS = "python scripts/ci/release_assets.py dispatch --repo example/project --tag v1.2.3"
 
 
-def _release_cut_jobs() -> dict:
+def _workflow_jobs(filename: str = "release-cut.yml") -> dict:
     root = Path(__file__).resolve().parents[3]
-    workflow = yaml.safe_load((root / ".github/workflows/release-cut.yml").read_text("utf-8"))
+    workflow = yaml.safe_load((root / ".github/workflows" / filename).read_text("utf-8"))
     return workflow["jobs"]
 
 
 def test_a_tag_that_does_not_get_published_is_reported():
     # v3.1.0, v4.0.0 and v4.1.0 stayed drafts behind a pushed tag, unnoticed (#522).
-    jobs = _release_cut_jobs()
+    jobs = _workflow_jobs()
     assert jobs["tag"]["outputs"]["tagged"] == "${{ steps.tag.outcome == 'success' }}"
     stranded = jobs["stranded"]
     assert stranded["needs"] == ["cut", "tag", "publish"]
@@ -437,16 +447,14 @@ def test_tag_refuses_a_different_tree(tmp_path):
 
 
 def test_every_desktop_target_checks_the_same_candidate_before_tagging():
-    jobs = _release_cut_jobs()
+    jobs = _workflow_jobs()
     candidate = jobs["installers"]
     assert candidate["needs"] == ["cut", "bundle"]
     assert candidate["permissions"] == {"contents": "read"}
     assert "environment" not in candidate and "secrets." not in yaml.safe_dump(candidate)
     assert "if" not in jobs["tag"] and "if" not in candidate
     assert not candidate.get("continue-on-error")
-    root = Path(__file__).resolve().parents[3]
-    desktop = yaml.safe_load((root / ".github/workflows/desktop-installers.yml").read_text("utf-8"))
-    publishers = desktop["jobs"]
+    publishers = _workflow_jobs("desktop-installers.yml")
     assert candidate["strategy"]["matrix"]["include"] == [
         {"runner": publishers["windows"]["runs-on"], "arch": "x64"},
         {"runner": publishers["linux"]["runs-on"], "arch": "x86_64"},
@@ -465,6 +473,28 @@ def test_every_desktop_target_checks_the_same_candidate_before_tagging():
     assert runs.index("git write-tree") < runs.index("install_locked.py")
     assert "run_setup(" in runs and "check_frozen_browser.py" in runs
     assert "smoke_desktop_package.sh" in runs
-    smoke = (root / "scripts/ci/smoke_desktop_package.sh").read_text("utf-8")
-    assert "hdiutil attach" in smoke and "--appimage-extract" in smoke
-    assert smoke.count("check_frozen_browser.py") == 2
+
+
+@pytest.mark.parametrize(
+    "platform,arch", [("Linux", "x86_64"), ("Darwin", "arm64"), ("Darwin", "x64")]
+)
+@pytest.mark.parametrize("exit_code", ["0", "1"])
+def test_packaged_probe_propagates_failure_and_unmounts(tmp_path, platform, arch, exit_code):
+    root = Path(__file__).resolve().parents[3]
+    shutil.copyfile(root / "scripts/ci/smoke_desktop_package.sh", tmp_path / "smoke.sh")
+    result, commands = _exercise(
+        tmp_path, ["Boot the packaged app twice"], job_id="installers",
+        PLATFORM=platform, ARCH=arch, ADMIT_EXIT=exit_code,
+    )
+    assert result.returncode == int(exit_code), result.stderr
+    if platform == "Darwin":
+        assert commands[0].startswith(f"hdiutil attach dist/installers/Dodaios-macOS-{arch}.dmg ")
+        assert commands[-1] == "hdiutil detach ./jarvis-browser-dmg"
+        executable = "./jarvis-browser-dmg/Dodaios.app/Contents/MacOS/DodaiosApp"
+    else:
+        assert commands[0] == "AppImage --appimage-extract"
+        executable = "squashfs-root/AppRun"
+    assert commands[1] == (
+        f"python scripts/ci/check_frozen_browser.py --executable {executable} "
+        "--output frozen-browser-proof"
+    )
