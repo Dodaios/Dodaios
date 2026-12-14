@@ -653,6 +653,10 @@ class Take:
     def _waiting_for_local(self) -> bool:
         return self._only_local() and self._warm_task is not None and not self._warm_task.done()
 
+    def _timeout_reason(self) -> str:
+        # A local cold start is not a connection failure.
+        return "engine_busy" if self._waiting_for_local() else "unavailable"
+
     async def _read_when_ready(
         self, recognizer: Recognizer, clip: bytes, language: str
     ) -> Any:
@@ -1229,7 +1233,7 @@ class Take:
             except TimeoutError:  # noted and logged with this piece's other failures
                 timed_out = True
                 self._timed_out.add(recognizer.id)
-                reason = "engine_busy" if self._waiting_for_local() else "unavailable"
+                reason = self._timeout_reason()
                 detail = (
                     f"{recognizer.id} did not answer within {limit:.0f}s "
                     f"for {clip_s:.1f}s of audio"
