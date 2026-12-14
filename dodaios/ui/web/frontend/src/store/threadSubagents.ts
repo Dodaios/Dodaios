@@ -24,6 +24,8 @@ export interface SubagentRow {
   model: string;
   status: SubagentStatus;
   waiting: boolean;
+  threadId?: string;
+  prepare?: (threadId: string) => void;
 }
 
 interface ThreadSubagentsState {
@@ -42,6 +44,7 @@ function sameRows(a: readonly SubagentRow[], b: readonly SubagentRow[]): boolean
     const other = b[index];
     return row.id === other.id && row.parentId === other.parentId && row.depth === other.depth
       && row.title === other.title && row.agentType === other.agentType
+      && row.threadId === other.threadId && row.prepare === other.prepare
       && row.model === other.model && row.status === other.status && row.waiting === other.waiting;
   });
 }

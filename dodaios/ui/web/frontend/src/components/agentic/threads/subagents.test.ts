@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TextBlock, type ToolBlock, type TurnItem } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
-import { isSpawnTool, listSubagents, mergeDiscovered, modelName, subagentCounts, subagentPath, subagentTimeline, subagentTurn, type DiscoveredAgent } from "./subagents";
+import { reconcileAgent } from "./useSubagentDiscovery";
+import { withTranscript, isSpawnTool, listSubagents, mergeDiscovered, modelName, subagentCounts, subagentPath, subagentTimeline, subagentTurn, type DiscoveredAgent } from "./subagents";
 
 let seq = 0;
 const ev = (kind: string, payload: Record<string, unknown>, ts = 1000 + seq): AgentChatEvent =>
@@ -215,6 +216,65 @@ describe("sub-agents the CLI filed on its own", () => {
     ev("assistant_text", { turn_id: "t1", message_id: "m0", text: "All done." }, 6000),
     ...(status === "done" ? [ev("turn_finished", { turn_id: "t1", status: "done" }, 7000)] : []),
   ]);
+
+  it("shows each structured task once even if the child has started streaming", () => {
+    const turn = turnOf([
+      ev("turn_started", { turn_id: "t1" }),
+      ...["a", "b"].flatMap((key) => [
+        ev("tool_call", { turn_id: "t1", call_id: key, name: "spawn_agent", input: {
+          description: "Inspect",
+          items: [{ type: "text", text: "Check " + key }, { type: "image", text: "hidden" }, { type: "input_text", text: "Then report" }],
+        } }),
+        ev("subagent_started", { turn_id: "t1", agent_id: key, description: "Inspect", background: true, thread_id: key }),
+        ev("assistant_text", { turn_id: "t1", agent_id: key, message_id: "answer", text: "Working " + key }),
+      ]),
+    ]);
+    const agents = listSubagents(mergeDiscovered([turn], [
+      discovered({ thread_id: "b", prompt: "", status: "running", events: [] }),
+      discovered({ thread_id: "a", prompt: "", status: "running", events: [] }),
+    ], "root"));
+    expect(agents.map((entry) => entry.prompt)).toEqual(["Check a\nThen report", "Check b\nThen report"]);
+    for (const entry of agents) {
+      expect(subagentTimeline(entry)).toMatchObject([
+        { type: "user", text: entry.prompt },
+        { type: "turn", blocks: [{ text: "Working " + entry.id }] },
+      ]);
+    }
+  });
+
+  it.each([
+    [{ Input: "Plain input" }, "Plain input"],
+    [{ Items: [{ type: "input_text", text: "Structured input" }] }, "Structured input"],
+    [{ Prompt: [{ type: "text", text: "Outer\n  literal" }] }, "Outer\n  literal"],
+    [{ description: "Label", items: [{ type: "image", text: "not a task" }] }, ""],
+  ])("reads task fields without using a title as a prompt", (input, expected) => {
+    const turn = turnOf([
+      ev("turn_started", { turn_id: "t1" }),
+      ev("tool_call", { turn_id: "t1", call_id: "call", name: "spawn_agent", input }),
+    ]);
+    expect(listSubagents([turn])[0].prompt).toEqual(expected);
+  });
+
+  it("isolates selected transcripts by thread id, including duplicate names and missing task fields", () => {
+    const [entry] = listSubagents(mergeDiscovered([codexTurn("running")], [
+      discovered({ thread_id: "one", prompt: "", summary: "", events: [] }),
+      discovered({ thread_id: "two", prompt: "Unrelated prompt", summary: "", events: [] }),
+    ], "root"));
+    expect(withTranscript(entry, discovered({ thread_id: "two" }))).toBe(entry);
+    const child = withTranscript(entry, discovered({ thread_id: "one", prompt: "Actual task" }))!;
+    expect(subagentTimeline(child)[0]).toMatchObject({ type: "user", text: "Actual task" });
+    expect(child.blocks).toHaveLength(2);
+    expect(entry.blocks).toHaveLength(0);
+  });
+
+  it("keeps the newest status and original task across racing reads", () => {
+    const done = discovered({ prompt: "Read this", status: "done", updated_ms: 2000 });
+    for (const updated_ms of [1000, 2000]) {
+      expect(reconcileAgent(done, discovered({ status: "running", updated_ms }))).toBe(done);
+    }
+    expect(reconcileAgent(done, discovered({ updated_ms: 3000 }))).toMatchObject({ prompt: "Read this" });
+    expect(reconcileAgent(done, discovered({ thread_id: "other", updated_ms: 1000 })).prompt).toBeUndefined();
+  });
 
   it("gives an unannounced Codex agent a card with its own steps in the turn it ran in", () => {
     const merged = mergeDiscovered([codexTurn("done")], [discovered()], "root");

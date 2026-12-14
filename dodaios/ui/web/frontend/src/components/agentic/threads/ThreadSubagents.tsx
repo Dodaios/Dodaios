@@ -4,6 +4,7 @@ import type { SubagentStatus, ToolBlock, TurnItem } from "@/components/agentchat
 import { plural, traceDuration } from "@/components/agentchat/traceEntries";
 import { cn } from "@/lib/utils";
 import { fill, translate, useT } from "@/i18n";
+import { PrepareSubagent, useSubagentIntent } from "./useSubagentDiscovery";
 import { shortCount, subagentCounts, subagentEntry, type SubagentEntry } from "./subagents";
 
 /**
@@ -97,11 +98,12 @@ export function SubagentCard({ block, turn }: { block: ToolBlock; turn: TurnItem
   const t = useT();
   const open = useContext(OpenSubagent);
   const entry = useMemo(() => subagentEntry(block, turn), [block, turn]);
+  const warm = useSubagentIntent(useContext(PrepareSubagent));
   const running = entry.status === "running";
   const card = "group/agent flex w-full min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-left";
   const body = <SubagentCardBody entry={entry} running={running} />;
   if (!open) return <div data-testid="thread-subagent-card" data-status={entry.status} className={card}>{body}</div>;
-  return <button type="button" onClick={() => open(entry.id)} data-testid="thread-subagent-card" data-status={entry.status}
+  return <button type="button" {...warm(entry.block.subagent?.threadId)} onClick={() => open(entry.id)} data-testid="thread-subagent-card" data-status={entry.status}
     aria-label={fill(t("ide_threads.open_subagent"), { title: entry.title, status: t(STATUS_WORD[entry.status]).toLowerCase() })}
     className={cn(card, "transition-colors hover:border-border-strong hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>
     {body}
@@ -210,6 +212,7 @@ export function SubagentLine({ entry, onOpen, current = false, indent = 0, class
 }) {
   const t = useT();
   const running = entry.status === "running";
+  const warm = useSubagentIntent(useContext(PrepareSubagent));
   const body = <>
     <SubagentMark status={entry.status} waiting={entry.waiting} />
     <span className={cn("min-w-0 max-w-[45%] shrink-0 truncate font-medium", current ? "text-foreground-strong" : "text-foreground")}>{entry.title}</span>
@@ -221,7 +224,7 @@ export function SubagentLine({ entry, onOpen, current = false, indent = 0, class
   const row = cn("group/line flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[13px]", className);
   const style = indent ? { paddingLeft: 8 + indent * 14 } : undefined;
   if (!onOpen) return <div className={row} style={style} data-testid="thread-subagent-row" data-status={entry.status}>{body}</div>;
-  return <button type="button" onClick={() => onOpen(entry.id)} style={style} aria-current={current || undefined}
+  return <button type="button" {...warm(entry.block.subagent?.threadId)} onClick={() => onOpen(entry.id)} style={style} aria-current={current || undefined}
     title={entry.prompt || entry.title} data-testid="thread-subagent-row" data-status={entry.status}
     aria-label={fill(t("ide_threads.open_subagent"), { title: entry.title, status: t(STATUS_WORD[entry.status]).toLowerCase() })}
     className={cn(row, "transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", current && "bg-secondary")}>
@@ -326,7 +329,9 @@ export function SubagentDock({ entries: thread, openId, onOpen }: {
  * The sub-agent's prompt and work render in the normal chat timeline below so
  * an opened sub-agent reads like any other Agentic IDE chat.
  */
-export function SubagentHeader({ entry, path, onOpen, canDiscover = false }: {
+export function SubagentHeader({ entry, path, onOpen, canDiscover = false, pending, retry }: {
+  pending?: boolean;
+  retry?: () => void;
   entry: SubagentEntry;
   path: readonly SubagentEntry[];
   onOpen: (id: string | null) => void;
@@ -358,6 +363,10 @@ export function SubagentHeader({ entry, path, onOpen, canDiscover = false }: {
         <SubagentMeta entry={entry} />
       </div>
     </div>
+    {!entry.streamed && pending && !entry.summary && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+      <Loader2 aria-hidden className="h-3 w-3 animate-spin" />{t("common.loading")}
+    </span>}
+    {!entry.streamed && retry && <button type="button" className="text-xs underline" onClick={() => retry()}>{t("common.retry")}</button>}
     {!entry.streamed && !canDiscover && <p className="text-xs text-muted-foreground" data-testid="thread-subagent-unstreamed">
       {entry.status === "running"
         ? t("ide_threads.unstreamed_running")

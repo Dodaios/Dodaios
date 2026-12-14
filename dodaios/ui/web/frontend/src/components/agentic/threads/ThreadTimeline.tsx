@@ -1148,8 +1148,9 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
+export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, showTaskFirst = false, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
+  showTaskFirst?: boolean;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
   /** How every turn's status lines read (see `ThreadTurnProps.tone`). */
@@ -1182,6 +1183,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   }, [timelineItems]);
   const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
     items: timelineItems,
+    showTaskFirst,
     sessionId,
     scroller,
     pinned,
