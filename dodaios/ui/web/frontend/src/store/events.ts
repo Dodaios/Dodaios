@@ -510,6 +510,8 @@ interface EventStore extends EventTopicSlots {
   // The last finished dictation that is meant for a composer. Composers watch
   // ``seq`` and take the result that carries their id, or no id at all.
   dictationResult: DictationResult;
+  // Live streaming transcript while ``dictationPhase === "recording"``.
+  dictationLive: DictationLive;
   pendingTerminalCommand: PendingTerminalCommand | null;
   cliConnectCoach: CliConnectCoach | null;
   // When the user installs a CLI from within ClisView (clicking
@@ -559,6 +561,8 @@ interface EventStore extends EventTopicSlots {
   setAssistantName: (name: string) => void;
   /** A composer's microphone button was pressed: the phase becomes ``recording``. */
   beginDictation: (owner: string) => void;
+  /** Update the live streaming transcript while recording. */
+  updateDictationLive: (committed: string, interim: string) => void;
   /** The microphone closed: ``recording`` becomes ``transcribing``. Nothing in any other phase. */
   markDictationTranscribing: () => void;
   /** Publish how the dictation ended for the composer that owns it, then go idle. */
@@ -587,6 +591,15 @@ export interface DictationResult {
   text: string;
   outcome: DictationOutcome;
 }
+
+export interface DictationLive {
+  /** Stable words agreed upon so far while speaking. */
+  committed: string;
+  /** Provisional trailing words currently being spoken. */
+  interim: string;
+}
+
+const EMPTY_DICTATION_LIVE: DictationLive = { committed: "", interim: "" };
 
 /**
  * How long a dictation may stay in ``transcribing`` before it is finished as
@@ -676,6 +689,7 @@ export const useEventStore = create<EventStore>((set, get) => ({
   dictationPhase: "idle",
   dictationOwner: null,
   dictationResult: { seq: 0, owner: null, text: "", outcome: "empty" },
+  dictationLive: EMPTY_DICTATION_LIVE,
   pendingTerminalCommand: null,
   cliConnectCoach: null,
   pendingInstallCliName: null,
@@ -897,7 +911,22 @@ export const useEventStore = create<EventStore>((set, get) => ({
 
   beginDictation: (owner) => {
     clearDictationWatchdog();
-    set({ dictationPhase: "recording", dictationOwner: owner });
+    set({
+      dictationPhase: "recording",
+      dictationOwner: owner,
+      dictationLive: EMPTY_DICTATION_LIVE,
+    });
+  },
+  updateDictationLive: (committed, interim) => {
+    const state = get();
+    if (state.dictationPhase !== "recording") return;
+    if (
+      state.dictationLive.committed === committed &&
+      state.dictationLive.interim === interim
+    ) {
+      return;
+    }
+    set({ dictationLive: { committed, interim } });
   },
   markDictationTranscribing: () => {
     if (get().dictationPhase !== "recording") return;
@@ -921,11 +950,16 @@ export const useEventStore = create<EventStore>((set, get) => ({
       },
       dictationPhase: "idle",
       dictationOwner: null,
+      dictationLive: EMPTY_DICTATION_LIVE,
     }));
   },
   resetDictation: () => {
     clearDictationWatchdog();
-    set({ dictationPhase: "idle", dictationOwner: null });
+    set({
+      dictationPhase: "idle",
+      dictationOwner: null,
+      dictationLive: EMPTY_DICTATION_LIVE,
+    });
   },
 
   setPendingTerminalCommand: (cmd) => set({ pendingTerminalCommand: cmd }),

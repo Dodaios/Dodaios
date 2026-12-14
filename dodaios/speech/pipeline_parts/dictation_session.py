@@ -28,6 +28,25 @@ else:
 class DictationSessionMixin(_HostBase):
     """One dictation session, its finish step and insertion."""
 
+    def _publish_dictation_live_partial(self, committed: str, interim: str) -> None:
+        """Publish a live streaming dictation update onto the EventBus."""
+        combined = " ".join(p for p in (committed.strip(), interim.strip()) if p).strip()
+        if not combined:
+            return
+        self._publish_event_soon(
+            _pl.DictationTranscript(
+                source_layer="speech.dictation",
+                text=combined,
+                is_final=False,
+                target="chat",
+                committed_text=committed.strip(),
+                interim_text=interim.strip(),
+            )
+        )
+
+    def _dictation_partial_callback(self, target: str) -> Any:
+        return self._publish_dictation_live_partial if target in ("chat", "auto") else None
+
     async def _dictation_session(self) -> None:
         """Record one dictation, recognize it once, deliver the text.
 
@@ -65,6 +84,7 @@ class DictationSessionMixin(_HostBase):
             language=pinned_language,
             language_hint=self._recent_dictation_language(),
             allow_sync_speech_map=False,
+            on_partial=self._dictation_partial_callback(target),
         )
 
         async def _find_recognizers() -> None:
@@ -104,9 +124,9 @@ class DictationSessionMixin(_HostBase):
         # delivers a second time.
         finished = False
         try:
-            # ONE microphone owner at a time: this takes the live wake stream
-            # over when there is one and opens its own capture otherwise
-            # (AP-24). The wake side gets its stream back on exit.
+            # ONE microphone owner at a time: takes the live wake stream over
+            # when present, else opens its own capture (AP-24).
+            _pl.mic_level.reset()
             async with self._capture_dictation_input() as source:
                 # PortAudio's overflow counter is cumulative for the stream;
                 # what this dictation lost is the difference from here.

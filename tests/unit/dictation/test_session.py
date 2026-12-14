@@ -145,12 +145,12 @@ async def test_one_dictation_is_transcribing_then_one_text_then_completed(
     assert recognizer.calls == 1
 
 
-async def test_no_text_exists_while_the_microphone_is_open(
+async def test_live_interim_transcript_streams_while_the_microphone_is_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """There is no interim transcript: the recognizer is not asked before the
-    stop for a short recording, and nothing is published that a surface could
-    mistake for text."""
+    """Interactive chat dictation streams non-final live transcripts while
+    recording, then ends with DictationTranscribing, final DictationTranscript,
+    and DictationCompleted."""
     recognizer = _Recognizer("words")
     pipe, events = _pipeline(recognizer)
     delivered = asyncio.Event()
@@ -161,14 +161,20 @@ async def test_no_text_exists_while_the_microphone_is_open(
     task = asyncio.create_task(pipe._dictation_session())
     await asyncio.wait_for(delivered.wait(), timeout=10.0)
     for _ in range(20):
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
 
-    assert recognizer.calls == 0
-    assert events == []
+    partials = [e for e in events if isinstance(e, DictationTranscript) and not e.is_final]
+    assert partials, "expected live interim transcript while speaking"
+    assert partials[-1].text == "words"
 
     pipe._dictation_stop_event.set()
     await asyncio.wait_for(task, timeout=10.0)
-    assert [type(e).__name__ for e in events][0] == "DictationTranscribing"
+    final_events = [
+        type(e).__name__
+        for e in events
+        if not (isinstance(e, DictationTranscript) and not e.is_final)
+    ]
+    assert final_events == ["DictationTranscribing", "DictationTranscript", "DictationCompleted"]
 
 
 async def test_a_recording_without_speech_is_empty_and_names_the_microphone(

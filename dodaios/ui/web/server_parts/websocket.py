@@ -45,10 +45,12 @@ else:
 
 #: Below this normalized RMS level a sample counts as silence and is clamped to 0.
 _AUDIO_LEVEL_NOISE_FLOOR = 0.002
-#: Cap UI meter broadcasts to 15 Hz so active audio never saturates WS/Zod.
-_AUDIO_LEVEL_MIN_INTERVAL_S = 1.0 / 15.0
+#: Match the 30 Hz native mic_level cadence so composer waveforms stay in lockstep with the bar.
+_AUDIO_LEVEL_MIN_INTERVAL_S = 1.0 / 30.0
 #: Minimum audible delta required to resend while already streaming levels.
-_AUDIO_LEVEL_MIN_DELTA = 0.005
+_AUDIO_LEVEL_MIN_DELTA = 0.001
+#: Refresh steady non-zero levels at least this often so client TTL never decays to flat.
+_AUDIO_LEVEL_KEEPALIVE_S = 0.20
 
 
 _get_speech_pipeline_cached: Any = None
@@ -353,9 +355,12 @@ class WebSocketMixin(_HostBase):
         last_inp, last_out = getattr(self, "_mic_level_last_sent", (0.0, 0.0))
         if inp == 0.0 and out == 0.0 and last_inp == 0.0 and last_out == 0.0:
             return
+        last_sent_at = getattr(self, "_mic_level_last_sent_at", 0.0)
+        keepalive_due = (time.monotonic() - last_sent_at) >= _AUDIO_LEVEL_KEEPALIVE_S
         if (
             inp > 0.0
             and last_inp > 0.0
+            and not keepalive_due
             and abs(inp - last_inp) < _AUDIO_LEVEL_MIN_DELTA
             and abs(out - last_out) < _AUDIO_LEVEL_MIN_DELTA
         ):
@@ -654,7 +659,9 @@ class WebSocketMixin(_HostBase):
             )
             return
         try:
-            if mode == "stop":
+            if mode in ("cancel", "discard"):
+                pipeline.request_dictation_stop(discard=True)
+            elif mode == "stop":
                 pipeline.stop_dictation()
             else:
                 started = pipeline.start_dictation(target=target, source="ws")
