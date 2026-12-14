@@ -48,6 +48,7 @@ import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { cn } from "@/lib/utils";
 import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
+import { resumeOpeningChats } from "@/store/agentChatPeers";
 
 /*
  * Lazy shell chrome & overlays — kept out of the startup entry chunk so
@@ -161,6 +162,7 @@ export default function App() {
           credentials: "same-origin",
         });
         if (!res.ok || cancelled) throw new Error("bootstrap unavailable");
+        resumeOpeningChats();
         const data = (await res.json()) as {
           appearance?: { theme?: unknown };
           ui_language?: { language?: unknown } | string;

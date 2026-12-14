@@ -909,6 +909,29 @@ describe("thread running state stays in step with the turn", () => {
     expect(store.getState().activeSession?.running).toBe(false);
   });
 
+  it("retries a closed first socket at backend handoff without interrupting other chats", async () => {
+    const { resumeOpeningChats } = await import("./agentChatPeers");
+    vi.useFakeTimers();
+    const row = session("boot-retry", "agent");
+    stubFetch([row]);
+    const store = make("boot-retry");
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    first.open();
+    first.onclose?.();
+    const live = openWith(make("boot-live"), session("boot-live", "agent"), []);
+    resumeOpeningChats();
+    resumeOpeningChats();
+    expect(live.closed).toBe(false);
+    const retries = () => ScriptedSocket.all.filter((ws) => ws.url.includes("/boot-retry/"));
+    expect(retries()).toHaveLength(2);
+    retries()[1].open();
+    retries()[1].frame({ type: "snapshot", session: row, events: [at(1, "assistant_text", { text: "ready" })] });
+    expect(store.getState().opening).toBe(false);
+    vi.advanceTimersByTime(10_000);
+    expect(retries()).toHaveLength(2);
+  });
+
   it("resyncs at once when the window comes back, cutting a pending backoff short", () => {
     vi.useFakeTimers();
     const row = { ...session("a-focus", "agent"), running: true };

@@ -1107,18 +1107,20 @@ class AgentChatStore:
         ``(session_id, turn_id, started_ms, last_ts_ms)``: when the turn began
         and when the session last heard anything at all.
         """
+        # Seek backwards from each session's last event using the primary key.
+        # A finish as the newest boundary rules the session out immediately.
+        # Only actual orphans need the maximum timestamp over their history.
         with self._lock:
             rows = self._conn.execute(
                 "SELECT e.session_id, json_extract(e.payload, '$.turn_id') AS turn_id, "
                 "e.ts_ms AS started_ms, "
                 "(SELECT MAX(x.ts_ms) FROM agent_chat_events x "
                 " WHERE x.session_id = e.session_id) AS last_ms "
-                "FROM (SELECT session_id, MAX(seq) AS seq FROM agent_chat_events "
-                "      WHERE kind = 'turn_started' GROUP BY session_id) l "
-                "JOIN agent_chat_events e ON e.session_id = l.session_id AND e.seq = l.seq "
-                "WHERE NOT EXISTS (SELECT 1 FROM agent_chat_events f "
-                "  WHERE f.session_id = l.session_id AND f.seq > l.seq "
-                "  AND f.kind = 'turn_finished')"
+                "FROM agent_chat_sessions s CROSS JOIN agent_chat_events e "
+                "WHERE e.session_id = s.session_id AND e.seq = ("
+                "  SELECT b.seq FROM agent_chat_events b WHERE b.session_id = s.session_id "
+                "  AND b.kind IN ('turn_started', 'turn_finished') ORDER BY b.seq DESC LIMIT 1"
+                ") AND e.kind = 'turn_started' ORDER BY s.session_id"
             ).fetchall()
         return [
             (str(r["session_id"]), str(r["turn_id"] or ""), int(r["started_ms"]), int(r["last_ms"]))

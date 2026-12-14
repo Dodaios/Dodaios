@@ -6,6 +6,16 @@ import { useIdeProjectsStore } from "@/store/ideProjects";
 /** How often the sidebar reads the project list while the coding view does not. */
 const FEED_MS = 8000;
 
+// The sidebar can start this read just before the lazy view takes ownership.
+// Share only that initial request, never a result across a user refresh.
+let firstRead: ReturnType<typeof fetchIdeProjects> | undefined;
+export function readProjectFeed() {
+  const { loaded, refreshRequest } = useIdeProjectsStore.getState();
+  if (loaded || refreshRequest) return fetchIdeProjects();
+  firstRead ??= fetchIdeProjects().finally(() => { firstRead = undefined; });
+  return firstRead;
+}
+
 /**
  * The project list for the sidebar while the coding view is not on screen.
  *
@@ -21,14 +31,17 @@ export function useIdeProjectsFeed(): void {
   useEffect(() => {
     if (viewLive) return;
     let gone = false;
+    let reading = false;
     const read = () => {
-      if (document.hidden || isWindowPaused()) return;
-      fetchIdeProjects()
+      if (reading || document.hidden || isWindowPaused() || useIdeProjectsStore.getState().viewLive) return;
+      reading = true;
+      readProjectFeed()
         .then((listing) => {
           const store = useIdeProjectsStore.getState();
           if (!gone && !store.viewLive) store.publish(listing.projects, listing.active_workspace_id);
         })
-        .catch((error: unknown) => console.warn("Project list refresh failed:", error));
+        .catch((error: unknown) => console.warn("Project list refresh failed:", error))
+        .finally(() => { reading = false; });
     };
     read();
     const timer = window.setInterval(read, FEED_MS);

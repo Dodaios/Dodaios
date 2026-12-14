@@ -109,6 +109,35 @@ afterEach(() => {
 });
 
 describe("ThreadView", () => {
+  it("opens a saved session before project discovery and keeps typed text when it completes", async () => {
+    useIdeProjectsStore.setState({ projects: [], loaded: false });
+    useIdeThreadsStore.getState().openThread("restored", "p1");
+    render(<ThreadView onScreen />);
+    expect(screen.queryByTestId("thread-view-empty")).toBeNull();
+    const socket = FakeSocket.instances.find((ws) => ws.url.includes("/restored/ws"));
+    expect(socket).toBeTruthy();
+    await act(async () => socket!.onmessage!({ data: JSON.stringify({
+      type: "snapshot", session: sessionRow({ session_id: "restored" }),
+      events: [{ seq: 1, kind: "assistant_text", ts_ms: 2, payload: { text: "Last response", turn_id: "turn" } }],
+    }) }));
+    expect(screen.getByText("Last response")).toBeTruthy();
+    const input = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "While loading" } });
+    act(() => useIdeProjectsStore.getState().publish([project], null));
+    expect(screen.getByTestId("thread-composer-input")).toBe(input);
+    expect(input.value).toBe("While loading");
+    expect(FakeSocket.instances.filter((ws) => ws.url.includes("/restored/ws"))).toHaveLength(1);
+  });
+
+  it("waits for the library before offering to connect a folder for an empty draft", () => {
+    useIdeProjectsStore.setState({ projects: [], loaded: false });
+    render(<ThreadView onScreen />);
+    expect(screen.queryByTestId("thread-view-empty")).toBeNull();
+    expect(screen.queryByTestId("thread-composer-input")).toBeNull();
+    act(() => useIdeProjectsStore.getState().publish([], null));
+    expect(screen.getByTestId("thread-view-empty")).toBeTruthy();
+  });
+
   it("starts a new thread in the project's folder with its first message", async () => {
     render(<ThreadView onScreen />);
     expect(screen.getByText(/What should we build in/)).toBeTruthy();
