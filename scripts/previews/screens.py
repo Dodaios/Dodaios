@@ -136,7 +136,7 @@ def capture(repo: Path, key: str, job: dict, section: str) -> None:
             )
             if section == "code-review":
                 page.locator(".cr-inbox h1").wait_for(timeout=60000)
-                page.wait_for_load_state("load")
+                page.get_by_test_id("feature-reviews").wait_for(timeout=60000)
                 page.wait_for_function(
                     """() => (document.querySelector('.cr-main')?.innerText.length || 0)>2""",
                     timeout=60000,

@@ -253,3 +253,27 @@ def test_profile_opens_the_feature_without_claiming_terms_or_affecting_other_slo
     assert not state.is_first_conversation_due(path)
     assert not any("terms" in name for name in state.load_setup_state(path))
     assert not (tmp_path / "other" / "data" / "setup_state.json").exists()
+
+
+def test_boot_adoption_isolates_provider_access_and_auxiliary_ports(tmp_path, monkeypatch):
+    from dodaios.core import config
+    from dodaios.core.env_prefix import adopt_environment
+
+    env = runtime.environment(tmp_path / "profile", 2)
+    env["DODAIOS_PREVIEW_PROJECT"] = "example"
+    adopt_environment(env)
+    for name in ("JARVIS_PREVIEW_SLOT", "JARVIS_PREVIEW_PROJECT", "JARVIS_INSTANCE"):
+        monkeypatch.setenv(name, env[name])
+    assert (
+        config.refresh_persisted_env_from_user_registry(
+            keys=("SAMPLE",), read=lambda _: "test-only"
+        )
+        == {}
+    )
+    monkeypatch.setattr(config, "_ensure_keyring_backend", lambda: pytest.fail("shared account"))
+    assert config.get_secret("example") is None
+    assert not config.set_secret("example", "test-only")
+    assert not config.delete_secret("example")
+    data = config._apply_instance_overrides({})
+    assert data["mcp_server"]["http_port"] == 47822 + 400
+    assert data["telemetry"]["metrics_port"] == 9090 + 400

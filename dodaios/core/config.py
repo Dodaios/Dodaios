@@ -3012,7 +3012,7 @@ def refresh_persisted_env_from_user_registry(
 
     Call once at boot before :func:`load_config`. ``read`` is a test seam. Returns the keys changed.
     """
-    if os.environ.get("DODAIOS_PREVIEW_SLOT"):
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
         return {}
     reader = read if read is not None else _read_user_env_var
     changed: dict[str, str] = {}
@@ -3312,7 +3312,7 @@ def _apply_instance_overrides(data: dict[str, Any]) -> dict[str, Any]:
         base = table.get(field, default)
         if not isinstance(base, int) or isinstance(base, bool):
             base = default
-        slot = os.environ.get("DODAIOS_PREVIEW_SLOT", "")
+        slot = os.environ.get("JARVIS_PREVIEW_SLOT", "")
         extra = (int(slot) + 1) * 100 if slot in {"0", "1", "2", "3"} else 0
         table[field] = identity.port(base) + extra
     memory = data.get("memory")
@@ -3831,7 +3831,7 @@ def _lookup_secret(key: str, env_fallback: str) -> str | None:
 
 def get_secret(key: str, env_fallback: str | None = None) -> str | None:
     """Retrieve a secret from OS keyring, ENV, ``.env``, or local 0600 file fallback."""
-    if os.environ.get("DODAIOS_PREVIEW_SLOT"):
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
         return None
     _ensure_keyring_backend()
     if env_fallback is None:
@@ -4204,7 +4204,7 @@ def resolve_provider_endpoint(
 
 def set_secret(key: str, value: str) -> bool:
     """Store a secret in the OS keyring (or the headless 0600 file fallback). True on success."""
-    if os.environ.get("DODAIOS_PREVIEW_SLOT"):
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
         return False
     _ensure_keyring_backend()
     # Re-detect the OS backend on an explicit save after a fallback swap, so a
@@ -4321,7 +4321,7 @@ def delete_secret(key: str, *, env_fallback: str | None = None) -> bool:
     """Remove one slot from the keyring, file store and environment fallbacks."""
     from dodaios.core.secret_environment import delete_secret_environment
 
-    if os.environ.get("DODAIOS_PREVIEW_SLOT"):
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
         return False
     _ensure_keyring_backend()
     results = [_delete_secret_in(svc, key) for svc in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)]

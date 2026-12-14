@@ -631,8 +631,8 @@ def _wait_for_head(branch: str) -> int:
     key = client.register(
         pr["number"],
         head,
-        os.environ.get("DODAIOS_PREVIEW_AGENT", ""),
-        os.environ.get("DODAIOS_PREVIEW_VIEW", "chats"),
+        os.environ.get("JARVIS_PREVIEW_AGENT", ""),
+        os.environ.get("JARVIS_PREVIEW_VIEW", "chats"),
     )
     current = center.request(dict(action="status", key=key))
     if not current["row"]["evidence"]:
@@ -693,9 +693,9 @@ def _validate_worktree(branch: str, args: argparse.Namespace, local_only: bool) 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.agent:
-        os.environ["DODAIOS_PREVIEW_AGENT"] = args.agent
+        os.environ["JARVIS_PREVIEW_AGENT"] = args.agent
     if args.view:
-        os.environ["DODAIOS_PREVIEW_VIEW"] = args.view
+        os.environ["JARVIS_PREVIEW_VIEW"] = args.view
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")

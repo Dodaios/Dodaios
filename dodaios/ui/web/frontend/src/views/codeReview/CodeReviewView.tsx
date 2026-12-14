@@ -24,7 +24,7 @@ function FeatureReviews() {
     },
     enabled: local, retry: false, refetchInterval: 30000,
   });
-  return data ? <button className="cr-button mx-2 mb-2" onClick={() => void openExternalUrl("http://127.0.0.1:48970/")}>
+  return data ? <button data-testid="feature-reviews" className="cr-button mx-2 mb-2" onClick={() => void openExternalUrl("http://127.0.0.1:48970/")}>
     {t("nav.feature_reviews")}
   </button> : null;
 }

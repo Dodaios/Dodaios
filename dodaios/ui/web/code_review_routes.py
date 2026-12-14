@@ -88,8 +88,8 @@ def preview_center() -> dict[str, bool]:
     try:
         conn.request("GET", "/project")
         expected = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:20]
-        if os.environ.get("DODAIOS_PREVIEW_SLOT"):
-            expected = os.environ.get("DODAIOS_PREVIEW_PROJECT", "")
+        if os.environ.get("JARVIS_PREVIEW_SLOT"):
+            expected = os.environ.get("JARVIS_PREVIEW_PROJECT", "")
             if not expected:
                 return {"available": False}
         data = json.loads(conn.getresponse().read(512))

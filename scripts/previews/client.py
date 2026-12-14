@@ -90,6 +90,6 @@ def cli(args: argparse.Namespace) -> int:
     else:
         if command(Path.cwd(), "git", "rev-parse", "HEAD") != head:
             raise ValueError("Start an agent preview from the matching worktree.")
-        register(number, head, args.agent or os.environ.get("DODAIOS_PREVIEW_AGENT", ""), args.view)
+        register(number, head, args.agent or os.environ.get("JARVIS_PREVIEW_AGENT", ""), args.view)
         start(key)
     return 0
