@@ -55,7 +55,7 @@ def warm_claude_capabilities() -> None:
     claude_cli_supports_allow_bypass(prefix)
 
 
-def claude_control_init() -> str:
+def claude_control_init(*, prompt_suggestions: bool = False) -> str:
     """The handshake that turns Claude Code's control protocol on.
 
     Without it, ``--permission-prompt-tool stdio`` is a flag the CLI accepts
@@ -68,13 +68,20 @@ def claude_control_init() -> str:
 
     ``hooks: null`` says this client registers none of its own — the CLI's
     configured hooks still run.
+
+    ``promptSuggestions`` asks the CLI for its predicted next message after a
+    turn (a ``prompt_suggestion`` line, ``claude_stream.py``). It is a field
+    of the handshake, not a flag: a CLI from before the feature ignores it.
     """
+    request: dict[str, Any] = {"subtype": "initialize", "hooks": None}
+    if prompt_suggestions:
+        request["promptSuggestions"] = True
     return (
         json.dumps(
             {
                 "type": "control_request",
                 "request_id": "jarvis-init",
-                "request": {"subtype": "initialize", "hooks": None},
+                "request": request,
             },
             ensure_ascii=False,
         )
@@ -603,6 +610,9 @@ def plan_claude(
         env=dodaios_harness.apply_env(_rc._account_env("claude")),
         thinking_summaries=True,
         tool_summaries=True,
+        # A coding thread's composer offers the agent's guess at the next
+        # message. An assistant's chat is a conversation, not a list of steps.
+        prompt_suggestions=identity is None,
     )
 
 
@@ -684,6 +694,7 @@ def _plan_claude_code(
     env: dict[str, str],
     thinking_summaries: bool = False,
     tool_summaries: bool = False,
+    prompt_suggestions: bool = False,
     ladder: str = "claude-cli",
 ) -> CliPlan:
     # GLM runs this binary with its own ladder (acceptEdits, no Auto).
@@ -789,5 +800,5 @@ def _plan_claude_code(
         "claude",
         sid,
         keep_stdin=True,
-        control_init=claude_control_init(),
+        control_init=claude_control_init(prompt_suggestions=prompt_suggestions),
     )

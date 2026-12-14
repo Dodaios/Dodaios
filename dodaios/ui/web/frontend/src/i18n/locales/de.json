@@ -1248,6 +1248,7 @@
     "delivery_failed": "Fehlgeschlagen",
     "placeholder": "Frag mich alles …",
     "placeholder_jarvis": "Frag mich alles, @ zum Erwähnen, / für Aktionen",
+    "suggestion_hint": "Drücke →",
     "memories_used_one": "1 Erinnerung verwendet",
     "memories_used_many": "{n} Erinnerungen verwendet",
     "memories_used_none": "Keine Erinnerungen verwendet",

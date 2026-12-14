@@ -1248,6 +1248,7 @@
     "delivery_failed": "Error",
     "placeholder": "Pregunta lo que quieras…",
     "placeholder_jarvis": "Pregunta lo que quieras, @ para mencionar, / para acciones",
+    "suggestion_hint": "Pulsa →",
     "memories_used_one": "1 recuerdo usado",
     "memories_used_many": "{n} recuerdos usados",
     "memories_used_none": "Ningún recuerdo usado",
