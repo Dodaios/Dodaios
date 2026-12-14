@@ -239,7 +239,7 @@ export function ThreadPromptRail({ items, shown, scroller, pinned, revealIndex }
       style={{ top: hover.top }}
       className="absolute left-8 z-20 w-[min(320px,calc(100%-3rem))] rounded-xl border border-border bg-popover px-3 py-2.5 text-left text-popover-foreground shadow-float">
       <span className="block truncate text-sm font-semibold">{card.prompt}</span>
-      {card.reply && <span className="mt-1 line-clamp-3 block text-sm leading-5 text-muted-foreground">{card.reply}</span>}
+      {card.reply && <span className="mt-1 line-clamp-3 text-sm leading-5 text-muted-foreground">{card.reply}</span>}
     </button>}
   </>;
 }
