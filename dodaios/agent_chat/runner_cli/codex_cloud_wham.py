@@ -28,6 +28,7 @@ from dodaios.agent_chat.runner_cli.cloud import (
     _chatgpt_post_json,
     _codex_auth_tokens,
 )
+from dodaios.agent_chat.runner_cli.title_writes import persist_title
 from dodaios.core.native_title import clean_native_title
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -490,7 +491,7 @@ async def _sync_wham_cli_title(handle: Any, kept_title: list[str], candidate: st
     svc = getattr(handle, "control_service", None)
     store = getattr(svc, "store", None)
     set_cli = getattr(store, "set_cli_title", None)
-    if callable(set_cli) and not set_cli(session.session_id, named):
+    if callable(set_cli) and not await persist_title(set_cli, session.session_id, named):
         return
     kept_title[0] = named
     await handle.emit(make_event("session_updated", {"cli_title": named, "title_pending": False}))

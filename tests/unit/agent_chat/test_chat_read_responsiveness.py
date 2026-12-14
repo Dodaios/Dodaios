@@ -43,6 +43,100 @@ def test_session_lookup_uses_committed_data_while_history_is_busy(tmp_path):
         store.get_session(sid)
 
 
+def test_title_checks_read_the_committed_opener_without_the_history_lock(tmp_path):
+    store = AgentChatStore(tmp_path / "chat.db")
+    sid = _session(store)
+    try:
+        store.append_event(sid, make_event("user_message", {"text": "first"}))
+        session = store.get_session(sid)
+        with ThreadPoolExecutor(max_workers=1) as pool, store._lock:
+            store._conn.execute("DELETE FROM agent_chat_events WHERE session_id = ?", (sid,))
+            assert pool.submit(store.title_is_automatic, session).result(timeout=3)
+            store._conn.rollback()
+        renamed = store.update_session(sid, title="Personal title")
+        # A warm title check should need neither the reader nor the writer.
+        with ThreadPoolExecutor(max_workers=1) as pool, store._lock, store._sessions._lock:
+            assert not pool.submit(store.title_is_automatic, renamed).result(timeout=3)
+        assert not store.set_cli_title(sid, "Generated")
+        store.append_event(sid, make_event("conversation_cleared"))
+        store.append_event(sid, make_event("user_message", {"text": "second"}))
+        current = store.get_session(sid)
+        assert current.title == "Personal title"
+        assert not store.title_is_automatic(current)
+        assert store.title_is_automatic(store.update_session(sid, title="second"))
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("memory", [False, True])
+def test_delayed_title_lookup_does_not_cache_a_deleted_sessions_opener(
+    tmp_path, monkeypatch, memory
+):
+    store = AgentChatStore(":memory:" if memory else tmp_path / "chat.db")
+    sid = _session(store)
+    entered, release = threading.Event(), threading.Event()
+    decode = store._decode_opening
+
+    def delayed(row):
+        entered.set()
+        assert release.wait(5)
+        return decode(row)
+
+    try:
+        store.append_event(sid, make_event("user_message", {"text": "old"}))
+        monkeypatch.setattr(store, "_decode_opening", delayed)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(store.title_is_automatic, store.get_session(sid))
+            try:
+                assert entered.wait(3)
+                store.delete_session(sid)
+                store.create_session(session_id=sid, provider="fake", model="m", effort="", cwd=".")
+                store.append_event(sid, make_event("user_message", {"text": "new"}))
+            finally:
+                release.set()
+            assert pending.result(timeout=3)
+        assert store.title_is_automatic(store.get_session(sid))
+        assert not store.title_is_automatic(store.update_session(sid, title="old"))
+        store.append_event(sid, make_event("conversation_cleared"))
+        assert store.get_session(sid).title == "old"
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("change", ["rename", "clear", "recreate", "duplicate"])
+def test_native_title_commit_checks_the_snapshot_again(monkeypatch, change):
+    store = AgentChatStore()
+    sid = _session(store)
+    automatic = store.title_is_automatic
+    opener = make_event("user_message", {"text": "first"})
+
+    def change_after_read(session):
+        was_automatic = automatic(session)
+        if change == "rename":
+            store.update_session(sid, title="Manual")
+        elif change == "clear":
+            store.append_event(sid, make_event("conversation_cleared"))
+            store.append_event(sid, opener)
+        elif change == "recreate":
+            store.delete_session(sid)
+            monkeypatch.setattr("dodaios.agent_chat.store.now_ms", lambda: session.created_ms + 1)
+            store.create_session(session_id=sid, provider="fake", model="m", effort="", cwd=".")
+            store.append_event(sid, opener)
+        else:
+            store.update_session(sid, cli_title="Generated")
+        return was_automatic
+
+    try:
+        store.append_event(sid, opener)
+        monkeypatch.setattr(store, "title_is_automatic", change_after_read)
+        assert not store.set_cli_title(sid, "Generated")
+        current = store.get_session(sid)
+        assert current.cli_title == ("Generated" if change == "duplicate" else "")
+        assert current.title == ("Manual" if change == "rename" else "first")
+    finally:
+        store.close()
+
+
 def test_lead_and_side_lookups_see_only_committed_rows_during_a_write(tmp_path):
     store = AgentChatStore(tmp_path / "chat.db")
     try:

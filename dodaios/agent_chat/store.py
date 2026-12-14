@@ -350,7 +350,6 @@ class AgentChatStore:
         self._lock = threading.Lock()
         self._selection_order = itertools.count(1)
         self._last_selection = 0
-        self._opening_cache: dict[tuple[str, int], tuple[str, str]] = {}
         with self._lock:
             if self._path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
@@ -456,7 +455,6 @@ class AgentChatStore:
     def close(self) -> None:
         self._sessions.close()
         with self._lock:
-            self._opening_cache.clear()
             self._conn.close()
 
     def chat_selection(self) -> ChatSelection | None:
@@ -642,24 +640,20 @@ class AgentChatStore:
         """
         if not (session.title or "").strip():
             return True
-        with self._lock:
-            given = self._opening_titles(session.session_id, cleared_seq=session.cleared_seq)
+        given = self._sessions.opening_titles(
+            session.session_id, session.cleared_seq, self._decode_opening
+        )
         return given is None or session.title in given
 
-    def _opening_titles(
-        self, session_id: str, *, cleared_seq: int | None = None
-    ) -> tuple[str, str] | None:
-        """The titles the conversation's first message gives it (lock held)."""
-        seq_floor = self._cleared_seq(session_id) if cleared_seq is None else int(cleared_seq)
-        key = (session_id, seq_floor)
-        cached = self._opening_cache.get(key)
-        if cached is not None:
-            return cached
+    def _opening_titles(self, session_id: str) -> tuple[str, str] | None:
+        """A clear must read its own transaction on the already locked writer."""
         row = self._conn.execute(
-            "SELECT payload FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
-            "AND kind IN ('user_message', 'agent_message') ORDER BY seq ASC LIMIT 1",
-            (session_id, seq_floor),
+            session_reader.OPENING_MESSAGE_SQL, (session_id, self._cleared_seq(session_id))
         ).fetchone()
+        return self._decode_opening(row)
+
+    @staticmethod
+    def _decode_opening(row: sqlite3.Row | None) -> tuple[str, str] | None:
         if row is None:
             return None
         try:
@@ -668,11 +662,7 @@ class AgentChatStore:
         except (TypeError, ValueError, AttributeError):  # unreadable: keep auto-titling
             return None
         # A title given before 2026-11-12 came from the composed prompt.
-        titles = (_title_from(shown), _title_from(text))
-        if len(self._opening_cache) >= 2048:
-            self._opening_cache.clear()
-        self._opening_cache[key] = titles
-        return titles
+        return _title_from(shown), _title_from(text)
 
     def _cleared_seq(self, session_id: str) -> int:
         """The seq the session's conversation starts at, 0 = its first event (lock held)."""
@@ -789,12 +779,15 @@ class AgentChatStore:
         if session is None or session.cli_title == cleaned or not self.title_is_automatic(session):
             return False
         with self._lock:
-            self._conn.execute(
-                "UPDATE agent_chat_sessions SET cli_title = ? WHERE session_id = ?",
-                (cleaned, session_id),
+            # The opening check may have raced a rename, clear or another title.
+            changed = self._conn.execute(
+                "UPDATE agent_chat_sessions SET cli_title = ? WHERE session_id = ? "
+                "AND created_ms = ? AND cleared_seq = ? AND title = ? AND cli_title = ?",
+                (cleaned, session_id, session.created_ms, session.cleared_seq,
+                 session.title, session.cli_title),
             )
             self._conn.commit()
-        return True
+        return changed.rowcount > 0
 
     def permission_override(self, session_id: str) -> str:
         """The user's explicit stance, separate from a Society roster ceiling."""
@@ -916,9 +909,8 @@ class AgentChatStore:
                 "agent_chat_side_threads", "agent_chat_thread_prs", "agent_chat_remote_turns",
             ):
                 self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))  # noqa: S608
-            for key in [k for k in self._opening_cache if k[0] == session_id]:
-                del self._opening_cache[key]
             self._conn.commit()
+            self._sessions.forget_opening(session_id)
         from dodaios.rsi import lead_turns
 
         # The lead's recorded turns of this chat go with it (never raises).
