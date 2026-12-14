@@ -125,7 +125,7 @@ class TranscriptPolished(Event):
 
 @dataclass(frozen=True, slots=True)
 class DictationTranscript(Event):
-    """Text of a finished dictation; separate from ``TranscriptionUpdate`` (voice hot path)."""
+    """Live or finished dictation text; separate from ``TranscriptionUpdate``."""
 
     text: str = ""
     is_final: bool = False
@@ -135,6 +135,10 @@ class DictationTranscript(Event):
     #: Set when the windows are asked to answer what they did with the text
     #: (``dodaios.dictation.delivery``); empty = no answer wanted.
     delivery_id: str = ""
+    #: Stable prefix already agreed upon during live streaming (``is_final=False``).
+    committed_text: str = ""
+    #: Trailing provisional words currently being spoken (``is_final=False``).
+    interim_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +198,12 @@ class DictationStarted(Event):
     """A dictation turn began, before the first audio frame; ``target`` is the raw request."""
 
     target: str = ""
+    capture_pending: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class DictationCaptureReady(Event):
+    """The first microphone frame arrived, even if the room was silent."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -27,6 +27,8 @@ else:
 
 
 class DictationControlMixin(_HostBase):
+    # Identity stays stable across a delayed voice-to-dictation handover.
+    dictation_request: object | None = None
     #: True while a recording a solo hold key started early still owes its
     #: start cue (``_commit_dictation``, ``_on_dictate_press``).
     _dictation_cue_owed: bool = False
@@ -153,6 +155,7 @@ class DictationControlMixin(_HostBase):
         if refusal is not None:
             self._refuse_dictation("microphone_unavailable", refusal)
             return False
+        self.dictation_request = object() if source == "ws" else None
         if self._live_call_owns_microphone():
             # A live call keeps running: its input is held, not hung up.
             return self._commit_dictation(
@@ -385,6 +388,12 @@ class DictationControlMixin(_HostBase):
         its input is held until the task ends, and the call's hangup event is
         left alone — it belongs to the call, not to this recording.
         """
+        if source != "ws":
+            # A hold key can commit directly, bypassing start_dictation.
+            self.dictation_request = None
+        self._dictation_pressed_ns = time.time_ns()
+        self._dictation_stopped_ns = 0
+        self._dictation_capture_phase = "starting"
         self._dictation_started_by = str(source or "api")
         self._dictation_discard_requested = False
         self._dictation_leave_no_trace = False
@@ -611,6 +620,15 @@ class DictationControlMixin(_HostBase):
             )
         )
 
+    def dictation_capture_phase(self) -> str:
+        """A reserved microphone is ready only when it has delivered a frame."""
+        if not self.dictation_active():
+            return "idle"
+        handover = getattr(self, "_dictation_handover_task", None)
+        if handover is not None and not handover.done():
+            return "starting"
+        return getattr(self, "_dictation_capture_phase", "starting")
+
     def dictation_active(self) -> bool:
         """Is the dictation lane engaged right now? (REST/UI status, cheap.)
 
@@ -635,6 +653,8 @@ class DictationControlMixin(_HostBase):
         duration cap. The cancellation publishes its own refusal, so a hold
         gesture released mid-handover still tells the user what happened.
         """
+        if not getattr(self, "_dictation_stopped_ns", 0):
+            self._dictation_stopped_ns = time.time_ns()
         handover = getattr(self, "_dictation_handover_task", None)
         if handover is not None and not handover.done():
             handover.cancel()

@@ -1412,6 +1412,8 @@
     "input_placeholder": "Mensaje a tu asistente… (Enter para enviar)",
     "dictation_start": "Dictar",
     "dictation_stop": "Detener dictado",
+    "dictation_cancel": "Cancelar dictado",
+    "dictation_starting": "Iniciando el micrófono…",
     "dictation_listening": "Escuchando… habla ahora",
     "dictation_transcribing": "Transcribiendo…",
     "dictation_send_queued": "Se enviará al terminar…",

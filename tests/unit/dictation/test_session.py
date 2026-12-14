@@ -11,6 +11,7 @@ while the recognizer's own words stay available as the raw text.
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,6 +21,7 @@ import pytest
 import dodaios.speech.pipeline as pipeline_mod
 from dodaios.core.config import DictationConfig
 from dodaios.core.events import (
+    DictationCaptureReady,
     DictationCompleted,
     DictationTranscribing,
     DictationTranscript,
@@ -130,10 +132,16 @@ async def test_one_dictation_is_transcribing_then_one_text_then_completed(
     recognizer = _Recognizer("Das ist ein Test.")  # i18n-allow: German fixture
     pipe, events = _pipeline(recognizer)
 
-    await _dictate(monkeypatch, pipe, _loud(2.0))
+    # Shorter than a live preview interval, regardless of provider timing.
+    await _dictate(monkeypatch, pipe, _loud(0.7))
 
     kinds = [type(event).__name__ for event in events]
-    assert kinds == ["DictationTranscribing", "DictationTranscript", "DictationCompleted"]
+    assert kinds == [
+        "DictationCaptureReady",
+        "DictationTranscribing",
+        "DictationTranscript",
+        "DictationCompleted",
+    ]
     transcript = next(e for e in events if isinstance(e, DictationTranscript))
     assert transcript.is_final is True
     assert transcript.text == "Das ist ein Test."  # i18n-allow: German fixture
@@ -145,12 +153,12 @@ async def test_one_dictation_is_transcribing_then_one_text_then_completed(
     assert recognizer.calls == 1
 
 
-async def test_no_text_exists_while_the_microphone_is_open(
+async def test_live_interim_transcript_streams_while_the_microphone_is_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """There is no interim transcript: the recognizer is not asked before the
-    stop for a short recording, and nothing is published that a surface could
-    mistake for text."""
+    """Interactive chat dictation streams non-final live transcripts while
+    recording, then ends with DictationTranscribing, final DictationTranscript,
+    and DictationCompleted."""
     recognizer = _Recognizer("words")
     pipe, events = _pipeline(recognizer)
     delivered = asyncio.Event()
@@ -161,14 +169,202 @@ async def test_no_text_exists_while_the_microphone_is_open(
     task = asyncio.create_task(pipe._dictation_session())
     await asyncio.wait_for(delivered.wait(), timeout=10.0)
     for _ in range(20):
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
 
-    assert recognizer.calls == 0
-    assert events == []
+    partials = [e for e in events if isinstance(e, DictationTranscript) and not e.is_final]
+    assert partials, "expected live interim transcript while speaking"
+    assert partials[-1].text == "words"
 
     pipe._dictation_stop_event.set()
     await asyncio.wait_for(task, timeout=10.0)
-    assert [type(e).__name__ for e in events][0] == "DictationTranscribing"
+    final_events = [
+        type(e).__name__
+        for e in events
+        if not (isinstance(e, DictationTranscript) and not e.is_final)
+    ]
+    assert final_events == [
+        "DictationCaptureReady",
+        "DictationTranscribing",
+        "DictationTranscript",
+        "DictationCompleted",
+    ]
+
+
+@pytest.mark.parametrize("end", ["stop", "cancel", "disconnect"])
+async def test_button_forwards_first_frames_while_provider_is_blocked(
+    monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """Drive the WS command, capture, level bridge and terminal events together."""
+    from dodaios.core import runtime_refs
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import JarvisConfig
+    from dodaios.ui.web.server import WebServer
+    from dodaios.ui.web.server_parts import websocket
+    from tests.fakes.fake_permission_service import FakePermissionService
+
+    recognizer = _Recognizer("first word")
+    pipe, events = _pipeline(
+        recognizer, DictationConfig(history_enabled=False, polish=False, sound=False)
+    )
+    gate = FakePermissionService()
+    monkeypatch.setattr("dodaios.platform.permission_service.get_permission_service", lambda: gate)
+    monkeypatch.setattr(runtime_refs, "get_speech_pipeline", lambda: pipe)
+    monkeypatch.setattr(websocket, "_get_speech_pipeline_cached", lambda: pipe)
+    chunks: asyncio.Queue[bytes] = asyncio.Queue()
+    opened, closed = asyncio.Event(), asyncio.Event()
+    ready = asyncio.Event()
+    levels: asyncio.Queue[float] = asyncio.Queue()
+    windows: list[list[int]] = []
+    waiting = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    resolve = pipe._dictation_resolution
+
+    def observe(event: object) -> None:
+        events.append(event)
+        if isinstance(event, DictationCaptureReady):
+            ready.set()
+
+    monkeypatch.setattr(pipe, "_publish_event_soon", observe)
+
+    def delayed() -> Any:
+        loop.call_soon_threadsafe(waiting.set)
+        assert release.wait(5)
+        return resolve()
+
+    class Mic:
+        async def __aenter__(self) -> Mic:
+            assert not opened.is_set()
+            opened.set()
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            closed.set()
+
+        async def stream(self):
+            while True:
+                yield SimpleNamespace(pcm=await chunks.get())
+
+    class Client:
+        async def send_json(self, frame: dict[str, Any]) -> None:
+            assert frame["type"] == "audio.level"
+            windows.append(frame.get("dictation_levels", []))
+            levels.put_nowait(frame["input"])
+
+    monkeypatch.setattr(pipe, "_dictation_resolution", delayed)
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_: Mic())
+    server = WebServer(JarvisConfig(), bus=EventBus())
+    monkeypatch.setitem(server._clients, "owner", Client())
+    server._client_send_locks["owner"] = asyncio.Lock()
+    server._mic_level_sessions.add("owner")
+    server._ensure_mic_level_bridge()
+    assert not opened.is_set()
+    try:
+        async with asyncio.timeout(4):
+            await server._handle_dictation({"mode": "start"}, "owner")
+            await waiting.wait()
+            assert opened.is_set() and pipe.dictation_capture_phase() == "starting"
+            await chunks.put(_silent(0.032))
+            await ready.wait()
+            assert pipe.dictation_capture_phase() == "recording"
+            assert levels.empty()
+            # A quiet first syllable below the old meter's cold-start gate.
+            await chunks.put(np.full(512, 96, dtype=np.int16).tobytes())
+            soft = await levels.get()
+            await chunks.put(_loud(0.7))
+            assert 0 < soft < await levels.get() <= 1
+            for _ in range(8):
+                await chunks.put(_silent(0.032))
+            while await levels.get() != 0:
+                continue
+            assert windows[-1][0] == windows[-1][-1] == 0
+            assert 0 < windows[-1][1] < windows[-1][2]
+            assert not release.is_set() and recognizer.calls == 0
+            server._remove_ws_client("unrelated")
+            assert not closed.is_set()
+            if end == "disconnect":
+                server._remove_ws_client("owner")
+            else:
+                await server._handle_dictation({"mode": end}, "owner")
+            await closed.wait()
+            if end == "stop":
+                assert pipe.dictation_capture_phase() == "transcribing"
+            release.set()
+            await asyncio.gather(pipe._dictation_task, return_exceptions=True)
+    finally:
+        release.set()
+        server._remove_ws_client("owner")
+    assert pipe.dictation_capture_phase() == "idle"
+    assert not pipeline_mod.mic_level.dictation_levels()
+    assert sum(isinstance(e, DictationCaptureReady) for e in events) == 1
+    finals = [e for e in events if isinstance(e, DictationTranscript) and e.is_final and e.text]
+    assert [e.text for e in finals] == (["first word"] if end == "stop" else [])
+    assert recognizer.calls == int(end == "stop")
+    assert sum(isinstance(e, DictationCompleted) for e in events) == 1
+
+
+async def test_stop_drains_queued_words_only_up_to_the_stop_timestamp() -> None:
+    from dodaios.dictation.audio_preprocessing import AudioQualityAccumulator
+    from dodaios.dictation.take import Take
+
+    pipe, _ = _pipeline(_Recognizer("unused"))
+    take = Take([])
+    first, last = _loud(0.7), _loud(0.5)
+
+    class Backlog:
+        async def stream(self):
+            yield SimpleNamespace(pcm=first, timestamp_ns=1)
+            pipe._dictation_stop_event.set()
+            pipe._dictation_stopped_ns = 30
+            yield SimpleNamespace(pcm=last, timestamp_ns=29)
+            yield SimpleNamespace(pcm=_silent(0.5), timestamp_ns=31)
+
+    await pipe._drain_dictation(Backlog(), take, AudioQualityAccumulator())
+    assert take.audio == first + last
+
+
+async def test_quiet_last_words_after_a_loud_phrase_reach_the_recognizer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ending = np.full(8000, 170, dtype=np.int16).tobytes()
+
+    class CheckingRecognizer(_Recognizer):
+        async def transcribe_pcm(self, pcm: bytes, language: str | None = None) -> Any:
+            self.text = "complete" if ending in pcm else "cut off"
+            return await super().transcribe_pcm(pcm, language)
+
+    pipe, events = _pipeline(CheckingRecognizer(""))
+    await _dictate(monkeypatch, pipe, _loud(6) + _silent(1) + ending + _silent(0.4))
+    final = [e for e in events if isinstance(e, DictationTranscript) and e.is_final]
+    assert len(final) == 1 and final[0].text == "complete"
+
+
+async def test_stop_during_open_never_reports_ready_or_reads_late_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opening, resume, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class SlowMic(_Mic):
+        async def __aenter__(self) -> SlowMic:
+            opening.set()
+            await resume.wait()
+            return self
+
+        async def __aexit__(self, *_exc: object) -> bool:
+            closed.set()
+            return False
+
+    recognizer = _Recognizer("unexpected")
+    pipe, events = _pipeline(recognizer)
+    mic = SlowMic(_loud(1.0), asyncio.Event())
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_: mic)
+    pipe._dictation_task = asyncio.create_task(pipe._dictation_session())
+    await asyncio.wait_for(opening.wait(), timeout=3)
+    assert pipe.stop_dictation()
+    resume.set()
+    await asyncio.wait_for(pipe._dictation_task, timeout=5)
+    assert closed.is_set() and recognizer.calls == 0
+    assert not any(isinstance(event, DictationCaptureReady) for event in events)
 
 
 async def test_a_recording_without_speech_is_empty_and_names_the_microphone(

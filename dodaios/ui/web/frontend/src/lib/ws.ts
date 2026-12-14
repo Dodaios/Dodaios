@@ -265,6 +265,9 @@ export class WSClient {
       try {
         const parsed = JSON.parse(ev.data);
         this.onMessage?.(parsed);
+        // Only the level handler consumes this high-frequency frame. Avoid
+        // waking every pane and plugin for each audio block.
+        if (parsed?.type === "audio.level") return;
         for (const sub of this.extraSubscribers) {
           try {
             sub(parsed);
@@ -376,10 +379,12 @@ export class WSClient {
     }, delayMs);
   }
 
-  send(payload: unknown): void {
+  send(payload: unknown): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(typeof payload === "string" ? payload : JSON.stringify(payload));
+      return true;
     }
+    return false;
   }
 
   /** Add a raw-frame subscriber. Returns an unsubscribe-fn. */

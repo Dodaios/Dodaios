@@ -37,7 +37,7 @@ import { usePasteRescue } from "@/components/agentchat/usePasteRescue";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { ComposerAddMenu } from "@/components/agentchat/ComposerAddMenu";
 import { ComposerChipField, type ComposerChipFieldHandle } from "@/components/agentchat/ComposerChipField";
 import {
@@ -241,12 +241,13 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     micHeld,
     sendQueued: dictationSendQueued,
     stop: stopDictation,
+    cancel: cancelDictation,
     toggle: toggleDictation,
     stopAndSend: stopDictationAndSend,
   } = useComposerDictation(setValue, () => void onSend());
 
-  // A local model loads while the message is typed or dictated, not after send.
-  const composing = dictating || value.trim().length > 0;
+  // Keep chat model preparation off the microphone path.
+  const composing = !awaitingDictation && value.trim().length > 0;
   useEffect(() => {
     if (composing) preloadLocalModel(draft.provider, draft.model);
   }, [composing, draft.provider, draft.model]);
@@ -904,6 +905,17 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
             {fieldWithChip}
           </div>
           <div className="composer-chat-bar" data-testid="composer-row">
+            {dictating || transcribingDictation ? (
+              <DictationBar
+                dictating={dictating}
+                transcribing={transcribingDictation}
+                sendQueued={dictationSendQueued}
+                onStop={stopDictation}
+                onCancel={cancelDictation}
+                stopLabel={t("chats_view.dictation_stop")}
+              />
+            ) : (
+            <>
             <div className="composer-chat-lead">
               <ComposerAddMenu
                 key={activeSessionId ?? "new"}
@@ -1020,6 +1032,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   transcribing={transcribingDictation}
                   sendQueued={dictationSendQueued}
                   onToggle={toggleDictation}
+                  onCancel={cancelDictation}
                   disabled={!connected || micHeld}
                   startLabel={t("chats_view.dictation_start")}
                   stopLabel={t("chats_view.dictation_stop")}
@@ -1027,45 +1040,43 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   idleClassName="h-8 w-8 [&>svg]:h-4 [&>svg]:w-4"
                 />
               )}
-              {/* One round action, last in the row: Send while there is a draft,
-                  Start Call when idle. While a call runs, the docked call card
-                  directly above the composer carries the call controls so nothing
-                  is duplicated here. */}
-              {hasDraft ? (
-                <button
-                  type="button"
-                  onClick={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
-                  disabled={!canSend && !canFinishDictation}
-                  aria-label={t("agent_chat.send")}
-                  title={t("agent_chat.send")}
-                  data-testid="composer-send"
-                  className={cn(
-                    ROUND_ACTION_CLASS,
-                    canSend || canFinishDictation
-                      ? "bg-accent text-accent-foreground hover:bg-accent/90"
-                      : "bg-secondary text-faint-foreground",
-                  )}
-                >
-                  <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
-                </button>
-              ) : !voiceMode.live ? (
-                <button
-                  type="button"
-                  onClick={voiceMode.enter}
-                  // The pointer on its way to the button is the earliest moment
-                  // to warm the call (imports, transport, TTS/STT); issue #154.
-                  onPointerEnter={() => warmVoiceCall()}
-                  onFocus={() => warmVoiceCall()}
-                  disabled={voiceMode.busy}
-                  aria-label={t("assistant_chat.voice_enter")}
-                  title={fill(t("assistant_chat.voice_enter_hint"), { agent: assistantName })}
-                  data-testid="composer-voice-mode"
-                  className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
-                >
-                  <AudioLines className="h-4 w-4" />
-                </button>
-              ) : null}
             </div>
+            </>
+            )}
+            {/* One round action, last in the row: Send while there is a draft,
+                Start Call when idle. */}
+            {hasDraft ? (
+              <button
+                type="button"
+                onClick={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
+                disabled={!canSend && !canFinishDictation}
+                aria-label={t("agent_chat.send")}
+                title={t("agent_chat.send")}
+                data-testid="composer-send"
+                className={cn(
+                  ROUND_ACTION_CLASS,
+                  canSend || canFinishDictation
+                    ? "bg-accent text-accent-foreground hover:bg-accent/90"
+                    : "bg-secondary text-faint-foreground",
+                )}
+              >
+                <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+              </button>
+            ) : !voiceMode.live ? (
+              <button
+                type="button"
+                onClick={voiceMode.enter}
+                onPointerEnter={() => warmVoiceCall()}
+                onFocus={() => warmVoiceCall()}
+                disabled={voiceMode.busy}
+                aria-label={t("assistant_chat.voice_enter")}
+                title={fill(t("assistant_chat.voice_enter_hint"), { agent: assistantName })}
+                data-testid="composer-voice-mode"
+                className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
+              >
+                <AudioLines className="h-4 w-4" />
+              </button>
+            ) : null}
           </div>
           {hasNotices && <div className="flex flex-col gap-1 px-3 pb-2.5">{notices}</div>}
         </div>
@@ -1266,6 +1277,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           transcribing={transcribingDictation}
           sendQueued={dictationSendQueued}
           onToggle={toggleDictation}
+          onCancel={cancelDictation}
           disabled={!connected || micHeld}
           startLabel={t("chats_view.dictation_start")}
           stopLabel={t("chats_view.dictation_stop")}

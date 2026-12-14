@@ -1412,6 +1412,8 @@
     "input_placeholder": "给你的助手发消息…（Enter 发送）",
     "dictation_start": "听写",
     "dictation_stop": "停止听写",
+    "dictation_cancel": "取消听写",
+    "dictation_starting": "正在启动麦克风…",
     "dictation_listening": "正在聆听…请说话",
     "dictation_transcribing": "正在转写…",
     "dictation_send_queued": "转写完成后发送…",
