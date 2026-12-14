@@ -78,12 +78,17 @@ class RecallStore:
         """
         if self._conn is not None:
             return
-        self._conn = await aiosqlite.connect(self._db_path, isolation_level=None)
+        conn = await aiosqlite.connect(self._db_path, isolation_level=None)
+        self._conn = conn
         _OPEN_STORES.add(self)
-        self._conn.row_factory = aiosqlite.Row
-        schema = SCHEMA_FILE.read_text(encoding="utf-8")
-        await self._conn.executescript(schema)
-        await run_migrations(self._conn)
+        try:
+            conn.row_factory = aiosqlite.Row
+            schema = SCHEMA_FILE.read_text(encoding="utf-8")
+            await conn.executescript(schema)
+            await run_migrations(conn)
+        except BaseException:  # broad-except: close connection so failed open cannot leak a thread
+            await self.close()
+            raise
 
     async def close(self) -> None:
         if self._conn is not None:

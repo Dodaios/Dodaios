@@ -30,6 +30,7 @@ from dodaios.brain.mission_command_gate import match_mission_command
 from dodaios.core.protocols import BrainMessage, ImageBlock
 from dodaios.core.turn_language import TURN_LANGUAGE
 from dodaios.i18n.locales import is_known_language
+from dodaios.voice.local_clock import CLOCK_LOCALES, answer_local_clock_query
 
 if TYPE_CHECKING:
     from dodaios.brain.manager_parts._host_state import BrainHostState as _HostBase
@@ -553,6 +554,23 @@ class _TurnLoopMixin(_TurnChainMixin):
             and self._skill_turn_match is None
             and not self._agentic_ide_owns_turn(user_text)
         ):
+            if _TURN_OVERRIDE.get() is None:
+                pin_lang = str(getattr(self, "_reply_language", "") or "").strip().lower()
+                turn_lang = str(TURN_LANGUAGE.get() or "").strip().lower()
+                clock_lang = (
+                    pin_lang
+                    if pin_lang.split("-", 1)[0] in CLOCK_LOCALES
+                    else (turn_lang if turn_lang.split("-", 1)[0] in CLOCK_LOCALES else None)
+                )
+                clock_reply = answer_local_clock_query(user_text, language=clock_lang)
+                if clock_reply is not None:
+                    await self._record_response_side_effects(
+                        user_text=user_text,
+                        response_text=clock_reply,
+                        use_history=use_history,
+                        trace_id=turn_trace_id,
+                    )
+                    return clock_reply
             local_action = await self._run_local_action_fast_path(
                 user_text, trace_id=turn_trace_id,
             )

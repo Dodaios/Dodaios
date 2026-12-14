@@ -145,21 +145,24 @@ WAKE_PREFIXES: frozenset[str] = frozenset(
 # every phrase resolves through the generic engine chain.
 INSTANT_WAKE_PHRASES: tuple[str, ...] = ()
 
-_NORMALISE_RE = re.compile(r"[^0-9a-zäöüß]+")  # i18n-allow
+_NORMALISE_RE = re.compile(r"(?:[^\w]|_)+", re.UNICODE)
 _MATCH_NORMALISE_RE = re.compile(r"[^0-9a-z]+")
 
 
-def _strip_diacritics(text: str) -> str:
-    """Return an ASCII-ish form for STT matching, not display."""
+def strip_diacritics(text: str) -> str:
+    """Strip Unicode combining diacritics (NFKD) for accent-insensitive matching."""
     decomposed = unicodedata.normalize("NFKD", text or "")
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return stripped.replace("ß", "ss")  # i18n-allow
 
 
+_strip_diacritics = strip_diacritics
+
+
 def normalize_phrase(phrase: str) -> list[str]:
     """Lower-case, strip punctuation, split into word tokens.
 
-    Keeps German umlauts/ß. Empty/whitespace input returns ``[]``.  # i18n-allow
+    Preserves Unicode letters (including accented characters). Empty input returns ``[]``.
     """
     cleaned = _NORMALISE_RE.sub(" ", (phrase or "").lower()).strip()
     return cleaned.split() if cleaned else []
@@ -167,7 +170,7 @@ def normalize_phrase(phrase: str) -> list[str]:
 
 def normalize_phrase_for_match(phrase: str) -> list[str]:
     """Tokenise for fuzzy wake matching with accents folded away."""
-    folded = _strip_diacritics(phrase).lower()
+    folded = strip_diacritics(phrase).lower()
     cleaned = _MATCH_NORMALISE_RE.sub(" ", folded).strip()
     return cleaned.split() if cleaned else []
 
@@ -338,6 +341,7 @@ __all__ = [
     "phrase_core",
     "phrase_core_for_match",
     "sound_fold",
+    "strip_diacritics",
     "resolve_vosk_model_path",
     "resolve_vosk_model_paths",
 ]

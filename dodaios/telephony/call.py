@@ -289,6 +289,9 @@ class PhoneCall:
         self._ended = True
         self._end_reason = reason
         decision_calls.discard(self.call_sid)
+        # Never allow an ended call to remain stuck in CALL_IN_PROGRESS.
+        if status == CALL_IN_PROGRESS:
+            status = CALL_COMPLETED
         if status == CALL_COMPLETED and not self._any_audio:
             status = CALL_NO_AUDIO
         self.status = status
@@ -314,6 +317,27 @@ class PhoneCall:
             except Exception:  # noqa: BLE001  # broad-except: the socket may already be gone
                 log.debug("telephony[%s] media socket already closed", self.call_sid,
                           exc_info=True)
+
+    async def on_socket_closed(self, *, crashed: bool = False) -> None:
+        """Guarantee terminal state transition when the media WebSocket closes."""
+        target_status = CALL_FAILED if crashed else CALL_COMPLETED
+        reason = "handler_crashed" if crashed else "socket_closed"
+        try:
+            await self.end(reason=reason, status=target_status)
+        except Exception:  # noqa: BLE001  # broad-except: teardown must still leave in_progress
+            log.warning(
+                "telephony[%s] socket-close teardown raised; forcing terminal status",
+                self.call_sid,
+                exc_info=True,
+            )
+            self._ended = True
+            self._end_reason = self._end_reason or reason
+            if self.status == CALL_IN_PROGRESS:
+                self.status = (
+                    CALL_FAILED
+                    if crashed
+                    else (CALL_COMPLETED if self._any_audio else CALL_NO_AUDIO)
+                )
 
     # -- Twilio -> session -------------------------------------------------
 

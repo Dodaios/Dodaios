@@ -65,6 +65,9 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
     r"\bhang ?up\b",
     r"\bhang up the phone\b",
     r"\bend the call\b",
+    r"\bend call\b",
+    r"\bdisconnect\b",
+    r"\bdisconnect the call\b",
     r"\bgood ?bye\b",
     r"\bgood ?night\b",
     r"\bbye bye\b",
@@ -78,6 +81,19 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
     r"\bexit\b",
     r"\bquit\b",
     r"\bciao\b",
+    # Portuguese — explicit closings
+    r"\bpode desligar\b",  # i18n-allow: multilingual hangup vocabulary
+    r"\bencerrar(?: a)? chamada\b",  # i18n-allow: multilingual hangup vocabulary
+    r"\bdesligar(?: a chamada)?\b",  # i18n-allow: multilingual hangup vocabulary
+    # Spanish — explicit closings
+    r"\bcolgar(?: la llamada)?\b",  # i18n-allow: multilingual hangup vocabulary
+    r"\bterminar la llamada\b",  # i18n-allow: multilingual hangup vocabulary
+    r"\bdesconectar\b",  # i18n-allow: multilingual hangup vocabulary
+    # Chinese — explicit closings (no ASCII \b around CJK)
+    r"挂断(?:电话)?",  # i18n-allow: multilingual hangup vocabulary
+    r"挂电话",  # i18n-allow: multilingual hangup vocabulary
+    r"结束通话",  # i18n-allow: multilingual hangup vocabulary
+    r"断开连接",  # i18n-allow: multilingual hangup vocabulary
     # REMOVED 2026-07-07: the "English mis-hearings of auflegen" aliases
     # ("let's get up", "let us get up", "just get up"). Live incident: right
     # after a vosk wake, Groq garbled the 448 ms wake-phrase tail into
@@ -93,9 +109,10 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
 # A closing word inside a task, quotation or negation is never call control.
 HANGUP_RE: Final[re.Pattern[str]] = re.compile(
     r"\A\s*(?:(?:please|bitte|por favor|okay|ok|jarvis|can you|could you|"  # i18n-allow
-    r"kannst du|könntest du|du kannst|puedes|podrías|podes|podias)[\s,]+)*"  # i18n-allow
+    r"kannst du|könntest du|du kannst|puedes|podrías|podes|podias|"  # i18n-allow
+    r"请|好的|麻烦)[\s,，]*)*"  # i18n-allow
     r"(?:" + "|".join(_HANGUP_PATTERNS) + r")"
-    r"(?:[\s,]+(?:please|bitte|por favor|now|jetzt|ahora|agora|jarvis))*[\s.!?]*\Z",  # i18n-allow
+    r"(?:[\s,，]*(?:please|bitte|por favor|now|jetzt|ahora|agora|jarvis|吧|谢谢))*[\s.!?。！？]*\Z",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -123,12 +140,13 @@ def contains_end_signal(text: str | None) -> bool:
 # Gratitude alone is not closing intent, and neither is the assistant saying
 # that it has completed the requested work.
 _SEMANTIC_CLOSING_RE = re.compile(
-    r"\s*(?:(?:okay|ok|thanks|thank you|danke|gracias|obrigad[oa])[\s,.!]+)*"  # i18n-allow
+    r"\s*(?:(?:okay|ok|thanks|thank you|danke|gracias|obrigad[oa]|好的|谢谢)[\s,.!，。！]*)*"  # i18n-allow
     r"(?:(?:i think|i guess|ich glaube|ich denke|creo que|acho que)[\s,]+)?"  # i18n-allow
     r"(?:"
     r"(?:we are|we're|i am|i'm) (?:done|finished)(?: (?:here|for now|for today))?"
     r"|(?:that is|that's|that was) all(?: (?:for now|for today|i needed))?"
-    r"|that will be all|nothing else(?: for now)?|no more questions"
+    r"|that(?:'ll| will) be all(?: (?:for now|for today))?"
+    r"|nothing else(?: for now)?|no more questions"
     r"|i (?:have|need) to go|let's stop here|you can go now"
     r"|wir sind (?:durch|fertig)(?: für heute)?"  # i18n-allow
     r"|ich bin (?:durch|fertig)(?: für heute)?"  # i18n-allow
@@ -136,14 +154,17 @@ _SEMANTIC_CLOSING_RE = re.compile(
     r"|das ist alles|mehr brauche ich nicht"  # i18n-allow
     r"|that'?s it(?: for (?:now|today))?"
     r"|keine weiteren fragen|ich muss (?:los|gehen)|du kannst gehen"  # i18n-allow
-    r"|eso es todo(?: por (?:ahora|hoy))?|hemos terminado|ya terminamos"
+    r"|eso es todo(?: por (?:ahora|hoy))?|eso ser[íi]a todo(?: por (?:ahora|hoy))?"
+    r"|por (?:hoy|ahora) es todo|hemos terminado|ya terminamos"
     r"|no necesito nada más|no tengo más preguntas|me tengo que ir"
-    r"|cuelga|adiós|adios|hasta luego"
-    r"|é tudo(?: por (?:agora|hoje))?|já terminámos|terminámos"  # i18n-allow
-    r"|não preciso de mais nada|não tenho mais perguntas|tenho de ir"  # i18n-allow
-    r"|desliga|adeus|até logo|até já|tchau"  # i18n-allow
+    r"|puedes colgar|colgar|cuelga|adiós|adios|hasta luego"
+    r"|é tudo(?: por (?:agora|hoje))?|por (?:hoje|agora) [ée] s[óo]"  # i18n-allow
+    r"|[ée] s[óo] isso(?: por (?:hoje|agora))?|já terminámos|terminámos|já terminamos"  # i18n-allow
+    r"|não preciso de mais nada|não tenho mais perguntas|tenho (?:de|que) ir"  # i18n-allow
+    r"|pode desligar|encerrar(?: a)? chamada|desliga|adeus|até logo|até já|tchau"  # i18n-allow
+    r"|就这样吧?|今天就到这里|先这样吧?|好了谢谢|再见|拜拜|挂断(?:吧|电话)?|挂电话|结束通话"  # i18n-allow
     r")"
-    r"(?:[\s,.!]+(?:thanks|thank you|danke|gracias|obrigad[oa]|jarvis))*[\s.!]*",  # i18n-allow
+    r"(?:[\s,.!，。！]*(?:thanks|thank you|danke|gracias|obrigad[oa]|jarvis|谢谢))*[\s.!。！]*",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -168,9 +189,9 @@ def user_asked_to_hang_up(user_text: str | None) -> bool:
 
 
 _CONFIRM_HANGUP_RE = re.compile(
-    r"\A\s*(?:yes|yeah|yep|ja|sí|si|sim)"  # i18n-allow
-    r"(?:[\s,]+(?:please|bitte|por favor|hang up|end the call|"  # i18n-allow
-    r"auflegen|leg auf|beende das gespräch|cuelga|desliga))*[\s.!]*\Z",  # i18n-allow
+    r"\A\s*(?:yes|yeah|yep|ja|sí|si|sim|是的|对|好的|好)"  # i18n-allow
+    r"(?:[\s,，]*(?:please|bitte|por favor|hang up|end the call|"  # i18n-allow
+    r"auflegen|leg auf|beende das gespräch|cuelga|desliga|挂断))*[\s.!。！]*\Z",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -190,6 +211,7 @@ def hangup_confirmation_question(language: str | None) -> str:
         "de": "Möchtest du wirklich auflegen?",  # i18n-allow
         "es": "¿De verdad quieres colgar?",
         "pt": "Queres mesmo desligar?",  # i18n-allow
+        "zh": "你确定要挂断吗？",  # i18n-allow
     }.get(_hangup_lang(language), "Do you really want to hang up?")
 
 
@@ -198,6 +220,7 @@ def hangup_cancelled_reply(language: str | None) -> str:
         "de": "Okay, ich bleibe dran.",  # i18n-allow
         "es": "Vale, seguimos hablando.",
         "pt": "Ok, continuamos a falar.",  # i18n-allow
+        "zh": "好的，我继续在线。",  # i18n-allow
     }.get(_hangup_lang(language), "Okay, I'll stay on the call.")
 
 
@@ -237,7 +260,7 @@ class HangupConfirmation:
             if confirms_hangup(text):
                 return "confirmed"
             if re.fullmatch(
-                r"\A\s*(?:no|nope|nein|cancel|abbrechen|não|nao|cancela)[\s.!]*\Z",  # i18n-allow
+                r"\A\s*(?:no|nope|nein|cancel|abbrechen|não|nao|cancela|不|不用|不要|取消)[\s.!。！]*\Z",  # i18n-allow
                 text, re.I,
             ):
                 return "cancelled"
