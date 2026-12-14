@@ -623,25 +623,9 @@ class LiveVoiceSession:
         return bool(self._response_revisions) or any(not job.done() for job in self._jobs)
 
     async def _playback_changed(self, active: bool) -> None:
-        first = active and not self.playback_active
-        ended = self.playback_active and not active
-        self.playback_active = active
-        self._speaking = active
-        if not active:
-            self._thinking = self._has_pending_work()
-        await self._emit_indicator({"type": self.phase})
-        if ended and self._media_received:
-            from dodaios.audio import level_tap
+        from dodaios.live.media import playback_changed
 
-            level_tap.reset_playing()
-        if first and self._bus is not None and not self._closing:
-            from dodaios.core.events import AudioOutFirst
-
-            # The native bar deliberately waits for audible output AFTER the
-            # SPEAKING state. RTP bypasses AudioPlayer, so media owns this edge.
-            await self._bus.publish(
-                AudioOutFirst(source_layer="live.media", trace_id=self._indicator_trace_id)
-            )
+        await playback_changed(self, active)
 
     def _clear_media_levels(self) -> None:
         if self._media_timeout is not None:

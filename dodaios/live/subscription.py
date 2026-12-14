@@ -21,6 +21,7 @@ from dodaios.core.live_limits import (
 from dodaios.core.model_selection import ModelSelection
 from dodaios.core.turn_language import validate_output_language
 from dodaios.i18n import language_name, t
+from dodaios.live import output_snapshots
 from dodaios.live.coordination import spoken_language_rule
 from dodaios.live.hangup_control import emit_audio_closed_once, note_live_user_caption
 from dodaios.live.identity import _identity, recall_memory
@@ -81,6 +82,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             config.live.reasoning_effort,
             SubscriptionReasoningBrain(self._reasoning, config.live.backend_model),
         )
+        self._output_snapshots = output_snapshots.OutputSnapshots()
         self._delegation_lock = asyncio.Lock()
         # Only inference may be preempted. The delegation owner retains the
         # lock through an executing tool and its durable receipt.
@@ -99,7 +101,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         self._subscription_report_submitted = False
         self._subscription_report_task: asyncio.Task | None = None
         self._user_caption_segments: dict[str, None] = {}
-        self._assistant_caption_segments: dict[str, None] = {}
+        self._assistant_caption_segments = self._output_snapshots.segments
         self._subscription_report_excluded_segments: set[str] = set()
 
     def _history_tokens(self) -> int:
@@ -354,6 +356,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
     async def _caption(self, event: dict, *, caption_epoch: int | None = None) -> None:
         assert self._ledger is not None and self._tools is not None
         role = "user" if event["type"].startswith("session.input_") else "assistant"
+        self._output_snapshots.claim(event)
         if self._should_drop_caption(role):
             return
         segment = str(
@@ -362,12 +365,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         if not segment:
             return
         if role == "assistant":
-            # Record before the first await: persistence can yield while the
-            # report is submitted. A filler segment already in progress is
-            # never evidence that the newly submitted report was spoken.
-            self._assistant_caption_segments[segment] = None
-            if len(self._assistant_caption_segments) > 256:
-                self._assistant_caption_segments.pop(next(iter(self._assistant_caption_segments)))
+            # Directly injected captions also participate in report ordering.
+            self._output_snapshots.remember(segment)
         if role == "user" and segment not in self._user_caption_segments:
             self._user_caption_segments[segment] = None
             if len(self._user_caption_segments) > 256:
@@ -415,12 +414,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 "end_ms": end,
             }
         )
-        if (self._is_current_output_caption(role, caption_epoch)
-                and event.get("timestamp_source") == "source_audio"):
-            await self._speech_timing(
-                caption, str(event.get("delta") or ""),
-                event.get("fragment_start_ms"), event.get("fragment_end_ms"),
-            )
+        await output_snapshots.deliver_cues(self, event, caption, caption_epoch)
         if event.get("is_final"):
             await self._finish_final_caption(role, end)
 

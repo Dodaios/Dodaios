@@ -1210,7 +1210,7 @@ class LiveTools:
             "output": result.output,
             "error": result.error,
             "artifacts": list(getattr(result, "artifacts", ())),
-            "verified": not (
+            "verified": bool(result.success) and not (
                 isinstance(result.output, dict) and result.output.get("verified") is False
             ),
         }
