@@ -20,7 +20,7 @@ def needs_images(files: list[str]) -> bool:
 
 
 def folder(root: Path, key: str) -> Path:
-    if not re.fullmatch(r"[1-9][0-9]*-[0-9a-f]{40}", key):
+    if not re.fullmatch(r"[1-9][0-9]{0,9}-[0-9a-f]{40}", key):
         raise ValueError("invalid")
     return root / "screens" / key
 
@@ -134,8 +134,19 @@ def capture(repo: Path, key: str, job: dict, section: str) -> None:
             }""",
                 timeout=60000,
             )
+            if section == "code-review":
+                page.locator(".cr-inbox h1").wait_for(timeout=60000)
+                page.wait_for_load_state("load")
+                page.wait_for_function(
+                    """() => (document.querySelector('.cr-main')?.innerText.length || 0)>2""",
+                    timeout=60000,
+                )
+            page.evaluate("document.fonts.ready")
             for width in (1440, 840):
                 page.set_viewport_size({"width": width, "height": 920})
+                page.evaluate(
+                    "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+                )
                 path = directory / f"{section}-{width}.png"
                 page.screenshot(path=str(path), animations="disabled")
                 print(path)

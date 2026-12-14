@@ -488,6 +488,9 @@ def launch(repo: Path, wt: Path, exe: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("target", nargs="?", help="pull request number, branch name, or main")
     parser.add_argument("--stop", action="store_true", help="release this PR agent slot")

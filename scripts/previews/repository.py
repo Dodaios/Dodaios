@@ -52,7 +52,7 @@ class Repository:
         return json.loads(command(self.path, "gh", *args))
 
     def facts(self, number: int, head: str = "") -> dict:
-        if number < 1:
+        if type(number) is not int or not 1 <= number <= 2147483647:
             raise ValueError("number")
         facts = self.read(["api", f"repos/{self.slug}/pulls/{number}"])
         if not isinstance(facts, dict):
@@ -72,7 +72,7 @@ class Repository:
             "gh",
             "api",
             "--paginate",
-            f"repos/{self.slug}/pulls/{number}/files?per_page=100",
+            f"repos/{self.slug}/pulls/{int(number)}/files?per_page=100",
             "--jq",
             ".[] | .filename, .previous_filename // empty",
         )

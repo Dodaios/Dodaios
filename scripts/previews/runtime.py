@@ -171,6 +171,18 @@ def stop(process: subprocess.Popen) -> None:
     process.wait(timeout=10)
 
 
+def seed_profile(profile: Path, view: str) -> None:
+    """Give a fresh test profile an empty workspace without accepting terms or adding accounts."""
+    from dodaios.setup import state
+
+    if view == "onboarding":
+        return
+    path = profile / "data" / "setup_state.json"
+    state.mark_onboarding_complete(path)
+    state.finish_first_conversation("skipped", path)
+    state.mark_tour_complete(path)
+
+
 def boot(
     repo: Repository, items: list[dict], profile: Path, slot: int, cancel: threading.Event
 ) -> tuple[subprocess.Popen, str]:
@@ -182,6 +194,8 @@ def boot(
     port = free_port()
     exe = repo.path / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     env = environment(profile, slot)
+    env["DODAIOS_PREVIEW_PROJECT"] = hashlib.sha256(os.fsencode(repo.path)).hexdigest()[:20]
+    seed_profile(profile, items[0]["view"])
     with (profile / "launcher.log").open("a", encoding="utf-8") as log:
         proc = subprocess.Popen(
             [

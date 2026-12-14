@@ -227,3 +227,29 @@ def test_ui_photos_are_required_deduplicated_and_bound_to_the_revision(pool, tmp
     pool.complete(key, "checked", photos)
     assert pool.rows[key]["stage"] == "ready"
     assert pool.rows[key]["photos"] == photos
+
+
+@pytest.mark.parametrize("number", [None, True, 0, -1, 1.5, "7", 2**31, ["7"]])
+def test_review_registration_rejects_non_pr_numbers_before_lookup(pool, number):
+    with pytest.raises(ValueError, match="number"):
+        center.agent_call(pool, dict(action="register", number=number))
+    assert not pool.rows
+
+
+def test_screenshot_key_has_a_bounded_decimal_prefix(tmp_path):
+    from scripts.previews import screens
+
+    with pytest.raises(ValueError):
+        screens.folder(tmp_path, "1" * 12000 + "-" + HEAD)
+
+
+def test_profile_opens_the_feature_without_claiming_terms_or_affecting_other_slots(tmp_path):
+    from dodaios.setup import state
+
+    runtime.seed_profile(tmp_path / "agent", "settings")
+    runtime.seed_profile(tmp_path / "other", "onboarding")
+    path = tmp_path / "agent" / "data" / "setup_state.json"
+    assert state.is_onboarding_complete(path)
+    assert not state.is_first_conversation_due(path)
+    assert not any("terms" in name for name in state.load_setup_state(path))
+    assert not (tmp_path / "other" / "data" / "setup_state.json").exists()

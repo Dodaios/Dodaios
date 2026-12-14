@@ -40,7 +40,10 @@ def agent_call(pool: Pool, payload: dict) -> dict:
     action = payload["action"]
     key = payload.get("key", "")
     if action == "register":
-        key = pool.register(payload["number"], payload["head"], payload["agent"], payload["view"])
+        raw = payload["number"]
+        if type(raw) is not int or not 1 <= raw <= 2147483647:
+            raise ValueError("number")
+        key = pool.register(int(raw), payload["head"], payload["agent"], payload["view"])
         return dict(key=key)
     if action == "start":
         return dict(id=pool.launch([key], False))
