@@ -317,6 +317,7 @@ async def test_live_transport_http_tls_cache_tcp_preconnect_and_http_pool(monkey
     server = socket.create_server(("127.0.0.1", 0))
     port = server.getsockname()[1]
     try:
+        monkeypatch.setattr("urllib.request.getproxies", lambda: {})
         for var in tcp._PROXY_ENV_VARS:
             monkeypatch.delenv(var, raising=False)
         async with lt.preparing_tcp_socket(

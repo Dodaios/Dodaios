@@ -16,6 +16,8 @@
  *    A terminal registers a small bridge on its container instead.
  */
 
+import { selectAllScope } from "@/lib/selectAllScope";
+
 export interface TerminalBridge {
   /** Text the user has selected inside the terminal ("" when none). */
   getSelection(): string;
@@ -304,6 +306,22 @@ export function selectAll(snapshot: EditSnapshot): boolean {
     element.focus({ preventScroll: true });
     element.select();
     return true;
+  }
+  if (snapshot.kind === "field" && snapshot.editable) {
+    element.focus({ preventScroll: true });
+    const selection = typeof window !== "undefined" ? window.getSelection() : null;
+    if (selection) {
+      selection.selectAllChildren(element);
+      return true;
+    }
+  }
+  const scope = selectAllScope(element);
+  if (scope) {
+    const selection = typeof window !== "undefined" ? window.getSelection() : null;
+    if (selection) {
+      selection.selectAllChildren(scope);
+      return true;
+    }
   }
   element.focus?.({ preventScroll: true });
   try {

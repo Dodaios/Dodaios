@@ -162,3 +162,100 @@ def test_chat_working_folder_refuses_network_locations_before_lookup() -> None:
         for folder in ("//server/share", r"\\server\share", "file://server/share"):
             assert open_path._existing_in_cwd("report.txt", folder, ()) is None
         lookup.assert_not_called()
+
+
+def test_open_path_resolves_nested_bare_filename_for_all_openers(tmp_path: Path) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    target = workflows / "release-cut.yml"
+    target.write_text("name: release\n", encoding="utf-8")
+
+    with patch("dodaios.platform.open_path.reveal_in_folder", return_value=True) as revealed:
+        res = _client(True).post(
+            "/api/settings/open-path",
+            json={"path": "release-cut.yml", "cwd": str(tmp_path), "opener": "reveal"},
+        )
+    assert res.status_code == 200
+    assert res.json() == {"opened": True}
+    revealed.assert_called_once_with(target.resolve())
+
+    with patch("dodaios.platform.open_path.open_file", return_value=True) as opened:
+        res = _client(True).post(
+            "/api/settings/open-path",
+            json={"path": "release-cut.yml", "cwd": str(tmp_path)},
+        )
+    assert res.status_code == 200
+    assert res.json() == {"opened": True}
+    opened.assert_called_once_with(target.resolve())
+
+    for editor_id, exe in (("code", "/usr/bin/code"), ("cursor", "/usr/bin/cursor")):
+        with (
+            patch(
+                "dodaios.ui.web.outputs_routes._resolve_opener",
+                return_value=("executable", exe),
+            ),
+            patch("dodaios.platform.open_path.open_file_with", return_value=True) as opened_with,
+        ):
+            res = _client(True).post(
+                "/api/settings/open-path",
+                json={"path": "release-cut.yml", "cwd": str(tmp_path), "opener": editor_id},
+            )
+        assert res.status_code == 200
+        assert res.json() == {"opened": True}
+        opened_with.assert_called_once_with(target.resolve(), "executable", exe)
+
+
+def test_resolve_path_returns_real_nested_path_and_open_policy(tmp_path: Path) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    yml = workflows / "release-cut.yml"
+    yml.write_text("name: release\n", encoding="utf-8")
+    script = tmp_path / "scripts" / "deploy.py"
+    script.parent.mkdir()
+    script.write_text("print('hi')\n", encoding="utf-8")
+
+    res_yml = _client(True).post(
+        "/api/settings/resolve-path",
+        json={"path": "release-cut.yml", "cwd": str(tmp_path)},
+    )
+    assert res_yml.status_code == 200
+    assert res_yml.json() == {
+        "path": str(yml.resolve()),
+        "can_open_default": True,
+        "is_dir": False,
+    }
+
+    res_py = _client(True).post(
+        "/api/settings/resolve-path",
+        json={"path": "deploy.py", "cwd": str(tmp_path)},
+    )
+    assert res_py.status_code == 200
+    assert res_py.json() == {
+        "path": str(script.resolve()),
+        "can_open_default": False,
+        "is_dir": False,
+    }
+
+    res_dir = _client(True).post(
+        "/api/settings/resolve-path",
+        json={"path": "workflows/", "cwd": str(tmp_path)},
+    )
+    assert res_dir.status_code == 200
+    assert res_dir.json() == {
+        "path": str(workflows.resolve()),
+        "can_open_default": True,
+        "is_dir": True,
+    }
+
+    assert (
+        _client(False)
+        .post("/api/settings/resolve-path", json={"path": "release-cut.yml", "cwd": str(tmp_path)})
+        .status_code
+        == 404
+    )
+    assert (
+        _client(True)
+        .post("/api/settings/resolve-path", json={"path": "missing.yml", "cwd": str(tmp_path)})
+        .status_code
+        == 404
+    )
