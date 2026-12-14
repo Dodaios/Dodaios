@@ -214,7 +214,7 @@ export function ThreadPromptRail({ items, shown, scroller, pinned, revealIndex }
     <div ref={rail} role="toolbar" aria-orientation="vertical" aria-label={t("ide_threads.prompt_rail")}
       data-testid="thread-prompt-rail"
       onPointerLeave={hideSoon}
-      className="group/rail absolute left-1 top-1/2 z-10 flex max-h-[60%] -translate-y-1/2 flex-col overflow-hidden py-1">
+      className="group/rail absolute left-0.5 top-1/2 z-10 flex max-h-[60%] -translate-y-1/2 flex-col overflow-hidden py-1">
       {marks.map((mark, at) => {
         const lit = at === active || hover?.at === at;
         return <button key={mark.id} type="button"
@@ -225,10 +225,10 @@ export function ThreadPromptRail({ items, shown, scroller, pinned, revealIndex }
           aria-current={at === active ? "location" : undefined}
           onPointerEnter={() => show(at)} onFocus={() => show(at)} onBlur={hideSoon}
           onClick={() => jump(mark)} onKeyDown={(event) => onKey(event, at)}
-          className="flex min-h-[3px] w-6 shrink basis-2 items-center pl-1.5 focus-visible:outline-none">
+          className="flex min-h-[3px] w-4 shrink basis-2 items-center pl-0.5 focus-visible:outline-none">
           <span aria-hidden className={cn(
             "h-0.5 rounded-full transition-[width,background-color] duration-100",
-            lit ? "w-4 bg-foreground" : "w-2 bg-muted-foreground/40 group-hover/rail:bg-muted-foreground/70",
+            lit ? "w-3 bg-foreground" : "w-2 bg-muted-foreground/40 group-hover/rail:bg-muted-foreground/70",
           )} />
         </button>;
       })}
@@ -237,7 +237,7 @@ export function ThreadPromptRail({ items, shown, scroller, pinned, revealIndex }
       tabIndex={-1} aria-hidden
       onPointerEnter={keepOpen} onPointerLeave={hideSoon} onClick={() => jump(card)}
       style={{ top: hover.top }}
-      className="absolute left-8 z-20 w-[min(320px,calc(100%-3rem))] rounded-xl border border-border bg-popover px-3 py-2.5 text-left text-popover-foreground shadow-float">
+      className="absolute left-6 z-20 w-[min(320px,calc(100%-2.5rem))] rounded-xl border border-border bg-popover px-3 py-2.5 text-left text-popover-foreground shadow-float">
       <span className="block truncate text-sm font-semibold">{card.prompt}</span>
       {card.reply && <span className="mt-1 line-clamp-3 text-sm leading-5 text-muted-foreground">{card.reply}</span>}
     </button>}
