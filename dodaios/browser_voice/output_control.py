@@ -20,6 +20,7 @@ class BrowserOutputControl:
         self._lock = asyncio.Lock()
         self._state = {"muted": volume <= 0, "volume": volume, "revision": 0}
         self._watching = False
+        self._bus_captions = False
 
     def snapshot(self) -> dict[str, Any]:
         getter = getattr(self._pipeline, "speaker_output_state", None)
@@ -53,8 +54,22 @@ class BrowserOutputControl:
             await self._binary(data)
 
     async def send_json(self, message: dict[str, Any]) -> None:
+        # The browser renders these snapshots from VoiceTranscriptUpdated.
+        # The session publishes that event before offering a mirror here.
+        # Never start the redundant write: once a socket write is under way
+        # neither cancelling it nor writing PCM concurrently is safe.
+        if (
+            self._bus_captions and message.get("type") == "transcript"
+            and message.get("is_final") is False and message.get("event_id")
+            and "fragment" not in message and message.get("role") in {"user", "assistant"}
+        ):
+            return
         async with self._lock:
             if message.get("type") in {"audio_ready", "audio_transport"}:
+                self._bus_captions = bool(
+                    self._bus is not None and message.get("output_transport") == "timed_pcm"
+                    and (message.get("webrtc_answer_sdp") or message.get("reuse_webrtc"))
+                )
                 state = self.snapshot()
                 message = {**message, "output_muted": state["muted"],
                            "output_volume": state["volume"],

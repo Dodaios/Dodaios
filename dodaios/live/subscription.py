@@ -27,7 +27,7 @@ from dodaios.live.identity import _identity, recall_memory
 from dodaios.live.playback import has_signal
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
 from dodaios.live.reply_watch import ReplyWatch
-from dodaios.live.session import LiveVoiceSession, _says_something
+from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import TranscriptFragment
 from dodaios.live.subscription_auth import SubscriptionAuth
 from dodaios.live.subscription_reasoning import SubscriptionReasoning, SubscriptionReasoningBrain
@@ -113,8 +113,10 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         if kind in {"session.input_transcript.delta", "session.input_transcript.done"}:
             segment = event.get("segment_id")
             text = event.get("transcript") or ""
-            if segment and text and (segment == self._reply_watch.segment or _says_something(text)):
-                self._reply_watch.input(segment, final=bool(event.get("is_final")))
+            if segment and text:
+                self._reply_watch.input(
+                    segment, final=bool(event.get("is_final")), text=text, now=time.monotonic(),
+                )
         elif kind in {"session.output_transcript.delta", "session.output_transcript.done",
                       "session.delegation.created", "session.closed", "error"}:
             self._reply_watch.clear()
@@ -125,14 +127,16 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
     def _observe_media_sample(self) -> None:
         watch = self._reply_watch
-        if not watch.pending:
-            return
         if (self.playback_active or self._input_muted or self._recovering
                 or self._resume_needs_input or self._hangup_suppress_output
-                or self._has_pending_work() or self.report_pending):
+                or self._has_pending_work() or self.report_pending
+                or (self._tools is not None
+                    and (self._tools.hangup_pending or self._tools._pending))):
             watch.clear()
             return
-        action = watch.sample(time.monotonic(), quiet=self._floor_open)
+        action = watch.sample(
+            time.monotonic(), quiet=self._floor_open, talking=self._input_active,
+        )
         if action:
             task = asyncio.create_task(
                 self._check_reply(action, watch.revision), name="live-reply-check",
