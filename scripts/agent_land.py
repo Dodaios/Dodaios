@@ -7,7 +7,7 @@ One command for every coding agent working in its own worktree or clone::
     python scripts/agent_land.py --approve    # mark ready + add auto-merge -> queues after approval
     python scripts/agent_land.py --discard    # close PR without changing local main
     python scripts/agent_land.py --sync-main  # fast-forward local main to origin/main
-    python scripts/agent_land.py --direct     # admin only: push straight to main
+    python scripts/agent_land.py --resume     # verify the pushed head without a new push
 
 What default landing does, in order — stopping at the first real problem:
 
@@ -285,7 +285,7 @@ def update_branch_for_push(
 
 
 def _open_pr_info(branch: str, runner=run) -> dict | None:
-    fields = "number,state,isDraft,labels,headRefOid,body"
+    fields = "number,state,isDraft,labels,headRefOid,body,autoMergeRequest"
     view = runner(["gh", "pr", "view", branch, "--json", fields])
     if view.returncode != 0 or not view.stdout.strip():
         return None
@@ -363,20 +363,16 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
             print(f"PR #{existing.get('number')} updated; approving now.")
             return 0 if approve_pull_request(branch, runner) else 7
         labels = {str(label.get("name", "")) for label in existing.get("labels") or []}
-        if not existing.get("isDraft") and AUTO_MERGE_LABEL in labels:
-            print(
-                f"PR #{existing.get('number')} updated (already approved with "
-                f"`{AUTO_MERGE_LABEL}`; GitHub CI runs for the new commit)."
-            )
-            queue_when_green(branch, runner)
-            return 0
+        if AUTO_MERGE_LABEL in labels or existing.get("autoMergeRequest"):
+            print("An existing merge request cannot approve a different revision.")
+            return 7
         if existing.get("isDraft"):
             print(f"Draft PR #{existing.get('number')} updated (GitHub CI runs on drafts).")
         else:
             print(f"PR #{existing.get('number')} updated (GitHub CI runs for the new commit).")
         print(
             "Awaiting your approval (no auto-merge). Approve with "
-            "`python scripts/agent_land.py --approve` or mark Ready + `auto-merge` on GitHub."
+            "`python scripts/agent_land.py --approve` after testing this revision."
         )
         return 0
     if approve:
@@ -403,7 +399,7 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         return 7
     print(
         "Draft PR opened (GitHub CI started). Approve with "
-        "`python scripts/agent_land.py --approve` or mark Ready + `auto-merge` on GitHub."
+        "`python scripts/agent_land.py --approve` after testing this revision."
     )
     return 0
 
@@ -518,7 +514,7 @@ def report_gate() -> None:
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--remote", default="origin")
-    parser.add_argument("--direct", action="store_true", help="Push straight to main.")
+    parser.add_argument("--resume", action="store_true", help="Recheck the pushed head.")
     parser.add_argument(
         "--pr",
         action="store_true",
@@ -593,13 +589,13 @@ def _publish_github(
     step("4/4 push PR for CI")
     if not push_lfs_objects(args.remote, branch, upstream):
         return 6
-    if args.direct:
-        push = run(["git", "push", args.remote, "HEAD:main"])
-        print(push.stdout + push.stderr)
-        if push.returncode != 0:
-            print("main moved while checking - run this script again (it updates first).")
-            return 6
-        return 0
+    existing = _open_pr_info(branch)
+    if existing is not None and (
+        existing.get("autoMergeRequest")
+        or any(label["name"] == AUTO_MERGE_LABEL for label in existing.get("labels") or [])
+    ):
+        print("Refusing to replace an approved head. Use a new branch for follow-up work.")
+        return 7
     push = run(["git", "push", "--set-upstream", args.remote, f"HEAD:refs/heads/{branch}"])
     print(push.stdout + push.stderr)
     if push.returncode != 0:
@@ -608,12 +604,32 @@ def _publish_github(
     pr_code = open_or_update_pr(branch, approve=args.approve)
     if pr_code != 0:
         return pr_code
-    report_gate()
-    return 0
+    return _wait_for_head(branch)
+
+
+def _wait_for_head(branch: str) -> int:
+    pr = _open_pr_info(branch)
+    head = run(["git", "rev-parse", "HEAD"], check=True).stdout.strip()
+    if not pr or pr.get("headRefOid") != head:
+        print("No matching pushed PR head. Recheck with --resume after GitHub updates.")
+        return 7
+    ctx = agent_done_gate.Ctx(cwd=REPO_ROOT)
+    repo = agent_done_gate.repo_from_url(ctx.git_out("remote", "get-url", "origin") or "")
+    proof = pr_checks.wait_for_checks(
+        lambda: pr_checks.inspect_pr(
+            ctx.gh_json_soft, repo, pr["number"], head, required=["CI gate", "CodeQL"]
+        )
+    )
+    if proof.state != "green":
+        print(proof.reason)
+        return 7
+    gate = run([PY, "scripts/agent_done_gate.py"])
+    print((gate.stdout + gate.stderr).strip())
+    return gate.returncode
 
 
 def _validate_worktree(branch: str, args: argparse.Namespace, local_only: bool) -> int:
-    if branch == "main" and not args.direct:
+    if branch == "main":
         base_ref = "main" if local_only else f"{args.remote}/main"
         print("Refusing to land from main: work on a feature branch in your own worktree:")
         print(f"  git worktree add -b <agent>/<topic> <path> {base_ref}")
@@ -648,10 +664,16 @@ def main(argv: list[str] | None = None) -> int:
     bad = _validate_worktree(branch, args, local_only)
     if bad != 0:
         return bad
+    if args.resume:
+        if local_only or args.approve or args.no_push:
+            return 2
+        return _wait_for_head(branch)
     if args.approve and not args.no_push:
         fast = _try_fast_approve(args.remote, branch)
         if fast is not None:
             return fast
+        print("Approval requires the already tested, conflict-free pushed head.")
+        return 7
 
     upstream = "main" if local_only else f"{args.remote}/main"
     step(f"1/4 update {branch} against {upstream}")

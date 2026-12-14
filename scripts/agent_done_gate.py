@@ -428,11 +428,19 @@ def classify_checks(rollup: list[dict], required: list[str]) -> tuple[list[str],
     failed: list[str] = []
     pending: list[str] = []
     seen: dict[str, str] = {}
+    analyzing = any(
+        str(job.get("name", "")).startswith("Analyze (")
+        and job.get("status") in {"QUEUED", "IN_PROGRESS", "PENDING"}
+        for job in rollup or []
+    )
     for check in rollup or []:
         name = str(check.get("name") or check.get("context") or "?")
         state = str(check.get("conclusion") or check.get("state") or "").upper()
         status = str(check.get("status") or "").upper()
-        if status and status != "COMPLETED" and state not in _FAILED | _PASSED:
+        if name == "CodeQL" and state == "NEUTRAL" and analyzing:
+            pending.append(name)
+            seen[name] = "pending"
+        elif status and status != "COMPLETED" and state not in _FAILED | _PASSED:
             pending.append(name)
             seen[name] = "pending"
         elif state in _FAILED or (name in required and state in {"NEUTRAL", "SKIPPED"}):

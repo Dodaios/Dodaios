@@ -467,7 +467,8 @@ no queue on its next tick and merges directly again.
 An agent in its own worktree runs one command after each prompt:
 
 ```bash
-python scripts/agent_land.py              # push a draft and start CI
+python scripts/agent_land.py              # push a draft and wait for CI
+python scripts/agent_land.py --resume     # verify the same head without pushing
 python scripts/dev_preview.py <PR>        # own UI change, isolated Dev instance
 python scripts/agent_done_gate.py --wait  # verify current PR and checks
 python scripts/agent_land.py --approve    # explicit permission only
@@ -475,7 +476,7 @@ python scripts/agent_land.py --sync-main  # clean fast-forward only
 ```
 
 Start an isolated worktree at `origin/main`. The first push rebases, subsequent
-pushes preserve history. The author diagnoses failed jobs and pushes fixes to
+pushes preserve history. Use a fresh branch for work after approval. The author diagnoses failed jobs and pushes fixes to
 the same PR. For UI changes, exercise the actual flow in Dev and record
 `Dev-UI: <full head SHA> <steps and observed result>` in the description.
 The local gate checks this declaration for changes under `dodaios/ui/`.

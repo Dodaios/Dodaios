@@ -96,7 +96,7 @@ walkthrough you could not perform. State a concrete blocker if Dev cannot run.
 
 Run `python scripts/agent_land.py` from your worktree. It updates against
 `origin/main`, runs gates and focused tests, then pushes a draft PR. CI runs
-automatically before approval. Monitor `python scripts/agent_done_gate.py --wait`.
+automatically before approval. Use `--resume` to recheck the same head. Monitor `python scripts/agent_done_gate.py --wait`.
 Own CI failures: inspect logs, reproduce locally, fix and push to the same PR.
 Report infrastructure failures with evidence. Never bypass required checks.
 Only after all applicable checks including CI gate and CodeQL pass and the user

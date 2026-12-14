@@ -121,7 +121,7 @@ def test_open_or_update_pr_on_existing_open_pr_never_auto_merges():
     assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
-def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
+def test_followup_cannot_inherit_an_earlier_approval():
     commands: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
@@ -138,8 +138,8 @@ def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
             return subprocess.CompletedProcess(cmd, 1, "", "")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
-    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
+    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 7
+    assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
 def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
@@ -275,8 +275,9 @@ def test_publish_never_integrates_a_preview(monkeypatch):
     monkeypatch.setattr(agent_land, "run", record)
     monkeypatch.setattr(agent_land, "push_lfs_objects", lambda *args: True)
     monkeypatch.setattr(agent_land, "open_or_update_pr", lambda branch, approve: 0)
-    monkeypatch.setattr(agent_land, "report_gate", lambda: None)
-    args = Namespace(remote="origin", direct=False, approve=False)
+    monkeypatch.setattr(agent_land, "_open_pr_info", lambda branch: None)
+    monkeypatch.setattr(agent_land, "_wait_for_head", lambda branch: 0)
+    args = Namespace(remote="origin", approve=False)
     assert agent_land._publish_github("agent/ui", "origin/main", args) == 0
     assert commands == [["git", "push", "--set-upstream", "origin", "HEAD:refs/heads/agent/ui"]]
 
@@ -289,3 +290,22 @@ def test_sync_refuses_divergent_main(monkeypatch, tmp_path):
     monkeypatch.setattr(agent_land, "run", record)
     monkeypatch.setattr(agent_land, "_find_branch_worktree", lambda *args: tmp_path)
     assert agent_land._handle_sync_main("origin", local_only=False) == 6
+
+
+def test_resume_never_pushes_or_accepts_another_head(monkeypatch):
+    commands = []
+
+    def record(cmd, **kwargs):
+        commands.append(cmd)
+        assert cmd == ["git", "rev-parse", "HEAD"]
+        return subprocess.CompletedProcess(cmd, 0, "new", "")
+
+    monkeypatch.setattr(agent_land, "run", record)
+    monkeypatch.setattr(agent_land, "_open_pr_info", lambda branch: {"headRefOid": "old"})
+    assert agent_land._wait_for_head("agent/ui") == 7
+    assert len(commands) == 1
+
+
+def test_diagnostics_cannot_publish():
+    for flag in ("--skip-tests", "--skip-gates"):
+        assert agent_land.main([flag]) == 2

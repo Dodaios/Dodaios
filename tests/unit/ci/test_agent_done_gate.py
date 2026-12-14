@@ -990,3 +990,16 @@ def test_legacy_registry_cannot_replay_previews(world):
     )
     assert run_gate(world, ["agent/feature"]).verdict == "DONE"
     assert not any("reset" in cmd or "--no-ff" in cmd for cmd in world.commands)
+
+
+def test_interim_codeql_summary_waits_only_while_analysis_runs():
+    checks = [
+        {"name": "CodeQL", "conclusion": "NEUTRAL", "status": "COMPLETED"},
+        {"name": "Analyze (python)", "status": "IN_PROGRESS"},
+    ]
+    failed, pending, green = gate.classify_checks(checks, ["CodeQL"])
+    assert not failed and "CodeQL" in pending and not green
+    checks[1].update(status="COMPLETED", conclusion="SUCCESS")
+    assert gate.classify_checks(checks, ["CodeQL"]) == (["CodeQL"], [], False)
+    checks[0]["conclusion"] = "SUCCESS"
+    assert gate.classify_checks(checks, ["CodeQL"]) == ([], [], True)
