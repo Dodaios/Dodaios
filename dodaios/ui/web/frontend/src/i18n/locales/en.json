@@ -331,7 +331,13 @@
     "nav_forward": "Go forward",
     "sidebar_show": "Show sidebar",
     "sidebar_hide": "Hide sidebar",
-    "nav_home": "Home"
+    "nav_home": "Home",
+    "emergency_stop": "STOP",
+    "emergency_stop_hint": "Emergency stop: cancel all running agent turns",
+    "emergency_stop_stopping": "Stopping...",
+    "emergency_stop_done": "Stopped {count} active turn(s).",
+    "emergency_stop_none": "No active turns were running.",
+    "emergency_stop_failed": "Could not stop active turns."
   },
   "nav": {
     "designs": "Designs",
@@ -1252,7 +1258,20 @@
     "proactive_tidy_reworded": "made {n} lessons clearer",
     "proactive_tidy_reworded_one": "made one lesson clearer",
     "proactive_and": " and ",
-    "proactive_open_memory": "Open Memory"
+    "proactive_open_memory": "Open Memory",
+    "topics_all": "All topics",
+    "topics_new": "New topic",
+    "topics_new_placeholder": "Topic name",
+    "topics_create": "Save topic",
+    "topics_cancel": "Cancel",
+    "topics_rename": "Rename topic",
+    "topics_delete": "Delete topic",
+    "topics_unassigned": "No topic",
+    "topics_reclassify_label": "Assign turn to topic",
+    "topics_final_only": "Final answers only",
+    "topics_final_only_hint": "Hide intermediate thinking and tool steps",
+    "topics_empty_filter": "No turns assigned to this topic yet.",
+    "topics_model_badge": "Model"
   },
   "chats_view": {
     "title": "Chat",

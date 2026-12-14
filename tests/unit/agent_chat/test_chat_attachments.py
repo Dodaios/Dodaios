@@ -319,6 +319,49 @@ def test_compose_carries_the_contents_into_the_message() -> None:
     # the file, so it must be IN the message, not merely referenced.
     assert "A red error banner over the login form." in out
     assert "shot.png" in out
+    assert "READ-VERIFICATION GUARD" not in out
+
+
+def test_compose_emits_anti_hallucination_guard_for_unread_attachments() -> None:
+    unread = drop_analysis.DropAnalysis(
+        name="recording.mp4",
+        reference='"recording.mp4"',
+        kind="other",
+        detail="",
+        note="Not read here (too large or not readable); it is attached as a file.",
+    )
+    out = chat_attachments.compose("summarize this video", [unread])
+
+    assert out.startswith("summarize this video")
+    assert "Their contents are given in full" not in out
+    assert "SYSTEM ATTACHMENT READ-VERIFICATION GUARD" in out
+    assert "recording.mp4" in out
+    assert "have NOT been read" in out
+    assert "Do NOT claim to have read" in out
+
+
+def test_compose_guard_names_only_unread_files_in_mixed_attachments() -> None:
+    read_doc = drop_analysis.DropAnalysis(
+        name="spec.txt",
+        reference='"spec.txt"',
+        kind="document",
+        detail="API contract v2",
+        described_by=drop_analysis.BY_EXTRACTION,
+    )
+    pending_img = drop_analysis.DropAnalysis(
+        name="diagram.png",
+        reference='"diagram.png"',
+        kind="image",
+        detail="   ",
+        note="Still being read; it is attached as a file.",
+    )
+    out = chat_attachments.compose("compare these", [read_doc, pending_img])
+
+    assert "API contract v2" in out
+    assert "SYSTEM ATTACHMENT READ-VERIFICATION GUARD" in out
+    guard_line = next(line for line in out.splitlines() if "READ-VERIFICATION GUARD" in line)
+    assert "diagram.png" in guard_line
+    assert "spec.txt" not in guard_line
 
 
 def test_to_analysis_survives_a_malformed_row() -> None:

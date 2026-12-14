@@ -63,6 +63,7 @@ export function AgentTimeline({
   nested = false,
   quietTyping = false,
   pictures = "shown",
+  renderTurnFooter,
 }: {
   items: TimelineItem[];
   assistantName: string;
@@ -104,6 +105,8 @@ export function AgentTimeline({
   quietTyping?: boolean;
   /** Whether pictures in the transcript are drawn, or listed as files (a name and a download link). */
   pictures?: PictureDisplay;
+  /** Optional footer control rendered beneath each turn (e.g. topic reclassification). */
+  renderTurnFooter?: (turn: TurnItem) => ReactNode;
 }) {
   const t = useT();
   const presence = usePresenceShown();
@@ -457,6 +460,7 @@ export function AgentTimeline({
         latest={item.id === latestTurnId}
         quietTyping={quietTyping || (chat && item.id !== typingId)}
         messages={messagesByTurn.get(item.id)}
+        footer={renderTurnFooter ? renderTurnFooter(item) : undefined}
       />
     );
   }
@@ -523,7 +527,7 @@ function isDrawnPicture(file: UserAttachment): boolean {
   return kind === "image" || (file.kind === "image" && kind !== "video" && kind !== "audio");
 }
 
-const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName, onDecide, bubbles = false, traceLook, traceCompanion = false, traceFace, latest = false, quietTyping = false, messages }: {
+const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName, onDecide, bubbles = false, traceLook, traceCompanion = false, traceFace, latest = false, quietTyping = false, messages, footer }: {
   turn: TurnItem; assistantName: string; providerLabel: string; modelName?: string; onDecide: Decide; bubbles?: boolean; traceLook: TraceLook; traceCompanion?: boolean; traceFace?: ReactNode;
   /** The newest turn of the conversation: the assistant's face stands beside it. */
   latest?: boolean;
@@ -531,6 +535,8 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
   quietTyping?: boolean;
   /** Agent messages that arrived while this turn worked. */
   messages?: TraceMessage[];
+  /** Optional footer control (e.g. topic reclassification). */
+  footer?: ReactNode;
 }) {
   const t = useT();
   // A turn the person watched end flashes its outcome on the face once (FR-10).
@@ -558,6 +564,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
           renderText={(text, id) => <Prose block={{ kind: "text", text, id }} />}
           renderAnswer={(text, _id, live) => <LeadReply text={text} live={live} />} />
         <AnswerCodingAgents threads={turn.codingThreads} texts={turnTexts(turn)} />
+        {footer}
       </div>
     </div>;
   }
@@ -572,6 +579,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     )}
     <TurnTrace turn={turn} look={traceLook} companion={traceCompanion} face={traceFace} extras={extras} onDecide={onDecide} renderText={(text, id) => <Prose block={{ kind: "text", text, id }} />} />
     <AnswerCodingAgents threads={turn.codingThreads} texts={turnTexts(turn)} />
+    {footer}
   </div>;
 });
 

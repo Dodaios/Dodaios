@@ -158,6 +158,9 @@ class AgentChatHostState:
     def running_session_ids(self) -> list[str]:
         raise NotImplementedError
 
+    async def seal_stopped_turn(self, session_id: str) -> bool:
+        raise NotImplementedError
+
     async def send(self, session_id: str, text: str, attachments: list[dict[str, Any]] | None=..., *, tool_choices: list[str] | None=..., incoming: IncomingMessage | None=..., direct_user: bool=..., read_only: bool=..., control_owned: bool=..., control_runner: Any=..., output_language: str=..., native_goal: bool=..., display_text: str | None=..., routine_run: bool=..., author: dict[str, str] | None=..., background_result: bool=...) -> str:
         raise NotImplementedError
 

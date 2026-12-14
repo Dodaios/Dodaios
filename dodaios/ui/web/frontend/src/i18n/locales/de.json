@@ -331,7 +331,13 @@
     "nav_forward": "Vor",
     "sidebar_show": "Seitenleiste einblenden",
     "sidebar_hide": "Seitenleiste ausblenden",
-    "nav_home": "Startseite"
+    "nav_home": "Startseite",
+    "emergency_stop": "STOPP",
+    "emergency_stop_hint": "Not-Stopp: Alle laufenden Agenten-Antworten abbrechen",
+    "emergency_stop_stopping": "Wird gestoppt...",
+    "emergency_stop_done": "{count} laufende Antwort(en) gestoppt.",
+    "emergency_stop_none": "Es liefen keine aktiven Antworten.",
+    "emergency_stop_failed": "Aktive Antworten konnten nicht gestoppt werden."
   },
   "nav": {
     "designs": "Designs",
@@ -1252,7 +1258,20 @@
     "proactive_tidy_reworded": "{n} Lektionen klarer formuliert",
     "proactive_tidy_reworded_one": "eine Lektion klarer formuliert",
     "proactive_and": " und ",
-    "proactive_open_memory": "Memory öffnen"
+    "proactive_open_memory": "Memory öffnen",
+    "topics_all": "Alle Themen",
+    "topics_new": "Neues Thema",
+    "topics_new_placeholder": "Themenname",
+    "topics_create": "Thema speichern",
+    "topics_cancel": "Abbrechen",
+    "topics_rename": "Thema umbenennen",
+    "topics_delete": "Thema löschen",
+    "topics_unassigned": "Kein Thema",
+    "topics_reclassify_label": "Antwort einem Thema zuordnen",
+    "topics_final_only": "Nur Endergebnisse",
+    "topics_final_only_hint": "Zwischenschritte wie Denken und Werkzeuge ausblenden",
+    "topics_empty_filter": "Diesem Thema sind noch keine Antworten zugeordnet.",
+    "topics_model_badge": "Modell"
   },
   "chats_view": {
     "title": "Chat",

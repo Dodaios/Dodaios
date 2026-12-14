@@ -331,7 +331,13 @@
     "update_blocked_appimage_read_only": "{name} 无法写入 AppImage 所在的文件夹。请将 AppImage 移到你拥有的文件夹（例如 ~/Applications），然后再更新。",
     "update_blocked_no_app_bundle": "{name} 找不到自己的应用，因此无法替换自身。请从发布页面下载新版本。",
     "update_blocked_no_appimage": "此副本不是从其 AppImage 文件启动的，因此没有可替换的内容。请改为下载新的 AppImage。",
-    "update_open_release": "打开下载页面"
+    "update_open_release": "打开下载页面",
+    "emergency_stop": "紧急停止",
+    "emergency_stop_hint": "紧急停止：取消所有正在运行的代理回合",
+    "emergency_stop_stopping": "正在停止...",
+    "emergency_stop_done": "已停止 {count} 个正在运行的回合。",
+    "emergency_stop_none": "当前没有正在运行的回合。",
+    "emergency_stop_failed": "无法停止正在运行的回合。"
   },
   "nav": {
     "designs": "设计",
@@ -1252,7 +1258,20 @@
     "proactive_tidy_reworded": "把 {n} 条经验写得更清楚",
     "proactive_tidy_reworded_one": "把 1 条经验写得更清楚",
     "proactive_and": "，并",
-    "proactive_open_memory": "打开记忆"
+    "proactive_open_memory": "打开记忆",
+    "topics_all": "全部主题",
+    "topics_new": "新建主题",
+    "topics_new_placeholder": "主题名称",
+    "topics_create": "保存主题",
+    "topics_cancel": "取消",
+    "topics_rename": "重命名主题",
+    "topics_delete": "删除主题",
+    "topics_unassigned": "未分类",
+    "topics_reclassify_label": "将回合归类到主题",
+    "topics_final_only": "仅显示最终回答",
+    "topics_final_only_hint": "隐藏中间思考和工具调用步骤",
+    "topics_empty_filter": "此主题下尚无归类回合。",
+    "topics_model_badge": "模型"
   },
   "chats_view": {
     "title": "对话",

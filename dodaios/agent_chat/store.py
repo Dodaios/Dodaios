@@ -54,6 +54,7 @@ from dodaios.agent_chat.pending_resume_store import PendingResumeStoreMixin
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 from dodaios.agent_chat.remote_turns_store import REMOTE_TURNS_SCHEMA, RemoteTurnsStoreMixin
 from dodaios.agent_chat.retention import RetentionStoreMixin
+from dodaios.agent_chat.topics_store import TOPICS_SCHEMA, TopicsStoreMixin
 
 log = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_waiting
     ON agent_chat_pending_resumes(status, resets_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_chat_pending_resumes_one_waiting
     ON agent_chat_pending_resumes(session_id) WHERE status = 'waiting';
-""" + REMOTE_TURNS_SCHEMA
+""" + REMOTE_TURNS_SCHEMA + TOPICS_SCHEMA
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000
 #: SQL: a session that is a chat of its own, not a side thread of another one.
@@ -361,7 +362,11 @@ def _snippet(text: str, needle: str) -> str:
 
 
 class AgentChatStore(
-    DevinStoreMixin, PendingResumeStoreMixin, RemoteTurnsStoreMixin, RetentionStoreMixin
+    DevinStoreMixin,
+    PendingResumeStoreMixin,
+    RemoteTurnsStoreMixin,
+    RetentionStoreMixin,
+    TopicsStoreMixin,
 ):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
@@ -1090,6 +1095,8 @@ class AgentChatStore(
                 "devin_thread_state",
                 "agent_chat_thread_prs",
                 "agent_chat_remote_turns",
+                "agent_chat_topics",
+                "agent_chat_turn_topics",
             ):
                 self._conn.execute(
                     f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608 - fixed names

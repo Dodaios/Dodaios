@@ -342,3 +342,19 @@ class SwitchBody(BaseModel):
 
 class QueuedEditBody(BaseModel):
     text: str = Field(max_length=200_000)
+
+
+class TopicCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    provider: str = Field(default="", max_length=120)
+    model: str = Field(default="", max_length=200)
+
+
+class TopicUpdateBody(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    provider: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=200)
+
+
+class TurnTopicBody(BaseModel):
+    topic_id: str | None = Field(default=None, max_length=80)

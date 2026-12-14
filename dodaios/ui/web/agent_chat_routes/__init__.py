@@ -64,6 +64,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     selection,
     sessions,
     threads,
+    topics,
     turns,
 )
 from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
@@ -186,6 +187,9 @@ from dodaios.ui.web.agent_chat_routes.models import (  # noqa: E402,F401
     QuestionSubmitBody,
     QueuedEditBody,
     SurfaceName,
+    TopicCreateBody,
+    TopicUpdateBody,
+    TurnTopicBody,
     VoiceChatBody,
     VoiceChatResponse,
 )
@@ -241,11 +245,19 @@ from dodaios.ui.web.agent_chat_routes.threads import (  # noqa: E402,F401
     post_message,
     thread_from_terminal,
 )
+from dodaios.ui.web.agent_chat_routes.topics import (  # noqa: E402,F401
+    assign_turn_topic,
+    create_session_topic,
+    delete_session_topic,
+    list_session_topics,
+    update_session_topic,
+)
 from dodaios.ui.web.agent_chat_routes.turns import (  # noqa: E402,F401
     _preload_local_model,
     _preload_provider_model,
     cancel_turn,
     preload_model,
+    stop_all_turns,
     warm_session,
 )
 
@@ -254,6 +266,7 @@ router.include_router(catalog.router)
 router.include_router(sessions.router)
 router.include_router(lead.router)
 router.include_router(threads.router)
+router.include_router(topics.router)
 router.include_router(turns.router)
 router.include_router(queue.router)
 router.include_router(prompts.router)

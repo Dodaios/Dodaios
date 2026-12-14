@@ -155,3 +155,20 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
     if not svc.is_running(session_id):
         cancelled = await svc.seal_stopped_turn(session_id) or cancelled
     return {"cancelled": cancelled or bool(sides), "session_id": session_id}
+
+
+@router.post(
+    "/stop-all",
+    summary="Emergency stop: cancel all active turns across every chat session",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
+async def stop_all_turns(request: Request) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    headers = request.headers
+    _r.log.info(
+        "agent chat: emergency stop requested over HTTP (via=%s, fetch-site=%s)",
+        (headers.get("x-jarvis-stop-via") or "unnamed")[:40],
+        (headers.get("sec-fetch-site") or "none")[:20],
+    )
+    stopped = await svc.cancel_all(shutdown=False)
+    return {"stopped": int(stopped or 0)}

@@ -331,7 +331,13 @@
     "nav_forward": "Avançar",
     "sidebar_show": "Mostrar a barra lateral",
     "sidebar_hide": "Ocultar a barra lateral",
-    "nav_home": "Início"
+    "nav_home": "Início",
+    "emergency_stop": "PARAR",
+    "emergency_stop_hint": "Parada de emergência: cancelar todos os turnos em execução",
+    "emergency_stop_stopping": "Parando...",
+    "emergency_stop_done": "{count} turno(s) ativo(s) interrompido(s).",
+    "emergency_stop_none": "Nenhum turno ativo estava em execução.",
+    "emergency_stop_failed": "Não foi possível interromper os turnos ativos."
   },
   "nav": {
     "designs": "Designs",
@@ -1252,7 +1258,20 @@
     "proactive_tidy_reworded": "reescrevi {n} lições com mais clareza",
     "proactive_tidy_reworded_one": "reescrevi uma lição com mais clareza",
     "proactive_and": " e ",
-    "proactive_open_memory": "Abrir Memória"
+    "proactive_open_memory": "Abrir Memória",
+    "topics_all": "Todos os tópicos",
+    "topics_new": "Novo tópico",
+    "topics_new_placeholder": "Nome do tópico",
+    "topics_create": "Salvar tópico",
+    "topics_cancel": "Cancelar",
+    "topics_rename": "Renomear tópico",
+    "topics_delete": "Excluir tópico",
+    "topics_unassigned": "Sem tópico",
+    "topics_reclassify_label": "Classificar turno em tópico",
+    "topics_final_only": "Apenas respostas finais",
+    "topics_final_only_hint": "Ocultar etapas intermediárias de raciocínio e ferramentas",
+    "topics_empty_filter": "Nenhum turno atribuído a este tópico ainda.",
+    "topics_model_badge": "Modelo"
   },
   "chats_view": {
     "title": "Chat",

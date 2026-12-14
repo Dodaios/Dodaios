@@ -11,6 +11,7 @@ import { clsx } from "clsx";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { CodingModeBadge } from "@/components/layout/CodingModeBadge";
+import { EmergencyStopButton } from "@/components/layout/EmergencyStopButton";
 import { SectionNavButtons } from "@/components/layout/SectionNavButtons";
 import { LayoutMenuButton } from "@/components/layout/tiling/LayoutMenuButton";
 import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
@@ -106,6 +107,7 @@ export function TopBar() {
         }}
       />
       <div className="flex shrink-0 items-center">
+        <EmergencyStopButton />
         <CodingModeBadge />
         <CaptionPanelToggles />
         {controls === "trailing" && (

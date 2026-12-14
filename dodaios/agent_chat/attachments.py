@@ -499,15 +499,43 @@ def compose(text: str, attachments: list[Any] | None) -> str:
     task, the files are context for it, and a model reads the instruction
     better when it is not buried under a page of extracted PDF.
 
+    When any attachment has an empty ``detail`` (unread, binary, pending
+    background analysis, or too large to extract), emits an explicit
+    system-grade read-verification guard telling the model that those files
+    have NOT been read so it inspects them via tools or reports the limitation
+    rather than fabricating knowledge of their contents.
+
     Returns ``text`` unchanged when nothing is attached, so an ordinary message
     is never reshaped by a feature it did not use.
     """
     from dodaios.agentic_ide.prompt_blueprint import attachment_block
 
     said = (text or "").strip()
-    block = attachment_block(list(attachments or []))
+    items = [item for item in (attachments or []) if getattr(item, "name", "")]
+    block = attachment_block(items)
     if not block:
         return said
+    unread = [item for item in items if not str(getattr(item, "detail", "") or "").strip()]
+    if unread:
+        names = ", ".join(str(item.name) for item in unread)
+        if len(unread) == len(items):
+            lead = (
+                "Files the user attached to this message are listed below, but their "
+                "contents have NOT been read or extracted yet."
+            )
+        else:
+            lead = (
+                "Files the user attached to this message are below. Some files have "
+                "their extracted contents included, while others have NOT been read yet."
+            )
+        guard = (
+            "[SYSTEM ATTACHMENT READ-VERIFICATION GUARD: "
+            f"The contents of the following attached file(s) have NOT been read: {names}. "
+            "Do NOT claim to have read, inspected, or analyzed these files, and do NOT "
+            "fabricate or guess their contents. Inspect the referenced file(s) with your "
+            "tools first if available, or explicitly tell the user that you could not read them.]"
+        )
+        return "\n\n".join(part for part in (said, lead, guard, block) if part)
     lead = (
         "Files the user attached to this message are below. Their contents are "
         "given in full because the file itself may not be openable from here — "
