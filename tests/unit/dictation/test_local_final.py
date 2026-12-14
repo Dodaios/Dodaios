@@ -352,6 +352,68 @@ def test_a_press_during_a_cold_spawn_crosses_instead_of_waiting_it_out(
     assert len(spawns) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("previous_press", [False, True])
+async def test_stop_during_warmup_keeps_the_recording_or_uses_a_stand_in(
+    _local_ok: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    speech_by_loudness: None, fallback: bool, previous_press: bool,
+) -> None:
+    from dodaios.dictation import local_preview
+    from dodaios.dictation.take import Recognizer, Take
+
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    worker = _FakeWorker()
+    spawns = []
+
+    def spawn(model_name: str, *, compute: str | None = None) -> _FakeWorker:
+        spawns.append(model_name)
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return worker
+
+    class StandIn:
+        async def transcribe_pcm(self, pcm: bytes, **kwargs: Any) -> Any:
+            return SimpleNamespace(text="backup", language="en")
+
+    monkeypatch.setattr(local_preview, "_spawn_worker_model", spawn)
+    local = LocalFinalSTT()
+    chain = [Recognizer("local", local, on_device=True)]
+    if fallback:
+        chain.append(Recognizer("backup", StandIn()))
+    take = Take(chain, on_partial=lambda *_: None)
+    previous = None
+    if previous_press:
+        previous = asyncio.create_task(asyncio.to_thread(local.warm_up))
+        await asyncio.wait_for(started.wait(), 2)
+    take.warm()
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        take.feed(_pcm(0.4))
+        final = asyncio.create_task(take.finish())
+        if fallback:
+            result = await asyncio.wait_for(final, 2)
+            assert result.text == "backup"
+        else:
+            # Keep the loader blocked past the ordinary half-second retry.
+            done, _ = await asyncio.wait({final}, timeout=0.8)
+            assert not done
+            release.set()
+            result = await asyncio.wait_for(final, 2)
+            assert result.text == "Hallo Welt."  # i18n-allow: scripted worker output
+            assert result.calls == 1
+            assert result.lost_audio_s == 0
+        assert len(spawns) == 1
+    finally:
+        release.set()
+        take.cancel()
+        if previous is not None:
+            await previous
+        await asyncio.to_thread(local.close)
+
+
 def test_is_loading_is_false_when_nothing_is_starting(_local_ok: dict[str, Any]) -> None:
     """The dictation lane reads this to tell a slow first load from a hang; it
     must not claim a load that is not happening."""
