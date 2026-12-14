@@ -143,7 +143,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     queryKey: subscription ? ["live-options", authMode, accountId] : ["live-options"],
     queryFn: ({ signal }) =>
       read<{
-        models: { id: string; label: string; efforts?: string[]; fast_available?: boolean; default_effort?: string }[];
+        models: { id: string; label: string; efforts?: string[]; default_effort?: string }[];
         voices: string[];
         efforts: string[];
       }>(subscription
@@ -189,13 +189,13 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const backendModel = value ? (subscription ? value.subscription_backend_model ?? "" : value.backend_model) : "";
   const reasoningEffort = value ? (subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort) : "";
   const models = options.data?.models ?? [];
-  const selectedModel = models.find((model) => model.id === backendModel);
   const speed = value?.subscription_speed ?? "standard";
   const fastModel = backendModel.startsWith("auto:") ? backendModel.split("+")[1] : backendModel;
   const fastAvailable = credentialReady && !options.isError &&
-    models.some((model) => model.id === fastModel && model.fast_available);
+    models.some((model) => model.id === fastModel && "fast_available" in model && model.fast_available === true);
   const fastStatus = !dirty && ready && profile.data?.subscription?.account_id === accountId
     ? profile.data.subscription.fast_status : undefined;
+  const selectedModel = models.find((model) => model.id === backendModel);
   const efforts = subscription && selectedModel?.efforts
     ? ["", ...selectedModel.efforts.filter(Boolean)]
     : options.data?.efforts ?? ["", reasoningEffort];

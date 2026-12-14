@@ -237,6 +237,34 @@ it("saves subscription voice without an API key and preserves the complete API s
   client.clear();
 });
 
+it("saves Fast and Standard independently of model, effort and API access", async () => {
+  const { client, writes } = subscriptionSetup({ fast: true });
+  await selectSubscription();
+  await screen.findByText("live.subscription_connected");
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
+  const radio = (name: string) => screen.getByRole("radio", { name });
+  expect(radio("live.speed_standard").getAttribute("aria-checked")).toBe("true");
+  expect((radio("live.speed_fast") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
+  await screen.findByText("live.saved");
+  fireEvent.click(radio("live.speed_fast"));
+  await screen.findByText("live.fast_unconfirmed");
+  await waitFor(() => expect(writes[1]).toMatchObject({
+    auth_mode: "chatgpt_subscription", subscription_speed: "fast",
+    subscription_backend_model: "subscription-model", subscription_reasoning_effort: "medium",
+  }));
+  await screen.findByText("live.saved");
+  client.setQueryData(["live-profile"], {
+    active: true, profile: writes[1],
+    subscription: { account_id: "codex:default", account_connected: true, fast_status: "not_applied" },
+  });
+  await screen.findByText("live.fast_not_applied");
+  fireEvent.click(radio("live.speed_standard"));
+  await waitFor(() => expect(writes[2]?.subscription_speed).toBe("standard"));
+  client.clear();
+});
+
 it("does not treat a Codex API-key login as a ChatGPT subscription", async () => {
   const { client, writes, fetcher } = subscriptionSetup({ accountMode: "api_key" });
   await selectSubscription();
@@ -363,33 +391,5 @@ it("refreshes subscription accounts and profile when jarvis:subscription-changed
   await waitFor(() =>
     expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(false),
   );
-  client.clear();
-});
-
-it("saves Fast and Standard independently of model, effort and API access", async () => {
-  const { client, writes } = subscriptionSetup({ fast: true });
-  await selectSubscription();
-  await screen.findByText("live.subscription_connected");
-  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
-  const radio = (name: string) => screen.getByRole("radio", { name });
-  expect(radio("live.speed_standard").getAttribute("aria-checked")).toBe("true");
-  expect((radio("live.speed_fast") as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
-  fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
-  await screen.findByText("live.saved");
-  fireEvent.click(radio("live.speed_fast"));
-  await screen.findByText("live.fast_unconfirmed");
-  await waitFor(() => expect(writes[1]).toMatchObject({
-    auth_mode: "chatgpt_subscription", subscription_speed: "fast",
-    subscription_backend_model: "subscription-model", subscription_reasoning_effort: "medium",
-  }));
-  await screen.findByText("live.saved");
-  client.setQueryData(["live-profile"], {
-    active: true, profile: writes[1],
-    subscription: { account_id: "codex:default", account_connected: true, fast_status: "not_applied" },
-  });
-  await screen.findByText("live.fast_not_applied");
-  fireEvent.click(radio("live.speed_standard"));
-  await waitFor(() => expect(writes[2]?.subscription_speed).toBe("standard"));
   client.clear();
 });
