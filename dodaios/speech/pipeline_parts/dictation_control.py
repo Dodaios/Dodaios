@@ -392,6 +392,7 @@ class DictationControlMixin(_HostBase):
             # A hold key can commit directly, bypassing start_dictation.
             self.dictation_request = None
         self._dictation_pressed_ns = time.time_ns()
+        self._dictation_stopped_ns = 0
         self._dictation_capture_phase = "starting"
         self._dictation_started_by = str(source or "api")
         self._dictation_discard_requested = False
@@ -652,6 +653,8 @@ class DictationControlMixin(_HostBase):
         duration cap. The cancellation publishes its own refusal, so a hold
         gesture released mid-handover still tells the user what happened.
         """
+        if not getattr(self, "_dictation_stopped_ns", 0):
+            self._dictation_stopped_ns = time.time_ns()
         handover = getattr(self, "_dictation_handover_task", None)
         if handover is not None and not handover.done():
             handover.cancel()

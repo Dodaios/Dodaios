@@ -214,6 +214,7 @@ async def test_button_forwards_first_frames_while_provider_is_blocked(
     opened, closed = asyncio.Event(), asyncio.Event()
     ready = asyncio.Event()
     levels: asyncio.Queue[float] = asyncio.Queue()
+    windows: list[list[int]] = []
     waiting = asyncio.Event()
     release = threading.Event()
     loop = asyncio.get_running_loop()
@@ -247,6 +248,7 @@ async def test_button_forwards_first_frames_while_provider_is_blocked(
     class Client:
         async def send_json(self, frame: dict[str, Any]) -> None:
             assert frame["type"] == "audio.level"
+            windows.append(frame.get("dictation_levels", []))
             levels.put_nowait(frame["input"])
 
     monkeypatch.setattr(pipe, "_dictation_resolution", delayed)
@@ -275,6 +277,8 @@ async def test_button_forwards_first_frames_while_provider_is_blocked(
                 await chunks.put(_silent(0.032))
             while await levels.get() != 0:
                 continue
+            assert windows[-1][0] == windows[-1][-1] == 0
+            assert 0 < windows[-1][1] < windows[-1][2]
             assert not release.is_set() and recognizer.calls == 0
             server._remove_ws_client("unrelated")
             assert not closed.is_set()
@@ -291,11 +295,48 @@ async def test_button_forwards_first_frames_while_provider_is_blocked(
         release.set()
         server._remove_ws_client("owner")
     assert pipe.dictation_capture_phase() == "idle"
+    assert not pipeline_mod.mic_level.dictation_levels()
     assert sum(isinstance(e, DictationCaptureReady) for e in events) == 1
     finals = [e for e in events if isinstance(e, DictationTranscript) and e.is_final and e.text]
     assert [e.text for e in finals] == (["first word"] if end == "stop" else [])
     assert recognizer.calls == int(end == "stop")
     assert sum(isinstance(e, DictationCompleted) for e in events) == 1
+
+
+async def test_stop_drains_queued_words_only_up_to_the_stop_timestamp() -> None:
+    from dodaios.dictation.audio_preprocessing import AudioQualityAccumulator
+    from dodaios.dictation.take import Take
+
+    pipe, _ = _pipeline(_Recognizer("unused"))
+    take = Take([])
+    first, last = _loud(0.7), _loud(0.5)
+
+    class Backlog:
+        async def stream(self):
+            yield SimpleNamespace(pcm=first, timestamp_ns=1)
+            pipe._dictation_stop_event.set()
+            pipe._dictation_stopped_ns = 30
+            yield SimpleNamespace(pcm=last, timestamp_ns=29)
+            yield SimpleNamespace(pcm=_silent(0.5), timestamp_ns=31)
+
+    await pipe._drain_dictation(Backlog(), take, AudioQualityAccumulator())
+    assert take.audio == first + last
+
+
+async def test_quiet_last_words_after_a_loud_phrase_reach_the_recognizer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ending = np.full(8000, 170, dtype=np.int16).tobytes()
+
+    class CheckingRecognizer(_Recognizer):
+        async def transcribe_pcm(self, pcm: bytes, language: str | None = None) -> Any:
+            self.text = "complete" if ending in pcm else "cut off"
+            return await super().transcribe_pcm(pcm, language)
+
+    pipe, events = _pipeline(CheckingRecognizer(""))
+    await _dictate(monkeypatch, pipe, _loud(6) + _silent(1) + ending + _silent(0.4))
+    final = [e for e in events if isinstance(e, DictationTranscript) and e.is_final]
+    assert len(final) == 1 and final[0].text == "complete"
 
 
 async def test_stop_during_open_never_reports_ready_or_reads_late_audio(

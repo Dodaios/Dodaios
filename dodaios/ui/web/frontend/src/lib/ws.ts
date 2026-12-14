@@ -265,6 +265,9 @@ export class WSClient {
       try {
         const parsed = JSON.parse(ev.data);
         this.onMessage?.(parsed);
+        // Only the level handler consumes this high-frequency frame. Avoid
+        // waking every pane and plugin for each audio block.
+        if (parsed?.type === "audio.level") return;
         for (const sub of this.extraSubscribers) {
           try {
             sub(parsed);

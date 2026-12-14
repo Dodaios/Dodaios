@@ -160,8 +160,8 @@ export function DodaiosComposer({
 
   const dictation = useComposerDictation(setValue, () => void onSend());
 
-  // Preload local model while typing or dictating.
-  const shouldPreload = dictation.dictating || value.trim().length > 0;
+  // Keep chat model preparation off the microphone path.
+  const shouldPreload = !dictation.awaitingText && value.trim().length > 0;
   useEffect(() => {
     if (shouldPreload) preloadLocalModel(draft.provider, draft.model);
   }, [shouldPreload, draft.provider, draft.model]);

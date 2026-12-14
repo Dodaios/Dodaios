@@ -18,7 +18,7 @@ import { memo, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
 
 import { useT } from "@/i18n";
-import { readDictationLevel } from "@/lib/dictationLevel";
+import { readDictationLevel, sampleDictationHistory } from "@/lib/dictationLevel";
 import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 
@@ -28,8 +28,8 @@ const BAR_WIDTH = 2;
 const BAR_GAP = 2.5;
 /** One horizontal scroll step (bar + gap) in CSS px. */
 const PITCH_PX = BAR_WIDTH + BAR_GAP;
-/** How often a new sample settles into the scrolling history, in ms (~22 Hz). */
-const STEP_MS = 45;
+/** Native 512-sample block duration at 16 kHz. */
+const STEP_MS = 32;
 /** Resting dot height in CSS px when silent. */
 const DOT_HEIGHT = 2;
 
@@ -125,7 +125,7 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
 
     let rafId = 0;
     let stepStart = performance.now();
-    let lastFrame = stepStart;
+    let lastFrame = stepStart - STEP_MS;
     let peak = 0;
     let live = 0;
     let colorTick = 0;
@@ -168,8 +168,10 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
     };
 
     const tick = (now: number) => {
-      if (container.clientWidth > 0 && Math.abs(container.clientWidth - width) > 1) {
-        syncSize();
+      if (!ro) syncSize();
+      if (now - lastFrame < 28) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
       }
       const dt = Math.min(80, Math.max(0, now - lastFrame));
       lastFrame = now;
@@ -179,6 +181,14 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
         refreshColors();
       }
 
+      if (sampleDictationHistory(history, now)) {
+        live = history[history.length - 1] ?? 0;
+        stepStart = now;
+        peak = 0;
+        draw(0);
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
       const level = readDictationLevel(now);
       peak = Math.max(peak, level);
 

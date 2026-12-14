@@ -119,6 +119,7 @@ export function useWebSocket(): void {
         const frame = raw as {
           type?: unknown;
           input?: unknown;
+          dictation_levels?: unknown;
           output?: unknown;
           event_name?: unknown;
         };
@@ -133,7 +134,7 @@ export function useWebSocket(): void {
               output !== undefined &&
               (typeof output !== "number" || !Number.isFinite(output) || output < 0 || output > 1)
             ) return;
-            handleDictationLevel(input);
+            handleDictationLevel(input, frame.dictation_levels);
             setVoiceInputLevel(input, "native");
             if (output !== undefined) setVoiceOutputLevel(output, "native");
           }

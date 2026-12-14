@@ -246,8 +246,8 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     stopAndSend: stopDictationAndSend,
   } = useComposerDictation(setValue, () => void onSend());
 
-  // A local model loads while the message is typed or dictated, not after send.
-  const composing = dictating || value.trim().length > 0;
+  // Keep chat model preparation off the microphone path.
+  const composing = !awaitingDictation && value.trim().length > 0;
   useEffect(() => {
     if (composing) preloadLocalModel(draft.provider, draft.model);
   }, [composing, draft.provider, draft.model]);

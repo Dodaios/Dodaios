@@ -84,7 +84,14 @@ class DictationSessionMixin(_HostBase):
         first_frame = True
         async for chunk in source.stream():
             if self._dictation_stop_event.is_set():
-                break
+                # The input queue and the borrowed wake stream can contain
+                # speech captured before Stop. Only drain that prefix.
+                cutoff = getattr(self, "_dictation_stopped_ns", 0)
+                stamp = getattr(chunk, "timestamp_ns", 0)
+                if not 0 < stamp <= cutoff or getattr(
+                    self, "_dictation_discard_requested", False
+                ):
+                    break
             if not chunk.pcm:
                 continue
             if first_frame:
@@ -99,7 +106,7 @@ class DictationSessionMixin(_HostBase):
                 samples = _pl.pcm_bytes_to_np(chunk.pcm)
                 if samples.size:
                     rms = float(np.sqrt(np.mean(np.square(samples))))
-                    _pl.mic_level.publish(meter.push(rms))
+                    _pl.mic_level.publish_dictation(meter.push(rms))
             audio_quality.add_chunk(
                 chunk.pcm,
                 sample_rate_hz=int(
@@ -108,6 +115,14 @@ class DictationSessionMixin(_HostBase):
                 timestamp_ns=int(getattr(chunk, "timestamp_ns", 0) or 0),
             )
             take.feed(chunk.pcm)
+
+    @staticmethod
+    async def _flush_dictation_callbacks(ended_by: str) -> None:
+        if ended_by == "stop":
+            # Let the posted hardware callbacks and then the wake fanout run
+            # before cancelling the reader. Its timestamp cutoff excludes new audio.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
 
     async def _dictation_session(self) -> None:
         """Record one dictation, recognize it once, deliver the text.
@@ -223,6 +238,7 @@ class DictationSessionMixin(_HostBase):
                         ended_by = "input ended"
                     else:
                         ended_by = f"the {self._dictation_max_s:.0f}s recording cap"
+                    await self._flush_dictation_callbacks(ended_by)
                     self._note_recording_end(
                         ended_by, time.monotonic() - started_at, discarded=hung_up
                     )
@@ -252,7 +268,7 @@ class DictationSessionMixin(_HostBase):
                     capture_restart_count = int(getattr(source, "restart_count", 0) or 0)
                 finally:
                     self._dictation_capture_phase = "transcribing"
-                    _pl.mic_level.publish(0.0)
+                    _pl.mic_level.end_dictation()
                     side_tasks = [drain_task, stop_task, hangup_task]
                     if hold_task is not None:
                         side_tasks.append(hold_task)

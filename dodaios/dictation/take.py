@@ -719,7 +719,10 @@ class Take:
         if self._on_partial is not None:
             now = time.perf_counter()
             elapsed_since_last = now - self._live_last_trigger_at
-            if self._live_last_trigger_at and elapsed_since_last < _LIVE_PREVIEW_MIN_INTERVAL_S:
+            # Each speculative read processes the entire open piece. Keep the
+            # first words fast, then space out repeated work on long stretches.
+            interval = max(_LIVE_PREVIEW_MIN_INTERVAL_S, self._preview_spacing())
+            if self._live_last_trigger_at and elapsed_since_last < interval:
                 return None
             threshold = (
                 _LIVE_PREVIEW_FIRST_SPEECH_S
@@ -848,6 +851,10 @@ class Take:
         except Exception:  # broad-except: observer callback must never break recording
             log.debug("dictation: on_partial callback failed", exc_info=True)
 
+    def _preview_spacing(self) -> float:
+        seconds = (self._mapper.total_samples - self._piece_start) / SAMPLE_RATE
+        return min(3.0, max(0.0, seconds - 5.0) / 8.0)
+
     def _maybe_live_preview(self) -> None:
         """Trigger a single-flight live preview for cloud recognizers while speaking.
 
@@ -867,7 +874,7 @@ class Take:
         speech_now = self._mapper.speech_so_far_s
         new_speech = speech_now - self._live_preview_mark
         pause = self._mapper.silence_run_s()
-        ready = new_speech >= _LIVE_PREVIEW_CLOUD_SPEECH_S or (
+        ready = new_speech >= max(_LIVE_PREVIEW_CLOUD_SPEECH_S, self._preview_spacing()) or (
             new_speech >= _LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S
             and pause >= _LIVE_PREVIEW_CLOUD_PAUSE_S
         )
@@ -1045,7 +1052,7 @@ class Take:
         await ahead.settled.wait()
         if self._cancelled or not ahead.read or ahead.lost or ahead.start != self._piece_start:
             return
-        after = self._mapper.speech_between(ahead.end, total)
+        after = self._mapper.ending_speech(ahead.end, total)
         if ahead.in_gap and after < _NOTHING_AFTER_S:
             # Nothing was said after it: the reading is the piece.
             ahead.end = total
@@ -1062,7 +1069,7 @@ class Take:
         last = self._pieces[-1]
         if not last.kept or last.end != self._piece_start:
             return
-        tail = self._mapper.speech_between(self._piece_start, total)
+        tail = self._mapper.ending_speech(self._piece_start, total)
         if _NOTHING_AFTER_S <= tail < _TAIL_ALONE_MIN_S:
             self._pieces.pop()
             self._piece_start = last.start

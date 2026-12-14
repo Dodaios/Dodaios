@@ -4,13 +4,18 @@ let latest = 0;
 let updatedAt = -Infinity;
 let peak = 0;
 let peakAt = -Infinity;
+let history: number[] = [];
 
 export function clearDictationLevel(): void {
   latest = peak = 0;
   updatedAt = peakAt = -Infinity;
+  history = [];
 }
 
-export function setDictationLevel(input: number, now = performance.now()): void {
+export function setDictationLevel(input: number, now = performance.now(), frames?: unknown): void {
+  history = Array.isArray(frames) && frames.length <= 125 &&
+    frames.every((height) => Number.isInteger(height) && height >= 0 && height <= 255)
+    ? frames : [];
   latest = input;
   updatedAt = now;
   // A short consonant and the following silence may arrive in the same paint.
@@ -18,6 +23,18 @@ export function setDictationLevel(input: number, now = performance.now()): void 
     peak = input;
     peakAt = now;
   }
+}
+
+/** Rebuild the recorded history in one paint, regardless of skipped frames. */
+export function sampleDictationHistory(bars: Float32Array, now: number): boolean {
+  if (!history.length) return false;
+  bars.fill(0);
+  const lag = Math.max(0, Math.floor((now - updatedAt) / 32));
+  const start = bars.length - history.length - lag;
+  for (let i = Math.max(0, -start); i < history.length; i++) {
+    bars[start + i] = history[i]! / 255;
+  }
+  return true;
 }
 
 export function readDictationLevel(now: number): number {

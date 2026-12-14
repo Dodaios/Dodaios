@@ -7,12 +7,16 @@ import { translate } from "@/i18n";
 
 let legacyDictation = false;
 
-export function handleDictationLevel(input: number): void {
+export function handleDictationLevel(input: number, history?: unknown): void {
   // A settings view can rejoin an existing recording after reconnect.
-  setDictationLevel(input);
+  setDictationLevel(input, performance.now(), history);
   // Older desktops lack the first-frame event. Only an actual input
   // sample (or a transcript below) can confirm capture on those hosts.
-  if (legacyDictation && input > 0 && useEventStore.getState().dictationCapture === "starting") {
+  // The meter travels independently from the event bus. Its first native
+  // dictation window is also evidence of capture if Ready is still queued.
+  const measured = Array.isArray(history) && history.length > 0;
+  if ((measured || (legacyDictation && input > 0)) &&
+      useEventStore.getState().dictationCapture === "starting") {
     useEventStore.setState({ dictationCapture: "recording" });
   }
 }
@@ -20,11 +24,12 @@ export function handleDictationLevel(input: number): void {
 export function handleDictationLifecycle(env: { event_name: string; payload: unknown }): void {
   if (env.event_name === "DictationStarted") {
     legacyDictation = (env.payload as { capture_pending?: boolean }).capture_pending !== true;
+    if (useEventStore.getState().dictationCapture === "recording") return;
     clearDictationLevel();
     useEventStore.setState({ dictationCapture: "starting" });
   }
   if (env.event_name === "DictationCaptureReady") {
-    clearDictationLevel();
+    if (useEventStore.getState().dictationCapture !== "recording") clearDictationLevel();
     useEventStore.setState({ dictationCapture: "recording" });
   }
 

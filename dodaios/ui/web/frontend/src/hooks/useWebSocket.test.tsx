@@ -353,6 +353,19 @@ describe("useWebSocket VoiceBootStatus handling", () => {
       expect(voiceInputLevelRef.current).toBe(0);
       for (let ms = 64; ms < 500; ms += 32) draw(now + ms);
       expect(draw(now + 512)).toBe(2);
+      // Three seconds without a paint or socket delivery. A whole measured
+      // burst, including its end, must survive in the first recovered frame.
+      const calls = context.mock.results[0]!.value as unknown as CanvasRenderingContext2D;
+      const bar = vi.spyOn(calls, "roundRect");
+      const history = [...Array(80).fill(160), ...Array(12).fill(0)];
+      const clock = vi.spyOn(performance, "now").mockReturnValue(now + 3500);
+      try {
+        ws.deliver({ type: "audio.level", input: 0, dictation_levels: history });
+        expect(draw(now + 3500)).toBe(2);
+        expect(bar.mock.calls.filter(([, , , h]) => h > 8).length).toBeGreaterThan(15);
+      } finally {
+        clock.mockRestore();
+      }
       emit("DictationTranscript", { is_final: false, text: "first" });
       expect(box.value).toBe("draft first");
       fireEvent.click(screen.getByTestId("dictation-stop"));

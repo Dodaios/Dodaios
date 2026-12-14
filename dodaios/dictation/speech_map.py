@@ -370,6 +370,12 @@ class SpeechMapper:
         last = min(len(self._live), -(-end // _FRAME))
         return sum(self._live[first:last]) * _FRAME / SAMPLE_RATE
 
+    def ending_speech(self, start: int, end: int) -> float:
+        """Check the final map before reusing a reading made during a pause."""
+        first = max(0, start // _FRAME)
+        flags, _ = self._flags()
+        return float(flags[first : -(-end // _FRAME)].sum()) * _FRAME / SAMPLE_RATE
+
     def _flags(self) -> tuple[np.ndarray, str]:
         levels = np.asarray(self._levels, dtype=np.float32)
         probabilities = np.asarray(self._probabilities, dtype=np.float32)
@@ -387,7 +393,15 @@ class SpeechMapper:
         # with; it is then kept whole rather than cut on a guess.
         if threshold >= peak:
             threshold = peak * _ENERGY_PEAK_SHARE
-        return levels >= threshold, "energy"
+        flags = levels >= threshold
+        # A loud earlier syllable must not set the gate for a soft ending.
+        # Recover sustained sound above room tone after established speech.
+        # The span builder still rejects isolated clicks and short noise.
+        if flags.any():
+            last = int(np.flatnonzero(flags)[-1]) + 1
+            quiet_gate = max(_ENERGY_ABSOLUTE_MIN, floor * _ENERGY_FLOOR_FACTOR)
+            flags[last:] = levels[last:] >= quiet_gate
+        return flags, "energy"
 
     def map(self, start: int = 0, end: int | None = None) -> SpeechMap:
         """The speech between two sample offsets, relative to ``start``."""

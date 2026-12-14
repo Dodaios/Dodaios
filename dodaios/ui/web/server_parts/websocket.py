@@ -364,6 +364,8 @@ class WebSocketMixin(_HostBase):
         return ws
 
     def _schedule_mic_level_drain(self) -> None:
+        from dodaios.audio import mic_level
+
         inp = getattr(self, "_mic_level_latest", 0.0)
         out = getattr(self, "_tts_level_latest", 0.0)
         last_inp, last_out = getattr(self, "_mic_level_last_sent", (0.0, 0.0))
@@ -377,6 +379,7 @@ class WebSocketMixin(_HostBase):
             and not keepalive_due
             and abs(inp - last_inp) < _AUDIO_LEVEL_MIN_DELTA
             and abs(out - last_out) < _AUDIO_LEVEL_MIN_DELTA
+            and not mic_level.dictation_active()
         ):
             return
         self._mic_level_revision += 1
@@ -406,6 +409,8 @@ class WebSocketMixin(_HostBase):
 
     async def _drain_mic_levels(self) -> None:
         """Preserve short peaks between sends (up to 30 Hz, 0 Hz at idle)."""
+        from dodaios.audio import mic_level
+
         sent_revision = -1
         try:
             while self._mic_level_sessions and sent_revision != self._mic_level_revision:
@@ -428,11 +433,14 @@ class WebSocketMixin(_HostBase):
                 if inp == 0.0 and out == 0.0 and last_inp == 0.0 and last_out == 0.0:
                     break
                 # Direct wire dict matches WSAudioLevel without 30 Hz Pydantic allocs.
-                frame = {
+                frame: dict[str, Any] = {
                     "type": "audio.level",
                     "input": round(inp, 4),
                     "output": round(out, 4),
                 }
+                history = mic_level.dictation_levels()
+                if history:
+                    frame["dictation_levels"] = history
                 encoded = dumps_ws_json(frame)
                 self._mic_level_last_sent = (inp, out)
                 self._mic_level_last_sent_at = time.monotonic()

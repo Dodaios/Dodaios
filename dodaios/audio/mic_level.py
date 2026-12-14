@@ -22,11 +22,36 @@ from __future__ import annotations
 import logging
 import math
 import threading
+from collections import deque
 from collections.abc import Callable
 
 _log = logging.getLogger("dodaios.audio.mic_level")
 _lock = threading.Lock()
 _subscribers: list[Callable[[float], None]] = []
+# Four seconds of display heights, never PCM. A busy renderer or socket
+# can recover the intervening syllables on its next successful update.
+_dictation_levels: deque[int] = deque(maxlen=125)
+
+
+def publish_dictation(level: float) -> None:
+    with _lock:
+        _dictation_levels.append(round(level * 255))
+    publish(level)
+
+
+def dictation_active() -> bool:
+    return bool(_dictation_levels)
+
+
+def dictation_levels() -> list[int]:
+    with _lock:
+        return list(_dictation_levels)
+
+
+def end_dictation() -> None:
+    with _lock:
+        _dictation_levels.clear()
+    publish(0.0)
 
 # The adaptive floor prevents room noise from animating the meter. The visual
 # range below spans roughly -72 dBFS to -12 dBFS after gating. A logarithmic
@@ -192,5 +217,6 @@ def reset_for_tests() -> None:
     global _external_owner
     with _lock:
         _subscribers.clear()
+        _dictation_levels.clear()
         _external_owner = None
     _norm.reset()
