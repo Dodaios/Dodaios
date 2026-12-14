@@ -4,8 +4,8 @@
 This is the engine behind both halves of agent integration:
 
 * the **merge train** (``.github/workflows/merge-train.yml`` -> ``plan``,
-  ``merge``, ``resolve``, ``finish``, ``apply``) that keeps every open agent
-  pull request free of conflicts with main and hands the green ones to
+  ``merge``, ``resolve``, ``finish``, ``apply``) that keeps approved agent
+  pull requests free of conflicts with main and hands the green ones to
   main's merge queue, and
 * ``scripts/agent_land.py``, which a coding agent runs locally before it
   pushes.
@@ -67,7 +67,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import merge_freeze  # noqa: E402
+from scripts.ci import merge_freeze, pr_checks  # noqa: E402
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 FRONTEND = "dodaios/ui/web/frontend"
@@ -687,11 +687,18 @@ _ENQUEUE = (
 
 
 def gh_json(*args: str) -> object:
+    # Apply uses the workflow token for reads. The merge app can enqueue
+    # but does not need permission to read checks or commit statuses.
+    env = os.environ.copy()
+    if read_token := env.pop("TRAIN_READ_TOKEN", ""):
+        env["GH_TOKEN"] = read_token
     out = subprocess.run(  # noqa: S603
         ["gh", *args],  # noqa: S607
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
+        creationflags=_NO_WINDOW,
         check=True,
     ).stdout
     return json.loads(out or "null")
@@ -703,13 +710,64 @@ def gh(*args: str) -> int:
 
 
 def eligible(pr: dict) -> bool:
-    """A pull request rides the merge train only after explicit opt-in (`auto-merge`)."""
+    """A label selects candidates. Only a verified head can ride the train."""
     labels = {label["name"] for label in pr.get("labels", [])}
     if pr.get("isDraft") or pr.get("baseRefName") != "main" or labels & OPT_OUT_LABELS:
         return False
     if pr.get("isCrossRepository"):
         return False  # a fork's code never runs with this workflow's write token
-    return OPT_IN_LABEL in labels
+    return OPT_IN_LABEL in labels and AWAITING_APPROVAL_LABEL not in labels
+
+
+def preview_context(number: int) -> str:
+    """The approval belongs to one PR, even if branches share a commit."""
+    return f"Local preview / PR #{number}"
+
+
+def preview_approved(
+    fetch: Callable[[list[str]], object], repo: str, number: int, sha: str
+) -> bool:
+    """Only --approve posts this status after the local preview and all checks pass."""
+    data = fetch(["api", f"repos/{repo}/commits/{sha}/status?per_page=100"])
+    if not isinstance(data, dict) or data.get("sha") != sha:
+        return False
+    # The combined status endpoint returns the latest status of each context.
+    statuses = data.get("statuses")
+    if not isinstance(statuses, list):
+        return False
+    states = [
+        item.get("state")
+        for item in statuses
+        if isinstance(item, dict) and item.get("context") == preview_context(number)
+    ]
+    return states == ["success"]
+
+
+def _read(args: list[str]) -> object:
+    return _try_json(*args)
+
+
+def _still_approved(repo: str, number: int, sha: str) -> bool:
+    """Recheck opt-in after the potentially long integration job."""
+    pr = _try_json(
+        "pr",
+        "view",
+        str(number),
+        "--repo",
+        repo,
+        "--json",
+        "number,state,headRefOid,isDraft,isCrossRepository,baseRefName,labels",
+    )
+    return (
+        isinstance(pr, dict)
+        and pr.get("number") == number
+        and pr.get("state") == "OPEN"
+        and pr.get("headRefOid") == sha
+        and pr.get("isCrossRepository") is False
+        and pr.get("isDraft") is False
+        and eligible(pr)
+        and preview_approved(_read, repo, number, sha)
+    )
 
 
 _ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
@@ -721,8 +779,8 @@ def run_state(runs: list[dict]) -> tuple[str, int | None]:
 
     Only ``pull_request`` runs count: GitHub attaches the `CI gate` check of a
     workflow_dispatch run to the commit but NOT to the pull request, so branch
-    protection never sees it. A pull_request run triggered by the train's own
-    GITHUB_TOKEN push parks in ``action_required``; the train approves it.
+    protection never sees it. An ``action_required`` run can be approved
+    by the train only on a head that already has local preview approval.
 
     Read from the workflow RUNS, not the `CI gate` check: the gate is the last
     job, so a running CI has no gate check yet.
@@ -741,7 +799,9 @@ def run_state(runs: list[dict]) -> tuple[str, int | None]:
         return "success", run_id
     if conclusion == "action_required":
         return "approve", run_id
-    if conclusion in ("cancelled", "stale", "skipped", "neutral", None):
+    # A single cancellation retry is enough. Never loop on an unchanged
+    # skipped draft, a failed run or a second cancellation.
+    if conclusion == "cancelled" and latest.get("run_attempt") == 1:
         return "rerun", run_id
     return "failure", run_id
 
@@ -1028,12 +1088,12 @@ def watch_verdict(
         and idle_minutes >= GREEN_IDLE_MINUTES
     ):
         if action == "held":
-            step = (
-                "Push a fix for what failed in the merge queue (or re-add the pull "
-                "request to the queue by hand if it was a flake)."
-            )
+            step = "Push a fix for what failed in the merge queue and verify the new local preview."
         else:
-            step = f"Request auto-merge: `gh pr merge {number} --auto --squash`."
+            step = (
+                f"Verify PR #{number} with `python scripts/agent_land.py`. "
+                "Run it with `--approve` only after explicit approval of that preview."
+            )
         return {
             "reason": "green-idle",
             "why": f"its CI has been green for {idle_minutes:.0f} min, but it is neither "
@@ -1280,9 +1340,20 @@ def plan(repo: str, max_updates: int, now: datetime | None = None) -> dict[str, 
     landing = False
     for pr in order:
         number, branch, sha = pr["number"], pr["headRefName"], pr["headRefOid"]
+        if not preview_approved(_read, repo, number, sha):
+            print(f"[train] #{number}: no verified preview approval for {sha}; waiting")
+            continue
         git("fetch", "--quiet", "origin", branch, check=False)
         behind = git("merge-base", "--is-ancestor", main_sha, sha, check=False).returncode != 0
-        runs = gate_runs(repo, sha)
+        runs = [
+            run
+            for run in gate_runs(repo, sha)
+            if run.get("head_sha") == sha
+            and any(
+                link.get("number") == number and (link.get("head") or {}).get("sha") == sha
+                for link in run.get("pull_requests") or []
+            )
+        ]
         state, run_id = run_state(runs)
         mergeable = pr.get("mergeable") or ""
         action = decide(
@@ -1297,6 +1368,10 @@ def plan(repo: str, max_updates: int, now: datetime | None = None) -> dict[str, 
         if action == "merge" and freeze:
             # Updates, approvals and reruns go on; nothing else lands.
             action, note = "frozen", merge_freeze.describe(freeze)
+        if action == "merge":
+            result = pr_checks.inspect_pr(_read, repo, number, sha)
+            if result.state != "green":
+                action, note, state = "wait", result.reason, "unverified"
         if action == "merge" and queued is None:
             if landing:
                 action, note = (
@@ -1655,6 +1730,10 @@ def apply_update(
             _report_once(entry, repo, _WORKFLOWS_BODY, dry_run)
             return "update needs the `workflows` permission (main changed .github/workflows)"
         return "update rejected (the branch moved); retry next tick"
+    # Withdraw the old label so the agent can publish and test a fresh preview.
+    # Even if the edit fails, the new SHA has no approval status.
+    if gh("pr", "edit", str(number), "--repo", repo, "--remove-label", OPT_IN_LABEL):
+        print(f"[train] #{number}: remove the old {OPT_IN_LABEL} label before landing again")
     gh("pr", "edit", str(number), "--repo", repo, "--remove-label", "needs-rebase")
     ai = _names(state.get("ai_resolved"))
     if ai:
@@ -1667,13 +1746,11 @@ def apply_update(
             repo,
             "--body",
             f"Merge train: conflicts in {listing} were resolved by the configured AI "
-            "resolver. CI re-runs on the result before anything lands; please skim them.",
+            "resolver. Verify the new local preview and obtain fresh approval before merging.",
         )
-    # A GITHUB_TOKEN push parks the pull_request run in action_required; the
-    # next tick approves it (a dispatched run would never reach the PR).
     resolved = state.get("resolved")
     count = len(resolved) if isinstance(resolved, list) else 0
-    return f"updated with main ({count} conflicts auto-resolved)"
+    return f"updated with main ({count} conflicts auto-resolved); preview and approve the new head"
 
 
 class _Labels:
@@ -1770,6 +1847,16 @@ def apply(root: Path, data: dict, dry_run: bool, token_is_bot: bool) -> int:
         number, action, run_id = entry["number"], entry["action"], entry.get("run_id")
         moved = False  # this tick pushed, enqueued or merged it: not stuck
         verdict = entry.get("watch")
+        can_merge = action == "merge" and not (data.get("queue") and token_is_bot)
+        if not dry_run and (can_merge or action in ("approve", "rerun")):
+            if not _still_approved(repo, number, entry["head"]):
+                summary.append(f"#{number}: could not confirm approval for the planned head")
+                continue
+            if can_merge:
+                result = pr_checks.inspect_pr(_read, repo, number, entry["head"])
+                if result.state != "green":
+                    summary.append(f"#{number}: waiting ({result.reason})")
+                    continue
         if action == "update":
             try:
                 outcome = apply_update(root, data, entry, dry_run)
@@ -1789,7 +1876,7 @@ def apply(root: Path, data: dict, dry_run: bool, token_is_bot: bool) -> int:
             # it would wait in the queue until the timeout and block the rest.
             summary.append(
                 f"#{number}: green, not enqueued - the merge queue needs the merge bot "
-                "token (MERGE_APP_ID); add it to the queue by hand meanwhile"
+                "token (MERGE_APP_ID); use the approved local landing command"
             )
         elif action == "merge" and data.get("queue"):
             if dry_run:

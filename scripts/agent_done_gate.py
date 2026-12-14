@@ -1,31 +1,21 @@
 #!/usr/bin/env python3
 """Agent done gate: a coding agent may end its turn only when its work has landed.
 
-Every coding CLI's Stop hook calls this script (Claude Code, Codex, Kimi CLI,
-OpenCode; see ``docs/agent-done-gate.md``). It answers with one verdict:
+Each Stop hook calls this script (see ``docs/agent-done-gate.md``).
 
-    DONE   the work is ready: either integrated into local main + pushed for
-           parallel CI while awaiting approval, or (once approved) merged on
-           main with green main CI and local main resynced
-    NONE   this session has no branch work to land (research, chat)
-    HOLD   the PR is a draft / opted out, or the user put the branch on hold
-    WAIT   approved PR's CI is running, queued, merge freeze, or main CI running
-    FIX    something only the agent can fix: uncommitted tracked changes,
-           unpushed commits, branch missing from local main, or (once approved)
-           red checks, conflicts, missing auto-merge, red main CI
-    STUCK  WAIT or FIX did not move within the budget; stop and report
+    DONE   green PR verified on local main for testing, or approved merge
+           verified on main and locally
+    NONE   no branch work to land
+    HOLD   on hold, opted out, or landed locally with GitHub paused
+    WAIT   checks pending or unavailable, merge queue or freeze
+    FIX    repair a failure before handing off
+    STUCK  the budget ran out or the gate crashed. Report the blocker.
 
-DONE means all of:
-    D1 no uncommitted tracked changes in the branch's worktree
-    D2 every local commit of the branch is on the remote
-    D3 the branch's pull request is merged into main
-    D4 the main CI workflows are green for the merge commit (or a later main
-       commit that contains it)
-    D5 the local main checkout contains the merge commit (the gate
-       fast-forwards it; a checkout with local edits is left alone and noted)
-    D6 every issue the pull request fixes is closed. An open PR that names an
-       open issue must say whether it fixes it (``Fixes #<n>``, which closes
-       the issue on merge) or only refers to it (``Refs #<n>``)
+A clean worktree (D1) and a pushed commit (D2) are necessary. Until the
+person approves a merge, require the exact PR head, green GitHub checks
+(D4) and that head on local main (D5). On approval, follow the PR to
+merge (D3), check CI on main (D4), sync local main (D5) and check that
+fixed issues closed (D6). A draft label never proves CI or approves a merge.
 
 Which branches belong to a session: the branch checked out in the hook's
 ``cwd`` plus every branch the session created or pushed, read from the
@@ -41,8 +31,8 @@ Usage::
     python scripts/agent_done_gate.py --release
     python scripts/agent_done_gate.py --hook claude|codex|kimi < hook.json
 
-Exit codes: 0 = may stop, 3 = must continue (WAIT/FIX). A crash of the gate
-itself exits 0 with a warning: a broken gate must never trap a session.
+Exit codes: 0 = DONE, NONE or HOLD, 3 = continue (WAIT/FIX), 4 = STUCK.
+The hook protocols express permission to stop separately from success.
 
 stdlib + ``git`` + ``gh`` only; Windows, macOS and Linux.
 """
@@ -141,7 +131,8 @@ if __name__ == "__main__" and sys.version_info < MIN_PYTHON:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import local_main, merge_freeze  # noqa: E402
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
+from scripts.ci import agent_integrate, local_main, merge_freeze, pr_checks  # noqa: E402
 
 #: ``run(cmd, cwd)`` or ``run(cmd, cwd, timeout=seconds)``.
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -154,7 +145,7 @@ GIT_WRITE_TIMEOUT_S = 30 * 60.0
 
 MAY_STOP = ("DONE", "NONE", "HOLD", "STUCK")
 MUST_CONTINUE = ("WAIT", "FIX")
-EXIT_STOP, EXIT_CONTINUE = 0, 3
+EXIT_STOP, EXIT_CONTINUE, EXIT_STUCK = 0, 3, 4
 # Worst first: the session's verdict is the worst over its branches.
 SEVERITY = {"FIX": 5, "WAIT": 4, "STUCK": 3, "HOLD": 2, "DONE": 1, "NONE": 0}
 
@@ -164,9 +155,8 @@ AWAITING_APPROVAL_LABEL = "awaiting-approval"
 CONFIG_PATH = ".github/agent-done-gate.json"
 DEFAULT_CONFIG: dict[str, object] = {
     "base": "main",
-    # Empty = every check / every push workflow counts.
-    "required_checks": [],
-    "main_workflows": [],
+    "required_checks": ["CI gate", "CodeQL"],
+    "main_workflows": [".github/workflows/ci.yml"],
     "wait_budget_hours": 3.0,
     "fix_budget_blocks": 8,
     "hook_wait_seconds": 480,
@@ -182,10 +172,8 @@ def is_local_only(ctx: Ctx) -> bool:
     """True when the repository is in local-only mode (GitHub paused)."""
     return (ctx.git_out("config", "--bool", LOCAL_ONLY_KEY) or "").lower() == "true"
 
-_FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}
-_PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
 _RUN_ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
-_RUN_OK = {"success", "neutral", "skipped"}
 
 # Commands that create or publish a branch. Matched only inside command
 # strings of the transcript, never inside tool output.
@@ -208,7 +196,7 @@ _MAX_ISSUE_LOOKUPS = 10
 
 
 class GateError(Exception):
-    """A fact could not be read; the gate fails open."""
+    """An unavailable fact blocks the verdict until the next poll."""
 
 
 # --------------------------------------------------------------------------
@@ -229,6 +217,7 @@ def default_runner(
             errors="replace",
             check=False,
             timeout=timeout,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return subprocess.CompletedProcess(cmd, 127, "", str(exc))
@@ -343,7 +332,9 @@ def is_ancestor(ctx: Ctx, older: str, newer: str, cwd: Path | None = None) -> bo
 def _command_strings(node: object, inside: bool = False):  # noqa: ANN202
     if isinstance(node, dict):
         for key, value in node.items():
-            yield from _command_strings(value, inside or key in _COMMAND_KEYS)
+            # Some runners pass a shell tool's program as a raw input string.
+            tool_input = key == "input" and node.get("type") == "custom_tool_call"
+            yield from _command_strings(value, inside or key in _COMMAND_KEYS or tool_input)
     elif isinstance(node, list):
         for value in node:
             yield from _command_strings(value, inside)
@@ -424,33 +415,6 @@ def read_hold(ctx: Ctx, branch: str) -> str | None:
 # --------------------------------------------------------------------------
 
 
-def classify_checks(rollup: list[dict], required: list[str]) -> tuple[list[str], list[str], bool]:
-    """(failed names, pending names, every required check present and passed)."""
-    failed: list[str] = []
-    pending: list[str] = []
-    seen: dict[str, str] = {}
-    for check in rollup or []:
-        name = str(check.get("name") or check.get("context") or "?")
-        state = str(check.get("conclusion") or check.get("state") or "").upper()
-        status = str(check.get("status") or "").upper()
-        if status and status != "COMPLETED" and state not in _FAILED | _PASSED:
-            pending.append(name)
-            seen[name] = "pending"
-        elif state in _FAILED:
-            failed.append(name)
-            seen[name] = "failed"
-        elif state in _PASSED:
-            seen[name] = "passed"
-        else:
-            pending.append(name)
-            seen[name] = "pending"
-    if required:
-        green = all(seen.get(name) == "passed" for name in required)
-    else:
-        green = bool(seen) and not failed and not pending
-    return failed, pending, green
-
-
 def own_changes(porcelain: str, ignored: list[str]) -> tuple[list[str], list[str]]:
     """(tracked, untracked) changed paths from ``git status --porcelain``.
 
@@ -469,30 +433,13 @@ def own_changes(porcelain: str, ignored: list[str]) -> tuple[list[str], list[str
     return tracked, untracked
 
 
-def parked_run(ctx: Ctx, sha: str) -> int | None:
-    """A run of this repository's own pull request that waits for approval.
-
-    The listing by head commit also holds the runs of a fork's pull request
-    that points at the same commit; those are never the agent's to approve.
-    """
-    data = ctx.gh_json_soft(["api", f"repos/{ctx.repo}/actions/runs?head_sha={sha}&per_page=30"])
-    runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
-    for run in runs:
-        if not isinstance(run, dict) or run.get("conclusion") != "action_required":
-            continue
-        origin = str((run.get("head_repository") or {}).get("full_name") or "")
-        if origin.casefold() == ctx.repo.casefold():
-            return int(run.get("id") or 0) or None
-    return None
-
-
 def in_merge_queue(ctx: Ctx, number: int) -> bool:
     owner, name = ctx.repo.split("/", 1)
     query = (
         "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n)"
         "{pullRequest(number:$p){mergeQueueEntry{state}}}}"
     )
-    data = ctx.gh_json_soft(
+    data = ctx.gh_json(
         [
             "api",
             "graphql",
@@ -508,8 +455,8 @@ def in_merge_queue(ctx: Ctx, number: int) -> bool:
     )
     try:
         return bool(data["data"]["repository"]["pullRequest"]["mergeQueueEntry"])  # type: ignore[index]
-    except (KeyError, TypeError):
-        return False
+    except (KeyError, TypeError) as exc:
+        raise GateError(f"GitHub could not confirm the queue status of PR #{number}") from exc
 
 
 def main_ci_state(ctx: Ctx, sha: str) -> tuple[str, str]:
@@ -525,39 +472,34 @@ def main_ci_state(ctx: Ctx, sha: str) -> tuple[str, str]:
     runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
     if workflows:
         runs = [r for r in runs if r.get("path") in workflows or r.get("name") in workflows]
-    by_workflow: dict[str, list[dict]] = {}
-    for run in runs:
-        by_workflow.setdefault(str(run.get("path") or run.get("name")), []).append(run)
-    own = {
-        key: [r for r in group if r.get("head_sha") == sha] for key, group in by_workflow.items()
-    }
-    expected = set(workflows) if workflows else {key for key, group in own.items() if group}
+    # A previous success must not hide a newer pending, skipped or failed run.
+    by_workflow: dict[str, dict[str, dict]] = {}
+    for run in sorted(runs, key=lambda r: (r.get("created_at") or "", r.get("id") or 0)):
+        path, name = run.get("path"), run.get("name")
+        key = str(name if name in workflows else path or name)
+        by_workflow.setdefault(key, {})[str(run.get("head_sha"))] = run
+    expected = (
+        set(workflows) if workflows else {key for key, group in by_workflow.items() if sha in group}
+    )
     if not expected:
         return "pending", f"no main CI run for {sha[:10]} yet"
-    ctx.git("fetch", "--quiet", "origin", ctx.base)
     failures: list[str] = []
     pending: list[str] = []
     for key in sorted(expected):
-        group = by_workflow.get(key, [])
-        mine = sorted(own.get(key, []), key=lambda r: r.get("created_at") or "", reverse=True)
-        if any(r.get("conclusion") in _RUN_OK for r in mine):
+        group = by_workflow.get(key, {})
+        mine = group.get(sha)
+        if any(
+            run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+            and (head == sha or is_ancestor(ctx, sha, head))
+            for head, run in reversed(group.items())
+        ):
             continue
-        later_green = [
-            r
-            for r in group
-            if r.get("conclusion") in _RUN_OK
-            and r.get("head_sha") != sha
-            and is_ancestor(ctx, sha, str(r.get("head_sha")))
-        ]
-        if later_green:
-            continue
-        label = (mine[0].get("name") if mine else key) or key
-        if not mine or any(r.get("status") in _RUN_ACTIVE for r in mine):
+        label = (mine or {}).get("name") or key
+        if not mine or mine.get("status") in _RUN_ACTIVE:
             pending.append(str(label))
-        elif mine[0].get("conclusion") in ("cancelled", "skipped", None):
-            pending.append(f"{label} (cancelled; waiting for a later green main run)")
         else:
-            failures.append(f"{label}: {mine[0].get('html_url', '')}")
+            failures.append(f"{label} ({mine.get('conclusion')}): {mine.get('html_url', '')}")
     if failures:
         return "failure", "; ".join(failures)
     if pending:
@@ -604,11 +546,8 @@ def sync_local_main(ctx: Ctx, sha: str, *, merged_branch: str = "") -> tuple[boo
     """D5: make the local main contain ``sha`` (resyncing managed previews when active)."""
     base = ctx.base
     trees = worktrees(ctx)
-    if (
-        f"refs/heads/{base}"
-        and ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is None
-    ):
-        return True, f"no local {base} branch"
+    if ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is None:
+        return False, f"no local {base} branch"
     reg = local_main.load_registry(ctx.common_dir)
     managed_tip = str(reg.get("managed_tip") or "")
     tracked_branches = list(reg.get("branches") or [])
@@ -621,6 +560,8 @@ def sync_local_main(ctx: Ctx, sha: str, *, merged_branch: str = "") -> tuple[boo
             check_github=True,
             runner=_make_local_main_runner(ctx),
         )
+        if res.ok and not is_ancestor(ctx, sha, f"refs/heads/{base}"):
+            return False, f"local {base} still lacks {sha[:10]} after sync"
         return res.ok, res.message
     if is_ancestor(ctx, sha, f"refs/heads/{base}"):
         return True, ""
@@ -699,7 +640,7 @@ def undecided_issues(ctx: Ctx, pr: dict) -> list[int]:
 
 _PR_LIST_BASE_FIELDS = (
     "number,state,isDraft,labels,headRefOid,mergeCommit,mergeStateStatus,"
-    "autoMergeRequest,statusCheckRollup,title,isCrossRepository,body"
+    "autoMergeRequest,title,isCrossRepository,body"
 )
 _PR_LIST_FIELDS = f"{_PR_LIST_BASE_FIELDS},closingIssuesReferences"
 
@@ -713,6 +654,8 @@ def _list_branch_prs(ctx: Ctx, branch: str) -> object:
         ctx.repo,
         "--head",
         branch,
+        "--base",
+        ctx.base,
         "--state",
         "all",
         "--limit",
@@ -727,81 +670,89 @@ def _list_branch_prs(ctx: Ctx, branch: str) -> object:
         raise
 
 
-def _is_approved_pr(ctx: Ctx, pr: dict, labels: set[str], number: int) -> bool:
-    """True once ready and approved for merge (``auto-merge``, autoMergeRequest, or queued)."""
+def _approval_state(ctx: Ctx, pr: dict, number: int, head: str) -> str:
+    """A label can survive a push. Only approval for this revision counts."""
     if pr.get("isDraft"):
-        return False
-    if AUTO_MERGE_LABEL in labels or pr.get("autoMergeRequest") is not None:
-        return True
-    return in_merge_queue(ctx, number)
+        return "review"
+    if pr.get("autoMergeRequest") is not None or in_merge_queue(ctx, number):
+        return "merging"
+    labels = {str(label.get("name")) for label in pr.get("labels") or []}
+    if AUTO_MERGE_LABEL in labels and agent_integrate.preview_approved(
+        ctx.gh_json, ctx.repo, number, head
+    ):
+        return "approved"
+    return "review"
 
 
-def _evaluate_awaiting_approval(
-    ctx: Ctx,
-    *,
-    branch: str,
-    local: str,
-    place: str,
-    number: int,
-    pr: dict,
-    checks: dict[str, bool],
-    loose: str,
-) -> Verdict:
-    """Fast handoff for an open PR that has not been approved for merge yet."""
-    base = ctx.base
-    has_local_base = (
-        ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is not None
+def _evaluate_open_pr(ctx: Ctx, pr: dict, verdict: Verdict, place: str, loose: str) -> Verdict:
+    """Verify CI before requesting either local testing or queue progress."""
+    number = int(pr["number"])
+    branch, local = verdict.branch, verdict.sha
+    checks = verdict.checks
+    checks["D4"] = False
+    if pr.get("mergeStateStatus") == "DIRTY":
+        verdict.verdict, verdict.reason = "FIX", f"PR #{number} conflicts with {ctx.base}"
+        verdict.next = f"Run `{LAND_HINT}` in {place} and resolve conflicts."
+        return verdict
+
+    proof = pr_checks.inspect_pr(
+        ctx.gh_json_soft, ctx.repo, number, local, required=ctx.config.get("required_checks") or []
     )
-    integrated = (not has_local_base) or is_ancestor(ctx, local, f"refs/heads/{base}")
-    checks["D5"] = integrated
-    if not integrated:
-        return Verdict(
-            "FIX",
-            f"PR #{number} is open, but {branch} is not integrated into local {base}",
-            next=f"Integrate into local {base} and push: run `{LAND_HINT}` in {place}.",
-            branch=branch,
-            pr=number,
-            checks=checks,
+    if proof.state != "green":
+        verdict.reason = f"PR #{number} at {local[:10]}: {proof.reason}"
+        if proof.state == "failed":
+            verdict.verdict = "FIX"
+            verdict.next = (
+                f"Inspect `gh pr checks {number}`. Diagnose the failure, fix it on {branch} "
+                f"and publish the correction with `{LAND_HINT}`. Do not retry an unchanged failure."
+            )
+        else:
+            verdict.next = f"Wait for verifiable GitHub results: `{GATE_HINT} --wait`."
+        return verdict
+
+    checks["D4"] = True
+    approval = _approval_state(ctx, pr, number, local)
+    if approval != "review":
+        labels = {str(label.get("name")) for label in pr.get("labels") or []}
+        freeze = None if merge_freeze.FREEZE_LABEL in labels else ctx.freeze(exempt=number)
+        if freeze is not None:
+            verdict.reason = f"PR #{number} is green; {merge_freeze.describe(freeze)}"
+            verdict.next = f"Do not request auto-merge yet. Wait: `{GATE_HINT} --wait`."
+        elif approval == "approved":
+            verdict.reason = f"PR #{number} is approved and waiting for merge train admission"
+            verdict.next = f"Wait for the merge train with `{GATE_HINT} --wait`."
+        else:
+            verdict.reason = f"PR #{number} is green and on its way into the merge queue"
+            verdict.next = f"Wait for the merge: `{GATE_HINT} --wait`."
+        return verdict
+
+    # A follow-up commit can arrive while GitHub is being queried.
+    if ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}") != local:
+        checks["D2"] = False
+        verdict.verdict, verdict.reason = "FIX", f"{branch} changed during verification"
+        verdict.next = f"Check the new revision and run `{LAND_HINT}` in {place}."
+        return verdict
+    preview = local_main.verify_preview(
+        branch, local, proof.base_sha, ctx.cwd, number=number, runner=_make_local_main_runner(ctx)
+    )
+    checks["D5"] = preview.ok
+    if not preview.ok:
+        verdict.verdict = "FIX"
+        verdict.reason = f"PR #{number} needs a local {ctx.base} preview. {preview.message}"
+        verdict.next = (
+            f"Run `{LAND_HINT} --resume` in {place} for a locally checked head. "
+            f"If this revision has no local checks, run `{LAND_HINT}`."
         )
-    required = [str(name) for name in ctx.config.get("required_checks") or []]
-    failed, _pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
-    merge_state = str(pr.get("mergeStateStatus") or "")
-    notes: list[str] = []
-    if pr.get("isDraft"):
-        ci_note = "draft, CI starts on approval"
-        hint_github = f"mark Ready + `{AUTO_MERGE_LABEL}` on GitHub"
-    elif failed:
-        ci_note = f"CI red: {', '.join(failed[:3])}"
-        notes.append(
-            f"PR #{number} has failing CI checks ({', '.join(failed)}); fix before approving"
-        )
-        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
-    elif green:
-        ci_note = "CI green"
-        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
-    else:
-        ci_note = "CI running in parallel"
-        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
-    if merge_state == "DIRTY":
-        notes.append(f"PR #{number} conflicts with {base}; run `{LAND_HINT}` to merge {base}")
-    if loose:
-        notes.append(loose)
-    prefix = "Draft PR" if pr.get("isDraft") else "PR"
-    reason = (
-        f"{prefix} #{number} updated ({ci_note}) and integrated into local {base}; "
+        return verdict
+    verdict.verdict = "DONE"
+    verdict.reason = (
+        f"PR #{number} at {local[:10]} passed GitHub checks and is on local {ctx.base}; "
         "awaiting approval"
     )
-    return Verdict(
-        "DONE",
-        reason,
-        next=f"Approve when tested: `{LAND_HINT} --approve` (or {hint_github}).",
-        branch=branch,
-        pr=number,
-        sha=local,
-        checks=checks,
-        notes=notes,
-        forget=False,
-    )
+    verdict.next = f"Test locally. Only after explicit merge approval run `{LAND_HINT} --approve`."
+    if loose:
+        verdict.notes.append(loose)
+    return verdict
 
 
 def evaluate_branch(
@@ -821,7 +772,9 @@ def evaluate_branch(
     if worktree is not None:
         # Not git_out: stripping would eat the leading status column.
         proc = ctx.git("status", "--porcelain", cwd=worktree)
-        status = proc.stdout if proc.returncode == 0 else ""
+        if proc.returncode != 0:
+            return Verdict("FIX", f"could not check git status in {worktree}", branch=branch)
+        status = proc.stdout
         ignored = [str(glob) for glob in ctx.config.get("ignore_dirty") or []]
         tracked, untracked = own_changes(status, ignored)
         if tracked:
@@ -851,39 +804,38 @@ def evaluate_branch(
                 branch=branch,
                 checks=checks,
             )
-        ahead_local = int(
-            ctx.git_out("rev-list", "--count", f"refs/heads/{base}..refs/heads/{branch}") or 0
-        )
-        if ahead_local > 0:
+        checks["D5"] = base in worktrees(ctx) and is_ancestor(ctx, local, f"refs/heads/{base}")
+        if not checks["D5"]:
             return Verdict(
                 "FIX",
-                f"branch {branch}{where} has {ahead_local} commit(s) not landed on local {base}",
+                f"branch {branch}{where} has not landed on local {base}",
                 next=f"Land locally onto {base}: run `{LAND_HINT}` in {place}.",
                 branch=branch,
                 checks=checks,
             )
-        checks["D5"] = True
-        done = Verdict(
-            "DONE",
-            f"branch {branch} landed locally on {base} (local-only mode)",
+        return Verdict(
+            "HOLD",
+            f"branch {branch} landed on local {base} in local-only mode; GitHub checks unverified",
+            next=f"Once GitHub is restored, run `{LAND_HINT}` in {place} before handoff.",
             branch=branch,
             sha=local,
             checks=checks,
-            forget=True,
+            notes=[loose] if loose else [],
         )
-        if loose:
-            done.notes.append(loose)
-        return done
-    ahead = int(ctx.git_out("rev-list", "--count", f"origin/{base}..refs/heads/{branch}") or 0)
     listed = _list_branch_prs(ctx, branch)
     # A fork's PR can share the branch name; only this repository's own count.
-    candidates = listed if isinstance(listed, list) else []
-    own = [p for p in candidates if not p.get("isCrossRepository")]
+    if not isinstance(listed, list):
+        raise GateError(f"GitHub did not return PRs for {branch}")
+    own = [p for p in listed if p.get("isCrossRepository") is False]
     prs = sorted(own, key=lambda p: -int(p.get("number", 0)))
     pr = prs[0] if prs else None
     checks = {"D1": not dirty}
 
     if pr is None:
+        count = ctx.git_out("rev-list", "--count", f"origin/{base}..refs/heads/{branch}")
+        if count is None:
+            raise GateError(f"could not compare {branch} to origin/{base}")
+        ahead = int(count)
         if ahead == 0 and not dirty:
             idle = Verdict("NONE", f"branch {branch} has nothing to land", branch=branch)
             if loose:
@@ -906,7 +858,7 @@ def evaluate_branch(
     head = str(pr.get("headRefOid") or "")
     labels = {str(label.get("name")) for label in pr.get("labels") or []}
     state = str(pr.get("state") or "")
-    verdict = Verdict("WAIT", "", branch=branch, pr=number, checks=checks)
+    verdict = Verdict("WAIT", "", branch=branch, pr=number, sha=local, checks=checks)
 
     if dirty:
         verdict.verdict, verdict.reason = "FIX", f"uncommitted changes{where} (PR #{number})"
@@ -915,9 +867,9 @@ def evaluate_branch(
         )
         return verdict
 
-    # D2: the remote PR head must contain every local commit.
+    # D2: an open PR must match exactly. A later closed head may contain the work.
     pushed = local == head
-    if not pushed and head:
+    if state in ("MERGED", "CLOSED") and not pushed and head:
         if ctx.git("cat-file", "-e", f"{head}^{{commit}}").returncode != 0:
             ctx.git("fetch", "--quiet", "origin", f"pull/{number}/head")
         pushed = is_ancestor(ctx, local, head)
@@ -940,10 +892,9 @@ def evaluate_branch(
         return verdict
 
     if not pushed:
-        after = " after it merged" if state == "MERGED" else ""
         verdict.verdict = "FIX"
-        verdict.reason = f"{branch} has local commits that are not in PR #{number}{after}"
-        verdict.next = f"Push them: run `{LAND_HINT}` in {place}."
+        verdict.reason = f"local {branch} at {local[:10]} differs from PR #{number} at {head[:10]}"
+        verdict.next = f"Reconcile the revisions and run `{LAND_HINT}` in {place}."
         return verdict
 
     if state == "OPEN":
@@ -972,63 +923,10 @@ def evaluate_branch(
                 f"if it only refers to it, write `Refs #{first}` instead."
             )
             return verdict
-        if not _is_approved_pr(ctx, pr, labels, number):
-            return _evaluate_awaiting_approval(
-                ctx,
-                branch=branch,
-                local=local,
-                place=place,
-                number=number,
-                pr=pr,
-                checks=checks,
-                loose=loose,
-            )
-        required = [str(name) for name in ctx.config.get("required_checks") or []]
-        failed, pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
-        merge_state = str(pr.get("mergeStateStatus") or "")
-        freeze = None if merge_freeze.FREEZE_LABEL in labels else ctx.freeze(exempt=number)
-        if merge_state == "DIRTY":
-            verdict.verdict, verdict.reason = "FIX", f"PR #{number} conflicts with {base}"
-            verdict.next = (
-                f"Run `{LAND_HINT}` in {place}: it updates against {base} and "
-                "resolves generated files; resolve the rest yourself."
-            )
-            return verdict
-        if required and any(name in failed for name in required) or (not required and failed):
-            verdict.verdict = "FIX"
-            verdict.reason = f"PR #{number} has failing checks: {', '.join(failed)}"
-            verdict.next = (
-                f"Read the failures (`gh pr checks {number}`), fix them on {branch}, "
-                f"push with `{LAND_HINT}`."
-            )
-            return verdict
-        if not green:
-            if not pending and not failed:
-                run_id = parked_run(ctx, head)
-                if run_id:
-                    verdict.verdict = "FIX"
-                    verdict.reason = f"the CI run of PR #{number} waits for approval"
-                    approve = f"repos/{ctx.repo}/actions/runs/{run_id}/approve"
-                    verdict.next = f"Approve it: `gh api -X POST {approve}`."
-                    return verdict
-            early = f"; already failed: {', '.join(failed)}" if failed else ""
-            verdict.reason = f"CI is running on PR #{number}{early}"
-            verdict.next = f"Wait for it: `{GATE_HINT} --wait`." + (
-                " You can start fixing the failed jobs now." if failed else ""
-            )
-            return verdict
-        if freeze is not None:
-            verdict.reason = f"PR #{number} is green; {merge_freeze.describe(freeze)}"
-            verdict.next = f"Do not request auto-merge yet. Wait: `{GATE_HINT} --wait`."
-            return verdict
-        if pr.get("autoMergeRequest") is None and not in_merge_queue(ctx, number):
-            verdict.verdict = "FIX"
-            verdict.reason = f"PR #{number} is green but neither queued nor set to auto-merge"
-            verdict.next = f"Request it: `gh pr merge {number} --auto --squash`."
-            return verdict
-        verdict.reason = f"PR #{number} is green and on its way into the merge queue"
-        verdict.next = f"Wait for the merge: `{GATE_HINT} --wait`."
-        return verdict
+        return _evaluate_open_pr(ctx, pr, verdict, place, loose)
+
+    if state != "MERGED":
+        raise GateError(f"GitHub returned an unknown state for PR #{number}")
 
     # MERGED
     checks["D3"] = True
@@ -1073,6 +971,10 @@ def evaluate_branch(
         return verdict
     ok, note = sync_local_main(ctx, sha, merged_branch=branch)
     checks["D5"] = ok
+    if not ok:
+        verdict.verdict, verdict.reason = "FIX", f"PR #{number} merged but {note}"
+        verdict.next = f"Preserve local {base} edits and retry `{GATE_HINT}`."
+        return verdict
     done = Verdict(
         "DONE",
         f"PR #{number} merged, CI on {base} green for {sha[:10]}",
@@ -1135,12 +1037,24 @@ def evaluate(ctx: Ctx, transcript: Path | None = None, state: dict | None = None
     local_only = is_local_only(ctx)
     if not local_only:
         if not ctx.repo:
-            return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
-        ctx.git("fetch", "--quiet", "origin", ctx.base)
+            return Verdict("FIX", "cannot verify GitHub checks without a GitHub origin")
+        if ctx.git("fetch", "--quiet", "origin", ctx.base).returncode:
+            return Verdict("WAIT", f"could not fetch origin/{ctx.base}; GitHub checks unverified")
     trees = worktrees(ctx)
-    results = [
-        evaluate_branch(ctx, name, trees.get(name), local_only=local_only) for name in branches
-    ]
+    if not trees:
+        return Verdict("FIX", "cannot inspect the local Git worktrees")
+    results = []
+    for name in branches:
+        try:
+            result = evaluate_branch(ctx, name, trees.get(name), local_only=local_only)
+        except GateError as exc:
+            result = Verdict(
+                "WAIT",
+                f"cannot verify {name}: {exc}",
+                next=f"Retry `{GATE_HINT} --wait`.",
+                branch=name,
+            )
+        results.append(result)
     # Landed, deleted or closed branches are forgotten; an empty new branch is
     # kept, since its commits may arrive by a push the transcript never shows.
     state["branches"] = [r.branch for r in results if not r.forget]
@@ -1160,10 +1074,9 @@ def apply_budget(ctx: Ctx, verdict: Verdict, state: dict) -> Verdict:
         state.pop("budget", None)
         return verdict
     now = ctx.now()
-    if verdict.verdict == "WAIT":
-        key = "WAIT"
-    else:
-        key = "FIX:" + hashlib.sha1(verdict.reason.encode("utf-8")).hexdigest()[:12]  # noqa: S324
+    key = f"{verdict.verdict}:{verdict.branch}:{verdict.pr}:{verdict.sha}"
+    if verdict.verdict == "FIX":
+        key += ":" + hashlib.sha256(verdict.reason.encode("utf-8")).hexdigest()[:12]
     budget = state.get("budget") or {}
     if budget.get("key") != key:
         budget = {"key": key, "since": now, "blocks": 0}
@@ -1171,8 +1084,8 @@ def apply_budget(ctx: Ctx, verdict: Verdict, state: dict) -> Verdict:
     state["budget"] = budget
     wait_limit = float(ctx.config.get("wait_budget_hours", 3.0)) * 3600
     fix_limit = int(ctx.config.get("fix_budget_blocks", 8))
-    over = (key == "WAIT" and now - float(budget["since"]) > wait_limit) or (
-        key != "WAIT" and budget["blocks"] > fix_limit
+    over = (verdict.verdict == "WAIT" and now - float(budget["since"]) > wait_limit) or (
+        verdict.verdict == "FIX" and budget["blocks"] > fix_limit
     )
     if not over:
         return verdict
@@ -1222,13 +1135,10 @@ def check(
     state = load_state(ctx, session)
     verdict = evaluate(ctx, transcript, state)
     deadline = ctx.now() + wait_seconds
-    first_key = (verdict.verdict, verdict.reason)
-    poll = float(ctx.config.get("poll_seconds", 90))
+    poll = max(1.0, float(ctx.config.get("poll_seconds", 90)))
     while verdict.verdict == "WAIT" and ctx.now() + poll <= deadline:
         time.sleep(poll)
         verdict = evaluate(ctx, None, state)
-        if (verdict.verdict, verdict.reason) != first_key:
-            break
     if budget and session:
         verdict = apply_budget(ctx, verdict, state)
     # Read by the desktop app (pane status) without asking GitHub again.
@@ -1237,6 +1147,7 @@ def check(
         "reason": verdict.reason,
         "next": verdict.next,
         "pr": verdict.pr,
+        "sha": verdict.sha,
         "branch": verdict.branch,
         "cwd": str(ctx.cwd),
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -1321,9 +1232,12 @@ def main(argv: list[str] | None = None) -> int:
             wait_seconds=wait,
             budget=bool(args.hook or session),
         )
-    except Exception as exc:  # noqa: BLE001 - fail open, always
-        verdict = Verdict("NONE", f"the gate could not check ({type(exc).__name__}: {exc})")
-        verdict.notes.append("gate error; the session may stop, but nothing was verified")
+    except Exception as exc:  # noqa: BLE001 - report the crash without trapping the session
+        verdict = Verdict(
+            "STUCK",
+            f"the gate could not check ({type(exc).__name__}: {exc})",
+            next="Report the blocker. Nothing was verified.",
+        )
 
     if args.hook:
         out, err, code = hook_output(args.hook, verdict)
@@ -1337,6 +1251,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(asdict(verdict) | extra, indent=1))
     else:
         print(message(verdict))
+    if verdict.verdict == "STUCK":
+        return EXIT_STUCK
     return EXIT_STOP if verdict.may_stop else EXIT_CONTINUE
 
 

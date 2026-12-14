@@ -6,10 +6,12 @@ Python + TypeScript desktop app, three operating systems, and signed
 installers.
 
 ```
-agent branch ──► pull request ──► CI (lanes) ──► CI gate ──► merge train ──► merge queue
-                                                                                  │
-                                          main ◄── CI gate (merge_group, full) ◄──┘
-                                            │
+agent branch -> draft PR -> all applicable checks green -> local main preview
+                                                                |
+                                                   user tests and approves
+                                                                |
+     main <- CI gate (merge_group) <- merge queue <- approved PR head
+      |
      release-cut (manual) ──► tag ──► release gate ──► PyPI / installers / signatures
                                                    └─► draft assets ──► finalize ──► updater
 ```
@@ -24,10 +26,16 @@ to prove (`scripts/ci/plan_run.py` emits the tier and every job matrix):
 
 | Tier | When | What runs | Target |
 | --- | --- | --- | --- |
-| `pr` | ready (non-draft) pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. Draft pull requests skip CI (0 runner minutes) until marked ready (`--approve` / "Ready for review"). | ~10 min |
+| `pr` | Pull requests including drafts (`opened`, `synchronize`, `reopened`), branch dispatch | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), and affected lanes on Linux and Windows. | ~10 min |
 | `queue` | merge-queue group; a push that reached main without the queue | Everything `pr` runs, the whole Windows suite, plus at most two macOS jobs: the macOS tests the change can reach, filled up to about five minutes with the tests that name macOS (one runner), and the Apple Silicon desktop bundle when the macOS lane is affected. The blocking proof of the exact tree main gets. | ~10-13 min |
 | `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, all three macOS desktop rows, and the Hermes install on Windows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
 | proven | push to main of a commit the merge queue already passed | `detect` and `CI gate` only. | under 1 min |
+
+Drafts run on the ordinary read-only `pull_request` event. GitHub's fork
+approval controls still apply. The path-filtered zoom input, cross-OS appshot
+and native cryptography wheel workflows also run on drafts, including their
+own platform matrices. Marking a PR ready or applying a label does not
+repeat these workflows. The merge queue separately checks the combined tree.
 
 A queue group and the push that lands it are one commit, so the push run
 asks the API for a green `merge_group` run of its own SHA and, when there is
@@ -111,7 +119,7 @@ request, merge queue, and again on the push of the same commit).
 | `duration cache` | Runs on main only (nightly, a manual run, a push that bypassed the queue) and only after every Linux and Windows shard succeeded: merges the shard timings into one history per OS, on top of the history the run started from, so a file that was flaky in one run keeps its timing. Windows shards by its own history; until one exists it uses the Linux one. | `scripts/ci/ratchet_tests.py durations` |
 | Lanes | `frontend` (three test shards and the build, side by side), `jarvisctl`, `deps`, `realtime` (+ slim container), `updater` (in-app update, native handover, restart helper), `agent runtimes` (+ slim container + the real Hermes and OpenClaw at their pinned version; see [agent-runtimes.md](agent-runtimes.md#ci-and-release-gates)), `dragdrop`, `browser`, `macOS desktop`, `installer smoke` — each only when its paths change, each as wide as the tier: Linux + Windows on a pull request, + macOS in the merge queue, + Intel and ARM in the wide matrix. | `scripts/ci/plan_run.py` |
 | `release qualification` | Tag CI requires a full run with macOS and the browser-auth E2E evidence gate: a plugin labeled verified needs a completed journey, every completed journey ships as verified, and every other plugin ships labeled preview. The step summary counts both. Ordinary branch/PR/nightly CI skips this release-only job. | `scripts/ci/check_plugin_auth_contract.py --require-e2e-pass` |
-| `CI gate` | Aggregates every job. **The only required check**, on the pull request and again on its merge-queue group. A missing or skipped selected lane fails. Unselected lanes may skip; nightly is strict except event-specific jobs. | `scripts/ci/required_results.py` |
+| `CI gate` | Aggregates CI jobs for branch protection on the PR and merge group. A missing or skipped selected job fails, including native cryptography when dependencies change and dependency review on upstream PRs. Unselected lanes may skip. Nightly is strict except for event-specific jobs. | `scripts/ci/required_results.py` |
 
 The browser lane drives a real Chrome on a shared runner, where a
 timing-sensitive live test failed in about one run in five. Its failed tests
@@ -345,10 +353,13 @@ queue merge, only on a 404 for the branch). On 2026-11-09 such runs took a
 third of the queue's runner minutes while the live groups waited 8 to 20
 minutes for one of the 60 runners.
 
-A pull request rides the merge train only after explicit opt-in with the
-`auto-merge` label (branch prefixes alone do not auto-enqueue while a PR awaits
-human review). The merge train runs on every push to main, after every CI run
-(pull request or merge queue), and hourly as a safety net:
+The merge train admits a ready, same-repository PR targeting `main` only
+with explicit `auto-merge` opt-in, a successful `Local preview / PR #<number>`
+status on its current head and green checks. The user must test the local
+preview and explicitly approve it before `agent_land.py --approve` records
+that status. Changing the head invalidates the prior approval, including
+when a train update resolves a conflict. The train runs on every push to
+main, after CI runs and hourly as a safety net.
 
 1. A pull request that **conflicts** with main (or whose CI, or merge-queue
    run, failed while it was behind) gets main merged into it
@@ -373,11 +384,11 @@ human review). The merge train runs on every push to main, after every CI run
    before anything lands. What stays unresolved aborts cleanly, gets the
    `needs-rebase` label and a comment listing the files. `git rerere`
    replays recorded resolutions.
-3. Every green, conflict-free pull request joins the merge queue, pinned to
-   the head commit its CI tested. A head the queue already failed is held
-   until a new push or a train update. Without a queue on main (the
-   rollback path: delete or disable the ruleset) the train squash-merges one
-   green pull request per tick instead.
+3. Before enqueueing, the train checks the approval and GitHub results
+   again, then pins the queue request to the approved head. A head the
+   queue already failed is held until a new push or train update. In a
+   repository without a queue the train still requires the same evidence
+   before squash-merging at most one PR per tick.
 
 Opt out with `no-auto-merge`, `do-not-merge`, `wip` or `needs-human`.
 `priority` moves a pull request to the front. Forks and Dependabot never ride
@@ -408,20 +419,15 @@ Bot" GitHub App (variable `MERGE_APP_ID`, environment secret
 `MERGE_APP_PRIVATE_KEY`; contents, pull requests, workflows and actions
 write; no ruleset bypass). Its pushes and enqueues fire the normal events, and
 it may push merges that carry main's `.github/workflows` changes. Without the
-app the train falls back to `GITHUB_TOKEN`: the pull-request run its own push
-triggers waits in "action required" and the train approves it on the next
-tick, and it does not enqueue, because GitHub starts no `merge_group` run for
-an entry `GITHUB_TOKEN` added (the entry would wait until the queue's
-timeout). With no queue on main it merges directly. The merge queue's own
-merges fire the normal push to main.
+app the train falls back to `GITHUB_TOKEN`. Its pushes may leave CI waiting
+for a maintainer to authorize the run. A new head has no preview approval,
+so the train cannot authorize that run. GitHub starts no `merge_group` run
+for an entry added with `GITHUB_TOKEN`, so the train cannot use it to enqueue.
+On an already approved head, the train can retry cancelled jobs once.
 
-**Without the app: auto-merge.** A green approved pull request the train cannot
-enqueue would wait for a person. The repository therefore allows GitHub's
-auto-merge, and `scripts/agent_land.py --approve` requests it with the user's
-login (`gh pr merge <branch> --auto --squash`) after explicit approval: once
-`CI gate` is green, GitHub adds the pull request to the merge queue itself and
-the `merge_group` run starts normally. Drafts and the opt-out labels are left
-alone.
+**Queue admission.** The approval command requests the queue for the
+verified head. Never enable a persistent merge request to work around a
+blocked queue. Diagnose the blocker and verify the revision before retrying.
 
 **Watchdog.** A coding agent's session can end before its pull request
 lands. Every tick the train also looks for pull requests that stopped moving
@@ -430,12 +436,10 @@ lands. Every tick the train also looks for pull requests that stopped moving
 - `stuck`: CI green for 30 min but neither in the merge queue nor set to
   auto-merge; CI red for 60 min with no new commit; or a conflict the train
   could not resolve (next to `needs-rebase`). The label comes with one
-  comment per head commit that names the next step ("Request auto-merge:
-  `gh pr merge <n> --auto --squash`", "Fix the failing checks: …"); a hidden
+  comment per head commit that names the next step. A hidden
   marker in that comment keeps later ticks quiet. The label goes as soon as
   the pull request moves (new head, queued, auto-merge requested, or updated
-  by the train). With the merge bot token a green pull request is simply
-  enqueued, so it only gets the label when the queue refuses it.
+  by the train).
 - `stale`: an agent pull request, drafts included, with no commit of its own
   for 7 days (the train's merges of main do not count) gets the label and
   the comment "No activity for 7 days; this closes in 7 more days unless
@@ -457,21 +461,15 @@ first time it sets one. A dry run (the workflow's `dry_run` input, or
 `agent_integrate.py train --dry-run`) lists every label, comment and close it
 would make and makes none.
 
-**Rollback.** If the queue stalls, disable the "main merge queue" ruleset
-(Settings → Rules → Rulesets, or `gh api -X PUT
-repos/<owner>/<repo>/rulesets/<id> -f enforcement=disabled`). The train sees
-no queue on its next tick and merges directly again.
-
 ### Locally: `scripts/agent_land.py`
 
-An agent in its own worktree runs one command after each prompt:
-
 ```bash
-python scripts/agent_land.py              # check, push draft PR (CI deferred), merge into local main
-python scripts/agent_land.py --approve    # mark ready + add auto-merge -> starts CI & merge queue
-python scripts/agent_land.py --discard    # close PR and rebuild local main without this branch
-python scripts/agent_land.py --sync-main  # resync managed local main onto origin/main + open previews
-python scripts/agent_land.py --direct     # admin only: push straight to main
+python scripts/agent_land.py              # check, push a draft, wait for GitHub, preview locally
+python scripts/agent_land.py --resume     # continue verification of a checked revision
+python scripts/agent_done_gate.py --wait  # confirm the current revision and local preview
+python scripts/agent_land.py --approve    # only after the user tests and approves this revision
+python scripts/agent_land.py --discard    # close the PR and drop its preview when requested
+python scripts/agent_land.py --sync-main  # resync managed local main with remaining previews
 ```
 
 Work always starts on an isolated branch cut from `origin/main`
@@ -483,38 +481,48 @@ integration and resync updates via `scripts/ci/local_main.py`
 (`DODAIOS_ALLOW_LOCAL_MAIN_UPDATE=1`) may move local `main` onto active preview
 merges.
 
-Across multiple prompts in the same chat, the agent keeps committing on the same
-worktree branch:
+1. **Prepare the draft.** Run landing in the branch worktree. It updates
+   against `origin/main`, runs the static gates and affected tests, then opens
+   a draft labelled `awaiting-approval`. Follow-up commits on the same
+   branch push fast-forward to the same PR.
+2. **Verify GitHub.** Landing waits for checks to register and finish for
+   this PR revision. Evidence must belong to the current head or its current
+   PR test merge. The CI aggregate must pass with the selected jobs, and
+   the separate CodeQL result must pass even if the analysis jobs succeeded.
+   Every applicable additional check must pass too. A skipped draft workflow,
+   missing check, stale green result, cancellation or unavailable API blocks
+   handoff. Jobs outside the selected lanes, paths or event may skip.
+3. **Handle interruptions.** Use `--resume` to continue verification of
+   the same locally checked revision without pushing or rerunning local
+   tests. Inspect failed checks and their logs, repair actionable failures
+   and land the new commit. Never loop on an unchanged red head. Report a
+   genuine external blocker with its check details.
+4. **Preview locally.** After checks pass, `scripts/ci/local_main.py`
+   integrates the branch under a lock, tracks previews in
+   `<git common dir>/dodaios-local-main.json` and rebuilds the frontend when
+   needed. Verify the actual local `main` contains both the tested PR head
+   and current upstream main. Preserve concurrent previews and local work.
+   Run the [done gate](agent-done-gate.md) before handing the draft to the
+   user for testing. Leave it open until the user decides.
+5. **Obtain approval for this revision.** Only after the user has tested
+   on local `main` and explicitly approved the revision, run `--approve`.
+   The command rechecks GitHub and the recorded preview before requesting
+   the queue for that commit. Every new head needs fresh checks, a local
+   preview, user testing and approval. Never push directly to `main` or
+   substitute a manual label for approval.
+6. **Follow through.** After merge, check CI on `main` and the local resync.
+   The managed preview retains other active branches. Never reset, stash or
+   force changes in the shared checkout.
 
-- Before the first push, `agent_land.py` rebases onto `origin/main`.
-- Once the branch is already pushed, `agent_land.py` never rebases it: new
-  commits are pushed fast-forward onto the same PR (GitHub cancels the earlier
-  CI run and tests the new head), and `origin/main` is merged only when an
-  in-memory check finds a conflict.
-- Each push opens or updates a **draft** PR (labelled `awaiting-approval`, no
-  auto-merge): GitHub CI skips draft PRs so iterating across several prompts
-  costs zero runner minutes while you test locally on `main`.
-- When you approve (`python scripts/agent_land.py --approve`, or mark Ready for
-  review + add `auto-merge` on GitHub), the PR converts to ready
-  (`ready_for_review`), GitHub runs the full PR CI suite once for the approved
-  head, and once green GitHub automatically queues and squash-merges it.
-- `scripts/ci/local_main.py` merges the branch into local `main` under a file
-  lock, rebuilds `dodaios/ui/web/dist` when frontend sources changed, and tracks
-  active preview branches in `<git common dir>/dodaios-local-main.json`.
-- When a PR is approved (`--approve` or adding `auto-merge` on GitHub) and
-  squash-merges into `origin/main` — or when a branch is dropped with
-  `--discard` — `local_main.sync_local_main` rebuilds a managed local `main`
-  onto the newest `origin/main` and replays any remaining open preview branches.
-  Dirty tracked files or unmanaged local commits on `main` are never reset.
+With `dodaios.localOnly=true`, landing works offline against local `main`.
+The gate reports HOLD until online verification. A GitHub outage never
+enables this mode automatically.
 
 A checkout that several sessions share, the one the desktop app runs from, is
 marked with `git config dodaios.sharedCheckout true`. Its primary worktree
 stays on `main`: the `post-checkout` hook warns the moment it is switched to
 another branch, and the commit hook refuses a commit there on any branch.
 Linked worktrees and clones without the setting are not affected.
-
-Before pushing, `agent_land.py` runs the static gates and the tests the diff
-can reach. It refuses a dirty worktree and never stashes or force-pushes.
 
 The test step shares the computer with the person and with other agents.
 Outside CI, `run_tests_parallel.py` therefore starts half as many processes as

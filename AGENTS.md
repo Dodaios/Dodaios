@@ -19,7 +19,7 @@ until GitHub is restored. Otherwise use the normal landing flow below.
   `git worktree add -b <agent>/<topic> <path> main`.
 - Land finished work locally with `python scripts/agent_land.py` (rebases onto local
   `main`, runs static gates and tests, and fast-forwards local `main`).
-- `python scripts/agent_done_gate.py` verifies local landing onto `main`.
+- Local landing is HOLD. GitHub checks and acceptance remain outstanding.
 - When GitHub is unflagged, run `git config --local --unset dodaios.localOnly` to resume.
 
 ## Commands
@@ -28,8 +28,8 @@ until GitHub is restored. Otherwise use the normal landing flow below.
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # check, push draft PR (CI deferred), merge local main
-python scripts/agent_land.py --approve                                        # mark ready + auto-merge -> starts CI & merge queue
+python scripts/agent_land.py                                                  # check, push draft, wait for GitHub, preview on main
+python scripts/agent_land.py --approve                                        # only after the user tests and approves this head
 python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
@@ -41,7 +41,7 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 ## Traps
 
 - **The shared checkout stays on `main`.** Other sessions and the desktop app use it.
-  Never edit, checkout, stash or commit there. Start every task in your own worktree:
+  Never edit, reset, stash, switch or commit there. Start every task in your own worktree:
   `git worktree add -b <agent>/<topic> <path> origin/main`. Hooks refuse direct commits
   on `main`; only `scripts/agent_land.py` integrates active preview branches into local
   `main` and resyncs it back to `origin/main` after merges.
@@ -94,17 +94,18 @@ own build (docs/ci-pipeline.md, "Frontend bundle").
 
 ## Landing
 
-Run `python scripts/agent_land.py` from your worktree. It never stashes or
-force-pushes: it updates against `origin/main` (rebase before first push; on
-follow-up prompts in the same chat it keeps commits intact and pushes
-fast-forward to the same PR), runs gates and relevant tests, opens/updates a
-**draft** PR (`awaiting-approval`; GitHub CI skips drafts to save runners), and
-merges the branch into local `main` for live testing. Run
-`python scripts/agent_land.py --approve` only after the user approves (or let
-them mark Ready + `auto-merge` on GitHub) to start CI and enter the merge queue;
-use `--discard` to drop a preview branch.
-If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
-yourself and use `--skip-gates` only when everything else passes.
+Run `python scripts/agent_land.py` in your worktree. It checks locally, pushes
+a draft PR (`awaiting-approval`), waits for all applicable GitHub checks including
+`CI gate` and `CodeQL`, then integrates the verified head into local `main`.
+Use `--resume` to recheck the same revision. Diagnose failures, fix and push
+changes. Never loop on a red head, waive failures or force-push. Hand off for
+local testing only after `agent_done_gate.py` reports DONE for this exact head.
+Wait for the user to test on local `main` and explicitly approve that revision.
+Only then run `python scripts/agent_land.py --approve` to enter the merge queue.
+Never merge directly or by label alone. A new head needs fresh checks, local
+testing and approval. Use `--discard` only when asked to drop the preview.
+Use `--skip-gates` or `--skip-tests` only for `--no-push` diagnostics. Never
+use a diagnostic run as evidence for handoff.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 

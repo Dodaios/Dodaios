@@ -22,12 +22,6 @@ class FakeGh:
         return subprocess.CompletedProcess(cmd, self.merge_code, "", "refused")
 
 
-def test_a_ready_pull_request_is_queued_on_green_with_the_agents_own_login():
-    gh = FakeGh({"number": 7, "isDraft": False, "labels": [{"name": "auto-merge"}]})
-    assert agent_land.queue_when_green("claude/x", gh) is True
-    assert gh.commands[-1] == ["gh", "pr", "merge", "claude/x", "--auto", "--squash"]
-
-
 def test_a_draft_or_an_opted_out_pull_request_is_never_queued():
     for view in (
         {"number": 7, "isDraft": True, "labels": []},
@@ -96,11 +90,9 @@ def test_open_or_update_pr_defaults_to_awaiting_approval_without_auto_merge():
             return subprocess.CompletedProcess(cmd, 1, "", "no pull request")
         return subprocess.CompletedProcess(cmd, 0, "https://github.com/acme/repo/pull/12\n", "")
 
-    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
+    assert agent_land.open_or_update_pr("agent/feature", runner=fake_run) == 0
     assert any(
-        cmd[:3] == ["gh", "pr", "create"]
-        and "--draft" in cmd
-        and "awaiting-approval" in cmd
+        cmd[:3] == ["gh", "pr", "create"] and "--draft" in cmd and "awaiting-approval" in cmd
         for cmd in commands
     )
     assert all("auto-merge" not in cmd for cmd in commands)
@@ -117,72 +109,92 @@ def test_open_or_update_pr_on_existing_open_pr_never_auto_merges():
             return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
+    assert agent_land.open_or_update_pr("agent/feature", runner=fake_run) == 0
     assert all(cmd[:3] != ["gh", "pr", "create"] for cmd in commands)
     assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
-def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
-    commands: list[list[str]] = []
+class FakeApproval:
+    """An approved command must see a prior DONE for this exact revision."""
 
-    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        commands.append(cmd)
-        if cmd[:3] == ["gh", "pr", "view"]:
-            payload = {
-                "number": 12,
-                "state": "OPEN",
-                "isDraft": False,
-                "labels": [{"name": "auto-merge"}],
-            }
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
-        if cmd[:3] == ["gh", "repo", "view"]:
-            return subprocess.CompletedProcess(cmd, 1, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+    def __init__(self):
+        self.commands = []
+        self.pr = {
+            "id": "node",
+            "number": 7,
+            "state": "OPEN",
+            "headRefOid": "abc",
+            "isDraft": True,
+            "labels": [{"name": "awaiting-approval"}],
+            "isCrossRepository": False,
+            "baseRefName": "main",
+        }
+        self.gate = {
+            "verdict": "DONE",
+            "pr": 7,
+            "sha": "abc",
+            "checks": dict.fromkeys(["D1", "D2", "D4", "D5"], True),
+        }
 
-    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
-    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
-
-
-def test_approve_pull_request_switches_labels_and_requests_queue():
-    commands: list[list[str]] = []
-    state = {"draft": True}
-
-    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        commands.append(cmd)
-        if cmd[:3] == ["gh", "pr", "ready"]:
-            state["draft"] = False
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        if cmd[:3] == ["gh", "pr", "view"]:
-            payload = {
-                "number": 12,
-                "state": "OPEN",
-                "isDraft": state["draft"],
-                "labels": [{"name": "awaiting-approval"}],
-            }
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
-        if cmd[:3] == ["gh", "repo", "view"]:
-            return subprocess.CompletedProcess(cmd, 1, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    assert agent_land.approve_pull_request("agent/feature", runner=fake_run) is True
-    assert ["gh", "pr", "ready", "agent/feature"] in commands
-    assert ["gh", "pr", "edit", "agent/feature", "--remove-label", "awaiting-approval"] in commands
-    assert ["gh", "pr", "edit", "agent/feature", "--add-label", "auto-merge"] in commands
-    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
-
-
-def test_try_fast_approve_skips_when_branch_conflicts_with_upstream():
-    def conflicting(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+    def __call__(self, cmd, **kwargs):
+        self.commands.append(cmd)
+        out = ""
         if cmd[:2] == ["git", "rev-parse"]:
-            return subprocess.CompletedProcess(cmd, 0, "a" * 40 + "\n", "")
-        if cmd[:3] == ["gh", "pr", "view"]:
-            payload = {"number": 12, "state": "OPEN", "isDraft": True, "labels": []}
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
-        if cmd[:3] == ["git", "merge-tree", "--write-tree"]:
-            return subprocess.CompletedProcess(cmd, 1, "CONFLICT\n", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+            out = "abc"
+        elif cmd[:3] == ["gh", "pr", "view"]:
+            out = json.dumps(self.pr)
+        elif cmd[:3] == ["gh", "pr", "ready"]:
+            self.pr["isDraft"] = False
+        elif cmd[:3] == ["gh", "pr", "edit"]:
+            self.pr["labels"] = [{"name": "auto-merge"}]
+        elif cmd[1] == "scripts/agent_done_gate.py":
+            out = json.dumps(self.gate)
+        return subprocess.CompletedProcess(cmd, 0, out, "")
 
-    assert agent_land._try_fast_approve("origin", "agent/feature", runner=conflicting) is None
+
+def test_separate_approval_verifies_prior_preview_and_pins_queue_entry():
+    gh = FakeApproval()
+    assert agent_land.approve_pull_request("agent/feature", gh)
+    gate = next(i for i, c in enumerate(gh.commands) if "--json" in c and c[0] != "gh")
+    ready = gh.commands.index(["gh", "pr", "ready", "7"])
+    assert gate < ready
+    assert any(
+        "context=Local preview / PR #7" in c and "repos/{owner}/{repo}/statuses/abc" in c
+        for c in gh.commands
+    )
+    assert "head=abc" in gh.commands[-1]
+    assert "expectedHeadOid" in " ".join(gh.commands[-1])
+    assert not any("--auto" in cmd for cmd in gh.commands)
+
+
+def test_failed_preview_or_changed_revision_never_marks_ready_or_requests_queue():
+    for bad in [{"verdict": v} for v in ("FIX", "WAIT", "HOLD", "NONE", "STUCK")] + [
+        {"sha": "old"},
+        {"pr": 8},
+        {"checks": {"D5": False}},
+    ]:
+        gh = FakeApproval()
+        gh.gate.update(bad)
+        assert not agent_land.approve_pull_request("agent/feature", gh)
+        assert all(cmd[:3] != ["gh", "pr", "ready"] and "POST" not in cmd for cmd in gh.commands)
+        assert not any("graphql" in cmd for cmd in gh.commands)
+    gh = FakeApproval()
+    gh.pr["headRefOid"] = "untested"
+    assert not agent_land.approve_pull_request("agent/feature", gh)
+    assert gh.pr["isDraft"]
+
+
+def test_publish_never_rearms_merge_on_followup():
+    gh = FakeApproval()
+    gh.pr.update(isDraft=False, labels=[{"name": "auto-merge"}])
+    assert agent_land.open_or_update_pr("agent/feature", runner=gh) == 0
+    assert len(gh.commands) == 1 and gh.commands[0][:3] == ["gh", "pr", "view"]
+
+
+def test_no_local_only_or_skip_flags_can_bypass_preparation(monkeypatch):
+    monkeypatch.setattr(agent_land, "is_local_only", lambda: False)
+    for args in (["--local"], ["--approve", "--resume"], ["--skip-tests"], ["--skip-gates"]):
+        assert agent_land.main(args) != 0
 
 
 def test_update_branch_for_push_skips_rebase_once_already_pushed():

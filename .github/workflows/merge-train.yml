@@ -1,4 +1,4 @@
-# Merge train — integrates several coding agents' pull requests without a human.
+# Merge train — queues explicitly approved local previews.
 #
 # main requires a merge queue. The train no longer lands anything itself; it
 # keeps agent pull requests mergeable and hands the green ones to the queue,
@@ -7,8 +7,8 @@
 # run - pull request or merge queue -, hourly, or by hand):
 #
 #   1. Eligible PRs: same repository, base main, not a draft, and explicitly
-#      labelled `auto-merge` (strict opt-in; branch prefixes alone do not
-#      enroll a PR while it waits for local review and human approval).
+#      labelled `auto-merge`, with a successful local preview approval status
+#      for this PR number on the current head. Any new push needs fresh approval.
 #      `no-auto-merge`, `do-not-merge`, `wip` or `needs-human` opt a PR out.
 #      Forks and Dependabot never qualify (supply-chain bumps stay human).
 #   2. A PR that CONFLICTS with main (or whose CI, or merge-queue run, failed
@@ -18,7 +18,8 @@
 #      AI resolver or is reported with a `needs-rebase` label. No force push.
 #      A PR that is merely behind is left alone: the queue re-tests it on
 #      the newest main anyway.
-#   3. Every green, conflict-free PR joins the merge queue (pinned to the
+#   3. Approval and GitHub checks are reverified before enqueueing. Every
+#      green, conflict-free PR joins the merge queue (pinned to the
 #      head commit its CI tested). A head the queue already failed is held
 #      until a new push or a train update. Without a queue on main (the
 #      rollback path) the train squash-merges one green PR per tick instead.
@@ -58,8 +59,8 @@
 # write; no ruleset bypass). Its pushes and enqueues fire the normal events,
 # so the queue's merge_group runs start, and it may push merges that carry
 # main's .github/workflows changes. Without the app the train falls back to
-# GITHUB_TOKEN: its pull_request runs park in "action_required" and the train
-# approves them on the next tick, and it does NOT enqueue, because GitHub
+# GITHUB_TOKEN: its pull_request runs may park in "action_required" and need
+# maintainer attention. It does NOT enqueue, because GitHub
 # starts no merge_group run for an entry GITHUB_TOKEN added - the entry would
 # sit until the queue's timeout. With no queue on main it merges directly.
 #
@@ -102,6 +103,7 @@ jobs:
       pull-requests: read
       actions: read
       checks: read
+      statuses: read
       issues: read # label events: merge-freeze and stale ages
     outputs:
       updates: ${{ steps.plan.outputs.updates }}
@@ -222,6 +224,8 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      checks: read
+      statuses: read
       issues: write # the train's labels: stuck, stale, keep, merge-freeze
     env:
       DRY_RUN: ${{ inputs.dry_run }}
@@ -265,6 +269,7 @@ jobs:
       - name: Run the train
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token || github.token }}
+          TRAIN_READ_TOKEN: ${{ github.token }}
           TOKEN_IS_BOT: ${{ steps.bot.outputs.token == '' }}
         run: |
           gh auth setup-git

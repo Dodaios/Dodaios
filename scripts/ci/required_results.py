@@ -35,7 +35,8 @@ STRICT_SKIP_OK = frozenset(
 LANE_JOBS = {
     "python": {"python-fast", "tests-linux", "tests-windows", "test-report"},
     "frontend": {"frontend"},
-    "deps": {"deps"},
+    "deps": {"deps", "native-crypto-runtime"},
+    "dependency_review": {"dependency-review"},
     "realtime": {"realtime-contract", "realtime-slim"},
     "cli": {"jarvisctl"},
     "dragdrop": {"dragdrop"},

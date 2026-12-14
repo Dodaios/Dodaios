@@ -16,6 +16,7 @@ from scripts.ci import (
     classify_changes,
     cut_release,
     plan_run,
+    pr_checks,
     ratchet_tests,
     release_admit,
     release_assets,
@@ -233,6 +234,7 @@ def test_commit_identity_and_fresh_main_are_required(monkeypatch, tag_sha, fetch
 
 def pipeline_needs():
     flags = {name: "true" for name in classify_changes.LANES}
+    flags["dependency_review"] = "false"
     flags.update(full="true", macos="true", release="true", proven="false", desktop_legs="all")
     needs = {name: {"result": "success"} for name in required_results.expected_jobs(flags)}
     needs["detect"]["outputs"] = flags
@@ -240,7 +242,16 @@ def pipeline_needs():
 
 
 @pytest.mark.parametrize(
-    "job", ["gates", "zizmor", "python-fast", "tests-macos", "frontend", "release-qualification"]
+    "job",
+    [
+        "gates",
+        "zizmor",
+        "python-fast",
+        "tests-macos",
+        "frontend",
+        "native-crypto-runtime",
+        "release-qualification",
+    ],
 )
 @pytest.mark.parametrize("missing", [False, True])
 def test_expected_lane_cannot_be_skipped_or_omitted(job, missing):
@@ -261,6 +272,7 @@ def test_invalid_detection_does_not_turn_checks_off():
 
 def test_unaffected_lanes_can_still_skip():
     flags = {name: "false" for name in classify_changes.LANES}
+    flags["dependency_review"] = "false"
     flags.update(full="false", macos="false", release="false", proven="false", desktop_legs="none")
     needs = {
         "detect": {"result": "success", "outputs": flags},
@@ -277,6 +289,7 @@ def test_a_green_nightly_passes_the_strict_gate():
     gate_needs = workflows()["ci.yml"]["jobs"]["gate"]["needs"]
     assert plan_run.plan("schedule")["mac_impact"] is False
     flags = {name: "true" for name in classify_changes.LANES}
+    flags["dependency_review"] = "false"
     flags.update(
         full="true",
         macos="true",
@@ -304,9 +317,10 @@ def test_dependency_review_runs_only_on_pull_requests_and_may_skip_elsewhere():
     ci = workflows()["ci.yml"]["jobs"]
     # A fork has no dependency graph, and the review API refuses the run.
     # The upstream repository keeps the check; every other event still skips.
-    assert ci["dependency-review"]["if"] == (
-        "github.event_name == 'pull_request' && github.repository == 'Dodaios/Dodaios'"
+    assert ci["detect"]["outputs"]["dependency_review"] == (
+        "${{ github.event_name == 'pull_request' && github.repository == 'Dodaios/Dodaios' }}"
     )
+    assert ci["dependency-review"]["if"] == "needs.detect.outputs.dependency_review == 'true'"
     # The workflow audit runs on every event; only a push whose commit the
     # merge queue already audited skips it.
     assert ci["zizmor"]["if"] == "needs.detect.outputs.proven != 'true'"
@@ -314,6 +328,13 @@ def test_dependency_review_runs_only_on_pull_requests_and_may_skip_elsewhere():
     needs["dependency-review"] = {"result": "skipped"}
     assert required_results.evaluate(needs, pipeline=True, strict=True)["ok"]
     needs["dependency-review"] = {"result": "failure"}
+    assert not required_results.evaluate(needs, pipeline=True)["ok"]
+    needs["detect"]["outputs"]["dependency_review"] = "true"
+    needs["dependency-review"] = {"result": "success"}
+    assert required_results.evaluate(needs, pipeline=True)["ok"]
+    needs["dependency-review"] = {"result": "skipped"}
+    assert not required_results.evaluate(needs, pipeline=True)["ok"]
+    del needs["dependency-review"]
     assert not required_results.evaluate(needs, pipeline=True)["ok"]
 
 
@@ -383,37 +404,46 @@ def test_merge_queue_runs_the_whole_suite_and_is_never_cancelled():
     assert "plan_run.py plan" in mode["run"]
     assert "merge_group.base_sha" in mode["env"]["PR_BASE"]
     assert plan_run.decide("merge_group")["tier"] == "queue"
-    assert ci["jobs"]["gate"]["if"] == (
-        "${{ !cancelled() && (github.event_name != 'pull_request' "
-        "|| !github.event.pull_request.draft) }}"
-    )
+    assert ci["jobs"]["gate"]["if"] == "${{ !cancelled() }}"
 
 
-def test_draft_pull_requests_skip_ci_until_ready_for_review():
-    draft_guard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-    pr_workflows = (
-        ("ci.yml", ("detect", "gate")),
-        ("app-zoom-input.yml", ("zoom",)),
-        ("appshot-cross-os.yml", ("linux", "linux-base-install", "macos", "windows")),
-        ("native-crypto-wheels.yml", ("build",)),
-    )
+def test_pr_workflows_validate_drafts_without_repeating_on_approval():
     all_workflows = workflows()
-    for name, guarded_jobs in pr_workflows:
+    pr_workflows = {
+        name for name, wf in all_workflows.items() if "pull_request" in wf.get("on", wf.get(True))
+    }
+    assert pr_workflows == {Path(pr_checks.CI).name, *pr_checks.FILTERED}
+    for name in pr_workflows:
         wf = all_workflows[name]
         triggers = wf.get("on", wf.get(True))
-        pr_types = triggers["pull_request"]["types"]
-        assert {"opened", "synchronize", "reopened", "ready_for_review"} <= set(pr_types), name
-        for job_name in guarded_jobs:
-            assert draft_guard in str(wf["jobs"][job_name].get("if", "")), f"{name}:{job_name}"
+        assert set(triggers["pull_request"]["types"]) == {"opened", "synchronize", "reopened"}, name
+        assert "pull_request_target" not in triggers, name
+        assert wf["permissions"] == {"contents": "read"}, name
+        for job_name, job in wf["jobs"].items():
+            assert "draft" not in job.get("if", ""), f"{name}:{job_name}"
+            assert "write" not in job.get("permissions", {}).values(), f"{name}:{job_name}"
+            if name != "ci.yml" or job_name == "detect":
+                assert "if" not in job, f"{name}:{job_name}"
+            else:
+                needs = job.get("needs")
+                assert "detect" in ([needs] if isinstance(needs, str) else needs), job_name
 
-    ci_jobs = all_workflows["ci.yml"]["jobs"]
-    for job_name, job in ci_jobs.items():
-        if job_name in ("detect", "gate"):
-            continue
-        needs = job.get("needs")
-        needed = [needs] if isinstance(needs, str) else list(needs or [])
-        assert "detect" in needed, f"ci.yml:{job_name} must wait on detect so drafts skip it"
-        assert "always()" not in str(job.get("if", "")), f"ci.yml:{job_name} bypasses draft skip"
+
+def test_handoff_requires_the_actual_pr_checks_paths_and_matrix_sizes():
+    definitions = workflows()
+    ci = definitions[Path(pr_checks.CI).name]["jobs"]
+    core_jobs = ("detect", "gates", "zizmor", "dependency-review", "gate")
+    assert pr_checks.CORE == {ci[name]["name"] for name in core_jobs}
+    for name, count in pr_checks.FILTERED.items():
+        wf = definitions[name]
+        triggers = wf.get("on", wf.get(True))
+        assert pr_checks._paths(name) == triggers["pull_request"]["paths"], name
+        legs = 0
+        for job in wf["jobs"].values():
+            matrix = job.get("strategy", {}).get("matrix")
+            assert matrix is None or set(matrix) == {"include"}, name
+            legs += len(matrix["include"]) if matrix else 1
+        assert count == legs, name
 
 
 # --------------------------------------------------------------------------- tiers
@@ -593,6 +623,7 @@ def test_a_proven_push_runs_nothing_but_detection_and_the_gate():
     assert ci["detect"]["permissions"] == {"contents": "read", "actions": "read"}
     assert ci["gates"]["if"] == "needs.detect.outputs.proven != 'true'"
     flags = {name: "false" for name in classify_changes.LANES}
+    flags["dependency_review"] = "false"
     flags.update(full="false", macos="false", release="false", proven="true", desktop_legs="none")
     needs = {name: {"result": "skipped"} for name in ci["gate"]["needs"]}
     needs["detect"] = {"result": "success", "outputs": flags}
@@ -733,6 +764,7 @@ def test_a_merge_group_runs_the_macos_tests_its_change_can_reach():
     # The gate waits for it and requires it when it was selected.
     assert "tests-macos-impact" in ci["gate"]["needs"]
     flags = {name: "true" for name in classify_changes.LANES}
+    flags["dependency_review"] = "false"
     flags.update(full="false", macos="false", release="false", proven="false")
     flags.update(desktop_legs="primary", mac_tests="true")
     assert "tests-macos-impact" in required_results.expected_jobs(flags)
