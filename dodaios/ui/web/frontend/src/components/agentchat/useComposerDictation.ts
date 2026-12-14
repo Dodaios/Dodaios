@@ -84,6 +84,15 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void) {
   // the live span instead of appending a second copy.
   const baseTextRef = useRef<string | null>(null);
   const liveWrittenRef = useRef(false);
+  const shownWordsRef = useRef<string[]>([]);
+  const revealTimerRef = useRef<number | null>(null);
+
+  const clearRevealTimer = useCallback(() => {
+    if (revealTimerRef.current !== null) {
+      window.clearInterval(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+  }, []);
 
   const landedRef = useRef(false);
   const holdsTextRef = useRef(false);
@@ -93,19 +102,67 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void) {
     send: "landed" | "holds_text" | null;
   } | null>(null);
 
-  // Stream live words straight into the composer as the user speaks.
+  // Stream live words smoothly into the composer as the user speaks, revealing
+  // newly arrived words on a steady 32ms cadence so chunks glide in instead of
+  // jumping abruptly.
   useEffect(() => {
-    if (!dictating) return;
+    if (!dictating) {
+      clearRevealTimer();
+      shownWordsRef.current = [];
+      return;
+    }
     const liveFull = joinLive(liveCommitted, liveInterim);
     if (!liveFull) return;
-    setValueRef.current((current) => {
-      if (baseTextRef.current === null) {
-        baseTextRef.current = current;
+    const targetWords = liveFull.split(/\s+/).filter(Boolean);
+    const applyWords = (words: string[]) => {
+      const text = words.join(" ");
+      setValueRef.current((current) => {
+        if (baseTextRef.current === null) {
+          baseTextRef.current = current;
+        }
+        liveWrittenRef.current = true;
+        return appended(baseTextRef.current, text);
+      });
+    };
+
+    clearRevealTimer();
+    const currentShown = shownWordsRef.current;
+    // Find common prefix length with already-shown words so we never jump back.
+    let same = 0;
+    while (
+      same < currentShown.length &&
+      same < targetWords.length &&
+      currentShown[same] === targetWords[same]
+    ) {
+      same += 1;
+    }
+
+    // If only 0-1 new words (or first word), paint immediately for zero latency.
+    if (targetWords.length - same <= 1) {
+      shownWordsRef.current = targetWords;
+      applyWords(targetWords);
+      return;
+    }
+
+    // Paint the next word immediately, then glide the remaining words in at 32ms/word.
+    let cursor = Math.min(targetWords.length, same + 1);
+    shownWordsRef.current = targetWords.slice(0, cursor);
+    applyWords(shownWordsRef.current);
+
+    revealTimerRef.current = window.setInterval(() => {
+      cursor += 1;
+      if (cursor >= targetWords.length) {
+        shownWordsRef.current = targetWords;
+        applyWords(targetWords);
+        clearRevealTimer();
+        return;
       }
-      liveWrittenRef.current = true;
-      return appended(baseTextRef.current, liveFull);
-    });
-  }, [dictating, liveCommitted, liveInterim]);
+      shownWordsRef.current = targetWords.slice(0, cursor);
+      applyWords(shownWordsRef.current);
+    }, 32);
+
+    return clearRevealTimer;
+  }, [dictating, liveCommitted, liveInterim, clearRevealTimer]);
 
   useEffect(() => {
     if (resultSeq === lastResultSeqRef.current) return;

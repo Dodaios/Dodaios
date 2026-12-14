@@ -440,11 +440,13 @@ describe("useComposerDictation", () => {
     act(() => result.current.start());
 
     act(() => useEventStore.getState().updateDictationLive("", "Hello, I"));
+    act(() => vi.advanceTimersByTime(100));
     expect(box.text).toBe("f Hello, I");
     expect(result.current.liveCommitted).toBe("");
     expect(result.current.liveInterim).toBe("Hello, I");
 
     act(() => useEventStore.getState().updateDictationLive("Hello, I", "would like"));
+    act(() => vi.advanceTimersByTime(100));
     expect(box.text).toBe("f Hello, I would like");
     expect(result.current.liveCommitted).toBe("Hello, I");
     expect(result.current.liveInterim).toBe("would like");
@@ -461,6 +463,7 @@ describe("useComposerDictation", () => {
     act(() => result.current.start());
 
     act(() => useEventStore.getState().updateDictationLive("Hello", "world"));
+    act(() => vi.advanceTimersByTime(100));
     expect(box.text).toBe("f Hello world");
 
     act(() => result.current.cancel());
@@ -476,6 +479,7 @@ describe("useComposerDictation", () => {
     act(() => result.current.start());
 
     act(() => useEventStore.getState().updateDictationLive("", "spoken words"));
+    act(() => vi.advanceTimersByTime(100));
     expect(box.text).toBe("existing spoken words");
 
     finish("", "cancelled");

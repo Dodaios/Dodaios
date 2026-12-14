@@ -126,7 +126,7 @@ class DictationSessionMixin(_HostBase):
         try:
             # ONE microphone owner at a time: takes the live wake stream over
             # when present, else opens its own capture (AP-24).
-            _pl.mic_level.clear()
+            _pl.mic_level.reset()
             async with self._capture_dictation_input() as source:
                 # PortAudio's overflow counter is cumulative for the stream;
                 # what this dictation lost is the difference from here.

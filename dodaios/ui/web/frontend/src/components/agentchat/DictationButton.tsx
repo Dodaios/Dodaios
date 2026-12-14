@@ -167,6 +167,9 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
     };
 
     const tick = (now: number) => {
+      if (container.clientWidth > 0 && Math.abs(container.clientWidth - width) > 1) {
+        syncSize();
+      }
       const dt = Math.min(80, Math.max(0, now - lastFrame));
       lastFrame = now;
       colorTick += dt;

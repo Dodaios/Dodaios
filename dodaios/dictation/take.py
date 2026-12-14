@@ -454,13 +454,16 @@ def _language_tag(value: Any) -> str:
     return head if 2 <= len(head) <= 3 and head.isalpha() else ""
 
 
-#: Minimum new speech (s) before triggering a live streaming preview on-device.
-_LIVE_PREVIEW_LOCAL_SPEECH_S = 0.35
+#: First live preview fires quickly after opening words; subsequent reads are
+#: paced so local CUDA/CPU never starves audio capture or floods the loop.
+_LIVE_PREVIEW_FIRST_SPEECH_S = 0.45
+_LIVE_PREVIEW_LOCAL_SPEECH_S = 0.70
+_LIVE_PREVIEW_MIN_INTERVAL_S = 0.65
 #: Minimum new speech (s) before triggering a live streaming preview on cloud STT.
-_LIVE_PREVIEW_CLOUD_SPEECH_S = 0.85
+_LIVE_PREVIEW_CLOUD_SPEECH_S = 0.90
 #: Shorter cloud preview trigger when the speaker pauses briefly between phrases.
-_LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S = 0.45
-_LIVE_PREVIEW_CLOUD_PAUSE_S = 0.18
+_LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S = 0.50
+_LIVE_PREVIEW_CLOUD_PAUSE_S = 0.20
 #: Bounded timeout for a non-blocking cloud live preview request.
 _LIVE_PREVIEW_CLOUD_TIMEOUT_S = 4.0
 
@@ -560,7 +563,9 @@ class Take:
         self._live_preview_task: asyncio.Task[None] | None = None
         self._live_preview_mark = 0.0
         self._live_last_open_text = ""
+        self._live_committed_open: list[str] = []
         self._live_last_emitted: tuple[str, str] = ("", "")
+        self._live_last_trigger_at = 0.0
 
     # -- recording ---------------------------------------------------------- #
 
@@ -696,8 +701,20 @@ class Take:
         return self._recognizers[0] if self._recognizers else None
 
     def _read_ahead_pause_needed(self, new_speech: float) -> float | None:
-        if self._on_partial is not None and new_speech >= _LIVE_PREVIEW_LOCAL_SPEECH_S:
-            return 0.0
+        if self._on_partial is not None:
+            now = time.perf_counter()
+            elapsed_since_last = now - self._live_last_trigger_at
+            if self._live_last_trigger_at and elapsed_since_last < _LIVE_PREVIEW_MIN_INTERVAL_S:
+                return None
+            threshold = (
+                _LIVE_PREVIEW_FIRST_SPEECH_S
+                if self._reads_ahead == 0
+                else _LIVE_PREVIEW_LOCAL_SPEECH_S
+            )
+            if new_speech >= threshold:
+                self._live_last_trigger_at = now
+                return 0.0
+            return None
         needed: float | None = None
         for held, pause_needed in _AHEAD_LADDER:
             if new_speech >= held:
@@ -778,14 +795,31 @@ class Take:
         return piece.language or self._take_language or self._language_hint
 
     def _emit_live_partial(self, open_text: str) -> None:
-        """Emit ``(committed, interim)`` to ``on_partial`` when live text changes."""
+        """Emit monotonic ``(committed, interim)`` to ``on_partial`` without jitter."""
         cb = self._on_partial
         if cb is None or self._closed or self._cancelled:
             return
         cleaned_open = open_text.strip()
-        stable_open, interim_open = _split_stable_prefix(self._live_last_open_text, cleaned_open)
         if cleaned_open:
+            stable_str, interim_str = _split_stable_prefix(self._live_last_open_text, cleaned_open)
             self._live_last_open_text = cleaned_open
+            stable_words = stable_str.split()
+            curr_words = cleaned_open.split()
+            # Monotonic lock: once words in the open piece are committed, never
+            # shrink or rewrite them backward if a transient reading is shorter.
+            if len(stable_words) > len(self._live_committed_open):
+                self._live_committed_open = stable_words
+            locked_count = len(self._live_committed_open)
+            if len(curr_words) > locked_count:
+                interim_open = " ".join(curr_words[locked_count:]).strip()
+            else:
+                interim_open = ""
+            stable_open = " ".join(self._live_committed_open).strip()
+            if not stable_open and not interim_open:
+                interim_open = interim_str
+        else:
+            stable_open = " ".join(self._live_committed_open).strip()
+            interim_open = ""
         kept_text = _join_segments(*(p.text for p in self._pieces if p.text))
         committed = _join_segments(kept_text, stable_open)
         interim = interim_open
@@ -884,6 +918,7 @@ class Take:
         self._ahead = None
         self._ahead_mark = self._speech_before_piece
         self._live_last_open_text = ""
+        self._live_committed_open = []
         self._reads_ahead_kept += 1
 
     def _ahead_settled(self, piece: _Piece) -> None:
@@ -1085,9 +1120,15 @@ class Take:
         language = self._language_for(speech.speech_s)
         order = [r for r in self._recognizers if r.id not in self._set_aside]
         order += [r for r in self._recognizers if r.id in self._set_aside]
-        # A reading made at a pause may be thrown away, so it asks the first
-        # recognizer only: the stand-in is for speech that would be lost.
-        attempts = order[:1] if piece.ahead else list(order)
+        # A reading made at a pause normally asks only the first recognizer,
+        # unless live streaming is active and a stand-in can cover a cold-starting
+        # local engine so words still appear immediately.
+        if piece.ahead and self._on_partial is not None:
+            attempts = list(order[:2])
+        elif piece.ahead:
+            attempts = order[:1]
+        else:
+            attempts = list(order)
         retried = False
         position = 0
         while position < len(attempts):
@@ -1165,6 +1206,16 @@ class Take:
                 self._reading = None
             self._latency_s += time.perf_counter() - started
             if piece.ahead and not timed_out:
+                # If live streaming is active and the local engine is still
+                # warming up, try the stand-in recognizer (e.g. cloud STT)
+                # without setting aside the local engine.
+                if self._on_partial is not None and position < len(attempts):
+                    log.info(
+                        "dictation: live preview fell back past %s (%s).",
+                        recognizer.id,
+                        detail,
+                    )
+                    continue
                 # Nobody waits for this reading and no speech is lost with it:
                 # the same audio is read again at the next pause or the stop.
                 # An engine that was only still starting must stay the first
