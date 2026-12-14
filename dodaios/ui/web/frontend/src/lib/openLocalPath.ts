@@ -18,6 +18,12 @@ export interface FileLaunchers {
   editors: FileEditorLauncher[];
 }
 
+export interface ResolvedLocalPath {
+  path: string;
+  can_open_default: boolean;
+  is_dir: boolean;
+}
+
 export const NO_FILE_LAUNCHERS: FileLaunchers = {
   file_manager: false,
   editors: [],
@@ -31,24 +37,24 @@ export function cachedFileLaunchers(): FileLaunchers | null {
   return fileLauncherCache;
 }
 
-/** Load desktop file launchers once and cache for the session. */
+/** Load desktop file launchers once and cache successful answers for the session. */
 export function loadFileLaunchers(): Promise<FileLaunchers> {
   if (fileLauncherCache) return Promise.resolve(fileLauncherCache);
   if (fileLauncherRequest) return fileLauncherRequest;
   fileLauncherRequest = fetch("/api/settings/file-launchers")
     .then(async (res) => {
-      if (!res.ok) return NO_FILE_LAUNCHERS;
+      if (!res.ok) return null;
       const data = (await res.json().catch(() => null)) as Partial<FileLaunchers> | null;
-      return {
-        file_manager: Boolean(data?.file_manager),
-        editors: Array.isArray(data?.editors) ? data.editors : [],
+      if (!data) return null;
+      const found: FileLaunchers = {
+        file_manager: Boolean(data.file_manager),
+        editors: Array.isArray(data.editors) ? data.editors : [],
       };
-    })
-    .catch(() => NO_FILE_LAUNCHERS)
-    .then((found) => {
       fileLauncherCache = found;
       return found;
     })
+    .catch(() => null)
+    .then((found) => found ?? NO_FILE_LAUNCHERS)
     .finally(() => {
       fileLauncherRequest = null;
     });
@@ -70,14 +76,42 @@ export function resolveFileDisplayPath(path: string, cwd?: string): string {
   return `${cwd.replace(/[\\/]+$/, "")}${separator}${relative}`;
 }
 
+export async function resolveLocalPath(
+  path: string,
+  options?: { cwd?: string; folders?: string[] },
+): Promise<ResolvedLocalPath | null> {
+  if (!path) return null;
+  try {
+    const payload: Record<string, unknown> = { path };
+    if (options?.cwd) payload.cwd = options.cwd;
+    if (options?.folders?.length) payload.folders = options.folders;
+    const res = await fetch("/api/settings/resolve-path", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as Partial<ResolvedLocalPath> | null;
+    if (!data || typeof data.path !== "string" || !data.path) return null;
+    return {
+      path: data.path,
+      can_open_default: data.can_open_default !== false,
+      is_dir: Boolean(data.is_dir),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function openLocalPath(
   path: string,
-  options?: { cwd?: string; opener?: string },
+  options?: { cwd?: string; folders?: string[]; opener?: string },
 ): Promise<boolean> {
   if (!path) return false;
   try {
-    const payload: Record<string, string> = { path };
+    const payload: Record<string, unknown> = { path };
     if (options?.cwd) payload.cwd = options.cwd;
+    if (options?.folders?.length) payload.folders = options.folders;
     if (options?.opener) payload.opener = options.opener;
     const res = await fetch("/api/settings/open-path", {
       method: "POST",

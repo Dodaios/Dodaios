@@ -266,7 +266,7 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
       </button>
     </div>
     <ThreadFolder.Provider value={folder}>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
         <div ref={scroller} className="h-full overflow-y-auto scrollbar-jarvis" data-testid="team-chat-scroll"
           onScroll={(event) => {
             const box = event.currentTarget;
