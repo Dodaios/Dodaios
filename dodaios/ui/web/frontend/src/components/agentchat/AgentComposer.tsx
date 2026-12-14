@@ -244,7 +244,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     cancel: cancelDictation,
     toggle: toggleDictation,
     stopAndSend: stopDictationAndSend,
-  } = useComposerDictation(setValue, () => void onSend());
+  } = useComposerDictation(setValue, () => void onSend(), { ref: fieldRef, value });
 
   // Keep chat model preparation off the microphone path.
   const composing = !awaitingDictation && value.trim().length > 0;

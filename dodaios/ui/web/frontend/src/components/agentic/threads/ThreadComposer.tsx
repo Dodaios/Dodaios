@@ -475,7 +475,7 @@ export function ThreadComposer({
     if (!onScreen || (dictationOwner !== null && dictationOwner !== threadKey)) return;
     setValue(typeof next === "function" ? next(drafts.get(threadKey) ?? "") : next);
   }, [setValue, threadKey, onScreen]);
-  const dictation = useComposerDictation(setDictated, () => void submit());
+  const dictation = useComposerDictation(setDictated, () => void submit(), { ref: textareaRef, value, mirror: magicRef });
 
   // Another thread: its own half-written text, its own queue.
   useEffect(() => {

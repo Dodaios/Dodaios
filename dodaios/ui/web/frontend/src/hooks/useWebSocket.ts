@@ -25,7 +25,9 @@ import {
   COMMAND_ACTIVITY_EVENTS,
 } from "@/store/commandActivity";
 import {
+  dictationOrder,
   failOpenDictation,
+  isDictationEvent,
   handleDictationLevel,
   handleDictationLifecycle,
 } from "@/hooks/dictationLifecycle";
@@ -94,11 +96,12 @@ export function useWebSocket(): void {
     if (mounted.current) return;
     mounted.current = true;
 
+    let acceptDictation = dictationOrder();
     const client = new WSClient({
       // `connected` is welcome-gated (see the welcome branch below), so a raw
       // socket open must NOT mark connected — the fast-boot bootstrap also
       // opens then closes with 1013 without ever sending a welcome frame.
-      onOpen: () => {},
+      onOpen: () => { acceptDictation = dictationOrder(); },
       onClose: (code, info) => {
         // 1013 = bootstrap "try again later" → backend still warming, not down.
         // A 4401 with a successful ticket mint (WebKit cookie-less handshake,
@@ -122,6 +125,7 @@ export function useWebSocket(): void {
           dictation_levels?: unknown;
           output?: unknown;
           event_name?: unknown;
+          timestamp_ns?: unknown;
         };
 
         // Fast-path 30 Hz audio level frames: zero allocations and zero
@@ -150,6 +154,7 @@ export function useWebSocket(): void {
         if (frame.type === "welcome") {
           const welcome = WSWelcome.safeParse(raw);
           if (!welcome.success) return;
+          acceptDictation = dictationOrder();
           // The real app sends `welcome` immediately after accepting the socket;
           // this — not the raw open — is the authoritative "connected" signal.
           setConnected(true);
@@ -191,9 +196,15 @@ export function useWebSocket(): void {
 
         if (frame.type !== "event") return;
 
-        const parsed = WSEventEnvelope.safeParse(raw);
+        // Old dictation frames may omit the stamp. Keep all other envelope
+        // validation, including rejecting malformed timestamps.
+        const parsed = WSEventEnvelope.safeParse(
+          frame.timestamp_ns === undefined && isDictationEvent(frame.event_name)
+            ? { ...frame, timestamp_ns: 0 } : raw,
+        );
         if (!parsed.success) return;
         const env = parsed.data;
+        if (!acceptDictation(env)) return;
 
         if (env.event_name === "BundleChanged" || env.event_name === "bundle_changed") {
           window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: env.payload }));

@@ -40,7 +40,7 @@ export function ChatInput() {
   const setChatThinking = useEventStore((s) => s.setChatThinking);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Microphone dictation: the text is appended to the box when it arrives.
-  const dictation = useComposerDictation(setValue, () => void send());
+  const dictation = useComposerDictation(setValue, () => void send(), { ref: textareaRef, value });
 
   useEffect(() => {
     return () => {

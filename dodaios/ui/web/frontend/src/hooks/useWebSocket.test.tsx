@@ -382,6 +382,92 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     }
   });
 
+  it("ignores delayed lifecycle and transcript frames across two dictations", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const ws = MockWebSocket.last!;
+    const stamp = (event: string, timestamp_ns: number, payload = {}) =>
+      ws.deliver({ ...envelope(event, payload), timestamp_ns });
+    const read = useEventStore.getState;
+    read().beginDictation("first");
+    stamp("DictationStarted", 10);
+    stamp("DictationCompleted", 60, { outcome: "cancelled" });
+    stamp("DictationStarted", 10);
+    stamp("DictationCaptureReady", 15);
+    expect(read().dictationCapture).toBe("idle");
+
+    read().beginDictation("second");
+    const before = read().dictationResult.seq;
+    stamp("DictationStarted", 70, { capture_pending: true });
+    stamp("DictationCaptureReady", 20);
+    expect(read().dictationCapture).toBe("starting");
+    stamp("DictationCaptureReady", 71);
+    stamp("DictationTranscript", 75, { text: "current", is_final: false });
+    stamp("DictationTranscript", 74, { text: "older revision", is_final: false });
+    stamp("DictationTranscript", 30, { text: "previous", is_final: false });
+    stamp("DictationTranscribing", 40);
+    stamp("DictationTranscript", 50, { text: "old final", is_final: true });
+    stamp("DictationCompleted", 60, { outcome: "cancelled" });
+    stamp("DictationRefused", 65, { reason: "no_stt" });
+    stamp("ErrorOccurred", 66, { layer: "ui.web.dictation" });
+    expect(read().dictationResult.seq).toBe(before);
+    expect(read().dictationLive.interim).toBe("current");
+    expect(read().dictationOwner).toBe("second");
+    expect(read().dictationPhase).toBe("recording");
+    expect(read().dictationCapture).toBe("recording");
+
+    // Independent controls and harmless refusals cannot move the recording's clock.
+    stamp("VoiceBootStatus", 200, { ready: true });
+    stamp("DictationRefused", 250, { reason: "already_running" });
+    expect(read().voiceReady).toBe(true);
+    stamp("DictationTranscribing", 75);
+    expect(read().dictationPhase).toBe("transcribing");
+    stamp("DictationTranscript", 75, { text: "complete", is_final: true });
+    stamp("DictationCompleted", 75, { outcome: "chat" });
+    expect(read().dictationResult).toEqual({ owner: "second", text: "complete", outcome: "text", seq: before + 1 });
+    expect(read().dictationCapture).toBe("idle");
+  });
+
+  it("allows a backwards wall clock correction and forgets stamps on reconnect", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const ws = MockWebSocket.last!;
+    const read = useEventStore.getState;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(500);
+    try {
+      read().beginDictation("clock");
+      ws.deliver({ ...envelope("DictationStarted", {}), timestamp_ns: 500_000_000 });
+      clock.mockReturnValue(100);
+      ws.deliver({ ...envelope("DictationCompleted", { outcome: "cancelled" }), timestamp_ns: 90_000_000 });
+      expect(read().dictationPhase).toBe("idle");
+      expect(read().dictationResult.outcome).toBe("cancelled");
+      ws.deliver({ type: "welcome", session_id: "replacement" });
+      read().beginDictation("next");
+      ws.deliver({ ...envelope("DictationRefused", { reason: "no_stt" }), timestamp_ns: 1 });
+      expect(read().dictationResult).toMatchObject({ owner: "next", outcome: "failed" });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("accepts legacy unstamped dictation while keeping unrelated frame validation strict", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const ws = MockWebSocket.last!;
+    const unstamped = (name: string, payload = {}) =>
+      ws.deliver({ ...envelope(name, payload), timestamp_ns: undefined });
+    useEventStore.getState().beginDictation("legacy");
+    ws.deliver(envelope("DictationStarted", {}));
+    unstamped("DictationTranscript", { text: "live", is_final: false });
+    expect(useEventStore.getState().dictationLive.interim).toBe("live");
+    unstamped("VoiceBootStatus", { ready: true });
+    expect(useEventStore.getState().voiceReady).toBe(false);
+    ws.deliver({ ...envelope("DictationCompleted", { outcome: "empty" }), timestamp_ns: "bad" });
+    expect(useEventStore.getState().dictationPhase).toBe("recording");
+    unstamped("DictationTranscript", { text: "finished", is_final: true });
+    expect(useEventStore.getState().dictationResult).toMatchObject({ owner: "legacy", text: "finished" });
+  });
+
   it("hands a composer's own dictation back to that composer", async () => {
     render(<Harness />);
     await Promise.resolve();

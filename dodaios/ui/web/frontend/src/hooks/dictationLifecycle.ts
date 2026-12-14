@@ -5,6 +5,37 @@ import { clearDictationLevel, setDictationLevel } from "@/lib/dictationLevel";
 import { useEventStore } from "@/store/events";
 import { translate } from "@/i18n";
 
+const lifecycle = new Set([
+  "DictationStarted", "DictationCaptureReady", "DictationTranscribing",
+  "DictationTranscript", "DictationCompleted", "DictationRefused",
+]);
+
+export function isDictationEvent(name: unknown): boolean {
+  return typeof name === "string" && lifecycle.has(name);
+}
+
+/** One guard per websocket. An old callback must not replace the current words
+ * or close the microphone of a later recording. Keep nanoseconds for ordering:
+ * several frames can share a millisecond, and equal stamps keep wire order. */
+export function dictationOrder() {
+  let latest = 0;
+  let observedAt = 0;
+  return ({ event_name: name, timestamp_ns: stamp, payload }: {
+    event_name: string; timestamp_ns: number; payload: Record<string, unknown>;
+  }): boolean => {
+    if (!isDictationEvent(name) && !(name === "ErrorOccurred" && payload.layer === "ui.web.dictation")) return true;
+    if (name === "DictationRefused" && !isDictationStartFailure(payload.reason)) return true;
+    if (stamp <= 0) return true; // Older senders have no ordering evidence.
+    const now = Date.now();
+    // The local backend stamps wall time. A clock correction during capture
+    // must not strand its final transcript behind a stamp in the future.
+    if (stamp < latest && now >= observedAt) return false;
+    latest = stamp;
+    observedAt = now;
+    return true;
+  };
+}
+
 let legacyDictation = false;
 
 export function handleDictationLevel(input: number, history?: unknown): void {

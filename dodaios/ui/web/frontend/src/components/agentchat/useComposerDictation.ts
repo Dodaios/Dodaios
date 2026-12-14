@@ -5,6 +5,7 @@ import { translate } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
 import { clearDictationLevel } from "@/lib/dictationLevel";
 import { useEventStore } from "@/store/events";
+import { useDictationTail, type DictationField } from "./useDictationTail";
 
 /**
  * Live streaming microphone dictation into a composer's text box.
@@ -48,7 +49,7 @@ export function sendDictate(mode: "start" | "stop" | "cancel"): boolean {
   return !!client && client.send({ type: "command", action: "stt_dictate", payload: { mode } }) !== false;
 }
 
-export function useComposerDictation(setValue: Setter, onSend?: () => void) {
+export function useComposerDictation(setValue: Setter, onSend?: () => void, field?: DictationField) {
   const id = useId();
   const dictating = useEventStore(
     (s) => s.dictationOwner === id && s.dictationPhase === "recording",
@@ -177,6 +178,7 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void) {
   }, [settle]);
 
   const awaitingText = dictating || finishing;
+  useDictationTail(field, awaitingText, Boolean(settle?.text));
   useEffect(() => {
     if (awaitingText || !sendQueuedRef.current) return;
     sendQueuedRef.current = false;

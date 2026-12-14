@@ -158,7 +158,7 @@ export function DodaiosComposer({
     }
   }, [value, files, send, store, activeSessionId, replyTo, onClearReply, onRestoreReply]);
 
-  const dictation = useComposerDictation(setValue, () => void onSend());
+  const dictation = useComposerDictation(setValue, () => void onSend(), { ref: textareaRef, value });
 
   // Keep chat model preparation off the microphone path.
   const shouldPreload = !dictation.awaitingText && value.trim().length > 0;
