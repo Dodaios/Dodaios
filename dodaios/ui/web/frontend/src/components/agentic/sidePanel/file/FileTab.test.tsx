@@ -15,11 +15,13 @@ const editorProps = vi.fn();
 vi.mock("./FileEditor", () => ({
   default: (props: {
     text: string; version: string; encoding: string; eol: string; path: string; line?: number;
+    onChange?: (text: string) => void;
     onSaved: (saved: { text: string; version: string; encoding: string; eol: string }) => void;
   }) => {
     editorProps(props);
     return <div data-testid="side-file-editor">
       <pre>{props.text}</pre>
+      <button type="button" onClick={() => props.onChange?.("# Live edited heading\n")}>mock edit</button>
       <button type="button" onClick={() => props.onSaved({ text: "saved text", version: "v2", encoding: "utf-8", eol: "\n" })}>mock save</button>
     </div>;
   },
@@ -198,6 +200,46 @@ describe("the side panel's File tab", () => {
     act(() => useSideFileStore.getState().show({ path: "C:/demo/a.bin", folder: "", diff: null }));
     render(<FileTab />);
     await waitFor(() => expect(screen.getByText(/This file is not text/)).toBeTruthy());
+  });
+
+  it("opens a Markdown file in Preview by default, with live Split and Source views and Ctrl+Shift+V toggle", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/README.md", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("# Hello Markdown\n\nSee [Guide](./guide.md)\n", { path: "C:/demo/README.md" })));
+    act(() => useSideFileStore.getState().show({ path: "README.md", folder: "C:\\demo", diff: null }));
+    render(<FileTab />);
+
+    const preview = await screen.findByTestId("side-file-markdown");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("preview");
+    expect(preview.querySelector("h1")?.textContent).toBe("Hello Markdown");
+    expect(screen.getByRole("tab", { name: "Preview" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Split" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Source" })).toBeTruthy();
+
+    // Split shows both Monaco source and live preview, updating on every edit before save.
+    fireEvent.click(screen.getByRole("tab", { name: "Split" }));
+    expect(await screen.findByTestId("side-file-split")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "mock edit" }));
+    await waitFor(() => expect(screen.getByTestId("side-file-markdown").querySelector("h1")?.textContent).toBe("Live edited heading"));
+
+    // Ctrl+Shift+V switches between Preview and Source.
+    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("preview");
+    fireEvent.keyDown(screen.getByTestId("side-file-tab"), { key: "V", ctrlKey: true, shiftKey: true });
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+  });
+
+  it("opens a Markdown file with a line reference directly in Source at that line", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/README.md", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("# Title\n\nLine 3\n", { path: "C:/demo/README.md" })));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/README.md", folder: "", diff: null, line: 3 }));
+    render(<FileTab />);
+
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({ line: 3 }));
+    expect(screen.getByRole("tab", { name: "Preview" })).toBeTruthy();
   });
 });
 

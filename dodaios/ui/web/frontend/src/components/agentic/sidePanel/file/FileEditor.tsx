@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
 import { languageFor } from "@/components/agentic/editor/editorModels";
+import { publishSourceLine } from "@/components/agentic/editor/markdownScrollSync";
 import { EDITOR_OPTIONS, applyTheme, monaco } from "@/components/agentic/editor/monacoRuntime";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -36,6 +37,8 @@ export default function FileEditor({
   encoding,
   eol,
   line,
+  syncFileKey,
+  onChange,
   onSaved,
   onReload,
 }: {
@@ -48,6 +51,10 @@ export default function FileEditor({
   eol: LineEnding;
   /** The line the click pointed at; the editor opens there. */
   line?: number;
+  /** Optional scroll-sync key shared with a live Markdown preview beside this editor. */
+  syncFileKey?: string;
+  /** Live buffer updates so a side-by-side or toggled preview stays current before save. */
+  onChange?: (text: string) => void;
   onSaved: (saved: SavedFile) => void;
   /** Read the file from disk again, dropping the unsaved text. */
   onReload: () => void;
@@ -61,8 +68,10 @@ export default function FileEditor({
   const savedId = useRef(0);
   const diskVersion = useRef<string | null>(null);
   const saving = useRef(false);
-  const callbacks = useRef({ onSaved });
-  callbacks.current = { onSaved };
+  const callbacks = useRef({ onSaved, onChange });
+  callbacks.current = { onSaved, onChange };
+  const syncKeyRef = useRef(syncFileKey);
+  syncKeyRef.current = syncFileKey;
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
@@ -138,9 +147,11 @@ export default function FileEditor({
       }
     }
     const track = () => {
+      const value = model.getValue();
       const changed = model.getAlternativeVersionId() !== savedId.current;
       setDirty(changed);
-      if (changed) setDraft(workspaceId, path, { text: model.getValue(), version: base.current.version });
+      callbacks.current.onChange?.(value);
+      if (changed) setDraft(workspaceId, path, { text: value, version: base.current.version });
       else discardDraft(workspaceId, path);
     };
     track();
@@ -157,12 +168,18 @@ export default function FileEditor({
     });
     editorRef.current = editor;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save.current());
+    const scrollListener = editor.onDidScrollChange((event) => {
+      if (!event.scrollTopChanged || !syncKeyRef.current) return;
+      const top = editor.getVisibleRanges()[0]?.startLineNumber;
+      if (top) publishSourceLine(syncKeyRef.current, top);
+    });
     if (line && line > 0) {
       const target = Math.min(line, model.getLineCount());
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target);
     }
     return () => {
+      scrollListener.dispose();
       listener.dispose();
       editor.dispose();
       model.dispose();

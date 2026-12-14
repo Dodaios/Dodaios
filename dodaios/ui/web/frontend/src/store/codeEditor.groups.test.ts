@@ -53,6 +53,18 @@ describe("editor groups side by side", () => {
     expect(Object.keys(store().files)).toHaveLength(1);
   });
 
+  it("opens a rendered preview tab to the side of a Markdown edit tab sharing one file entry", () => {
+    store().openFile("w1", "README.md", { preview: false });
+    store().openToSide("w1", "README.md", { mode: "rendered", preview: false });
+    expect(layout()).toEqual(["[README.md]", "*[README.md]"]);
+    expect(store().tabs.map((tab) => `${tab.group}:${tab.mode}`)).toEqual(["0:edit", "1:rendered"]);
+    expect(Object.keys(store().files)).toEqual([fileKeyOf("w1", "README.md")]);
+    // Closing the preview tab leaves the source editor untouched.
+    store().closeTab(tabKeyOf("rendered", fileKeyOf("w1", "README.md"), 1));
+    expect(layout()).toEqual(["*[README.md]"]);
+    expect(store().tabs.map((tab) => tab.mode)).toEqual(["edit"]);
+  });
+
   it("opens to the side into the group on the right when there is one, else adds a third", () => {
     store().openFile("w1", "a.ts", { preview: false });
     store().openToSide("w1", "b.ts");

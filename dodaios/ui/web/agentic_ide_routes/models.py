@@ -897,7 +897,7 @@ class MoveWorkspaceEntryRequest(BaseModel):
 
 class EditorTabState(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
-    mode: Literal["edit", "diff"] = "edit"
+    mode: Literal["edit", "diff", "rendered"] = "edit"
     preview: bool = False
 
 

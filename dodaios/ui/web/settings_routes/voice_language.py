@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sys
-import threading
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -835,7 +834,7 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
                 except Exception as exc:  # noqa: BLE001 — background best-effort
                     _r.log.debug("%s background provision skipped: %s", log_tag, exc)
 
-            threading.Thread(target=_provision_then_reapply, daemon=True).start()
+            _r.threading.Thread(target=_provision_then_reapply, daemon=True).start()
     except Exception as exc:  # noqa: BLE001 — never fail the language save on a live hiccup
         _r.log.warning("%s wake live-apply skipped: %s", log_tag, exc)
     return applied_live

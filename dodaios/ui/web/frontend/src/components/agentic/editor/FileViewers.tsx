@@ -1,19 +1,28 @@
-import { useEffect, useMemo, useState, type AnchorHTMLAttributes, type ImgHTMLAttributes, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, FileWarning, Loader2 } from "lucide-react";
 
 import { useT } from "@/i18n";
 import { fetchWorkspaceFilePreview, workspaceFileUrl, type WorkspaceFilePreviewResponse } from "@/lib/agenticIdeApi";
 import { useCodeEditorStore } from "@/store/codeEditor";
-import type { ViewKind, RenderKind } from "./fileKinds";
+import { renderKindOf, type ViewKind, type RenderKind } from "./fileKinds";
 import { modelOf } from "./editorModels";
+import { MarkdownDocument } from "./MarkdownDocument";
 
 const baseName = (path: string) => path.split("/").pop() ?? path;
 const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "");
 
-/** `../img/a.png` relative to `docs/guide.md`, as a workspace path; null outside it. */
-function resolveRelative(fromFile: string, href: string): string | null {
+/** Extract an optional `#L42` / `#L42-L50` line reference from a Markdown href. */
+export function lineFromHash(href: string): number | undefined {
+  const hashIndex = href.indexOf("#");
+  if (hashIndex < 0) return undefined;
+  const match = /^#L(\d+)(?:-L?\d+)?$/i.exec(href.slice(hashIndex));
+  if (!match) return undefined;
+  const line = Number(match[1]);
+  return Number.isFinite(line) && line > 0 ? line : undefined;
+}
+
+/** `../img/a.png` relative to `docs/guide.md`, as a workspace or absolute path; null outside root. */
+export function resolveRelative(fromFile: string, href: string): string | null {
   let target = href.split("#", 1)[0].split("?", 1)[0];
   try {
     target = decodeURIComponent(target);
@@ -21,6 +30,7 @@ function resolveRelative(fromFile: string, href: string): string | null {
     return null;
   }
   if (!target) return null;
+  const leadingSlash = fromFile.startsWith("/") && !target.startsWith("/");
   const parts = target.startsWith("/") ? target.slice(1).split("/") : `${folderOf(fromFile)}${target}`.split("/");
   const resolved: string[] = [];
   for (const part of parts) {
@@ -30,7 +40,8 @@ function resolveRelative(fromFile: string, href: string): string | null {
       resolved.pop();
     } else resolved.push(part);
   }
-  return resolved.length ? resolved.join("/") : null;
+  if (!resolved.length) return null;
+  return leadingSlash ? `/${resolved.join("/")}` : resolved.join("/");
 }
 
 export function OpenExternallyButton({ onClick }: { onClick: () => void }) {
@@ -152,7 +163,10 @@ function useModelText(fileKey: string): string {
   const [text, setText] = useState(() => modelOf(fileKey)?.getValue() ?? "");
   useEffect(() => {
     const model = modelOf(fileKey);
-    if (!model) return;
+    if (!model) {
+      setText("");
+      return;
+    }
     setText(model.getValue());
     const listener = model.onDidChangeContent(() => setText(model.getValue()));
     return () => listener.dispose();
@@ -161,20 +175,23 @@ function useModelText(fileKey: string): string {
 }
 
 /**
- * Markdown, HTML or SVG shown rendered from the live buffer (Ctrl+Shift+V).
- * HTML runs in a sandbox without scripts; SVG is drawn as an image, which
- * never runs script either.
+ * Markdown, HTML or SVG shown rendered from the live buffer (Ctrl+Shift+V or
+ * side-by-side via Ctrl+K V). HTML runs in a sandbox without scripts; SVG is
+ * drawn as an image, which never runs script either.
  */
 export function RenderedPreview({
   kind,
   fileKey,
   workspaceId,
   path,
+  onJumpToLine,
 }: {
   kind: RenderKind;
   fileKey: string;
   workspaceId: string;
   path: string;
+  /** Jump the source editor to the 1-based line double-clicked in Markdown preview. */
+  onJumpToLine?: (line: number) => void;
 }) {
   const t = useT();
   const text = useModelText(fileKey);
@@ -186,36 +203,22 @@ export function RenderedPreview({
     if (svgUrl) URL.revokeObjectURL(svgUrl);
   }, [svgUrl]);
 
-  const components = useMemo(
-    () => ({
-      a: ({ href, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement>) => {
-        if (!href || /^(https?:|mailto:)/i.test(href)) {
-          return <a href={href} target="_blank" rel="noreferrer noopener" {...props}>{children}</a>;
-        }
-        if (href.startsWith("#")) return <a href={href} {...props}>{children}</a>;
-        return (
-          <a
-            href={href}
-            {...props}
-            onClick={(event) => {
-              event.preventDefault();
-              const target = resolveRelative(path, href);
-              if (target) useCodeEditorStore.getState().openFile(workspaceId, target, { preview: false });
-            }}
-          >
-            {children}
-          </a>
-        );
-      },
-      img: ({ src, alt, ...props }: ImgHTMLAttributes<HTMLImageElement>) => {
-        // Remote images stay off: a document must not call out to the web.
-        if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//")) {
-          return <span className="text-xs text-muted-foreground">[{alt || src}]</span>;
-        }
-        const target = resolveRelative(path, src);
-        return target ? <img src={workspaceFileUrl(workspaceId, target)} alt={alt ?? ""} loading="lazy" {...props} /> : null;
-      },
-    }),
+  const resolveImageUrl = useCallback(
+    (src: string) => {
+      const target = resolveRelative(path, src);
+      return target ? workspaceFileUrl(workspaceId, target) : null;
+    },
+    [path, workspaceId],
+  );
+
+  const handleOpenLink = useCallback(
+    (href: string) => {
+      const target = resolveRelative(path, href);
+      if (!target) return;
+      const line = lineFromHash(href);
+      const mode = !line && renderKindOf(target) === "markdown" ? "rendered" : "edit";
+      useCodeEditorStore.getState().openFile(workspaceId, target, { preview: false, mode, line });
+    },
     [path, workspaceId],
   );
 
@@ -230,16 +233,14 @@ export function RenderedPreview({
     );
   }
   return (
-    <div className="scrollbar-jarvis h-full overflow-auto">
-      <article
-        data-testid="code-editor-rendered"
-        className="prose prose-neutral mx-auto max-w-3xl px-8 py-6 text-sm dark:prose-invert prose-code:text-foreground prose-pre:border prose-pre:border-border prose-pre:bg-card"
-      >
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-          {text}
-        </ReactMarkdown>
-      </article>
-    </div>
+    <MarkdownDocument
+      text={text}
+      testId="code-editor-rendered"
+      syncFileKey={fileKey}
+      resolveImageUrl={resolveImageUrl}
+      onOpenLink={handleOpenLink}
+      onJumpToLine={onJumpToLine}
+    />
   );
 }
 

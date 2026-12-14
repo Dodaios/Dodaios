@@ -11,8 +11,11 @@
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { MarkdownDocument } from "@/components/agentic/editor/MarkdownDocument";
+import { renderKindOf } from "@/components/agentic/editor/fileKinds";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import {
   useSaveInstructions,
@@ -32,11 +35,13 @@ function Editor({ file }: { file: CharacterFile | InstructionsFile }) {
   const saveSoul = useSaveSoul();
   const saveInstructions = useSaveInstructions();
   const [draft, setDraft] = useState(file.content);
+  const [view, setView] = useState<"source" | "split" | "preview">("source");
 
   // A save (or a write from elsewhere) brings new content: take it.
   useEffect(() => setDraft(file.content), [file.content]);
 
   const isSoul = file.id === "soul";
+  const isMarkdown = renderKindOf(file.filename) === "markdown";
   const saving = saveSoul.isPending || saveInstructions.isPending;
   const dirty = draft !== file.content;
   const template = file.id === "instructions" ? file.template : "";
@@ -53,26 +58,60 @@ function Editor({ file }: { file: CharacterFile | InstructionsFile }) {
     else saveInstructions.mutate(draft, done);
   };
 
+  const viewTab = (id: "source" | "split" | "preview", label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={view === id}
+      onClick={() => setView(id)}
+      className={cn(
+        "rounded-md px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        view === id ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="flex flex-col gap-4">
+      {isMarkdown && (
+        <div role="tablist" aria-label={t("ide_side_panel.file.views")} className="flex items-center gap-1 self-end rounded-lg border border-border/70 bg-background/60 p-0.5">
+          {viewTab("source", t("ide_side_panel.file.view_source"))}
+          {viewTab("split", t("ide_side_panel.file.view_split"))}
+          {viewTab("preview", t("ide_side_panel.file.view_preview"))}
+        </div>
+      )}
       <label className="sr-only" htmlFor="assistant-file-editor">
         {t("assistant_view.editor_label").replace("{0}", file.filename)}
       </label>
-      <textarea
-        id="assistant-file-editor"
-        data-testid="assistant-file-editor"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-            e.preventDefault();
-            if (canSave) onSave();
-          }
-        }}
-        spellCheck={false}
-        placeholder={t(isSoul ? "assistant_view.soul_placeholder" : "assistant_view.instructions_placeholder")}
-        className="h-[42vh] min-h-[280px] w-full resize-none rounded-xl border border-border bg-card px-6 py-5 font-mono text-sm leading-6 text-foreground placeholder:text-foreground-faint transition-colors focus-visible:border-border-strong focus-visible:outline-none"
-      />
+      <div className={cn("grid gap-4", isMarkdown && view === "split" ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1")}>
+        {(!isMarkdown || view !== "preview") && (
+          <textarea
+            id="assistant-file-editor"
+            data-testid="assistant-file-editor"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+                e.preventDefault();
+                if (canSave) onSave();
+              } else if (isMarkdown && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v") {
+                e.preventDefault();
+                setView((current) => (current === "preview" ? "source" : "preview"));
+              }
+            }}
+            spellCheck={false}
+            placeholder={t(isSoul ? "assistant_view.soul_placeholder" : "assistant_view.instructions_placeholder")}
+            className="h-[42vh] min-h-[280px] w-full resize-none rounded-xl border border-border bg-card px-6 py-5 font-mono text-sm leading-6 text-foreground placeholder:text-foreground-faint transition-colors focus-visible:border-border-strong focus-visible:outline-none"
+          />
+        )}
+        {isMarkdown && view !== "source" && (
+          <div className="h-[42vh] min-h-[280px] overflow-hidden rounded-xl border border-border bg-card">
+            <MarkdownDocument text={draft} compact testId="assistant-file-preview" />
+          </div>
+        )}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="min-w-0 max-w-[34rem] text-sm text-muted-foreground">
           {dirty ? (

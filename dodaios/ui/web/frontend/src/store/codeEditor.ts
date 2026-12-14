@@ -18,7 +18,7 @@ import type { ViewKind } from "@/components/agentic/editor/fileKinds";
  * an edit or a save keeps it. Tabs belong to one workspace, so switching
  * workspaces shows that workspace's own tabs.
  */
-export type EditorMode = "edit" | "diff";
+export type EditorMode = "edit" | "diff" | "rendered";
 
 export interface EditorTab {
   key: string;

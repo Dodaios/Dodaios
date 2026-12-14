@@ -52,7 +52,7 @@ MAX_TABS = 60
 MAX_BACKUP_AGE_S = 30 * 24 * 3600
 #: Backups restored per workspace at most; the newest win.
 MAX_BACKUPS = 100
-_MODES = ("edit", "diff")
+_MODES = ("edit", "diff", "rendered")
 
 
 def _store_root() -> Path:
