@@ -1,3 +1,11 @@
+/* Prevent Monaco's default built-in `vs` light (#ffffff) theme from ever flashing before our theme applies. */
+.monaco-editor,
+.monaco-editor .monaco-editor-background,
+.monaco-editor .margin,
+.monaco-diff-editor {
+  background-color: hsl(var(--background));
+}
+
 /* Gutter markers against the last commit (see lineDiff.ts), in theme colours. */
 .monaco-editor .jarvis-gutter-added,
 .monaco-editor .jarvis-gutter-modified {

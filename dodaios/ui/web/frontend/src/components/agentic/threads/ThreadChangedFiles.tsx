@@ -7,6 +7,9 @@ import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { startChatPathDrag } from "@/components/agentchat/chatPaths";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
+import { usePanelWorkspace } from "@/store/ideChat";
+import { useIdeProjectsStore } from "@/store/ideProjects";
+import { prefetchSideFile } from "@/components/agentic/editor/filePrefetch";
 import { DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { projectPath, splitPath } from "./threadPaths";
@@ -54,6 +57,10 @@ export function ChangedFiles({ turn }: { turn: TurnItem }) {
   const t = useT();
   const lang = t("trace_report.locale");
   const root = useContext(ThreadFolder);
+  const panelWorkspace = usePanelWorkspace();
+  const activeWorkspace = useIdeProjectsStore((state) => state.activeWorkspaceId);
+  const workspaceId = panelWorkspace?.id ?? activeWorkspace;
+  const workspacePath = panelWorkspace?.path ?? null;
   const rows = useMemo(() => changedFiles(turn), [turn]);
   const [openPaths, setOpenPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [expanded, setExpanded] = useState(false);
@@ -102,6 +109,7 @@ export function ChangedFiles({ turn }: { turn: TurnItem }) {
             </button>
             <button type="button" aria-label={fill(t("thread_turn.open_file_beside"), { file: name })} title={t("thread_turn.open_beside")}
               data-testid="thread-changed-file-open"
+              onPointerEnter={() => prefetchSideFile(workspaceId, workspacePath, { path: row.path, folder: root, diff: row.files })}
               onClick={() => useSideFileStore.getState().show({ path: row.path, folder: root, diff: row.files })}
               className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/file:opacity-100">
               <PanelRight aria-hidden className="h-3.5 w-3.5" />

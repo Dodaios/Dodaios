@@ -9,6 +9,7 @@ import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { useFileCommentsStore } from "./fileComments";
+import { clearFilePrefetchCaches } from "@/components/agentic/editor/filePrefetch";
 import { getDraft, setDraft } from "./fileDrafts";
 import { FileTab, fileLanguage } from "./FileTab";
 
@@ -44,6 +45,7 @@ const textFile = (text: string | null, over: Record<string, unknown> = {}) => ({
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  clearFilePrefetchCaches();
   editorProps.mockClear();
   useSideFileStore.setState({ file: null, nonce: 0 });
   useFileCommentsStore.setState({ byTarget: {}, focusNonce: {} });
@@ -483,6 +485,44 @@ describe("the side panel's File tab", () => {
     await waitFor(() => expect(screen.getByText("+6")).toBeTruthy());
     fireEvent.click(screen.getByRole("tab", { name: "Change" }));
     expect(await screen.findByText("truncated")).toBeTruthy();
+  });
+
+  it("opens the editor immediately when text resolves without blocking on a slow git diff", async () => {
+    let resolveDiff!: (res: Response) => void;
+    const pendingDiff = new Promise<Response>((resolve) => { resolveDiff = resolve; });
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("/text-file?")) {
+        return Promise.resolve(answer(textFile("const x = 1;\n", { path: "src/fast.ts" })));
+      }
+      if (url.includes("/diff?")) return pendingDiff;
+      return Promise.resolve(answer({}, 404));
+    });
+    act(() => openPathBeside("src/fast.ts", "C:/Repo"));
+    render(<FileTab />);
+    // Editor is already visible and editable BEFORE git diff has returned!
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByText(/const x = 1;/)).toBeTruthy();
+    expect(screen.queryByText("+1")).toBeNull();
+    // Once git diff resolves, the diff stats and hunks stream into the already-open editor.
+    act(() => {
+      resolveDiff(answer({
+        workspace_id: "w1",
+        path: "src/fast.ts",
+        status: "modified",
+        binary: false,
+        added: 1,
+        removed: 0,
+        truncated: false,
+        hunks: [{
+          header: "@@ -1,0 +1,1 @@",
+          lines: [{ kind: "add", text: "const x = 1;", old_no: null, new_no: 1 }],
+        }],
+      }));
+    });
+    await waitFor(() => expect(screen.getByText("+1")).toBeTruthy());
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
+      diffHunks: [expect.objectContaining({ header: "@@ -1,0 +1,1 @@" })],
+    }));
   });
 });
 

@@ -2,6 +2,9 @@ import { useContext } from "react";
 import { File, Folder } from "lucide-react";
 
 import { QuickTooltip } from "@/components/ui/tooltip";
+import { prefetchSideFile, warmSideFileEditor } from "@/components/agentic/editor/filePrefetch";
+import { useIdeChatStore } from "@/store/ideChat";
+import { useIdeProjectsStore } from "@/store/ideProjects";
 import {
   ChatFileIcon,
   startChatPathDrag,
@@ -50,6 +53,19 @@ export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen }
       data-file-path={fileRef.path} data-open-in-editor=""
       draggable={Boolean(dragInfo)}
       onDragStart={dragInfo ? (event) => startChatPathDrag(event, dragInfo) : undefined}
+      onPointerEnter={() => {
+        if (folder) return;
+        warmSideFileEditor();
+        const ws = useIdeChatStore.getState().workspace;
+        const wsId = ws?.id ?? useIdeProjectsStore.getState().activeWorkspaceId;
+        prefetchSideFile(wsId, ws?.path ?? null, {
+          path: dragInfo?.path || fileRef.path,
+          folder: dragInfo?.chatRef?.folder ?? ws?.path ?? "",
+          folders: dragInfo?.chatRef?.answerFolders,
+          fromChat: true,
+          diff: null,
+        });
+      }}
       className={`not-prose group cursor-pointer rounded-sm font-medium text-accent no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${label.length <= NOWRAP_MAX ? "whitespace-nowrap" : ""}`}
       onClick={(event) => { event.preventDefault(); onOpen(); }}>
       {folder

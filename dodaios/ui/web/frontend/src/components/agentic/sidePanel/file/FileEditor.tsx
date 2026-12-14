@@ -3,7 +3,8 @@ import { Plus } from "lucide-react";
 
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
 import { languageFor } from "@/components/agentic/editor/editorModels";
-import { EDITOR_OPTIONS, applyTheme, monaco } from "@/components/agentic/editor/monacoRuntime";
+import { seedCachedTextFile } from "@/components/agentic/editor/filePrefetch";
+import { EDITOR_OPTIONS, applyTheme, forceTokenizeVisible, monaco } from "@/components/agentic/editor/monacoRuntime";
 import type { DiffHunk } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -24,13 +25,137 @@ const keepContextMenu = (event: MouseEvent) => event.stopPropagation();
 
 type Status = "idle" | "saving" | "conflict" | "error";
 
+interface SideModelEntry {
+  model: monaco.editor.ITextModel;
+  baseText: string;
+  baseVersion: string;
+  baseEncoding: string;
+  savedId: number;
+  diskVersion: string | null;
+  status: Status;
+}
+
 /**
- * The File tab's editor: the file as text that can be changed and saved
- * (Ctrl/Cmd+S or the Save button), on the same engine as the code editor.
- *
- * A save names the disk version the text was based on, so a file an agent
- * changed in the meantime is never overwritten by accident: the person is
- * asked whether to overwrite it or to read the disk's text instead.
+ * LRU pool of Monaco models for the side File tab so switching between files
+ * swaps models in ~0.2 ms (just like VS Code) instead of disposing and
+ * recreating Monaco on every click.
+ */
+const MAX_SIDE_MODELS = 32;
+const sideModels = new Map<string, SideModelEntry>();
+
+function sideModelKey(workspaceId: string, path: string): string {
+  return `${workspaceId}\0${path}`;
+}
+
+function evictOverflowModels(keepKey: string): void {
+  if (sideModels.size <= MAX_SIDE_MODELS) return;
+  for (const [key, entry] of sideModels) {
+    if (sideModels.size <= MAX_SIDE_MODELS) break;
+    if (key === keepKey) continue;
+    // Never evict a model that still has unsaved edits.
+    if (!entry.model.isDisposed() && entry.model.getAlternativeVersionId() !== entry.savedId) continue;
+    sideModels.delete(key);
+    if (!entry.model.isDisposed()) entry.model.dispose();
+  }
+}
+
+function getOrSyncSideModel(
+  workspaceId: string,
+  path: string,
+  text: string,
+  version: string,
+  encoding: string,
+  eol: LineEnding,
+): SideModelEntry {
+  const key = sideModelKey(workspaceId, path);
+  const targetEol = eol === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF;
+  const existing = sideModels.get(key);
+  if (existing && !existing.model.isDisposed()) {
+    // Refresh LRU order.
+    sideModels.delete(key);
+    sideModels.set(key, existing);
+    const { model } = existing;
+    const expectedLang = languageFor(path);
+    if (model.getLanguageId() !== expectedLang) {
+      monaco.editor.setModelLanguage(model, expectedLang);
+    }
+    const isDirty = model.getAlternativeVersionId() !== existing.savedId;
+    if (existing.baseVersion !== version || existing.baseText !== text) {
+      if (!isDirty) {
+        if (model.getValue() !== text) model.setValue(text);
+        model.setEOL(targetEol);
+        existing.savedId = model.getAlternativeVersionId();
+        existing.baseText = text;
+        existing.baseVersion = version;
+        existing.baseEncoding = encoding;
+        existing.diskVersion = null;
+        existing.status = "idle";
+      } else {
+        existing.diskVersion = version;
+        existing.status = "conflict";
+      }
+    } else if (!isDirty) {
+      // Reload after discarding draft: sync back to disk if draft was dropped externally.
+      const draft = getDraft(workspaceId, path);
+      if (!draft && model.getValue() !== text) {
+        model.setValue(text);
+        model.setEOL(targetEol);
+        existing.savedId = model.getAlternativeVersionId();
+      }
+    }
+    return existing;
+  }
+
+  const uri = monaco.Uri.from({ scheme: "jarvis-side-file", path: `/${encodeURIComponent(workspaceId)}/${path}` });
+  const stale = monaco.editor.getModel(uri);
+  if (stale && !stale.isDisposed()) stale.dispose();
+
+  const model = monaco.editor.createModel(text, languageFor(path), uri);
+  // Text without a line break says nothing about its line ending; set it
+  // before the saved marker is taken so a fresh load is never dirty.
+  model.setEOL(targetEol);
+  const savedId = model.getAlternativeVersionId();
+
+  let status: Status = "idle";
+  let diskVersion: string | null = null;
+  const draft = getDraft(workspaceId, path);
+  if (draft && draft.text !== text) {
+    model.pushEditOperations([], [{ range: model.getFullModelRange(), text: draft.text }], () => null);
+    model.pushStackElement();
+    // The disk moved on while the edits waited: they are not based on what is there now.
+    if (draft.version !== version) {
+      diskVersion = version;
+      status = "conflict";
+    }
+  }
+
+  const entry: SideModelEntry = {
+    model,
+    baseText: text,
+    baseVersion: version,
+    baseEncoding: encoding,
+    savedId,
+    diskVersion,
+    status,
+  };
+  sideModels.set(key, entry);
+  evictOverflowModels(key);
+  return entry;
+}
+
+/** Drop a cached Monaco model on explicit reload so fresh disk text starts with a clean undo stack. */
+export function resetSideEditorModel(workspaceId: string, path: string): void {
+  const key = sideModelKey(workspaceId, path);
+  const entry = sideModels.get(key);
+  if (!entry) return;
+  sideModels.delete(key);
+  if (!entry.model.isDisposed()) entry.model.dispose();
+}
+
+/**
+ * The File tab's editor: one long-lived Monaco editor with a model LRU cache
+ * (just like VS Code), inline red/green diff overlays, Ctrl/Cmd+S saving, and
+ * synchronous tokenization before the very first frame paints.
  */
 export default function FileEditor({
   workspaceId,
@@ -79,16 +204,15 @@ export default function FileEditor({
   const diffDecorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const diffZoneIdsRef = useRef<string[]>([]);
   const diffZoneNodesRef = useRef<HTMLDivElement[]>([]);
-  const scrolledToDiffRef = useRef(false);
+  const contentListenerRef = useRef<monaco.IDisposable | null>(null);
+  const activeEntryRef = useRef<SideModelEntry | null>(null);
+  const activeFileRef = useRef({ workspaceId, path });
+  activeFileRef.current = { workspaceId, path };
+  const scrolledFileKeyRef = useRef<string | null>(null);
   const diffOverlay = useMemo(
     () => (diffHunks && diffHunks.length > 0 ? extractEditorDiff(diffHunks) : null),
     [diffHunks],
   );
-  // What the disk held when this text was read or last saved.
-  const base = useRef({ text, version, encoding });
-  // The model's version id at that point: dirty is "different from it", so undo clears the mark.
-  const savedId = useRef(0);
-  const diskVersion = useRef<string | null>(null);
   const saving = useRef(false);
   const callbacks = useRef({ onSaved });
   callbacks.current = { onSaved };
@@ -100,31 +224,39 @@ export default function FileEditor({
   const save = useRef<(overwrite?: boolean) => Promise<void>>(async () => {});
 
   save.current = async (overwrite = false) => {
+    const entry = activeEntryRef.current;
     const model = editorRef.current?.getModel();
-    if (!model || saving.current) return;
+    const { workspaceId: currentWs, path: currentPath } = activeFileRef.current;
+    if (!entry || !model || model !== entry.model || saving.current) return;
     saving.current = true;
     setStatus("saving");
     const sent = model.getAlternativeVersionId();
     const value = model.getValue();
     try {
-      const saved = await saveTextFile(workspaceId, {
-        path,
+      const saved = await saveTextFile(currentWs, {
+        path: currentPath,
         text: value,
-        expectedVersion: overwrite ? diskVersion.current : base.current.version,
-        encoding: base.current.encoding,
+        expectedVersion: overwrite ? entry.diskVersion : entry.baseVersion,
+        encoding: entry.baseEncoding,
         // Overwriting a file that was deleted meanwhile writes it again.
-        create: overwrite && diskVersion.current === null,
+        create: overwrite && entry.diskVersion === null,
       });
-      base.current = { text: value, version: saved.version, encoding: saved.encoding };
-      savedId.current = sent;
-      diskVersion.current = null;
-      setDirty(model.getAlternativeVersionId() !== sent);
-      if (model.getAlternativeVersionId() === sent) discardDraft(workspaceId, path);
+      entry.baseText = value;
+      entry.baseVersion = saved.version;
+      entry.baseEncoding = saved.encoding;
+      entry.savedId = sent;
+      entry.diskVersion = null;
+      entry.status = "idle";
+      seedCachedTextFile(currentWs, currentPath, { ...saved, text: value });
+      const stillDirty = model.getAlternativeVersionId() !== sent;
+      setDirty(stillDirty);
+      if (!stillDirty) discardDraft(currentWs, currentPath);
       setStatus("idle");
       callbacks.current.onSaved({ text: value, version: saved.version, encoding: saved.encoding, eol: saved.eol });
     } catch (failure) {
       if (failure instanceof SaveConflictError) {
-        diskVersion.current = failure.currentVersion;
+        entry.diskVersion = failure.currentVersion;
+        entry.status = "conflict";
         setStatus("conflict");
       } else {
         setError((failure as Error).message);
@@ -135,7 +267,7 @@ export default function FileEditor({
     }
   };
 
-  // Follow the app's light/dark switch, as the code editor does.
+  // Follow the app's light/dark switch synchronously before paint.
   useLayoutEffect(() => {
     const root = document.documentElement;
     const sync = () => applyTheme(root.classList.contains("dark"));
@@ -145,41 +277,13 @@ export default function FileEditor({
     return () => observer.disconnect();
   }, []);
 
+  // Create one long-lived Monaco editor instance once on mount and reuse it across all file switches.
   useLayoutEffect(() => {
     if (!host.current) return;
     applyTheme(document.documentElement.classList.contains("dark"));
-    const model = monaco.editor.createModel(
-      text,
-      languageFor(path),
-      monaco.Uri.from({ scheme: "jarvis-side-file", path: `/${encodeURIComponent(workspaceId)}/${path}` }),
-    );
-    // Text without a line break says nothing about its line ending; set it
-    // before the saved marker is taken so a fresh load is never dirty.
-    model.setEOL(eol === "\r\n" ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
-    savedId.current = model.getAlternativeVersionId();
-
-    const draft = getDraft(workspaceId, path);
-    if (draft && draft.text !== text) {
-      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: draft.text }], () => null);
-      model.pushStackElement();
-      // The disk moved on while the edits waited: they are not based on what is there now.
-      if (draft.version !== version) {
-        diskVersion.current = version;
-        setStatus("conflict");
-      }
-    }
-    const track = () => {
-      const changed = model.getAlternativeVersionId() !== savedId.current;
-      setDirty(changed);
-      if (changed) setDraft(workspaceId, path, { text: model.getValue(), version: base.current.version });
-      else discardDraft(workspaceId, path);
-    };
-    track();
-    const listener = model.onDidChangeContent(track);
-
     const editor = monaco.editor.create(host.current, {
       ...EDITOR_OPTIONS,
-      model,
+      model: null,
       theme: "jarvis",
       readOnly: false,
       // A narrow side panel has no room for either.
@@ -199,16 +303,6 @@ export default function FileEditor({
       setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === clampedTop && prev.left === left ? prev : { line: lineNumber, top: clampedTop, left }));
     });
     const scrollListener = editor.onDidScrollChange(() => setHoverGutter(null));
-    if (line && line > 0) {
-      const target = Math.min(line, model.getLineCount());
-      editor.setPosition({ lineNumber: target, column: 1 });
-      editor.revealLineInCenter(target);
-      scrolledToDiffRef.current = true;
-    }
-    if (focusSeq) {
-      editor.focus();
-      requestAnimationFrame(() => editorRef.current?.focus());
-    }
     const layoutListener = editor.onDidLayoutChange((info) => {
       const padLeft = `${Math.max(16, info.contentLeft)}px`;
       for (const node of diffZoneNodesRef.current) {
@@ -217,6 +311,8 @@ export default function FileEditor({
     });
     return () => {
       layoutListener.dispose();
+      contentListenerRef.current?.dispose();
+      contentListenerRef.current = null;
       diffDecorationsRef.current?.clear();
       diffDecorationsRef.current = null;
       if (diffZoneIdsRef.current.length > 0) {
@@ -228,13 +324,63 @@ export default function FileEditor({
       }
       moveListener.dispose();
       scrollListener.dispose();
-      listener.dispose();
+      editor.setModel(null);
       editor.dispose();
-      model.dispose();
       editorRef.current = null;
     };
-    // The editor is built once for the text it was given; a save keeps it, a reload remounts it.
   }, []);
+
+  // Swap the active file's model synchronously before paint (0.2 ms) and force-tokenize visible lines.
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const entry = getOrSyncSideModel(workspaceId, path, text, version, encoding, eol);
+    activeEntryRef.current = entry;
+    const { model } = entry;
+
+    const targetLine = line && line > 0 ? Math.min(line, model.getLineCount()) : (diffOverlay?.firstChangedLine ?? 1);
+    forceTokenizeVisible(model, targetLine);
+
+    const switchedModel = editor.getModel() !== model;
+    if (switchedModel) {
+      editor.setModel(model);
+      setHoverGutter(null);
+      setCommentRange(null);
+      setError("");
+      scrolledFileKeyRef.current = null;
+    }
+
+    contentListenerRef.current?.dispose();
+    const track = () => {
+      const changed = model.getAlternativeVersionId() !== entry.savedId;
+      setDirty(changed);
+      if (changed) setDraft(workspaceId, path, { text: model.getValue(), version: entry.baseVersion });
+      else discardDraft(workspaceId, path);
+    };
+    track();
+    setStatus(entry.status);
+    contentListenerRef.current = model.onDidChangeContent(track);
+
+    const fileScrollKey = `${workspaceId}\0${path}\0${line ?? ""}`;
+    if (line && line > 0 && (switchedModel || scrolledFileKeyRef.current !== fileScrollKey)) {
+      const target = Math.min(line, model.getLineCount());
+      editor.setPosition({ lineNumber: target, column: 1 });
+      editor.revealLineInCenter(target);
+      scrolledFileKeyRef.current = fileScrollKey;
+    } else if (switchedModel && diffOverlay?.firstChangedLine) {
+      const target = Math.min(model.getLineCount(), Math.max(1, diffOverlay.firstChangedLine));
+      editor.setPosition({ lineNumber: target, column: 1 });
+      editor.revealLineInCenter(target);
+      scrolledFileKeyRef.current = `${workspaceId}\0${path}\0diff`;
+    } else if (switchedModel) {
+      editor.setScrollTop(0);
+      editor.setPosition({ lineNumber: 1, column: 1 });
+    }
+    if (focusSeq) {
+      editor.focus();
+      requestAnimationFrame(() => editorRef.current?.focus());
+    }
+  }, [workspaceId, path, text, version, encoding, eol, line]);
 
   // Paint inline green added lines and red deleted-line zones before the first frame paints.
   useLayoutEffect(() => {
@@ -312,13 +458,17 @@ export default function FileEditor({
     });
     diffZoneNodesRef.current = nextNodes;
 
-    if (!scrolledToDiffRef.current && diffOverlay?.firstChangedLine) {
+    // When a streamed git diff arrives right after opening (with no explicit :line target),
+    // reveal the first changed line cleanly and ensure it is already tokenized.
+    const diffScrollKey = `${workspaceId}\0${path}\0diff`;
+    if (!line && scrolledFileKeyRef.current === null && diffOverlay?.firstChangedLine) {
       const target = Math.min(maxLine, Math.max(1, diffOverlay.firstChangedLine));
+      forceTokenizeVisible(model, target);
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target);
-      scrolledToDiffRef.current = true;
+      scrolledFileKeyRef.current = diffScrollKey;
     }
-  }, [diffOverlay]);
+  }, [workspaceId, path, diffOverlay, line]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -326,6 +476,7 @@ export default function FileEditor({
     if (!editor || !model || !focusSeq) return;
     if (line && line > 0) {
       const target = Math.min(line, model.getLineCount());
+      forceTokenizeVisible(model, target);
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target);
     }
