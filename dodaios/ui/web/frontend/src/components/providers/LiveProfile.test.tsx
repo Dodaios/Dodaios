@@ -397,3 +397,12 @@ it("suggests the account's Sol only until an explicit choice is saved", async ()
   expect(saved.backend_model).toBe("gpt-6-luna");
   client.clear();
 });
+
+
+it("shows the existing restart action when the desktop still serves the old Live contract", async () => {
+  const { client, writes } = subscriptionSetup({ selectedAuthMode: "chatgpt_subscription" });
+  await screen.findByText("providers_page.restart_title");
+  expect(screen.getByRole("button", { name: "taskbar_view.restart_now" })).toBeTruthy();
+  expect(writes).toEqual([]);
+  client.clear();
+});

@@ -397,6 +397,14 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       </div>
 
       <SettingsSection title={t("live.conversation_heading")}>
+        {supportsSubscription && options.data && !options.data.voice_models && (
+          <SettingsRow
+            title={t("live.voice_model")}
+            status={t("providers_page.restart_title")}
+            control={<Button size="sm" disabled={restart.restarting}
+              onClick={() => void restart.restart()}>{restart.buttonLabel}</Button>}
+          />
+        )}
         {options.data?.voice_models && voiceModel && (
           <SettingsRow
             title={t("live.voice_model")}
