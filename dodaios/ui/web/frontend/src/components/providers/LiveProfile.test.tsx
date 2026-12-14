@@ -133,12 +133,12 @@ it("applies a new thinking model at once when Live is already set up", async () 
   client.clear();
 });
 
-function subscriptionSetup({ fast = false, accountMode = "subscription", catalogFails = false, modelEfforts, selectedAuthMode }: {
-  fast?: boolean; accountMode?: string; catalogFails?: boolean; modelEfforts?: string[]; selectedAuthMode?: LiveAuthMode;
+function subscriptionSetup({ initialModel = "", fast = false, accountMode = "subscription", catalogFails = false, modelEfforts, selectedAuthMode }: {
+  initialModel?: string; fast?: boolean; accountMode?: string; catalogFails?: boolean; modelEfforts?: string[]; selectedAuthMode?: LiveAuthMode;
 } = {}) {
   let saved: LiveProfileValue = {
     auth_mode: "api_key", model: "gpt-live-1", voice: "gleam", backend_model: "api-model",
-    reasoning_effort: "high", subscription_voice: "cove", subscription_backend_model: "",
+    reasoning_effort: "high", subscription_voice: "cove", subscription_backend_model: initialModel,
     subscription_reasoning_effort: "medium", subscription_account_id: "",
     web_search: true, instructions: "", backend_instructions: "", configured: true,
   };
@@ -234,6 +234,17 @@ it("saves subscription voice without an API key and preserves the complete API s
   expect(screen.getByRole("combobox", { name: "live.voice" }).textContent).toContain("Gleam");
   expect(screen.getByRole("combobox", { name: "live.thinking_model" }).textContent).toContain("API model");
   expect(writes).toHaveLength(1);
+  client.clear();
+});
+
+it("does not offer Fast for an unavailable automatic pairing", async () => {
+  const { client, writes } = subscriptionSetup({
+    selectedAuthMode: "chatgpt_subscription", initialModel: "auto:unlisted+subscription-model", fast: true,
+  });
+  await screen.findByText("live.subscription_connected");
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
+  expect((screen.getByRole("radio", { name: "live.speed_fast" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(writes).toHaveLength(0);
   client.clear();
 });
 

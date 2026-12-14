@@ -189,12 +189,6 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const backendModel = value ? (subscription ? value.subscription_backend_model ?? "" : value.backend_model) : "";
   const reasoningEffort = value ? (subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort) : "";
   const models = options.data?.models ?? [];
-  const speed = value?.subscription_speed ?? "standard";
-  const fastModel = backendModel.startsWith("auto:") ? backendModel.split("+")[1] : backendModel;
-  const fastAvailable = credentialReady && !options.isError &&
-    models.some((model) => model.id === fastModel && "fast_available" in model && model.fast_available === true);
-  const fastStatus = !dirty && ready && profile.data?.subscription?.account_id === accountId
-    ? profile.data.subscription.fast_status : undefined;
   const selectedModel = models.find((model) => model.id === backendModel);
   const efforts = subscription && selectedModel?.efforts
     ? ["", ...selectedModel.efforts.filter(Boolean)]
@@ -207,6 +201,12 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       effortAvailable &&
       (!subscription || (options.data && !options.isError && models.some((model) => model.id === backendModel))),
   );
+  const speed = value?.subscription_speed ?? "standard";
+  const fastModel = backendModel.startsWith("auto:") ? backendModel.split("+")[1] : backendModel;
+  const fastAvailable = canSave &&
+    models.some((model) => model.id === fastModel && "fast_available" in model && model.fast_available === true);
+  const fastStatus = !dirty && ready && profile.data?.subscription?.account_id === accountId
+    ? profile.data.subscription.fast_status : undefined;
   async function refresh() {
     // A settings save must not re-fetch every background query in the app.
     await Promise.all([
