@@ -1104,6 +1104,16 @@ class Take:
         if self._first_error is None:
             self._first_error = (reason, detail)
 
+    def _attempts_for_piece(
+        self, piece: _Piece, order: list[Recognizer]
+    ) -> list[Recognizer]:
+        if piece.ahead and self._on_partial is not None:
+            return list(order[:2])
+        return order[:1] if piece.ahead else list(order)
+
+    def _can_fallback_ahead(self, position: int, total_attempts: int) -> bool:
+        return self._on_partial is not None and position < total_attempts
+
     async def _read_piece(self, piece: _Piece) -> None:
         await self._recognizers_known.wait()
         raw = bytes(self._audio[piece.start * 2 : piece.end * 2])
@@ -1120,15 +1130,7 @@ class Take:
         language = self._language_for(speech.speech_s)
         order = [r for r in self._recognizers if r.id not in self._set_aside]
         order += [r for r in self._recognizers if r.id in self._set_aside]
-        # A reading made at a pause normally asks only the first recognizer,
-        # unless live streaming is active and a stand-in can cover a cold-starting
-        # local engine so words still appear immediately.
-        if piece.ahead and self._on_partial is not None:
-            attempts = list(order[:2])
-        elif piece.ahead:
-            attempts = order[:1]
-        else:
-            attempts = list(order)
+        attempts = self._attempts_for_piece(piece, order)
         retried = False
         position = 0
         while position < len(attempts):
@@ -1206,10 +1208,7 @@ class Take:
                 self._reading = None
             self._latency_s += time.perf_counter() - started
             if piece.ahead and not timed_out:
-                # If live streaming is active and the local engine is still
-                # warming up, try the stand-in recognizer (e.g. cloud STT)
-                # without setting aside the local engine.
-                if self._on_partial is not None and position < len(attempts):
+                if self._can_fallback_ahead(position, len(attempts)):
                     log.info(
                         "dictation: live preview fell back past %s (%s).",
                         recognizer.id,
