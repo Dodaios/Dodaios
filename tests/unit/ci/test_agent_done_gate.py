@@ -81,6 +81,8 @@ class FakeWorld:
             for branch, path in self.trees.items():
                 lines += [f"worktree {path}", "HEAD x", f"branch refs/heads/{branch}", ""]
             return self.ok(cmd, "\n".join(lines))
+        if args[:2] == ["diff", "--name-only"] and args[-1] == "dodaios/ui/":
+            return self.ok(cmd, getattr(self, "ui_diff", ""))
         if args[:2] == ["status", "--porcelain"]:
             return self.ok(cmd, self.status.get(cwd, ""))
         if args[:3] == ["diff", "--name-only", "HEAD"]:
@@ -943,92 +945,48 @@ def test_local_only_mode_requires_unlanded_commits_to_land_on_local_main(world: 
 
 
 # --------------------------------------------------------------------------
-# Manual approval workflow (local main integration + parallel GitHub CI)
-# --------------------------------------------------------------------------
+# Draft CI and isolated UI verification
 
 
-def test_unapproved_pr_integrated_in_local_main_hands_off_immediately(world: FakeWorld) -> None:
+@pytest.mark.parametrize(
+    ("conclusion", "expected"),
+    [(None, "WAIT"), ("FAILURE", "FIX"), ("SKIPPED", "FIX"), ("SUCCESS", "DONE")],
+)
+@pytest.mark.parametrize("draft", [True, False])
+def test_preapproval_requires_green_ci_without_local_merge(world, draft, conclusion, expected):
     world.branch("agent/feature")
     world.pr(
         "agent/feature",
-        isDraft=True,
+        isDraft=draft,
         labels=[{"name": "awaiting-approval"}],
-        statusCheckRollup=[],
+        statusCheckRollup=[gate_ci(conclusion)] if conclusion else [],
     )
-    world.ancestors.add((HEAD_SHA, "refs/heads/main"))
-    ctx = gate.Ctx(cwd=world.top, run=world)
-    state: dict = {"branches": ["agent/feature"]}
-    verdict = gate.evaluate(ctx, None, state)
-    assert verdict.verdict == "DONE"
-    assert verdict.checks == {"D1": True, "D2": True, "D3": False, "D5": True}
-    assert "draft, CI starts on approval" in verdict.reason
-    assert "awaiting approval" in verdict.reason
-    assert "--approve" in verdict.next
-    # Branch stays remembered across follow-up prompts in the same chat.
-    assert state["branches"] == ["agent/feature"]
-
-
-def test_draft_pr_with_awaiting_approval_missing_from_local_main_is_fix(world: FakeWorld) -> None:
-    world.branch("agent/feature")
-    world.pr("agent/feature", isDraft=True, labels=[{"name": "awaiting-approval"}])
     verdict = run_gate(world, ["agent/feature"])
-    assert verdict.verdict == "FIX"
-    assert verdict.checks["D5"] is False
-    assert "local main" in verdict.reason
+    assert verdict.verdict == expected
+    assert "D5" not in verdict.checks
+    assert not any(cmd[:2] == ["git", "merge"] for cmd in world.commands)
+    if expected == "DONE":
+        assert "awaiting approval" in verdict.reason
+        assert not verdict.forget
 
 
-def test_unapproved_pr_missing_from_local_main_requires_integration(world: FakeWorld) -> None:
+def test_ui_evidence_must_match_tested_commit(world):
     world.branch("agent/feature")
-    world.pr("agent/feature", statusCheckRollup=[gate_ci(None, "IN_PROGRESS")])
-    verdict = run_gate(world, ["agent/feature"])
-    assert verdict.verdict == "FIX"
-    assert verdict.checks["D5"] is False
-    assert "local main" in verdict.reason
+    world.ui_diff = "dodaios/ui/web/frontend/src/App.tsx"
+    pr = world.pr("agent/feature", statusCheckRollup=[gate_ci("SUCCESS")])
+    for body in ("", "Dev-UI: stale Opened settings"):
+        pr["body"] = body
+        assert run_gate(world, ["agent/feature"]).verdict == "FIX"
+    pr["body"] = f"Dev-UI: {HEAD_SHA} Opened settings and confirmed the saved value"
+    assert run_gate(world, ["agent/feature"]).verdict == "DONE"
 
 
-def test_unapproved_pr_with_red_ci_hands_off_with_note_until_approved(world: FakeWorld) -> None:
-    world.branch("agent/feature")
-    world.pr(
-        "agent/feature",
-        statusCheckRollup=[
-            {"name": "tests-linux (2)", "status": "COMPLETED", "conclusion": "FAILURE"},
-            gate_ci("FAILURE"),
-        ],
-    )
-    world.ancestors.add((HEAD_SHA, "refs/heads/main"))
-    verdict = run_gate(world, ["agent/feature"])
-    assert verdict.verdict == "DONE"
-    assert any("tests-linux (2)" in note for note in verdict.notes)
-
-
-def test_merged_pr_triggers_managed_local_main_resync(
-    world: FakeWorld, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_legacy_registry_cannot_replay_previews(world, monkeypatch):
     from scripts.ci import local_main
 
     world.branch("agent/feature")
     world.pr("agent/feature", state="MERGED", mergeCommit={"oid": MERGE_SHA})
     world.main_runs = [main_run(MERGE_SHA, "success")]
-    local_main.save_registry(
-        world.common,
-        {
-            "base_sha": MAIN_SHA,
-            "managed_tip": MAIN_SHA,
-            "branches": ["agent/feature", "agent/other"],
-        },
-    )
-    captured: list[dict[str, object]] = []
-
-    def fake_sync(repo_dir: Path, **kwargs: object) -> local_main.LocalMainResult:
-        captured.append({"repo_dir": repo_dir, **kwargs})
-        return local_main.LocalMainResult(
-            ok=True, message="Synced local main with 1 active preview branch."
-        )
-
-    monkeypatch.setattr(local_main, "sync_local_main", fake_sync)
-    verdict = run_gate(world, ["agent/feature"])
-    assert verdict.verdict == "DONE"
-    assert verdict.checks["D5"] is True
-    assert len(captured) == 1
-    assert captured[0]["drop_branches"] == {"agent/feature"}
-    assert captured[0]["check_github"] is True
+    local_main.save_registry(world.common, {"managed_tip": MAIN_SHA, "branches": ["other"]})
+    monkeypatch.setattr(local_main, "sync_local_main", lambda *a, **kw: pytest.fail("replay"))
+    assert run_gate(world, ["agent/feature"]).verdict == "DONE"

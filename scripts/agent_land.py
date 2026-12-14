@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Land a coding agent's branch: check, push for CI, and integrate into local ``main``.
+"""Land a coding agent's branch: check and push for CI.
 
 One command for every coding agent working in its own worktree or clone::
 
-    python scripts/agent_land.py              # check, push draft PR (CI deferred), merge local main
-    python scripts/agent_land.py --approve    # mark ready + add auto-merge -> starts CI & queues
-    python scripts/agent_land.py --discard    # close PR and rebuild local main without this branch
-    python scripts/agent_land.py --sync-main  # resync local main onto origin/main + open previews
+    python scripts/agent_land.py              # check and push draft PR for CI
+    python scripts/agent_land.py --approve    # mark ready + add auto-merge -> queues after approval
+    python scripts/agent_land.py --discard    # close PR without changing local main
+    python scripts/agent_land.py --sync-main  # fast-forward local main to origin/main
     python scripts/agent_land.py --direct     # admin only: push straight to main
 
 What default landing does, in order — stopping at the first real problem:
@@ -18,12 +18,8 @@ What default landing does, in order — stopping at the first real problem:
 2. **Static gates** — ``scripts/ci/run_gates.py``, the same set CI runs.
 3. **Relevant tests** — ``scripts/ci/select_tests.py`` picks the test files
    the diff can affect and ``scripts/ci/run_tests_parallel.py`` runs them in
-   isolated processes. The full suite runs in CI once approved.
-4. **Push & local integration** — upload Git LFS objects, push the branch and
-   open or update its **draft** pull request (labelled ``awaiting-approval``;
-   GitHub CI skips drafts to save runner minutes until ``--approve`` marks the
-   PR ready), then merge the branch into local ``main`` via
-   ``scripts/ci/local_main.py`` so you can test it immediately in the desktop app.
+   isolated processes. PR CI runs before approval.
+4. Push the branch and open a draft PR. Test UI changes in Dodaios Dev.
 
 It never stashes, never force-pushes, and refuses a dirty worktree: the main
 checkout is shared with other sessions, so this belongs in your own worktree.
@@ -43,6 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts import agent_done_gate  # noqa: E402
 from scripts.ci import agent_integrate, local_main, merge_freeze  # noqa: E402
 from scripts.ci.select_tests import SMOKE  # noqa: E402
 
@@ -288,7 +285,8 @@ def update_branch_for_push(
 
 
 def _open_pr_info(branch: str, runner=run) -> dict | None:
-    view = runner(["gh", "pr", "view", branch, "--json", "number,state,isDraft,labels"])
+    fields = "number,state,isDraft,labels,headRefOid,statusCheckRollup,body"
+    view = runner(["gh", "pr", "view", branch, "--json", fields])
     if view.returncode != 0 or not view.stdout.strip():
         return None
     try:
@@ -310,7 +308,7 @@ def _ensure_awaiting_label(runner=run) -> None:
             "--color",
             "fbca04",
             "--description",
-            "Integrated locally; waiting for human approval before merge",
+            "CI runs before approval; waiting for human approval before merge",
             "--force",
         ]
     )
@@ -321,6 +319,24 @@ def approve_pull_request(branch: str, runner=run) -> bool:
     pr = _open_pr_info(branch, runner)
     if pr is None:
         print(f"No open pull request found for {branch}. Run `python scripts/agent_land.py` first.")
+        return False
+    head = pr.get("headRefOid")
+    if not head or runner(["git", "rev-parse", "HEAD"]).stdout.strip() != head:
+        print("Approval requires the exact pushed PR head.")
+        return False
+    failed, pending, green = agent_done_gate.classify_checks(
+        pr.get("statusCheckRollup") or [], ["CI gate"]
+    )
+    if not green or "CI gate" in failed + pending:
+        print("Wait for a successful CI gate before approval.")
+        return False
+    evidence = agent_done_gate._dev_evidence_error(
+        agent_done_gate.Ctx(cwd=REPO_ROOT, run=lambda cmd, cwd: runner(cmd)),
+        head,
+        pr.get("body") or "",
+    )
+    if evidence:
+        print(evidence)
         return False
     number = pr.get("number")
     labels = {str(label.get("name", "")) for label in pr.get("labels") or []}
@@ -357,7 +373,7 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
             queue_when_green(branch, runner)
             return 0
         if existing.get("isDraft"):
-            print(f"Draft PR #{existing.get('number')} updated (GitHub CI starts on approval).")
+            print(f"Draft PR #{existing.get('number')} updated (GitHub CI runs on drafts).")
         else:
             print(f"PR #{existing.get('number')} updated (GitHub CI runs for the new commit).")
         print(
@@ -366,14 +382,8 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         )
         return 0
     if approve:
-        created = runner(
-            ["gh", "pr", "create", "--fill", "--base", "main", "--label", AUTO_MERGE_LABEL]
-        )
-        print(created.stdout + created.stderr)
-        if created.returncode != 0:
-            return 7
-        queue_when_green(branch, runner)
-        return 0
+        print("Open a draft and wait for CI before approval.")
+        return 7
     _ensure_awaiting_label(runner)
     created = runner(
         [
@@ -389,12 +399,12 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         ]
     )
     if created.returncode != 0:
-        created = runner(["gh", "pr", "create", "--draft", "--fill", "--base", "main"])
+        print("Could not create a labelled draft. Check repository permissions.")
     print(created.stdout + created.stderr)
     if created.returncode != 0:
         return 7
     print(
-        "Draft PR opened (GitHub CI starts only on approval). Approve with "
+        "Draft PR opened (GitHub CI started). Approve with "
         "`python scripts/agent_land.py --approve` or mark Ready + `auto-merge` on GitHub."
     )
     return 0
@@ -461,49 +471,35 @@ def _run_relevant_tests(upstream: str) -> tuple[int, list[str]]:
     return 0, changed_paths
 
 
-def _handle_sync_main(remote: str, *, local_only: bool, force: bool) -> int:
-    if not local_only:
-        if run(["git", "fetch", "--quiet", remote, "main"]).returncode != 0:
-            print(f"Could not fetch {remote}/main.")
-            return 2
-    result = local_main.sync_local_main(
-        REPO_ROOT, remote=remote, check_github=not local_only, force=force
-    )
-    print(result.message)
-    return 0 if result.ok else 6
-
-
-def _handle_discard(
-    branch: str, *, remote: str, local_only: bool, rebuild_frontend: bool, force: bool
-) -> int:
-    if branch == "main":
-        print("Refusing to discard main.")
-        return 2
+def _handle_sync_main(remote: str, *, local_only: bool) -> int:
     if local_only:
-        print(
-            "Local-only mode is active (GitHub paused); cannot rebuild local main from "
-            "origin/main. Revert the commit on a branch or wait until GitHub is restored."
-        )
+        print("Sync unavailable while GitHub is paused.")
         return 2
-    pr = _open_pr_info(branch)
-    if pr is not None:
-        closed = run(
-            ["gh", "pr", "close", branch, "--comment", "Discarded after local review."]
-        )
-        print((closed.stdout + closed.stderr).strip())
-    if run(["git", "fetch", "--quiet", remote, "main"]).returncode != 0:
-        print(f"Could not fetch {remote}/main.")
+    checkout = local_main.find_branch_worktree("main", REPO_ROOT)
+    if checkout is None or run(["git", "fetch", "--quiet", remote, "main"]).returncode:
         return 2
-    changed = run(["git", "diff", "--name-only", f"{remote}/main...HEAD"]).stdout.splitlines()
-    result = local_main.sync_local_main(
-        REPO_ROOT, remote=remote, drop_branches={branch}, check_github=True, force=force
-    )
-    print(result.message)
-    if result.ok and rebuild_frontend and changed:
-        main_wt = local_main.find_branch_worktree("main", REPO_ROOT)
-        if main_wt is not None and local_main.maybe_rebuild_frontend_dist(main_wt, changed):
-            print("Rebuilt frontend bundle in local main checkout.")
-    return 0 if result.ok else 6
+    git = ["git", "-C", str(checkout)]
+    status = run([*git, "status", "--porcelain"])
+    target = f"{remote}/main"
+    if (
+        status.returncode
+        or status.stdout.strip()
+        or run([*git, "merge-base", "--is-ancestor", "HEAD", target]).returncode
+    ):
+        print("Local main has edits or independent commits. Left untouched.")
+        return 6
+    result = run([*git, "merge", "--ff-only", target])
+    print((result.stdout + result.stderr).strip())
+    return result.returncode
+
+
+def _handle_discard(branch: str, *, local_only: bool) -> int:
+    if branch == "main" or local_only:
+        print("Cannot close main or contact GitHub in local-only mode.")
+        return 2
+    closed = run(["gh", "pr", "close", branch])
+    print((closed.stdout + closed.stderr).strip())
+    return closed.returncode
 
 
 def _maybe_rebuild_local_frontend(changed_paths: list[str], rebuild_frontend: bool) -> None:
@@ -540,17 +536,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--discard",
         action="store_true",
-        help="Close this branch's PR and rebuild local main without it.",
+        help="Close this branch PR without touching main.",
     )
     parser.add_argument(
         "--sync-main",
         action="store_true",
-        help="Rebuild managed local main onto <remote>/main plus active preview branches.",
-    )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="With --sync-main or --discard, reset even if local main has unmanaged commits.",
+        help="Fast-forward clean local main to <remote>/main.",
     )
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--skip-gates", action="store_true")
@@ -596,13 +587,12 @@ def _try_fast_approve(remote: str, branch: str, runner=run) -> int | None:
     return 0
 
 
-def _publish_github_and_integrate(
+def _publish_github(
     branch: str,
     upstream: str,
     args: argparse.Namespace,
-    changed_paths: list[str],
 ) -> int:
-    step("4/4 push PR and integrate into local main")
+    step("4/4 push PR for CI")
     if not push_lfs_objects(args.remote, branch, upstream):
         return 6
     if args.direct:
@@ -620,25 +610,6 @@ def _publish_github_and_integrate(
     pr_code = open_or_update_pr(branch, approve=args.approve)
     if pr_code != 0:
         return pr_code
-    if not args.no_local_main:
-        res = local_main.integrate_branch(
-            branch,
-            REPO_ROOT,
-            remote=args.remote,
-            check_github=True,
-            changed_paths=changed_paths,
-            rebuild_frontend=not args.no_frontend_build,
-        )
-        print(res.message)
-        if res.frontend_rebuilt:
-            print("Rebuilt frontend bundle in local main checkout.")
-        if not res.ok:
-            print(
-                "PR was pushed to GitHub for CI, but local main could not merge this branch yet. "
-                "Approve/discard conflicting preview branches or run "
-                "`python scripts/agent_land.py --sync-main`."
-            )
-            return 6
     report_gate()
     return 0
 
@@ -668,17 +639,11 @@ def main(argv: list[str] | None = None) -> int:
 
     local_only = args.local or is_local_only()
     if args.sync_main:
-        return _handle_sync_main(args.remote, local_only=local_only, force=args.force)
+        return _handle_sync_main(args.remote, local_only=local_only)
 
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"], check=True).stdout.strip()
     if args.discard:
-        return _handle_discard(
-            branch,
-            remote=args.remote,
-            local_only=local_only,
-            rebuild_frontend=not args.no_frontend_build,
-            force=args.force,
-        )
+        return _handle_discard(branch, local_only=local_only)
     bad = _validate_worktree(branch, args, local_only)
     if bad != 0:
         return bad
@@ -727,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         _maybe_rebuild_local_frontend(changed_paths, not args.no_frontend_build)
         report_gate()
         return 0
-    return _publish_github_and_integrate(branch, upstream, args, changed_paths)
+    return _publish_github(branch, upstream, args)
 
 
 if __name__ == "__main__":

@@ -4,18 +4,16 @@
 Every coding CLI's Stop hook calls this script (Claude Code, Codex, Kimi CLI,
 OpenCode; see ``docs/agent-done-gate.md``). It answers with one verdict:
 
-    DONE   the work is ready: either integrated into local main + pushed for
-           parallel CI while awaiting approval, or (once approved) merged on
-           main with green main CI and local main resynced
+    DONE   green PR awaiting approval, or verified merge on main
     NONE   this session has no branch work to land (research, chat)
     HOLD   the PR is a draft / opted out, or the user put the branch on hold
-    WAIT   approved PR's CI is running, queued, merge freeze, or main CI running
+    WAIT   PR CI is running, queued, merge freeze, or main CI running
     FIX    something only the agent can fix: uncommitted tracked changes,
-           unpushed commits, branch missing from local main, or (once approved)
+           unpushed commits, missing Dev evidence,
            red checks, conflicts, missing auto-merge, red main CI
     STUCK  WAIT or FIX did not move within the budget; stop and report
 
-DONE means all of:
+After approval, DONE means all of:
     D1 no uncommitted tracked changes in the branch's worktree
     D2 every local commit of the branch is on the remote
     D3 the branch's pull request is merged into main
@@ -141,7 +139,7 @@ if __name__ == "__main__" and sys.version_info < MIN_PYTHON:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import local_main, merge_freeze  # noqa: E402
+from scripts.ci import merge_freeze  # noqa: E402
 
 #: ``run(cmd, cwd)`` or ``run(cmd, cwd, timeout=seconds)``.
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -181,6 +179,7 @@ LOCAL_ONLY_KEY = "dodaios.localOnly"
 def is_local_only(ctx: Ctx) -> bool:
     """True when the repository is in local-only mode (GitHub paused)."""
     return (ctx.git_out("config", "--bool", LOCAL_ONLY_KEY) or "").lower() == "true"
+
 
 _FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 _PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -436,7 +435,7 @@ def classify_checks(rollup: list[dict], required: list[str]) -> tuple[list[str],
         if status and status != "COMPLETED" and state not in _FAILED | _PASSED:
             pending.append(name)
             seen[name] = "pending"
-        elif state in _FAILED:
+        elif state in _FAILED or (name in required and state in {"NEUTRAL", "SKIPPED"}):
             failed.append(name)
             seen[name] = "failed"
         elif state in _PASSED:
@@ -580,28 +579,8 @@ def index_lock(checkout: Path) -> Path | None:
     return (git_dir if git_dir.is_absolute() else checkout / git_dir) / "index.lock"
 
 
-def _make_local_main_runner(ctx: Ctx) -> local_main.Runner:
-    """Adapt ``ctx.run`` for ``scripts.ci.local_main`` (passes env only for real subprocesses)."""
-    if ctx.run is default_runner:
-        return local_main.default_runner
-
-    def adapted(
-        cmd: list[str],
-        *,
-        cwd: Path | None = None,
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        del env
-        if timeout is None:
-            return ctx.run(cmd, cwd or ctx.cwd)
-        return ctx.run(cmd, cwd or ctx.cwd, timeout=timeout)
-
-    return adapted
-
-
-def sync_local_main(ctx: Ctx, sha: str, *, merged_branch: str = "") -> tuple[bool, str]:
-    """D5: make the local main contain ``sha`` (resyncing managed previews when active)."""
+def sync_local_main(ctx: Ctx, sha: str) -> tuple[bool, str]:
+    """Fast-forward after merge. Never replay a preview registry."""
     base = ctx.base
     trees = worktrees(ctx)
     if (
@@ -609,26 +588,17 @@ def sync_local_main(ctx: Ctx, sha: str, *, merged_branch: str = "") -> tuple[boo
         and ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is None
     ):
         return True, f"no local {base} branch"
-    reg = local_main.load_registry(ctx.common_dir)
-    managed_tip = str(reg.get("managed_tip") or "")
-    tracked_branches = list(reg.get("branches") or [])
-    if managed_tip or (merged_branch and merged_branch in tracked_branches):
-        ctx.git("fetch", "--quiet", "origin", base)
-        res = local_main.sync_local_main(
-            ctx.cwd,
-            remote="origin",
-            drop_branches={merged_branch} if merged_branch else set(),
-            check_github=True,
-            runner=_make_local_main_runner(ctx),
-        )
-        return res.ok, res.message
     if is_ancestor(ctx, sha, f"refs/heads/{base}"):
         return True, ""
-    ctx.git("fetch", "--quiet", "origin", base)
+    if ctx.git("fetch", "--quiet", "origin", base).returncode:
+        return False, f"Could not fetch origin/{base}; local checkout untouched"
     checkout = trees.get(base)
     if checkout is None:
         ctx.git("fetch", "--quiet", "origin", f"{base}:{base}")
     else:
+        status = ctx.git("status", "--porcelain", cwd=checkout)
+        if status.returncode or status.stdout.strip():
+            return False, f"Local {base} has changes or cannot be inspected; left untouched"
         lock = index_lock(checkout)
         if lock is not None and lock.exists():
             # Another git command (the app following main, a person's pull) is
@@ -736,72 +706,16 @@ def _is_approved_pr(ctx: Ctx, pr: dict, labels: set[str], number: int) -> bool:
     return in_merge_queue(ctx, number)
 
 
-def _evaluate_awaiting_approval(
-    ctx: Ctx,
-    *,
-    branch: str,
-    local: str,
-    place: str,
-    number: int,
-    pr: dict,
-    checks: dict[str, bool],
-    loose: str,
-) -> Verdict:
-    """Fast handoff for an open PR that has not been approved for merge yet."""
-    base = ctx.base
-    has_local_base = (
-        ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is not None
-    )
-    integrated = (not has_local_base) or is_ancestor(ctx, local, f"refs/heads/{base}")
-    checks["D5"] = integrated
-    if not integrated:
-        return Verdict(
-            "FIX",
-            f"PR #{number} is open, but {branch} is not integrated into local {base}",
-            next=f"Integrate into local {base} and push: run `{LAND_HINT}` in {place}.",
-            branch=branch,
-            pr=number,
-            checks=checks,
+def _dev_evidence_error(ctx: Ctx, head: str, body: str) -> str:
+    paths = ctx.git_out("diff", "--name-only", f"origin/{ctx.base}...{head}", "--", "dodaios/ui/")
+    if paths is None:
+        return "Cannot identify UI changes. Fetch the base branch and retry."
+    if paths and not re.search(rf"^Dev-UI: {re.escape(head)} \S.*$", body, re.MULTILINE):
+        return (
+            f"Test the affected flow in Dodaios Dev and add a PR body line "
+            f"'Dev-UI: {head} <steps and observed result>'."
         )
-    required = [str(name) for name in ctx.config.get("required_checks") or []]
-    failed, _pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
-    merge_state = str(pr.get("mergeStateStatus") or "")
-    notes: list[str] = []
-    if pr.get("isDraft"):
-        ci_note = "draft, CI starts on approval"
-        hint_github = f"mark Ready + `{AUTO_MERGE_LABEL}` on GitHub"
-    elif failed:
-        ci_note = f"CI red: {', '.join(failed[:3])}"
-        notes.append(
-            f"PR #{number} has failing CI checks ({', '.join(failed)}); fix before approving"
-        )
-        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
-    elif green:
-        ci_note = "CI green"
-        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
-    else:
-        ci_note = "CI running in parallel"
-        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
-    if merge_state == "DIRTY":
-        notes.append(f"PR #{number} conflicts with {base}; run `{LAND_HINT}` to merge {base}")
-    if loose:
-        notes.append(loose)
-    prefix = "Draft PR" if pr.get("isDraft") else "PR"
-    reason = (
-        f"{prefix} #{number} updated ({ci_note}) and integrated into local {base}; "
-        "awaiting approval"
-    )
-    return Verdict(
-        "DONE",
-        reason,
-        next=f"Approve when tested: `{LAND_HINT} --approve` (or {hint_github}).",
-        branch=branch,
-        pr=number,
-        sha=local,
-        checks=checks,
-        notes=notes,
-        forget=False,
-    )
+    return ""
 
 
 def evaluate_branch(
@@ -972,17 +886,6 @@ def evaluate_branch(
                 f"if it only refers to it, write `Refs #{first}` instead."
             )
             return verdict
-        if not _is_approved_pr(ctx, pr, labels, number):
-            return _evaluate_awaiting_approval(
-                ctx,
-                branch=branch,
-                local=local,
-                place=place,
-                number=number,
-                pr=pr,
-                checks=checks,
-                loose=loose,
-            )
         required = [str(name) for name in ctx.config.get("required_checks") or []]
         failed, pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
         merge_state = str(pr.get("mergeStateStatus") or "")
@@ -1017,6 +920,23 @@ def evaluate_branch(
                 " You can start fixing the failed jobs now." if failed else ""
             )
             return verdict
+        evidence = _dev_evidence_error(ctx, head, str(pr.get("body") or ""))
+        if evidence:
+            verdict.verdict, verdict.reason = "FIX", f"PR #{number} needs UI verification"
+            verdict.next = evidence
+            return verdict
+        if not _is_approved_pr(ctx, pr, labels, number):
+            return Verdict(
+                "DONE",
+                f"PR #{number} has green CI and is awaiting approval",
+                next=f"Only after explicit approval: `{LAND_HINT} --approve`.",
+                branch=branch,
+                pr=number,
+                sha=local,
+                checks=checks,
+                notes=[loose] if loose else [],
+                forget=False,
+            )
         if freeze is not None:
             verdict.reason = f"PR #{number} is green; {merge_freeze.describe(freeze)}"
             verdict.next = f"Do not request auto-merge yet. Wait: `{GATE_HINT} --wait`."
@@ -1071,7 +991,7 @@ def evaluate_branch(
             f'--comment "Fixed by #{number}."`'
         )
         return verdict
-    ok, note = sync_local_main(ctx, sha, merged_branch=branch)
+    ok, note = sync_local_main(ctx, sha)
     checks["D5"] = ok
     done = Verdict(
         "DONE",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from argparse import Namespace
 
 from scripts import agent_land
 
@@ -98,9 +99,7 @@ def test_open_or_update_pr_defaults_to_awaiting_approval_without_auto_merge():
 
     assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
     assert any(
-        cmd[:3] == ["gh", "pr", "create"]
-        and "--draft" in cmd
-        and "awaiting-approval" in cmd
+        cmd[:3] == ["gh", "pr", "create"] and "--draft" in cmd and "awaiting-approval" in cmd
         for cmd in commands
     )
     assert all("auto-merge" not in cmd for cmd in commands)
@@ -149,6 +148,8 @@ def test_approve_pull_request_switches_labels_and_requests_queue():
 
     def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         commands.append(cmd)
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(cmd, 0, "abc", "")
         if cmd[:3] == ["gh", "pr", "ready"]:
             state["draft"] = False
             return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -157,6 +158,8 @@ def test_approve_pull_request_switches_labels_and_requests_queue():
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": state["draft"],
+                "headRefOid": "abc",
+                "statusCheckRollup": [{"name": "CI gate", "conclusion": "SUCCESS"}],
                 "labels": [{"name": "awaiting-approval"}],
             }
             return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
@@ -237,3 +240,42 @@ def test_update_branch_for_push_skips_rebase_once_already_pushed():
     )
     assert rc == 0
     assert updater_calls == [("origin/main", "rebase")]
+
+
+def test_no_approval_when_ci_is_missing_or_failed():
+    for checks in ([], [{"name": "CI gate", "conclusion": "FAILURE"}]):
+
+        def runner(cmd, checks=checks):
+            if cmd == ["git", "rev-parse", "HEAD"]:
+                return subprocess.CompletedProcess(cmd, 0, "abc", "")
+            assert cmd[:3] == ["gh", "pr", "view"]
+            pr = {"state": "OPEN", "headRefOid": "abc", "statusCheckRollup": checks}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(pr), "")
+
+        assert not agent_land.approve_pull_request("agent/feature", runner)
+
+
+def test_publish_never_integrates_a_preview(monkeypatch):
+    commands = []
+
+    def record(cmd):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(agent_land, "run", record)
+    monkeypatch.setattr(agent_land, "push_lfs_objects", lambda *args: True)
+    monkeypatch.setattr(agent_land, "open_or_update_pr", lambda branch, approve: 0)
+    monkeypatch.setattr(agent_land, "report_gate", lambda: None)
+    args = Namespace(remote="origin", direct=False, approve=False)
+    assert agent_land._publish_github("agent/ui", "origin/main", args) == 0
+    assert commands == [["git", "push", "--set-upstream", "origin", "HEAD:refs/heads/agent/ui"]]
+
+
+def test_sync_refuses_divergent_main(monkeypatch, tmp_path):
+    def record(cmd):
+        assert "merge" not in cmd and "reset" not in cmd
+        return subprocess.CompletedProcess(cmd, int("merge-base" in cmd), "", "")
+
+    monkeypatch.setattr(agent_land, "run", record)
+    monkeypatch.setattr(agent_land.local_main, "find_branch_worktree", lambda *args: tmp_path)
+    assert agent_land._handle_sync_main("origin", local_only=False) == 6

@@ -28,8 +28,8 @@ until GitHub is restored. Otherwise use the normal landing flow below.
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # check, push draft PR (CI deferred), merge local main
-python scripts/agent_land.py --approve                                        # mark ready + auto-merge -> starts CI & merge queue
+python scripts/agent_land.py                                                  # check, push draft PR for CI
+python scripts/agent_land.py --approve                                        # mark ready and request merge queue
 python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
@@ -43,8 +43,7 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 - **The shared checkout stays on `main`.** Other sessions and the desktop app use it.
   Never edit, checkout, stash or commit there. Start every task in your own worktree:
   `git worktree add -b <agent>/<topic> <path> origin/main`. Hooks refuse direct commits
-  on `main`; only `scripts/agent_land.py` integrates active preview branches into local
-  `main` and resyncs it back to `origin/main` after merges.
+  on `main`. Never merge a preview there. After GitHub merges, fast-forward only.
 - **Never `pip install -e` from a worktree.** That pin is the person's desktop app and
   its next restart would boot your branch with an empty `data/`.
 - **The person's own Dodaios app always runs `main`.** Never run a branch in it. Try a
@@ -85,24 +84,24 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 
 ## Frontend
 
-The desktop app is a WebView: no F5, no console. A frontend change is done only when it
-is visible in the running desktop app. Rebuild `dist` locally with `npm run build` in
-`dodaios/ui/web/frontend/`, check that the bundle the app serves contains the change,
-and only then report it live. Open windows reload themselves; never end a frontend
-change by asking for a restart. `dist` is not tracked on main; release tags carry their
-own build (docs/ci-pipeline.md, "Frontend bundle").
+Every visible change requires an agent walkthrough in **Dodaios Dev**. After
+pushing, run `python scripts/dev_preview.py <PR number>` for your own PR. Verify
+the served bundle, exercise the changed flow and inspect layout, interaction and
+error states. Fix defects and retest. Record a PR body line
+`Dev-UI: <full head SHA> <steps and observed result>` for every change under
+`dodaios/ui/`. Refresh after each push. Never use the personal app or claim a
+walkthrough you could not perform. State a concrete blocker if Dev cannot run.
 
 ## Landing
 
-Run `python scripts/agent_land.py` from your worktree. It never stashes or
-force-pushes: it updates against `origin/main` (rebase before first push; on
-follow-up prompts in the same chat it keeps commits intact and pushes
-fast-forward to the same PR), runs gates and relevant tests, opens/updates a
-**draft** PR (`awaiting-approval`; GitHub CI skips drafts to save runners), and
-merges the branch into local `main` for live testing. Run
-`python scripts/agent_land.py --approve` only after the user approves (or let
-them mark Ready + `auto-merge` on GitHub) to start CI and enter the merge queue;
-use `--discard` to drop a preview branch.
+Run `python scripts/agent_land.py` from your worktree. It updates against
+`origin/main`, runs gates and focused tests, then pushes a draft PR. CI runs
+automatically before approval. Monitor `python scripts/agent_done_gate.py --wait`.
+Own CI failures: inspect logs, reproduce locally, fix and push to the same PR.
+Report infrastructure failures with evidence. Never bypass required checks.
+Only after green CI and explicit user approval run
+`python scripts/agent_land.py --approve` to enter the merge queue. `--discard`
+closes the PR. Neither operation merges a preview into local `main`.
 If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
 yourself and use `--skip-gates` only when everything else passes.
 
