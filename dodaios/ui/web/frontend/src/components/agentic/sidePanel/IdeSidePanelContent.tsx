@@ -1,5 +1,5 @@
 import { folderOfView, isFolderView } from "@/store/panelWorkspace";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Check, Columns2, Maximize2, Minimize2, Plus, SquareTerminal, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -7,7 +7,7 @@ import { MAX_TERMINAL_TABS, useIdeSidePanelStore, type SidePanelTabId } from "@/
 import { MAX_PANES, placeLayout, type LayoutRect } from "@/store/sidePanelLayout";
 import { usePanelWorkspace } from "@/store/ideChat";
 import type { TerminalAppearance } from "../terminalThemes";
-import { SIDE_PANEL_TABS, sidePanelTab } from "./sidePanelTabs";
+import { PanelLoading, SIDE_PANEL_TABS, sidePanelTab } from "./sidePanelTabs";
 import { SurfaceKbd, SurfaceLauncher, surfaceActionForKey, type SurfaceAction } from "./SurfaceLauncher";
 import { SIDE_PANEL_ID } from "./sidePanelIds";
 import { SidePanelOnScreen } from "./sidePanelOnScreen";
@@ -91,10 +91,17 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
     return split ? paneBox(rect, "body") : undefined;
   };
   const shown = (id: SidePanelTabId) => rectOf.has(id);
+  // Keep a visited browser, chat or editor alive without starting every
+  // hidden tool during restore. Reopening a closed tab starts it afresh.
+  const visited = useRef(new Set<SidePanelTabId>());
+  useLayoutEffect(() => {
+    for (const id of visited.current) if (!tabs.includes(id)) visited.current.delete(id);
+    if (open) for (const id of rectOf.keys()) if (tabs.includes(id)) visited.current.add(id);
+  });
   const bodyClass = split ? "absolute min-h-0" : "absolute inset-0";
   const registryAction = (tab: (typeof SIDE_PANEL_TABS)[number]): SurfaceAction => ({
     id: tab.id, label: t(tab.labelKey), icon: tab.icon, shortcut: tab.shortcut, available: true,
-    isOpen: tabs.includes(tab.id), run: () => openTab(tab.id),
+    preload: tab.preload, isOpen: tabs.includes(tab.id), run: () => openTab(tab.id),
   });
   // Launcher and "+" menu list the same surfaces: the browser, a plain
   // terminal, then every other registry tab.
@@ -176,6 +183,8 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
                   aria-controls={`${SIDE_PANEL_ID}-content`}
                   data-testid={`ide-side-panel-tab-${id}`}
                   title={tabs.length > 1 ? t("ide_side_panel.drag_hint") : undefined}
+                  onPointerEnter={tab?.preload}
+                  onFocus={tab?.preload}
                   onPointerDown={(event) => tabDrag.start(event, id)}
                   onClick={() => { if (!tabDrag.consumeClick()) select(id); }}
                   className="flex min-w-0 items-center gap-1.5 focus-visible:outline-none"
@@ -224,6 +233,8 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
                   data-testid={`ide-side-panel-add-${action.id}`}
                   disabled={!action.available}
                   title={action.available ? undefined : action.reason}
+                  onPointerEnter={action.preload}
+                  onFocus={action.preload}
                   onClick={() => { action.run(); setMenuOpen(false); }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
                 >
@@ -281,7 +292,8 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
           if (!tab || tab.keepAlive || !tabs.includes(id)) return null;
           return <div key={id} data-testid={`ide-side-panel-column-${id}`} className={cn(bodyClass, !split && "h-full")} style={boxOf(id)}>{tab.render()}</div>;
         })}
-        {SIDE_PANEL_TABS.filter((tab) => tab.keepAlive && tabs.includes(tab.id)).map((tab) => (
+        {SIDE_PANEL_TABS.filter((tab) => tab.keepAlive && tabs.includes(tab.id)
+          && ((open && shown(tab.id)) || visited.current.has(tab.id))).map((tab) => (
           <div key={tab.id} hidden={!open || !shown(tab.id)} data-testid={`ide-side-panel-column-${tab.id}`}
             className={bodyClass} style={boxOf(tab.id)}>
             <SidePanelOnScreen.Provider value={onScreen && open && shown(tab.id)}>
@@ -294,7 +306,7 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
           data-testid={`ide-side-panel-terminal-${terminal.id}`}>
           {/* A terminal opened on a folder of the tree starts there; `folder` only
               counts when no workspace id is named. */}
-          <Suspense fallback={null}>
+          <Suspense fallback={<PanelLoading />}>
             <WorkspaceTerminal paneKey={terminal.id} agentName="shell"
               workspaceId={terminal.folder || isFolderView(terminal.workspaceId) ? undefined : terminal.workspaceId}
               folder={terminal.folder ?? (folderOfView(terminal.workspaceId) || undefined)}

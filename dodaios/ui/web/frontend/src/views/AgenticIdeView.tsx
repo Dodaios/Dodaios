@@ -6,6 +6,7 @@ import { RUN_ON_AUTO, storeRunOn, storedRunOn } from "@/components/agentic/runOn
 import { FONT_DEFAULT } from "@/components/agentic/paneFont";
 import { storePaneStyle, storedPaneStyle, type PaneStyle } from "@/components/agentic/terminalThemes";
 import { IdeSidePanelFrame } from "@/components/agentic/sidePanel/IdeSidePanel";
+import { preloadVisibleTabs } from "@/components/agentic/sidePanel/sidePanelTabs";
 import { isBalancedWorkspace } from "@/components/agentic/workspaceDocking";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import type { CloseTarget } from "@/components/agentic/CloseAgentDialog";
@@ -296,6 +297,8 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   useEffect(() => {
     if (!onScreen) return;
     void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
+    // A restored tool can load in parallel with the initial workspace reads.
+    if (useIdeSidePanelStore.getState().open) preloadVisibleTabs();
     const timer = window.setInterval(() => {
       if (isWindowPaused() || document.hidden) return;
       void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
