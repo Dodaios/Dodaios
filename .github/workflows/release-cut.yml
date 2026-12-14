@@ -652,7 +652,7 @@ jobs:
             exit 1
           fi
           [ "$(git write-tree)" = "$TREE" ] || { echo "::error::Candidate tree changed."; exit 1; }
-          # Recheck independently of the runner that executed npm.
+          # Recheck independently of the frontend build runner.
           python3 scripts/external_licenses.py --check
           python3 scripts/ci/check_dist_consistency.py --staged
           if ! git diff --cached --quiet; then
