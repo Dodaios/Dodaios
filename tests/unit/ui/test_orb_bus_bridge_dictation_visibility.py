@@ -218,10 +218,8 @@ async def test_the_whole_dictation_lifecycle_is_actually_on_screen() -> None:
     await bridge._on_dictation_completed(
         DictationCompleted(text="hello there", outcome="inserted")
     )
-    assert surface.visible is True, "the outcome must be readable before it closes"
-
-    await _run_standdown(bridge)
-    assert surface.visible is False
+    assert surface.visible is False, "a quiet success has no notice to wait for"
+    assert bridge._dictation_standdown_task is None
     await _quiesce(bridge)
 
 
@@ -233,7 +231,7 @@ async def test_a_persistent_bar_is_never_withdrawn_by_a_dictation() -> None:
 
     await bridge._on_dictation_started(DictationStarted(target="insert"))
     await bridge._on_dictation_completed(DictationCompleted(text="hi", outcome="inserted"))
-    await _run_standdown(bridge)
+    assert bridge._dictation_standdown_task is None
 
     assert surface.visible is True
     assert surface.mode == "idle"
