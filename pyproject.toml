@@ -1043,6 +1043,21 @@ markers = [
     "real_tcc_gate: opts a Computer-Use test back into the real macOS Screen-Recording gate that tests/unit/cu/conftest.py neutralizes by default.",
 ]
 
+# CI-only tools for regenerating reference documents in the merge train.
+[dependency-groups]
+merge-train = [
+    "click",
+    "httpx",
+    "loguru",
+    "packaging",
+    "platformdirs",
+    "pydantic",
+    "pyyaml",
+    "python-dotenv",
+    "rich",
+    "typer",
+]
+
 # Only cryptography may resolve through the reviewed native wheel index.
 [[tool.uv.index]]
 name = "native-crypto"

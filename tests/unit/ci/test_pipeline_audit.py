@@ -1753,6 +1753,23 @@ def _merge_train_job(name: str) -> list[dict]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"][name]["steps"]
 
 
+def test_merge_train_installs_hashed_tools_from_main_before_running_generators():
+    steps = _merge_train_job("integrate")
+    setup = next(
+        step for step in steps if step.get("name", "").startswith("Regenerator dependencies")
+    )
+    commands = setup["run"].strip().splitlines()
+    install = "python -m pip install --require-hashes --only-binary=:all: -r"
+    tools = '"$RUNNER_TEMP/merge-tools.txt"'
+    assert commands == [
+        f"{install} scripts/ci/requirements-desktop-uv.txt",
+        "python -m uv export --locked --only-group merge-train --no-emit-project "
+        f"--quiet --output-file {tools}",
+        f"{install} {tools}",
+    ]
+    assert steps.index(setup) < next(i for i, step in enumerate(steps) if step.get("id") == "merge")
+
+
 def test_the_apply_job_unpacks_the_integrate_jobs_files_apart_from_the_plan():
     """`integrate` runs pull-request code; `apply` holds the write token.
 

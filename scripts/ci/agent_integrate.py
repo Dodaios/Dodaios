@@ -295,9 +295,8 @@ def regenerate(keys: set[str], cwd: Path) -> list[str]:
     commands["npm-lock"] = [[npm, "install", "--package-lock-only", "--ignore-scripts"]]
     commands["frontend-build"] = [[npm, "ci"], [npm, "run", "build"]]
     order = ["npm-lock", "uv-lock", "requirements", "reference-docs", "frontend-build"]
-    # The merge train regenerates inside a separate worktree per pull request
-    # while the editable install points at the main checkout; putting the
-    # worktree first on PYTHONPATH makes `import dodaios` read the merged code.
+    # Each generator imports the merged code from its own worktree. This
+    # also takes precedence over any editable install on a developer machine.
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (str(cwd), os.environ.get("PYTHONPATH", "")) if p
