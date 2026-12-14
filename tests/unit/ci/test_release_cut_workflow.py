@@ -462,7 +462,6 @@ def test_every_desktop_target_checks_the_same_candidate_before_tagging():
     ]
     for job in (candidate, jobs["tag"]):
         steps = job["steps"]
-        assert steps[0]["with"]["ref"] == "${{ needs.cut.outputs.sha }}"
         downloads = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
         assert len(downloads) == 1
         assert downloads[0]["with"]["artifact-ids"] == "${{ needs.bundle.outputs.artifact }}"
@@ -498,3 +497,38 @@ def test_packaged_probe_propagates_failure_and_unmounts(tmp_path, platform, arch
         f"python scripts/ci/check_frozen_browser.py --executable {executable} "
         "--output frozen-browser-proof"
     )
+
+
+@pytest.mark.parametrize("job", ["bundle", "installers", "tag"])
+@pytest.mark.parametrize(
+    "overrides,allowed",
+    [
+        ({}, True),
+        ({"SHA": "refs/heads/main"}, False),
+        ({"SHA": "-b unsafe"}, False),
+        ({"ANCESTOR_EXIT": "1"}, False),
+        ({"FAKE_SHA": "2" * 40}, False),
+    ],
+)
+def test_release_jobs_only_run_the_admitted_commit_from_main(tmp_path, job, overrides, allowed):
+    checkout, select = _workflow_jobs()[job]["steps"][:2]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {
+        "ref": "refs/heads/main",
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
+    assert select["env"]["SHA"] == "${{ needs.cut.outputs.sha }}"
+    assert select["shell"] == "bash"
+    result, commands = _exercise(tmp_path, [select["name"]], job_id=job, **overrides)
+    assert (result.returncode == 0) is allowed, result.stderr
+    if "SHA" in overrides:
+        assert not commands
+    elif "ANCESTOR_EXIT" in overrides:
+        assert commands == [f"git merge-base --is-ancestor {_SHA} HEAD"]
+    else:
+        assert commands == [
+            f"git merge-base --is-ancestor {_SHA} HEAD",
+            f"git checkout --quiet --detach {_SHA}",
+            "git rev-parse HEAD",
+        ]
