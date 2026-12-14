@@ -35,6 +35,12 @@ class Catalog:
     def fresh(self) -> bool:
         return 0 <= time.monotonic() - self.fetched < _TTL
 
+    def default_thinking_model(self, profile: LiveConfig) -> str:
+        """Suggest one concrete Sol for an empty selection. Never rewrite a pin."""
+        if not self.identity or not self.fresh() or profile.thinking_choice.strip():
+            return ""
+        return self.latest("sol", profile.for_session().reasoning_effort)
+
     def latest(self, line: str, effort: str = "") -> str:
         if line == "live" and self.subscription:
             # The signed-in thinking list does not enumerate the voice endpoint.
@@ -229,6 +235,7 @@ def choices(catalog: Catalog, profile: LiveConfig, language: object) -> list[dic
                 "id": selected if current else f"{AUTO_PAIR}{voice}+{brain}",
                 "label": f"{t('live_model.automatic', language)} · {voice} + {brain}",
                 "efforts": list(catalog.eligible[brain]),
+                "voice_model": voice,
             }
         )
     return [*rows, *catalog.models]
@@ -286,6 +293,7 @@ def session_profile(profile: LiveConfig, *, key: str = "", auth: Any = None) -> 
             raise ValueError("Automatic subscription selection needs the selected account")
         auth.expected_catalog_identity = catalog.identity.removeprefix("login:")
         update["subscription_backend_model"] = brain
+        update["subscription_model"] = voice
     return effective.model_copy(update=update)
 
 

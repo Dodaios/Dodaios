@@ -9,7 +9,12 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.config import BrainTierConfig
-from dodaios.core.live_config import AUTO_PAIR, LiveConfig
+from dodaios.core.live_config import (
+    AUTO_PAIR,
+    LEGACY_SUBSCRIPTION_LIVE,
+    SUBSCRIPTION_LIVE,
+    LiveConfig,
+)
 
 router = APIRouter(prefix="/api/live", tags=["live"])
 
@@ -68,6 +73,7 @@ async def get_live_options(
 ) -> dict:
     from dodaios.agent_chat.effort import effort_levels
     from dodaios.core.config import get_secret_any
+    from dodaios.live.model_evidence import model_line, version
     from dodaios.live.model_freshness import choices, refresh
     from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
     from dodaios.plugins.realtime.openai_subscription_live import SUBSCRIPTION_VOICES
@@ -101,8 +107,16 @@ async def get_live_options(
             fallback = await shared_catalog().list_models("openai")
             models = [{"id": m.id, "label": m.label} for m in fallback.models]
             source = fallback.source
+    voice_models = [SUBSCRIPTION_LIVE, LEGACY_SUBSCRIPTION_LIVE] if subscription else []
+    if catalog and not subscription:
+        voice_models = sorted(
+            (key for key in catalog.eligible if model_line(key) == "live"),
+            key=version, reverse=True,
+        )
     return {
         "models": models,
+        "default_model": catalog.default_thinking_model(profile) if catalog else "",
+        "voice_models": voice_models,
         "source": source,
         "automatic_available": any(
             row["id"].startswith(AUTO_PAIR) and row.get("efforts") for row in models
@@ -151,10 +165,12 @@ def _profile_for_runtime(cfg) -> LiveConfig:
 async def get_live_profile(request: Request) -> dict:
     cfg = _config(request)
     profile = _profile_for_runtime(cfg)
-    # A new API setup starts on the current Live contract. Subscription
-    # voice is separately pinned by the selected subscription profile.
-    if not profile.configured and "model" not in profile.model_fields_set:
-        profile = profile.model_copy(update={"model": "gpt-live-1.1"})
+    # Preserve both saved profiles, including historical endpoint pins.
+    if not profile.configured:
+        defaults = {"model": "gpt-live-1.1", "subscription_model": SUBSCRIPTION_LIVE}
+        profile = profile.model_copy(update={
+            k: v for k, v in defaults.items() if k not in profile.model_fields_set
+        })
     from dodaios.core.config import get_secret_any
     from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
 

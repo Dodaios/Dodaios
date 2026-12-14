@@ -275,3 +275,87 @@ def test_native_catalog_applies_only_to_an_unpinned_instance(monkeypatch):
     assert second.default_model == "gemini-4-live"
     assert first.default_model == "gemini-4.9-live"
     assert VertexLiveProvider.default_model == "gemini-3.8-live"
+
+
+@pytest.mark.parametrize("subscription", [True, False])
+async def test_default_is_available_sol_only_for_an_empty_profile(subscription, wire):
+    wire.ids += ["gpt-6.2-sol"]
+    profile = LiveConfig(auth_mode="chatgpt_subscription" if subscription else "api_key")
+    eligible = await live.verified_models(set(wire.ids))
+    catalog = live.Catalog("verified", wire.now, (), eligible, subscription)
+    assert catalog.default_thinking_model(profile) == "gpt-6.2-sol"
+    field = "subscription_backend_model" if subscription else "backend_model"
+    for pinned in ("gpt-6.1-sol", "gpt-6-luna", "gpt-6.3-astra", "custom", _PLAN):
+        assert not catalog.default_thinking_model(profile.model_copy(update={field: pinned}))
+    eligible.pop("gpt-6.2-sol")
+    assert catalog.default_thinking_model(profile) == "gpt-6.1-sol"
+    eligible.pop("gpt-6.1-sol")
+    assert not catalog.default_thinking_model(profile)
+    eligible["gpt-6.2-sol"] = ("high",)
+    assert not catalog.default_thinking_model(profile)
+    wire.now += live._TTL
+    assert not catalog.default_thinking_model(profile)
+
+
+def test_user_pins_roundtrip_through_profile_writer_and_restart(tmp_path, monkeypatch, wire):
+    from dodaios.core import config_writer
+
+    path = tmp_path / "jarvis.toml"
+    path.write_text("[brain]\n", encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(config_writer, "_config_soll_path", lambda: baseline)  # i18n-allow
+    profile = LiveConfig(
+        configured=True,
+        auth_mode="chatgpt_subscription",
+        model="gpt-live-1",
+        backend_model="gpt-6-luna",
+        subscription_backend_model="gpt-6.1-sol",
+        subscription_model=SUBSCRIPTION_LIVE,
+    )
+    config_writer.set_live_profile(profile.model_dump(), path=path)
+    for _ in range(2):
+        config.clear_config_cache()
+        loaded = config.load_config(path)
+        plan = live.session_profile(loaded.live)
+        assert plan.backend_model == "gpt-6.1-sol"
+        assert plan.model == SUBSCRIPTION_LIVE
+        api = live.session_profile(loaded.live.model_copy(update={"auth_mode": "api_key"}))
+        assert (api.model, api.backend_model) == ("gpt-live-1", "gpt-6-luna")
+        assert loaded.live == profile
+    assert not wire.seen
+
+
+async def test_automatic_sol_roundtrip_reloads_on_same_login(tmp_path, monkeypatch, wire):
+    from dodaios.core import config_writer
+
+    async def plan(account):
+        assert account == ""
+        return [{"id": name, "efforts": ["medium"]} for name in wire.ids], identity("home", "plan")
+
+    monkeypatch.setattr(live, "_plan_models", plan)
+    path = tmp_path / "jarvis.toml"
+    path.write_text("[brain]\n", encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(config_writer, "_config_soll_path", lambda: baseline)  # i18n-allow
+    selection = f"auto:{SUBSCRIPTION_LIVE}+gpt-6.1-sol"
+    profile = LiveConfig(
+        configured=True,
+        auth_mode="chatgpt_subscription",
+        subscription_voice="cove",
+        backend_model="gpt-6-luna",
+        subscription_backend_model=selection,
+    )
+    assert await live.can_select(profile, existing=False)
+    config_writer.set_live_profile(profile.model_dump(), path=path)
+    config.clear_config_cache()
+    loaded = config.load_config(path)
+    assert loaded.live == profile
+    assert loaded.brain.realtime.model == SUBSCRIPTION_LIVE
+    wire.ids.append("gpt-6.2-sol")
+    await live.refresh(account="", force=True)
+    actual = live.session_profile(loaded.live, auth=SimpleNamespace())
+    assert (actual.model, actual.backend_model) == (SUBSCRIPTION_LIVE, "gpt-6.2-sol")
+    assert actual.voice == "cove" and actual.reasoning_effort == "medium"
+    assert loaded.live.subscription_backend_model == selection

@@ -2,7 +2,11 @@
 
 Open API Keys and the voice provider you use. Settings apply to the next call.
 
-* In GPT-Live, choose **Automatic** in the thinking model list. Each automatic
+* A new GPT-Live setup suggests the latest verified Sol available to the
+  selected account at the requested effort. Saving fixes that exact model.
+  When no suitable Sol is available the choice stays empty. A manual selection
+  persists across restarts, refreshes and releases until explicitly changed.
+* To follow updates instead, choose **Automatic** in the thinking model list. Each automatic
   entry shows both the voice model and the thinking model. Choose the price
   class explicitly. A Sol selection follows Sol releases, an Astra selection
   follows Astra, and a Luna selection follows Luna. Selecting an ordinary

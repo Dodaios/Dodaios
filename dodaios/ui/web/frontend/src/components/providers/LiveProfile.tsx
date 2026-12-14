@@ -20,6 +20,7 @@ export interface LiveProfileValue {
   auth_mode?: LiveAuthMode;
   subscription_account_id?: string;
   subscription_voice?: string;
+  subscription_model?: string;
   subscription_backend_model?: string;
   subscription_reasoning_effort?: string;
   model: string;
@@ -124,7 +125,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const authMode = selectedAuthMode ?? (suggested ? "chatgpt_subscription" : storedValue?.auth_mode ?? "api_key");
   // An older backend rejects unknown fields. Keep API saves on its original
   // shape until the backend has advertised the new subscription contract.
-  const value = storedValue && (selectedAuthMode || suggested) && (supportsSubscription || selectedAuthMode === "chatgpt_subscription")
+  const base = storedValue && (selectedAuthMode || suggested) && (supportsSubscription || selectedAuthMode === "chatgpt_subscription")
     ? { ...storedValue, auth_mode: authMode } : storedValue;
   const subscription = authMode === "chatgpt_subscription";
   const accounts = useQuery({
@@ -135,22 +136,30 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     retry: false,
   });
   const group = accounts.data?.platforms.find((entry) => entry.platform === "codex");
-  const accountId = value?.subscription_account_id || group?.active_account || "";
+  const accountId = base?.subscription_account_id || group?.active_account || "";
   const account = group?.accounts.find((entry) => entry.id === accountId);
   const options = useQuery({
     queryKey: subscription ? ["live-options", authMode, accountId] : ["live-options"],
     queryFn: ({ signal }) =>
       read<{
-        models: { id: string; label: string; efforts?: string[]; default_effort?: string }[];
+        models: { id: string; label: string; efforts?: string[]; default_effort?: string; voice_model?: string }[];
+        voice_models?: string[];
+        default_model?: string;
         voices: string[];
         efforts: string[];
       }>(subscription
         ? `/api/live/options?auth_mode=chatgpt_subscription&account_id=${encodeURIComponent(accountId)}`
         : "/api/live/options", signal),
-    enabled: Boolean(value) && (!subscription || (supportsSubscription && Boolean(account?.connected && account.mode === "subscription"))),
+    enabled: Boolean(base) && (!subscription || (supportsSubscription && Boolean(account?.connected && account.mode === "subscription"))),
     staleTime: 300_000,
     retry: false,
   });
+  // Only an empty choice gets a default. Persist the concrete model when
+  // setup is confirmed, so a catalog refresh can never move a manual pin.
+  const field = subscription ? "subscription_backend_model" : "backend_model";
+  const initial = !options.isError && !options.isFetching && options.data?.default_model;
+  const value = base && !profile.data?.profile[field]?.trim() && !base[field]?.trim() && initial
+    ? { ...base, [field]: initial } : base;
   const profileLoaded = Boolean(value);
   const billingPending = authMode !== (profile.data?.profile.auth_mode ?? "api_key");
   useEffect(() => {
@@ -159,6 +168,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   useEffect(() => {
     const credentialsChanged = () => {
       void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-options"] });
     };
     const subscriptionChanged = () => {
       void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
@@ -188,10 +198,13 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const reasoningEffort = value ? (subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort) : "";
   const models = options.data?.models ?? [];
   const selectedModel = models.find((model) => model.id === backendModel);
-  const efforts = subscription && selectedModel?.efforts
+  const voiceModel = selectedModel?.voice_model ??
+    (subscription ? value?.subscription_model : value?.model);
+  const voiceModels = [...new Set([...(options.data?.voice_models ?? []), ...(voiceModel ? [voiceModel] : [])])];
+  const efforts = selectedModel?.efforts
     ? ["", ...selectedModel.efforts.filter(Boolean)]
     : options.data?.efforts ?? ["", reasoningEffort];
-  const effortAvailable = !subscription || efforts.includes(reasoningEffort);
+  const effortAvailable = (!subscription && !selectedModel?.efforts) || efforts.includes(reasoningEffort);
   const canSave = Boolean(
     value &&
       backendModel.trim() &&
@@ -275,12 +288,13 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     setAutoSaveQueued(true);
   };
   const chooseModel = (selected: string) => {
-    if (!subscription) { choose({ backend_model: selected }); return; }
     const model = models.find((entry) => entry.id === selected);
     const nextEffort = reasoningEffort && model?.efforts && !model.efforts.includes(reasoningEffort)
       ? model.default_effort && model.efforts.includes(model.default_effort) ? model.default_effort : ""
       : reasoningEffort;
-    choose({ subscription_backend_model: selected, subscription_reasoning_effort: nextEffort });
+    choose(subscription
+      ? { subscription_backend_model: selected, subscription_reasoning_effort: nextEffort }
+      : { backend_model: selected, reasoning_effort: nextEffort });
   };
   async function useForAgents() {
     setSaving(true);
@@ -383,6 +397,22 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       </div>
 
       <SettingsSection title={t("live.conversation_heading")}>
+        {options.data?.voice_models && voiceModel && (
+          <SettingsRow
+            title={t("live.voice_model")}
+            control={
+              <BrandedSelect
+                className="w-60"
+                value={voiceModel}
+                disabled={saving || Boolean(selectedModel?.voice_model) || voiceModels.length < 2}
+                onValueChange={(selected) => choose(subscription
+                  ? { subscription_model: selected } : { model: selected })}
+                ariaLabel={t("live.voice_model")}
+                options={voiceModels.map((id) => ({ value: id, label: id }))}
+              />
+            }
+          />
+        )}
         <SettingsRow
           title={t("live.voice")}
           control={
