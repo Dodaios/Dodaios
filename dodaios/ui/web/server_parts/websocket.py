@@ -92,6 +92,9 @@ def _voice_input_streaming_active() -> bool:
 class WebSocketMixin(_HostBase):
     """The ``/ws`` hub: client bookkeeping, level frames, and inbound frame routing."""
 
+    _dictation_owner: tuple[str, Any, object] | None = None
+    _mic_level_peak: float = 0.0
+
     def _register_ws_route(self, app: FastAPI) -> None:
         @app.websocket("/ws")
         async def ws_endpoint(ws: WebSocket) -> None:
@@ -326,6 +329,7 @@ class WebSocketMixin(_HostBase):
         unsubscribe_tts = self._tts_level_unsub
         self._tts_level_unsub = None
         self._mic_level_latest = 0.0
+        self._mic_level_peak = 0.0
         self._tts_level_latest = 0.0
         self._mic_level_last_sent = (0.0, 0.0)
         self._mic_level_last_sent_at = 0.0
@@ -341,6 +345,16 @@ class WebSocketMixin(_HostBase):
         self._mic_level_task = None
 
     def _remove_ws_client(self, session_id: str) -> WebSocket | None:
+        owner = self._dictation_owner
+        if owner is not None and owner[0] == session_id:
+            self._dictation_owner = None
+            _, pipeline, token = owner
+            # Only the button that started this take owns it. A later shortcut
+            # or recording in another window must survive this disconnect.
+            if pipeline.dictation_request is token and pipeline.dictation_capture_phase() in (
+                "starting", "recording"
+            ):
+                pipeline.request_dictation_stop(discard=True)
         ws = self._clients.pop(session_id, None)
         self._client_send_locks.pop(session_id, None)
         self._mic_level_sessions.discard(session_id)
@@ -377,6 +391,7 @@ class WebSocketMixin(_HostBase):
         if norm <= _AUDIO_LEVEL_NOISE_FLOOR or not _voice_input_streaming_active():
             norm = 0.0
         self._mic_level_latest = norm
+        self._mic_level_peak = max(self._mic_level_peak, norm)
         self._schedule_mic_level_drain()
 
     def _queue_tts_level(self, level: float) -> None:
@@ -390,7 +405,7 @@ class WebSocketMixin(_HostBase):
         self._schedule_mic_level_drain()
 
     async def _drain_mic_levels(self) -> None:
-        """Send only the freshest level (<= 15 Hz, 0 Hz at idle)."""
+        """Preserve short peaks between sends (up to 30 Hz, 0 Hz at idle)."""
         sent_revision = -1
         try:
             while self._mic_level_sessions and sent_revision != self._mic_level_revision:
@@ -402,7 +417,12 @@ class WebSocketMixin(_HostBase):
                     if not self._mic_level_sessions:
                         break
                 sent_revision = self._mic_level_revision
-                inp = getattr(self, "_mic_level_latest", 0.0)
+                latest = getattr(self, "_mic_level_latest", 0.0)
+                inp = max(latest, self._mic_level_peak)
+                self._mic_level_peak = 0.0
+                if inp > latest:
+                    # Send the release even if no more frames follow this one.
+                    self._mic_level_revision += 1
                 out = getattr(self, "_tts_level_latest", 0.0)
                 last_inp, last_out = getattr(self, "_mic_level_last_sent", (0.0, 0.0))
                 if inp == 0.0 and out == 0.0 and last_inp == 0.0 and last_out == 0.0:
@@ -576,7 +596,7 @@ class WebSocketMixin(_HostBase):
         elif cmd.action == "terminal.close":
             self._handle_terminal_close(cmd.payload)
         elif cmd.action == "stt_dictate":
-            await self._handle_dictation(cmd.payload)
+            await self._handle_dictation(cmd.payload, session_id)
         elif cmd.action == "dictation_delivery":
             self._handle_dictation_delivery(cmd.payload)
         elif cmd.action == "mission.inject":
@@ -627,7 +647,7 @@ class WebSocketMixin(_HostBase):
         if report is not None:
             report(str(payload.get("id") or ""), str(payload.get("result") or ""))
 
-    async def _handle_dictation(self, payload: dict[str, Any]) -> None:
+    async def _handle_dictation(self, payload: dict[str, Any], session_id: str = "") -> None:
         """Start/stop chat mic-dictation on the live SpeechPipeline.
 
         Transcribe-only: the pipeline streams ``DictationTranscript`` events
@@ -665,6 +685,9 @@ class WebSocketMixin(_HostBase):
                 pipeline.stop_dictation()
             else:
                 started = pipeline.start_dictation(target=target, source="ws")
+                token = getattr(pipeline, "dictation_request", None)
+                if started and session_id and token is not None:
+                    self._dictation_owner = (session_id, pipeline, token)
                 if not started:
                     await self.bus.publish(
                         ErrorOccurred(
@@ -676,7 +699,16 @@ class WebSocketMixin(_HostBase):
                         )
                     )
         except Exception as exc:  # noqa: BLE001 — never crash the WS loop
-            logger.warning("dictation command failed", error=str(exc))
+            logger.warning("dictation command failed", error_type=type(exc).__name__)
+            await self.bus.publish(
+                ErrorOccurred(
+                    layer="ui.web.dictation",
+                    error_type="DictationUnavailable",
+                    message="The microphone command failed.",
+                    recoverable=True,
+                    source_layer="ui.web.ws",
+                )
+            )
 
     async def _handle_terminal_spawn(
         self,

@@ -11,14 +11,15 @@
  *   Cancel (`×`) on the left discards the recording and restores the
  *   pre-dictation text; the scrolling canvas waveform in the center fills the
  *   entire available width and glides right-to-left in lockstep with the live
- *   30 Hz microphone level (`readVoiceInputLevel()`); Stop (`■`) on the right
+ *   30 Hz microphone level; Stop (`■`) on the right
  *   commits the dictated text cleanly into the input.
  */
 import { memo, useEffect, useRef } from "react";
 import { Loader2, Mic, Square, X } from "lucide-react";
 
 import { useT } from "@/i18n";
-import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
+import { readDictationLevel } from "@/lib/dictationLevel";
+import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 
 /** Width of each vertical bar in CSS px. */
@@ -142,11 +143,11 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
       for (let i = 0; i < count; i += 1) {
         // Rightmost slot sits just inside the right edge and glides left.
         const fromRight = count - 1 - i;
-        const x = width - BAR_WIDTH - fromRight * PITCH_PX - shiftX;
-        if (x + BAR_WIDTH < -PITCH_PX || x > width + PITCH_PX) continue;
-
         const val = i === count - 1 ? live : (history[i] ?? 0);
         const active = val > 0.025;
+        // Silent dots stay still. Only measured peaks scroll into history.
+        const x = width - BAR_WIDTH - fromRight * PITCH_PX - (active ? shiftX : 0);
+        if (x + BAR_WIDTH < -PITCH_PX || x > width + PITCH_PX) continue;
         const barH = active
           ? Math.max(DOT_HEIGHT + 2, DOT_HEIGHT + (maxBarH - DOT_HEIGHT) * Math.pow(val, 0.85))
           : DOT_HEIGHT;
@@ -178,7 +179,7 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
         refreshColors();
       }
 
-      const level = readVoiceInputLevel(now);
+      const level = readDictationLevel(now);
       peak = Math.max(peak, level);
 
       // Instant attack on the very first syllable, smooth natural release.
@@ -214,14 +215,33 @@ export const ScrollingWaveform = memo(function ScrollingWaveform({
       data-testid="dictation-waveform"
       className={cn("relative h-6 min-w-0 flex-1 overflow-hidden text-foreground", className)}
       style={{
-        maskImage: "linear-gradient(to right, transparent, #000 3%, #000 97%, transparent)",
-        WebkitMaskImage: "linear-gradient(to right, transparent, #000 3%, #000 97%, transparent)",
+        maskImage: "linear-gradient(to right, transparent, #000 3%)",
+        WebkitMaskImage: "linear-gradient(to right, transparent, #000 3%)",
       }}
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
     </div>
   );
 });
+
+function DictationSignal({ compact = false }: { compact?: boolean }) {
+  const t = useT();
+  const starting = useEventStore((state) => state.dictationCapture === "starting");
+  if (starting) {
+    return (
+      <span data-testid="dictation-starting" className="flex min-w-0 flex-1 items-center gap-2 text-xs">
+        <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+        <span className={compact ? "sr-only" : "truncate"}>{t("chats_view.dictation_starting")}</span>
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className="sr-only">{t("chats_view.dictation_listening")}</span>
+      <ScrollingWaveform className={compact ? "h-5 w-24 flex-none" : undefined} />
+    </>
+  );
+}
 
 export interface DictationBarProps {
   dictating: boolean;
@@ -288,7 +308,6 @@ export function DictationBar({
         className,
       )}
     >
-      <span className="sr-only">{t("chats_view.dictation_listening")}</span>
       <button
         type="button"
         data-jarvis-dictation-trigger
@@ -305,7 +324,7 @@ export function DictationBar({
         <X className="h-4 w-4" aria-hidden />
       </button>
 
-      <ScrollingWaveform />
+      <DictationSignal />
 
       <button
         type="button"
@@ -420,7 +439,6 @@ export function DictationButton({
         className,
       )}
     >
-      <span className="sr-only">{t("chats_view.dictation_listening")}</span>
       {onCancel && (
         <button
           type="button"
@@ -434,7 +452,7 @@ export function DictationButton({
           <X className="h-3.5 w-3.5" aria-hidden />
         </button>
       )}
-      <ScrollingWaveform className="h-5 w-24 flex-none" />
+      <DictationSignal compact />
       <button
         type="button"
         data-jarvis-dictation-trigger

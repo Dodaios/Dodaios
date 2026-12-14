@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { robustCopy } from "@/lib/clipboard";
+import { useEventStore } from "@/store/events";
 import {
   DICTATION_SETTINGS_EVENT,
   announceDictationSettings,
@@ -59,16 +60,64 @@ export function useDictation() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const refetchStatus = useCallback(async () => {
+  // A slow poll or POST response must never undo a later capture event.
+  const captureRevision = useRef(0);
+  const snapshotRevision = useRef(0);
+  const detailsRevision = useRef(0);
+  const setCapture = useCallback((phase: NonNullable<DictationStatus["capture_phase"]>) => {
+    captureRevision.current += 1;
+    setStatus((prev) => prev && { ...prev, active: phase !== "idle", capture_phase: phase });
+  }, []);
+
+  const refetchStatus = useCallback(async (includeDetails = false) => {
+    const revision = captureRevision.current;
+    const snapshot = ++snapshotRevision.current;
+    const detailsRequest = includeDetails ? ++detailsRevision.current : null;
     try {
       const data = await unwrap<DictationStatus>(
-        await fetch("/api/dictation/status"),
+        await fetch("/api/dictation/status?quick=true"),
       );
-      setStatus(data);
+      if (snapshot === snapshotRevision.current && revision === captureRevision.current) {
+        // A poll can see the first frame before the start response arrives.
+        if (data.active) captureRevision.current += 1;
+        setStatus((prev) => ({
+          ...prev,
+          ...data,
+          capture_phase:
+            data.capture_phase ??
+            (data.active && prev?.capture_phase === "transcribing" ? "transcribing" : undefined),
+        }));
+      } else if (snapshot === snapshotRevision.current) {
+        // A shortcut may have started while this tab was first loading.
+        const phase = useEventStore.getState().dictationCapture;
+        setStatus((prev) => prev ?? { ...data, active: phase !== "idle", capture_phase: phase });
+      }
+      // Older servers ignore the quick flag and already return both details.
+      if (detailsRequest !== null && !data.insertion) {
+        const { insertion, engine } = await unwrap<DictationStatus>(
+          await fetch("/api/dictation/status"),
+        );
+        if (detailsRequest === detailsRevision.current) {
+          setStatus((prev) => prev && { ...prev, insertion, engine });
+        }
+      }
     } catch (e) {
       setError((e as Error).message);
     }
   }, []);
+
+  useEffect(
+    () => useEventStore.subscribe((state, prev) => {
+      // Socket loss does not stop REST capture. Keep Stop available and
+      // reconcile through the quick poll and on reconnect.
+      if (!state.connected) return;
+      if (!prev.connected) void refetchStatus();
+      else if (state.dictationCapture !== prev.dictationCapture) {
+        setCapture(state.dictationCapture);
+      }
+    }),
+    [refetchStatus, setCapture],
+  );
 
   const refetchHistory = useCallback(async () => {
     try {
@@ -99,6 +148,8 @@ export function useDictation() {
 
   const refetch = useCallback(async () => {
     setError(null);
+    // The microphone is usable as soon as the quick snapshot arrives.
+    void refetchStatus(true);
     try {
       const data = await unwrap<{
         settings: DictationSettings;
@@ -112,7 +163,7 @@ export function useDictation() {
       setChoices(data.choices);
       setCustom(data.custom ?? null);
       setWordingProvider(data.wording_provider ?? null);
-      await Promise.all([refetchStatus(), refetchHistory(), refetchStats()]);
+      await Promise.all([refetchHistory(), refetchStats()]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -141,24 +192,32 @@ export function useDictation() {
 
   const start = useCallback(
     async (target: "auto" | "insert" | "chat" = "auto") => {
-      await unwrap(
+      const revision = ++captureRevision.current;
+      const response = await unwrap<Pick<DictationStatus, "capture_phase">>(
         await fetch("/api/dictation/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ target }),
         }),
       );
-      await refetchStatus();
+      if (revision === captureRevision.current) {
+        setCapture(response.capture_phase ?? "starting");
+      }
     },
-    [refetchStatus],
+    [setCapture],
   );
 
   const stop = useCallback(async () => {
-    await unwrap(await fetch("/api/dictation/stop", { method: "POST" }));
-    await refetchStatus();
-    await refetchHistory();
-    await refetchStats();
-  }, [refetchStatus, refetchHistory, refetchStats]);
+    const revision = ++captureRevision.current;
+    const response = await unwrap<{ stopped: boolean }>(
+      await fetch("/api/dictation/stop", { method: "POST" }),
+    );
+    if (!response.stopped) {
+      void refetchStatus();
+      return;
+    }
+    if (revision === captureRevision.current) setCapture("transcribing");
+  }, [refetchStatus, setCapture]);
 
   const saveSettings = useCallback(
     async (patch: Partial<DictationSettings>) => {
@@ -184,7 +243,7 @@ export function useDictation() {
           setError((e as Error).message);
         }
       }
-      await refetchStatus();
+      await refetchStatus(true);
     },
     [refetchStatus],
   );

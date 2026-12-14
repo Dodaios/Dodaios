@@ -198,6 +198,12 @@ class DictationStarted(Event):
     """A dictation turn began, before the first audio frame; ``target`` is the raw request."""
 
     target: str = ""
+    capture_pending: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class DictationCaptureReady(Event):
+    """The first microphone frame arrived, even if the room was silent."""
 
 
 @dataclass(frozen=True, slots=True)

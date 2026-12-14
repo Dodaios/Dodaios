@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { getWSClient } from "@/hooks/useWebSocket";
 import { translate } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
-import { clearVoiceInputLevel } from "@/lib/voiceInputLevel";
+import { clearDictationLevel } from "@/lib/dictationLevel";
 import { useEventStore } from "@/store/events";
 
 /**
@@ -43,8 +43,9 @@ function joinLive(committed: string, interim: string): string {
 }
 
 /** Ask the backend to start, stop, or cancel the one dictation. */
-export function sendDictate(mode: "start" | "stop" | "cancel"): void {
-  getWSClient()?.send({ type: "command", action: "stt_dictate", payload: { mode } });
+export function sendDictate(mode: "start" | "stop" | "cancel"): boolean {
+  const client = getWSClient();
+  return !!client && client.send({ type: "command", action: "stt_dictate", payload: { mode } }) !== false;
 }
 
 export function useComposerDictation(setValue: Setter, onSend?: () => void) {
@@ -56,7 +57,8 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void) {
     (s) => s.dictationOwner === id && s.dictationPhase === "transcribing",
   );
   const heldElsewhere = useEventStore(
-    (s) => (s.dictationPhase ?? "idle") !== "idle" && s.dictationOwner !== id,
+    (s) => s.dictationOwner !== id &&
+      ((s.dictationPhase ?? "idle") !== "idle" || (s.dictationCapture ?? "idle") !== "idle"),
   );
   const liveCommitted = useEventStore((s) =>
     s.dictationOwner === id && s.dictationPhase === "recording"
@@ -256,13 +258,16 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void) {
 
   const start = useCallback(() => {
     const store = useEventStore.getState();
-    if (store.dictationPhase !== "idle") return;
+    if (store.dictationPhase !== "idle" || (store.dictationCapture ?? "idle") !== "idle") return;
+    if (!sendDictate("start")) {
+      store.pushToast("error", translate("dictation.failure.unavailable"));
+      return;
+    }
     startedRef.current = true;
     liveWrittenRef.current = false;
     baseTextRef.current = null;
-    clearVoiceInputLevel("native");
+    clearDictationLevel();
     store.beginDictation(id);
-    sendDictate("start");
   }, [id]);
 
   const stop = useCallback(() => {
@@ -281,7 +286,7 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void) {
     liveWrittenRef.current = false;
     sendQueuedRef.current = false;
     setSendQueued(false);
-    clearVoiceInputLevel("native");
+    clearDictationLevel();
     sendDictate("cancel");
     store.resetDictation();
     if (hadLive && restore !== null) {

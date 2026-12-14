@@ -376,10 +376,12 @@ export class WSClient {
     }, delayMs);
   }
 
-  send(payload: unknown): void {
+  send(payload: unknown): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(typeof payload === "string" ? payload : JSON.stringify(payload));
+      return true;
     }
+    return false;
   }
 
   /** Add a raw-frame subscriber. Returns an unsubscribe-fn. */

@@ -416,6 +416,24 @@ describe("useComposerDictation", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("cannot claim a recording that began through a shortcut", () => {
+    const { result } = renderHook(() => useComposerDictation(makeBox().setValue));
+    act(() => useEventStore.setState({ dictationCapture: "recording" }));
+    expect(result.current.micHeld).toBe(true);
+    act(() => result.current.start());
+    expect(sentModes()).toEqual([]);
+    expect(result.current.dictating).toBe(false);
+  });
+
+  it("leaves the composer idle when the socket has already closed", () => {
+    const { result } = renderHook(() => useComposerDictation(makeBox().setValue));
+    wsSend.mockReturnValueOnce(false);
+    act(() => result.current.start());
+    expect(result.current.dictating).toBe(false);
+    expect(useEventStore.getState().dictationCapture).toBe("idle");
+    expect(toastMessages()).toHaveLength(1);
+  });
+
   it("closes the microphone when the composer goes away while recording", () => {
     const { result, unmount } = renderHook(() => useComposerDictation(makeBox().setValue));
     act(() => result.current.start());

@@ -32,6 +32,30 @@ else:
     _HostBase = object
 
 
+class _DictationHandoff:
+    """A borrowed wake stream, starting at the explicit dictation gesture."""
+
+    def __init__(self, buffer: _SessionInputBuffer, pressed_ns: int) -> None:
+        self.capture = buffer.capture
+        self._buffer = buffer
+        self._pressed_ns = pressed_ns
+
+    async def stream(self) -> AsyncIterator[AudioChunk]:
+        # A wake candidate can have offered the buffer before the click. Even
+        # callbacks still queued at the click carry their capture timestamp.
+        async for chunk in self._buffer.stream():
+            # Capture stamps the end of each signed 16-bit PCM block. The
+            # first callback after a press can still contain an older prefix.
+            elapsed_ns = chunk.timestamp_ns - self._pressed_ns
+            frames = elapsed_ns * chunk.sample_rate // 1_000_000_000
+            if frames <= 0:
+                continue
+            keep = frames * chunk.channels * 2
+            if keep < len(chunk.pcm):
+                chunk = replace(chunk, pcm=chunk.pcm[-keep:])
+            yield chunk
+
+
 class WakeMixin(_HostBase):
     """Wake pre-roll hand-off, the wake loop and parallel wake verification."""
 
@@ -334,7 +358,8 @@ class WakeMixin(_HostBase):
                 except Exception:  # noqa: BLE001 — a bound is a safeguard, never a gate
                     _pl.log.debug("dictation could not deepen the capture queue", exc_info=True)
             try:
-                yield buffer
+                pressed_ns = getattr(self, "_dictation_pressed_ns", 0)
+                yield _DictationHandoff(buffer, pressed_ns) if pressed_ns else buffer
             finally:
                 if capture is not None and restore_depth is not None:
                     # Hand the wake detector its shallow bound back. Leaving the
@@ -506,6 +531,11 @@ class WakeMixin(_HostBase):
         recent_chunks: deque[AudioChunk] = _pl.deque(
             maxlen=_pl.capture_chunks_for_duration(0.5)
         )  # ~500 ms overlap
+        # A press closes the wake gate before the recording task can claim
+        # the stream. Keep that interval apart from the voice overlap.
+        dictation_opening: deque[AudioChunk] = _pl.deque(
+            maxlen=_pl._DICTATION_CAPTURE_QUEUE_CHUNKS
+        )
         wake_confirmed = False
         handoff_buffer: _SessionInputBuffer | None = None
 
@@ -537,13 +567,14 @@ class WakeMixin(_HostBase):
                             continue
                         handoff_buffer.put(chunk)
                         continue
-                    if muted or dictating:
-                        # Nothing claimed the stream, so these frames would go
-                        # to the wake detectors. While a dictation is running
-                        # they are the user's dictated words: feeding them to a
-                        # detector both risks tripping the wake word mid-
-                        # dictation and shares this native engine with the
-                        # dictation's own transcription (AP-24).
+                    if dictating:
+                        if getattr(self, "_dictation_capture_phase", None) == "starting":
+                            dictation_opening.append(chunk)
+                        # Dictated words must never reach the wake detector.
+                        continue
+                    if dictation_opening:
+                        dictation_opening.clear()  # cancelled before the claim
+                    if muted:
                         continue
                     recent_chunks.append(chunk)
                     if self._wake_preroll_active:
@@ -575,6 +606,10 @@ class WakeMixin(_HostBase):
                 return handoff_buffer
             if confirmed:
                 initial = self._take_wake_preroll()
+            elif self._dictation_blocks_activation():
+                initial = tuple(dictation_opening)
+                dictation_opening.clear()
+                self._discard_wake_preroll()
             else:
                 # An explicit click/hotkey may arrive while a wake candidate is
                 # still being verified. Preserve that already-visible interval;

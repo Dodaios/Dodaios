@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 
 import pytest
 
@@ -86,6 +87,7 @@ class _ControlledMic:
             if isinstance(item, BaseException):
                 raise item
             yield item
+            self.frames.task_done()
 
 
 class _NeverWake:
@@ -96,8 +98,8 @@ class _NeverWake:
             yield ""
 
 
-def _chunk(pcm: bytes) -> AudioChunk:
-    return AudioChunk(pcm=pcm, sample_rate=16_000, timestamp_ns=1)
+def _chunk(pcm: bytes, *, timestamp_ns: int = 1) -> AudioChunk:
+    return AudioChunk(pcm=pcm, sample_rate=16_000, timestamp_ns=timestamp_ns)
 
 
 def _wake_pipeline(
@@ -117,7 +119,9 @@ def _wake_pipeline(
     pipeline._wake = _NeverWake()  # type: ignore[assignment]
     pipeline._utterance_stt = _StubSTT()
     # No live preview: this file is about the microphone lease, not transcription.
-    pipeline._dictation_cfg = DictationConfig(partial_interval_s=0.0)
+    pipeline._dictation_cfg = DictationConfig(partial_interval_s=0.0, sound=False)
+    pipeline._dictation_anchor_primed = True
+    monkeypatch.setattr(pipeline, "_dictation_resolution", lambda: SimpleNamespace(recognizers=()))
     pipeline._state = PipelineState.IDLE
 
     async def _no_delivery(**_kwargs) -> str:
@@ -155,6 +159,67 @@ async def test_a_dictation_takes_the_live_wake_microphone_instead_of_opening_one
     assert mic.open_count == 1
     assert mic.close_count == 1
     assert pipeline._wake_capture_released.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("speech_by_loudness")
+@pytest.mark.parametrize("already_offered", [False, True])
+async def test_dictation_keeps_the_first_word_but_no_wake_audio(
+    monkeypatch: pytest.MonkeyPatch, already_offered: bool
+) -> None:
+    """Keep the press-to-claim interval, including on an already offered stream."""
+    from dodaios.dictation.take import Take
+
+    pipeline, mic, factory_calls = _wake_pipeline(monkeypatch)
+    wake_task = asyncio.create_task(pipeline._run_parallel_wake())
+    await asyncio.wait_for(mic.entered.wait(), timeout=1.0)
+    await mic.frames.put(_chunk(b"\x01\x00" * 512))
+    await asyncio.wait_for(mic.frames.join(), timeout=1.0)
+    if already_offered:
+        pipeline._wake_stop_event.set()
+        await asyncio.wait_for(pipeline._wake_handoff_ready.wait(), timeout=1.0)
+
+    claim = pipeline._claim_wake_capture_for_dictation
+    release = asyncio.Event()
+
+    async def delayed_claim():
+        await release.wait()
+        return await claim()
+
+    monkeypatch.setattr(pipeline, "_claim_wake_capture_for_dictation", delayed_claim)
+    first = b"\x00\x08" * 256
+    last = b"\x00\x10" * 512
+    reached_take = asyncio.Event()
+    recorded: list[bytes] = []
+    feed = Take.feed
+
+    def observe(take: Take, pcm: bytes) -> None:
+        recorded.append(pcm)
+        feed(take, pcm)
+        if pcm == last:
+            reached_take.set()
+
+    monkeypatch.setattr(Take, "feed", observe)
+    assert pipeline.start_dictation(target="chat", source="ws")
+    pressed = pipeline._dictation_pressed_ns
+    task = pipeline._dictation_task
+    assert task is not None
+    # A callback already queued at the press must stay out even if it runs late.
+    await mic.frames.put(_chunk(b"\x02\x00" * 512, timestamp_ns=pressed))
+    # The 32 ms callback straddles the click. Only the last 16 ms belong.
+    mixed = b"\x03\x00" * 256 + first
+    await mic.frames.put(_chunk(mixed, timestamp_ns=pressed + 16_000_000))
+    await asyncio.wait_for(mic.frames.join(), timeout=1.0)
+    release.set()
+    if not already_offered:
+        await asyncio.wait_for(pipeline._wake_handoff_ready.wait(), timeout=1.0)
+    await mic.frames.put(_chunk(last, timestamp_ns=pressed + 48_000_000))
+    await asyncio.wait_for(reached_take.wait(), timeout=2.0)
+    assert pipeline.stop_dictation()
+    await asyncio.wait_for(task, timeout=2.0)
+    await asyncio.wait_for(wake_task, timeout=1.0)
+    assert len(factory_calls) == mic.open_count == mic.close_count == 1
+    assert recorded == [first, last]
 
 
 @pytest.mark.asyncio
@@ -270,7 +335,8 @@ async def test_the_wake_loop_gets_its_microphone_back_after_a_dictation(
     assert dictation is not None
     # The wake stream is handed over, not duplicated.
     await asyncio.wait_for(pipeline._wake_handoff_ready.wait(), timeout=1.0)
-    await mic.frames.put(_chunk(b"\x01\x02" * 8_000))
+    end = pipeline._dictation_pressed_ns + 500_000_000
+    await mic.frames.put(_chunk(b"\x01\x02" * 8_000, timestamp_ns=end))
     await asyncio.sleep(0)
     assert len(factory_calls) == 1
 

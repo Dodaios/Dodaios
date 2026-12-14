@@ -82,25 +82,31 @@ class DictationSessionMixin(_HostBase):
         take = Take(
             None,
             language=pinned_language,
-            language_hint=self._recent_dictation_language(),
             allow_sync_speech_map=False,
             on_partial=self._dictation_partial_callback(target),
         )
 
         async def _find_recognizers() -> None:
             recognizers: tuple[Any, ...] = ()
+            hint = ""
             try:
+                # The first language hint can read the entire local history.
+                # It is needed for recognition, never for opening the microphone.
+                hint = await asyncio.to_thread(self._recent_dictation_language)
                 resolution = await asyncio.to_thread(self._dictation_resolution)
                 recognizers = tuple(resolution.recognizers)
             except Exception as exc:  # noqa: BLE001 — reported as "nothing to read with"
                 _pl.log.warning("Dictation recognizers could not be resolved: %s", exc)
-            take.set_recognizers(recognizers)
+            take.set_recognizers(
+                recognizers,
+                language_hint=hint,
+                recording=not self._dictation_stop_event.is_set()
+                and getattr(self, "_dictation_capture_phase", None) == "recording",
+            )
             take.warm()
             await warm_speech_model()
 
-        recognizers_task = asyncio.create_task(
-            _find_recognizers(), name="dictation-recognizers"
-        )
+        recognizers_task: asyncio.Task[None] | None = None
         handle = getattr(self, "_dictation_parakeet_rest", None)
         if handle is not None:
             handle.cancel()
@@ -126,22 +132,34 @@ class DictationSessionMixin(_HostBase):
         try:
             # ONE microphone owner at a time: takes the live wake stream over
             # when present, else opens its own capture (AP-24).
-            _pl.mic_level.reset()
+            # A quiet first syllable can be below the call meter's cold gate.
+            # Keep this envelope local so it cannot inherit a wake or call level.
+            meter = _pl.mic_level.LevelNormalizer(initial_floor=0.00055)
             async with self._capture_dictation_input() as source:
                 # PortAudio's overflow counter is cumulative for the stream;
                 # what this dictation lost is the difference from here.
                 overflow_base = _pl._capture_counter(source, "overflow_count")
 
                 async def _drain() -> None:
+                    first_frame = True
                     async for chunk in source.stream():
+                        if self._dictation_stop_event.is_set():
+                            break
+                        if not chunk.pcm:
+                            continue
+                        if first_frame:
+                            first_frame = False
+                            self._dictation_capture_phase = "recording"
+                            self._publish_event_soon(
+                                _pl.DictationCaptureReady(source_layer="speech.dictation")
+                            )
                         # Feed the live loudness meter first so the bar and
                         # composer waveform react immediately on frame 0.
                         if _pl.mic_level.has_subscribers():
                             samples = _pl.pcm_bytes_to_np(chunk.pcm)
                             if samples.size:
-                                _pl.mic_level.feed(
-                                    float(np.sqrt(np.mean(np.square(samples))))
-                                )
+                                rms = float(np.sqrt(np.mean(np.square(samples))))
+                                _pl.mic_level.publish(meter.push(rms))
                         audio_quality.add_chunk(
                             chunk.pcm,
                             sample_rate_hz=int(
@@ -152,6 +170,9 @@ class DictationSessionMixin(_HostBase):
                         take.feed(chunk.pcm)
 
                 drain_task = asyncio.create_task(_drain(), name="dictation-drain")
+                recognizers_task = asyncio.create_task(
+                    _find_recognizers(), name="dictation-recognizers"
+                )
                 stop_task = asyncio.create_task(self._dictation_stop_event.wait())
                 # Beside a live call the hangup event is the CALL's: hanging up
                 # the conversation must not throw away what is being dictated.
@@ -219,6 +240,8 @@ class DictationSessionMixin(_HostBase):
                     )
                     capture_restart_count = int(getattr(source, "restart_count", 0) or 0)
                 finally:
+                    self._dictation_capture_phase = "transcribing"
+                    _pl.mic_level.publish(0.0)
                     side_tasks = [drain_task, stop_task, hangup_task]
                     if hold_task is not None:
                         side_tasks.append(hold_task)
@@ -352,7 +375,8 @@ class DictationSessionMixin(_HostBase):
             # the Parakeet model is released once nobody has dictated for a
             # while.
             take.cancel()
-            if not recognizers_task.done():
+            self._dictation_capture_phase = "idle"
+            if recognizers_task is not None and not recognizers_task.done():
                 recognizers_task.cancel()
             try:
                 self._rest_dictation_parakeet()

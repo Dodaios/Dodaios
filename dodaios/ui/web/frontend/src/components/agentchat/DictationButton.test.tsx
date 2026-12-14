@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DictationBar, DictationButton, formatElapsed } from "@/components/agentchat/DictationButton";
-import { clearVoiceInputLevel, setVoiceInputLevel } from "@/lib/voiceInputLevel";
+import { clearDictationLevel, setDictationLevel } from "@/lib/dictationLevel";
 
 function mockCanvas2d() {
   const fillRects: Array<{ x: number; y: number; w: number; h: number }> = [];
@@ -30,7 +30,7 @@ function mockCanvas2d() {
 
 describe("DictationButton", () => {
   afterEach(() => {
-    clearVoiceInputLevel();
+    clearDictationLevel();
     vi.restoreAllMocks();
   });
 
@@ -113,7 +113,7 @@ describe("DictationButton", () => {
 
 describe("DictationBar", () => {
   afterEach(() => {
-    clearVoiceInputLevel();
+    clearDictationLevel();
     vi.restoreAllMocks();
   });
 
@@ -164,7 +164,7 @@ describe("DictationBar", () => {
       );
       canvasMock.fillRects.length = 0;
       const now = performance.now();
-      setVoiceInputLevel(0.92, "native", now + 50);
+      setDictationLevel(0.92, now + 50);
       act(() => {
         rafCallback?.(now + 50);
         rafCallback?.(now + 100);

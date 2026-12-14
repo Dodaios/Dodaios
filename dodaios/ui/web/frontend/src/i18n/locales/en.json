@@ -1413,6 +1413,7 @@
     "dictation_start": "Dictate",
     "dictation_stop": "Stop dictation",
     "dictation_cancel": "Cancel dictation",
+    "dictation_starting": "Starting microphone…",
     "dictation_listening": "Listening… speak now",
     "dictation_transcribing": "Transcribing…",
     "dictation_send_queued": "Sending when ready…",

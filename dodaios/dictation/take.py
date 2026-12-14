@@ -582,10 +582,22 @@ class Take:
     def heard_speech(self) -> bool:
         return self._mapper.heard_speech
 
-    def set_recognizers(self, recognizers: Sequence[Recognizer]) -> None:
+    def set_recognizers(
+        self,
+        recognizers: Sequence[Recognizer],
+        *,
+        language_hint: str | None = None,
+        recording: bool = False,
+    ) -> None:
         """Hand over the recognizers of a take that started without them."""
+        if language_hint is not None:
+            self._language_hint = language_hint.strip().lower()
         self._recognizers = list(recognizers)
         self._recognizers_known.set()
+        # A burst can finish while the provider is still resolving. There may
+        # be no further feed() until Stop. Use the same single-flight guards.
+        if recording and self._audio and self._on_partial is not None and not self._closed:
+            self._update_preview()
 
     def warm(self) -> None:
         """Start loading the first recognizer's model, if it has one to load."""
@@ -629,6 +641,9 @@ class Take:
         self._audio.extend(data)
         self._mapper.feed(data)
         self._maybe_cut()
+        self._update_preview()
+
+    def _update_preview(self) -> None:
         try:
             self._maybe_read_ahead()
         except Exception:  # noqa: BLE001 - reading ahead is a help, never a gate

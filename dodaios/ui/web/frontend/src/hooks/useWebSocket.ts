@@ -9,6 +9,7 @@ import {
   isForThisWindow,
 } from "@/lib/dictationTarget";
 import { clearVoiceInputLevel, setVoiceInputLevel } from "@/lib/voiceInputLevel";
+import { clearDictationLevel, setDictationLevel } from "@/lib/dictationLevel";
 import { clearVoiceOutputLevel, setVoiceOutputLevel } from "@/lib/voiceOutputLevel";
 import {
   SECTION_LABEL_KEYS,
@@ -90,12 +91,14 @@ export function useWebSocket(): void {
     if (mounted.current) return;
     mounted.current = true;
 
+    let legacyDictation = false;
     const client = new WSClient({
       // `connected` is welcome-gated (see the welcome branch below), so a raw
       // socket open must NOT mark connected — the fast-boot bootstrap also
       // opens then closes with 1013 without ever sending a welcome frame.
       onOpen: () => {},
       onClose: (code, info) => {
+        legacyDictation = false;
         // 1013 = bootstrap "try again later" → backend still warming, not down.
         // A 4401 with a successful ticket mint (WebKit cookie-less handshake,
         // BUG-065) is equally transient: the next attempt already carries a
@@ -125,17 +128,19 @@ export function useWebSocket(): void {
           const input = frame.input;
           if (typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= 1) {
             const output = frame.output;
-            if (output === undefined) {
-              setVoiceInputLevel(input, "native");
-            } else if (
-              typeof output === "number" &&
-              Number.isFinite(output) &&
-              output >= 0 &&
-              output <= 1
-            ) {
-              setVoiceInputLevel(input, "native");
-              setVoiceOutputLevel(output, "native");
+            if (
+              output !== undefined &&
+              (typeof output !== "number" || !Number.isFinite(output) || output < 0 || output > 1)
+            ) return;
+            // A settings view can rejoin an existing recording after reconnect.
+            setDictationLevel(input);
+            // Older desktops lack the first-frame event. Only an actual input
+            // sample (or a transcript below) can confirm capture on those hosts.
+            if (legacyDictation && input > 0 && useEventStore.getState().dictationCapture === "starting") {
+              useEventStore.setState({ dictationCapture: "recording" });
             }
+            setVoiceInputLevel(input, "native");
+            if (output !== undefined) setVoiceOutputLevel(output, "native");
           }
           return;
         }
@@ -261,6 +266,16 @@ export function useWebSocket(): void {
           onMicrophoneEvent(env.event_name, env.payload);
         }
 
+        if (env.event_name === "DictationStarted") {
+          legacyDictation = (env.payload as { capture_pending?: boolean }).capture_pending !== true;
+          clearDictationLevel();
+          useEventStore.setState({ dictationCapture: "starting" });
+        }
+        if (env.event_name === "DictationCaptureReady") {
+          clearDictationLevel();
+          useEventStore.setState({ dictationCapture: "recording" });
+        }
+
         // A dictation that could not start, or one the backend gave up on.
         // The composer shows its recording pill from the moment the person
         // presses the mic, so without this the pill stays with a waveform.
@@ -278,6 +293,8 @@ export function useWebSocket(): void {
         // composer's own Stop already said so; this covers a recording that
         // ended another way (the length limit, the keyboard shortcut).
         if (env.event_name === "DictationTranscribing") {
+          clearDictationLevel();
+          useEventStore.setState({ dictationCapture: "transcribing" });
           clearVoiceInputLevel("native");
           useEventStore.getState().markDictationTranscribing();
         }
@@ -289,6 +306,9 @@ export function useWebSocket(): void {
         // Always the last event of a dictation. A composer still waiting at
         // this point got no text, and the outcome says why.
         if (env.event_name === "DictationCompleted") {
+          legacyDictation = false;
+          clearDictationLevel();
+          useEventStore.setState({ dictationCapture: "idle" });
           clearVoiceInputLevel("native");
           const store = useEventStore.getState();
           if (store.dictationPhase !== "idle") {
@@ -851,6 +871,7 @@ export function useWebSocket(): void {
     singleton = client;
 
     return () => {
+      clearDictationLevel();
       clearVoiceInputLevel("native");
       clearVoiceOutputLevel("native");
       client.close();
@@ -920,6 +941,8 @@ function dictationFailureKey(reason: unknown): string {
 
 /** End a dictation of this window whose result can no longer be trusted to arrive. */
 function failOpenDictation(): void {
+  clearDictationLevel();
+  useEventStore.setState({ dictationCapture: "idle" });
   const store = useEventStore.getState();
   if (store.dictationPhase !== "idle") store.finishDictation("", "failed");
 }
@@ -951,6 +974,9 @@ function routeDictationTranscript(payload: DictationTranscriptPayload): void {
   const text = typeof payload.text === "string" ? payload.text : "";
   const store = useEventStore.getState();
   if (payload.is_final !== true) {
+    if (text.trim() && store.dictationCapture === "starting") {
+      useEventStore.setState({ dictationCapture: "recording" });
+    }
     if (store.dictationOwner !== null && store.dictationPhase === "recording") {
       const committed =
         typeof payload.committed_text === "string" ? payload.committed_text : "";

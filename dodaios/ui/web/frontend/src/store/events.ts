@@ -505,6 +505,8 @@ interface EventStore extends EventTopicSlots {
   // ``transcribing`` from Stop until the text (or the reason there is none)
   // is here.
   dictationPhase: DictationPhase;
+  /** Hardware lifecycle shared with shortcut and settings recordings. */
+  dictationCapture: "idle" | "starting" | "recording" | "transcribing";
   // The composer whose microphone button started it (its instance id).
   dictationOwner: string | null;
   // The last finished dictation that is meant for a composer. Composers watch
@@ -687,6 +689,7 @@ export const useEventStore = create<EventStore>((set, get) => ({
   brainModel: "",
   assistantName: readCachedAssistantName(),
   dictationPhase: "idle",
+  dictationCapture: "idle",
   dictationOwner: null,
   dictationResult: { seq: 0, owner: null, text: "", outcome: "empty" },
   dictationLive: EMPTY_DICTATION_LIVE,
@@ -913,6 +916,7 @@ export const useEventStore = create<EventStore>((set, get) => ({
     clearDictationWatchdog();
     set({
       dictationPhase: "recording",
+      dictationCapture: "starting",
       dictationOwner: owner,
       dictationLive: EMPTY_DICTATION_LIVE,
     });
@@ -951,6 +955,7 @@ export const useEventStore = create<EventStore>((set, get) => ({
       dictationPhase: "idle",
       dictationOwner: null,
       dictationLive: EMPTY_DICTATION_LIVE,
+      dictationCapture: "idle",
     }));
   },
   resetDictation: () => {
@@ -959,6 +964,7 @@ export const useEventStore = create<EventStore>((set, get) => ({
       dictationPhase: "idle",
       dictationOwner: null,
       dictationLive: EMPTY_DICTATION_LIVE,
+      dictationCapture: "idle",
     });
   },
 
