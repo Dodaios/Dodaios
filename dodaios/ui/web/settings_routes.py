@@ -28,6 +28,7 @@ import logging
 import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
@@ -2298,10 +2299,28 @@ async def open_external(body: OpenExternalBody) -> dict[str, object]:
     return {"opened": bool(opened)}
 
 
-class OpenPathBody(BaseModel):
+class ResolvePathBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     cwd: str | None = Field(default=None, max_length=4096)
+    folders: list[str] | None = Field(default=None, max_length=10)
+
+
+class OpenPathBody(ResolvePathBody):
     opener: str | None = Field(default=None, max_length=64)
+
+
+def _project_entries_for_open(folder: Path, query: str) -> list[str]:
+    """Bounded project index lookup for shortened or bare chat file links."""
+    from dodaios.agent_chat import typeahead
+
+    items = typeahead.file_suggestions(folder, query, limit=1000, include_ignored=True)
+    return [item.value for item in items if item.kind in ("file", "folder")]
+
+
+def _sanitized_folders(folders: list[str] | None) -> tuple[str, ...]:
+    if not folders:
+        return ()
+    return tuple(f for f in folders if isinstance(f, str) and 0 < len(f) <= 4096)
 
 
 @router.get("/file-launchers")
@@ -2313,6 +2332,47 @@ async def get_file_launchers(request: Request) -> dict[str, object]:
 
     editors = await asyncio.to_thread(outputs_routes.featured_editor_launchers)
     return {"file_manager": True, "editors": editors}
+
+
+@router.post("/resolve-path")
+async def resolve_local_path(body: ResolvePathBody, request: Request) -> dict[str, object]:
+    """Resolve a chat file link to its real path inside approved roots.
+
+    Desktop-only, using the exact same access boundary as ``/open-path``. Used
+    by right-click file menus so Copy path copies the actual nested file path
+    and Open is offered only when the OS default handler is allowed.
+    """
+    if not bool(getattr(request.app.state, "native_file_actions", False)):
+        raise HTTPException(status_code=404, detail="native-file-actions-disabled")
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots
+    from dodaios.platform.open_path import (
+        ChatOpenRejected,
+        is_program_like,
+        prepare_chat_open,
+    )
+
+    folders = _sanitized_folders(body.folders)
+
+    def resolve_target() -> dict[str, object]:
+        target = prepare_chat_open(
+            body.path,
+            roots=approved_chat_roots(),
+            cwd=body.cwd,
+            folders=folders,
+            project_lookup=_project_entries_for_open,
+            allow_programs=True,
+        )
+        return {
+            "path": str(target),
+            "can_open_default": not is_program_like(target),
+            "is_dir": target.is_dir(),
+        }
+
+    try:
+        return await asyncio.to_thread(resolve_target)
+    except ChatOpenRejected as exc:
+        status = 404 if exc.reason == "not-found" else 400
+        raise HTTPException(status_code=status, detail=exc.reason) from exc
 
 
 @router.post("/open-path")
@@ -2327,6 +2387,7 @@ async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, obj
     """
     if not bool(getattr(request.app.state, "native_file_actions", False)):
         raise HTTPException(status_code=404, detail="native-file-actions-disabled")
+    from dodaios.agentic_ide.thread_folders import approved_chat_roots
     from dodaios.platform.open_path import (
         ChatOpenRejected,
         open_file,
@@ -2335,17 +2396,16 @@ async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, obj
         reveal_in_folder,
     )
 
-    from pathlib import Path
-
-    from dodaios.agentic_ide.thread_folders import approved_chat_roots
-
     opener = (body.opener or "default").strip()
+    folders = _sanitized_folders(body.folders)
 
     def checked_target() -> Path:
         return prepare_chat_open(
             body.path,
             roots=approved_chat_roots(),
             cwd=body.cwd,
+            folders=folders,
+            project_lookup=_project_entries_for_open,
             allow_programs=opener != "default",
         )
 

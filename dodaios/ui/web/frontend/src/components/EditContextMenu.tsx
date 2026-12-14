@@ -35,7 +35,9 @@ import {
   loadFileLaunchers,
   openLocalPath,
   resolveFileDisplayPath,
+  resolveLocalPath,
   type FileLaunchers,
+  type ResolvedLocalPath,
 } from "@/lib/openLocalPath";
 import {
   EDITOR_LOGOS,
@@ -118,8 +120,13 @@ export function EditContextMenu() {
       const groups = collectContextActions(target);
       const file = fileUnder(target);
       const cachedLaunchers = file ? cachedFileLaunchers() : null;
+      let resolvePromise: Promise<ResolvedLocalPath | null> | null = null;
       if (file) {
-        groups.unshift(fileActions(file, cachedLaunchers, tRef.current));
+        resolvePromise = resolveLocalPath(file.path, {
+          cwd: file.cwd,
+          folders: file.folders,
+        });
+        groups.unshift(fileActions(file, cachedLaunchers, null, resolvePromise, tRef.current));
       } else {
         const link = linkUnder(target);
         if (link) groups.unshift(linkActions(link, tRef.current));
@@ -130,15 +137,32 @@ export function EditContextMenu() {
       event.preventDefault();
       const id = ++menuIdRef.current;
       setMenu({ id, x: event.clientX, y: event.clientY, snapshot, caps, groups });
-      if (file && !cachedLaunchers) {
-        void loadFileLaunchers().then((launchers) => {
+      if (file) {
+        let latestLaunchers = cachedLaunchers;
+        let latestResolved: ResolvedLocalPath | null = null;
+        const refresh = () => {
           if (menuIdRef.current !== id) return;
           setMenu((current) => {
             if (!current || current.id !== id) return current;
-            const nextGroups = [fileActions(file, launchers, tRef.current), ...current.groups.slice(1)];
+            const nextGroups = [
+              fileActions(file, latestLaunchers, latestResolved, resolvePromise, tRef.current),
+              ...current.groups.slice(1),
+            ];
             return { ...current, groups: nextGroups };
           });
-        });
+        };
+        if (resolvePromise) {
+          void resolvePromise.then((resolved) => {
+            latestResolved = resolved;
+            if (resolved) refresh();
+          });
+        }
+        if (!cachedLaunchers) {
+          void loadFileLaunchers().then((launchers) => {
+            latestLaunchers = launchers;
+            refresh();
+          });
+        }
       }
     };
 
@@ -183,8 +207,11 @@ export function EditContextMenu() {
     node.style.left = `${Math.max(VIEWPORT_MARGIN, Math.min(menu.x, maxX))}px`;
     node.style.top = `${Math.max(VIEWPORT_MARGIN, Math.min(menu.y, maxY))}px`;
     node.style.visibility = "visible";
-    // Focus the menu so Escape and the arrow keys work without a mouse.
-    node.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+    // Focus the menu so Escape and the arrow keys work without a mouse,
+    // without pulling focus away if the user already moved to another item.
+    if (!node.contains(document.activeElement)) {
+      node.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+    }
   }, [menu]);
 
   const run = useCallback(
@@ -327,9 +354,13 @@ export function EditContextMenu() {
 function fileActions(
   file: FileContextTarget,
   launchers: FileLaunchers | null,
+  resolved: ResolvedLocalPath | null,
+  resolvePromise: Promise<ResolvedLocalPath | null> | null,
   t: (key: string) => string,
 ): ContextAction[] {
   const actions: ContextAction[] = [];
+  const targetPath = resolved?.path ?? file.path;
+  const openOpts = { cwd: file.cwd, folders: file.folders };
   if (file.canOpenInEditor) {
     actions.push({
       id: "open-in-editor",
@@ -340,13 +371,14 @@ function fileActions(
       },
     });
   }
-  if (launchers === null || launchers.file_manager) {
+  const allowDefaultOpen = resolved ? resolved.can_open_default : true;
+  if ((launchers === null || launchers.file_manager) && allowDefaultOpen) {
     actions.push({
       id: "open-file-default",
       label: t("edit_menu.open_file"),
       icon: ExternalLink,
       run: async () => {
-        if (!(await openLocalPath(file.path, { cwd: file.cwd }))) {
+        if (!(await openLocalPath(targetPath, openOpts))) {
           throw new Error("could not open file");
         }
       },
@@ -363,7 +395,7 @@ function fileActions(
       disabled: !installed,
       hint: installed ? undefined : t("ide_projects.not_installed"),
       run: async () => {
-        if (!(await openLocalPath(file.path, { cwd: file.cwd, opener: editor.id }))) {
+        if (!(await openLocalPath(targetPath, { ...openOpts, opener: editor.id }))) {
           throw new Error(`could not open file in ${editor.label}`);
         }
       },
@@ -375,19 +407,20 @@ function fileActions(
       label: t(FILE_MANAGER_LABEL),
       icon: FolderOpen,
       run: async () => {
-        if (!(await openLocalPath(file.path, { cwd: file.cwd, opener: "reveal" }))) {
+        if (!(await openLocalPath(targetPath, { ...openOpts, opener: "reveal" }))) {
           throw new Error("could not reveal file");
         }
       },
     });
   }
-  const fullPath = resolveFileDisplayPath(file.path, file.cwd);
+  const fallbackPath = resolveFileDisplayPath(file.path, file.cwd);
   actions.push({
     id: "copy-file-path",
     label: t("edit_menu.copy_path"),
     icon: Copy,
     run: async () => {
-      if (!(await robustCopy(fullPath))) throw new Error("clipboard refused the path");
+      const pathToCopy = resolved?.path ?? (await resolvePromise)?.path ?? fallbackPath;
+      if (!(await robustCopy(pathToCopy))) throw new Error("clipboard refused the path");
     },
   });
   return actions;

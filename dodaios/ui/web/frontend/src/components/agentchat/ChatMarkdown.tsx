@@ -308,7 +308,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
   const fileStat = useContext(ChatFileStat);
   const referencing = opener !== null;
   // A name the answer writes without its folder is also looked for in the folders it names.
-  const folders = useMemo(() => (opener || pathDrag ? namedFolders(body) : []), [opener, pathDrag, body]);
+  const folders = useMemo(
+    () => (body.includes("/") || body.includes("\\") ? namedFolders(body) : []),
+    [body],
+  );
   const openFromAnswer = useMemo(() => {
     if (!opener || !folders.length) return opener;
     return (path: string, line?: number) => opener(path, line, folders);
@@ -326,7 +329,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
   const fallbackLabel = t("chat_media.image_fallback");
   const gallery = useMemo(() => extractMarkdownImages(body, fallbackLabel), [body, fallbackLabel]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
-  return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)}>
+  return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)} data-file-folders={folders.length ? JSON.stringify(folders) : undefined}>
     <ChatPathOpener.Provider value={openFromAnswer}><ChatPathDrag.Provider value={dragFromAnswer}><ChatFileStat.Provider value={statFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
       <MediaGalleryContext.Provider value={gallery}>
         <OpenFenceContext.Provider value={openFrom}>
