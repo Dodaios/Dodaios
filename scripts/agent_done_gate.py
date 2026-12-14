@@ -139,7 +139,7 @@ if __name__ == "__main__" and sys.version_info < MIN_PYTHON:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import merge_freeze  # noqa: E402
+from scripts.ci import merge_freeze, pr_checks  # noqa: E402
 
 #: ``run(cmd, cwd)`` or ``run(cmd, cwd, timeout=seconds)``.
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -444,7 +444,7 @@ def classify_checks(rollup: list[dict], required: list[str]) -> tuple[list[str],
             pending.append(name)
             seen[name] = "pending"
     if required:
-        green = all(seen.get(name) == "passed" for name in required)
+        green = all(seen.get(name) == "passed" and name not in pending for name in required)
     else:
         green = bool(seen) and not failed and not pending
     return failed, pending, green
@@ -778,12 +778,12 @@ def evaluate_branch(
             )
         checks["D5"] = True
         done = Verdict(
-            "DONE",
-            f"branch {branch} landed locally on {base} (local-only mode)",
+            "HOLD",
+            f"branch {branch} landed locally on {base}; GitHub verification outstanding",
             branch=branch,
             sha=local,
             checks=checks,
-            forget=True,
+            forget=False,
         )
         if loose:
             done.notes.append(loose)
@@ -897,7 +897,7 @@ def evaluate_branch(
                 "resolves generated files; resolve the rest yourself."
             )
             return verdict
-        if required and any(name in failed for name in required) or (not required and failed):
+        if failed and (green or not required or set(required).intersection(failed)):
             verdict.verdict = "FIX"
             verdict.reason = f"PR #{number} has failing checks: {', '.join(failed)}"
             verdict.next = (
@@ -920,6 +920,19 @@ def evaluate_branch(
                 " You can start fixing the failed jobs now." if failed else ""
             )
             return verdict
+        if "CodeQL" in required:
+            proof = pr_checks.inspect_pr(
+                ctx.gh_json_soft, ctx.repo, number, head, required=required
+            )
+            if proof.state != "green":
+                verdict.verdict = "FIX" if proof.state == "failed" else "WAIT"
+                verdict.reason = f"PR #{number}: {proof.reason}"
+                verdict.next = (
+                    f"Inspect failures and push a fix on {branch}."
+                    if proof.state == "failed"
+                    else f"Recheck with `{GATE_HINT} --wait`."
+                )
+                return verdict
         evidence = _dev_evidence_error(ctx, head, str(pr.get("body") or ""))
         if evidence:
             verdict.verdict, verdict.reason = "FIX", f"PR #{number} needs UI verification"

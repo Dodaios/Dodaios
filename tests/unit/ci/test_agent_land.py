@@ -142,7 +142,12 @@ def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
     assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
 
 
-def test_approve_pull_request_switches_labels_and_requests_queue():
+def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
+    monkeypatch.setattr(
+        agent_land.pr_checks,
+        "inspect_pr",
+        lambda *args, **kwargs: agent_land.pr_checks.Result("green", "verified"),
+    )
     commands: list[list[str]] = []
     state = {"draft": True}
 
@@ -242,16 +247,21 @@ def test_update_branch_for_push_skips_rebase_once_already_pushed():
     assert updater_calls == [("origin/main", "rebase")]
 
 
-def test_no_approval_when_ci_is_missing_or_failed():
-    for checks in ([], [{"name": "CI gate", "conclusion": "FAILURE"}]):
+def test_no_approval_when_ci_is_missing_or_failed(monkeypatch):
+    def runner(cmd):
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(cmd, 0, "abc", "")
+        if cmd[:3] == ["git", "remote", "get-url"]:
+            return subprocess.CompletedProcess(cmd, 0, "https://github.com/org/project", "")
+        assert cmd[:3] == ["gh", "pr", "view"]
+        pr = {"state": "OPEN", "headRefOid": "abc", "number": 7}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(pr), "")
 
-        def runner(cmd, checks=checks):
-            if cmd == ["git", "rev-parse", "HEAD"]:
-                return subprocess.CompletedProcess(cmd, 0, "abc", "")
-            assert cmd[:3] == ["gh", "pr", "view"]
-            pr = {"state": "OPEN", "headRefOid": "abc", "statusCheckRollup": checks}
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(pr), "")
-
+    for state in ("pending", "failed", "unavailable"):
+        result = agent_land.pr_checks.Result(state, "not verified")
+        monkeypatch.setattr(
+            agent_land.pr_checks, "inspect_pr", lambda *a, result=result, **kw: result
+        )
         assert not agent_land.approve_pull_request("agent/feature", runner)
 
 
@@ -277,5 +287,5 @@ def test_sync_refuses_divergent_main(monkeypatch, tmp_path):
         return subprocess.CompletedProcess(cmd, int("merge-base" in cmd), "", "")
 
     monkeypatch.setattr(agent_land, "run", record)
-    monkeypatch.setattr(agent_land.local_main, "find_branch_worktree", lambda *args: tmp_path)
+    monkeypatch.setattr(agent_land, "_find_branch_worktree", lambda *args: tmp_path)
     assert agent_land._handle_sync_main("origin", local_only=False) == 6

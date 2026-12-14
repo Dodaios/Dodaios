@@ -924,11 +924,11 @@ def test_older_gh_fallback_still_flags_open_fixed_issue_from_body(world: FakeWor
     assert verdict.checks["D6"] is False
 
 
-def test_local_only_mode_marks_branch_done_without_github_calls(world: FakeWorld) -> None:
+def test_local_only_mode_holds_without_github_calls(world: FakeWorld) -> None:
     world.local_only = True
     world.branch("claude/local-fix", ahead=0)
     verdict = run_gate(world, ["claude/local-fix"])
-    assert verdict.verdict == "DONE"
+    assert verdict.verdict == "HOLD"
     assert verdict.checks["D1"] is True
     assert verdict.checks["D5"] is True
     assert all(cmd[0] != "gh" for cmd in world.commands)
@@ -981,12 +981,12 @@ def test_ui_evidence_must_match_tested_commit(world):
     assert run_gate(world, ["agent/feature"]).verdict == "DONE"
 
 
-def test_legacy_registry_cannot_replay_previews(world, monkeypatch):
-    from scripts.ci import local_main
-
+def test_legacy_registry_cannot_replay_previews(world):
     world.branch("agent/feature")
     world.pr("agent/feature", state="MERGED", mergeCommit={"oid": MERGE_SHA})
     world.main_runs = [main_run(MERGE_SHA, "success")]
-    local_main.save_registry(world.common, {"managed_tip": MAIN_SHA, "branches": ["other"]})
-    monkeypatch.setattr(local_main, "sync_local_main", lambda *a, **kw: pytest.fail("replay"))
+    (world.common / "dodaios-local-main.json").write_text(
+        json.dumps({"managed_tip": MAIN_SHA, "branches": ["other"]}), encoding="utf-8"
+    )
     assert run_gate(world, ["agent/feature"]).verdict == "DONE"
+    assert not any("reset" in cmd or "--no-ff" in cmd for cmd in world.commands)

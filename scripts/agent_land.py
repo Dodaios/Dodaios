@@ -40,7 +40,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import agent_done_gate  # noqa: E402
-from scripts.ci import agent_integrate, local_main, merge_freeze  # noqa: E402
+from scripts.ci import agent_integrate, local_main, merge_freeze, pr_checks  # noqa: E402
 from scripts.ci.select_tests import SMOKE  # noqa: E402
 
 PY = sys.executable
@@ -285,7 +285,7 @@ def update_branch_for_push(
 
 
 def _open_pr_info(branch: str, runner=run) -> dict | None:
-    fields = "number,state,isDraft,labels,headRefOid,statusCheckRollup,body"
+    fields = "number,state,isDraft,labels,headRefOid,body"
     view = runner(["gh", "pr", "view", branch, "--json", fields])
     if view.returncode != 0 or not view.stdout.strip():
         return None
@@ -324,17 +324,15 @@ def approve_pull_request(branch: str, runner=run) -> bool:
     if not head or runner(["git", "rev-parse", "HEAD"]).stdout.strip() != head:
         print("Approval requires the exact pushed PR head.")
         return False
-    failed, pending, green = agent_done_gate.classify_checks(
-        pr.get("statusCheckRollup") or [], ["CI gate"]
+    ctx = agent_done_gate.Ctx(cwd=REPO_ROOT, run=lambda cmd, cwd: runner(cmd))
+    repo = agent_done_gate.repo_from_url(ctx.git_out("remote", "get-url", "origin") or "")
+    proof = pr_checks.inspect_pr(
+        ctx.gh_json_soft, repo, pr["number"], head, required=["CI gate", "CodeQL"]
     )
-    if not green or "CI gate" in failed + pending:
-        print("Wait for a successful CI gate before approval.")
+    if proof.state != "green":
+        print(proof.reason)
         return False
-    evidence = agent_done_gate._dev_evidence_error(
-        agent_done_gate.Ctx(cwd=REPO_ROOT, run=lambda cmd, cwd: runner(cmd)),
-        head,
-        pr.get("body") or "",
-    )
+    evidence = agent_done_gate._dev_evidence_error(ctx, head, pr.get("body") or "")
     if evidence:
         print(evidence)
         return False
@@ -475,7 +473,7 @@ def _handle_sync_main(remote: str, *, local_only: bool) -> int:
     if local_only:
         print("Sync unavailable while GitHub is paused.")
         return 2
-    checkout = local_main.find_branch_worktree("main", REPO_ROOT)
+    checkout = _find_branch_worktree("main", run)
     if checkout is None or run(["git", "fetch", "--quiet", remote, "main"]).returncode:
         return 2
     git = ["git", "-C", str(checkout)]
@@ -505,7 +503,7 @@ def _handle_discard(branch: str, *, local_only: bool) -> int:
 def _maybe_rebuild_local_frontend(changed_paths: list[str], rebuild_frontend: bool) -> None:
     if not rebuild_frontend or not changed_paths:
         return
-    main_wt = local_main.find_branch_worktree("main", REPO_ROOT)
+    main_wt = _find_branch_worktree("main", run)
     if main_wt is not None and local_main.maybe_rebuild_frontend_dist(main_wt, changed_paths):
         print("Rebuilt frontend bundle in local main checkout.")
 
@@ -637,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
 
+    if (args.skip_gates or args.skip_tests) and not args.no_push:
+        print("Skipping checks is only supported for --no-push diagnostics.")
+        return 2
     local_only = args.local or is_local_only()
     if args.sync_main:
         return _handle_sync_main(args.remote, local_only=local_only)

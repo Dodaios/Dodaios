@@ -19,7 +19,7 @@ until GitHub is restored. Otherwise use the normal landing flow below.
   `git worktree add -b <agent>/<topic> <path> main`.
 - Land finished work locally with `python scripts/agent_land.py` (rebases onto local
   `main`, runs static gates and tests, and fast-forwards local `main`).
-- `python scripts/agent_done_gate.py` verifies local landing onto `main`.
+- `python scripts/agent_done_gate.py` reports HOLD until GitHub verification.
 - When GitHub is unflagged, run `git config --local --unset dodaios.localOnly` to resume.
 
 ## Commands
@@ -99,7 +99,8 @@ Run `python scripts/agent_land.py` from your worktree. It updates against
 automatically before approval. Monitor `python scripts/agent_done_gate.py --wait`.
 Own CI failures: inspect logs, reproduce locally, fix and push to the same PR.
 Report infrastructure failures with evidence. Never bypass required checks.
-Only after green CI and explicit user approval run
+Only after all applicable checks including CI gate and CodeQL pass and the user
+explicitly approves the tested head, run
 `python scripts/agent_land.py --approve` to enter the merge queue. `--discard`
 closes the PR. Neither operation merges a preview into local `main`.
 If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`

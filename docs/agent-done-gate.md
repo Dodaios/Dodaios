@@ -8,7 +8,7 @@ sent back to work with one imperative next step.
 ## Two phases of a pull request
 
 1. **Awaiting approval**. A labelled draft or unapproved ready PR needs a clean,
-   pushed worktree, resolved issue references, no conflict, a successful CI gate
+   pushed worktree, resolved issue references, no conflict, successful CI gate, CodeQL and applicable workflow checks
    and current Dev evidence for UI changes. Missing checks yield WAIT, failures
    yield FIX. DONE keeps tracking the branch. Unlabelled drafts remain on HOLD.
 2. **Approved**. After explicit approval, mark ready and request the queue.
