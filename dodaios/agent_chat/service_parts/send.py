@@ -531,7 +531,7 @@ class SendMixin(_HostBase):
         """The surface kit, the typed sentence and the message the turn receives."""
         st.kit = _s.kit_for(st.session.surface)
         st.text = st.text.strip()
-        st.attached = _s.chat_attachments.to_analysis(st.attachments)
+        st.attached = _s.chat_attachments.to_analysis(st.attachments, cwd=st.session.cwd)
         if not st.text and not st.attached:
             raise ValueError("empty message")
         # What the turn receives; ``text`` stays what the person typed so the

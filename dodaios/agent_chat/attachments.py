@@ -33,7 +33,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -45,12 +48,128 @@ log = logging.getLogger(__name__)
 __all__ = [
     "AttachmentError",
     "compose",
+    "fill_from_pending",
     "ingest",
+    "pending_analysis",
+    "settle_pending",
     "to_analysis",
 ]
 
 class AttachmentError(RuntimeError):
     """The attach carried nothing usable, or the copies could not be written."""
+
+
+#: Analyses that finish after the attach answered. The composer gets its chips
+#: back the moment the bytes are stored; a vision describe is a model call
+#: that can take a minute on a local brain, so it runs in the background and
+#: the message send picks the result up by (folder, reference)
+#: (:func:`fill_from_pending`, :func:`to_analysis`). A ``None`` row means the
+#: reading is still in flight; bounded and short-lived — an analysis nobody
+#: sends within the window is simply never used.
+_PENDING_TTL_S = 900.0
+_PENDING_MAX = 200
+_pending: dict[tuple[str, str], tuple[float, Any | None]] = {}
+_pending_lock = threading.Lock()
+_pending_tasks: set[asyncio.Task[None]] = set()
+
+
+def _pending_key(folder: Path, reference: str) -> tuple[str, str]:
+    return (str(folder.expanduser().resolve()), reference)
+
+
+def _is_image_name(name: str) -> bool:
+    """Whether ``name`` reads as an image — the same mime guess ``_analyze`` makes."""
+    import mimetypes
+
+    return (mimetypes.guess_type(name)[0] or "").startswith("image/")
+
+
+def _launch_analysis(folder: Path, readable: list[tuple[str, bytes, str]]) -> None:
+    """Describe the images in the background; mark each reference in flight."""
+    now = time.monotonic()
+    with _pending_lock:
+        for _name, _data, reference in readable:
+            _pending[_pending_key(folder, reference)] = (now + _PENDING_TTL_S, None)
+
+    async def run() -> None:
+        try:
+            analysed = await _analyze(readable)
+        except Exception:  # broad-except: background vision task must never raise unhandled
+            log.info("chat attach: background analysis failed", exc_info=True)
+            analysed = []
+        _remember(folder, readable, analysed)
+
+    task = asyncio.create_task(run())
+    _pending_tasks.add(task)
+    task.add_done_callback(_pending_tasks.discard)
+
+
+def _remember(
+    folder: Path,
+    readable: list[tuple[str, bytes, str]],
+    analysed: list[Any],
+) -> None:
+    """Store finished readings by (folder, reference); drop the in-flight marks."""
+    now = time.monotonic()
+    by_reference = {item.reference: item for item in analysed}
+    with _pending_lock:
+        for _name, _data, reference in readable:
+            key = _pending_key(folder, reference)
+            row = by_reference.get(reference)
+            if row is None:
+                _pending.pop(key, None)
+            else:
+                _pending[key] = (now + _PENDING_TTL_S, row)
+        for key in [k for k, (until, _row) in _pending.items() if until <= now]:
+            _pending.pop(key, None)
+        while len(_pending) > _PENDING_MAX:
+            _pending.pop(next(iter(_pending)))
+
+
+async def settle_pending() -> None:
+    """Await every in-flight background analysis (tests, shutdown paths)."""
+    while _pending_tasks:
+        await asyncio.gather(*tuple(_pending_tasks), return_exceptions=True)
+
+
+def pending_analysis(cwd: str | Path | None, reference: str) -> tuple[str, Any | None]:
+    """``("running" | "ready" | "none", row)`` for one attachment's background reading."""
+    if not cwd:
+        return "none", None
+    key = _pending_key(Path(cwd), reference)
+    with _pending_lock:
+        found = _pending.get(key)
+        if found is None:
+            return "none", None
+        until, row = found
+        if until <= time.monotonic():
+            _pending.pop(key, None)
+            return "none", None
+        return ("ready", row) if row is not None else ("running", None)
+
+
+def fill_from_pending(items: list[Any], *, cwd: str | Path | None) -> list[Any]:
+    """Swap in readings that finished after the attach answered.
+
+    ``items`` are the rows :func:`to_analysis` rebuilt from what the composer
+    hands back; only a file whose ``detail`` is still empty is touched, and
+    only when the background pass stored a reading for the same folder and
+    reference. Anything else — a document already extracted, a file never
+    analysed — comes back untouched.
+    """
+    if not cwd or not items:
+        return items
+    root = str(Path(cwd).expanduser().resolve())
+    now = time.monotonic()
+    out: list[Any] = []
+    with _pending_lock:
+        for item in items:
+            found = _pending.get((root, item.reference))
+            if found is None or item.detail or found[0] <= now or found[1] is None:
+                out.append(item)
+                continue
+            out.append(found[1])
+    return out
 
 
 #: How far back a Dodaios chat's earlier pictures stay forwardable.
@@ -164,6 +283,11 @@ async def ingest(
 ) -> list[Any]:
     """Store what was dropped in ``cwd`` and read what is in it.
 
+    Images are described by a vision model in the BACKGROUND — the call can
+    take a minute on a local brain and the composer must not wait; the
+    reading lands in :func:`fill_from_pending` for the message send to pick
+    up. Documents are still extracted before this returns.
+
     ``paths`` are real locations the browser managed to hand over (an Explorer
     or Finder drag usually carries them, and inside the desktop shell the host
     resolves them for every drop). ``uploads`` are ``(name, bytes)`` for
@@ -245,11 +369,35 @@ async def ingest(
     if not attached:
         raise AttachmentError("That attachment carried nothing this chat could use.")
 
-    if describe_images:
-        analysed = await _analyze(readable)
-    else:
-        analysed = await _analyze(readable, describe_images=False)
-    return _one_per_file(attached, analysed)
+    return await _analyze_and_build(folder, attached, readable, describe_images=describe_images)
+
+
+async def _analyze_and_build(
+    folder: Path,
+    attached: list[tuple[str, str]],
+    readable: list[tuple[str, bytes, str]],
+    *,
+    describe_images: bool,
+) -> list[Any]:
+    """Run synchronous document extraction and launch background vision analysis for images."""
+    images: list[tuple[str, bytes, str]] = []
+    others: list[tuple[str, bytes, str]] = []
+    for row in readable:
+        (images if describe_images and _is_image_name(row[0]) else others).append(row)
+    analysed = await _analyze(others, describe_images=describe_images) if others else []
+    if images:
+        _launch_analysis(folder, images)
+
+    found = _one_per_file(attached, analysed)
+    if not images:
+        return found
+    pending_refs = {row[2] for row in images}
+    return [
+        replace(item, note="Still being read; it is attached as a file.")
+        if item.reference in pending_refs and not item.detail
+        else item
+        for item in found
+    ]
 
 
 def _one_per_file(attached: list[tuple[str, str]], analysed: list[Any]) -> list[Any]:
@@ -271,10 +419,13 @@ def _one_per_file(attached: list[tuple[str, str]], analysed: list[Any]) -> list[
             out.append(found)
             continue
         mime = mimetypes.guess_type(name)[0] or ""
+        kind = (
+            drop_analysis.KIND_IMAGE if mime.startswith("image/") else drop_analysis.KIND_OTHER
+        )
         out.append(drop_analysis.DropAnalysis(
             name=name,
             reference=reference,
-            kind=drop_analysis.KIND_IMAGE if mime.startswith("image/") else drop_analysis.KIND_OTHER,
+            kind=kind,
             note="Not read here (too large or not readable); it is attached as a file.",
         ))
     return out
@@ -315,13 +466,19 @@ async def _analyze(
         return []
 
 
-def to_analysis(raw: list[dict[str, Any]] | None) -> list[Any]:
+def to_analysis(
+    raw: list[dict[str, Any]] | None, *, cwd: str | Path | None = None
+) -> list[Any]:
     """Rebuild the analyses a composer hands back on the wire.
 
     The client holds what :func:`ingest` returned while the person finishes
     typing, then posts it with the message. It is request data, so nothing here
     may assume a shape: a malformed entry becomes an empty-detail attachment
     rather than a 500 on a message somebody is waiting to send.
+
+    ``cwd`` is the chat folder the files were attached into: readings that
+    finished in the background after the attach answered are swapped in here
+    (:func:`fill_from_pending`).
     """
     from dodaios.agentic_ide import drop_analysis
 
@@ -332,7 +489,7 @@ def to_analysis(raw: list[dict[str, Any]] | None) -> list[Any]:
         item = drop_analysis.DropAnalysis.from_dict(entry)
         if item.name:
             out.append(item)
-    return out
+    return fill_from_pending(out, cwd=cwd)
 
 
 def compose(text: str, attachments: list[Any] | None) -> str:

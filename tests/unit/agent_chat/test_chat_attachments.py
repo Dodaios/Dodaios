@@ -77,12 +77,27 @@ def test_attach_stores_the_bytes_and_returns_what_was_read(tmp_path: Path, descr
 
     (row,) = body["attachments"]
     assert row["name"].endswith(".png")
-    assert row["described_by"] == "vision"
-    assert "composer" in row["detail"]
+    # The vision describe runs in the background: the attach answers with the
+    # chip marked pending, and the reading lands for the send to pick up.
+    assert row["pending"] is True
     # The copy landed in the chat's own folder, where the agent can open it.
     copies = list((tmp_path / ".jarvis" / "drops").glob("*.png"))
     assert len(copies) == 1
     assert copies[0].read_bytes() == PNG
+
+    with TestClient(_app(tmp_path)) as client:
+        client.portal.call(chat_attachments.settle_pending)  # type: ignore[union-attr]
+        polled = client.get(
+            "/api/agent-chat/attachments/analysis",
+            params={"cwd": str(tmp_path), "reference": row["reference"]},
+        )
+    assert polled.status_code == 200, polled.text
+    assert polled.json()["status"] == "ready"
+    assert polled.json()["analysis"]["described_by"] == "vision"
+
+    (filled,) = chat_attachments.to_analysis([row], cwd=str(tmp_path))
+    assert filled.described_by == "vision"
+    assert "composer" in filled.detail
 
 
 def test_attach_falls_back_to_the_surface_folder_when_the_cwd_is_gone(
@@ -156,7 +171,16 @@ def test_every_file_comes_back_when_only_some_are_read(
     assert res.status_code == 200, res.text
     video, picture = res.json()["attachments"]
     assert video["name"].endswith(".mp4") and video["described_by"] == "none"
-    assert picture["name"].endswith(".png") and picture["described_by"] == "vision"
+    assert picture["name"].endswith(".png") and picture["pending"] is True
+
+    with TestClient(_app(tmp_path)) as client:
+        client.portal.call(chat_attachments.settle_pending)  # type: ignore[union-attr]
+    video_filled, picture_filled = chat_attachments.to_analysis(
+        [video, picture], cwd=str(tmp_path)
+    )
+    assert video_filled.described_by == "none"
+    assert picture_filled.described_by == "vision"
+    assert "composer" in picture_filled.detail
 
 
 def test_files_still_come_back_when_the_analysis_fails(

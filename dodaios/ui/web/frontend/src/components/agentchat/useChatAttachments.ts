@@ -237,6 +237,7 @@ export function useChatAttachments(
           return;
         }
         const pictures = matchPreviews(found, payload.files);
+        watchPendingAnalyses(owner, uploadTarget.key, folder, found);
         if (uploadTarget.discarded) {
           Object.values(pictures).forEach(revokePreview);
           return;
@@ -376,6 +377,74 @@ export function attachmentMedia(item: Pick<ChatAttachment, "name" | "kind">): "i
 /** Only a local object URL holds memory; a backend URL has nothing to free. */
 function revokePreview(url: string): void {
   if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+}
+
+/**
+ * How often a still-reading attachment is asked about its analysis, and the
+ * longest the composer keeps asking. A vision describe can take a minute on a
+ * local model; past the deadline the chip simply stays "not described" — the
+ * same outcome an analysis that never finished always had.
+ */
+const ANALYSIS_POLL_MS = 2500;
+const ANALYSIS_POLL_DEADLINE_MS = 90_000;
+
+/**
+ * Poll ``/attachments/analysis`` for every attachment the backend marked
+ * ``pending`` and fold the finished reading into the held draft, so the chip
+ * flips from "not described" to the description the send will actually carry.
+ * A removed chip or a switched draft simply finds nothing to update.
+ */
+function watchPendingAnalyses(
+  owner: object,
+  key: string,
+  cwd: string,
+  found: ChatAttachment[],
+): void {
+  const waiting = found.filter((item) => item.pending);
+  if (waiting.length === 0 || !cwd) return;
+  const deadline = Date.now() + ANALYSIS_POLL_DEADLINE_MS;
+  const remaining = new Map(waiting.map((item) => [item.name, item]));
+
+  const step = async (): Promise<void> => {
+    for (const [name, item] of [...remaining]) {
+      if (Date.now() > deadline) {
+        remaining.clear();
+        return;
+      }
+      let status = "";
+      let analysis: ChatAttachment | null = null;
+      try {
+        const query = new URLSearchParams({ cwd, reference: item.reference });
+        const res = await fetch(`/api/agent-chat/attachments/analysis?${query}`, {
+          credentials: "same-origin",
+        });
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as {
+            status?: string;
+            analysis?: ChatAttachment;
+          } | null;
+          status = data?.status ?? "";
+          analysis = data?.analysis ?? null;
+        }
+      } catch {
+        // A dropped poll is not an answer: try again on the next tick.
+        continue;
+      }
+      if (status === "ready" && analysis) {
+        remaining.delete(name);
+        updateHeld(owner, key, (current) => ({
+          attachments: current.attachments.map((held) =>
+            held.name === name ? { ...held, ...analysis, pending: false } : held,
+          ),
+          previews: current.previews,
+        }));
+      } else if (status !== "running") {
+        remaining.delete(name);
+      }
+    }
+    if (remaining.size > 0) window.setTimeout(() => void step(), ANALYSIS_POLL_MS);
+  };
+  void step();
 }
 
 /**

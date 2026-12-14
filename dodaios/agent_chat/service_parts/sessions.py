@@ -228,6 +228,7 @@ class SessionsMixin(_HostBase):
         session = self.store.get_session(session_id)
         if session is None or _s.session_runner(session) not in _s._STEER_FILE_RUNNERS:
             return False
+        attached = _s.chat_attachments.fill_from_pending(attached, cwd=session.cwd)
         found = await asyncio.to_thread(plain_chat.image_paths, session.cwd, attached, limit=None)
         images = tuple(str(path) for path in found)
         attached = _s._seen_directly(session.cwd, attached, images)

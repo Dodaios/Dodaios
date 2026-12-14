@@ -764,6 +764,11 @@ export interface ChatAttachment {
   described_by: "vision" | "extraction" | "none";
   /** Why `detail` is empty or shortened. Empty on the happy path. */
   note: string;
+  /**
+   * The backend is still reading this file (an image describe runs in the
+   * background so the attach answers at once). Cleared when the reading lands.
+   */
+  pending?: boolean;
 }
 
 /**

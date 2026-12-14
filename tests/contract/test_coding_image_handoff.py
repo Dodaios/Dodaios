@@ -89,6 +89,7 @@ async def source_ref(source, delivery, monkeypatch, tmp_path, image_store=None):
         monkeypatch.setattr(attachments, "_analyze", describe)
         monkeypatch.setattr(runner_brain, "brain_manager", lambda: None)
         attached = await attachments.ingest(tmp_path, uploads=[("source.png", data)])
+        await attachments.settle_pending()
         service = AgentChatService(AgentChatStore(tmp_path / "chat.sqlite"))
         chat = service.store.create_session(
             provider="fakeprov", model="", effort="", cwd=str(tmp_path), surface="jarvis",
@@ -496,6 +497,7 @@ async def chat_with_picture(monkeypatch, tmp_path, ctx, data):
     monkeypatch.setattr(attachments, "_analyze", describe)
     monkeypatch.setattr(runner_brain, "brain_manager", lambda: None)
     attached = await attachments.ingest(tmp_path, uploads=[("source.png", data)])
+    await attachments.settle_pending()
     service = AgentChatService(AgentChatStore(tmp_path / "chat.sqlite"))
     chat = service.store.create_session(
         provider="fakeprov", model="", effort="", cwd=str(tmp_path), surface="jarvis",

@@ -257,7 +257,7 @@ def _composer_attachments(
 
     root = Path(cwd).resolve()
     result = []
-    analyses = to_analysis(raw)
+    analyses = to_analysis(raw, cwd=cwd)
     if len(analyses) != len(raw):
         raise ValueError("An attachment has invalid upload metadata.")
     for item in analyses:
