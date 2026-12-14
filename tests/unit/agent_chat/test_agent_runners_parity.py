@@ -321,7 +321,7 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
         oc_cfg = json.loads(oc_plan.env["OPENCODE_CONFIG_CONTENT"])
         assert oc_cfg["theme"] == "dark"
         assert oc_cfg["mcp"]["dodaios"]["type"] == "remote"
-        assert oc_cfg["mcp"]["dodaios"]["url"].endswith("/api/control/mcp/")
+        assert oc_cfg["mcp"]["dodaios"]["url"].endswith("/api/control/assistant-tools/")
         assert oc_cfg["mcp"]["dodaios"]["headers"]["Authorization"] == "Bearer k-local"
         assert oc_cfg["mcp"]["dodaios"]["headers"][dodaios_harness.HEADER_NAME] == "sess-mcp"
         assert oc_cfg["permission"] == {"dodaios_*": "allow", "jarvis_*": "allow"}
@@ -343,7 +343,7 @@ def test_local_mcp_wiring_for_opencode_kimi_and_cursor_and_compact_identity(
         assert mcp_file.is_file()
         kimi_cfg = json.loads(mcp_file.read_text(encoding="utf-8"))
         kimi_srv = kimi_cfg["mcpServers"]["dodaios"]
-        assert kimi_srv["url"].endswith("/api/control/mcp/")
+        assert kimi_srv["url"].endswith("/api/control/assistant-tools/")
         assert kimi_srv["headers"]["Authorization"] == "Bearer k-local"
         assert kimi_srv["headers"][dodaios_harness.HEADER_NAME] == "sess-mcp"
         assert "SHORT IDENTITY" in kimi_plan.argv[-1]

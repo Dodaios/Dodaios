@@ -11,28 +11,33 @@ there is a client somewhere breaking silently.
 
 ---
 
-## 1. Two surfaces, one mount
+## 1. Two surfaces
 
 | URL | What it offers | For whom |
 |---|---|---|
 | `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `wiki-recall`, every registered tool plugin | a session Dodaios itself spawned, reaching back in |
+| `/api/control/assistant-tools/` | The same tools, on the URL used by spawned chat sessions | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
 
 Both are Streamable HTTP, both authenticate with the Control API's bearer key,
 and **loopback does not bypass it**: anything on the machine could otherwise
 open a socket and start driving somebody's team.
 
-Note the trailing slash: the tools surface is addressed as
-`/api/control/mcp/` (what `dodaios_harness` has always sent). Without it
-Starlette answers a redirect that MCP clients do not follow. The agents URL
-needs no slash — `/api/control/mcp/agents` is a path *inside* the mount.
+Note the trailing slash on both tools URLs. Without it Starlette answers a
+redirect that MCP clients do not follow. The original URL remains available
+to existing clients. Spawned chats use `/api/control/assistant-tools/` because
+a local HTTP interceptor was observed rewriting the response framing only on
+`/api/control/mcp/` (2026-12-14). The agents URL needs no slash because it is a
+path inside the original mount.
 
-They share one Starlette mount and dispatch on the rest of the path. This is
+The original tools URL and the agents URL share one Starlette mount and dispatch
+on the rest of the path. This is
 not a stylistic choice. A `Mount` on `/api/control/mcp/agents` compiles to
 `^/api/control/mcp/agents(?P<path>/.*)$` — it requires a segment *after* the
 prefix, so a plain `POST /api/control/mcp/agents` never matches it and falls
 through to the shorter mount. The client would then get the tools catalog on
 the agents URL: same transport, same auth, wrong tools, no error anywhere.
+The chat URL is a separate tools-only mount and uses the same Control API key.
 
 ## 2. Connecting a client
 

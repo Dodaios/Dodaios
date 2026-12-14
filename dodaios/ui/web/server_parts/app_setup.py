@@ -221,6 +221,10 @@ class AppSetupMixin(_HostBase):
         # Starlette mount on the longer path would never match a request
         # without a trailing slash — see mcp_server_routes._surface_for.
         app.mount("/api/control/mcp", build_mcp_asgi_app())
+        # Keep the existing URL for external clients. The chat harness uses
+        # this equivalent mount because the old tools URL can have its HTTP
+        # response framing rewritten by a local interceptor.
+        app.mount("/api/control/assistant-tools", build_mcp_asgi_app(tools_only=True))
         # Event-loop diagnostics (read-only) — names the owner of an AP-20
         # cancellation busy-loop from inside the loop; see diagnostics_routes.
         app.include_router(diagnostics_router)

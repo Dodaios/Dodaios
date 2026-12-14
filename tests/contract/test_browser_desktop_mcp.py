@@ -40,7 +40,7 @@ async def test_desktop_bootstrap_publishes_the_mcp_endpoint(monkeypatch):
     with pytest.raises(ProbeFinished):
         await WebServer.start(probe, start_serving=False)
     entry = dodaios_harness.agy_mcp_server_entry("society:nala")
-    assert entry["serverUrl"] == "http://127.0.0.1:48123/api/control/mcp/"
+    assert entry["serverUrl"] == "http://127.0.0.1:48123/api/control/assistant-tools/"
     assert entry["headers"]["X-Jarvis-Chat-Session"] == "society:nala"
 
 

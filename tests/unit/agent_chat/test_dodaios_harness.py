@@ -201,7 +201,7 @@ def test_the_key_travels_in_the_environment_never_in_argv(monkeypatch):
 def test_both_cli_shapes_point_at_the_same_endpoint(monkeypatch):
     monkeypatch.setattr(dodaios_harness, "control_key", lambda: "k")
     runtime_refs.set_api_base_url("http://127.0.0.1:47921/")
-    url = "http://127.0.0.1:47921/api/control/mcp"
+    url = "http://127.0.0.1:47921/api/control/assistant-tools/"
     assert url in (dodaios_harness.mcp_config_json() or "")
     assert any(url in arg for arg in dodaios_harness.codex_config_args())
     agy = dodaios_harness.agy_mcp_server_entry("sess-9")

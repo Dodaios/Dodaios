@@ -50,12 +50,13 @@ from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_TURN_REMI
 
 log = logging.getLogger(__name__)
 
-#: Where the tool server is mounted on the app's own web server. The trailing
-#: slash is load-bearing: a mounted ASGI app owns ``<prefix>/…``, and the app
-#: has other routes that match the slash-less form first — a CLI pointed at it
-#: gets 405, fails to connect, and the chat silently falls back to being an
-#: ordinary coding session (the exact symptom, live 2026-08-24).
-_MCP_PATH: Final[str] = "/api/control/mcp/"
+#: Where the tool server is mounted on the app's own web server. Keep the
+#: trailing slash required by Starlette's ASGI mount. The older MCP path stays
+#: mounted for existing clients, but a local HTTP interceptor was observed
+#: rewriting only its response framing (2026-12-14), so spawned chat sessions
+#: use this equivalent path.
+_MCP_PATH: Final[str] = "/api/control/assistant-tools/"
+_LEGACY_MCP_PATH: Final[str] = "/api/control/mcp/"
 
 #: The server name the CLI shows to the model. Claude Code exposes the tools as
 #: ``mcp__<name>__<tool>``; Grok Build as ``<name>__<tool>`` (called through
@@ -824,7 +825,13 @@ def _is_own_local_cursor_mount(entry: Any) -> bool:
     headers = entry.get("headers")
     return (
         isinstance(url, str)
-        and (url.rstrip("/").endswith(_MCP_PATH.rstrip("/")) or url.endswith("/mcp"))
+        and (
+            any(
+                url.rstrip("/").endswith(path.rstrip("/"))
+                for path in (_MCP_PATH, _LEGACY_MCP_PATH)
+            )
+            or url.endswith("/mcp")
+        )
         and ("127.0.0.1" in url or "localhost" in url)
         and isinstance(headers, dict)
         and str(headers.get("Authorization") or "").startswith("Bearer ")
