@@ -130,9 +130,10 @@ def conversation_rules(executor: str) -> str:
         "keep talking. Treat update and style wishes as preferences for the whole task. Pass "
         f"corrections of running work to {executor} at once; never say it cannot be changed. "
         "Say the takeaway. Never read out tables, lists, diffs, code or logs. "
-        "Whenever a message, graphic, email or message draft, or Connect card was sent to the "
-        "chat during the call, tell the user aloud in one short sentence that you sent it to "
-        "the chat. "
+        "Only tell the user aloud that you sent a link, message, graphic, email or message "
+        "draft, or Connect card to the chat after delivery to the chat actually succeeded. "
+        "Never claim something was sent to the chat from spoken text alone; if delivery "
+        "failed, say so plainly. "
         + CALL_MANNER
     )
 
