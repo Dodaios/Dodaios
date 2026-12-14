@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dodaios.memory.vault.identifiers import extract_identifiers
 from dodaios.memory.vault.models import Memory, WriteResult
 from dodaios.memory.vault.store import MemoryVault
 from dodaios.rsi import overlay, params
@@ -228,11 +229,13 @@ def recall_for(
     hands in the always-on ids when the caller already has them (a benchmark
     run asks hundreds of messages against one unchanged vault).
     """
+    identifiers = extract_identifiers(user_text)
     words = [
         w for w in re.findall(r"\w+", user_text.casefold()) if len(w) > 2 and w not in _STOPWORDS
     ]
-    if not words:
+    if not words and not identifiers:
         return _NOTHING
+    search_query = " ".join(dict.fromkeys([*identifiers, *words]))
     limit = int(params.get("recall.turn_limit"))
     max_chars = int(params.get("recall.turn_max_chars"))
     if in_mind is None:
@@ -243,7 +246,7 @@ def recall_for(
     hidden = overlay.hidden_memories()
     hits = [
         h
-        for h in vault.search(" ".join(words), limit=limit * 2)
+        for h in vault.search(search_query, limit=limit * 2)
         if h.memory.id not in in_mind and h.memory.id not in hidden and h.score >= min_score
     ]
     hits = _with_lessons(vault, user_text, hits, in_mind)
@@ -456,6 +459,12 @@ def upcoming(*, days: int = 14) -> list[Any]:
     """Current memories due within ``days`` (overdue first); ``[]`` without a vault."""
     vault = _active
     return [] if vault is None else vault.upcoming(days=days)
+
+
+def expiring(*, within_hours: float = 48.0) -> list[Memory]:
+    """Current temporary/ephemeral memories expiring within ``within_hours``."""
+    vault = _active
+    return [] if vault is None else vault.list_expiring(within_hours=within_hours)
 
 
 def learning_paused() -> bool:

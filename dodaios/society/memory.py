@@ -68,6 +68,22 @@ _KV_RE = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*)$", re.MULTILINE)
 _TOKEN_RE = re.compile(r"[\w][\w'-]{2,}", re.UNICODE)
 _FRONTMATTER_SAFE = re.compile(r"[\"\r\n]+")
 _SCOPE_BOOST: Final[dict[str, float]] = {"own": 0.30, "shared": 0.20, "user": 0.10, "other": 0.0}
+_SEMANTIC_RECALL_THRESHOLD: Final[float] = 0.22
+_SEMANTIC_RECALL_WEIGHT: Final[float] = 0.45
+
+
+def _semantic_similarity(query: str, body: str, title: str) -> float:
+    """Fail-open local TF-IDF n-gram cosine similarity for hybrid society recall."""
+    try:
+        from dodaios.memory.wiki_semantic import tfidf_cosine_similarity
+
+        return tfidf_cosine_similarity(query, body, title=title)
+    except (ImportError, ValueError, RuntimeError):
+        log.debug(
+            "society memory: semantic similarity unavailable; using lexical only",
+            exc_info=True,
+        )
+        return 0.0
 
 #: Characters of before/after kept in a memory digest so the chat can paint
 #: a red/green diff without a second file read. Large pages are clipped.
@@ -586,10 +602,12 @@ class SocietyMemory:
             title = page.fm.get("title") or page.path.stem
             ptokens = _tokens(title + "\n" + page.body)
             matched = len(qtokens & ptokens)
-            if not qtokens or matched == 0:
+            sem_score = _semantic_similarity(query, page.body, title)
+            if (not qtokens or matched == 0) and sem_score < _SEMANTIC_RECALL_THRESHOLD:
                 continue
             reviewed = page.fm.get("reviewed", "false").lower() == "true"
-            score = matched / len(qtokens) + _SCOPE_BOOST[scope]
+            lexical_score = (matched / len(qtokens)) if qtokens else 0.0
+            score = lexical_score + _SEMANTIC_RECALL_WEIGHT * sem_score + _SCOPE_BOOST[scope]
             if scope == "other" and not reviewed:
                 score -= 0.15
             hits.append(

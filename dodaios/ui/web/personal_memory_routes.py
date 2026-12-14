@@ -13,6 +13,9 @@
 * ``GET    /api/memory/vault/items/{id}/history``
 * ``GET    /api/memory/vault/activity``        recent changes.
 * ``PUT    /api/memory/vault/items/{id}/scope`` mark it work, private or neither.
+* ``GET    /api/memory/vault/expiring``        temporary/ephemeral memories expiring soon.
+* ``POST   /api/memory/vault/{id}/extend``     extend a current memory's ``valid_to``.
+* ``POST   /api/memory/vault/{id}/promote``    promote a temporary memory to a durable kind.
 * ``GET    /api/memory/vault/export``          zip: ``format=all``, ``bundle`` or ``markdown``.
 * ``POST   /api/memory/vault/import``          a bundle zip as the request body.
 * ``POST   /api/memory/vault/import/read``     another assistant's export -> review list.
@@ -50,11 +53,21 @@ class NewMemory(BaseModel):
     entities: list[str] = Field(default_factory=list, max_length=12)
     pinned: bool = False
     sensitive: bool = False
+    valid_to: str | None = Field(default=None, max_length=64)
 
 
 class EditMemory(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     kind: str = Field(default="", max_length=20)
+
+
+class ExtendValidityBody(BaseModel):
+    new_valid_to: str | None = Field(default=None, min_length=1, max_length=64)
+    valid_to: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class PromoteBody(BaseModel):
+    kind: str = Field(default="reference", min_length=1, max_length=20)
 
 
 class ForgetMany(BaseModel):
@@ -260,6 +273,7 @@ def add(body: NewMemory) -> dict[str, Any]:
             source={"via": "memory section"},
             pinned=body.pinned,
             sensitivity="sensitive" if body.sensitive else "normal",
+            valid_to=body.valid_to,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -357,6 +371,57 @@ def upcoming(days: int = Query(default=14, ge=1, le=365)) -> dict[str, Any]:
     vault = _vault()
     now = vault.now()
     return {"items": [_row(m, now) for m in vault.upcoming(days=days)]}
+
+
+@router.get("/expiring")
+def expiring(
+    within_hours: float = Query(default=48.0, ge=0.0, le=24.0 * 365),
+) -> dict[str, Any]:
+    """Temporary/ephemeral memories approaching expiry (soonest first)."""
+    vault = _vault()
+    now = vault.now()
+    rows = [_row(m, now) for m in vault.list_expiring(within_hours=within_hours)]
+    return {"items": rows, "count": len(rows), "within_hours": within_hours}
+
+
+@router.post("/{memory_id}/extend")
+def extend_validity(memory_id: str, body: ExtendValidityBody) -> dict[str, Any]:
+    """Extend a current temporary/ephemeral memory's ``valid_to`` timestamp."""
+    target = (body.new_valid_to or body.valid_to or "").strip()
+    if not target:
+        raise HTTPException(status_code=422, detail="new_valid_to is required")
+    vault = _vault()
+    try:
+        updated = vault.extend_validity(memory_id, target)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="no such memory") from exc
+    except ValueError as exc:
+        detail = str(exc)
+        status = 409 if "no longer current" in detail else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+    _changed()
+    return {"ok": True, "item": _row(updated, vault.now())}
+
+
+@router.post("/{memory_id}/promote")
+def promote_to_durable(
+    memory_id: str,
+    body: PromoteBody | None = None,
+) -> dict[str, Any]:
+    """Promote a current temporary/ephemeral memory into a durable kind."""
+    target_kind = body.kind if body is not None else "reference"
+    vault = _vault()
+    try:
+        result = vault.promote_to_durable(memory_id, kind=target_kind)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="no such memory") from exc
+    except ValueError as exc:
+        detail = str(exc)
+        status = 409 if "no longer current" in detail else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+    _changed()
+    memory = result.memory
+    return {"action": result.action, "item": _row(memory, vault.now()) if memory else None}
 
 
 @router.get("/pause")
