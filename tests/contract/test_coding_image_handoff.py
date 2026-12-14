@@ -726,8 +726,12 @@ async def test_parent_and_side_thread_refresh_each_others_screenshots_after_rest
     side_id = await side_threads.start(
         service, parent.session_id, "Side screenshot", [a.to_dict() for a in side_att]
     )
+    # The watcher closes the row before it finishes writing the parent notice.
+    # Await its write instead of racing it with a second close.
+    watcher = side_threads._live(service)[side_id].watcher
+    assert watcher is not None
     await service.cancel(side_id)
-    await side_threads._close(service, side_id, "done")
+    await asyncio.wait_for(watcher, timeout=15)
     side_msg = next(
         ev["payload"] for ev in service.store.list_events(side_id)
         if ev["kind"] == "user_message"
