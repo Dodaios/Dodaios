@@ -20,6 +20,7 @@ versioning per [SemVer](https://semver.org/).
 - Keep the native dictation bar responsive: shortcuts reach it at once, microphone and recognition work no longer waits behind other desktop work, live text keeps moving after a slow local preview, and the latest dictated line stays in view in prompt fields (#2528)
 - Document how to coordinate coding agents and review their work in the IDE (#2512)
 - Run pull request checks on drafts too and keep agent previews apart from the local main checkout (#2518)
+- Restore the selected chat at startup without waiting for the terminal grid, and read less from disk while the sidebar and coding view load (#2534)
 
 ### Fixed
 
@@ -28,6 +29,7 @@ versioning per [SemVer](https://semver.org/).
 - Land at the newest message when you switch to a coding thread, and return to where you were when you had scrolled up (#2526)
 - Start Live voice sessions on supported WebSocket clients and behind WSS, SOCKS or system proxies (#2507)
 - Resolve nested chat file links for the Explorer, editors, Copy path and a scoped Select all (#2502)
+- During a Live voice call, say that a coding-agent link was sent to the chat only after it actually appears there (#2525)
 
 ---
 
