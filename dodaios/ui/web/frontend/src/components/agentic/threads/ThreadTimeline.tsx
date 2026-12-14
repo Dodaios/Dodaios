@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
+import { ThreadPromptRail } from "./ThreadPromptRail";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
@@ -601,7 +602,7 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
     || splitFileLinks(body).some((part) => "path" in part)
     || /\]\(https:\/\/github\.com\/[^)\s]+\/pull\/[1-9]\d*\)/.test(body);
   const menuRef = useMessageMenu(item.text);
-  return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
+  return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message" data-prompt-id={item.id}>
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
       <Bot aria-hidden className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{t("society.chat.coding_thread_author").replace("{0}", item.author.name)}</span>
@@ -1172,8 +1173,9 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const [away, setAway] = useState(false);
   const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
-  const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
-    items: useMemo(() => filterThreadTimelineItems(items), [items]),
+  const timelineItems = useMemo(() => filterThreadTimelineItems(items), [items]);
+  const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold } = useThreadTimelineWindow({
+    items: timelineItems,
     sessionId,
     scroller,
     pinned,
@@ -1228,6 +1230,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
         </ThreadSessionId.Provider>
       </div>
     </div>
+    <ThreadPromptRail items={timelineItems} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} />
     <SelectionActionBar containerRef={scroller} onQuote={onQuote} onAskSideChat={onAskSideChat} />
     {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
       onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
