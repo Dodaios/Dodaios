@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineItem, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
 import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
+import * as socket from "@/hooks/useWebSocket";
+import { WSClient } from "@/lib/ws";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { SideChatTab } from "./SideChatTab";
@@ -48,6 +50,14 @@ function seed(items: TimelineItem[], extra: Record<string, unknown> = {}) {
   return { send, cancel };
 }
 
+// The isolated tab has no app shell to supply its connected command socket.
+function connectDictation() {
+  const client = new WSClient();
+  const send = vi.spyOn(client, "send").mockReturnValue(true);
+  vi.spyOn(socket, "getWSClient").mockReturnValue(client);
+  return send;
+}
+
 beforeEach(() => {
   localStorage.clear();
   useEventStore.getState().resetDictation();
@@ -56,6 +66,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   // Held files outlive the tab; one test's file must not leak into the next.
   forgetHeldFiles(useSideChatStore);
   vi.unstubAllGlobals();
@@ -174,24 +185,45 @@ describe("SideChatTab", () => {
     expect(input.value).toBe("Question: why is the sky blue");
   });
 
+  it("keeps an empty composer idle when the dictation socket is absent", () => {
+    seed([]);
+    render(<SideChatTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    expect(useEventStore.getState().dictationPhase).toBe("idle");
+    expect((screen.getByTestId("side-chat-send") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("can send while dictating, before anything is in the box", () => {
+    const command = connectDictation();
     seed([]);
     render(<SideChatTab />);
     expect((screen.getByTestId("side-chat-send") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    expect(command).toHaveBeenCalledWith({
+      type: "command", action: "stt_dictate", payload: { mode: "start" },
+    });
     expect((screen.getByTestId("side-chat-send") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("shows that the recording is being transcribed, and that Send waits for it", () => {
+    const command = connectDictation();
     const { send } = seed([]);
     render(<SideChatTab />);
     fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    act(() => useEventStore.getState().updateDictationLive("", "First"));
     fireEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
     expect(screen.getByTestId("dictation-transcribing").textContent).toBe("Transcribing…");
 
     fireEvent.click(screen.getByTestId("side-chat-send"));
     expect(screen.getByTestId("dictation-transcribing").textContent).toBe("Sending when ready…");
     expect(send).not.toHaveBeenCalled();
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenLastCalledWith({
+      type: "command", action: "stt_dictate", payload: { mode: "stop" },
+    });
+    act(() => useEventStore.getState().finishDictation("First and last", "text"));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("First and last", []);
   });
 });
 
