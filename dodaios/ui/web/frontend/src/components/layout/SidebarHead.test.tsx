@@ -40,6 +40,7 @@ it("renders the streamlined unified sidebar order: Dodaios at top, then New, Sea
   render(<SidebarHead />);
   const order = [
     "sidebar-assistant",
+    "sidebar-canopy",
     "sidebar-new-chat",
     "sidebar-search",
     "sidebar-shortcut-dictation",
@@ -56,6 +57,28 @@ it("renders the streamlined unified sidebar order: Dodaios at top, then New, Sea
   expect(useEventStore.getState().activeSection).toBe("code-review");
   fireEvent.click(screen.getByTestId("sidebar-search"));
   expect(useThreadSearchStore.getState().open).toBe(true);
+});
+
+it("only contacts Canopy on a deliberate click and leaves the workspace intact on close", async () => {
+  const request = vi.fn().mockResolvedValue(Response.json({ app: "dodaios-canopy", installed: true, version: "1.0.0" }));
+  vi.stubGlobal("fetch", request);
+  render(<SidebarHead />);
+  const button = screen.getByRole("button", { name: "Canopy" });
+  expect(button.closest('[data-testid="sidebar-assistant"]')).toBeNull();
+  fireEvent.mouseEnter(button);
+  fireEvent.focus(button);
+  expect(request).not.toHaveBeenCalled();
+  expect(document.querySelector("iframe")).toBeNull();
+
+  fireEvent.click(button);
+  const dialog = await screen.findByRole("dialog", { name: "Canopy" });
+  expect(await screen.findByTitle("Canopy")).toBe(dialog.querySelector("iframe"));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByTestId("canopy-dialog-close"));
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(useEventStore.getState().activeSection).toBe("visualization");
 });
 
 it("starts a new chat from any page, in the pinned project when none is in view", () => {

@@ -987,6 +987,25 @@
     "indicator_label": "Estado de voz"
   },
   "sidebar": {
+    "canopy": {
+      "title": "Canopy",
+      "manual": "Descarga el instalador desde la pantalla de bienvenida de Canopy en el navegador.",
+      "tip": "Canopy · Campus 3D",
+      "browser": "Abrir en el navegador",
+      "install": "Instalar Canopy",
+      "offline": "Canopy está desconectado. Abre Canopy en este equipo y vuelve a intentarlo.",
+      "windows": "Canopy está desconectado. Abre «Dodaios – Canopy» en el escritorio y vuelve a intentarlo. Para instalarlo por primera vez, abre {installer} en Descargas.",
+      "desktop": "Inicia el campus instalado desde aquí. Para instalarlo por primera vez, guarda el instalador y abre el archivo seleccionado en Descargas.",
+      "start": "Iniciar Canopy",
+      "starting": "Iniciando Canopy…",
+      "start_failed": "No se pudo iniciar Canopy. Abre «Dodaios – Canopy» en el escritorio o instala la versión actual.",
+      "save": "Guardar y mostrar el instalador",
+      "saved": "El instalador se ha verificado y guardado en Descargas.",
+      "save_failed": "No se pudo verificar o guardar el instalador. Si Canopy está en ejecución, prueba a descargarlo en el navegador.",
+      "reveal": "Mostrar instalador",
+      "reveal_failed": "No se pudo mostrar el instalador. Comprueba que el archivo esté en Descargas.",
+      "local_only": "Para visitar el campus 3D, abre Dodaios en el equipo donde se está ejecutando Canopy."
+    },
     "agent_state": {
       "working": "Trabajando",
       "waiting": "Te necesita",

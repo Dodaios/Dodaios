@@ -987,6 +987,25 @@
     "indicator_label": "Estado da voz"
   },
   "sidebar": {
+    "canopy": {
+      "title": "Canopy",
+      "manual": "Transfere o instalador no ecrã de boas-vindas do Canopy no navegador.",
+      "tip": "Canopy · Campus 3D",
+      "browser": "Abrir no navegador",
+      "install": "Instalar o Canopy",
+      "offline": "O Canopy está offline. Abre o Canopy neste computador e tenta novamente.",
+      "windows": "O Canopy está offline. Abre «Dodaios – Canopy» no ambiente de trabalho e tenta novamente. Para instalar pela primeira vez, abre {installer} na pasta Transferências.",
+      "desktop": "Inicia o campus instalado aqui. Para instalar pela primeira vez, guarda o instalador e abre o ficheiro selecionado na pasta Transferências.",
+      "start": "Iniciar o Canopy",
+      "starting": "A iniciar o Canopy…",
+      "start_failed": "Não foi possível iniciar o Canopy. Abre «Dodaios – Canopy» no ambiente de trabalho ou instala a versão atual.",
+      "save": "Guardar e mostrar o instalador",
+      "saved": "O instalador foi verificado e guardado na pasta Transferências.",
+      "save_failed": "Não foi possível verificar ou guardar o instalador. Se o Canopy estiver em execução, tenta transferi-lo no navegador.",
+      "reveal": "Mostrar instalador",
+      "reveal_failed": "Não foi possível mostrar o instalador. Verifica se o ficheiro está na pasta Transferências.",
+      "local_only": "Para visitar o campus 3D, abre o Dodaios no computador onde o Canopy está a ser executado."
+    },
     "agent_state": {
       "working": "Trabalhando",
       "waiting": "Precisa de você",

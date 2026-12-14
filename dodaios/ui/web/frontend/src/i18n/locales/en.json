@@ -987,6 +987,25 @@
     "indicator_label": "Voice state"
   },
   "sidebar": {
+    "canopy": {
+      "title": "Canopy",
+      "manual": "Download the installer from the Canopy welcome screen in your browser.",
+      "tip": "Canopy · 3D campus",
+      "browser": "Open in browser",
+      "install": "Install Canopy",
+      "offline": "Canopy is offline. Open the Canopy launcher on this computer, then try again.",
+      "windows": "Canopy is offline. Open “Dodaios – Canopy” on your desktop and try again. To install it first, open {installer} in Downloads.",
+      "desktop": "Start the installed campus here. For a first installation, save the installer and open the selected file in Downloads.",
+      "start": "Start Canopy",
+      "starting": "Starting Canopy…",
+      "start_failed": "Canopy could not start. Open “Dodaios – Canopy” on your desktop or install the current version.",
+      "save": "Save and show installer",
+      "saved": "The installer was verified and saved in Downloads.",
+      "save_failed": "Couldn’t verify or save the installer. If Canopy is running, try downloading it in your browser.",
+      "reveal": "Show installer",
+      "reveal_failed": "Could not show the installer. Check that the file is in Downloads.",
+      "local_only": "Open Dodaios on the computer running Canopy to visit the 3D campus."
+    },
     "agent_state": {
       "working": "Working",
       "waiting": "Needs you",

@@ -32,6 +32,7 @@ const NESTED_MODAL_SELECTOR = [
  */
 export function OverlayModal({
   title,
+  headerActions,
   onClose,
   children,
   testId,
@@ -43,6 +44,7 @@ export function OverlayModal({
   className,
 }: {
   title: string;
+  headerActions?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   testId: string;
@@ -188,9 +190,10 @@ export function OverlayModal({
               data-testid={`${testId}-header`}
               className="flex h-12 shrink-0 select-none items-center justify-between border-b border-border/80 bg-card/60 px-5"
             >
-              <Dialog.Title className="text-[15px] font-semibold tracking-[-0.01em] text-foreground-strong">
+              <Dialog.Title className="mr-auto text-[15px] font-semibold tracking-[-0.01em] text-foreground-strong">
                 {title}
               </Dialog.Title>
+              {headerActions}
               <button
                 type="button"
                 data-testid={closeTestId ?? `${testId}-close`}

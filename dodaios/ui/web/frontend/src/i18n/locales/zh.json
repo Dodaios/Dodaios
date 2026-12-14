@@ -987,6 +987,25 @@
     "indicator_label": "语音状态"
   },
   "sidebar": {
+    "canopy": {
+      "title": "Canopy",
+      "manual": "请在浏览器的 Canopy 欢迎页下载安装程序。",
+      "tip": "Canopy · 3D 园区",
+      "browser": "在浏览器中打开",
+      "install": "安装 Canopy",
+      "offline": "无法连接到 Canopy。请在这台电脑上启动 Canopy，然后重试。",
+      "windows": "无法连接到 Canopy。请打开桌面上的“Dodaios – Canopy”，然后重试。首次安装时，请打开“下载”文件夹中的 {installer}。",
+      "desktop": "可在这里启动已安装的园区。首次安装时，请先保存安装程序，再打开“下载”文件夹中选中的文件。",
+      "start": "启动 Canopy",
+      "starting": "正在启动 Canopy…",
+      "start_failed": "无法启动 Canopy。请打开桌面上的“Dodaios – Canopy”，或安装当前版本。",
+      "save": "保存并显示安装程序",
+      "saved": "安装程序已通过验证并保存到“下载”文件夹。",
+      "save_failed": "无法验证或保存安装程序。如果 Canopy 正在运行，请尝试在浏览器中下载。",
+      "reveal": "显示安装程序",
+      "reveal_failed": "无法显示安装程序。请确认文件位于“下载”文件夹中。",
+      "local_only": "请在运行 Canopy 的电脑上打开 Dodaios，即可访问 3D 园区。"
+    },
     "agent_state": {
       "working": "工作中",
       "waiting": "需要你",
