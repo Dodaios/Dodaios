@@ -1,10 +1,9 @@
 """One dictation from the first sample to the recognized words.
 
-A take records everything, and no text exists before the stop:
+A take records everything and delivers a final text after Stop.
 
-* **No text is shown and later corrected.** There is no live preview. What a
-  recognizer returned for a stretch of the recording is either the text of
-  that stretch or it is thrown away unseen.
+* **Live words are provisional.** An interactive composer can show a short
+  rolling preview. A preview of only part of a piece cannot become its final text.
 * **It is read while the person speaks.** An engine on this computer reads
   the open piece again and again: at every pause, and at the next gap between
   two words when somebody talks on without one. From such a reading the part
@@ -20,9 +19,8 @@ A take records everything, and no text exists before the stop:
   nothing to is the text of the last piece. Otherwise what was said since
   the last kept part is read once more, so the wait does not grow with the
   length of the dictation.
-* **A paid service is asked once.** It is never sent audio whose reading may
-  be thrown away. Its recordings are one request up to about half a minute
-  of speech and are cut at a long pause beyond that.
+* **Final readings are separate from previews.** A cloud recognizer can
+  supply interim text as well as read the completed recording.
 * **Silence is never sent.** A piece without speech makes no request, silence
   around the words is cut off and a long pause is shortened
   (:mod:`dodaios.dictation.speech_map`). That is what keeps a recognizer from
@@ -466,6 +464,10 @@ _LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S = 0.50
 _LIVE_PREVIEW_CLOUD_PAUSE_S = 0.20
 #: Bounded timeout for a non-blocking cloud live preview request.
 _LIVE_PREVIEW_CLOUD_TIMEOUT_S = 4.0
+# A preview revisits a short span. The final pass keeps the original audio
+# and its natural pause boundaries, independent of these display windows.
+_PREVIEW_WINDOW = 6 * SAMPLE_RATE
+_PREVIEW_OVERLAP = SAMPLE_RATE
 
 
 def _normalize_word(word: str) -> str:
@@ -497,6 +499,19 @@ def _split_stable_prefix(previous: str, current: str) -> tuple[str, str]:
 
 def _join_segments(*parts: str) -> str:
     return " ".join(p.strip() for p in parts if p and p.strip()).strip()
+
+
+def _join_preview(prefix: str, following: str) -> str:
+    """Match words in the shared second of two successive preview windows."""
+    if not prefix:
+        return following
+    left = [_normalize_word(w) for w in prefix.rsplit(maxsplit=12)[-12:]]
+    words = following.split()
+    right = [_normalize_word(w) for w in words[:12]]
+    for count in range(min(len(left), len(right)), 0, -1):
+        if left[-count:] == right[:count] and any(right[:count]):
+            return _join_segments(prefix, " ".join(words[count:]))
+    return _join_segments(prefix, following)
 
 
 class Take:
@@ -562,6 +577,8 @@ class Take:
         self._on_partial = on_partial
         self._live_preview_task: asyncio.Task[None] | None = None
         self._live_preview_mark = 0.0
+        self._preview_start = 0
+        self._preview_prefix = ""
         self._live_last_open_text = ""
         self._live_committed_open: list[str] = []
         self._live_last_emitted: tuple[str, str] = ("", "")
@@ -680,7 +697,7 @@ class Take:
                 # piece, with or without a sentence end; nothing is read twice.
                 if ahead.settled is not None and not ahead.settled.is_set():
                     return
-                if ahead.read and not ahead.lost:
+                if ahead.read and not ahead.lost and ahead.start == self._piece_start:
                     self._keep(ahead)
                     return
             # Inside the pause, so both pieces keep some room tone.
@@ -696,6 +713,7 @@ class Take:
         self._pieces.append(piece)
         self._piece_start = end
         self._speech_before_piece = self._mapper.speech_so_far_s
+        self._reset_preview()
         # A reading made at a pause belonged to the piece that just closed.
         self._ahead = None
         self._ahead_mark = self._speech_before_piece
@@ -721,10 +739,7 @@ class Take:
         if self._on_partial is not None:
             now = time.perf_counter()
             elapsed_since_last = now - self._live_last_trigger_at
-            # Each speculative read processes the entire open piece. Keep the
-            # first words fast, then space out repeated work on long stretches.
-            interval = max(_LIVE_PREVIEW_MIN_INTERVAL_S, self._preview_spacing())
-            if self._live_last_trigger_at and elapsed_since_last < interval:
+            if self._live_last_trigger_at and elapsed_since_last < _LIVE_PREVIEW_MIN_INTERVAL_S:
                 return None
             threshold = (
                 _LIVE_PREVIEW_FIRST_SPEECH_S
@@ -778,14 +793,16 @@ class Take:
         lead = self._lead()
         if lead is None or not lead.on_device:
             return
-        if _slow_until.get(lead.id, 0.0) > time.perf_counter():
+        # Cooldown protects optional read-ahead. For a live composer it would
+        # suppress all further text, including after a single cold model load.
+        if self._on_partial is None and _slow_until.get(lead.id, 0.0) > time.perf_counter():
             return
         end = self._mapper.total_samples - int(min(pause / 2, _CUT_BACK_S) * SAMPLE_RATE)
         if end <= self._piece_start:
             return
         piece = _Piece(
             index=len(self._pieces),
-            start=self._piece_start,
+            start=self._preview_start if self._on_partial is not None else self._piece_start,
             end=end,
             early=True,
             ahead=True,
@@ -825,9 +842,9 @@ class Take:
             self._live_last_open_text = cleaned_open
             stable_words = stable_str.split()
             curr_words = cleaned_open.split()
-            # Monotonic lock: once words in the open piece are committed, never
-            # shrink or rewrite them backward if a transient reading is shorter.
-            if len(stable_words) > len(self._live_committed_open):
+            # Keep the stable length across transient shorter readings, but
+            # allow a correction confirmed by two readings of the same length.
+            if len(stable_words) >= len(self._live_committed_open):
                 self._live_committed_open = stable_words
             locked_count = len(self._live_committed_open)
             if len(curr_words) > locked_count:
@@ -853,9 +870,20 @@ class Take:
         except Exception:  # broad-except: observer callback must never break recording
             log.debug("dictation: on_partial callback failed", exc_info=True)
 
-    def _preview_spacing(self) -> float:
-        seconds = (self._mapper.total_samples - self._piece_start) / SAMPLE_RATE
-        return min(3.0, max(0.0, seconds - 5.0) / 8.0)
+    def _reset_preview(self) -> None:
+        self._preview_start = self._piece_start
+        self._preview_prefix = ""
+        self._live_last_open_text = ""
+        self._live_committed_open = []
+        self._live_preview_mark = self._speech_before_piece
+
+    def _show_preview(self, text: str, end: int) -> None:
+        """Advance only on success, never based on a failed or stale reading."""
+        combined = _join_preview(self._preview_prefix, text)
+        self._emit_live_partial(combined)
+        if end - self._preview_start >= _PREVIEW_WINDOW:
+            self._preview_start = end - _PREVIEW_OVERLAP
+            self._preview_prefix = combined
 
     def _maybe_live_preview(self) -> None:
         """Trigger a single-flight live preview for cloud recognizers while speaking.
@@ -876,7 +904,7 @@ class Take:
         speech_now = self._mapper.speech_so_far_s
         new_speech = speech_now - self._live_preview_mark
         pause = self._mapper.silence_run_s()
-        ready = new_speech >= max(_LIVE_PREVIEW_CLOUD_SPEECH_S, self._preview_spacing()) or (
+        ready = new_speech >= _LIVE_PREVIEW_CLOUD_SPEECH_S or (
             new_speech >= _LIVE_PREVIEW_CLOUD_PAUSE_SPEECH_S
             and pause >= _LIVE_PREVIEW_CLOUD_PAUSE_S
         )
@@ -886,7 +914,7 @@ class Take:
         if end <= self._piece_start:
             return
         self._live_preview_mark = speech_now
-        start = self._piece_start
+        start = self._preview_start
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -900,7 +928,7 @@ class Take:
     async def _run_cloud_live_preview(
         self, recognizer: Recognizer, start: int, end: int
     ) -> None:
-        if self._closed or self._cancelled or start != self._piece_start:
+        if self._closed or self._cancelled or start != self._preview_start:
             return
         raw = bytes(self._audio[start * 2 : end * 2])
         speech = self._mapper.map(start, end)
@@ -921,11 +949,11 @@ class Take:
         except Exception:  # broad-except: provider boundary, preview never affects final take
             log.debug("dictation: cloud live preview failed", exc_info=True)
             return
-        if self._closed or self._cancelled or start != self._piece_start:
+        if self._closed or self._cancelled or start != self._preview_start:
             return
         text = spoken_text(transcript)
         if text:
-            self._emit_live_partial(text)
+            self._show_preview(text, end)
 
     def _keep(self, piece: _Piece) -> None:
         """Make a reading made at a pause the text of its piece."""
@@ -941,8 +969,7 @@ class Take:
         )
         self._ahead = None
         self._ahead_mark = self._speech_before_piece
-        self._live_last_open_text = ""
-        self._live_committed_open = []
+        self._reset_preview()
         self._reads_ahead_kept += 1
 
     def _ahead_settled(self, piece: _Piece) -> None:
@@ -951,7 +978,12 @@ class Take:
         if self._closed or piece is not self._ahead:
             return  # the stop decides about it, or a cut went past it
         if piece.read and not piece.lost and piece.text and self._on_partial is not None:
-            self._emit_live_partial(piece.text)
+            self._show_preview(piece.text, piece.end)
+        if piece.start != self._piece_start:
+            # A rolling window is display-only. It cannot replace a full
+            # piece or move the boundary used by the final transcription.
+            self._ahead = None
+            return
         if self._keepable(piece):
             self._keep(piece)
             if self._on_partial is not None:
