@@ -5,6 +5,9 @@ import App from "./App";
 import { ThemeProvider } from "./hooks/useTheme";
 import { ViewErrorBoundary } from "./components/ViewErrorBoundary";
 import { AuthGate } from "./components/AuthGate";
+import { loadThreadTree } from "./components/agentic/LazyIdeProjectTree";
+import { sectionPrefetch } from "./lib/sectionPrefetch";
+import { useNavSidebarStore } from "./store/navSidebar";
 import { installPreloadRecovery } from "./lib/preloadRecovery";
 import {
   BUNDLE_CHANGED_EVENT,
@@ -227,3 +230,13 @@ function renderApp(): void {
 void loadUiLocale(useI18nStore.getState().ui)
   .catch((error: unknown) => console.warn("Stored interface language could not be loaded", error))
   .finally(renderApp);
+
+// Overlap the visible window's static chunks with locale and access checks.
+// Only mounted views behind AuthGate may start reading chat or project data.
+const { solo, activeSection } = useEventStore.getState();
+if (!solo && !useNavSidebarStore.getState().collapsed && !isEditorWindow && toolView !== "call-transcript") {
+  void loadThreadTree().catch(() => { /* React.lazy retries when the sidebar mounts. */ });
+}
+if (activeSection === "agentic-ide" || activeSection === "agentic-ide-classic" || activeSection === "chat-workspace") {
+  void sectionPrefetch.prefetchChunkOnly(activeSection);
+}
