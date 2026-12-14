@@ -147,11 +147,12 @@ jobs:
         with:
           node-version: "22"
       - name: Regenerator dependencies (reference docs, locks)
-        # main's own checkout; each PR worktree is put first on PYTHONPATH
-        # when its generators run.
+        # Bootstrap from reviewed wheels, then install only the tools in
+        # main's lock. Each generator imports its worktree through PYTHONPATH.
         run: |
-          python -m pip install -e . --no-deps
-          python -m pip install typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging uv==0.13.15
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/ci/requirements-desktop-uv.txt
+          python -m uv export --locked --only-group merge-train --no-emit-project --quiet --output-file "$RUNNER_TEMP/merge-tools.txt"
+          python -m pip install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/merge-tools.txt"
       # Restore only. The cache is saved further down, BEFORE the step that
       # runs pull-request code: every later train restores it, so it may hold
       # only what main's own script recorded.

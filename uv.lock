@@ -1282,6 +1282,20 @@ tts-eval = [
     { name = "faster-whisper", marker = "(python_full_version < '3.14' and sys_platform == 'darwin') or (platform_machine != 'ARM64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
 ]
 
+[package.dev-dependencies]
+merge-train = [
+    { name = "click" },
+    { name = "httpx" },
+    { name = "loguru" },
+    { name = "packaging" },
+    { name = "platformdirs" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "rich" },
+    { name = "typer" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aio-pika", marker = "extra == 'trigger-streams'", specifier = ">=9,<10" },
@@ -1397,6 +1411,20 @@ requires-dist = [
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32' and extra == 'desktop'", specifier = ">=3.2" },
 ]
 provides-extras = ["trigger-streams", "dev", "full", "telephony", "channels", "desktop", "desktop-linux", "desktop-macos", "local-voice", "cuda", "tts-eval"]
+
+[package.metadata.requires-dev]
+merge-train = [
+    { name = "click" },
+    { name = "httpx" },
+    { name = "loguru" },
+    { name = "packaging" },
+    { name = "platformdirs" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "rich" },
+    { name = "typer" },
+]
 
 [[package]]
 name = "elevenlabs"
