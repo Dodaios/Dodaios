@@ -1240,6 +1240,7 @@
     "delivery_failed": "Falhou",
     "placeholder": "Pergunta o que quiseres…",
     "placeholder_jarvis": "Pergunta o que quiseres, @ para mencionar, / para ações",
+    "suggestion_hint": "Pressione →",
     "memories_used_one": "1 memória usada",
     "memories_used_many": "{n} memórias usadas",
     "memories_used_none": "Nenhuma memória usada",

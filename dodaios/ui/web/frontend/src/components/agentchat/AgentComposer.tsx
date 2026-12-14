@@ -698,12 +698,18 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       ? t("voice_state.booting")
       : t("voice_state.offline");
 
+  // The agent's own guess at the next message, while it is this box's turn:
+  // nothing runs, and no node chip or dictation owns the box.
+  const suggestion = connected && !live && !dictating && !nodeType ? timeline.promptSuggestion : undefined;
+
   const hasAttachments = files.attachments.length > 0 || files.pending.length > 0 || files.analyzing > 0;
 
   const field = (
     <ComposerChipField
       ref={fieldRef}
       placeholder={placeholder}
+      suggestion={suggestion}
+      suggestionHint={t("agent_chat.suggestion_hint")}
       disabled={!connected && !commands.enabled}
       autoFocus={autoFocus}
       onSubmit={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}

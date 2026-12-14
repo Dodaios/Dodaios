@@ -11,7 +11,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat.context_window import reading as context_reading
 from dodaios.agent_chat.context_window import tokens_in_context, window_from_result
-from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.events import make_event, prompt_suggestion_event
 from dodaios.agent_chat.model_fallback import (
     LimitSignal,
     limit_from_claude_line,
@@ -884,6 +884,25 @@ def _claude_user_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, A
     return out
 
 
+#: Lines the CLI writes about the turn, beside the agent's own answer.
+_ASIDE_KINDS: Final[frozenset[str]] = frozenset({"tool_use_summary", "prompt_suggestion"})
+
+
+def _claude_aside_line(kind: str, obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
+    if kind == "prompt_suggestion":
+        # The CLI's guess at the person's next message, printed after its
+        # result line: it changes nothing about the answer already given.
+        suggestion = prompt_suggestion_event(obj.get("suggestion"), st.turn_id)
+        return [suggestion] if suggestion else []
+    # ``tool_use_summary``: the CLI's own short title for the tool calls it just made.
+    summary = " ".join(str(obj.get("summary") or "").split())
+    ids = [str(i) for i in (obj.get("preceding_tool_use_ids") or []) if i]
+    if not summary or not ids:
+        return []
+    payload = {"turn_id": st.turn_id, "summary": summary[:200], "call_ids": ids}
+    return [make_event("tool_summary", payload)]
+
+
 def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
     """One Claude-shaped NDJSON object -> zero or more agent-chat events."""
     out: list[dict[str, Any]] = []
@@ -903,14 +922,8 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
         # and the thread notice says what happened next (``model_fallback``).
         return out
 
-    if kind == "tool_use_summary":
-        # The CLI's own short title for the tool calls it just made.
-        summary = " ".join(str(obj.get("summary") or "").split())
-        ids = [str(i) for i in (obj.get("preceding_tool_use_ids") or []) if i]
-        if not summary or not ids:
-            return []
-        payload = {"turn_id": st.turn_id, "summary": summary[:200], "call_ids": ids}
-        return [make_event("tool_summary", payload)]
+    if kind in _ASIDE_KINDS:
+        return _claude_aside_line(kind, obj, st)
 
     if kind == "rate_limit_event":
         # How much of the seat's plan is spent, from the provider's own

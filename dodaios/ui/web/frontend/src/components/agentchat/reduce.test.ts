@@ -743,3 +743,41 @@ describe("turn_resumed", () => {
   });
 });
 
+describe("the agent's suggested next message", () => {
+  it("is kept for the composer, also when it arrives after its turn finished", () => {
+    const tl = reduceEvents(EMPTY_TIMELINE, [
+      ev("user_message", { text: "rename foo" }),
+      ev("turn_started", { turn_id: "ps" }),
+      ev("assistant_text", { turn_id: "ps", text: "Renamed." }),
+      ev("turn_finished", { turn_id: "ps", status: "done" }),
+      ev("prompt_suggestion", { turn_id: "ps", text: " run the tests " }),
+    ]);
+    expect(tl.promptSuggestion).toBe("run the tests");
+    expect(tl.items.filter((item) => item.type === "turn")).toHaveLength(1);
+    expect(runningTurn(tl)).toBeNull();
+  });
+
+  it("opens no turn of its own and ignores an empty one", () => {
+    const tl = reduceEvents(EMPTY_TIMELINE, [
+      ev("prompt_suggestion", { turn_id: "gone", text: "commit this" }),
+      ev("prompt_suggestion", { turn_id: "gone", text: "  " }),
+    ]);
+    expect(tl.items).toEqual([]);
+    expect(tl.promptSuggestion).toBe("commit this");
+  });
+
+  it.each([
+    ["user_message", { text: "something else" }],
+    ["turn_started", { turn_id: "next" }],
+    ["assistant_text", { turn_id: "ps", text: "One more thing." }],
+    [CONVERSATION_CLEARED, {}],
+  ])("is gone once the conversation moves on (%s)", (kind, payload) => {
+    const offered = reduceEvents(EMPTY_TIMELINE, [
+      ev("turn_started", { turn_id: "ps" }),
+      ev("turn_finished", { turn_id: "ps", status: "done" }),
+      ev("prompt_suggestion", { turn_id: "ps", text: "run the tests" }),
+    ]);
+    expect(offered.promptSuggestion).toBe("run the tests");
+    expect(reduceEvent(offered, ev(kind, payload)).promptSuggestion).toBeUndefined();
+  });
+});

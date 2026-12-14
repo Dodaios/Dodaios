@@ -1240,6 +1240,7 @@
     "delivery_failed": "失败",
     "placeholder": "随便问点什么…",
     "placeholder_jarvis": "随便问点什么，输入 @ 提及，输入 / 执行操作",
+    "suggestion_hint": "按 →",
     "memories_used_one": "使用了 1 条记忆",
     "memories_used_many": "使用了 {n} 条记忆",
     "memories_used_none": "未使用记忆",
