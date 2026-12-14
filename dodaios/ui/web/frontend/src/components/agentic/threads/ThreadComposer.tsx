@@ -35,6 +35,8 @@ import {
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
 import { ComposerBrowserAnnotationsStrip, useComposerBrowserAnnotations } from "./ComposerBrowserAnnotationsStrip";
 import { ComposerFileCommentsStrip, useComposerFileComments } from "./ComposerFileCommentsStrip";
+import { ComposerDebugAttach, ComposerDebugStrip, useComposerDebugContext } from "./ComposerDebugStrip";
+import { formatDebugContextForPrompt, NO_DEBUG_ATTACHMENTS, useDebugContextStore, type DebugAttachment } from "../sidePanel/debug/debugContext";
 import { formatQuotedMessage, NO_QUOTES, useComposerQuotesStore, type ComposerQuote } from "./threadQuotes";
 import { formatFileCommentsForPrompt, NO_FILE_COMMENTS, useFileCommentsStore, type FileReviewComment } from "../sidePanel/file/fileComments";
 import {
@@ -74,6 +76,7 @@ interface SentMessage {
   quotes: ComposerQuote[];
   browserAnnotations: BrowserAnnotationBundle[];
   fileComments: FileReviewComment[];
+  debugContext: DebugAttachment[];
   files: HeldFiles;
   sentMs: number;
   /** The thread it went to; null when the send creates the thread. */
@@ -535,6 +538,7 @@ export function ThreadComposer({
     textareaRef.current?.focus();
   });
   const fileComments = useComposerFileComments(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
+  const debugContext = useComposerDebugContext(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
   const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
   const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
     surface: "agent",
@@ -620,10 +624,12 @@ export function ThreadComposer({
     sentQuotes: readonly ComposerQuote[] = [],
     sentAnnotations: readonly BrowserAnnotationBundle[] = [],
     sentFileComments: readonly FileReviewComment[] = [],
+    sentDebugContext: readonly DebugAttachment[] = [],
   ) => {
     if (sentQuotes.length > 0) useComposerQuotesStore.getState().restoreQuotes(key, sentQuotes);
     if (sentAnnotations.length > 0) useBrowserAnnotationsStore.getState().restoreBundles(key, sentAnnotations);
     if (sentFileComments.length > 0) useFileCommentsStore.getState().restoreComments(key, sentFileComments);
+    useDebugContextStore.getState().restore(key, sentDebugContext);
     if (!sentText) return;
     // The thread, file and PR links it was sent with stand as inline mentions again.
     const threadBack = linksToMentions(sentText, providerOfThread);
@@ -673,11 +679,12 @@ export function ThreadComposer({
     const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
     const pendingAnnotations = useBrowserAnnotationsStore.getState().byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS;
     const pendingFileComments = useFileCommentsStore.getState().byTarget[threadKey] ?? NO_FILE_COMMENTS;
-    if (!typedText && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && files.attachments.length === 0) return;
+    const pendingDebug = useDebugContextStore.getState().byTarget[threadKey] ?? NO_DEBUG_ATTACHMENTS;
+    if (!typedText && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && pendingDebug.length === 0 && files.attachments.length === 0) return;
     if (files.analyzing > 0 || starting) return;
     // "/clear" starts the thread's conversation over (the store and the
     // backend do it); a thread that does not exist yet has nothing to clear.
-    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && isClearCommand(typedText);
+    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && pendingDebug.length === 0 && isClearCommand(typedText);
     if (clears && !activeSessionId && !busy) {
       setValue("");
       setProblem("");
@@ -693,7 +700,8 @@ export function ThreadComposer({
     const takenQuotes = useComposerQuotesStore.getState().takeQuotes(key);
     const takenAnnotations = useBrowserAnnotationsStore.getState().takeBundles(key);
     const takenFileComments = useFileCommentsStore.getState().takeComments(key);
-    const text = formatBrowserAnnotationsForPrompt(takenAnnotations, formatFileCommentsForPrompt(takenFileComments, formatQuotedMessage(takenQuotes, typedText)));
+    const takenDebug = useDebugContextStore.getState().take(key);
+    const text = formatDebugContextForPrompt(takenDebug, formatBrowserAnnotationsForPrompt(takenAnnotations, formatFileCommentsForPrompt(takenFileComments, formatQuotedMessage(takenQuotes, typedText))));
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
@@ -706,23 +714,23 @@ export function ThreadComposer({
       // While it only waits on background tasks, the message reaches it now.
       releaseHeldFiles(held);
       const sent = await dispatch(text, attachments, undefined, free ? undefined : steers ? "after" : undefined);
-      if (!sent) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments);
+      if (!sent) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments, takenDebug);
       return;
     }
     if (clears) {
       // No message is written for it, so there is none to take back with Escape.
-      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments);
+      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments, takenDebug);
       return;
     }
     const before = chat.getState();
-    const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
+    const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, debugContext: takenDebug, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
     const sent = await dispatch(text, attachments, message);
     if (!sent) {
       // It never reached the agent: the words, quotes, annotations, and files come back, in
       // a new thread's draft and in an open thread alike.
       if (lastSent === message) lastSent = null;
-      giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments);
+      giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments, takenDebug);
       if (key === keyRef.current) files.restore(held);
       else releaseHeldFiles(held);
     }
@@ -736,12 +744,12 @@ export function ThreadComposer({
   recall.current = () => {
     const asked = lastSent && recallableItem(timeline, lastSent, activeSessionId, Date.now());
     if (!lastSent || !asked) return false;
-    const { text, quotes: recalledQuotes, browserAnnotations: recalledAnnotations, fileComments: recalledFileComments, files: held } = lastSent;
+    const { text, quotes: recalledQuotes, browserAnnotations: recalledAnnotations, fileComments: recalledFileComments, debugContext: recalledDebug, files: held } = lastSent;
     lastSent = null;
     setPaused(true);
     if (activeSessionId) useRecalledMessages.getState().hide(activeSessionId, asked.id);
     void chat.getState().cancel("thread-recall");
-    giveBack(threadKey, text, recalledQuotes, recalledAnnotations, recalledFileComments);
+    giveBack(threadKey, text, recalledQuotes, recalledAnnotations, recalledFileComments, recalledDebug);
     files.restore(held);
     textareaRef.current?.focus();
     return true;
@@ -789,7 +797,7 @@ export function ThreadComposer({
     rememberSeat(chat.getState().draft);
   };
 
-  const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
+  const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
 
   return <div className="selection-text-only mx-auto w-full max-w-[760px]">
@@ -821,6 +829,7 @@ export function ThreadComposer({
         onRemoveAnnotation={(bundleId, annotationId) => useBrowserAnnotationsStore.getState().removeAnnotation(threadKey, bundleId, annotationId)}
         className="px-3 pt-3 sm:px-4" />}
       {fileComments.length > 0 && <ComposerFileCommentsStrip comments={fileComments} onRemove={(id) => useFileCommentsStore.getState().removeComment(threadKey, id)} onClearAll={() => useFileCommentsStore.getState().clearTarget(threadKey)} className="px-3 pt-3 sm:px-4" />}
+      <ComposerDebugStrip threadKey={threadKey} items={debugContext} className="px-3 pt-3 sm:px-4" />
       {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(threadKey, id)} className="px-3 pt-3 sm:px-4" />}
       {(visibleAttachments.length > 0 || files.pending.length > 0 || visibleAnalyzing > 0) && <div className="px-3 pt-3 sm:px-4">
         <ChatAttachmentStrip attachments={visibleAttachments} pending={files.pending} analyzing={visibleAnalyzing}
@@ -880,6 +889,7 @@ export function ThreadComposer({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {!dictation.dictating && !dictation.finishing && handover}
+          <ComposerDebugAttach threadKey={threadKey} />
           <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
             onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} disabled={dictation.micHeld}
             startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />

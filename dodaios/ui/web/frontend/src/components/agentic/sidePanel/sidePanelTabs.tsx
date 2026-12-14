@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Activity, Bot, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
 import type { SidePanelTabId } from "@/store/ideSidePanel";
 
 // Every side-panel surface loads lazily in its own chunk so opening one tab
@@ -31,6 +31,9 @@ const SubscriptionsTab = lazy(() =>
 );
 const ResourcesTab = lazy(() =>
   import("./resources/ResourcesTab").then((module) => ({ default: module.ResourcesTab })),
+);
+const DebugTab = lazy(() =>
+  import("./debug/DebugTab").then((module) => ({ default: module.DebugTab })),
 );
 const FileTab = lazy(() =>
   import("./file/FileTab").then((module) => ({ default: module.FileTab })),
@@ -175,6 +178,19 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
         <ResourcesTab />
       </Suspense>
     ),
+  },
+  {
+    id: "debug",
+    labelKey: "ide_side_panel.tabs.debug",
+    shortcut: "D",
+    icon: Bug,
+    render: () => (
+      <Suspense fallback={null}>
+        <DebugTab />
+      </Suspense>
+    ),
+    // A program under the debugger keeps its place (frame, typed expression) across a tab switch.
+    keepAlive: true,
   },
   {
     id: "file",
