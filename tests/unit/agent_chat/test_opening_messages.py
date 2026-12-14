@@ -126,3 +126,16 @@ def test_first_display_respects_clear_size_and_private_turn_boundaries(store):
     store.append_event(sid, make_event("conversation_cleared", {}))
     store.append_event(sid, make_event("user_message", {"text": "new"}))
     assert _recent_frame(store, sid) == ""
+
+
+def test_legacy_voice_question_waits_for_the_annotated_home_history(store):
+    sid = populate(store, "jarvis")
+    store.append_event(sid, make_event("user_message", {"text": "spoken question"}))
+    store.append_event(sid, make_event("turn_started", {"turn_id": "v", "runner": "voice"}))
+    store.append_event(sid, make_event("assistant_text", {"text": "spoken reply", "turn_id": "v"}))
+    store.append_event(sid, make_event("turn_finished", {"turn_id": "v"}))
+    assert _recent_frame(store, sid) == ""
+    # No permanent suppression. The next unambiguous text window can be drawn.
+    for i in range(12):
+        store.append_event(sid, make_event("user_message", {"text": f"typed {i}"}))
+    assert "typed 11" in _recent_frame(store, sid)

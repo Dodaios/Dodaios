@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useLayoutEffect, useState, type RefObject } from "react";
+import { startTransition, useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
 const PAGE = 20;
@@ -11,7 +11,9 @@ export function useHistoryRows<T>(
   session: string | null,
   opening: boolean,
   column: RefObject<HTMLDivElement | null>,
+  atEnd: boolean,
 ) {
+  const anchor = useRef<{ row: Element; offset: number } | null>(null);
   const [range, setWindow] = useState({ session, count: PAGE });
   const count = range.session === session ? range.count : PAGE;
   const pending = rows.length > LARGE && count < rows.length;
@@ -20,23 +22,40 @@ export function useHistoryRows<T>(
   }, [pending, session]);
 
   useLayoutEffect(() => {
+    // The follow hook disables native overflow anchoring. When the reader has
+    // left the end, keep the same row at its current position during prepends.
+    const node = column.current;
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!atEnd && saved && node?.contains(saved.row)) {
+      const viewport = node.closest<HTMLElement>("[data-radix-scroll-area-viewport]");
+      if (viewport) {
+        const offset = saved.row.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        viewport.scrollTop += offset - saved.offset;
+      }
+    }
     if (!rows.length || opening || count === Infinity) return;
     if (!pending) {
       // A conversation growing live should never lose its first rows.
       setWindow({ session, count: Infinity });
       return;
     }
-    const node = column.current;
     node?.addEventListener("complete-chat-history", showAll);
-    const frame = requestAnimationFrame(() => startTransition(() => {
-      setWindow((before) => before.session === session && before.count === Infinity
-        ? before : { session, count: count + PAGE });
-    }));
+    const frame = requestAnimationFrame(() => {
+      const row = node?.firstElementChild;
+      if (!atEnd && node && row) {
+        anchor.current = { row, offset: row.getBoundingClientRect().top - node.getBoundingClientRect().top };
+      }
+      startTransition(() => {
+        setWindow((before) => before.session === session && before.count === Infinity
+          ? before : { session, count: count + PAGE });
+      });
+    });
     return () => {
       cancelAnimationFrame(frame);
       node?.removeEventListener("complete-chat-history", showAll);
     };
-  }, [column, count, opening, pending, rows.length, session, showAll]);
+  }, [atEnd, column, count, opening, pending, rows.length, session, showAll]);
 
   return { shown: pending ? rows.slice(-count) : rows, pending, showAll };
 }

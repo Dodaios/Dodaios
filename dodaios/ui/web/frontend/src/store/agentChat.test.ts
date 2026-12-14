@@ -1137,6 +1137,47 @@ describe("a thread read ahead opens painted", () => {
     expect(store.getState().timeline.lastSeq).toBe(3);
   });
 
+  it("never revives a cleared thread from an old speculative request or an inactive cache", async () => {
+    const row = session("closed-read", "agent");
+    const other = session("switched", "agent");
+    const { release } = heldRead(row, transcript);
+    const store = make("closed-read");
+    store.setState({ sessions: [row, other] });
+    store.getState().preloadSession(row.session_id);
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.open();
+    ws.frame({ type: "snapshot", session: row, events: transcript });
+    ws.frame({ type: "event", event: at(4, "conversation_cleared", {}) });
+    store.getState().openSession(other.session_id);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(4);
+    ScriptedSocket.last().frame({ type: "event", event: at(5, "conversation_cleared", {}) });
+    store.getState().disconnect();
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(5);
+    expect(store.getState().timeline.items.some(item => item.type === "user")).toBe(false);
+  });
+
+  it("never replaces a recent frame with a stale hover response", async () => {
+    const row = session("recent-wins", "agent");
+    const { release } = heldRead(row, transcript);
+    const store = make("recent-wins");
+    store.setState({ sessions: [row] });
+    store.getState().preloadSession(row.session_id);
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.open();
+    ws.frame({ type: "recent", events: [at(8, "user_message", { text: "latest" })] });
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().recent?.[0]).toMatchObject({ text: "latest" });
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    expect(ScriptedSocket.last()).toBe(ws);
+  });
+
   it("drops a read that lands after the socket's snapshot", async () => {
     const row = session("p-late", "agent");
     const { release } = heldRead(row, transcript.slice(0, 1));

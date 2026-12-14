@@ -470,6 +470,7 @@ export function createAgentChatStore(
   let selectionWrite: Promise<unknown> = Promise.resolve();
   let socket: WebSocket | null = null;
   let socketSession: string | null = null;
+  let receivedFrame = false;
   /** Cancels the reconnect waiting in the shared connect budget. */
   let cancelReconnect: (() => void) | null = null;
   /** Consecutive failed reconnects — the exponent under the jitter. */
@@ -579,6 +580,7 @@ export function createAgentChatStore(
       const replay = chatHistory(sessionId, afterSeq);
       const ws = new WebSocket(replay.url);
       socket = ws;
+      receivedFrame = false;
       armFrameWatchdog(ws, sessionId);
       ws.onopen = () => {
         if (socket !== ws) return;
@@ -590,7 +592,7 @@ export function createAgentChatStore(
       };
       ws.onmessage = (msg) => {
         if (socket !== ws) return;
-        // Every frame counts as life, pings included.
+        receivedFrame = true; // An older HTTP preload must never replace a socket frame.
         armFrameWatchdog(ws, sessionId);
         let page;
         try {
@@ -1141,11 +1143,9 @@ export function createAgentChatStore(
         if (prev.activeSessionId && prev.activeSessionId !== sessionId) {
           timelineCache.remember(prev.activeSessionId, prev.timeline);
         }
-        // The transcript this window already holds for the session: the one
-        // left behind on a switch, or the one still on screen when the same
-        // session opens again after its socket was dropped.
-        const known = timelineCache.get(sessionId)
-          ?? (prev.activeSessionId === sessionId ? prev.timeline : null);
+        // The current view owns newer events than any earlier cached visit.
+        const known = prev.activeSessionId === sessionId && !prev.opening ? prev.timeline : timelineCache.get(sessionId) ?? null;
+        timelineCache.delete(sessionId);
         const timeline = known ?? EMPTY_TIMELINE;
         const row = prev.sessions.find((s) => s.session_id === sessionId)
           ?? (prev.activeSession?.session_id === sessionId ? prev.activeSession : null);
@@ -1168,14 +1168,15 @@ export function createAgentChatStore(
         // Only what happened since the cached transcript; the snapshot folds
         // it on, and reads everything when the cache cannot be resumed.
         connect(sessionId, timeline.lastSeq);
-        const loading = known ? undefined : preloads.get(sessionId);
-        if (!loading) return;
+        const loading = preloads.get(sessionId);
+        preloads.delete(sessionId); // Only this open can consume the pending read.
+        if (known || !loading) return;
         // A small complete read may beat the socket. Only that read can
         // seed a reconnect cursor. Larger threads stay on the original socket.
         const socketAtOpen = socket;
         void loading.then((read) => {
           const st = get();
-          if (!read || st.activeSessionId !== sessionId || socket !== socketAtOpen) return;
+          if (!read || receivedFrame || st.activeSessionId !== sessionId || socket !== socketAtOpen) return;
           if (st.timeline.lastSeq > 0 || st.timeline.items.length > 0) return; // the snapshot was first
           set({ timeline: read, opening: false, activeSession: st.activeSession ? aligned(st.activeSession, read) : null });
           connect(sessionId, read.lastSeq);
@@ -1199,6 +1200,7 @@ export function createAgentChatStore(
           .catch(() => null);
         preloads.set(sessionId, loading);
         void loading.then((read) => {
+          if (preloads.get(sessionId) !== loading) return;
           preloads.delete(sessionId);
           // Opened meanwhile: the open takes it from here.
           if (read && get().activeSessionId !== sessionId) timelineCache.remember(sessionId, read);
@@ -1211,6 +1213,7 @@ export function createAgentChatStore(
         } catch (err) {
           set({ lastError: errorText(err) });
         }
+        preloads.delete(sessionId);
         timelineCache.delete(sessionId);
         patchQueues.delete(sessionId);
         patchRevisions.delete(sessionId);
@@ -1508,6 +1511,7 @@ export function createAgentChatStore(
 
       disconnect: () => {
         closeSocket();
+        preloads.clear();
         // A side column's store goes away with its column; it rejoins on its
         // next connect or list read if it is used again.
         leavePeers(peer);

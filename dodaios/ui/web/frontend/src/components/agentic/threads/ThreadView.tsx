@@ -559,11 +559,11 @@ export function ThreadView({ onScreen, column }: {
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} />} />
-          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          : <ThreadTimeline items={items} opening={visibleItems !== timeline.items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
-            forkDisabled={forkBusy} />}
+            forkDisabled={forkBusy || visibleItems !== timeline.items} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}

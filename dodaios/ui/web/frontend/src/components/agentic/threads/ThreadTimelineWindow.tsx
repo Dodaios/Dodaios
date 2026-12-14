@@ -29,6 +29,7 @@ const OPENING = Symbol("opening");
  */
 export function useThreadTimelineWindow<T>({
   items,
+  opening = false,
   sessionId,
   scroller,
   pinned,
@@ -37,6 +38,7 @@ export function useThreadTimelineWindow<T>({
   onResetAway,
 }: {
   items: readonly T[];
+  opening?: boolean;
   sessionId: string | null;
   scroller: RefObject<HTMLDivElement | null>;
   pinned: MutableRefObject<boolean>;
@@ -101,7 +103,9 @@ export function useThreadTimelineWindow<T>({
   }, [sessionId, hasItems, scroller]);
 
   useEffect(() => {
-    if (!fresh || !hasItems) return;
+    // An excerpt is already small. Keep the first full paint bounded too,
+    // instead of rendering the whole window when the snapshot catches up.
+    if (!fresh || !hasItems || opening) return;
     let cancelled = false;
     let frame: number | undefined;
     const schedule = () => {
@@ -114,7 +118,7 @@ export function useThreadTimelineWindow<T>({
       cancelled = true;
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [fresh, trimmed, sessionId, hasItems]);
+  }, [fresh, trimmed, sessionId, hasItems, opening]);
 
   useLayoutEffect(() => {
     const box = scroller.current;

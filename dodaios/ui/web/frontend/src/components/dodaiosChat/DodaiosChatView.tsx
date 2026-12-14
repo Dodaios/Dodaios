@@ -1,5 +1,5 @@
 import { visibleChatItems } from "@/store/chatHistory";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { PictureLayoutContext } from "@/components/agentchat/MediaPreview";
@@ -305,7 +305,7 @@ function DodaiosChatContent() {
   );
 
   const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
-  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef);
+  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd);
   const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
   const [focusSignal, setFocusSignal] = useState(0);
   const [reactions, setReactions] = useState<ReactionMap>(() => loadStoredReactions(activeSessionId));
@@ -348,6 +348,7 @@ function DodaiosChatContent() {
     [activeSessionId],
   );
 
+  const pendingJump = useRef<string | null>(null);
   const handleJumpToMessage = useCallback(
     (messageId: string) => {
       const container = columnRef.current;
@@ -361,6 +362,7 @@ function DodaiosChatContent() {
           break;
         }
       }
+      pendingJump.current = !target && opening ? messageId : null;
       if (!target) return;
       if (typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -370,8 +372,15 @@ function DodaiosChatContent() {
       target.classList.add("dodaios-reply-target-flash");
       window.setTimeout(() => target?.classList.remove("dodaios-reply-target-flash"), 1400);
     },
-    [columnRef, showAll],
+    [columnRef, opening, showAll],
   );
+
+  useEffect(() => {
+    const message = pendingJump.current;
+    if (opening || !message) return;
+    const frame = requestAnimationFrame(() => handleJumpToMessage(message));
+    return () => cancelAnimationFrame(frame);
+  }, [opening, handleJumpToMessage]);
 
   const actionsContext = useMemo(
     () => ({

@@ -86,12 +86,15 @@ class HistoryReader(ReadConnection):
     @staticmethod
     def _past(conn: sqlite3.Connection, session_id: str, limit: int) -> bool:
         # A covering index seek avoids touching even the first tool result.
-        return conn.execute(
-            "SELECT seq FROM agent_chat_events WHERE session_id = ? AND seq >= "
-            "(SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?) "
-            "ORDER BY seq LIMIT 1 OFFSET ?",
-            (session_id, session_id, limit),
-        ).fetchone() is not None
+        return (
+            conn.execute(
+                "SELECT seq FROM agent_chat_events WHERE session_id = ? AND seq >= "
+                "(SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?) "
+                "ORDER BY seq LIMIT 1 OFFSET ?",
+                (session_id, session_id, limit),
+            ).fetchone()
+            is not None
+        )
 
     def recent(self, session_id: str) -> list[sqlite3.Row]:
         """A small display-only text window while the full history is read.
@@ -122,8 +125,36 @@ class HistoryReader(ReadConnection):
                     remaining -= len(payload)
             finally:
                 cursor.close()
+            # Old voice imports lack the marker on their question and answer.
+            # Only the full home snapshot can match those to archived calls.
+            if rows and self._needs_archive(conn, session_id, rows[-1]["seq"]):
+                return []
         rows.reverse()
         return rows
+
+    @staticmethod
+    def _needs_archive(conn: sqlite3.Connection, sid: str, first: int) -> bool:
+        session = conn.execute(
+            "SELECT surface FROM agent_chat_sessions WHERE session_id = ?", (sid,)
+        ).fetchone()
+        if not session or session[0] != "jarvis":
+            return False
+        # The excerpt must stay cheap even across thousands of intervening tools.
+        if conn.execute(
+            "SELECT seq FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
+            "LIMIT 1 OFFSET 512",
+            (sid, first),
+        ).fetchone():
+            return True
+        return (
+            conn.execute(
+                "SELECT 1 FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
+                "AND kind = 'turn_started' AND CASE WHEN json_valid(payload) "
+                "THEN json_extract(payload, '$.runner') = 'voice' ELSE 1 END LIMIT 1",
+                (sid, first),
+            ).fetchone()
+            is not None
+        )
 
     def preload(self, session_id: str) -> list[sqlite3.Row] | None:
         """Accept only a complete small transcript for a speculative sidebar read.

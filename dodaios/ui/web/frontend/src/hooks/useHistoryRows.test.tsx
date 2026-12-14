@@ -4,10 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { completeChatHistory } from "@/lib/completeChatHistory";
 import { useHistoryRows } from "./useHistoryRows";
 
-function List({ total, id, opening = false }: { total: number; id: string; opening?: boolean }) {
+function List({ total, id, opening = false, atEnd = true }: { total: number; id: string; opening?: boolean; atEnd?: boolean }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const items = Array.from({ length: total }, (_, index) => id + index);
-  const { shown, pending } = useHistoryRows(items, id, opening, ref);
+  const { shown, pending } = useHistoryRows(items, id, opening, ref, atEnd);
   return <div ref={ref} data-history-pending={pending || undefined}>
     {shown.map(text => <span key={text}>{text}</span>)}
   </div>;
@@ -41,4 +41,23 @@ it("makes pending rows reachable synchronously and drops scheduled work on a swi
   expect(screen.queryByText("a249")).toBeNull();
   act(() => vi.advanceTimersToNextFrame());
   expect(screen.getByText("b0")).toBeTruthy();
+});
+
+it("preserves the detached reader's position during repeated prepends", () => {
+  const view = render(<div data-radix-scroll-area-viewport><List total={400} id="a" atEnd={false} /></div>);
+  const viewport = view.container.firstElementChild as HTMLElement;
+  viewport.scrollTop = 90;
+  const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const index = this.tagName === "SPAN" ? Array.from(this.parentElement!.children).indexOf(this) : 0;
+    return { top: index * 10 } as DOMRect;
+  });
+  try {
+    act(() => vi.advanceTimersToNextFrame());
+    expect(viewport.scrollTop).toBe(290);
+    viewport.scrollTop -= 50;
+    act(() => vi.advanceTimersToNextFrame());
+    expect(viewport.scrollTop).toBe(440);
+  } finally {
+    rect.mockRestore();
+  }
 });
