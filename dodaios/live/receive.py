@@ -40,6 +40,11 @@ async def receive_events(session: LiveVoiceSession) -> None:
     Final transcripts, delegation and recovery still observe earlier captions
     in order. Keep every incremental fragment and every output timing cue.
     """
+    # A running desktop can have prewarmed the session class before an update
+    # and import this pump for the first time afterwards. Keep its old timing
+    # hook and all fragments until the adapter declares snapshot support.
+    observe = getattr(session, "_observe_wire_event", session._note_startup_event)
+    input_snapshots = getattr(session, "input_snapshots", False)
     captions: asyncio.Queue[_Caption] = asyncio.Queue(maxsize=32)
     tail: _Caption | None = None
 
@@ -75,11 +80,11 @@ async def receive_events(session: LiveVoiceSession) -> None:
                 arrival.observe(event, before_read, time.monotonic())
                 if session._output_transport() == "timed_pcm":
                     session._playback_marker.observe(event)
-                session._observe_wire_event(event)
+                observe(event)
                 kind = event.get("type")
                 if kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
                     epoch = session._playback_epoch
-                    if (session.input_snapshots and kind == "session.input_transcript.delta"
+                    if (input_snapshots and kind == "session.input_transcript.delta"
                             and tail is not None
                             and tail.extend_input(event, epoch)):
                         continue

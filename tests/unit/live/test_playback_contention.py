@@ -168,12 +168,16 @@ def test_contiguous_frame_diagnostic_measures_wait_without_logging_content(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", [LiveVoiceSession, SubscriptionLiveVoiceSession])
-async def test_input_backlog_preserves_audio_interrupts_and_request_order(kind):
+async def test_input_backlog_preserves_audio_interrupts_and_request_order(kind, monkeypatch):
     """Block the real caption path while the next speaker packets arrive."""
     blocked, release, played, boundary = (asyncio.Event() for _ in range(4))
     frames = []
     wire = asyncio.Queue()
     snapshots = kind is SubscriptionLiveVoiceSession
+    if not snapshots:
+        # The desktop prewarmed the previous adapter before the new pump arrived.
+        monkeypatch.delattr(LiveVoiceSession, "input_snapshots")
+        monkeypatch.delattr(LiveVoiceSession, "_observe_wire_event")
 
     class SlowObserver:
         async def publish(self, event):
