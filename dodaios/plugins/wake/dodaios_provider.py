@@ -135,21 +135,29 @@ class Detector:
         if np.max(np.abs(pcm)) < 0.001:
             return 0.0
         score = predict(features(pcm), self.params)
-        if score >= self.threshold and not _has_voicing(pcm):
+        if score < self.threshold:
+            return score
+        if not _has_voicing(pcm):
             self.unvoiced_windows += 1
             return 0.0
-        if score >= self.threshold and self.reference and self.reference.matches(pcm):
+        echo = self.reference.matches(pcm) if self.reference else False
+        if echo:
             self.echo_windows += 1
+            self._hold_samples = WINDOW
             return 0.0
-        # Only probe plausible, faint matches. During playback require
-        # sustained voicing 12 dB above the usual floor. Hold across the
-        # overlapping windows of the same word, including catch-up batches.
-        if score >= self.threshold and self.output_active and not _has_voicing(pcm, floor=64):
-            if not self._hold_samples and self.output_active():
-                self._hold_samples = WINDOW
-            if self._hold_samples:
-                self.playback_windows += 1
-                return 0.0
+        # If the monitor is unavailable or still opening, a loud loopback
+        # can pass the same voicing test as speech. Fall back to the device
+        # meter for all candidates until there is enough audio to compare.
+        if (
+            not self._hold_samples
+            and self.output_active
+            and (echo is None or not _has_voicing(pcm, floor=64))
+            and self.output_active()
+        ):
+            self._hold_samples = WINDOW
+        if self._hold_samples:
+            self.playback_windows += 1
+            return 0.0
         return score
 
     def feed(self, pcm: bytes) -> list[float]:
