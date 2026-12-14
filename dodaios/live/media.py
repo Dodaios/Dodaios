@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -9,6 +10,41 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 if TYPE_CHECKING:
     from dodaios.live.session import LiveVoiceSession
+
+
+async def playback_changed(session: LiveVoiceSession, active: bool) -> None:
+    """Timestamp the device edge before waiting for a potentially slow observer."""
+    from dodaios.core.events import AudioOutFirst
+
+    first = active and not session.playback_active
+    ended = session.playback_active and not active
+    session.playback_active = active
+    session._speaking = active
+    if not active:
+        session._thinking = session._has_pending_work()
+    edge = AudioOutFirst(
+        source_layer="live.media", trace_id=session._indicator_trace_id,
+    ) if first else None
+    # The browser sends the edge before its next level sample. The previous
+    # sample's timer must not declare the stream idle during this dispatch.
+    previous = session._media_timeout
+    if previous is not None:
+        previous.cancel()
+    try:
+        await session._emit_indicator({"type": session.phase})
+        if ended and session._media_received:
+            from dodaios.audio import level_tap
+
+            level_tap.reset_playing()
+        if edge is not None and session._bus is not None and not session._closing:
+            # Keep publication after the speaking state, with the original time.
+            await session._bus.publish(edge)
+    finally:
+        if (previous is not None and session._media_timeout is previous
+                and not session._closing):
+            session._media_timeout = asyncio.get_running_loop().call_later(
+                1.5, session._expire_media_levels,
+            )
 
 
 async def handle_device_report(session: LiveVoiceSession, message: dict) -> bool:

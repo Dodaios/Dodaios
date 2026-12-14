@@ -47,6 +47,12 @@ async def receive_events(session: LiveVoiceSession) -> None:
                     arrival = AudioArrivalTiming()
                     continue
                 arrival.observe(event, before_read, time.monotonic())
+                snapshots = getattr(session, "_output_snapshots", None)
+                if snapshots is not None:
+                    queued = snapshots.offer(event, session._playback_epoch)
+                    if queued is None:
+                        continue
+                    event = queued
                 if session._output_transport() == "timed_pcm":
                     session._playback_marker.observe(event)
                 session._note_startup_event(event)
