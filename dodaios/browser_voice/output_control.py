@@ -21,6 +21,8 @@ class BrowserOutputControl:
         self._state = {"muted": volume <= 0, "volume": volume, "revision": 0}
         self._watching = False
         self._bus_captions = False
+        # Older clients still consume the final transcript on this socket.
+        self.transcript_via_events = False
 
     def snapshot(self) -> dict[str, Any]:
         getter = getattr(self._pipeline, "speaker_output_state", None)
@@ -60,7 +62,9 @@ class BrowserOutputControl:
         # neither cancelling it nor writing PCM concurrently is safe.
         if (
             self._bus_captions and message.get("type") == "transcript"
-            and message.get("is_final") is False and message.get("event_id")
+            and (message.get("is_final") is False
+                 or (self.transcript_via_events and message.get("is_final") is True))
+            and message.get("event_id")
             and "fragment" not in message and message.get("role") in {"user", "assistant"}
         ):
             return

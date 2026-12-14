@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -49,12 +48,12 @@ def call():
     session._ledger.close()
 
 
-async def test_browser_caption_mirror_cannot_hold_the_audio_writer(call):
+@pytest.mark.parametrize("via_events", [False, True])
+async def test_browser_caption_mirror_cannot_hold_the_audio_writer(call, via_events):
     session, frames, _ = call
     delivered = asyncio.Event()
-    final = asyncio.Event()
+    played = asyncio.Event()
     captions = []
-    starts = []
     writing = False
 
     async def record(event):
@@ -67,13 +66,11 @@ async def test_browser_caption_mirror_cannot_hold_the_audio_writer(call):
         writing = True
         try:
             frames.append(frame)
-            if frame["type"] == "transcript":
-                if frame["is_final"]:
-                    final.set()
-                else:
-                    await asyncio.sleep(1)
-            elif frame["type"] == "audio_timed":
-                starts.append(time.perf_counter())
+            if frame["type"] == "transcript" and (via_events or not frame["is_final"]):
+                # This write would occupy the only sender indefinitely.
+                await asyncio.Future()
+            elif frame["type"] == "audio_timed" and frame["start_ms"] == 40:
+                played.set()
             await asyncio.sleep(0)
         finally:
             writing = False
@@ -82,24 +79,29 @@ async def test_browser_caption_mirror_cannot_hold_the_audio_writer(call):
     output = BrowserOutputControl(
         bus=session._bus, pipeline=None, send_json=write, send_binary=write,
     )
+    output.transcript_via_events = via_events
     session._send_json = output.send_json
 
     class Wire(FakeSubscriptionSocket):
         async def recv(self):
-            if self.events and self.events[0].get("start_ms") in {20, 40}:
+            if self.events and self.events[0].get("start_ms") == 20:
                 await delivered.wait()
-                await asyncio.sleep(0.02)
             return await super().recv()
 
+    signal = base64.b64encode(b"\x00\x10" * 480).decode()
     pcm = [
-        {"type": "session.output_audio.delta", "delta": base64.b64encode(bytes(960)).decode(),
+        {"type": "session.output_audio.delta", "delta": signal,
          "start_ms": start, "end_ms": start + 20}
         for start in (0, 20, 40)
     ]
     wire = Wire([
-        pcm[0], {"type": "input_transcript.added", "item": {"text": "Read"}},
-        *pcm[1:],
+        pcm[0], {"type": "input_transcript.added", "item": {"text": "Read"},
+                 "start_ms": 0, "end_ms": 20},
+        pcm[1],
         {"type": "turn.done", "turn": {"role": "user", "transcript": "Read the note."}},
+        {"type": "output_transcript.added", "item": {"text": "OK"}, "start_ms": 40, "end_ms": 60},
+        {"type": "turn.done", "turn": {"role": "assistant", "transcript": "OK."}},
+        pcm[2],
     ])
     session._connection = OpenAISubscriptionLiveConnection(
         wire, session_id="rtc_test", answer_sdp=SDP,
@@ -108,17 +110,77 @@ async def test_browser_caption_mirror_cannot_hold_the_audio_writer(call):
     await session._transport_ready(SDP)
     task = asyncio.create_task(session._pump())
     try:
-        await asyncio.wait_for(final.wait(), 5)
-        assert len(starts) == 3
-        gap = max(b - a for a, b in zip(starts, starts[1:], strict=False))
-        print(f"Maximum local write-start gap: {gap * 1000:.1f} ms")
-        assert gap < 0.5
-        assert captions == ["Read", "Read the note."]
-        assert [f["text"] for f in frames if f["type"] == "transcript"] == ["Read the note."]
-        assert session._ledger.transcript(session.session_id)[0]["delta"] == "Read the note."
+        await asyncio.wait_for(played.wait(), 5)
+        assert captions == ["Read", "Read the note.", "OK", "OK."]
+        finals = ["Read the note.", "OK."]
+        assert [f["text"] for f in frames if f["type"] == "transcript"] == (
+            [] if via_events else finals
+        )
+        assert [f["delta"] for f in session._ledger.transcript(session.session_id)] == finals
+        assert [(f["type"], f["start_ms"]) for f in frames
+                if f["type"] in {"audio_timed", "speech_timing"}] == [
+            ("audio_timed", 0), ("audio_timed", 20), ("speech_timing", 40), ("audio_timed", 40),
+        ]
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        output.close()
+
+
+async def test_stop_cancels_blocked_caption_and_discards_queued_revisions(call):
+    session, frames, _ = call
+    blocked, cancelled, played = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    captions = []
+
+    async def record(event):
+        captions.append(event.text)
+        blocked.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cancelled.set()
+
+    async def write(frame):
+        frames.append(frame)
+        if frame["type"] == "audio_timed":
+            played.set()
+
+    session._bus.subscribe(VoiceTranscriptUpdated, record)
+    output = BrowserOutputControl(
+        bus=session._bus, pipeline=None, send_json=write, send_binary=write,
+    )
+    output.transcript_via_events = True
+    session._send_json = output.send_json
+
+    class Wire(FakeSubscriptionSocket):
+        async def recv(self):
+            if self.events and self.events[0].get("item", {}).get("text") == " the note":
+                await blocked.wait()
+            return await super().recv()
+
+    wire = Wire([
+        {"type": "input_transcript.added", "item": {"text": "Read"}},
+        {"type": "input_transcript.added", "item": {"text": " the note"}},
+        {"type": "session.output_audio.delta", "start_ms": 0, "end_ms": 20, "delta": "AQABAA=="},
+        {"type": "turn.done", "turn": {"role": "user", "transcript": "Read the note."}},
+    ])
+    session._connection = OpenAISubscriptionLiveConnection(
+        wire, session_id="rtc_test", answer_sdp=SDP,
+    )
+    await output.start()
+    await session._transport_ready(SDP)
+    session._pump_task = asyncio.create_task(session._pump())
+    try:
+        await asyncio.wait_for(played.wait(), 5)
+        await asyncio.wait_for(session.end(), 5)
+        await session.end()
+        assert session._pump_task.done() and cancelled.is_set()
+        assert captions == ["Read"] and wire.closed == 1
+        assert [f["type"] for f in wire.sent] == ["session.close"]
+        assert not any(f["type"] == "transcript" for f in frames)
+    finally:
+        session._pump_task.cancel()
+        await asyncio.gather(session._pump_task, return_exceptions=True)
         output.close()
 
 

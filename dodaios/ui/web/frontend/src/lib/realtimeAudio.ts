@@ -812,9 +812,9 @@ export class RealtimeAudioClient {
             type: "audio_start",
             sample_rate: this.ctx?.sampleRate ?? 48_000,
             capture_started_at_ms: this.captureStartedAtMs,
-            ...(this.webRtcOfferSdp
-              ? { webrtc_offer_sdp: this.webRtcOfferSdp }
-              : {}),
+            ...(this.webRtcOfferSdp ? { webrtc_offer_sdp: this.webRtcOfferSdp } : {}),
+            ...(this.options.browserAudio && !this.cb.onTranscript
+              ? { transcript_via_events: true } : {}),
           }),
         );
         this.markStartup("socket_open");

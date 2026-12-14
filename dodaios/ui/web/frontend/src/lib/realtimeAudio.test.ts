@@ -358,6 +358,7 @@ describe("realtime audio client", () => {
     expect(peer.addTrack.mock.calls[0][0]).toBe("buffered-track");
     peer.setRemoteDescription = vi.fn(async () => undefined);
     socket.open();
+    expect(JSON.parse(String(socket.sent[0])).transcript_via_events).toBe(true);
     socket.receive({ type: "audio_ready", sound_effects: true, requires_webrtc_answer: true, webrtc_answer_sdp: "answer" });
     await Promise.resolve();
     expect(gate.port.postMessage.mock.calls.some(([message]) => message.type === "start")).toBe(false);
@@ -512,7 +513,7 @@ describe("realtime audio client", () => {
   it("uses buffered RTP and forwards input levels before the media handshake completes", async () => {
     installVoiceBrowserFakes();
     vi.stubGlobal("Audio", class { play = async () => undefined; pause = () => undefined; });
-    const client = new RealtimeAudioClient({}, { browserAudio: true, requiresWebRtcOffer: true });
+    const client = new RealtimeAudioClient({ onTranscript: vi.fn() }, { browserAudio: true, requiresWebRtcOffer: true });
     const connecting = client.connect();
     await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     const socket = FakeWebSocket.instances[0];
@@ -522,6 +523,7 @@ describe("realtime audio client", () => {
     expect(peer.addTrack.mock.calls[0][0]).toBe("buffered-track");
     expect(gate.port.postMessage).not.toHaveBeenCalled();
     socket.open();
+    expect(JSON.parse(String(socket.sent[0])).transcript_via_events).toBeUndefined();
     expect(JSON.parse(String(socket.sent[0])).capture_started_at_ms).toBeGreaterThan(0);
     socket.receive({ type: "input_prefix", sample_rate: 48000, audio: "AQACAA==" });
     expect(gate.port.postMessage.mock.calls[0][0].type).toBe("prefix");
@@ -1096,6 +1098,7 @@ describe("realtime audio client", () => {
     const socket = FakeWebSocket.instances[0];
     socket.open();
     const start = JSON.parse(String(socket.sent[0])) as Record<string, unknown>;
+    expect(start.transcript_via_events).toBeUndefined();
     expect(start).toMatchObject({
       type: "audio_start",
       sample_rate: 48_000,

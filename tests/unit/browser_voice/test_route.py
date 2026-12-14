@@ -10,6 +10,7 @@ AudioWorklet are browser-only (slice 3).
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -20,14 +21,7 @@ import dodaios.realtime.offer_broker as offer_broker_mod
 from dodaios.browser_voice.route import browser_voice_ws, realtime_transport_ws
 from dodaios.core.bus import EventBus
 from dodaios.realtime.offer_broker import RealtimeTransportOfferBroker
-from dodaios.realtime.protocol import RealtimeEvent
-from dodaios.sessions.recorder import SessionRecorder
-from dodaios.sessions.store import SessionStore
 from dodaios.ui.web.missions_auth import register_token, revoke_token
-from tests.fakes.fake_realtime import (
-    FakeRealtimeProvider,
-    FakeRealtimeToolBridge,
-)
 
 _VALID_TOKEN = "registered-session-token"  # noqa: S105 -- synthetic test token
 _INVALID_TOKEN = "invalid-token"  # noqa: S105 -- synthetic test token
@@ -504,6 +498,40 @@ async def test_route_drops_stale_frames_when_provider_is_backpressured(
     assert len(session.audio) <= 3
     assert session.audio[-1] == bytes([9])
     assert session.ended
+
+
+@pytest.mark.parametrize(("preference", "with_bus", "mirror"), [
+    (True, True, False), (False, True, True), ("true", True, True), (True, False, True),
+])
+async def test_only_event_consumers_can_decline_the_final_caption(preference, with_bus, mirror):
+    class ReadySession(_RecSession):
+        async def handle_control(self, msg):
+            await super().handle_control(msg)
+            await self.send_json({"type": "audio_transport", "output_transport": "timed_pcm",
+                                  "webrtc_answer_sdp": "answer"})
+            await self.send_json({"type": "audio_ready", "output_transport": "timed_pcm",
+                                  "reuse_webrtc": True})
+            await self.send_json({"type": "transcript", "event_id": "id", "role": "user",
+                                  "is_final": True, "text": "Final."})
+            await self.send_json({"type": "audio_clear", "epoch": 1})
+
+    session = ReadySession()
+
+    def factory(**kwargs):
+        session.send_json = kwargs["send_json"]
+        return session
+
+    state = _state(session)
+    state.bus = EventBus() if with_bus else None
+    state.test_session_factory = factory
+    start = {"type": "audio_start", "transcript_via_events": preference}
+    ws = _FakeWS([{"type": "websocket.receive", "text": json.dumps(start)}], state=state)
+    await browser_voice_ws(ws)
+    assert session.ended and session.controls == [{"type": "audio_start"}]
+    assert [f["type"] for f in ws.sent_json] == [
+        "output_state", "audio_transport", "audio_ready",
+        *(["transcript"] if mirror else []), "audio_clear",
+    ]
 
 
 async def test_route_serves_a_config_without_any_voice_table():
