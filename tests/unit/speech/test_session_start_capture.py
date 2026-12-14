@@ -153,6 +153,53 @@ async def test_capture_precedes_listening_signal_and_preserves_startup_audio(
 
 
 @pytest.mark.asyncio
+async def test_browser_click_buffers_early_speech_and_keeps_connecting(monkeypatch) -> None:
+    pipe = _handoff_pipeline()
+    monkeypatch.setattr(pipe, "_gesture_activation_allowed", lambda: True)
+    monkeypatch.setattr(pipe, "_realtime_browser_audio", lambda *_: True)
+    buffer = pipeline_mod._SessionInputBuffer()
+    pipe._wake_handoff_buffer = buffer
+    pipe._wake_handoff_ready.set()
+    states = []
+    captured = []
+    ended = asyncio.Event()
+
+    async def publish(event):
+        if isinstance(event, VoiceSessionStarted):
+            states.append(event.connecting)
+            buffer.put(AudioChunk(pcm=b"word", sample_rate=16000, timestamp_ns=1))
+        if isinstance(event, VoiceSessionEnded):
+            ended.set()
+
+    async def transition(state):
+        states.append(state)
+
+    async def active(*, input_buffer):
+        await asyncio.sleep(0)
+        captured.append((await anext(input_buffer.stream())).pcm)
+        return HANGUP_TURN_COMPLETE
+
+    async def silent(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(pipe, "_publish_event", publish)
+    monkeypatch.setattr(pipe, "_transition", transition)
+    monkeypatch.setattr(pipe, "_active_session", active)
+    monkeypatch.setattr(pipe, "_play_earcon", silent)
+    pipe._explicit_call_pending = True
+    pipe._call_event.set()
+    task = asyncio.create_task(pipe._state_loop())
+    try:
+        await asyncio.wait_for(ended.wait(), 2)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert states[:2] == [True, "CONNECTING"]
+    assert "LISTENING" not in states
+    assert captured == [b"word"]
+
+
+@pytest.mark.asyncio
 async def test_replay_buffer_never_silently_drops_the_command_prefix() -> None:
     """Crossing the byte cap must fail honestly, not start from a tail frame."""
     buffer = pipeline_mod._SessionInputBuffer(max_buffer_bytes=4)  # noqa: SLF001

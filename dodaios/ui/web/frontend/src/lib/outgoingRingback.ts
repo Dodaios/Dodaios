@@ -8,11 +8,15 @@ export class OutgoingRingback {
   private source: AudioBufferSourceNode | null = null;
   private timer = 0;
   private started = false;
+  private readonly buffer: Promise<AudioBuffer | null>;
 
   constructor(private ctx: AudioContext) {
     this.mic = ctx.createGain();
     this.gain = ctx.createGain();
     this.gain.connect(ctx.destination);
+    // Fetch and decode while the microphone opens. Playback still requires
+    // an armed capture graph, a positive volume and enabled sound effects.
+    this.buffer = this.load();
   }
 
   setVolume(volume: number): void {
@@ -24,18 +28,21 @@ export class OutgoingRingback {
     }
     if (this.started) return;
     this.started = true;
-    this.timer = window.setTimeout(() => void this.load(), 250);
+    this.timer = window.setTimeout(() => {
+      void this.buffer.then(buffer => { if (buffer) void this.play(buffer); });
+    }, 250);
   }
 
-  private async load(): Promise<void> {
+  private async load(): Promise<AudioBuffer | null> {
     try {
       const response = await fetch(recording, { signal: this.abort.signal });
-      if (!response.ok) return;
-      const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer());
-      await this.play(buffer);
+      if (!response.ok || this.abort.signal.aborted) return null;
+      const bytes = await response.arrayBuffer();
+      return this.abort.signal.aborted ? null : await this.ctx.decodeAudioData(bytes);
     } catch {
       // A cancelled start or unavailable audio asset leaves the call usable.
       this.stop();
+      return null;
     }
   }
 

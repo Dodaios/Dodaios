@@ -10,6 +10,7 @@ import { OutgoingRingback } from "./outgoingRingback";
 import { playListeningCue } from "./listeningCue";
 import { MediaActivity, type MediaLevels } from "./mediaLevels";
 import { requestConnect } from "./connectBudget";
+import { takeHandoff } from "./voiceHandoff";
 import { mintWsTicket } from "./ws";
 import { BrowserSpeechFallback } from "./browserSpeechFallback";
 import { clearSpeechPlayback, setTimedSpeechSession } from "./speechPlayback";
@@ -114,11 +115,11 @@ export class RealtimeWebRtcTransport {
     private onStartupPhase?: (phase: string) => void,
   ) {}
 
-  async createOffer(stream?: MediaStream, startEventRequired = true, startBudgetMs = 25_000): Promise<string | null> {
+  async createOffer(stream?: MediaStream, startEventRequired = true, startBudgetMs = 25_000, preparedPeer?: RTCPeerConnection): Promise<string | null> {
     this.close();
-    if (typeof RTCPeerConnection !== "function") return null;
+    if (!preparedPeer && typeof RTCPeerConnection !== "function") return null;
 
-    const peer = new RTCPeerConnection();
+    const peer = preparedPeer ?? new RTCPeerConnection();
     this.peer = peer;
     this.onStartupPhase?.("peer_created");
     if (stream) {
@@ -612,11 +613,31 @@ export class RealtimeAudioClient {
       void micReady.then(stream => {
         if (localStartupAbort.signal.aborted) stream.getTracks().forEach(track => track.stop());
       }, () => undefined); // The awaited operation below reports permission errors.
-      const ticketReady = mintWsTicket();
+      const handoff = this.options.browserAudio ? takeHandoff(Boolean(this.options.requiresWebRtcOffer)) : null;
+      if (handoff?.peer) {
+        const peer = handoff.peer;
+        localStartupAbort.signal.addEventListener("abort", () => {
+          if (handoff.peer) peer.close();
+        }, { once: true });
+      }
+      const ticketReady = (handoff?.ticket ?? mintWsTicket()).then(ticket => {
+        markLocalStartup("ticket_ready");
+        return ticket;
+      });
       const turnReady = new Promise<void>((resolve) => {
-        const cancelTurn = requestConnect(resolve);
+        const cancelTurn = requestConnect(() => {
+          markLocalStartup("connect_permit");
+          resolve();
+        });
         localStartupAbort.signal.addEventListener("abort", cancelTurn, { once: true });
       });
+      if (this.options.ringbackVolume) {
+        try {
+          this.ringback = new OutgoingRingback(this.ctx);
+        } catch (error) {
+          console.debug("Outgoing ringback unavailable", error);
+        }
+      }
       this.markStartup("local_requests_dispatched");
       // Native destination/peer construction can block the main thread. Start
       // the independent device and network requests before entering that work.
@@ -636,7 +657,7 @@ export class RealtimeAudioClient {
         sdp: string | null;
         error: unknown | null;
       }> | null = this.options.requiresWebRtcOffer
-        ? this.webRtcTransport.createOffer(this.rtcInput?.stream, this.options.webRtcStartEventRequired, this.options.startBudgetMs).then(
+        ? this.webRtcTransport.createOffer(this.rtcInput?.stream, this.options.webRtcStartEventRequired, this.options.startBudgetMs, handoff?.peer).then(
             (sdp) => {
               if (sdp) markLocalStartup("offer_ready");
               return { sdp, error: null };
@@ -644,6 +665,7 @@ export class RealtimeAudioClient {
             (error: unknown) => ({ sdp: null, error }),
           )
         : null;
+      if (handoff) handoff.peer = undefined; // createOffer now owns cleanup.
       this.stream = await awaitMicrophone(micReady, localStartupAbort.signal);
       if (this.intentionalClose) throw new Error("Voice start cancelled");
       this.markStartup("microphone_ready");
@@ -651,9 +673,8 @@ export class RealtimeAudioClient {
       if (this.intentionalClose) throw new Error("Voice start cancelled");
       const setupMs = Math.round(performance.now() - setupStartedAt);
       let source: AudioNode = this.ctx.createMediaStreamSource(this.stream);
-      if (this.options.ringbackVolume) {
+      if (this.ringback && this.options.ringbackVolume) {
         try {
-          this.ringback = new OutgoingRingback(this.ctx);
           source.connect(this.ringback.mic);
           source = this.ringback.mic;
           this.ringback.setVolume(this.options.ringbackVolume);
@@ -744,10 +765,13 @@ export class RealtimeAudioClient {
       // The ticket was minted concurrently with the microphone setup above,
       // and the budget turn was queued there too, so both are (nearly) free
       // by now instead of two more serial waits on the wake path.
-      const ticket = await awaitLocalStartup(ticketReady, localStartupAbort.signal);
+      // A long permission prompt can outlive the one-use ticket.
+      const refresh = handoff && performance.now() >= handoff.expires;
+      const ticket = await awaitLocalStartup(refresh ? mintWsTicket() : ticketReady, localStartupAbort.signal);
       await awaitLocalStartup(turnReady, localStartupAbort.signal);
       console.info(`Voice start setup took ${setupMs} ms (mic/worklet/ticket).`);
       if (this.intentionalClose) throw new Error("Voice start cancelled");
+      this.markStartup("socket_requested");
       this.ws = new WebSocket(buildAudioSocketUrl(ticket));
       this.ws.binaryType = "arraybuffer";
       await this.waitUntilReady(this.ws);

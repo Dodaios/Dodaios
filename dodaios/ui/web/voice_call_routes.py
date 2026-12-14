@@ -34,7 +34,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from dodaios.ui.web.antigravity_voice import antigravity_voice_call
@@ -330,8 +330,19 @@ async def gemini_thinking_models() -> dict[str, Any]:
     return {"models": list(await client_models())}
 
 
+async def _warm_audio_route(app: Any) -> None:
+    """Load the lazy audio endpoint before the first local socket waits on it."""
+    for route in app.router.routes:
+        if getattr(route, "name", None) == "lazy:browser-voice":
+            try:
+                await route.ensure_materialized()
+            except Exception:  # broad-except: the real handshake can retry a cold route
+                log.debug("Voice route preparation failed", exc_info=True)
+            return
+
+
 @router.post("/warm")
-async def voice_warm(request: Request) -> dict[str, bool]:
+async def voice_warm(request: Request, background_tasks: BackgroundTasks) -> dict[str, bool]:
     """Warm what the next call needs; answers at once (issue #154).
 
     The composer calls this when the pointer reaches the call button. The
@@ -341,6 +352,8 @@ async def voice_warm(request: Request) -> dict[str, bool]:
     from dodaios.speech.call_warmup import call_warmer
 
     started = await call_warmer().kick(_pipeline(), _config(request))
+    if started:
+        background_tasks.add_task(_warm_audio_route, request.app)
     return {"warming": started}
 
 

@@ -137,11 +137,14 @@ class SessionLoopMixin(_HostBase):
                 # handoff never owns two native streams at once and retains all
                 # frames heard after the visible wake candidate.
                 async with self._capture_first_session_input() as input_buffer:
-                    # This event is the UI's authoritative "being listened to
-                    # now" signal. Capture is already armed before any
-                    # subscriber can reveal the listening bar.
+                    # Capture is armed. An outgoing browser call still has to
+                    # negotiate media before the bar can signal readiness.
+                    connecting = explicit_call and bool(
+                        getattr(self, "_session_browser_audio", False)
+                    )
                     await self._publish_event(
                         _pl.VoiceSessionStarted(
+                            connecting=connecting,
                             source_layer="speech.pipeline",
                             session_id=session_id,
                             wake_keyword=wake_keyword,
@@ -159,7 +162,12 @@ class SessionLoopMixin(_HostBase):
                         _pl.log.info("Voice session cancelled during startup.")
                     else:
                         _pl.log.info("Voice session accepted.")
-                        await self._set_turn_state(_pl.TurnTakingState.LISTENING)
+                        if connecting:
+                            # Capture owns the opening words. Only the browser's
+                            # ready edge may announce that the call is usable.
+                            await self._transition(_pl._REALTIME_CONNECTING_STATE)
+                        else:
+                            await self._set_turn_state(_pl.TurnTakingState.LISTENING)
                         # The selected engine confirms readiness with a brief
                         # non-speech cue. Never play the legacy spoken ACK or
                         # pause capture: the opening words are already buffered.

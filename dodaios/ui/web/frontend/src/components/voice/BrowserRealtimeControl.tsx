@@ -23,6 +23,7 @@ import {
 import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { setReloadHold } from "@/lib/reloadHold";
+import { discardHandoff, registerHandoffOwner } from "@/lib/voiceHandoff";
 import { registerRealtimeAudioPreparation } from "@/lib/realtimeAudioPreparation";
 import { cn } from "@/lib/utils";
 import {
@@ -220,6 +221,12 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       return registerRealtimeAudioPreparation();
     }
   }, [visible, realtimeAvailable, supportIssue, wakeOwner, controlOnly]);
+
+  useEffect(() => {
+    if (embedded && wakeOwner && browserAudio && realtimeAvailable && !supportIssue && state !== "connecting" && state !== "connected") {
+      return registerHandoffOwner(requiresWebRtcOffer);
+    }
+  }, [embedded, wakeOwner, browserAudio, realtimeAvailable, supportIssue, requiresWebRtcOffer, state]);
 
   const supportMessage = useCallback(
     (issue: BrowserRealtimeSupportIssue) =>
@@ -621,6 +628,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       // call. Legacy backends retain their existing uncorrelated stop behavior.
       if (requestId && requestId !== nativeRequestRef.current && requestId !== pendingStart.current?.requestId) return;
       pendingStart.current = null;
+      discardHandoff();
       void stop();
     }
   }, [lastBrowserVoiceEvent, browserAudio, wakeOwner, canStartInBackground, realtimeAvailable, start, stop, state, setVoice, t]);

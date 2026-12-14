@@ -15,7 +15,7 @@ BROWSER_PHASES = frozenset({
     "context_prepared", "context_created", "worklet_loaded", "context_running",
     "input_started", "input_caught_up", "first_output_packet",
     "local_requests_dispatched", "rtc_destination_begin", "rtc_destination_ready",
-    "peer_created", "offer_requested",
+    "peer_created", "offer_requested", "ticket_ready", "connect_permit", "socket_requested",
 })
 
 

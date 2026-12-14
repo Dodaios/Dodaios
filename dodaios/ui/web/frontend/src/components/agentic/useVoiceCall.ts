@@ -1,4 +1,5 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { discardHandoff, prepareHandoff } from "@/lib/voiceHandoff";
 import { useT } from "@/i18n";
 import { startBrowserVoiceCall, stopBrowserVoiceCall } from "@/lib/browserVoiceCall";
 import {
@@ -13,8 +14,8 @@ import { useHomeStore } from "@/store/home";
 
 /**
  * Whether the next voice-control press should end the current conversation.
- * Paused still belongs to the open call; connecting is kept separate so the
- * controls can stay disabled while the transport negotiates.
+ * Paused still belongs to the open call. Connecting stays distinct so a
+ * hangup remains available without announcing readiness.
  */
 export function isVoiceActive(state: VoiceState): boolean {
   return (
@@ -52,22 +53,26 @@ export function useVoiceCall() {
   const t = useT();
   const voiceState = (useEventStore((store) => store.voiceState) ?? "idle") as VoiceState;
   const pushToast = useEventStore((store) => store.pushToast);
+  const inFlight = useRef(false);
   const [requestBusy, setBusy] = useState(false);
   const selectionPending = useHomeStore((s) => s.voiceSelectionPending);
   const busy = requestBusy || selectionPending;
   const active = isVoiceActive(voiceState);
 
   const toggleCall = useCallback(async (binding?: VoiceCallBinding) => {
-    if (busy || voiceState === "connecting") return;
+    if (busy || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
-      if (active) {
+      if (active || voiceState === "connecting") {
+        discardHandoff();
         // A call this browser holds ends here; the host has nothing to hang up.
         if (!stopBrowserVoiceCall()) await requestVoiceHangup();
       } else {
         try {
           const { armed, reason } = await requestVoiceCall(binding);
-          if (!armed) {
+          if (armed) prepareHandoff();
+          else {
             const message = t(voiceStartRefusalKey(reason));
             if (reason === "busy") {
               // A session this window does not show as running can only be
@@ -97,6 +102,7 @@ export function useVoiceCall() {
     } catch (error) {
       pushToast("error", (error as Error).message);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }, [active, busy, pushToast, t, voiceState]);
