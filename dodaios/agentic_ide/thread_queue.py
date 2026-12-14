@@ -189,6 +189,7 @@ async def queue_thread_delivery(
         queued_attachments = [_picture_row(item) for item in prepared_images[1]] or None
 
     armed = asyncio.Event()
+    current_prompt = [prompt]
 
     def record_final(final: dict[str, Any]) -> None:
         if not armed.is_set():
@@ -196,18 +197,40 @@ async def queue_thread_delivery(
             return
         finish_queued_receipt(orchestrator.ledger, receipt_id, final)
 
+    def on_edit(new_text: str) -> None:
+        current_prompt[0] = new_text
+
+    def on_steer() -> None:
+        orchestrator._queued_threads.pop(receipt_id, None)
+        record_final(
+            {
+                "status": "accepted",
+                "submitted": True,
+                "input_written": True,
+                "completed": False,
+                "mid_turn": True,
+                "queued": True,
+                "target": target,
+                "request_id": request_id,
+                "trace_id": trace_id,
+                **_brief_receipt(decision),
+                "note": "Handed to the running turn; the agent takes it at its next step.",
+            }
+        )
+
     async def deliver() -> str:
         delivering = False
         try:
             await armed.wait()
             delivering = True
+            active_prompt = current_prompt[0]
             outcome = await orchestrator.threads.send(
                 session_id,
-                prompt,
+                active_prompt,
                 origin=origin,
                 images=images,
                 when_busy="refuse",
-                brief=brief,
+                brief=brief if active_prompt == prompt else None,
                 prepared_images=prepared_images,
                 _from_queue=True,
             )
@@ -289,7 +312,11 @@ async def queue_thread_delivery(
             prompt,
             deliver=deliver,
             on_drop=on_drop,
+            on_edit=on_edit,
+            on_steer=on_steer,
             attachments=queued_attachments,
+            persist=True,
+            front=interrupted,
         )
     except send_queue.QueueFull:  # returned as a structured refusal to the caller
         return {
@@ -316,9 +343,8 @@ async def queue_thread_delivery(
         **_brief_receipt(decision),
         "reason": (
             ("Stop was pressed but the turn had not ended yet. " if interrupted else "")
-            + "The thread is in a turn. The app holds the message and starts it as the "
-            "next turn as soon as the current turn ends. This request_id then reads the "
-            "delivery result. Do not resend; an app restart before delivery drops it "
-            "unsent (reported as expired)."
+            + "The thread is in a turn. The app holds the message in the thread's follow-up "
+            "queue and starts it as the next turn as soon as the current turn ends. This "
+            "request_id then reads the delivery result. Do not resend."
         ),
     }, armed
