@@ -42,6 +42,7 @@ _REAL_LIVE_LEDGER = LiveLedger
 _REAL_IDENTITY = _identity
 _STARTUP_CLOSE_SEND_TIMEOUT_S = 2.0
 _STARTUP_CLOSE_TIMEOUT_S = 5.0
+_RECOVERY_TIMEOUT_S = 60.0
 
 
 #: Smallest gap between two live snapshots of one streaming reasoning summary.
@@ -200,6 +201,9 @@ class LiveVoiceSession:
         self._recovering = False
         self._reconnect_attempts = 0
         self._resume_needs_input = False
+        self._recovery_deadline = 0.0
+        self._restored_at = 0.0
+        self._recovery_tries = 0
         self._base_session_config: dict = {}
         self._using_webrtc = False
         self._playback_epoch = 0
@@ -1406,9 +1410,11 @@ class LiveVoiceSession:
             if (
                 kind == "session.closed"
                 and not self._closing
-                and await self._wait_for_connection(session_expired=True)
+                and event.get("reason") in {"expired", "connection_lost"}
             ):
+                # Recovery can close the ledger. Record the last segment first.
                 await asyncio.to_thread(self._ledger.usage, self.session_id, seconds)
+                await self._wait_for_connection(session_expired=True)
                 return
             finalized = kind == "session.closed" and not self._had_unconfirmed_wire
             await asyncio.to_thread(
@@ -1657,6 +1663,7 @@ class LiveVoiceSession:
         safe, receipts = await asyncio.to_thread(self._ledger.recovery_state, self.session_id)
         if not safe:
             return False
+        outer_recovery = self._recovering
         self._recovering = True
         self._resume_needs_input = True
         self._tools.accepting = False
@@ -1665,8 +1672,9 @@ class LiveVoiceSession:
             for task in tuple(self._control_tasks):
                 task.cancel()
             await asyncio.gather(*self._control_tasks, return_exceptions=True)
-            await self._clear_playback()
-            await self._send_json({"type": "reconnecting", "attempt": self._reconnect_attempts})
+            if not outer_recovery:
+                await self._send_json({"type": "reconnecting", "attempt": self._reconnect_attempts})
+                await self._clear_playback()
             await self._connection.close()
             delay = random.uniform(0.1, min(4.0, 2**self._reconnect_attempts))  # noqa: S311
             await asyncio.sleep(delay)
@@ -1681,6 +1689,8 @@ class LiveVoiceSession:
             self._discard_audio_before = 0.0
             self._captions = {"user": "", "assistant": ""}
             self._resampler.reset()
+            if self._closing or self._closed.is_set():
+                return False
             await self._open_replacement(history)
             return True
         except asyncio.CancelledError:
@@ -1691,7 +1701,7 @@ class LiveVoiceSession:
             log.warning("Voice reconnection failed; no actions were replayed", exc_info=True)
             return False
         finally:
-            self._recovering = False
+            self._recovering = outer_recovery
 
     async def _ask_voice_hangup(self, question: str, *, language: str | None = None) -> None:
         await self._send_json({
@@ -1782,75 +1792,33 @@ class LiveVoiceSession:
         await self.end(reason="error")
 
     async def _wait_for_connection(self, *, session_expired: bool = False) -> bool:
-        """An upstream outage suspends the call; only its owner may hang up.
+        """Bound each outage, including sockets which immediately drop again."""
+        from dodaios.live.recovery import RECOVERY_ATTEMPTS, retry_connection
 
-        Reattach the same sideband even while tools run. New sessions still
-        use the existing receipt/approval guards and bounded creation budget.
-        Never re-read a dead socket, replay microphone audio or execute a tool
-        again merely because a network connection was interrupted.
-        """
-        from dodaios.live.recovery import connection_permit
-
-        attempt = 0
-        self._resume_needs_input = True
-        if self._tools is not None:
-            self._tools.accepting = False
-            self._tools._hangup_confirmation.reset()
-        try:
-            while not self._closing:
-                self._recovering = True
-                attempt += 1
-                await self._publish_phase("connecting")
-                await self._clear_playback()
-                await self._send_json({"type": "reconnecting", "attempt": attempt})
-                delay = random.uniform(0.5, min(30.0, 2 ** min(attempt, 5)))  # noqa: S311
-                await asyncio.sleep(delay)
-                if self._closing:
-                    return False
-                reattach = getattr(self._provider, "reattach_session", None)
-                if callable(reattach) and not session_expired:
-                    await connection_permit()
-                    try:
-                        replacement = await reattach(self._connection)
-                    except Exception as exc:
-                        if await self._stop_recovery_for_error(exc):
-                            return False
-                        log.warning(
-                            "Live sideband unavailable; keeping the call open", exc_info=True,
-                        )
-                        continue
-                    if replacement is not None:
-                        previous, self._connection = self._connection, replacement
-                        if self._closing:
-                            await replacement.close()
-                            return False
-                        try:
-                            await asyncio.wait_for(previous.close(), 2)
-                        except Exception:
-                            log.warning("Old Live sideband could not close promptly", exc_info=True)
-                        await self._send_json({
-                            "type": "audio_ready", "provider": self.active_provider,
-                            "model": self._active_model, "language": self._language,
-                            "output_sample_rate": 24000, "input_sample_rate": 24000,
-                            "continuous": True, "reconnected": True, "reuse_webrtc": True,
-                            "output_transport": self._output_transport(),
-                            "session_id": self.session_id,
-                            "input_muted": self._input_muted,
-                        })
-                        return True
-                    session_expired = True
-                # The old remote generation cannot finish after its session
-                # expired. Discard unexecuted call proposals, never running jobs.
-                self._responses.clear()
-                if await self._recover():
-                    return True
-                if self._recovery_exhausted():
-                    await self._abandon_lost_call()
-                    return False
-                log.info("Voice recovery is waiting for pending work or confirmed receipts")
+        if self._closing or self._ended or self._closed.is_set():
             return False
-        finally:
-            self._recovering = False
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        # A briefly reattached socket must not renew an outage indefinitely.
+        if not self._recovery_deadline or now - self._restored_at >= 10.0:
+            self._recovery_deadline = now + _RECOVERY_TIMEOUT_S
+            self._recovery_tries = 0
+        if now >= self._recovery_deadline or self._recovery_tries >= RECOVERY_ATTEMPTS:
+            await self._abandon_lost_call()
+            return False
+        try:
+            async with asyncio.timeout_at(self._recovery_deadline):
+                restored = await retry_connection(self, session_expired=session_expired)
+        except TimeoutError:
+            restored = False
+        if self._closing or self._closed.is_set():
+            return False
+        if not restored:
+            await self._abandon_lost_call()
+            return False
+        self._restored_at = loop.time()
+        await self._publish_phase()
+        return True
 
     async def _open_replacement(self, history: list[dict]) -> None:
         config = {**self._base_session_config, "input": history}

@@ -124,7 +124,7 @@ async def voice_state(request: Request) -> dict[str, Any]:
     sessions = active()
     if sessions:
         phase = getattr(sessions[0], "phase", "listening")
-        if phase not in {"speaking", "thinking", "listening"}:
+        if phase not in {"speaking", "thinking", "listening", "connecting"}:
             phase = "speaking" if sessions[0].playback_active else "listening"
         return {
             "available": True,

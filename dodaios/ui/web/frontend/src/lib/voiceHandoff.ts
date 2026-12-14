@@ -1,3 +1,4 @@
+import { requestConnect } from "./connectBudget";
 import { mintWsTicket } from "./ws";
 
 // One desktop window owns the next handoff. No SDP, microphone, socket or
@@ -50,7 +51,7 @@ export function prepareHandoff(): void {
   }
 }
 
-export function takeHandoff(needsPeer: boolean): Preparation | null {
+function takeHandoff(needsPeer: boolean): Preparation | null {
   const entry = pending;
   if (!entry) return null;
   if (performance.now() >= entry.expires) {
@@ -64,4 +65,28 @@ export function takeHandoff(needsPeer: boolean): Preparation | null {
     entry.peer = undefined;
   }
   return entry;
+}
+
+export function prepareLocalConnection(
+  browserAudio: boolean, needsPeer: boolean, signal: AbortSignal, markLocalStartup: (phase: string) => void,
+) {
+  const handoff = browserAudio ? takeHandoff(needsPeer) : null;
+  if (handoff?.peer) {
+    const peer = handoff.peer;
+    signal.addEventListener("abort", () => {
+      if (handoff.peer) peer.close();
+    }, { once: true });
+  }
+  const ticketReady = (handoff?.ticket ?? mintWsTicket()).then(ticket => {
+    markLocalStartup("ticket_ready");
+    return ticket;
+  });
+  const turnReady = new Promise<void>((resolve) => {
+    const cancelTurn = requestConnect(() => {
+      markLocalStartup("connect_permit");
+      resolve();
+    });
+    signal.addEventListener("abort", cancelTurn, { once: true });
+  });
+  return { handoff, ticketReady, turnReady };
 }

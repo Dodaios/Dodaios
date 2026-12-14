@@ -9,8 +9,7 @@ export { RealtimeStartError, realtimeStartFailure, type RealtimeStartFailure } f
 import { OutgoingRingback } from "./outgoingRingback";
 import { playListeningCue } from "./listeningCue";
 import { MediaActivity, type MediaLevels } from "./mediaLevels";
-import { requestConnect } from "./connectBudget";
-import { takeHandoff } from "./voiceHandoff";
+import { prepareLocalConnection } from "./voiceHandoff";
 import { mintWsTicket } from "./ws";
 import { BrowserSpeechFallback } from "./browserSpeechFallback";
 import { clearSpeechPlayback, setTimedSpeechSession } from "./speechPlayback";
@@ -613,24 +612,10 @@ export class RealtimeAudioClient {
       void micReady.then(stream => {
         if (localStartupAbort.signal.aborted) stream.getTracks().forEach(track => track.stop());
       }, () => undefined); // The awaited operation below reports permission errors.
-      const handoff = this.options.browserAudio ? takeHandoff(Boolean(this.options.requiresWebRtcOffer)) : null;
-      if (handoff?.peer) {
-        const peer = handoff.peer;
-        localStartupAbort.signal.addEventListener("abort", () => {
-          if (handoff.peer) peer.close();
-        }, { once: true });
-      }
-      const ticketReady = (handoff?.ticket ?? mintWsTicket()).then(ticket => {
-        markLocalStartup("ticket_ready");
-        return ticket;
-      });
-      const turnReady = new Promise<void>((resolve) => {
-        const cancelTurn = requestConnect(() => {
-          markLocalStartup("connect_permit");
-          resolve();
-        });
-        localStartupAbort.signal.addEventListener("abort", cancelTurn, { once: true });
-      });
+      const { handoff, ticketReady, turnReady } = prepareLocalConnection(
+        Boolean(this.options.browserAudio), Boolean(this.options.requiresWebRtcOffer),
+        localStartupAbort.signal, markLocalStartup,
+      );
       if (this.options.ringbackVolume) {
         try {
           this.ringback = new OutgoingRingback(this.ctx);

@@ -303,6 +303,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
     };
     let client: RealtimeAudioClient;
     let connected = false;
+    let recovering = false;
     const isCurrent = () =>
       connectionGenerationRef.current === generation && clientRef.current === client;
     const acknowledgeStartupFailure = () => {
@@ -358,7 +359,9 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
             (typeof payload.error === "string" ? payload.error.trim() : "") ||
               (typeof payload.reason === "string" ? payload.reason.trim() : ""),
           );
+          if (recovering && ["audio_clear", "tts_cancel", "turn_complete", "tts_end", "listening"].includes(status)) return;
           if (status === "audio_ready") {
+            recovering = false;
             connected = true;
             initialNativeStartPending.current = false;
             const provider =
@@ -416,6 +419,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
             // Release the microphone and return to idle.
             void stop();
           } else if (status === "reconnecting") {
+            recovering = true;
             setState("connecting");
             setVoice("connecting");
           } else if (status === "thinking") {
