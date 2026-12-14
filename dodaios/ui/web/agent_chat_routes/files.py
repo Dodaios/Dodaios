@@ -247,7 +247,7 @@ async def _name_model(svc: Any, session_id: str) -> None:
 
 async def _snapshot_events(
     ws: WebSocket, svc: Any, session: Any, after: int
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[list[dict[str, Any]], int] | None:
     """Cold coding threads can fold history privately until the final snapshot.
 
     Freeze the upper bound after subscribing. Concurrent events above it stay
@@ -259,7 +259,9 @@ async def _snapshot_events(
         while after < through:
             frame, after = await asyncio.to_thread(svc.store.snapshot_page, sid, after, through)
             if not frame:
-                break
+                # A clear or deletion invalidated our upper bound. Never let a
+                # partial conversation become a resumable snapshot.
+                return None
             await ws.send_text(frame)
         return [], after
     events = await asyncio.to_thread(svc.store.list_events, sid, after_seq=after)
@@ -305,7 +307,12 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        events, last_seq = await _snapshot_events(ws, svc, session, after)
+        snapshot_data = await _snapshot_events(ws, svc, session, after)
+        if snapshot_data is None:
+            await ws.close(code=1013, reason="history changed; reconnect")
+            return
+        events, last_seq = snapshot_data
+        del snapshot_data
         d = session.to_dict()
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)

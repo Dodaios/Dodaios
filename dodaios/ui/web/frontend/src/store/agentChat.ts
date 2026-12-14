@@ -1178,9 +1178,8 @@ export function createAgentChatStore(
         connect(sessionId, timeline.lastSeq);
         const loading = known ? undefined : preloads.get(sessionId);
         if (!loading) return;
-        // The thread is already being read over HTTP, which answers well
-        // before the socket's full first frame for a long one. Whichever
-        // lands first shows: a read that wins streams again from its end.
+        // A small complete read may beat the socket. Only that read can
+        // seed a reconnect cursor. Larger threads stay on the original socket.
         const socketAtOpen = socket;
         void loading.then((read) => {
           const st = get();

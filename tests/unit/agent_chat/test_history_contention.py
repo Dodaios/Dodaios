@@ -10,6 +10,7 @@ from contextlib import ExitStack
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
@@ -185,3 +186,32 @@ def test_history_page_uses_the_same_corrupt_payload_fallback_as_history(store):
     frame, seq = store.snapshot_page(sid, 0, 1)
     assert seq == 1
     assert json.loads(frame)["events"] == store.list_events(sid)
+
+
+def test_clear_between_pages_discards_the_incomplete_snapshot(store, monkeypatch):
+    svc = AgentChatService(store)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.agent_chat = svc
+    sid = _create(store).session_id
+    for _ in range(110):
+        store.append_event(sid, make_event("notice", {"text": "old"}))
+    original = store.snapshot_page
+
+    def clear_after_first(session_id, after, through):
+        page = original(session_id, after, through)
+        if not after:
+            store.append_event(session_id, make_event("conversation_cleared", {}))
+        return page
+
+    monkeypatch.setattr(store, "snapshot_page", clear_after_first)
+    path = f"/api/agent-chat/sessions/{sid}/ws"
+    with TestClient(app) as client:
+        with client.websocket_connect(path + "?pages=1") as ws:
+            assert ws.receive_json()["type"] == "history"
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 1013
+        with client.websocket_connect(path) as ws:
+            events = ws.receive_json()["events"]
+            assert [event["kind"] for event in events] == ["conversation_cleared"]
