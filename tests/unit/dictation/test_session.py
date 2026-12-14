@@ -298,6 +298,34 @@ async def test_button_forwards_first_frames_while_provider_is_blocked(
     assert sum(isinstance(e, DictationCompleted) for e in events) == 1
 
 
+async def test_stop_during_open_never_reports_ready_or_reads_late_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opening, resume, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class SlowMic(_Mic):
+        async def __aenter__(self) -> SlowMic:
+            opening.set()
+            await resume.wait()
+            return self
+
+        async def __aexit__(self, *_exc: object) -> bool:
+            closed.set()
+            return False
+
+    recognizer = _Recognizer("unexpected")
+    pipe, events = _pipeline(recognizer)
+    mic = SlowMic(_loud(1.0), asyncio.Event())
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **_: mic)
+    pipe._dictation_task = asyncio.create_task(pipe._dictation_session())
+    await asyncio.wait_for(opening.wait(), timeout=3)
+    assert pipe.stop_dictation()
+    resume.set()
+    await asyncio.wait_for(pipe._dictation_task, timeout=5)
+    assert closed.is_set() and recognizer.calls == 0
+    assert not any(isinstance(event, DictationCaptureReady) for event in events)
+
+
 async def test_a_recording_without_speech_is_empty_and_names_the_microphone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

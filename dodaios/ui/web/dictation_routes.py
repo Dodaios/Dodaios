@@ -614,7 +614,7 @@ def _capture_phase(pipeline: Any, *, active: bool) -> str:
     if callable(phase):
         try:
             return str(phase())
-        except Exception as exc:  # noqa: BLE001 - a status failure must not undo a start
+        except (RuntimeError, ValueError, TypeError, AttributeError) as exc:
             log.debug("dictation capture phase unavailable: %s", exc)
     return "recording" if active else "idle"
 
