@@ -75,6 +75,7 @@ class _SendState:
     routine_run: bool
     author: dict[str, str] | None
     background_result: bool
+    allow_paid_fallback: bool = False
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
     # The reservation: written once, by the reservation phase, never rebound afterwards.
@@ -247,6 +248,7 @@ class SendMixin(_HostBase):
         routine_run: bool = False,
         author: dict[str, str] | None = None,
         background_result: bool = False,
+        allow_paid_fallback: bool = False,
     ) -> str:
         """Persist the person's message and start the turn. Returns turn_id.
 
@@ -299,6 +301,7 @@ class SendMixin(_HostBase):
             routine_run,
             author,
             background_result,
+            allow_paid_fallback,
         )
         if await self._send_admit(st):
             return ""
@@ -825,10 +828,62 @@ class SendMixin(_HostBase):
             spill=st.session.surface == "jarvis",
         )
 
+    def _subscription_origin_runner(self, st: _SendState) -> str:
+        """Return the subscription runner this turn originated from, or ``""``."""
+        from dodaios.agent_chat.catalog import (
+            API_KEY_ACCOUNT,
+            SUBSCRIPTION_ACCOUNT,
+            provider_row,
+        )
+        from dodaios.agent_chat.model_fallback import is_subscription_runner
+
+        account_id = str(getattr(st.session, "account_id", "") or "").strip()
+        if account_id == API_KEY_ACCOUNT:
+            return ""
+        row = provider_row(st.session.provider)
+        if account_id == SUBSCRIPTION_ACCOUNT:
+            if row is not None and is_subscription_runner(row.runner):
+                return row.runner
+            return "claude-cli" if st.session.provider == "claude-api" else ""
+        for event in reversed(st.history):
+            if event.get("kind") != "turn_started":
+                continue
+            payload = event.get("payload") or {}
+            if str(payload.get("provider") or "") != st.session.provider:
+                break
+            prev_runner = str(payload.get("runner") or "")
+            return prev_runner if is_subscription_runner(prev_runner) else ""
+        return ""
+
+    async def _enforce_paid_fallback_guard(self, st: _SendState) -> None:
+        """Refuse silent fallback from a subscription seat to a meter-billed API."""
+        from dodaios.agent_chat.model_fallback import (
+            PaidFallbackBlockedError,
+            guard_paid_fallback,
+        )
+
+        origin_runner = self._subscription_origin_runner(st)
+        if not origin_runner:
+            return
+        try:
+            guard_paid_fallback(
+                origin_runner,
+                st.runner,
+                target_provider=st.session.provider,
+                allow_paid_fallback=st.allow_paid_fallback,
+            )
+        except PaidFallbackBlockedError as exc:
+            await self._emit(
+                st.session_id,
+                _s.make_event("notice", {**exc.to_notice(), "turn_id": st.turn_id}),
+            )
+            raise
+
     async def _send_announce_turn(self, st: _SendState) -> None:
         """Store the message (or its delivery) and announce that the turn started."""
         session_id = st.session_id
         st.runner = st.selected_runner or _s.session_runner(st.session)
+        await self._enforce_paid_fallback_guard(st)
         st.channel_style = ""
         if st.session.surface == "jarvis" and st.direct_user and st.incoming is None and st.text:
             st.prompt, st.display_text, st.channel_style = _with_phone_style(

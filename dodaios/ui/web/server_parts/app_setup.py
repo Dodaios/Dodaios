@@ -95,6 +95,7 @@ class AppSetupMixin(_HostBase):
         from ..board_routes import (
             router as board_router,
         )
+        from ..brain_fanout_routes import router as brain_fanout_router
         from ..browser_profile_routes import router as browser_profile_router
         from ..chat_library_routes import router as chat_library_router
         from ..chats_routes import router as chats_router
@@ -229,6 +230,7 @@ class AppSetupMixin(_HostBase):
         # cancellation busy-loop from inside the loop; see diagnostics_routes.
         app.include_router(diagnostics_router)
         app.include_router(provider_router)
+        app.include_router(brain_fanout_router)
         # Local voice card (setup, status, self-test) — ADR-0037.
         app.include_router(local_voice_router)
         app.include_router(live_router)

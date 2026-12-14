@@ -1369,6 +1369,25 @@ def match_log_recent(
     }
 
 
+@router.get("/usage", openapi_extra={"x-jarvis-readonly": True})
+def get_skill_usage(
+    days: int = 30,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Aggregate local skill invocation metrics over the last ``days`` days.
+
+    Synchronous and read-only (runs on FastAPI's threadpool). Declared BEFORE
+    ``/{name}`` so ``usage`` is never interpreted as a skill name.
+    """
+    from dodaios.skills.usage_ledger import get_usage_ledger
+
+    if not 1 <= days <= 365:
+        raise HTTPException(status_code=400, detail="days must be between 1 and 365")
+    if not 1 <= limit <= 200:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 200")
+    return get_usage_ledger().summary(days=days, limit=limit)
+
+
 @router.get("/{name}")
 def get_skill(name: str, request: Request) -> dict[str, Any]:
     reg = _require_registry(request)

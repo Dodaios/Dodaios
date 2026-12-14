@@ -7966,7 +7966,17 @@
       "rate": "{limit} is rate limited – continued on {model}",
       "exhausted": "Every model this thread can switch to is at its limit ({models}). Stopped.",
       "exhausted_until": "Every model this thread can switch to is at its limit ({models}). Stopped – the first one is free again {when}.",
-      "model_until": "{model} until {when}"
+      "model_until": "{model} until {when}",
+      "paid_blocked": "Fallback from subscription seat ({origin}) to meter-billed API ({target}) was blocked to prevent unexpected charges."
+    },
+    "smart_model": {
+      "label": "Smart model",
+      "intelligent": "Intelligent",
+      "balanced": "Balanced",
+      "fastest": "Fastest",
+      "intelligent_tip": "Pick the highest-capability model available for this provider.",
+      "balanced_tip": "Pick the best quality-to-speed model available for this provider.",
+      "fastest_tip": "Pick the fastest low-latency model available for this provider."
     },
     "worked": "Worked",
     "worked_for": "Worked for {duration}",

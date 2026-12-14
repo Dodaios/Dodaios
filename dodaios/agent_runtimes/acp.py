@@ -28,14 +28,18 @@ objects, cancellation, remote placement, rollover) in one place.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import hashlib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import make_event, plan_steps, plan_update_events
@@ -48,6 +52,7 @@ from dodaios.agent_chat.subagent_events import (
 )
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
 
@@ -1387,3 +1392,344 @@ def session_params(
 def frame_line(frame: dict[str, Any]) -> str:
     """One frame as the newline-terminated JSON line ACP expects on stdin."""
     return json.dumps(frame, ensure_ascii=False) + "\n"
+
+
+# ------------------------------------------------------- warm ACP process pool
+
+#: Default maximum number of warm ACP processes held concurrently.
+DEFAULT_WARM_ACP_MAX: Final[int] = 8
+#: Default idle eviction TTL (seconds) for warm ACP processes.
+DEFAULT_WARM_ACP_IDLE_TTL_S: Final[float] = 300.0
+#: Default timeout for the ACP ``initialize`` handshake on a fresh process.
+_WARM_HANDSHAKE_TIMEOUT_S: Final[float] = 30.0
+#: Grace period after closing stdin before killing a retiring warm process.
+_WARM_EXIT_GRACE_S: Final[float] = 2.0
+#: Maximum single JSON-RPC line length on warm ACP stdout pipes.
+_WARM_READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class WarmAcpKey:
+    """Identity of a warm ACP process slot; any change triggers a fresh respawn."""
+
+    runtime: str
+    cwd: str
+    account_id: str = ""
+    signature: str = ""
+
+    @classmethod
+    def make(
+        cls,
+        runtime: str,
+        cwd: Path | str,
+        *,
+        account_id: str = "",
+        signature_parts: tuple[Any, ...] = (),
+    ) -> WarmAcpKey:
+        norm_cwd = str(Path(cwd).expanduser().resolve())
+        digest = ""
+        if signature_parts:
+            blob = json.dumps(signature_parts, sort_keys=True, default=str, ensure_ascii=False)
+            digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
+        return cls(
+            runtime=(runtime or "").strip().lower(),
+            cwd=norm_cwd,
+            account_id=(account_id or "").strip(),
+            signature=digest,
+        )
+
+
+@dataclass(slots=True)
+class WarmAcpEntry:
+    """One live warm ACP subprocess held in :class:`_WarmAcpPool`."""
+
+    key: WarmAcpKey
+    proc: Any
+    initialized: dict[str, Any] = field(default_factory=dict)
+    acp_session: str = ""
+    created_at: float = 0.0
+    last_used: float = 0.0
+    in_use: bool = False
+    reuses: int = 0
+
+
+WarmSpawnFn = Callable[[list[str], str, dict[str, str]], Awaitable[Any]]
+
+
+async def _default_warm_spawn(argv: list[str], cwd: str, env: dict[str, str]) -> Any:
+    return await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=cwd,
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+        limit=_WARM_READLINE_LIMIT,
+    )
+
+
+async def _terminate_proc(proc: Any, *, exit_grace_s: float = _WARM_EXIT_GRACE_S) -> None:
+    """Close stdin cleanly, wait briefly, then kill if still running."""
+    stdin = getattr(proc, "stdin", None)
+    if getattr(proc, "returncode", None) is None and stdin is not None:
+        with contextlib.suppress(OSError, RuntimeError):
+            if not stdin.is_closing():
+                stdin.close()
+        with contextlib.suppress(TimeoutError, OSError, RuntimeError):
+            await asyncio.wait_for(proc.wait(), timeout=exit_grace_s)
+    if getattr(proc, "returncode", None) is None:
+        with contextlib.suppress(ProcessLookupError, OSError, RuntimeError):
+            proc.kill()
+        with contextlib.suppress(TimeoutError, ProcessLookupError, OSError, RuntimeError):
+            await asyncio.wait_for(proc.wait(), timeout=exit_grace_s)
+
+
+async def _handshake_proc(
+    proc: Any,
+    *,
+    client_version: str = "",
+    client_name: str = "dodaios",
+    timeout_s: float = _WARM_HANDSHAKE_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Run one ACP ``initialize`` round-trip over UTF-8 stdio."""
+    stdin = getattr(proc, "stdin", None)
+    stdout = getattr(proc, "stdout", None)
+    if stdin is None or stdout is None:
+        raise RuntimeError("Warm ACP process is missing stdio pipes.")
+    rid = "dodaios-warm-acp-init"
+    frame = frame_line(initialize_request(rid, client_version, client_name))
+    stdin.write(frame.encode("utf-8"))
+    drain = getattr(stdin, "drain", None)
+    if callable(drain):
+        await drain()
+    deadline = time.monotonic() + timeout_s
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Warm ACP initialize handshake timed out.")
+        raw = await asyncio.wait_for(stdout.readline(), timeout=remaining)
+        if not raw:
+            raise RuntimeError("Warm ACP process exited before answering initialize.")
+        try:
+            obj = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError as exc:
+            log.debug("warm acp: ignoring non-JSON stdout line during handshake (%s)", exc)
+            continue
+        if not isinstance(obj, dict) or str(obj.get("id")) != rid:
+            continue
+        if isinstance(obj.get("error"), dict):
+            msg = str(obj["error"].get("message") or "ACP initialize failed")
+            raise RuntimeError(msg)
+        result = obj.get("result")
+        return result if isinstance(result, dict) else {}
+
+
+class _WarmAcpPool:
+    """Bounded warm ACP process pool with idle TTL eviction and health checks.
+
+    Keeps initialized ACP processes (e.g. ``opencode acp`` or other ACP
+    runtimes) alive between consecutive turns for the same ``(runtime, cwd,
+    account_id, signature)``. Automatically evicts expired or dead processes
+    and respawns whenever a process exits or its working folder/account changes.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = DEFAULT_WARM_ACP_MAX,
+        idle_ttl_s: float = DEFAULT_WARM_ACP_IDLE_TTL_S,
+        handshake_timeout_s: float = _WARM_HANDSHAKE_TIMEOUT_S,
+        exit_grace_s: float = _WARM_EXIT_GRACE_S,
+        clock: Callable[[], float] = time.monotonic,
+        spawn_fn: WarmSpawnFn | None = None,
+    ) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be >= 1")
+        if idle_ttl_s <= 0:
+            raise ValueError("idle_ttl_s must be > 0")
+        self._max_entries = max_entries
+        self._idle_ttl_s = idle_ttl_s
+        self._handshake_timeout_s = handshake_timeout_s
+        self._exit_grace_s = exit_grace_s
+        self._clock = clock
+        self._spawn_fn: WarmSpawnFn = spawn_fn or _default_warm_spawn
+        self._entries: dict[WarmAcpKey, WarmAcpEntry] = {}
+        self._lock = asyncio.Lock()
+
+    def is_healthy(self, entry: WarmAcpEntry) -> bool:
+        """Return True when ``entry`` is alive, has open stdin, and is within TTL."""
+        if getattr(entry.proc, "returncode", None) is not None:
+            return False
+        stdin = getattr(entry.proc, "stdin", None)
+        if stdin is None:
+            return False
+        is_closing = getattr(stdin, "is_closing", None)
+        if callable(is_closing) and is_closing():
+            return False
+        if not entry.in_use and (self._clock() - entry.last_used) > self._idle_ttl_s:
+            return False
+        return True
+
+    def stats(self) -> dict[str, int]:
+        """Snapshot of current pool occupancy for diagnostics and tests."""
+        in_use = sum(1 for e in self._entries.values() if e.in_use)
+        return {
+            "total": len(self._entries),
+            "in_use": in_use,
+            "idle": len(self._entries) - in_use,
+            "max_entries": self._max_entries,
+        }
+
+    async def evict_idle(self) -> int:
+        """Retire all idle entries whose process exited or exceeded ``idle_ttl_s``."""
+        to_retire: list[WarmAcpEntry] = []
+        async with self._lock:
+            for key, entry in list(self._entries.items()):
+                if entry.in_use:
+                    continue
+                if not self.is_healthy(entry):
+                    self._entries.pop(key, None)
+                    to_retire.append(entry)
+        for entry in to_retire:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+        return len(to_retire)
+
+    async def acquire(
+        self,
+        key: WarmAcpKey,
+        *,
+        argv: list[str],
+        env: dict[str, str],
+        client_version: str = "",
+        client_name: str = "dodaios",
+    ) -> WarmAcpEntry:
+        """Return a healthy warm entry for ``key``, spawning one when needed."""
+        retired: list[WarmAcpEntry] = []
+        async with self._lock:
+            now = self._clock()
+            for existing_key, existing in list(self._entries.items()):
+                if not existing.in_use and not self.is_healthy(existing):
+                    self._entries.pop(existing_key, None)
+                    retired.append(existing)
+
+            cached = self._entries.get(key)
+            if cached is not None and not cached.in_use:
+                if self.is_healthy(cached):
+                    cached.in_use = True
+                    cached.last_used = now
+                    cached.reuses += 1
+                    reuse_entry: WarmAcpEntry | None = cached
+                else:
+                    self._entries.pop(key, None)
+                    retired.append(cached)
+                    reuse_entry = None
+            else:
+                reuse_entry = None
+
+            if reuse_entry is None:
+                while len(self._entries) >= self._max_entries:
+                    idle = [e for e in self._entries.values() if not e.in_use]
+                    if not idle:
+                        break
+                    oldest = min(idle, key=lambda e: e.last_used)
+                    self._entries.pop(oldest.key, None)
+                    retired.append(oldest)
+
+        for entry in retired:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+
+        if reuse_entry is not None:
+            return reuse_entry
+
+        proc = await self._spawn_fn(argv, key.cwd, dict(env))
+        try:
+            initialized = await _handshake_proc(
+                proc,
+                client_version=client_version,
+                client_name=client_name,
+                timeout_s=self._handshake_timeout_s,
+            )
+        except BaseException:
+            await _terminate_proc(proc, exit_grace_s=self._exit_grace_s)
+            raise
+
+        now = self._clock()
+        entry = WarmAcpEntry(
+            key=key,
+            proc=proc,
+            initialized=initialized,
+            created_at=now,
+            last_used=now,
+            in_use=True,
+            reuses=0,
+        )
+        async with self._lock:
+            if key not in self._entries and len(self._entries) < self._max_entries:
+                self._entries[key] = entry
+        return entry
+
+    async def release(
+        self,
+        entry: WarmAcpEntry,
+        *,
+        session_id: str = "",
+        healthy: bool = True,
+    ) -> None:
+        """Return ``entry`` to the idle pool, or terminate it if unhealthy."""
+        retire = False
+        async with self._lock:
+            entry.in_use = False
+            entry.last_used = self._clock()
+            if session_id:
+                entry.acp_session = session_id
+            if not healthy or not self.is_healthy(entry):
+                if self._entries.get(entry.key) is entry:
+                    self._entries.pop(entry.key, None)
+                retire = True
+            elif self._entries.get(entry.key) is not entry:
+                if len(self._entries) < self._max_entries:
+                    self._entries[entry.key] = entry
+                else:
+                    retire = True
+        if retire:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+
+    async def invalidate(self, key: WarmAcpKey) -> bool:
+        """Retire a single warm entry by key."""
+        async with self._lock:
+            entry = self._entries.pop(key, None)
+        if entry is None:
+            return False
+        await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+        return True
+
+    async def shutdown(self) -> None:
+        """Cleanly terminate every process in the pool."""
+        async with self._lock:
+            entries = list(self._entries.values())
+            self._entries.clear()
+        for entry in entries:
+            await _terminate_proc(entry.proc, exit_grace_s=self._exit_grace_s)
+
+
+WarmAcpPool = _WarmAcpPool
+
+_WARM_ACP_POOL: _WarmAcpPool | None = None
+
+
+def warm_acp_pool() -> _WarmAcpPool:
+    """Return the process-wide warm ACP pool (created lazily on first call)."""
+    global _WARM_ACP_POOL
+    if _WARM_ACP_POOL is None:
+        _WARM_ACP_POOL = _WarmAcpPool()
+    return _WARM_ACP_POOL
+
+
+async def shutdown_warm_acp_pool() -> None:
+    """Shut down the process-wide warm ACP pool if it was created."""
+    global _WARM_ACP_POOL
+    pool = _WARM_ACP_POOL
+    _WARM_ACP_POOL = None
+    if pool is not None:
+        await pool.shutdown()

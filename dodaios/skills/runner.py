@@ -312,7 +312,17 @@ class SkillRunner:
         ``TOOL:`` line is executed here. Jinja context matches :meth:`render`
         (``config``, time vars) plus the caller-supplied ``args``.
         """
-        return self.render(skill, extra_context=dict(args or {}))
+        from dodaios.skills.usage_ledger import record_skill_usage
+
+        t0 = time.monotonic()
+        rendered = self.render(skill, extra_context=dict(args or {}))
+        record_skill_usage(
+            skill.name,
+            surface=str((args or {}).get("_trigger", "brain")),
+            outcome="rendered",
+            duration_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return rendered
 
     # ------------------------------------------------------------------
     # Tool-Call-Extraction
@@ -520,6 +530,23 @@ class SkillRunner:
             duration_ms=int((time.monotonic() - t_start) * 1000),
         )
 
+    @staticmethod
+    def _record_usage(
+        skill_name: str,
+        *,
+        surface: str,
+        outcome: str,
+        duration_ms: int,
+    ) -> None:
+        from dodaios.skills.usage_ledger import record_skill_usage
+
+        record_skill_usage(
+            skill_name,
+            surface=surface,
+            outcome=outcome,
+            duration_ms=duration_ms,
+        )
+
     async def _execute_bound_tool(
         self,
         *,
@@ -595,11 +622,13 @@ class SkillRunner:
                     error=err,
                 )
             )
+            dur = int((time.monotonic() - t_start) * 1000)
+            self._record_usage(skill.name, surface=trigger_hint, outcome="error", duration_ms=dur)
             return SkillResult(
                 skill_name=skill.name,
                 success=False,
                 error=err,
-                duration_ms=int((time.monotonic() - t_start) * 1000),
+                duration_ms=dur,
             )
 
         render_ctx = self._build_render_context(skill, extra_context=args)
@@ -613,7 +642,7 @@ class SkillRunner:
         for idx, directive in enumerate(directives):
             tool_name = directive.name
             if directive.error is not None or directive.args_template is None:
-                return await self._fail_step_and_abort(
+                res = await self._fail_step_and_abort(
                     trace_id=trace_id,
                     skill=skill,
                     idx=idx,
@@ -624,12 +653,16 @@ class SkillRunner:
                     rendered=rendered,
                     t_start=t_start,
                 )
+                self._record_usage(
+                    skill.name, surface=trigger_hint, outcome="error", duration_ms=res.duration_ms
+                )
+                return res
 
             tool_args = self._render_args_tree(directive.args_template, render_ctx, skill.name)
             tool_obj = await self._resolve_tool(tool_name)
             allowed, reason = self._check_risk(skill, tool_name, tool_args, tool_obj=tool_obj)
             if not allowed:
-                return await self._fail_step_and_abort(
+                res = await self._fail_step_and_abort(
                     trace_id=trace_id,
                     skill=skill,
                     idx=idx,
@@ -640,6 +673,10 @@ class SkillRunner:
                     rendered=rendered,
                     t_start=t_start,
                 )
+                self._record_usage(
+                    skill.name, surface=trigger_hint, outcome="denied", duration_ms=res.duration_ms
+                )
+                return res
 
             if tool_obj is None:
                 unresolved_tools.append(tool_name)
@@ -715,6 +752,12 @@ class SkillRunner:
                     error=failure_error or "one or more steps failed",
                 )
             )
+        self._record_usage(
+            skill.name,
+            surface=trigger_hint,
+            outcome="ok" if overall_success else "error",
+            duration_ms=duration_ms,
+        )
         return SkillResult(
             skill_name=skill.name,
             success=overall_success,

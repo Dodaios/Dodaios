@@ -75,6 +75,7 @@ from dodaios.ui.web.agent_chat_routes.catalog import (  # noqa: E402,F401
     get_catalog,
     get_composer_tools,
     get_provider_health,
+    get_smart_model,
     get_typeahead,
 )
 from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401

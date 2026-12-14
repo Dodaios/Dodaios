@@ -37,6 +37,141 @@ log = logging.getLogger(__name__)
 NOTICE_KIND: Final[str] = "model_fallback"
 #: The thread notice that says every model of the chain is limited.
 EXHAUSTED_KIND: Final[str] = "model_fallback_exhausted"
+#: The thread notice that says silent fallback from a subscription runner to a
+#: meter-billed API provider was refused.
+PAID_FALLBACK_BLOCKED_KIND: Final[str] = "paid_fallback_blocked"
+
+#: Coding-CLI runners backed by a flat-rate subscription or seat login rather
+#: than per-token API key billing.
+SUBSCRIPTION_RUNNERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex-cli",
+        "agy-cli",
+        "grok-cli",
+        "kimi-cli",
+        "glm-cli",
+        "cursor-cli",
+        "devin-cli",
+        "devin-cloud-cli",
+    }
+)
+
+#: Runners that bill per-token API keys unless pointed at a keyless local server.
+PAID_API_RUNNERS: Final[frozenset[str]] = frozenset({"api", "brain"})
+
+#: Keyless local-hardware providers that never meter-bill a paid API key.
+KEYLESS_LOCAL_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {
+        "ollama",
+        "local-openai",
+        "local",
+        "llamacpp",
+        "llama-cpp",
+        "lmstudio",
+        "vllm",
+    }
+)
+
+
+class PaidFallbackBlockedError(RuntimeError):
+    """Raised when a subscription-backed turn refuses silent fallback to a paid API."""
+
+    def __init__(
+        self,
+        *,
+        origin_runner: str,
+        target_runner: str,
+        target_provider: str = "",
+        reason: str = "",
+    ) -> None:
+        self.origin_runner = origin_runner
+        self.target_runner = target_runner
+        self.target_provider = target_provider
+        target = target_provider or target_runner
+        self.reason = reason or (
+            f"Refused silent fallback from subscription runner {origin_runner!r} "
+            f"to meter-billed API target {target!r}. Pass allow_paid_fallback=True "
+            "or explicitly switch the session to API-key mode to authorize paid usage."
+        )
+        super().__init__(self.reason)
+
+    def to_notice(self) -> dict[str, Any]:
+        return paid_fallback_blocked_notice(
+            self.origin_runner,
+            self.target_runner,
+            target_provider=self.target_provider,
+            reason=self.reason,
+        )
+
+
+def is_subscription_runner(runner: str | None) -> bool:
+    """Return True when ``runner`` is a subscription-backed CLI runner."""
+    return (runner or "").strip().lower() in SUBSCRIPTION_RUNNERS
+
+
+def is_paid_api_target(target_runner: str | None, target_provider: str = "") -> bool:
+    """Return True when ``(target_runner, target_provider)`` bills a paid API key."""
+    runner_key = (target_runner or "").strip().lower()
+    provider_key = (target_provider or "").strip().lower()
+    if provider_key in KEYLESS_LOCAL_PROVIDERS:
+        return False
+    if runner_key in PAID_API_RUNNERS:
+        return True
+    if not runner_key and provider_key:
+        from dodaios.agent_chat.catalog import provider_row
+
+        row = provider_row(provider_key)
+        if row is not None:
+            return row.runner == "api" and not row.keyless
+    return False
+
+
+def paid_fallback_blocked_notice(
+    origin_runner: str,
+    target_runner: str,
+    *,
+    target_provider: str = "",
+    reason: str = "",
+) -> dict[str, Any]:
+    """Structured thread notice emitted when paid API fallback is blocked."""
+    target = target_provider or target_runner
+    text = reason or (
+        f"Fallback from subscription seat ({origin_runner}) to meter-billed API "
+        f"({target}) was blocked to prevent unexpected charges."
+    )
+    return {
+        "kind": PAID_FALLBACK_BLOCKED_KIND,
+        "text": text,
+        "origin_runner": origin_runner,
+        "target_runner": target_runner,
+        "target_provider": target_provider,
+    }
+
+
+def guard_paid_fallback(
+    origin_runner: str,
+    target_runner: str,
+    *,
+    target_provider: str = "",
+    allow_paid_fallback: bool = False,
+) -> None:
+    """Block silent fallback from a subscription runner to a paid API target.
+
+    Raises :class:`PaidFallbackBlockedError` unless ``allow_paid_fallback`` is
+    explicitly ``True``. Same-runner subscription fallbacks and keyless local
+    providers are always permitted.
+    """
+    if allow_paid_fallback:
+        return
+    if is_subscription_runner(origin_runner) and is_paid_api_target(
+        target_runner, target_provider
+    ):
+        raise PaidFallbackBlockedError(
+            origin_runner=origin_runner,
+            target_runner=target_runner,
+            target_provider=target_provider,
+        )
 
 #: Each CLI's fallback chain, most preferred first. A thread on a model of
 #: the chain moves down it, to the next one that is not limited, never up to
@@ -569,6 +704,9 @@ def candidates(
     tried: set[str] | frozenset[str] = frozenset(),
     seat: str = "",
     chain: tuple[str, ...] | None = None,
+    target_runner: str | None = None,
+    target_provider: str = "",
+    allow_paid_fallback: bool = False,
 ) -> list[str]:
     """The models a limited thread may move to, in the order to try them.
 
@@ -577,8 +715,16 @@ def candidates(
     model outside the chain tries the chain from the top. Never the current
     model, one tried this turn, one of the family the limit names (a "Fable
     limit" spends every Fable model), or one still known to be out on this
-    seat.
+    seat. Refuses silent fallback from a subscription runner to a meter-billed
+    API target unless ``allow_paid_fallback=True``.
     """
+    effective_target = target_runner if target_runner is not None else runner
+    guard_paid_fallback(
+        runner,
+        effective_target,
+        target_provider=target_provider,
+        allow_paid_fallback=allow_paid_fallback,
+    )
     order = chain_for(runner) if chain is None else chain
     at = _position(order, current)
     if at is not None:
@@ -752,9 +898,14 @@ __all__ = [
     "CONTINUE_PROMPT",
     "DEFAULT_CHAINS",
     "EXHAUSTED_KIND",
+    "KEYLESS_LOCAL_PROVIDERS",
     "NOTICE_KIND",
+    "PAID_API_RUNNERS",
+    "PAID_FALLBACK_BLOCKED_KIND",
+    "SUBSCRIPTION_RUNNERS",
     "LimitHit",
     "LimitSignal",
+    "PaidFallbackBlockedError",
     "Spent",
     "by_peer_tier",
     "candidates",
@@ -765,6 +916,9 @@ __all__ = [
     "exhausted_error",
     "exhausted_notice",
     "family_of",
+    "guard_paid_fallback",
+    "is_paid_api_target",
+    "is_subscription_runner",
     "limit_from_acp_error",
     "limit_from_agy_result",
     "limit_from_claude_line",
@@ -774,6 +928,7 @@ __all__ = [
     "model_label",
     "model_unusable",
     "note_limited",
+    "paid_fallback_blocked_notice",
     "parse_reset",
     "report_line",
     "reset",

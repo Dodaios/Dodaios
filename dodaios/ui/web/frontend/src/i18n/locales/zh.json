@@ -7966,7 +7966,17 @@
       "rate": "{limit} 正被限速 – 已改用 {model} 继续",
       "exhausted": "此线程可切换的所有模型都已达上限（{models}）。已停止。",
       "exhausted_until": "此线程可切换的所有模型都已达上限（{models}）。已停止 – 最早 {when} 恢复。",
-      "model_until": "{model}（{when} 恢复）"
+      "model_until": "{model}（{when} 恢复）",
+      "paid_blocked": "已阻止从订阅席位（{origin}）静默回退到按量计费 API（{target}），以防产生意外费用。"
+    },
+    "smart_model": {
+      "label": "智能模型选择",
+      "intelligent": "最强推理",
+      "balanced": "均衡",
+      "fastest": "最快响应",
+      "intelligent_tip": "为当前提供商选择能力最强的可用模型。",
+      "balanced_tip": "为当前提供商选择质量与速度最均衡的可用模型。",
+      "fastest_tip": "为当前提供商选择延迟最低、响应最快的可用模型。"
     },
     "worked": "已工作",
     "worked_for": "已工作 {duration}",

@@ -7966,7 +7966,17 @@
       "rate": "{limit} está limitado por frecuencia – continúa con {model}",
       "exhausted": "Todos los modelos a los que este hilo puede cambiar están en su límite ({models}). Detenido.",
       "exhausted_until": "Todos los modelos a los que este hilo puede cambiar están en su límite ({models}). Detenido – el primero vuelve a estar libre {when}.",
-      "model_until": "{model} hasta {when}"
+      "model_until": "{model} hasta {when}",
+      "paid_blocked": "Se bloqueó el cambio del asiento de suscripción ({origin}) a una API de pago por uso ({target}) para evitar cargos inesperados."
+    },
+    "smart_model": {
+      "label": "Modelo inteligente",
+      "intelligent": "Inteligente",
+      "balanced": "Equilibrado",
+      "fastest": "Más rápido",
+      "intelligent_tip": "Elige el modelo más capaz disponible para este proveedor.",
+      "balanced_tip": "Elige el mejor equilibrio entre calidad y velocidad para este proveedor.",
+      "fastest_tip": "Elige el modelo más rápido y de menor latencia para este proveedor."
     },
     "worked": "Trabajó",
     "worked_for": "Trabajó durante {duration}",

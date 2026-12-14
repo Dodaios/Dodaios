@@ -55,6 +55,7 @@ __all__ = [
     "SeatFailure",
     "SeatHealth",
     "SeatVerdict",
+    "allows_fallback_transition",
     "classify_seat_failure",
     "get_seat_health",
     "parse_reset_time",
@@ -723,3 +724,68 @@ def wait_out_cooling_seats(
         code="seat_cooldown",
         provider=first.provider,
     )
+
+
+_SUBSCRIPTION_SEAT_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex",
+        "openai-codex",
+        "codex-subscription",
+        "claude-subscription",
+        "antigravity",
+        "grok-build",
+        "devin",
+        "devin-cloud",
+        "kimi",
+        "glm",
+        "cursor",
+    }
+)
+_SUBSCRIPTION_SEAT_RUNNERS: Final[frozenset[str]] = frozenset(
+    {
+        "claude-cli",
+        "codex-cli",
+        "agy-cli",
+        "grok-cli",
+        "kimi-cli",
+        "glm-cli",
+        "cursor-cli",
+        "devin-cli",
+        "devin-cloud-cli",
+    }
+)
+_LOCAL_SEAT_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {"ollama", "local-openai", "local", "llamacpp", "llama-cpp", "lmstudio", "vllm"}
+)
+
+
+def allows_fallback_transition(
+    origin_provider: str | None,
+    target_provider: str | None,
+    *,
+    origin_runner: str = "",
+    target_runner: str = "",
+    allow_paid_fallback: bool = False,
+) -> bool:
+    """Whether fallback from ``origin`` to ``target`` respects the no-paid-API guard.
+
+    Turns originating on a subscription-backed runner/seat never silently fall
+    back to a meter-billed API provider unless ``allow_paid_fallback=True``.
+    """
+    if allow_paid_fallback:
+        return True
+    orig_prov = str(origin_provider or "").strip().casefold()
+    tgt_prov = str(target_provider or "").strip().casefold()
+    orig_run = str(origin_runner or "").strip().casefold()
+    tgt_run = str(target_runner or "").strip().casefold()
+    from_subscription = (
+        orig_run in _SUBSCRIPTION_SEAT_RUNNERS or orig_prov in _SUBSCRIPTION_SEAT_PROVIDERS
+    )
+    if not from_subscription:
+        return True
+    if tgt_prov in _LOCAL_SEAT_PROVIDERS or tgt_run in _SUBSCRIPTION_SEAT_RUNNERS:
+        return True
+    if tgt_run in {"api", "brain"}:
+        return False
+    return tgt_prov in _SUBSCRIPTION_SEAT_PROVIDERS or not tgt_prov

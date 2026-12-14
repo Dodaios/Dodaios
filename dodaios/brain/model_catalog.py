@@ -1734,6 +1734,13 @@ class ModelCatalog:
         aliases = {model, f"{model}:latest"} if provider == "ollama" else {model}
         return next((item for item in entry[1] if item.id in aliases), None)
 
+    def cached_models(self, provider: str) -> tuple[ModelInfo, ...]:
+        """Return cached brain-usable models for ``provider`` without network I/O."""
+        entry = self._cache.get(provider)
+        if entry is None:
+            return ()
+        return self._present(provider, list(entry[1]))
+
     async def invalidate(self, provider: str) -> None:
         """Forget a previous endpoint's models and failed-fetch cooldown."""
         async with self._lock:

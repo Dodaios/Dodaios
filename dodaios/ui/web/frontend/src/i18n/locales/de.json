@@ -7966,7 +7966,17 @@
       "rate": "{limit} ist gerade gedrosselt – weiter mit {model}",
       "exhausted": "Alle Modelle, auf die dieser Thread wechseln kann, sind am Limit ({models}). Angehalten.",
       "exhausted_until": "Alle Modelle, auf die dieser Thread wechseln kann, sind am Limit ({models}). Angehalten – das erste ist wieder frei {when}.",
-      "model_until": "{model} bis {when}"
+      "model_until": "{model} bis {when}",
+      "paid_blocked": "Der Wechsel vom Abo-Sitz ({origin}) auf eine kostenpflichtige API ({target}) wurde blockiert, um unerwartete Kosten zu vermeiden."
+    },
+    "smart_model": {
+      "label": "Intelligente Modellwahl",
+      "intelligent": "Intelligent",
+      "balanced": "Ausgewogen",
+      "fastest": "Am schnellsten",
+      "intelligent_tip": "Wählt das leistungsstärkste verfügbare Modell dieses Anbieters.",
+      "balanced_tip": "Wählt das ausgewogenste Verhältnis aus Qualität und Geschwindigkeit.",
+      "fastest_tip": "Wählt das schnellste Modell mit geringer Latenz für diesen Anbieter."
     },
     "worked": "Gearbeitet",
     "worked_for": "{duration} gearbeitet",

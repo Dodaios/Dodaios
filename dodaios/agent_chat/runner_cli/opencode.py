@@ -44,6 +44,71 @@ def opencode_argv_prefix() -> list[str]:
     return _behind_shim(binary, "opencode")
 
 
+def opencode_acp_argv() -> list[str]:
+    """Return the argv to launch OpenCode in persistent ACP JSON-RPC stdio mode."""
+    return [*_rc.opencode_argv_prefix(), "acp"]
+
+
+def opencode_warm_key(
+    cwd: Path | str,
+    *,
+    account_id: str = "",
+    model: str = "",
+    env: dict[str, str] | None = None,
+) -> Any:
+    """Build a :class:`WarmAcpKey` for an OpenCode ACP process."""
+    from dodaios.agent_runtimes.acp import WarmAcpKey
+
+    sig_env = sorted((k, v) for k, v in (env or {}).items() if k.startswith(("OPENCODE_", "XDG_")))
+    return WarmAcpKey.make(
+        "opencode",
+        cwd,
+        account_id=account_id,
+        signature_parts=(model.strip(), sig_env),
+    )
+
+
+async def acquire_warm_opencode_acp(
+    cwd: Path | str,
+    *,
+    account_id: str = "",
+    model: str = "",
+    env: dict[str, str] | None = None,
+    pool: Any | None = None,
+) -> Any:
+    """Acquire (or reuse) a warm initialized ``opencode acp`` process for ``cwd``."""
+    from dodaios import __version__
+    from dodaios.agent_runtimes.acp import warm_acp_pool
+
+    effective_env = (
+        dict(env)
+        if env is not None
+        else _rc._registry_env("opencode", _rc._account_env("opencode"))
+    )
+    key = opencode_warm_key(cwd, account_id=account_id, model=model, env=effective_env)
+    target_pool = pool if pool is not None else warm_acp_pool()
+    return await target_pool.acquire(
+        key,
+        argv=opencode_acp_argv(),
+        env=effective_env,
+        client_version=__version__,
+    )
+
+
+async def release_warm_opencode_acp(
+    entry: Any,
+    *,
+    session_id: str = "",
+    healthy: bool = True,
+    pool: Any | None = None,
+) -> None:
+    """Return a warm ``opencode acp`` process to the pool, or retire it if unhealthy."""
+    from dodaios.agent_runtimes.acp import warm_acp_pool
+
+    target_pool = pool if pool is not None else warm_acp_pool()
+    await target_pool.release(entry, session_id=session_id, healthy=healthy)
+
+
 _OPENCODE_CATALOG: dict[str, Any] = {"at": 0.0, "rows": None}
 
 _OPENCODE_CATALOG_TTL_S: Final[float] = 600.0

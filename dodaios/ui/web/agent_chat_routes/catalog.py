@@ -200,6 +200,37 @@ def _catalog_rows(
     return rows
 
 
+# ----------------------------------------------------------- smart model
+
+
+@router.get("/smart-model", openapi_extra={"x-jarvis-readonly": True})
+def get_smart_model(
+    provider: str = Query(..., min_length=1, max_length=100),
+    mode: str = Query("balanced", min_length=1, max_length=32),
+    surface: SurfaceName = "agent",
+) -> dict[str, Any]:
+    """Select the optimal available model for ``provider`` under ``mode``.
+
+    Read-only and synchronous (runs on FastAPI's threadpool, never blocking
+    the event loop). Honors runner capabilities and cached live catalogs
+    across every configured provider/runner.
+    """
+    from dodaios.agent_chat.catalog import offers
+    from dodaios.agent_chat.smart_model import is_valid_mode, select_smart_model
+
+    pid = provider.strip().lower()
+    if not offers(surface, pid):
+        raise HTTPException(status_code=400, detail=f"Unknown provider for surface: {pid}")
+    if not is_valid_mode(mode):
+        raise HTTPException(
+            status_code=400,
+            detail="Unknown smart model mode; expected one of: intelligent, balanced, fastest",
+        )
+    runner = _r.resolve_runner(pid, surface=surface)
+    pick = select_smart_model(pid, mode, runner=runner, surface=surface)
+    return pick.to_dict()
+
+
 # ----------------------------------------------------------- typeahead
 
 

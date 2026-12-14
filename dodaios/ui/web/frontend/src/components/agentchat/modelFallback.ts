@@ -5,9 +5,15 @@ import type { NoticeItem } from "./reduce";
 export const MODEL_FALLBACK_KIND = "model_fallback";
 /** Every model of the thread's fallback chain is limited; the turn stopped. */
 export const MODEL_FALLBACK_EXHAUSTED_KIND = "model_fallback_exhausted";
+/** Subscription-backed turn refused silent fallback to a paid meter-billed API provider. */
+export const PAID_FALLBACK_BLOCKED_KIND = "paid_fallback_blocked";
 
 export function isModelFallback(item: NoticeItem): boolean {
-  return item.kind === MODEL_FALLBACK_KIND || item.kind === MODEL_FALLBACK_EXHAUSTED_KIND;
+  return (
+    item.kind === MODEL_FALLBACK_KIND ||
+    item.kind === MODEL_FALLBACK_EXHAUSTED_KIND ||
+    item.kind === PAID_FALLBACK_BLOCKED_KIND
+  );
 }
 
 /** "17 Nov, 00:00" in the reader's language; "" for no time. */
@@ -29,6 +35,12 @@ const str = (value: unknown): string => (typeof value === "string" ? value : "")
 export function modelFallbackText(item: NoticeItem, t: (key: string) => string, locale: string): string {
   const base = "thread_turn.model_fallback";
   const data = item.data ?? {};
+  if (item.kind === PAID_FALLBACK_BLOCKED_KIND) {
+    const origin = str(data.origin_runner);
+    const target = str(data.target_provider) || str(data.target_runner);
+    if (!origin || !target) return item.text;
+    return fill(t(`${base}.paid_blocked`), { origin, target });
+  }
   if (item.kind === MODEL_FALLBACK_EXHAUSTED_KIND) {
     const rows = Array.isArray(data.models) ? (data.models as Record<string, unknown>[]) : [];
     if (!rows.length) return item.text;
