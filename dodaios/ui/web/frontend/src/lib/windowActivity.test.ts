@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isWindowActive,
   isWindowPaused,
+  isWindowVisible,
   resetWindowActivityForTests,
   subscribeWindowActivity,
+  subscribeWindowVisibility,
 } from "./windowActivity";
 
 function setDocumentHidden(hidden: boolean): void {
@@ -25,6 +27,48 @@ afterEach(() => {
 });
 
 describe("windowActivity", () => {
+  it("keeps a visible second window painting and publishes a restore without another click", async () => {
+    vi.useFakeTimers();
+    let report!: (state: { visible: boolean; focused: boolean }) => void;
+    let initial!: (state: { visible: boolean; focused: boolean }) => void;
+    Object.assign(window, { dodaiosDesktop: {
+      getWindowActivity: () => new Promise((resolve) => { initial = resolve; }),
+      onWindowActivity: (fn: typeof report) => { report = fn; return () => {}; },
+    } });
+    const seen: boolean[] = [];
+    const off = subscribeWindowVisibility(() => seen.push(isWindowVisible()));
+    report({ visible: false, focused: false });
+    expect(document.documentElement.hasAttribute("data-window-hidden")).toBe(true);
+    report({ visible: true, focused: false });
+    initial({ visible: false, focused: false });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(isWindowPaused()).toBe(true);
+    expect(isWindowVisible()).toBe(true);
+    expect(seen).toEqual([false, true]);
+    expect(document.documentElement.hasAttribute("data-window-hidden")).toBe(false);
+    off();
+  });
+
+  it("reconciles a missed desktop restore on focus, and ignores a late snapshot after a newer event", async () => {
+    let report!: (state: boolean) => void;
+    const read = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    Object.assign(window, { dodaiosDesktop: {
+      getWindowActivity: read,
+      onWindowActivity: (fn: typeof report) => { report = fn; return () => {}; },
+    } });
+    isWindowVisible();
+    await Promise.resolve();
+    expect(isWindowVisible()).toBe(false);
+    window.dispatchEvent(new Event("focus"));
+    await Promise.resolve();
+    expect(isWindowVisible()).toBe(true);
+    report(false);
+    window.dispatchEvent(new Event("focus"));
+    report(false);
+    await Promise.resolve();
+    expect(isWindowVisible()).toBe(false);
+  });
+
   it("toggles data-window-paused on document.hidden visibilitychange", () => {
     resetWindowActivityForTests();
     const seen: boolean[] = [];

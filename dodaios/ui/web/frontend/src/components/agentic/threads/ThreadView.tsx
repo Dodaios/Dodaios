@@ -5,7 +5,7 @@ import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { useEventStore } from "@/store/events";
-import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { isWindowVisible, subscribeWindowVisibility } from "@/lib/windowActivity";
 import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -84,7 +84,12 @@ export function ThreadView({ onScreen, column }: {
   const sessions = useThreadChatStore((state) => state.sessions);
   const activeSessionId = chatStore((state) => state.activeSessionId);
   const activeSession = chatStore((state) => state.activeSession);
-  const timeline = chatStore((state) => state.timeline);
+  // Keep the socket and the sidebar up to date under another view. A hidden
+  // column needs committed changes, not a render for each transient token.
+  const parkedSeq = chatStore((state) => onScreen ? null : state.timeline.lastSeq);
+  const parked = useMemo(() => parkedSeq === null ? null : chatStore.getState().timeline,
+    [chatStore, activeSessionId, parkedSeq]);
+  const timeline = chatStore((state) => parked ?? state.timeline);
   const recalled = useRecalledMessages((state) => (activeSessionId ? state.bySession[activeSessionId] : undefined));
   const draft = chatStore((state) => state.draft);
   const catalog = chatStore((state) => state.catalog);
@@ -324,7 +329,7 @@ export function ThreadView({ onScreen, column }: {
       timer = window.setTimeout(load, 4000);
     };
     const load = () => {
-      if (stopped || controller || (running && (isWindowPaused() || document.hidden))) return;
+      if (stopped || controller || (running && !isWindowVisible())) return;
       if (timer !== undefined) window.clearTimeout(timer);
       controller = new AbortController();
       fetchDiscoveredAgents(id, controller.signal)
@@ -340,8 +345,8 @@ export function ThreadView({ onScreen, column }: {
         });
     };
     load();
-    const unsubActivity = running ? subscribeWindowActivity(() => {
-      if (!isWindowPaused() && !document.hidden) load();
+    const unsubActivity = running ? subscribeWindowVisibility(() => {
+      if (isWindowVisible()) load();
     }) : undefined;
     return () => {
       stopped = true;

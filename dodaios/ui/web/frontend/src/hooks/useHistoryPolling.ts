@@ -1,18 +1,15 @@
 import { useEffect } from "react";
 
 import { jitteredDelay, requestConnect, spreadDelay } from "@/lib/connectBudget";
-import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { isWindowPaused, isWindowVisible, subscribeWindowActivity, subscribeWindowVisibility } from "@/lib/windowActivity";
 
 export const HISTORY_REFRESH_MS = 5000;
 type ReadHistory = () => Promise<void>;
 const owners = new Map<ReadHistory, { readers: number; stop: () => void }>();
 
 export function historyDocumentVisible(): boolean {
-  if (typeof document === "undefined") return true;
-  if (isWindowPaused()) return false;
-  // Some WebViews report hidden even while their composer has focus. Missing
-  // visibility APIs also mean unknown, not permission to freeze the history.
-  return document.hidden !== true || document.hasFocus?.() === true;
+  // Live events still arrive while blurred. The history list is a fallback.
+  return isWindowVisible() && !isWindowPaused();
 }
 
 function subscribe(read: ReadHistory): () => void {
@@ -27,14 +24,10 @@ function subscribe(read: ReadHistory): () => void {
       cancelScheduled?.();
       cancelScheduled = undefined;
       if (stopped) return;
-      if (isWindowPaused()) {
-        // Zero timer wakeups while the window is paused: subscribeWindowActivity
-        // and focus wake the poller immediately on return.
-        return;
-      }
       if (!historyDocumentVisible()) {
-        // Active (unpaused) WebView reporting document.hidden=true can miss
-        // visibilitychange on some platforms; keep a light fallback check.
+        // A minimized native window wakes on restore. Only the WebView that
+        // can miss visibilitychange needs a fallback check.
+        if (document.hidden !== true) return;
         const timer = window.setTimeout(onVisibility, HISTORY_REFRESH_MS);
         cancelScheduled = () => window.clearTimeout(timer);
         return;
@@ -67,12 +60,14 @@ function subscribe(read: ReadHistory): () => void {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", onVisibility);
     const unsubActivity = subscribeWindowActivity(onVisibility);
+    const unsubVisibility = subscribeWindowVisibility(onVisibility);
     owner = { readers: 0, stop: () => {
       stopped = true;
       cancelScheduled?.();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onVisibility);
       unsubActivity();
+      unsubVisibility();
     } };
     owners.set(read, owner);
     // Only the FIRST consumer reads on mount. A sidebar, stage and open

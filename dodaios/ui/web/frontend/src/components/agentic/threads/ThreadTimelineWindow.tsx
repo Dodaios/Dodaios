@@ -120,7 +120,11 @@ export function useThreadTimelineWindow<T>({
     const box = scroller.current;
     if (!box) return;
     if (pinned.current) {
-      box.scrollTop = box.scrollHeight;
+      // Size changes are delivered after layout, before paint. A token that
+      // stays on the same line needs no layout read or scroll write.
+      if (typeof ResizeObserver === "undefined" || !box.firstElementChild) {
+        box.scrollTop = box.scrollHeight;
+      }
       scrollRestoreRef.current = null;
       return;
     }
@@ -131,14 +135,16 @@ export function useThreadTimelineWindow<T>({
     }
   }, [shown, bottomInset, lead, scroller, pinned]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const box = scroller.current;
     if (!box || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (pinned.current) box.scrollTop = box.scrollHeight;
     });
     const content = box.firstElementChild;
-    if (content) observer.observe(content);
+    observer.observe(box);
+    // Include composer padding even when the text itself has not changed.
+    if (content) observer.observe(content, { box: "border-box" });
     return () => observer.disconnect();
   }, [scroller, pinned]);
 

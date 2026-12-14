@@ -5,6 +5,7 @@ import {
   loadTextFileCached,
   peekCachedTextFile,
   seedCachedTextFile,
+  tryFilePrefetch,
   workspaceRelativePath,
 } from "./filePrefetch";
 
@@ -31,6 +32,33 @@ describe("filePrefetch", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("keeps a slow hover response from replacing a newer disk read", async () => {
+    let finish!: (value: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json(sampleText("current", "v2")));
+    const old = loadTextFileCached("w1", "src/app.ts");
+    await loadTextFileCached("w1", "src/app.ts", { force: true });
+    finish(Response.json(sampleText("old")));
+    await old;
+    expect(peekCachedTextFile("w1", "src/app.ts")?.value.text).toBe("current");
+  });
+
+  it("bounds speculative work while a clicked file still opens immediately", async () => {
+    let release!: () => void;
+    const parked = new Promise<void>((resolve) => { release = resolve; });
+    const hover = vi.fn(() => parked);
+    for (let i = 0; i < 20; ++i) tryFilePrefetch(hover);
+    expect(hover).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce(Response.json(sampleText("selected")));
+    expect((await loadTextFileCached("w1", "selected.ts")).text).toBe("selected");
+    release();
+    await parked;
+    await Promise.resolve();
+    expect(hover).toHaveBeenCalledTimes(2);
+    tryFilePrefetch(hover);
+    expect(hover).toHaveBeenCalledTimes(3);
   });
 
   it("computes workspace-relative POSIX paths across Windows and POSIX roots", () => {

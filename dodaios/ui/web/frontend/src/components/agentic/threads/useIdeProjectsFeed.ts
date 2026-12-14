@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { fetchIdeProjects } from "@/lib/agenticIdeApi";
-import { isWindowPaused } from "@/lib/windowActivity";
+import { isWindowVisible, subscribeWindowVisibility } from "@/lib/windowActivity";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 
 /** How often the sidebar reads the project list while the coding view does not. */
@@ -21,19 +21,28 @@ export function useIdeProjectsFeed(): void {
   useEffect(() => {
     if (viewLive) return;
     let gone = false;
+    let running = false;
+    const controller = new AbortController();
     const read = () => {
-      if (document.hidden || isWindowPaused()) return;
-      fetchIdeProjects()
+      if (running || !isWindowVisible()) return;
+      running = true;
+      fetchIdeProjects(controller.signal)
         .then((listing) => {
           const store = useIdeProjectsStore.getState();
           if (!gone && !store.viewLive) store.publish(listing.projects, listing.active_workspace_id);
         })
-        .catch((error: unknown) => console.warn("Project list refresh failed:", error));
+        .catch((error: unknown) => {
+          if (!gone) console.warn("Project list refresh failed:", error);
+        })
+        .finally(() => { running = false; });
     };
     read();
+    const stop = subscribeWindowVisibility(read);
     const timer = window.setInterval(read, FEED_MS);
     return () => {
       gone = true;
+      stop();
+      controller.abort();
       window.clearInterval(timer);
     };
   }, [viewLive, refreshRequest]);

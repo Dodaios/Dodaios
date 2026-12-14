@@ -12,9 +12,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.agent_chat import side_threads
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
-from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agent_chat.store import AgentChatStore, ChatSelection
+from dodaios.agentic_ide.file_editing import read_text_file
 from dodaios.ui.web.agent_chat_routes import router
 
 
@@ -41,6 +43,104 @@ def test_session_lookup_uses_committed_data_while_history_is_busy(tmp_path):
         store.get_session(sid)
 
 
+def test_lead_and_side_lookups_see_only_committed_rows_during_a_write(tmp_path):
+    store = AgentChatStore(tmp_path / "chat.db")
+    try:
+        assert store.lead_session_id() is None
+        store.set_lead_session_id("before")
+        store.save_side_thread("side", "before", "question")
+        with ThreadPoolExecutor(max_workers=1) as pool, store._lock:
+            store._conn.execute("UPDATE jarvis_lead_session SET session_id = 'after'")
+            store._conn.execute("UPDATE agent_chat_side_threads SET status = 'done'")
+            assert pool.submit(store.lead_session_id).result(timeout=3) == "before"
+            assert pool.submit(store.side_thread, "side").result(timeout=3)["status"] == "running"
+            store._conn.commit()
+        assert store.lead_session_id() == "after"
+        assert store.side_thread("side")["status"] == "done"
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_busy_admission_does_not_block_an_unrelated_file_response(tmp_path, monkeypatch):
+    # In memory even a one-row read needs the writer lock. Keep it until the
+    # loop delivers an unrelated response, with a safety release on regression.
+    store = AgentChatStore()
+    svc = AgentChatService(store)
+    sid = _session(store)
+    store.set_lead_session_id(sid)
+    entered, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    read = store.lead_session_id
+    (tmp_path / "sample.txt").write_text("answer", encoding="utf-8")
+
+    def blocked_read():
+        loop.call_soon_threadsafe(entered.set)
+        return read()
+
+    def hold_writer():
+        with store._lock:
+            loop.call_soon_threadsafe(locked.set)
+            return release.wait(5)
+
+    locked = asyncio.Event()
+    monkeypatch.setattr(store, "lead_session_id", blocked_read)
+    try:
+        assert not await side_threads.takes(svc, sid)
+        await asyncio.sleep(0)
+        assert not entered.is_set()  # An idle chat never asks for the lead.
+        running = True
+
+        def working(_sid):
+            assert asyncio.get_running_loop() is loop
+            return running
+
+        monkeypatch.setattr(svc, "is_running", working)
+        holder = asyncio.create_task(asyncio.to_thread(hold_writer))
+        await asyncio.wait_for(locked.wait(), 3)
+        check = asyncio.create_task(side_threads.takes(svc, sid))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            file = await asyncio.to_thread(read_text_file, tmp_path, "sample.txt")
+            assert file.text == "answer"
+            assert not holder.done() and not check.done()
+            running = False
+        finally:
+            release.set()
+            assert await holder
+            assert not await check  # The old turn finished while the read was pending.
+    finally:
+        release.set()
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_a_queued_chat_pick_cannot_replace_a_newer_explicit_choice(monkeypatch):
+    store = AgentChatStore()
+    original = store._save_selection
+    entered, release = threading.Event(), threading.Event()
+    older, newer = ChatSelection("fake", "first"), ChatSelection("fake", "second")
+
+    def delayed(selection, order):
+        if selection == older:
+            entered.set()
+            assert release.wait(5)
+        original(selection, order)
+
+    monkeypatch.setattr(store, "_save_selection", delayed)
+    queued = asyncio.create_task(store.save_chat_selection_async(older))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        store.save_chat_selection(newer)
+        release.set()
+        await queued
+        assert store.chat_selection() == newer
+    finally:
+        release.set()
+        await queued
+        store.close()
+
+
 class _ObservedStore(AgentChatStore):
     """Record the calling thread without changing query results or timing."""
 
@@ -64,9 +164,63 @@ class _ObservedStore(AgentChatStore):
         self._record("turn")
         return super().latest_turn_event(session_id)
 
+    def turn_terminal(self, session_id, turn_id):
+        self._record("terminal")
+        return super().turn_terminal(session_id, turn_id)
+
     def list_events(self, session_id, **kwargs):
         self._record("history")
         return super().list_events(session_id, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_controls_open_and_finish_without_replaying_the_transcript():
+    store = _ObservedStore()
+    service = AgentChatService(store)
+    sid = _session(store)
+    controls = service.controls
+    try:
+        store.append_event(sid, make_event("turn_finished", {"turn_id": "t", "status": "done"}))
+        store.reads.clear()
+        assert await controls.user_message(sid, "question") is not None
+        await controls.turn_completed(sid, "t", "question", True, False)
+        assert controls.store.get(sid).last_status == "done"
+        assert ("terminal", False) in store.reads
+        assert not any(name == "history" or on_loop for name, on_loop in store.reads)
+    finally:
+        store.close()
+
+
+@pytest.mark.asyncio
+async def test_slow_completion_cannot_overwrite_a_later_control_change(monkeypatch):
+    store = AgentChatStore()
+    service = AgentChatService(store)
+    sid = _session(store)
+    controls = service.controls
+    store.append_event(sid, make_event("turn_finished", {"turn_id": "old", "status": "done"}))
+    await controls.user_message(sid, "first")
+    entered, release = threading.Event(), threading.Event()
+    save = controls.store.save_if_current
+
+    def delayed(state):
+        entered.set()
+        assert release.wait(5)
+        return save(state)
+
+    monkeypatch.setattr(controls.store, "save_if_current", delayed)
+    completion = asyncio.create_task(controls.turn_completed(sid, "old", "first", True, False))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        newer = controls.store.get(sid)
+        newer.last_request = "second"
+        controls.store.save(newer)
+        release.set()
+        await completion
+        assert controls.store.get(sid) == newer
+    finally:
+        release.set()
+        await completion
+        store.close()
 
 
 def test_open_and_poll_read_off_loop_and_load_only_the_requested_history():

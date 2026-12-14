@@ -18,12 +18,12 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Pause every CSS animation/pseudo-element while the desktop window is hidden
-   or minimized (`windowActivity.ts` toggles `data-window-paused` on <html>) so
-   idle background windows burn zero GPU/compositor ticks. */
-html[data-window-paused="true"] *,
-html[data-window-paused="true"] *::before,
-html[data-window-paused="true"] *::after {
+/* A visible, unfocused window must finish entrance animations. Freezing one at
+   opacity zero would hide new content until focus returns. Decorative effects
+   can still pause separately on data-window-paused. */
+html[data-window-hidden] *,
+html[data-window-hidden] *::before,
+html[data-window-hidden] *::after {
   animation-play-state: paused !important;
 }
 

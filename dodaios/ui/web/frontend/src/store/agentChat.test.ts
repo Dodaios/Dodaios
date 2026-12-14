@@ -665,6 +665,82 @@ describe("thread running state stays in step with the turn", () => {
 
   const at = (seq: number, kind: string, payload: Record<string, unknown>, ts = Date.now()): AgentChatEvent => ({ seq, ts_ms: ts, kind, payload });
 
+  it("yields a long snapshot to input, then publishes it before any queued live events", async () => {
+    const row = session("replay", "agent");
+    stubFetch([row]);
+    const store = make("ordered-replay");
+    let resume = () => {};
+    const pause = new Promise<void>((resolve) => { resume = resolve; });
+    const yieldWork = vi.fn(() => pause);
+    vi.stubGlobal("scheduler", { yield: yieldWork });
+    const history = Array.from({ length: 513 }, (_, i) => at(i + 1, "user_message", { text: String(i) }));
+    const ws = openWith(store, row, history);
+    expect(yieldWork).toHaveBeenCalled();
+    expect(store.getState().timeline.items).toHaveLength(0);
+    ws.frame({ type: "event", event: at(514, "turn_started", { turn_id: "live" }) });
+    ws.frame({ type: "event", event: at(0, "text_delta", { turn_id: "live", text: "First" }) });
+    ws.frame({ type: "event", event: at(0, "text_delta", { turn_id: "live", text: " second" }) });
+    ws.frame({ type: "event", event: at(515, "turn_finished", { turn_id: "live", status: "done" }) });
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    resume();
+    await vi.waitFor(() => expect(store.getState().timeline.lastSeq).toBe(515));
+    const { timeline } = store.getState();
+    expect(timeline.items).toHaveLength(514);
+    expect(timeline.items.at(-1)).toMatchObject({ status: "done", blocks: [{ text: "First second" }] });
+  });
+
+  it("discards a suspended snapshot and queued events when a newer chat opens", async () => {
+    const first = session("leaving", "agent");
+    const second = session("arriving", "agent");
+    stubFetch([first, second]);
+    const store = make("switch-replay");
+    let resume = () => {};
+    const pause = new Promise<void>((resolve) => { resume = resolve; });
+    vi.stubGlobal("scheduler", { yield: () => pause });
+    const history = Array.from({ length: 513 }, (_, i) => at(i + 1, "user_message", { text: "old" }));
+    const ws = openWith(store, first, history);
+    ws.frame({ type: "event", event: at(514, "user_message", { text: "late" }) });
+    openWith(store, second, [at(1, "user_message", { text: "new" })]);
+    resume();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().activeSessionId).toBe(second.session_id);
+    expect(store.getState().timeline.items).toMatchObject([{ text: "new" }]);
+  });
+
+  it("appends transient text without visiting the session list", () => {
+    const row = session("delta", "agent");
+    stubFetch([row]);
+    const store = make("delta");
+    const ws = openWith(store, row, [at(1, "turn_started", { turn_id: "t" })]);
+    const rows = store.getState().sessions;
+    const map = vi.spyOn(rows, "map");
+    ws.frame({ type: "event", event: at(0, "text_delta", { turn_id: "t", text: "ready" }) });
+    expect(map).not.toHaveBeenCalled();
+    expect(store.getState().timeline.items[0]).toMatchObject({ blocks: [{ text: "ready" }] });
+    map.mockRestore();
+  });
+
+  it("preserves a local stop during incremental replay and resumes from the committed cursor", async () => {
+    const row = { ...session("catch-up", "agent"), running: true };
+    stubFetch([row]);
+    const store = make("local-stop");
+    openWith(store, row, [at(1, "turn_started", { turn_id: "t" })]);
+    store.getState().openSession("other");
+    store.getState().openSession(row.session_id);
+    const socket = ScriptedSocket.last();
+    expect(afterOf(socket)).toBe(1);
+    let resume = () => {};
+    const pause = new Promise<void>((resolve) => { resume = resolve; });
+    vi.stubGlobal("scheduler", { yield: () => pause });
+    const events = Array.from({ length: 513 }, (_, i) => at(i + 2, "assistant_text", { turn_id: "t", text: "latest" }));
+    socket.frame({ type: "snapshot", session: row, events });
+    store.getState().ingest(at(0, "turn_finished", { turn_id: "t", status: "cancelled", provisional: true }));
+    resume();
+    await vi.waitFor(() => expect(socket.closed).toBe(true));
+    expect(afterOf(ScriptedSocket.last())).toBe(1);
+    expect(store.getState().timeline.items[0]).toMatchObject({ status: "cancelled" });
+  });
+
   it("uses the opened thread's own seat when the list arrives before its socket snapshot", async () => {
     const row = { ...session("linked", "agent"), provider: "antigravity", model: "gemini-4-neon" };
     stubFetch([row]);
@@ -995,17 +1071,19 @@ describe("a thread read ahead opens painted", () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const reads: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const signals: Array<AbortSignal | null | undefined> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
       if (url === `/api/agent-chat/sessions/${row.session_id}`) {
         reads.push(url);
+        signals.push(init?.signal);
         await gate;
         return new Response(JSON.stringify({ session: row, events }), { status: 200 });
       }
       if (url.startsWith("/api/agent-chat/catalog")) return new Response(JSON.stringify({ providers: [], default_cwd: "C:\\work", shell: "pwsh" }), { status: 200 });
       return new Response(null, { status: 404 });
     }));
-    return { reads, release };
+    return { reads, release, signals };
   }
 
   beforeEach(() => {
@@ -1052,7 +1130,7 @@ describe("a thread read ahead opens painted", () => {
 
   it("drops a read that lands after the socket's snapshot", async () => {
     const row = session("p-late", "agent");
-    const { release } = heldRead(row, transcript.slice(0, 1));
+    const { release, signals } = heldRead(row, transcript.slice(0, 1));
     const store = make("p-late");
     store.setState({ sessions: [row] });
     store.getState().preloadSession(row.session_id);
@@ -1060,6 +1138,7 @@ describe("a thread read ahead opens painted", () => {
     const ws = ScriptedSocket.last();
     ws.open();
     ws.frame({ type: "snapshot", session: row, events: transcript });
+    expect(signals[0]?.aborted).toBe(true);
     release();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(store.getState().timeline.lastSeq).toBe(3);

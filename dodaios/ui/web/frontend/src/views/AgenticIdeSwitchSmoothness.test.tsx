@@ -1,7 +1,9 @@
+import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { resetWindowActivityForTests } from "@/lib/windowActivity";
 import { AgenticIdeView } from "./AgenticIdeView";
 
 const api = vi.hoisted(() => ({
@@ -114,9 +116,110 @@ beforeEach(() => {
   api.fetchIdeAgents.mockResolvedValue({ terminal_available: true, max_terminals: 8, agents: [] });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetWindowActivityForTests();
+  vi.useRealTimers();
+});
 
 describe("AgenticIdeView switch smoothness", () => {
+  it("publishes a slow first read without another click and never overlaps polling pairs", async () => {
+    vi.useFakeTimers();
+    useIdeThreadsStore.setState({ layout: "grid" });
+    const listing = (id: string) => ({ projects: [project], active_workspace_id: id });
+    api.fetchIdeState.mockImplementationOnce(() => new Promise((resolve) => {
+      setTimeout(() => resolve(stateFor("A")), 4500);
+    })).mockResolvedValue(stateFor("B"));
+    api.fetchIdeProjects.mockResolvedValueOnce(listing("A")).mockResolvedValue(listing("B"));
+    render(<StrictMode><AgenticIdeView /></StrictMode>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(api.fetchIdeAgents).toHaveBeenCalledTimes(1);
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(1);
+    expect(api.fetchIdeProjects).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("A");
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("B");
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(2);
+    expect(api.fetchIdeProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops polling off screen and refreshes once on return", async () => {
+    vi.useFakeTimers();
+    const view = render(<AgenticIdeView />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("A");
+    view.rerender(<AgenticIdeView onScreen={false} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(1);
+    api.fetchIdeState.mockResolvedValue(stateFor("B"));
+    api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_workspace_id: "B" });
+    view.rerender(<AgenticIdeView />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("B");
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(2);
+    expect(api.fetchIdeProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it("updates an unfocused visible grid without input, pauses when hidden and reads on restore", async () => {
+    vi.useFakeTimers();
+    useIdeThreadsStore.setState({ layout: "grid" });
+    await act(async () => { render(<AgenticIdeView />); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    window.dispatchEvent(new Event("blur"));
+    api.fetchIdeState.mockResolvedValue(stateFor("B"));
+    api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_workspace_id: "B" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4100); });
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("live-grid-B").closest("[hidden]")).toBeNull();
+    window.dispatchEvent(new Event("pagehide"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(2);
+    await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(3);
+    expect(api.fetchIdeProjects).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not wait for a hidden window's obsolete read to finish on restore", async () => {
+    vi.useFakeTimers();
+    let resolve!: (value: ReturnType<typeof stateFor>) => void;
+    api.fetchIdeState.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    await act(async () => { render(<AgenticIdeView />); });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(api.fetchIdeState.mock.calls[0][0].aborted).toBe(true);
+    api.fetchIdeState.mockResolvedValue(stateFor("B"));
+    api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_workspace_id: "B" });
+    await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("B");
+    await act(async () => { resolve(stateFor("A")); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("B");
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(2);
+    expect(api.pushToast).not.toHaveBeenCalled();
+  });
+
+  it("cancels a superseded read and ignores its late result after navigation", async () => {
+    vi.useFakeTimers();
+    useIdeThreadsStore.setState({ layout: "grid" });
+    await act(async () => { render(<AgenticIdeView />); });
+    let resolve!: (value: ReturnType<typeof stateFor>) => void;
+    api.fetchIdeState.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    const signal = api.fetchIdeState.mock.calls[1][0] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    expect(api.fetchIdeProjects.mock.calls[1][0]).toBe(signal);
+    api.activateWorkspace.mockResolvedValue(stateFor("B"));
+    api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_workspace_id: "B" });
+    await act(async () => { useIdeProjectsStore.getState().activateWorkspace("B"); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => { resolve(stateFor("A")); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("B");
+    // A real backend change back to A must still publish, despite the old cached A snapshot.
+    api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_workspace_id: "A" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("A");
+    expect(api.pushToast).not.toHaveBeenCalled();
+  });
+
   it("keeps ThreadColumns mounted across Chat <-> Grid switches and toggles onScreen", async () => {
     render(<AgenticIdeView onScreen />);
     const columns = await screen.findByTestId("mock-thread-columns");

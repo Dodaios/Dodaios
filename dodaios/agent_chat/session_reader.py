@@ -23,7 +23,7 @@ class SessionReader:
         self._conn: sqlite3.Connection | None = None if self._uri else writer
         self._closed = False
 
-    def get(self, session_id: str) -> sqlite3.Row | None:
+    def _one(self, sql: str, args: tuple[str, ...] = ()) -> sqlite3.Row | None:
         with self._lock:
             if self._closed:
                 raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
@@ -31,9 +31,19 @@ class SessionReader:
                 reader = sqlite3.connect(self._uri, uri=True, check_same_thread=False)
                 reader.row_factory = sqlite3.Row
                 self._conn = reader
-            return self._conn.execute(
-                "SELECT * FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
-            ).fetchone()
+            return self._conn.execute(sql, args).fetchone()
+
+    def get(self, session_id: str) -> sqlite3.Row | None:
+        return self._one("SELECT * FROM agent_chat_sessions WHERE session_id = ?", (session_id,))
+
+    def lead_session_id(self) -> str | None:
+        row = self._one("SELECT session_id FROM jarvis_lead_session WHERE id = 1")
+        return str(row["session_id"]) if row else None
+
+    def side_thread(self, session_id: str) -> sqlite3.Row | None:
+        return self._one(
+            "SELECT * FROM agent_chat_side_threads WHERE session_id = ?", (session_id,)
+        )
 
     def close(self) -> None:
         with self._lock:

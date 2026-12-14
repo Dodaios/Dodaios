@@ -6,9 +6,8 @@
  * (`document.visibilitychange`), and window focus/blur (with a short grace
  * period on blur so brief focus flickers never stutter).
  *
- * Syncs `document.documentElement.dataset.windowPaused = "true"` whenever the
- * window is hidden, minimized, or unfocused past the grace window so CSS
- * animations pause cleanly at zero GPU cost without touching React state.
+ * Decorative effects can rest on blur. Content in a second visible window
+ * must keep updating even if another window has the keyboard focus.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 
@@ -32,14 +31,19 @@ const BLUR_PAUSE_DELAY_MS = 2_000;
 let initialized = false;
 let docHidden = false;
 let desktopInactive = false;
+let pageHidden = false;
+let visible = true;
+let activityRevision = 0;
 let blurPaused = false;
 let blurTimer: ReturnType<typeof setTimeout> | null = null;
 let paused = false;
 let desktopUnsubscribe: (() => void) | null = null;
 const listeners = new Set<() => void>();
+const visibilityListeners = new Set<() => void>();
 
 function syncDomAttribute(nextPaused: boolean): void {
   if (typeof document === "undefined" || !document.documentElement) return;
+  document.documentElement.toggleAttribute("data-window-hidden", !visible);
   if (nextPaused) {
     document.documentElement.dataset.windowPaused = "true";
   } else {
@@ -48,11 +52,16 @@ function syncDomAttribute(nextPaused: boolean): void {
 }
 
 function recompute(): void {
-  const nextPaused = docHidden || desktopInactive || blurPaused;
-  if (nextPaused === paused) return;
+  const nextVisible = !pageHidden && !docHidden && !desktopInactive;
+  const nextPaused = !nextVisible || blurPaused;
+  const visibilityChanged = visible !== nextVisible;
+  const pauseChanged = paused !== nextPaused;
+  if (!visibilityChanged && !pauseChanged) return;
+  visible = nextVisible;
   paused = nextPaused;
   syncDomAttribute(paused);
-  for (const listener of listeners) listener();
+  if (pauseChanged) for (const listener of listeners) listener();
+  if (visibilityChanged) for (const listener of visibilityListeners) listener();
 }
 
 function clearBlurTimer(): void {
@@ -63,46 +72,54 @@ function clearBlurTimer(): void {
 }
 
 function handleVisibilityChange(): void {
-  docHidden = typeof document !== "undefined" && document.hidden === true;
+  docHidden = document.hidden === true && !document.hasFocus?.();
   if (!docHidden) {
     clearBlurTimer();
     blurPaused = false;
+    if (desktopInactive) readDesktopActivity();
   }
   recompute();
 }
 
 function handleFocus(): void {
+  ++activityRevision;
   clearBlurTimer();
   blurPaused = false;
-  docHidden = typeof document !== "undefined" && document.hidden === true;
+  docHidden = document.hidden === true && !document.hasFocus?.();
+  if (desktopInactive) readDesktopActivity();
   recompute();
 }
 
 function handleBlur(): void {
+  ++activityRevision;
   clearBlurTimer();
   if (typeof window === "undefined") return;
   blurTimer = setTimeout(() => {
     blurTimer = null;
+    if (document.hasFocus?.()) return;
     blurPaused = true;
     recompute();
   }, BLUR_PAUSE_DELAY_MS);
 }
 
 function handlePageHide(): void {
-  docHidden = true;
+  pageHidden = true;
   recompute();
 }
 
 function handlePageShow(): void {
-  clearBlurTimer();
-  blurPaused = false;
-  docHidden = typeof document !== "undefined" && document.hidden === true;
-  recompute();
+  pageHidden = false;
+  handleVisibilityChange();
 }
 
 function handleDesktopActivity(payload: WindowActivityPayload): void {
+  ++activityRevision;
   if (typeof payload === "boolean") {
     desktopInactive = !payload;
+    if (payload) {
+      blurPaused = false;
+      clearBlurTimer();
+    }
   } else if (payload && typeof payload === "object") {
     const minimizedOrHidden =
       payload.minimized === true ||
@@ -114,22 +131,30 @@ function handleDesktopActivity(payload: WindowActivityPayload): void {
     } else if (payload.focused === false) {
       desktopInactive = false;
       handleBlur();
-      return;
     } else {
       desktopInactive = false;
       clearBlurTimer();
       blurPaused = false;
     }
   }
+  docHidden = document.hidden === true && !document.hasFocus?.();
   recompute();
+}
+
+function readDesktopActivity(): void {
+  const bridge = (window as Window & { dodaiosDesktop?: DodaiosDesktopBridge }).dodaiosDesktop;
+  const revision = ++activityRevision;
+  // An IPC snapshot can arrive after a newer restore/focus notification.
+  void bridge?.getWindowActivity?.().then((state) => {
+    if (revision === activityRevision) handleDesktopActivity(state);
+  }).catch(() => { /* Visibility events still work without the optional desktop bridge. */ });
 }
 
 function ensureInitialized(): void {
   if (initialized || typeof window === "undefined" || typeof document === "undefined") return;
   initialized = true;
-  docHidden = document.hidden === true;
-  paused = docHidden || desktopInactive || blurPaused;
-  syncDomAttribute(paused);
+  docHidden = document.hidden === true && !document.hasFocus?.();
+  recompute();
 
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("focus", handleFocus);
@@ -140,12 +165,28 @@ function ensureInitialized(): void {
   const bridge = (window as Window & { dodaiosDesktop?: DodaiosDesktopBridge }).dodaiosDesktop;
   desktopUnsubscribe = bridge?.onWindowActivity?.(handleDesktopActivity) ?? null;
   // Sync initial Electron window state if the window started minimized/backgrounded.
-  void bridge?.getWindowActivity?.().then(handleDesktopActivity).catch(() => undefined);
+  readDesktopActivity();
+}
+
+/** For content refreshes, including a visible window beside another app. */
+export function isWindowVisible(): boolean {
+  ensureInitialized();
+  if (typeof document === "undefined") return true;
+  // Some embedded browsers miss visibilitychange or report hidden while focused.
+  return !pageHidden && !desktopInactive && (document.hidden !== true || document.hasFocus?.() === true);
+}
+
+export function subscribeWindowVisibility(listener: () => void): () => void {
+  ensureInitialized();
+  visibilityListeners.add(listener);
+  return () => { visibilityListeners.delete(listener); };
 }
 
 /** True while the window is hidden, minimized, occluded, or unfocused-idle. */
 export function isWindowPaused(): boolean {
   ensureInitialized();
+  // A missed visibilitychange must not keep an otherwise active window asleep.
+  if (docHidden && isWindowVisible()) return blurPaused;
   return paused;
 }
 
@@ -198,6 +239,7 @@ export function usePrefersReducedMotion(): boolean {
 
 /** Reset internal state between unit tests. */
 export function resetWindowActivityForTests(): void {
+  ++activityRevision;
   clearBlurTimer();
   if (initialized && typeof window !== "undefined" && typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -211,6 +253,8 @@ export function resetWindowActivityForTests(): void {
   }
   docHidden = typeof document !== "undefined" && document.hidden === true;
   desktopInactive = false;
+  pageHidden = false;
+  visible = !docHidden;
   blurPaused = false;
   paused = docHidden;
   syncDomAttribute(paused);

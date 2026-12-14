@@ -29,6 +29,8 @@ resolution can tie two fast appends.
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import json
 import logging
 import sqlite3
@@ -346,6 +348,8 @@ class AgentChatStore:
         self._conn.create_function("dodaios_fold", 1, _fold, deterministic=True)
         self._conn.create_function("dodaios_contains_any", 2, _contains_any, deterministic=True)
         self._lock = threading.Lock()
+        self._selection_order = itertools.count(1)
+        self._last_selection = 0
         self._opening_cache: dict[tuple[str, int], tuple[str, str]] = {}
         with self._lock:
             if self._path != ":memory:":
@@ -481,9 +485,18 @@ class AgentChatStore:
         )
 
     def save_chat_selection(self, selection: ChatSelection) -> None:
+        self._save_selection(selection, next(self._selection_order))
+
+    async def save_chat_selection_async(self, selection: ChatSelection) -> None:
+        # Assign order before queuing. A slow worker must not revert a newer pick.
+        await asyncio.to_thread(self._save_selection, selection, next(self._selection_order))
+
+    def _save_selection(self, selection: ChatSelection, order: int) -> None:
         if not selection.provider.strip():
             raise ValueError("A chat selection needs a provider")
         with self._lock:
+            if order <= self._last_selection:
+                return
             self._conn.execute(
                 "INSERT INTO jarvis_chat_selection (id, provider, model, effort, account_id) "
                 "VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
@@ -492,16 +505,13 @@ class AgentChatStore:
                 (selection.provider, selection.model, selection.effort, selection.account_id),
             )
             self._conn.commit()
+            self._last_selection = order
 
     # --------------------------------------------------------- lead thread
 
     def lead_session_id(self) -> str | None:
         """The id of the lead's one conversation, once it was chosen."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT session_id FROM jarvis_lead_session WHERE id = 1"
-            ).fetchone()
-        return str(row["session_id"]) if row else None
+        return self._sessions.lead_session_id()
 
     def set_lead_session_id(self, session_id: str) -> None:
         with self._lock:
@@ -1480,10 +1490,7 @@ class AgentChatStore:
 
     def side_thread(self, session_id: str) -> dict[str, Any] | None:
         """The side-thread row of ``session_id``; ``None`` for a chat of its own."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM agent_chat_side_threads WHERE session_id = ?", (session_id,)
-            ).fetchone()
+        row = self._sessions.side_thread(session_id)
         return self._side_row(row) if row else None
 
     def side_threads(

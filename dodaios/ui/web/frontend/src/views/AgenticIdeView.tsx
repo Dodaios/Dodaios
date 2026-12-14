@@ -28,7 +28,7 @@ import { ThreadColumns } from "@/components/agentic/threads/ThreadColumns";
 import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { openProject } from "@/lib/chatLibraryApi";
-import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { isWindowVisible, subscribeWindowVisibility } from "@/lib/windowActivity";
 import {
   activateWorkspace, addTerminal, closeTerminal, closeWorkspace, fetchIdeAgents, fetchIdeProjects, fetchIdeState, renameWorkspace,
   reorderIdeTerminals, restoreIdeWorkspace, startIdeSession, syncAgenticIdeSurface,
@@ -241,51 +241,84 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
 
   const lastStateSnapshot = useRef("");
   const lastProjectsSnapshot = useRef("");
+  const reading = useRef<AbortController | null>(null);
+
+  const cancelRead = useCallback(() => {
+    reading.current?.abort();
+    reading.current = null;
+  }, []);
+
+  // Only a change to the workspace supersedes an unfinished visible read.
+  // A polling interval shorter than the response time must let the pair publish.
+  const invalidateRefresh = useCallback(() => {
+    ++refreshEpoch.current;
+    cancelRead();
+    // Mutations also set state directly. A later return to the last polled
+    // workspace must update the view even when its snapshot is identical.
+    lastStateSnapshot.current = "";
+    lastProjectsSnapshot.current = "";
+  }, [cancelRead]);
 
   const refresh = useCallback(async (allowDuringActivation = false) => {
-    if (((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation)) return;
-    const epoch = ++refreshEpoch.current;
-    let [nextState, listing] = await Promise.all([fetchIdeState(), fetchIdeProjects()]);
-    // A workspace switch can fall between the two reads. Never publish a tree
-    // whose active row disagrees with the grid it is paired with.
-    if (nextState.active_id !== listing.active_workspace_id) {
-      [nextState, listing] = await Promise.all([fetchIdeState(), fetchIdeProjects()]);
-    }
-    if (epoch !== refreshEpoch.current || pendingActivation.current || ((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation) || nextState.active_id !== listing.active_workspace_id) return;
-    const nextStateKey = JSON.stringify(nextState);
-    if (nextStateKey !== lastStateSnapshot.current) {
-      lastStateSnapshot.current = nextStateKey;
-      setState(nextState);
-    }
-    const nextProjectsKey = JSON.stringify({
-      projects: listing.projects,
-      active: listing.active_workspace_id,
-    });
-    if (nextProjectsKey !== lastProjectsSnapshot.current) {
-      lastProjectsSnapshot.current = nextProjectsKey;
-      setProjects(listing.projects);
-      publishProjects(listing.projects, listing.active_workspace_id);
+    if (reading.current || ((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation)) return;
+    const controller = new AbortController();
+    reading.current = controller;
+    const { signal } = controller;
+    const epoch = refreshEpoch.current;
+    const stale = () => signal.aborted || epoch !== refreshEpoch.current || pendingActivation.current !== null;
+    const readPair = () => Promise.all([fetchIdeState(signal), fetchIdeProjects(signal)]);
+    try {
+      let [nextState, listing] = await readPair();
+      if (stale()) return;
+      // A workspace switch can fall between the two reads. Never publish a tree
+      // whose active row disagrees with the grid it is paired with.
+      if (nextState.active_id !== listing.active_workspace_id) {
+        [nextState, listing] = await readPair();
+        if (stale() || nextState.active_id !== listing.active_workspace_id) return;
+      }
+      const nextStateKey = JSON.stringify(nextState);
+      if (nextStateKey !== lastStateSnapshot.current) {
+        lastStateSnapshot.current = nextStateKey;
+        setState(nextState);
+      }
+      const nextProjectsKey = JSON.stringify({
+        projects: listing.projects,
+        active: listing.active_workspace_id,
+      });
+      if (nextProjectsKey !== lastProjectsSnapshot.current) {
+        lastProjectsSnapshot.current = nextProjectsKey;
+        setProjects(listing.projects);
+        publishProjects(listing.projects, listing.active_workspace_id);
+      }
+    } catch (error) {
+      if (stale()) return;
+      controller.abort(); // Do not leave the sibling request running on failure.
+      throw error;
+    } finally {
+      if (reading.current === controller) reading.current = null;
     }
   }, [publishProjects]);
 
+  const handledRefresh = useRef(refreshRequest);
   useEffect(() => {
-    if (refreshRequest) void refresh().catch((error) => pushToast("error", (error as Error).message));
-  }, [refreshRequest, refresh, pushToast]);
+    if (handledRefresh.current === refreshRequest) return;
+    handledRefresh.current = refreshRequest;
+    // Sidebar edits are real mutations. When this view is hidden the
+    // sidebar's own feed handles them and we read on return.
+    if (!refreshRequest || !onScreen || !isWindowVisible() || activationRunning.current || gridMutations.current) return;
+    invalidateRefresh();
+    void refresh().catch((error) => pushToast("error", (error as Error).message));
+  }, [refreshRequest, refresh, invalidateRefresh, onScreen, pushToast]);
 
   const beginGridMutation = useCallback(() => {
     gridMutations.current += 1;
-    ++refreshEpoch.current;
-  }, []);
-  const endGridMutation = useCallback(() => {
+    invalidateRefresh();
+  }, [invalidateRefresh]);
+  const endGridMutation = useCallback(async () => {
     gridMutations.current = Math.max(0, gridMutations.current - 1);
-    ++refreshEpoch.current;
-    if (gridMutations.current === 0) void refresh().catch((error) => pushToast("error", (error as Error).message));
-  }, [refresh, pushToast]);
-
-  useEffect(() => {
-    void refresh().catch((error) => pushToast("error", (error as Error).message));
-    void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message));
-  }, [refresh, pushToast]);
+    invalidateRefresh();
+    if (gridMutations.current === 0) await refresh().catch((error) => pushToast("error", (error as Error).message));
+  }, [refresh, invalidateRefresh, pushToast]);
 
   // While this view is on screen it reads the project list itself; the sidebar reads it otherwise.
   useEffect(() => {
@@ -293,23 +326,39 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     return () => useIdeProjectsStore.getState().setViewLive(false);
   }, [onScreen]);
 
+  const initialRead = useRef(true);
   useEffect(() => {
-    if (!onScreen) return;
-    void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    const timer = window.setInterval(() => {
-      if (isWindowPaused() || document.hidden) return;
-      void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    }, 4000);
-    const unsub = subscribeWindowActivity(() => {
-      if (!isWindowPaused() && !document.hidden) {
-        void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-      }
-    });
-    return () => {
-      window.clearInterval(timer);
-      unsub();
+    if (!onScreen && !initialRead.current) return;
+    let timer: number | undefined;
+    let disposed = false;
+    const poll = () => {
+      if (isWindowVisible()) void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
     };
-  }, [onScreen, refresh]);
+    const stop = () => {
+      window.clearInterval(timer);
+      // Recovery from a failed workspace switch must finish even off screen.
+      if (!activationRunning.current) cancelRead();
+    };
+    const syncVisibility = () => {
+      if (!isWindowVisible()) return stop();
+      window.clearInterval(timer);
+      if (initialRead.current) {
+        initialRead.current = false;
+        void refresh().catch((error) => pushToast("error", (error as Error).message));
+        void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message));
+      } else if (onScreen) poll();
+      if (onScreen) timer = window.setInterval(poll, 4000);
+    };
+    // Let a discarded mount (including strict effect replay) clean up before
+    // starting the first network requests.
+    queueMicrotask(() => { if (!disposed) syncVisibility(); });
+    const unsub = subscribeWindowVisibility(syncVisibility);
+    return () => {
+      disposed = true;
+      unsub();
+      stop();
+    };
+  }, [onScreen, refresh, cancelRead, pushToast]);
 
   useEffect(() => {
     setWorkspace(session ? { id: session.id, name: session.name ?? session.project.name, path: session.folder } : null);
@@ -340,19 +389,19 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   }, [sessionId, selected, onScreen, threads]);
 
   const run = useCallback(async (work: () => Promise<void>) => {
-    ++refreshEpoch.current; // invalidate reads started before this mutation
+    beginGridMutation();
     setBusy(true);
-    try { await work(); await refresh(); }
+    try { await work(); }
     catch (error) { pushToast("error", (error as Error).message); }
-    finally { setBusy(false); }
-  }, [pushToast, refresh]);
+    finally { await endGridMutation(); setBusy(false); }
+  }, [pushToast, beginGridMutation, endGridMutation]);
 
   const activateFromTree = useCallback(async (workspaceId: string) => {
     pendingActivation.current = workspaceId;
     useIdeProjectsStore.getState().setPendingWorkspaceId(workspaceId);
     if (activationRunning.current) return;
     activationRunning.current = true;
-    ++refreshEpoch.current;
+    invalidateRefresh();
     let lockedBusy = false;
     let lastAttempt = workspaceId;
     try {
@@ -397,7 +446,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       if (lockedBusy) setBusy(false);
       if (useIdeProjectsStore.getState().pendingWorkspaceId === lastAttempt) useIdeProjectsStore.getState().setPendingWorkspaceId(null);
     }
-  }, [publishProjects, pushToast, refresh]);
+  }, [publishProjects, pushToast, refresh, invalidateRefresh]);
 
   useEffect(() => {
     // An action asked for before this view had read its projects waits for them

@@ -941,6 +941,31 @@ describe("ThreadTree", () => {
 });
 
 describe("ThreadView switching smoothness", () => {
+  it("keeps offscreen deltas in the store and paints them on return without another input", () => {
+    const row = sessionRow({ session_id: "hidden-stream" });
+    useThreadChatStore.setState({ sessions: [row] });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: row.session_id } });
+    const view = render(<ThreadView onScreen />);
+    const { ingest } = useThreadChatStore.getState();
+    act(() => {
+      ingest({ seq: 1, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t" } });
+      ingest({ seq: 0, ts_ms: 1001, kind: "text_delta", payload: { turn_id: "t", text: "Visible" } });
+    });
+    expect(screen.getByText("Visible")).toBeTruthy();
+    view.rerender(<ThreadView onScreen={false} />);
+    for (const text of [" while", " streaming"]) {
+      act(() => ingest({ seq: 0, ts_ms: 1002, kind: "text_delta", payload: { turn_id: "t", text } }));
+    }
+    expect(useThreadChatStore.getState().timeline.items[0]).toMatchObject({
+      blocks: [{ text: "Visible while streaming" }],
+    });
+    expect(screen.getByText("Visible")).toBeTruthy();
+    view.rerender(<ThreadView onScreen />);
+    expect(screen.getByText("Visible while streaming")).toBeTruthy();
+    act(() => ingest({ seq: 2, ts_ms: 1010, kind: "turn_finished", payload: { turn_id: "t", status: "done" } }));
+    expect(useThreadChatStore.getState().activeSession?.running).toBe(false);
+  });
+
   it("swaps between cached threads before paint and preserves overview layout when hidden at 0x0", async () => {
     let width = 1600;
     let height = 900;

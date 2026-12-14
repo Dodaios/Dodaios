@@ -147,7 +147,9 @@ export function FileTab() {
   const workspacePath = panelWorkspace?.path ?? activeWorkspacePath;
   const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
   const [editTarget, setEditTarget] = useState<{ nonce: number; line: number; focusSeq: number } | null>(null);
-  const [reload, setReload] = useState(0);
+  const [reloadRequest, setReloadRequest] = useState<{ nonce: number; workspaceId: string | null; count: number } | null>(null);
+  const reload = reloadRequest?.nonce === nonce && reloadRequest.workspaceId === workspaceId
+    ? reloadRequest.count : 0;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const scrolledKeyRef = useRef<string | null>(null);
 
@@ -318,7 +320,7 @@ export function FileTab() {
     } else if (workspaceId && requested) {
       invalidateFileCache(workspaceId, requested, requested);
     }
-    setReload((value) => value + 1);
+    setReloadRequest({ nonce, workspaceId, count: reload + 1 });
   };
 
   const hasToolDiff = Boolean(file?.diff?.length);

@@ -58,6 +58,20 @@ it("stands down while the coding view reads the list itself, and takes over agai
   expect(fetchIdeProjects).toHaveBeenCalledTimes(1);
 });
 
+it("publishes a slow project list without starting another read or waiting for focus", async () => {
+  let answer!: (value: ReturnType<typeof listing>) => void;
+  fetchIdeProjects.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  render(<Feed />);
+  window.dispatchEvent(new Event("blur"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(17_000); });
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(1);
+  await act(async () => { answer(listing("Ready")); });
+  expect(useIdeProjectsStore.getState().projects[0].name).toBe("Ready");
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new Event("focus"));
+});
+
 it("does not publish a read that the coding view has overtaken", async () => {
   let answer!: (value: ReturnType<typeof listing>) => void;
   fetchIdeProjects.mockReturnValue(new Promise((resolve) => { answer = resolve; }));

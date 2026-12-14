@@ -131,6 +131,21 @@ describe("the side panel's File tab", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("uses the warm cache on the next click after a manual disk reload", async () => {
+    const file = { path: "C:/demo/app.py", folder: "", diff: null };
+    const grant = () => answer({ workspace_id: "w1", path: file.path, kind: "file" });
+    fetchMock.mockResolvedValueOnce(grant()).mockResolvedValueOnce(answer(textFile("old")))
+      .mockResolvedValueOnce(grant()).mockResolvedValueOnce(answer(textFile("updated")));
+    act(() => useSideFileStore.getState().show(file));
+    render(<FileTab />);
+    await screen.findByText("old");
+    fireEvent.click(screen.getByRole("button", { name: "Read the file again" }));
+    await screen.findByText("updated");
+    act(() => useSideFileStore.getState().show({ ...file }));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("updated")).toBeTruthy();
+  });
+
   it("drops the unsaved text when the file is read again", async () => {
     fetchMock
       .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
