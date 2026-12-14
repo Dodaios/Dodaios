@@ -649,3 +649,34 @@ async def test_clock_adjustment_does_not_strand_a_recording(monkeypatch) -> None
     assert not bridge._dictation_active
     assert ("hide", None) in orb.calls
     await _quiesce(bridge)
+
+
+async def test_last_words_stand_down_before_a_slow_paste_but_keep_the_failure_visible():
+    orb = _FakeOrb()
+    bridge = _bridge(orb)
+    await bridge._on_dictation_started(DictationStarted(target="insert"))
+    await bridge._on_dictation_transcribing(DictationTranscribing())
+    await bridge._on_dictation_transcript(DictationTranscript(text="Final words", is_final=True))
+    assert orb.calls[-1] == ("hide", None)
+    count = len(orb.calls)
+    await bridge._on_dictation_transcribing(DictationTranscribing())
+    await bridge._on_dictation_transcript(DictationTranscript(text="delayed", is_final=False))
+    assert len(orb.calls) == count
+    await bridge._on_dictation_completed(
+        DictationCompleted(text="Final words", outcome="clipboard_only", detail="Copied")
+    )
+    assert orb.modes[-1] == "notice"
+    await _quiesce(bridge)
+
+
+async def test_successful_receipt_after_final_words_does_not_hide_a_second_time():
+    orb = _FakeOrb()
+    bridge = _bridge(orb)
+    for count in range(1, 4):
+        await bridge._on_dictation_started(DictationStarted(target="chat"))
+        await bridge._on_dictation_transcript(DictationTranscript(text="Done", is_final=True))
+        assert orb.calls.count(("hide", None)) == count
+        await bridge._on_dictation_completed(DictationCompleted(text="Done", outcome="chat"))
+        assert orb.calls.count(("hide", None)) == count
+        assert not bridge._dictation_active
+    await _quiesce(bridge)

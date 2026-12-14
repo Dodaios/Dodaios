@@ -329,7 +329,7 @@ class WakeMixin(_HostBase):
         return None
 
     @asynccontextmanager
-    async def _capture_dictation_input(self) -> AsyncIterator[_ChunkSource]:
+    async def _capture_dictation_input(self) -> AsyncIterator[_ChunkSource | None]:
         """Own exactly ONE microphone for the duration of a dictation.
 
         Mirrors ``_capture_first_session_input``: borrow the live wake stream
@@ -390,6 +390,13 @@ class WakeMixin(_HostBase):
                         "finishing the dictation anyway.",
                         _pl._DICTATION_WAKE_RELEASE_TIMEOUT_S,
                     )
+            return
+
+        stop = getattr(self, "_dictation_stop_event", None)
+        if stop is not None and stop.is_set():
+            # A queued press and release can arrive together. A fresh device
+            # cannot provide samples from the past. Never ask permission now.
+            yield None
             return
 
         async with _pl.MicrophoneCapture(
@@ -609,7 +616,12 @@ class WakeMixin(_HostBase):
             if confirmed:
                 initial = self._take_wake_preroll()
             elif self._dictation_blocks_activation():
-                initial = tuple(dictation_opening)
+                # A delayed key handler can run after some of the first words
+                # have reached the already-open wake stream. Only reuse frames
+                # stamped after the actual gesture. The handoff clips the first.
+                pressed = getattr(self, "_dictation_pressed_ns", 0)
+                overlap = tuple(c for c in recent_chunks if pressed and c.timestamp_ns > pressed)
+                initial = overlap + tuple(dictation_opening)
                 dictation_opening.clear()
                 self._discard_wake_preroll()
             else:

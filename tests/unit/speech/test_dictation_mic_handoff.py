@@ -539,3 +539,68 @@ async def test_a_wake_side_that_never_confirms_its_release_cannot_hold_the_dicta
 
     await asyncio.wait_for(_dictate_under_a_wedged_wake(), timeout=1.0)
     await asyncio.wait_for(wake_task, timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_delayed_key_callback_retains_only_the_owned_wake_overlap(monkeypatch):
+    from dodaios.trigger.hotkey import _TimedEdge
+
+    pipeline, mic, calls = _wake_pipeline(monkeypatch)
+    wake_task = asyncio.create_task(pipeline._run_parallel_wake())
+    await asyncio.wait_for(mic.entered.wait(), 2)
+    pressed = pipeline_mod.time.time_ns() - 250_000_000
+    early = b"\x01\x00" * 512
+    wanted = b"\x00\x08" * 256
+    await mic.frames.put(_chunk(early, timestamp_ns=pressed - 1))
+    await mic.frames.put(_chunk(early[:512] + wanted, timestamp_ns=pressed + 16_000_000))
+    await asyncio.wait_for(mic.frames.join(), timeout=2)
+    heard = asyncio.Event()
+    finished = asyncio.Event()
+    recorded = []
+
+    async def observe():
+        async with pipeline._capture_dictation_input() as source:
+            recorded.append((await anext(source.stream())).pcm)
+            heard.set()
+            await finished.wait()
+
+    async def edges():
+        yield _TimedEdge("dictate_press", pressed)
+        await asyncio.wait_for(heard.wait(), 2)
+        yield _TimedEdge("dictate_release", pressed + 200_000_000)
+
+    monkeypatch.setattr(pipeline, "_dictation_session", observe)
+    try:
+        await pipeline._hotkey_loop(SimpleNamespace(events=edges))
+        assert pipeline._dictation_pressed_ns == pressed
+        assert pipeline._dictation_stopped_ns == pressed + 200_000_000
+        assert pipeline._dictation_edge_ns == 0
+        assert recorded == [wanted]
+        assert len(calls) == 1
+    finally:
+        finished.set()
+        if pipeline._dictation_task is not None:
+            await asyncio.wait_for(pipeline._dictation_task, 3)
+        wake_task.cancel()
+        await asyncio.gather(wake_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_a_final_block_crossing_key_up_keeps_only_the_pre_release_samples(monkeypatch):
+    pipeline, _, _ = _wake_pipeline(monkeypatch)
+    pipeline._dictation_stop_event = asyncio.Event()
+    pipeline._dictation_stop_event.set()
+    pipeline._dictation_stopped_ns = 1_000_000_000
+    wanted = b"\x00\x10" * 256
+    after = b"\x00\x12" * 256
+
+    async def audio():
+        yield _chunk(wanted + after, timestamp_ns=1_016_000_000)
+        yield _chunk(after, timestamp_ns=1_032_000_000)
+
+    recorded = []
+    quality = SimpleNamespace(add_chunk=lambda *_args, **_kwargs: None)
+    await pipeline._drain_dictation(
+        SimpleNamespace(stream=audio), SimpleNamespace(feed=recorded.append), quality
+    )
+    assert recorded == [wanted]

@@ -80,6 +80,8 @@ TTS_FIRST_WRITE_BUFFER_MS = 40
 TTS_WRITE_BUFFER_MS = 120
 _MAX_REPORTED_OUTPUT_LATENCY_S = 5.0
 _ONE_SHOT_CANCEL_JOIN_TIMEOUT_S = 0.5
+# A queued acknowledgement that arrives after its gesture misleads the speaker.
+_DICTATION_CUE_LIFETIME_S = 0.5
 
 # How much audio the OUTPUT DEVICE is asked to hold (PortAudio's ``latency``).
 #
@@ -896,17 +898,22 @@ class AudioPlayer:
         stream produces no clicks. For streaming TTS playback see
         ``play_chunks``, which keeps a persistent stream open.
         """
-        await self._play_one_shot(pcm, sample_rate, cue=False)
+        await self._play_one_shot(pcm, sample_rate, submitted=None)
 
-    async def play_dictation_cue(self, pcm: bytes, *, sample_rate: int) -> None:
+    async def play_dictation_cue(
+        self, pcm: bytes, *, sample_rate: int, observed: float | None = None
+    ) -> None:
         """A fully synthesized acknowledgement needs no inter-sentence reserve."""
-        await self._play_one_shot(pcm, sample_rate, cue=True)
+        submitted = time.perf_counter() if observed is None else observed
+        await self._play_one_shot(pcm, sample_rate, submitted=submitted)
 
     async def _play_one_shot(
-        self, pcm: bytes, sample_rate: int | None, *, cue: bool
+        self, pcm: bytes, sample_rate: int | None, *, submitted: float | None
     ) -> None:
-        submitted = time.monotonic() if cue else None
+        if submitted is not None:
+            self._latest_dictation_cue = submitted
         output_generation = self.output_generation
+        requested_generation = getattr(self, "_playback_generation", 0)
         if self.output_muted:
             return
         if self._native_playback_poisoned():
@@ -924,7 +931,9 @@ class AudioPlayer:
                 )
                 return
             playback_generation = getattr(self, "_playback_generation", 0)
-            if cue:
+            if submitted is not None:
+                if playback_generation != requested_generation or self._cue_expired(submitted):
+                    return
                 # The playback lock already serializes this player. Reserve
                 # capacity even when all default workers are doing disk I/O.
                 from anyio import CapacityLimiter
@@ -967,6 +976,15 @@ class AudioPlayer:
             except _PlaybackSuperseded:  # stop() won; its generation owns cleanup
                 return
 
+    def _cue_expired(self, submitted: float) -> bool:
+        if self._latest_dictation_cue != submitted:
+            return True
+        elapsed = time.perf_counter() - submitted
+        if elapsed > _DICTATION_CUE_LIFETIME_S:
+            log.warning("Skipped obsolete dictation cue after %.0f ms", elapsed * 1000)
+            return True
+        return False
+
     @topology.native_stream_operation()
     def _play_blob(
         self, pcm: bytes, source_rate: int, playback_generation: int,
@@ -998,6 +1016,8 @@ class AudioPlayer:
                 raise _PlaybackSuperseded
 
         if cue_submitted is not None:
+            if self._cue_expired(cue_submitted):
+                return
             stream, device_rate = self._open_output_stream(source_rate, cue=True)
         else:
             stream, device_rate = self._open_output_stream(source_rate)
@@ -1024,7 +1044,9 @@ class AudioPlayer:
         arr = np.concatenate([arr, tail])
         try:
             if cue_submitted is not None:
-                delay_ms = (time.monotonic() - cue_submitted) * 1000
+                if self._cue_expired(cue_submitted):
+                    return  # The finally below still retires the device.
+                delay_ms = (time.perf_counter() - cue_submitted) * 1000
                 log.log(
                     logging.WARNING if delay_ms >= 100 else logging.DEBUG,
                     "Dictation cue reached the output stream in %.1f ms", delay_ms,

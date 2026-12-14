@@ -69,7 +69,10 @@ async def test_bar_receives_the_edge_before_a_blocked_owner_loop(
         assert seen == [mode]
         assert shortcut_feedback.frame(bar, mode, lambda: None)[0] == look
         assert bar._mode == mode
-        assert await asyncio.wait_for(anext(trigger.events()), timeout=1) == edge
+        delivered = await asyncio.wait_for(anext(trigger.events()), timeout=1)
+        assert delivered == edge
+        if edge.startswith("dictate"):
+            assert 0 < delivered.observed_ns <= time.time_ns()
 
 
 @pytest.mark.parametrize("bar_type", [JarvisBarOverlay, QtJarvisBarOverlay])

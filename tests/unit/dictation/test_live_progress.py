@@ -98,3 +98,108 @@ async def test_new_piece_does_not_inherit_the_previous_live_prefix(
         assert (await take.finish()).text.split() == ["word1", "word2", "word3"]
     finally:
         take.cancel()
+
+
+async def test_remote_preview_timeout_leaves_the_final_fallback_available(monkeypatch):
+    from dodaios.dictation.local_final import LocalEngineUnavailable
+
+    class Starting:
+        async def transcribe_pcm(self, pcm, language=None):
+            raise LocalEngineUnavailable("still starting")
+
+    class Remote(_Words):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.cancelled = asyncio.Event()
+            self.calls = 0
+
+        async def transcribe_pcm(self, pcm, language=None):
+            self.calls += 1
+            if self.calls == 1:
+                self.started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    self.cancelled.set()
+            # The real final pass gets its normal budget, even on the same provider.
+            await asyncio.sleep(0.06)
+            return await super().transcribe_pcm(pcm, language)
+
+    monkeypatch.setattr(module, "_LIVE_PREVIEW_CLOUD_TIMEOUT_S", 0.02)
+    monkeypatch.setattr(module, "_LIVE_PREVIEW_MIN_INTERVAL_S", 0.0)
+    remote = Remote()
+    take = Take(
+        [Recognizer("local", Starting(), on_device=True), Recognizer("remote", remote)],
+        on_partial=lambda *_: None,
+    )
+    try:
+        async with asyncio.timeout(3):
+            take.feed(_word(1))
+            await remote.started.wait()
+            await remote.cancelled.wait()
+            await _settle()
+            assert not take._timed_out and not take._set_aside
+            take.feed(_word(2))
+            await _settle()
+            assert remote.calls == 1
+            result = await take.finish()
+        assert result.text == "word1 word2"
+        assert result.lost_audio_s == 0
+        assert remote.calls == 2
+    finally:
+        take.cancel()
+
+
+async def test_stop_skips_a_queued_preview_but_reads_every_word():
+    engine = _Words()
+    take = Take(
+        [Recognizer("local", engine, on_device=True)],
+        on_partial=lambda *_: None,
+    )
+    try:
+        take.feed(_word(1))
+        assert take._ahead is not None
+        take.feed(_word(2))
+        async with asyncio.timeout(3):
+            result = await take.finish()
+        assert result.text == "word1 word2"
+        assert engine.clips == [["word1", "word2"]]
+    finally:
+        take.cancel()
+
+
+async def test_a_late_local_refusal_cannot_start_a_remote_preview_after_stop():
+    from dodaios.dictation.local_final import LocalEngineUnavailable
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class Starting(_Words):
+        async def transcribe_pcm(self, pcm, language=None):
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+                raise LocalEngineUnavailable("still starting")
+            return await super().transcribe_pcm(pcm, language)
+
+    local, remote = Starting(), _Words()
+    take = Take(
+        [Recognizer("local", local, on_device=True), Recognizer("remote", remote)],
+        on_partial=lambda *_: None,
+    )
+    try:
+        async with asyncio.timeout(3):
+            take.feed(_word(1))
+            await entered.wait()
+            take.feed(_word(2))
+            final = asyncio.create_task(take.finish())
+            await asyncio.sleep(0)
+            release.set()
+            result = await final
+        assert result.text == "word1 word2"
+        assert local.clips == [["word1", "word2"]]
+        assert not remote.clips
+    finally:
+        release.set()
+        take.cancel()

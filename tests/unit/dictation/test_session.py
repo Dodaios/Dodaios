@@ -565,3 +565,71 @@ async def test_optional_voice_activity_model_never_holds_the_final_words(monkeyp
     results = [e.text for e in events if isinstance(e, DictationTranscript) and e.is_final]
     assert results == ["Release the last words."]
     assert len([event for event in events if isinstance(event, DictationCompleted)]) == 1
+
+
+async def test_history_cannot_delay_the_next_press_or_retain_delivered_audio(monkeypatch):
+    pipe, _ = _pipeline(
+        _Recognizer("Delivered", "en"), DictationConfig(polish=False, history_enabled=True)
+    )
+    busy, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def delayed(**values):
+        calls.append(values)
+        busy.set()
+        await release.wait()
+
+    monkeypatch.setattr(pipe, "_record_dictation", delayed)
+    pipe._dictation_task = asyncio.create_task(
+        pipe._finish_dictation(
+            raw_text="Delivered.", language="en", duration_s=1.5, target="chat", hung_up=False,
+            audio=b"sample",
+        )
+    )
+    try:
+        await asyncio.wait_for(busy.wait(), 2)
+        assert not pipe.dictation_active()
+        assert calls[0]["audio"] is None
+        assert calls[0]["cleaned"] == "Delivered."
+    finally:
+        release.set()
+        await pipe._dictation_task
+        await pipe._dictation_history_task
+
+
+async def test_released_before_start_does_not_open_a_new_device(monkeypatch):
+    recognizer = _Recognizer("unexpected")
+    pipe, events = _pipeline(recognizer)
+    opened = []
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **kw: opened.append(kw))
+    pipe._dictation_stop_event.set()
+    await pipe._dictation_session()
+    assert not opened and not recognizer.calls
+    assert not any(isinstance(event, DictationCaptureReady) for event in events)
+    assert [e.outcome for e in events if isinstance(e, DictationCompleted)] == ["empty"]
+
+
+async def test_final_callback_after_release_only_feeds_the_owned_prefix():
+    pipe, _ = _pipeline(_Recognizer("unused"))
+    pipe._dictation_stop_event.set()
+    pipe._dictation_stopped_ns = 1_000_000_000
+    frames = []
+    wanted = _loud(0.016)
+
+    async def delayed():
+        await asyncio.sleep(0.01)
+        yield SimpleNamespace(
+            pcm=wanted + _silent(0.016), timestamp_ns=1_016_000_000, sample_rate=RATE
+        )
+        await asyncio.Event().wait()
+
+    reader = asyncio.create_task(pipe._drain_dictation(
+        SimpleNamespace(stream=delayed), SimpleNamespace(feed=frames.append),
+        SimpleNamespace(add_chunk=lambda *_args, **_kwargs: None),
+    ))
+    try:
+        await pipe._flush_dictation_callbacks("stop", reader)
+        assert frames == [wanted] and reader.done()
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)

@@ -360,6 +360,7 @@ class OrbBusBridge:
         self._dictation_transcribing = False
         self._dictation_standdown_task: asyncio.Task | None = None
         self._dictation_boundary_ns = 0
+        self._dictation_text_ready = False
         # Expiring fail-safe, armed on DictationStarted and cancelled on
         # DictationCompleted. If the completion event never arrives (a crashed
         # session, a dropped subscriber) the bar would otherwise stay lit
@@ -1396,6 +1397,7 @@ class OrbBusBridge:
         self._cancel_dictation_standdown()
         self._dictation_active = True
         self._dictation_transcribing = False
+        self._dictation_text_ready = False
         # A fresh input affordance supersedes stale output recency from a
         # preceding turn, and the mic envelope must start from silence so the
         # bars only ever show what is said AFTER the bar is visible.
@@ -1433,14 +1435,27 @@ class OrbBusBridge:
         ):
             return
         if getattr(event, "is_final", False):
-            # The completion handler owns the end of a dictation — it knows the
-            # outcome and whether anything needs saying.
+            # Stop the working animation as soon as the words are ready.
+            # A slow client acknowledgement or insertion can still follow.
+            # Keep ownership until completion so a failed paste remains visible.
+            if (
+                self._dictation_active
+                and not self._voice_session_active
+                and not self._dictation_text_ready
+                and (event.text or "").strip()
+            ):
+                self._dictation_text_ready = True
+                self._show_listening_transcript("")
+                self._idle_after_dictation()
+            return
+        if self._dictation_active and self._dictation_text_ready:
             return
         text = (event.text or "").strip()
         if not self._dictation_active:
             # Recover a lost start, but never queue a native reveal per word.
             self._show_dictation_mode("dictate")
             self._dictation_active = True
+            self._dictation_text_ready = False
             self._arm_dictation_failsafe()
         self._show_listening_transcript(text)
 
@@ -1452,7 +1467,7 @@ class OrbBusBridge:
         ``dictate_transcribing`` mode renders the orbital core instead, and
         keeps the click surface inert exactly like the recording mode does.
         """
-        if not self._dictation_active or self._stale_dictation(event):
+        if not self._dictation_active or self._dictation_text_ready or self._stale_dictation(event):
             return
         self._dictation_transcribing = True
         self._show_dictation_mode("dictate_transcribing")
@@ -1488,6 +1503,8 @@ class OrbBusBridge:
             self, "_dictation_active", False
         ):
             return
+        already_resting = self._dictation_text_ready
+        self._dictation_text_ready = False
         self._dictation_active = False
         self._dictation_transcribing = False
         self._cancel_dictation_failsafe()
@@ -1500,6 +1517,8 @@ class OrbBusBridge:
         # raised for one frame before the stand-down clears it is a flicker,
         # not a receipt.
         if quiet:
+            if already_resting and not self._voice_session_active:
+                return
             # The words have landed. Do not enqueue a zero-delay timer behind
             # other subscribers while the last working frame stays on screen.
             self._cancel_dictation_standdown()

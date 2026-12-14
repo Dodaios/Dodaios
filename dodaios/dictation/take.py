@@ -547,6 +547,9 @@ class Take:
         self._set_aside: list[str] = []
         #: Recognizers that sat out their whole time limit in this take.
         self._timed_out: set[str] = set()
+        # A stalled speculative fallback must neither trigger repeated paid
+        # attempts nor disqualify that provider from the actual final pass.
+        self._preview_timeouts: set[str] = set()
         #: A single byte of a sample whose other byte has not arrived yet.
         self._half_sample = b""
         self._closed = False
@@ -1116,7 +1119,7 @@ class Take:
             piece = await self._queue.get()
             if piece is None:
                 return
-            if self._cancelled:
+            if self._cancelled or self._obsolete_preview(piece):
                 if piece.settled is not None:
                     piece.settled.set()
                 continue
@@ -1164,11 +1167,43 @@ class Take:
         self, piece: _Piece, order: list[Recognizer]
     ) -> list[Recognizer]:
         if piece.ahead and self._on_partial is not None:
-            return list(order[:2])
+            return [r for r in order[:2] if r.id not in self._preview_timeouts]
         return order[:1] if piece.ahead else list(order)
 
     def _can_fallback_ahead(self, position: int, total_attempts: int) -> bool:
         return self._on_partial is not None and position < total_attempts
+
+    @staticmethod
+    def _note_read_speed(recognizer: Recognizer, elapsed: float, clip_s: float) -> None:
+        if recognizer.on_device:
+            if elapsed > _AHEAD_SLOW_BASE_S + _AHEAD_SLOW_SHARE * clip_s:
+                if recognizer.id not in _slow_until:
+                    log.info(
+                        "dictation: %s needed %.1fs for %.1fs of audio; it is not "
+                        "read ahead with for now.",
+                        recognizer.id,
+                        elapsed,
+                        clip_s,
+                    )
+                _slow_until[recognizer.id] = time.perf_counter() + _AHEAD_SLOW_FOR_S
+            else:
+                _slow_until.pop(recognizer.id, None)
+
+    def _obsolete_preview(self, piece: _Piece) -> bool:
+        return (
+            piece.ahead
+            and self._on_partial is not None
+            and (self._closed or self._ahead is not piece)
+        )
+
+    def _attempt_budget(
+        self, piece: _Piece, recognizer: Recognizer, clip_s: float, has_stand_in: bool
+    ) -> tuple[float, bool]:
+        """A remote fallback preview has the same ceiling as a direct preview."""
+        limit = _time_limit_s(recognizer, clip_s, has_stand_in=has_stand_in)
+        if piece.ahead and self._on_partial is not None and not recognizer.on_device:
+            return min(limit, _LIVE_PREVIEW_CLOUD_TIMEOUT_S), True
+        return limit, False
 
     async def _read_piece(self, piece: _Piece) -> None:
         await self._recognizers_known.wait()
@@ -1193,7 +1228,7 @@ class Take:
             recognizer = attempts[position]
             has_stand_in = position < len(attempts) - 1
             position += 1
-            limit = _time_limit_s(recognizer, clip_s, has_stand_in=has_stand_in)
+            limit, remote_preview = self._attempt_budget(piece, recognizer, clip_s, has_stand_in)
             started = time.perf_counter()
             self._calls += 1
             timed_out = False
@@ -1205,6 +1240,12 @@ class Take:
             except asyncio.CancelledError:
                 raise
             except TimeoutError:  # noted and logged with this piece's other failures
+                if remote_preview:
+                    self._latency_s += time.perf_counter() - started
+                    self._preview_timeouts.add(recognizer.id)
+                    piece.lost = True
+                    log.debug("dictation: live fallback preview timed out (%s)", recognizer.id)
+                    return
                 timed_out = True
                 self._timed_out.add(recognizer.id)
                 reason = "unavailable"
@@ -1226,19 +1267,7 @@ class Take:
                 )
                 piece.language = _language_tag(getattr(transcript, "language", ""))
                 piece.read = True
-                if recognizer.on_device:
-                    if elapsed > _AHEAD_SLOW_BASE_S + _AHEAD_SLOW_SHARE * clip_s:
-                        if recognizer.id not in _slow_until:
-                            log.info(
-                                "dictation: %s needed %.1fs for %.1fs of audio; it is not "
-                                "read ahead with for now.",
-                                recognizer.id,
-                                elapsed,
-                                clip_s,
-                            )
-                        _slow_until[recognizer.id] = time.perf_counter() + _AHEAD_SLOW_FOR_S
-                    else:
-                        _slow_until.pop(recognizer.id, None)
+                self._note_read_speed(recognizer, elapsed, clip_s)
                 if piece.ahead:
                     piece.transcript = transcript
                     piece.ranges = tuple(condensed_ranges(speech))
@@ -1264,6 +1293,10 @@ class Take:
                 self._reading = None
             self._latency_s += time.perf_counter() - started
             if piece.ahead and not timed_out:
+                # A cut or stop may have overtaken the first provider. Do not
+                # spend another request on a preview nobody can use.
+                if self._obsolete_preview(piece):
+                    return
                 if self._can_fallback_ahead(position, len(attempts)):
                     log.info(
                         "dictation: live preview fell back past %s (%s).",

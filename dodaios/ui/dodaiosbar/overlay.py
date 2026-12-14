@@ -1373,15 +1373,27 @@ class JarvisBarOverlay:
         """Sleep only while no input or animation needs regular updates."""
         self._is_settled_idle = settled and not self._hovered
         if self._is_settled_idle:
+            self._motion_due = 0.0
             return pacing.IDLE_FRAME_MS
         fast = getattr(self, "_layered", None) is not None and (
             self._shortcut is not None
             or self._mode in DICTATION_MODES
             or getattr(self._renderer, "easing", False)
         )
-        target = MOTION_FRAME_MS if fast else TARGET_FRAME_MS
-        elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
-        return max(MIN_FRAME_DELAY_MS, round(target - elapsed_ms))
+        # A late Tk timer should not shift the entire animation. Anchor one
+        # frame ahead of its scheduled time. An input preemption or a missed
+        # full frame starts a fresh interval, never a burst of catch-up work.
+        due = getattr(self, "_motion_due", 0.0)
+        if fast:
+            interval = MOTION_FRAME_MS / 1000
+            if due > tick_started or tick_started - due >= interval:
+                due = tick_started
+            due += interval
+            self._motion_due = due
+        else:
+            self._motion_due = 0.0
+            due = tick_started + TARGET_FRAME_MS / 1000
+        return max(MIN_FRAME_DELAY_MS, round((due - time.perf_counter()) * 1000))
 
     def _schedule_frame(self) -> None:
         if not self._running or not self._root or not self._canvas or not self._renderer:

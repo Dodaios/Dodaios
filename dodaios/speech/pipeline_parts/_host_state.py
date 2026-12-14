@@ -102,6 +102,8 @@ class SpeechPipelineHostState:
     _dictation_stop_event: asyncio.Event
     _dictation_target: str
     _dictation_task: asyncio.Task[None] | None
+    _dictation_history_task: asyncio.Task[None] | None
+    _dictation_edge_ns: int
     _dictation_wake_block_until: float
     _dictation_warmup_shutdown: bool
     _dictation_warmup_task: asyncio.Task | None
@@ -234,7 +236,7 @@ class SpeechPipelineHostState:
         raise NotImplementedError
 
     @asynccontextmanager
-    async def _capture_dictation_input(self) -> AsyncIterator[_ChunkSource]:
+    async def _capture_dictation_input(self) -> AsyncIterator[_ChunkSource | None]:
         raise NotImplementedError
         yield
 
@@ -342,7 +344,7 @@ class SpeechPipelineHostState:
         raise NotImplementedError
 
     async def _play_earcon(
-        self, pcm: bytes, *, sample_rate: int = ..., dictation: bool = ...
+        self, pcm: bytes, *, sample_rate: int = ..., dictation_at: float | None = ...
     ) -> None:
         raise NotImplementedError
 

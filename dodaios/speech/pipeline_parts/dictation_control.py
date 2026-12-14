@@ -391,7 +391,7 @@ class DictationControlMixin(_HostBase):
         if source != "ws":
             # A hold key can commit directly, bypassing start_dictation.
             self.dictation_request = None
-        self._dictation_pressed_ns = time.time_ns()
+        self._dictation_pressed_ns = getattr(self, "_dictation_edge_ns", 0) or time.time_ns()
         self._dictation_stopped_ns = 0
         self._dictation_capture_phase = "starting"
         self._dictation_started_by = str(source or "api")
@@ -500,9 +500,27 @@ class DictationControlMixin(_HostBase):
         if pending is None:
             pending = set()
             self._dictation_cue_tasks = pending
-        task = loop.create_task(
-            self._play_earcon(pcm, dictation=True), name=f"dictation-cue-{kind}"
+        # Count queueing before this coroutine runs, including delay between
+        # the physical key and the owner loop handling its event. For a solo
+        # modifier only the confirmed hold is allowed to start a sound.
+        pressed = getattr(self, "_dictation_pressed_ns", 0)
+        edge = (
+            (getattr(self, "_dictation_edge_ns", 0) or pressed)
+            if kind == "start" else getattr(self, "_dictation_stopped_ns", 0)
         )
+        age = max(0, time.time_ns() - edge) / 1e9 if edge else 0
+        observed = time.perf_counter() - age
+
+        async def play_current() -> None:
+            if pressed != getattr(self, "_dictation_pressed_ns", 0):
+                return
+            if getattr(self, "_dictation_discard_requested", False):
+                return
+            if kind == "start" and getattr(self, "_dictation_stopped_ns", 0):
+                return
+            await self._play_earcon(pcm, dictation_at=observed)
+
+        task = loop.create_task(play_current(), name=f"dictation-cue-{kind}")
         pending.add(task)
         task.add_done_callback(pending.discard)
 
@@ -658,7 +676,7 @@ class DictationControlMixin(_HostBase):
         gesture released mid-handover still tells the user what happened.
         """
         if not getattr(self, "_dictation_stopped_ns", 0):
-            self._dictation_stopped_ns = time.time_ns()
+            self._dictation_stopped_ns = getattr(self, "_dictation_edge_ns", 0) or time.time_ns()
         handover = getattr(self, "_dictation_handover_task", None)
         if handover is not None and not handover.done():
             handover.cancel()

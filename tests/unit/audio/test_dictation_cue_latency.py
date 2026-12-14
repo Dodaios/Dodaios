@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -86,9 +87,9 @@ async def test_dictation_tones_survive_shared_pool_contention_and_keep_the_speec
         busy = loop.run_in_executor(None, occupy)
         try:
             await asyncio.wait_for(entered.wait(), 2)
-            pipe._dictation_cue("start")
-            pipe._dictation_cue("stop")
-            await asyncio.wait_for(asyncio.gather(*pipe._dictation_cue_tasks), 2)
+            for kind in ("start", "stop"):
+                pipe._dictation_cue(kind)
+                await asyncio.wait_for(asyncio.gather(*pipe._dictation_cue_tasks), 2)
             assert not busy.done()
             assert calls == [0.04, 0.04]
             assert [size for _, size, _, _ in writes] == [
@@ -118,5 +119,66 @@ async def test_disabled_sound_never_opens_a_cue_stream(monkeypatch):
     pipe = SpeechPipeline.__new__(SpeechPipeline)
     pipe._player = player
     pipe._config = SimpleNamespace(ui=SimpleNamespace(sound_effects=False))
-    await pipe._play_earcon(DICTATION_START_PCM, dictation=True)
+    await pipe._play_earcon(DICTATION_START_PCM, dictation_at=time.perf_counter())
     assert calls == writes == []
+
+
+@pytest.mark.asyncio
+async def test_release_supersedes_a_start_queued_behind_the_speaker_lock(monkeypatch):
+    player, calls, writes = _device(monkeypatch)
+    async with player._get_play_lock():
+        first = asyncio.create_task(
+            player.play_dictation_cue(DICTATION_START_PCM, sample_rate=24_000)
+        )
+        await asyncio.sleep(0)
+        second = asyncio.create_task(
+            player.play_dictation_cue(DICTATION_STOP_PCM, sample_rate=24_000)
+        )
+        await asyncio.sleep(0)
+    await asyncio.gather(first, second)
+    assert calls == [0.04]
+    assert len(writes) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delay_in_open", [False, True])
+async def test_an_expired_confirmation_never_sounds(monkeypatch, delay_in_open):
+    player, calls, writes = _device(monkeypatch)
+    clock = [10.0]
+    monkeypatch.setattr(audio, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
+    original = player._open_output_stream
+
+    def open_slowly(*args, **kwargs):
+        clock[0] += 3
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(player, "_open_output_stream", open_slowly)
+    async with player._get_play_lock():
+        task = asyncio.create_task(
+            player.play_dictation_cue(DICTATION_START_PCM, sample_rate=24_000)
+        )
+        await asyncio.sleep(0)
+        if not delay_in_open:
+            clock[0] += 3
+    await task
+    assert len(calls) == int(delay_in_open)
+    assert not writes
+    assert player._active_stream is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old", [False, True])
+async def test_key_up_before_the_cue_task_runs_suppresses_late_tones(monkeypatch, old):
+    player, calls, writes = _device(monkeypatch)
+    pipe = SpeechPipeline.__new__(SpeechPipeline)
+    pipe._player = player
+    pipe._config = SimpleNamespace(ui=SimpleNamespace(sound_effects=True))
+    pipe._dictation_cfg = SimpleNamespace(sound=True)
+    pipe._dictation_pressed_ns = time.time_ns() - 3_000_000_000
+    pipe._dictation_cue("start")
+    pipe._dictation_stopped_ns = time.time_ns() - (2_000_000_000 if old else 0)
+    pipe._note_recording_end("stop", 1.0, discarded=False)
+    await asyncio.gather(*pipe._dictation_cue_tasks)
+    assert len(calls) == len(writes) == int(not old)
+    if not old:
+        assert writes[0][1] == len(DICTATION_STOP_PCM) // 2 + int(CHIME_SAMPLE_RATE * 0.09)

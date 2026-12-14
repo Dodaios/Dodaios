@@ -546,3 +546,20 @@ def test_a_long_idle_does_not_consume_the_open_animation():
     # Recovery during an actual motion still uses elapsed time.
     painter._advance(180.25, live, 0)
     assert painter._cur[0] > live[0] - 1
+
+
+def test_motion_compensates_for_late_timers_without_a_busy_catch_up(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("dodaios.ui.dodaiosbar.overlay.time.perf_counter", lambda: clock[0])
+    bar, _, _ = _bare_bar(_CountingRenderer(), mode="dictate")
+    bar._layered = object()
+    assert bar._next_frame_delay_ms(clock[0], False) == 17
+    # The OS ran the 17 ms timer at 25 ms. Preserve the 33 ms frame target.
+    clock[0] += 0.025
+    assert bar._next_frame_delay_ms(clock[0], False) == 8
+    # After a long stall there is no debt, and no high-rate spin.
+    clock[0] += 0.5
+    assert bar._next_frame_delay_ms(clock[0], False) == 17
+    bar._next_frame_delay_ms(clock[0], True)
+    clock[0] += 0.021
+    assert bar._next_frame_delay_ms(clock[0], False) == 17
