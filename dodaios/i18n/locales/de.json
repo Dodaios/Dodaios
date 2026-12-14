@@ -279,6 +279,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Ich habe dich gehört, aber die Antwort ist ausgeblieben. Der Anruf läuft noch. Du kannst mich bitten, weiterzumachen.",
     "local_output_failure": "Ich konnte das gerade nicht abspielen. Der Lautsprecher war weg.",
     "output_language_failure": "Ich konnte gerade keine sichere Antwort auf Deutsch erzeugen.",
     "handshake_failure": {

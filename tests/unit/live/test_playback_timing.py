@@ -8,13 +8,71 @@ from types import SimpleNamespace
 import pytest
 
 from dodaios.core.live_config import LiveConfig
-from dodaios.live.playback import AudioTimedFrame, SpeechTimingFrame, source_interval, utf16_length
+from dodaios.live.playback import (
+    AudioTimedFrame,
+    SpeechTimingFrame,
+    TimedPlayout,
+    source_interval,
+    utf16_length,
+)
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger
 from dodaios.live.subscription import SubscriptionLiveVoiceSession
+from dodaios.live.timing import ReplyTiming
 from dodaios.plugins.realtime.openai_subscription_live import OpenAISubscriptionLiveConnection
 from tests.fakes.fake_subscription_live_wire import SDP, FakeSubscriptionSocket
 from tests.fakes.fake_subscription_session import subscription_provider
+
+
+def test_reply_timing_requires_real_playback_and_fresh_mic_edges(caplog):
+    timing = ReplyTiming()
+    with caplog.at_level("INFO"):
+        timing.media(True, False, 1)
+        timing.media(False, False, 1.1)
+        timing.audio("AAAAAA==", 1.2)
+        timing.audio("AQABAA==", 1.4)
+        timing.media(False, False, 1.45)
+        assert not caplog.records
+        timing.media(False, True, 1.6)
+        timing.media(False, True, 1.7)
+        timing.media(True, False, 2)
+        timing.media(False, False, 4)  # Lost the falling edge.
+        timing.audio("AQABAA==", 4.1)
+        timing.media(False, True, 4.2)
+    assert caplog.messages == [
+        "Live reply mic_pause_to_signal_ms=300 mic_pause_to_playback_ms=500"
+    ]
+
+
+def test_only_elapsed_digital_silence_is_skipped_when_packets_catch_up():
+    playout = TimedPlayout()
+    silence = base64.b64encode(bytes(9600)).decode()
+    quiet = base64.b64encode(bytes(9598) + b"\x01\x00").decode()
+
+    def packet(index, arrived, audio=silence, epoch=0):
+        return playout.frame(
+            epoch=epoch, audio=audio, start=index * 200, end=(index + 1) * 200,
+            discard_before=0, now_ms=arrived,
+        )
+
+    assert packet(0, 0)
+    # Two seconds of underflow. Leave a reserve and never discard speech.
+    burst = [packet(i, 2200 + i) for i in range(1, 12)]
+    assert sum(frame is None for frame in burst) == 8
+    assert packet(12, 2212, quiet)["audio"] == quiet
+    assert packet(13, 2213)
+    assert packet(14, 5000)
+    assert packet(15, 5001, quiet)["audio"] == quiet
+    assert packet(16, 5002)  # Keep a natural pause after the quietest possible audio.
+    assert packet(17, 7500)
+    assert packet(18, 7501, epoch=1)
+    assert packet(19, 7502, epoch=1)
+    assert packet(20, 9800, epoch=1)
+    assert packet(60, 9801, epoch=1)  # Source discontinuity.
+    assert packet(61, 9802, epoch=1)
+    assert packet(62, 12000, epoch=1)
+    assert packet(63, 12200, epoch=1)  # Normal pacing resumed without a burst.
+    assert packet(64, 12400, epoch=1)
 
 
 @pytest.mark.asyncio

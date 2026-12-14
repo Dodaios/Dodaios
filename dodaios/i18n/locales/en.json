@@ -279,6 +279,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "I heard you, but no reply has started. The call is still open. You can ask me to continue.",
     "local_output_failure": "I couldn't play that just now. The speaker disappeared.",
     "output_language_failure": "I couldn't produce a safe answer in English just now.",
     "handshake_failure": {

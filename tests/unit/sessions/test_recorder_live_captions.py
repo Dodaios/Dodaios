@@ -12,6 +12,8 @@ import pytest
 
 from dodaios.core.bus import EventBus
 from dodaios.core.events import (
+    TerminalOutput,
+    TranscriptPolished,
     VoiceSessionEnded,
     VoiceSessionStarted,
     VoiceTranscriptUpdated,
@@ -20,6 +22,25 @@ from dodaios.core.events import (
 )
 from dodaios.sessions.recorder import SessionRecorder
 from dodaios.sessions.store import SessionStore
+
+
+@pytest.mark.asyncio
+async def test_live_recorder_skips_terminal_traffic_before_entering_worker(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    try:
+        bus = EventBus()
+        recorder = SessionRecorder(store)
+        recorder.attach(bus)
+        await _start_call(bus, "call", "turn")
+        handled = []
+        monkeypatch.setattr(recorder, "_dispatch_serialized", handled.append)
+        await bus.publish(TerminalOutput(data="progress"))
+        polished = TranscriptPolished(text="Correction.")
+        await bus.publish(polished)
+        assert handled == [polished]
+    finally:
+        store.close()
 
 
 async def _start_call(

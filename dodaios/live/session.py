@@ -29,10 +29,11 @@ from dodaios.live.hangup_control import (
 )
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
+from dodaios.live.playback import TimedPlayout, has_signal, source_interval
 from dodaios.live.playback_marker import PlaybackMarker
 from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tasks import BackgroundTask, report_prompt
-from dodaios.live.timing import StartupTimings
+from dodaios.live.timing import ReplyTiming, StartupTimings
 from dodaios.live.tools import LiveTools, take_images
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import PHONE_SURFACE
@@ -107,6 +108,8 @@ class LiveVoiceSession:
     #: (``dodaios.speech.provider_refusal.Refusal``); ``None`` otherwise.
     start_refusal: Any = None
 
+    input_snapshots = False
+
     def __init__(
         self,
         *,
@@ -125,6 +128,7 @@ class LiveVoiceSession:
         self._send_binary = send_binary
         self._send_json = send_json
         self._playback_marker = PlaybackMarker(send_json)
+        self._playout = TimedPlayout()
         self._provider = providers[0]
         self._config = config
         self._bus = bus
@@ -197,10 +201,12 @@ class LiveVoiceSession:
         self._archive_turn_id = str(uuid4())
         self._parent_owned = False
         self._startup_timing: StartupTimings | None = None
+        self._reply_timing = ReplyTiming()
         self._recovering = False
         self._reconnect_attempts = 0
         self._resume_needs_input = False
         self._base_session_config: dict = {}
+        self._session_identity: str | None = None
         self._using_webrtc = False
         self._playback_epoch = 0
         self._awaiting_output_clear = False
@@ -704,6 +710,7 @@ class LiveVoiceSession:
             log.warning("Browser microphone meter needs an app restart; voice remains connected")
         self._media_received = True
         self._input_active = levels.input_active
+        self._reply_timing.media(levels.input_active, levels.playback_active, time.monotonic())
         if levels.playback_active != previous_playback:
             await self._playback_changed(levels.playback_active)
         elif self.phase != previous_phase or self._indicator_phase != self.phase:
@@ -724,6 +731,10 @@ class LiveVoiceSession:
         if self._media_timeout is not None:
             self._media_timeout.cancel()
         self._media_timeout = asyncio.get_running_loop().call_later(1.5, self._expire_media_levels)
+        self._observe_media_sample()
+
+    def _observe_media_sample(self) -> None:
+        """Hook for transports that need a fresh, validated browser reading."""
 
     async def handle_control(self, message: dict) -> None:
         if self._closing:
@@ -821,6 +832,7 @@ class LiveVoiceSession:
             _identity, _REAL_IDENTITY, LiveVoiceSession,
         )
         assert self._ledger is not None
+        self._session_identity = identity_text
         self._startup_timing.mark("local_setup_ready")
         setup_ms = (time.monotonic() - started_at) * 1000.0
         self._tools = LiveTools(
@@ -1062,6 +1074,7 @@ class LiveVoiceSession:
 
     async def _clear_playback(self, *, wait_for_provider: bool = False) -> int:
         self._playback_epoch += 1
+        self._reply_timing = ReplyTiming()
         epoch = self._playback_epoch
         self._awaiting_output_clear = wait_for_provider
         self._discard_audio_before = self._last_output_audio_end
@@ -1316,6 +1329,10 @@ class LiveVoiceSession:
             self._notify_ended()
             self._closed.set()
 
+    def _observe_wire_event(self, event: dict) -> None:
+        """Observe the wire before any persistence or event-bus delay."""
+        self._note_startup_event(event)
+
     def _note_startup_event(self, event: dict) -> None:
         """Observe even adapters that consume transcript snapshots themselves."""
         kind = event.get("type", "")
@@ -1344,15 +1361,12 @@ class LiveVoiceSession:
                 return
             # With WebRTC, only measured RTP playback owns the speaking
             # state. Sideband generation can lead playback or include silence.
-            from dodaios.live.playback import AudioTimedFrame, playback_frame, source_interval
-
             timing = self._startup_timing
             if timing is not None and "first_output_signal_received" not in timing.marks:
                 # Continuous providers emit silent PCM before their first
                 # spoken response. Inspect at most one second per frame until
                 # nonzero PCM arrives; no samples or levels are retained.
-                pcm = base64.b64decode(event["delta"][:64_000])
-                if any(pcm):
+                if has_signal(event["delta"][:64_000]):
                     timing.mark("first_output_signal_received")
 
             timed = source_interval(event.get("start_ms"), event.get("end_ms"))
@@ -1364,29 +1378,14 @@ class LiveVoiceSession:
                 return
             if self._output_transport() == "timed_pcm":
                 if timed:
-                    start = self._timeline_offset + event["start_ms"]
-                    end = self._timeline_offset + event["end_ms"]
-                    if end <= self._discard_audio_before:
-                        return
-                    audio = event["delta"]
-                    if start < self._discard_audio_before:
-                        # A reflected packet can straddle an interruption.
-                        # Drop only its cancelled prefix, using source samples.
-                        import math
-
-                        pcm = base64.b64decode(audio)
-                        skip = math.ceil(
-                            len(pcm) // 2 * (self._discard_audio_before - start) / (end - start)
-                        )
-                        if skip * 2 >= len(pcm):
-                            return
-                        start += (end - start) * skip / (len(pcm) // 2)
-                        audio = base64.b64encode(pcm[skip * 2:]).decode("ascii")
-                    frame = playback_frame(AudioTimedFrame,
-                        epoch=self._playback_epoch, audio=audio,
-                        start_ms=start, end_ms=end,
+                    frame = self._playout.frame(
+                        epoch=self._playback_epoch, audio=event["delta"],
+                        start=self._timeline_offset + event["start_ms"],
+                        end=self._timeline_offset + event["end_ms"],
+                        discard_before=self._discard_audio_before, now_ms=time.monotonic() * 1000,
                     )
                     if frame is not None:
+                        self._reply_timing.audio(frame["audio"], time.monotonic())
                         await self._send_json(frame)
                 else:
                     # Older wires can omit timing; audio must still be heard,

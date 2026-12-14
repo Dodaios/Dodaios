@@ -1,4 +1,4 @@
-"""Content-free, once-per-call startup milestones on separate monotonic clocks."""
+"""Content-free startup and reply timings on separate monotonic clocks."""
 
 from __future__ import annotations
 
@@ -7,6 +7,44 @@ import math
 import time
 
 log = logging.getLogger(__name__)
+
+
+class ReplyTiming:
+    """Measure browser-reported pauses through playout on the host clock.
+
+    The microphone detector has hangover. A falling edge is a useful local
+    proxy for the pause, never the timestamp of the last word or a model turn.
+    """
+
+    def __init__(self) -> None:
+        self._talking = False
+        self._last_sample = 0.0
+        self._pause: float | None = None
+        self._signal: float | None = None
+
+    def media(self, talking: bool, playing: bool, now: float) -> None:
+        if talking or now - self._last_sample > 1.5:
+            self._pause = None
+        elif self._talking:
+            self._pause = now
+            self._signal = None
+        self._last_sample = now
+        self._talking = talking
+        if playing and self._pause is not None:
+            delay = now - self._pause
+            if self._signal is not None and delay < 30:
+                log.info(
+                    "Live reply mic_pause_to_signal_ms=%.0f mic_pause_to_playback_ms=%.0f",
+                    (self._signal - self._pause) * 1000, delay * 1000,
+                )
+            self._pause = None
+
+    def audio(self, encoded: str, now: float) -> None:
+        from dodaios.live.playback import has_signal
+
+        if self._pause is not None and self._signal is None and has_signal(encoded):
+            self._signal = now
+
 
 BROWSER_PHASES = frozenset({
     "microphone_ready", "worklet_ready", "capture_ready", "first_capture_frame",
