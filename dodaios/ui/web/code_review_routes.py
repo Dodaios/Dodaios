@@ -90,7 +90,8 @@ def preview_center() -> dict[str, bool]:
         expected = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:20]
         data = json.loads(conn.getresponse().read(512))
         return {"available": isinstance(data, dict) and data.get("project") == expected}
-    except (OSError, ValueError, ProtocolError):
+    except (OSError, ValueError, ProtocolError) as exc:
+        logger.debug("Local review center not running: {}", type(exc).__name__)
         return {"available": False}
     finally:
         conn.close()

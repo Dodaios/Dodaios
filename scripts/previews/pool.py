@@ -234,7 +234,7 @@ class Pool:
     def refresh(self) -> None:
         """Observe external pushes and track the merge without touching open previews."""
         for key, row in self.snapshot()["rows"].items():
-            if row["stage"] in {"closed", "stale", "merged", "submitting"}:
+            if row["stage"] in {"closed", "stale", "merged", "submitting", "blocked"}:
                 continue
             try:
                 facts = self.repo.read(["api", f"repos/{self.repo.slug}/pulls/{row['number']}"])
@@ -263,12 +263,19 @@ class Pool:
             return "syncing" if state == "pending" else "failed"
         if command(root, "git", "branch", "--show-current") != "main":
             return "blocked"
-        command(root, "git", "merge-base", "--is-ancestor", sha, "origin/main")
+        tip = command(root, "git", "rev-parse", "origin/main")
+        if tip != sha and gate.main_ci_state(ctx, tip)[0] != "success":
+            return "syncing"
+        command(root, "git", "merge-base", "--is-ancestor", sha, tip)
         command(root, "git", "merge-base", "--is-ancestor", "HEAD", "origin/main")
         if command(root, "git", "diff", "--cached", "--name-only"):
             return "blocked"
         # Git refuses colliding edits or untracked paths. Never clean, stash or reset.
-        command(root, "git", "merge", "--ff-only", "--no-overwrite-ignore", "origin/main")
+        try:
+            command(root, "git", "merge", "--ff-only", "--no-overwrite-ignore", tip)
+        except RuntimeError:
+            LOG.exception("Fast-forward blocked; preserve the checkout")
+            return "blocked"
         return "merged"
 
     def submit(self, row: dict, action: str) -> None:

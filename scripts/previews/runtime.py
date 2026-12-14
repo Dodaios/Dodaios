@@ -73,7 +73,8 @@ def environment(profile: Path, slot: int) -> dict[str, str]:
 
 def prepare(repo: Repository, items: list[dict], root: Path) -> Path:
     head = repo.materialize(items)
-    wt = root / "builds" / head
+    tag = hashlib.sha256(badge(items).encode()).hexdigest()[:10]
+    wt = root / "builds" / f"{head}-{tag}"
     with BUILD_LOCK:
         if not (wt / ".git").exists():
             wt.parent.mkdir(parents=True, exist_ok=True)

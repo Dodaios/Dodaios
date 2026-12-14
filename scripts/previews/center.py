@@ -85,6 +85,10 @@ class Center(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server: Center
 
+    def log_request(self, code="-", size="-") -> None:
+        if code != 200:
+            LOG.info("Review HTTP %s returned %s", self.command, code)
+
     def send_data(self, data: bytes, kind: str, status: int = 200) -> None:
         self.send_response(status)
         self.send_header("Content-Type", kind + "; charset=utf-8")
@@ -169,7 +173,7 @@ def request(payload: dict | None = None) -> dict:
 def ensure(repo: Path) -> None:
     try:
         info = request()
-    except ConnectionRefusedError:
+    except (ConnectionRefusedError, TimeoutError):
         root = cache_root(repo)
         root.mkdir(parents=True, exist_ok=True)
         options = (
@@ -193,7 +197,7 @@ def ensure(repo: Path) -> None:
             try:
                 info = request()
                 break
-            except ConnectionRefusedError:
+            except (ConnectionRefusedError, TimeoutError):
                 continue
         else:
             raise RuntimeError(f"Center startup failed. See {root / 'center.log'}") from None
