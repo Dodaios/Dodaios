@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 
 import { CallWindow, formatCallElapsed, selectFocusedTurn } from "@/components/home/CallWindow";
 import { clearApiKeysTabRequest, requestedApiKeysTab } from "@/lib/apiKeysTab";
+import { EMPTY_VOICE_CALL_ACTIVITY } from "@/lib/voiceCallActivity";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
@@ -31,7 +32,16 @@ describe("CallWindow (docked voice call card)", () => {
       return new Response(JSON.stringify({ stopped: true }));
     }));
     useEventStore.setState({ voiceState: "idle", assistantName: "Dodaios", transcription: "", transcriptionFinal: true });
-    useHomeStore.setState({ transcript: [], liveReply: "", callPending: false, callProblem: null, callNotice: null, callStartedMs: null, ringing: null });
+    useHomeStore.setState({
+      transcript: [],
+      callActivity: EMPTY_VOICE_CALL_ACTIVITY,
+      liveReply: "",
+      callPending: false,
+      callProblem: null,
+      callNotice: null,
+      callStartedMs: null,
+      ringing: null,
+    });
     clearApiKeysTabRequest();
   });
 
@@ -96,7 +106,8 @@ describe("CallWindow (docked voice call card)", () => {
     const call = screen.getByTestId("call-window");
     expect(within(call).getByTestId("call-speaker-name").textContent).toBe("Dodaios");
     expect(within(call).queryByTestId("call-timer")).toBeNull();
-    expect(within(call).getByTestId("call-status").className).toContain("sr-only");
+    expect(within(call).getByTestId("call-status").className).not.toContain("sr-only");
+    expect(within(call).getByTestId("call-status").textContent).toContain("Connecting");
     expect(within(call).queryByTestId("call-aurora")).toBeNull();
     expect(within(call).queryByTestId("voice-glow")).toBeNull();
     expect(within(call).getByTestId("call-waiting")).toBeTruthy();
@@ -384,5 +395,189 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.getByTestId("spoken-part").textContent).toBe("Every voice");
     expect(screen.getByTestId("unspoken-part").textContent).toBe(" provider highlights cleanly.");
     expect(container.querySelector("[data-spoken-caret='true']")).not.toBeNull();
+  });
+
+  it("shows visible phase transitions from real events: listening -> thinking -> searching -> running command -> succeeded", () => {
+    useEventStore.setState({ voiceState: "listening", assistantName: "Dodaios" });
+    useHomeStore.setState({
+      transcript: [{ id: "u1", who: "user", text: "Check the failing tests and fix them.", ts: 100 }],
+    });
+    const { rerender } = render(<CallWindow />);
+
+    // Listening: visible status pill, no fake activity bar yet
+    expect(screen.getByTestId("call-status").textContent).toContain("Listening");
+    expect(screen.getByTestId("call-status").className).not.toContain("sr-only");
+    expect(screen.queryByTestId("call-activity")).toBeNull();
+
+    // Real BrainTurnStarted -> Thinking visible in header + activity strip
+    act(() => {
+      useHomeStore.getState().ingest("BrainTurnStarted", { provider: "openai", model: "gpt" }, 1000);
+    });
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").getAttribute("data-activity-phase")).toBe("thinking");
+    expect(screen.getByTestId("call-status").textContent).toContain("Thinking");
+    expect(screen.getByTestId("call-activity-summary").textContent).toContain("Thinking");
+
+    // Real search tool -> Searching visible with query
+    act(() => {
+      useHomeStore.getState().ingest(
+        "ActionProposed",
+        { call_id: "s-1", tool_name: "search_web", args: { query: "Dodaios voice UI" } },
+        1500,
+      );
+    });
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").getAttribute("data-activity-phase")).toBe("searching");
+    expect(screen.getByTestId("call-status").textContent).toContain("Searching");
+    expect(screen.getByTestId("call-activity-preview").textContent).toContain("Dodaios voice UI");
+
+    // Real command execution -> Running command visible with redacted script
+    act(() => {
+      useHomeStore.getState().ingest(
+        "ActionProposed",
+        {
+          call_id: "cmd-1",
+          tool_name: "run_shell",
+          args: { command: "python scripts/ci/run_gates.py", cwd: "C:/repo" },
+          impact: { level: "read", commands: "python" },
+        },
+        2000,
+      );
+    });
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").getAttribute("data-activity-phase")).toBe("running_command");
+    expect(screen.getByTestId("call-status").textContent).toContain("Running command");
+    expect(screen.getByTestId("call-activity-preview").textContent).toContain("python scripts/ci/run_gates.py");
+
+    // Both settle cleanly -> expandable detail view shows exact executed commands & outcomes
+    act(() => {
+      useHomeStore.getState().ingest(
+        "ActionExecuted",
+        { call_id: "s-1", tool_name: "search_web", success: true, duration_ms: 420 },
+        2200,
+      );
+      useHomeStore.getState().ingest(
+        "ActionExecuted",
+        {
+          call_id: "cmd-1",
+          tool_name: "run_shell",
+          success: true,
+          duration_ms: 1450,
+          output_preview: "All 12 gates passed",
+        },
+        3450,
+      );
+      useHomeStore.getState().ingest("BrainTurnCompleted", {}, 3500);
+    });
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").getAttribute("data-activity-phase")).toBe("listening");
+
+    const toggle = screen.getByTestId("call-activity-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("call-window").getAttribute("data-activity-expanded")).toBe("true");
+
+    const details = screen.getByTestId("call-activity-details");
+    expect(within(details).getByTestId("call-activity-command").textContent).toContain(
+      "python scripts/ci/run_gates.py",
+    );
+    expect(within(details).getByTestId("call-activity-redacted-badge")).toBeTruthy();
+    expect(within(details).getAllByTestId("call-activity-item")).toHaveLength(2);
+    // Call controls & transcript remain present and usable while expanded
+    expect(screen.getByTestId("call-transcript")).toBeTruthy();
+    expect(screen.getByTestId("call-hang-up")).toBeTruthy();
+    expect(screen.getByTestId("call-mute")).toBeTruthy();
+  });
+
+  it("renders failed and cancelled actions distinctly and never leaks secrets or hidden reasoning", () => {
+    const secret = "sk-proj-" + "AbCdEf0123456789ghijKLmnopQRstuv";
+    const hiddenReasoning = "SECRET_INTERNAL_MONOLOGUE_XYZ";
+    const rationale = "PRIVATE_TOOL_RATIONALE_ABC";
+
+    useEventStore.setState({ voiceState: "listening", assistantName: "Dodaios" });
+    act(() => {
+      const ingest = useHomeStore.getState().ingest;
+      ingest("ReasoningSummaryUpdated", { response_id: "r1", text: hiddenReasoning, done: false }, 1000);
+      ingest(
+        "ActionProposed",
+        {
+          call_id: "c-fail",
+          tool_name: "run_shell",
+          args: { command: `OPENAI_API_KEY=${secret} python scripts/deploy.py`, token: "raw-token-value" },
+          rationale,
+        },
+        1100,
+      );
+      ingest(
+        "ActionExecuted",
+        {
+          call_id: "c-fail",
+          tool_name: "run_shell",
+          success: false,
+          duration_ms: 600,
+          error: `auth failed for Bearer ${secret}`,
+        },
+        1700,
+      );
+      ingest(
+        "ActionProposed",
+        { call_id: "c-cancel", tool_name: "run_shell", args: { command: "pytest tests/slow" } },
+        2000,
+      );
+      ingest(
+        "ActionDenied",
+        { call_id: "c-cancel", tool_name: "run_shell", reason: "cancelled: user_cancelled" },
+        2300,
+      );
+      ingest("BrainTurnCompleted", {}, 2400);
+    });
+
+    render(<CallWindow />);
+    expect(screen.getByTestId("call-activity-failed-badge").textContent).toContain("1 failed");
+    expect(screen.getByTestId("call-activity-cancelled-badge").textContent).toContain("1 cancelled");
+
+    fireEvent.click(screen.getByTestId("call-activity-toggle"));
+    const callText = screen.getByTestId("call-window").textContent ?? "";
+    expect(callText).not.toContain(secret);
+    expect(callText).not.toContain("raw-token-value");
+    expect(callText).not.toContain(hiddenReasoning);
+    expect(callText).not.toContain(rationale);
+    expect(callText).toContain("<redacted:");
+
+    const items = screen.getAllByTestId("call-activity-item");
+    expect(items.map((el) => el.getAttribute("data-action-status"))).toEqual(["cancelled", "failed"]);
+  });
+
+  it("does not imply searching or command execution from assistant narration alone", () => {
+    useEventStore.setState({ voiceState: "speaking", assistantName: "Dodaios" });
+    act(() => {
+      useHomeStore.getState().ingest(
+        "SpeechSpoken",
+        { text: "I am searching the codebase and running git status right now.", spoken_kind: "reply" },
+        1000,
+      );
+    });
+
+    render(<CallWindow />);
+    expect(screen.getByTestId("call-window").getAttribute("data-activity-phase")).toBe("speaking");
+    expect(screen.getByTestId("call-status").textContent).toContain("Speaking");
+    expect(screen.queryByTestId("call-activity")).toBeNull();
+  });
+
+  it("keeps microphone-off state visible alongside a running command", async () => {
+    useEventStore.setState({ voiceState: "listening", assistantName: "Dodaios" });
+    act(() => {
+      useHomeStore.getState().ingest(
+        "ActionProposed",
+        { call_id: "c-run", tool_name: "run_shell", args: { command: "git status" } },
+        1000,
+      );
+    });
+    render(<CallWindow />);
+    fireEvent.click(screen.getByTestId("call-mute"));
+    await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByTestId("call-status").textContent).toContain("Running command");
+    expect(screen.getByTestId("call-muted-pill").textContent).toContain("Microphone off");
   });
 });

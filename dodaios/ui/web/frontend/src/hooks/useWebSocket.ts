@@ -311,7 +311,7 @@ export function useWebSocket(): void {
         // reducer ignores everything but the four text events.
         useHomeStore
           .getState()
-          .ingest(env.event_name, env.payload, tsMs);
+          .ingest(env.event_name, env.payload, tsMs, env.trace_id);
 
         // Jarvis-Agents dashboard: build the live tree from the Phase-5.5 events.
         if (SUB_AGENT_EVENT_NAMES.has(env.event_name)) {

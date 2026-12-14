@@ -2,6 +2,11 @@ import { create } from "zustand";
 
 import { readHomeSurface, writeHomeSurface, type HomeSurface } from "@/lib/homeSurface";
 import { reduceTranscript, type TranscriptLine } from "@/lib/homeTranscript";
+import {
+  EMPTY_VOICE_CALL_ACTIVITY,
+  reduceVoiceCallActivity,
+  type VoiceCallActivityState,
+} from "@/lib/voiceCallActivity";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 
@@ -79,9 +84,11 @@ interface HomeStore {
    */
   ringing: UrgentRing | null;
   setRinging: (ring: UrgentRing | null) => void;
+  /** Real-event activity state for the docked live call card. */
+  callActivity: VoiceCallActivityState;
   /** History row captured when this call starts; navigation cannot reassign it. */
   liveConversationId: string | null;
-  ingest: (name: string, payload: unknown, tsMs: number) => void;
+  ingest: (name: string, payload: unknown, tsMs: number, traceId?: string) => void;
   /**
    * Replace the lane with a stored conversation (a reopened voice session);
    * live events append after it.
@@ -172,8 +179,9 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
   setCallNotice: (callNotice) => set({ callNotice }),
   ringing: null,
   setRinging: (ringing) => set({ ringing }),
+  callActivity: EMPTY_VOICE_CALL_ACTIVITY,
   liveConversationId: null,
-  ingest: (name, payload, tsMs) => {
+  ingest: (name, payload, tsMs, traceId = "") => {
     if (name === "UrgentCallRinging") {
       const ring = (payload ?? {}) as Record<string, unknown>;
       const refId = typeof ring.ref_id === "string" ? ring.ref_id : "";
@@ -249,6 +257,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
         // the lead's card goes back to the conversation.
         set({
           transcript: [], liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", callStartedMs: null, jarvisCardMode: "chat",
+          callActivity: EMPTY_VOICE_CALL_ACTIVITY,
           continuedVoiceId: get().voiceSwitchStopping ? get().continuedVoiceId : null,
           freshVoicePending: !get().voiceSwitchStopping,
           voiceSelectionPending: get().voiceSwitchStopping && get().voiceSelectionPending,
@@ -261,6 +270,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
       const sessionId = (payload as { session_id?: string })?.session_id || null;
       const events = useEventStore.getState();
       const continued = get().continuedVoiceId;
+      const isSameSession = Boolean(sessionId && get().liveSessionId === sessionId);
       set({
         freshVoicePending: false,
         callPending: false,
@@ -268,7 +278,8 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
         callNotice: null,
         // The lead's card shows a running call, however it was started.
         jarvisCardMode: "voice",
-        callStartedMs: get().liveSessionId === sessionId ? get().callStartedMs ?? tsMs : tsMs,
+        callStartedMs: isSameSession ? get().callStartedMs ?? tsMs : tsMs,
+        ...(isSameSession ? {} : { callActivity: EMPTY_VOICE_CALL_ACTIVITY }),
         liveSessionId: sessionId,
         liveConversationId: continued && events.activeKind === "voice" && events.activeThreadId === continued
           ? continued : sessionId,
@@ -281,6 +292,11 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
     }
     const before = get().transcript;
     const after = reduceTranscript(before, name, payload, tsMs);
+    const beforeActivity = get().callActivity;
+    const afterActivity =
+      name === "VoiceSessionStarted"
+        ? beforeActivity
+        : reduceVoiceCallActivity(beforeActivity, name, payload, tsMs, traceId);
     const live = reduceLiveReply(get().liveReply, name, payload);
     let spokenChars = get().liveReplySpokenChars;
     let lineId = get().liveReplyLineId;
@@ -302,13 +318,20 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
     }
     if (
       after !== before ||
+      afterActivity !== beforeActivity ||
       live !== get().liveReply ||
       spokenChars !== get().liveReplySpokenChars ||
       lineId !== get().liveReplyLineId
     ) {
-      set({ transcript: after, liveReply: live, liveReplySpokenChars: spokenChars, liveReplyLineId: lineId });
+      set({
+        transcript: after,
+        callActivity: afterActivity,
+        liveReply: live,
+        liveReplySpokenChars: spokenChars,
+        liveReplyLineId: lineId,
+      });
     }
   },
   seedTranscript: (lines) => set({ transcript: lines, liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", freshVoicePending: false }),
-  resetTranscript: () => set({ transcript: [], liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", liveSessionId: null, liveConversationId: null }),
+  resetTranscript: () => set({ transcript: [], callActivity: EMPTY_VOICE_CALL_ACTIVITY, liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", liveSessionId: null, liveConversationId: null }),
 }));

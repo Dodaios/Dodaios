@@ -80,6 +80,16 @@ _REDACTORS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"['\"]?[^\s'\"]{8,}"
         ),
     ),
+    # Environment variable assignments and CLI flags carrying credentials
+    # (e.g. OPENAI_API_KEY=..., GITHUB_TOKEN=..., --password=..., --token ...).
+    (
+        "env_or_flag_secret",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_]*(?:API[_-]?KEY|SECRET|PASSWORD|PASSWD|TOKEN|COOKIE|AUTH)\s*=\s*"
+            r"|--(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|password|passwd|secret|auth(?:orization)?|cookie)(?:=|\s+))"
+            r"(?!<redacted:)(?:'[^'\r\n]+'|\"[^\"\r\n]+\"|[^\s'\"&;|]+)"
+        ),
+    ),
     # JWT (three base64url segments separated by dots).
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\b")),
     # Private-key PEM headers (mask the whole block start marker).
@@ -90,9 +100,16 @@ _REDACTORS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("long_base64_secret", re.compile(r"\b[A-Za-z0-9+/]{64,}={0,2}\b")),
 )
 
-# The ``labelled_secret`` pattern keeps its label group (so "api_key=" stays
-# readable) and only masks the value; every other pattern masks the whole match.
-_KEEP_PREFIX = frozenset({"labelled_secret", "query_secret"})
+# The ``labelled_secret`` / ``query_secret`` / ``env_or_flag_secret`` patterns
+# keep their label prefix (so "api_key=" or "--token " stays readable) and only
+# mask the value; every other pattern masks the whole match.
+_KEEP_PREFIX = frozenset({"labelled_secret", "query_secret", "env_or_flag_secret"})
+
+_SENSITIVE_FIELD_RE = re.compile(
+    r"(?i)(?:^|[_-])(?:api[_-]?key|secret(?:[_-]?key)?|password|passwd|pwd"
+    r"|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|authorization"
+    r"|cookie|credential|private[_-]?key|client[_-]?secret|session[_-]?key)$"
+)
 
 
 def redact_secrets(text: str) -> str:
@@ -197,10 +214,40 @@ def redact_logger(name: str) -> None:
     _REDACTED_LOGGERS.add(name)
 
 
+def redact_value(value: Any, *, max_str_chars: int = DEFAULT_PREVIEW_CHARS) -> Any:
+    """Recursively mask credentials inside JSON-like payloads (dicts/lists/strings).
+
+    Sensitive key names (``password``, ``token``, ``api_key``, ``authorization``,
+    etc.) have their non-empty values replaced regardless of format; all other
+    string values pass through :func:`redact_secrets` and optional capping.
+    """
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        cleaned = redact_secrets(value)
+        if max_str_chars > 0 and len(cleaned) > max_str_chars:
+            dropped = len(cleaned) - max_str_chars
+            return cleaned[:max_str_chars] + f"… (+{dropped} more chars)"
+        return cleaned
+    if isinstance(value, Mapping):
+        out: dict[str, Any] = {}
+        for raw_key, item in value.items():
+            key = str(raw_key)
+            if _SENSITIVE_FIELD_RE.search(key) and item not in (None, ""):
+                out[key] = "<redacted:sensitive_field>"
+            else:
+                out[key] = redact_value(item, max_str_chars=max_str_chars)
+        return out
+    if isinstance(value, list | tuple):
+        return [redact_value(item, max_str_chars=max_str_chars) for item in value]
+    return value
+
+
 __all__ = [
     "DEFAULT_PREVIEW_CHARS",
     "RedactingLogFilter",
     "redact_logger",
     "redact_secrets",
+    "redact_value",
     "safe_preview",
 ]

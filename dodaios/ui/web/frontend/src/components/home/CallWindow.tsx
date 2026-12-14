@@ -1,7 +1,21 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
+import {
+  AlertCircle,
+  Loader2,
+  Mic,
+  MicOff,
+  Phone,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  Terminal,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
+import { CallActivityPanel } from "@/components/home/CallActivityPanel";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { scrollViewportOf, useStickToBottom } from "@/hooks/useStickToBottom";
@@ -10,21 +24,74 @@ import { resolveAgentChatApproval } from "@/lib/agentChatApi";
 import { requestApiKeysTab } from "@/lib/apiKeysTab";
 import type { TranscriptLine } from "@/lib/homeTranscript";
 import { cn } from "@/lib/utils";
+import {
+  deriveVoiceCallActivity,
+  type VoiceActivityPhase,
+} from "@/lib/voiceCallActivity";
 import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { useCallMute } from "./useCallMute";
 import { useCallSpeaker } from "./useCallSpeaker";
 import "./callWindow.css";
 
-const STATUS_KEY: Record<VoiceState, string> = {
-  idle: "agentic_grid.voice_bubble.ready",
-  connecting: "voice_state.connecting",
-  listening: "agentic_grid.voice_bubble.listening",
-  thinking: "agentic_grid.voice_bubble.thinking",
-  speaking: "agentic_grid.voice_bubble.speaking",
-  paused: "agentic_grid.voice_bubble.paused",
-  error: "agentic_grid.voice_bubble.error",
+const PHASE_LABEL_KEY: Record<VoiceActivityPhase, string> = {
+  connecting: "home.call.activity.phase_connecting",
+  listening: "home.call.activity.phase_listening",
+  thinking: "home.call.activity.phase_thinking",
+  searching: "home.call.activity.phase_searching",
+  running_command: "home.call.activity.phase_running_command",
+  working: "home.call.activity.phase_working",
+  speaking: "home.call.activity.phase_speaking",
+  paused: "home.call.activity.phase_paused",
+  muted: "home.call.activity.phase_muted",
+  error: "home.call.activity.phase_error",
+  ended: "home.call.activity.phase_ended",
 };
+
+function statusBadgeTone(phase: VoiceActivityPhase): string {
+  switch (phase) {
+    case "running_command":
+      return "bg-amber-500/15 text-amber-700 dark:text-amber-300";
+    case "searching":
+    case "thinking":
+    case "working":
+      return "bg-accent/15 text-accent";
+    case "speaking":
+      return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
+    case "listening":
+      return "bg-secondary/80 text-foreground-secondary";
+    case "muted":
+    case "error":
+      return "bg-destructive/15 text-destructive";
+    case "connecting":
+    case "paused":
+    case "ended":
+      return "bg-secondary/70 text-muted-foreground";
+  }
+}
+
+function PhaseBadgeMark({ phase }: { phase: VoiceActivityPhase }) {
+  switch (phase) {
+    case "running_command":
+      return <Terminal className="h-3 w-3 shrink-0" aria-hidden />;
+    case "searching":
+      return <Search className="h-3 w-3 shrink-0" aria-hidden />;
+    case "working":
+      return <Loader2 className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />;
+    case "thinking":
+    case "connecting":
+      return <span className="call-status-dot call-status-dot-pulse" aria-hidden />;
+    case "listening":
+    case "speaking":
+      return <span className="call-status-dot" aria-hidden />;
+    case "muted":
+      return <MicOff className="h-3 w-3 shrink-0" aria-hidden />;
+    case "error":
+      return <AlertCircle className="h-3 w-3 shrink-0" aria-hidden />;
+    default:
+      return null;
+  }
+}
 
 const WINDOW =
   "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[16px] bg-card";
@@ -230,11 +297,13 @@ export function CallWindow() {
   const pending = useHomeStore((s) => s.callPending);
   const problem = useHomeStore((s) => s.callProblem);
   const notice = useHomeStore((s) => s.callNotice);
+  const callActivity = useHomeStore((s) => s.callActivity);
   const setCallProblem = useHomeStore((s) => s.setCallProblem);
   const ringing = useHomeStore((s) => s.ringing);
   const setRinging = useHomeStore((s) => s.setRinging);
   const { active, busy, connecting, toggleCall } = useVoiceCall();
   const [voicePanel, setVoicePanel] = useState(false);
+  const [activityExpanded, setActivityExpanded] = useState(false);
   const live = active || connecting;
   const { muted, toggleMute } = useCallMute(live);
   const { muted: speakerMuted, toggleSpeaker } = useCallSpeaker(live);
@@ -290,7 +359,8 @@ export function CallWindow() {
 
   useEffect(() => {
     if (live) setVoicePanel(false);
-  }, [live]);
+    if (!live && !pending) setActivityExpanded(false);
+  }, [live, pending]);
 
   // Spoken words only; tool steps remain in the main conversation timeline.
   const lines = useMemo(
@@ -469,17 +539,28 @@ export function CallWindow() {
 
   const shown: VoiceState = live ? voiceState : pending ? "connecting" : "idle";
   const ended = !live && !pending;
-  const status = ended
-    ? t("home.call.ended")
-    : muted && live
-      ? t("home.call.muted")
-      : t(STATUS_KEY[shown] ?? STATUS_KEY.idle);
+  const derived = deriveVoiceCallActivity({
+    voiceState: shown,
+    activity: callActivity,
+    live,
+    pending,
+    ended,
+    muted,
+  });
+  const status = t(PHASE_LABEL_KEY[derived.phase]);
   const elapsedSeconds = effectiveStart ? (now - effectiveStart) / 1000 : 0;
-  const headerSpeaker = shown === "thinking" || shown === "speaking" ? "assistant" : focused.speaker;
+  const assistantWorkingPhase =
+    derived.phase === "thinking" ||
+    derived.phase === "searching" ||
+    derived.phase === "running_command" ||
+    derived.phase === "working" ||
+    derived.phase === "speaking" ||
+    derived.phase === "connecting";
+  const headerSpeaker = assistantWorkingPhase ? "assistant" : focused.speaker;
   const showTimer = active && !ended;
   const speakerLabel = focused.speaker === "user" ? t("home.transcript_you") : name;
-  const barsActive = !ended && (shown === "speaking" || shown === "thinking" || shown === "connecting");
-  const showStatusBadge = ended || (muted && live);
+  const barsActive = !ended && assistantWorkingPhase;
+  const showMutedBesidePhase = muted && live && derived.phase !== "muted";
   const speakerMuteTitle = (
     speakerMuted ? t("agentic_grid.voice_bubble.unmute") : t("agentic_grid.voice_bubble.mute")
   ).replace("{0}", name);
@@ -488,6 +569,8 @@ export function CallWindow() {
     <section
       data-testid="call-window"
       data-state={ended ? "ended" : shown}
+      data-activity-phase={derived.phase}
+      data-activity-expanded={activityExpanded && !voicePanel ? "true" : undefined}
       data-speaker={headerSpeaker}
       role="region"
       aria-label={label}
@@ -520,20 +603,25 @@ export function CallWindow() {
           )}
           <span
             data-testid="call-status"
+            data-phase={derived.phase}
             aria-live="polite"
             className={cn(
-              showStatusBadge
-                ? cn(
-                    "truncate rounded-full px-2 py-0.5 text-[11px] font-medium",
-                    muted && live
-                      ? "bg-destructive/15 text-destructive"
-                      : "bg-secondary/70 text-muted-foreground",
-                  )
-                : "sr-only",
+              "inline-flex max-w-[14rem] shrink-0 items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-[11px] font-medium",
+              statusBadgeTone(derived.phase),
             )}
           >
-            {status}
+            <PhaseBadgeMark phase={derived.phase} />
+            <span className="truncate">{status}</span>
           </span>
+          {showMutedBesidePhase && (
+            <span
+              data-testid="call-muted-pill"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] font-medium text-destructive"
+            >
+              <MicOff className="h-3 w-3 shrink-0" aria-hidden />
+              <span>{t("home.call.muted")}</span>
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -609,6 +697,15 @@ export function CallWindow() {
         >
           {notice.message}
         </div>
+      )}
+
+      {!voicePanel && (
+        <CallActivityPanel
+          activity={callActivity}
+          derived={derived}
+          expanded={activityExpanded}
+          onExpandedChange={setActivityExpanded}
+        />
       )}
 
       {voicePanel ? (
