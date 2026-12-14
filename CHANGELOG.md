@@ -9,6 +9,26 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Jump between your own messages in a coding thread with the prompt rail: one line per message at the conversation's edge, a preview of the message and its answer on hover, and a click or arrow keys to scroll there. It works the same for every coding-agent runner (#2523)
+- See the coding agent's suggested next message greyed in an empty thread composer and take it with the Right Arrow key; it is never sent by itself. It appears for every runner whose CLI reports a suggestion (#2533)
+- Choose the Fast tier for subscription voice reasoning in the OpenAI Live voice settings, and see which tier the provider actually used (#2524)
+
+### Changed
+
+- Keep the native dictation bar responsive: shortcuts reach it at once, microphone and recognition work no longer waits behind other desktop work, live text keeps moving after a slow local preview, and the latest dictated line stays in view in prompt fields (#2528)
+- Document how to coordinate coding agents and review their work in the IDE (#2512)
+- Run pull request checks on drafts too and keep agent previews apart from the local main checkout (#2518)
+
+### Fixed
+
+- Open the app when a click on its icon finds it already running, instead of showing nothing or waiting a minute (#2530)
+- Start the desktop app again when a newer version saved a Live model choice in the settings (#2531)
+- Land at the newest message when you switch to a coding thread, and return to where you were when you had scrolled up (#2526)
+- Start Live voice sessions on supported WebSocket clients and behind WSS, SOCKS or system proxies (#2507)
+- Resolve nested chat file links for the Explorer, editors, Copy path and a scoped Select all (#2502)
+
 ---
 
 ## [7.0.2] — 2026-12-14
