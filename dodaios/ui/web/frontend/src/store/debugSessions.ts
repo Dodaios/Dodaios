@@ -110,7 +110,7 @@ function showNewPauses(sessions: readonly DebugSession[]): void {
       shownPause.delete(session.id);
       continue;
     }
-    const mark = `${at.path}:${at.line}:${session.pause?.reason ?? ""}`;
+    const mark = String(session.pause?.seq ?? 0);
     if (shownPause.get(session.id) === mark) continue;
     shownPause.set(session.id, mark);
     // A file outside the workspace (a library the program stepped into) opens
@@ -153,11 +153,18 @@ function merge(session: DebugSession): void {
   useDebugStore.setState({ sessions: next });
 }
 
-/** Tell the running programs of a workspace about its changed breakpoints. */
+/**
+ * Tell the running programs of a workspace about its changed breakpoints.
+ *
+ * The answer is not put into the store, and neither is the answer of a step or
+ * a stop: it describes the session at the moment the request was handled, and
+ * the request that follows the sessions may already have delivered a newer
+ * state. That request is the one source of what a running session looks like.
+ */
 function pushBreakpoints(workspaceId: string, breakpoints: readonly DebugBreakpoint[]): void {
   for (const session of useDebugStore.getState().sessions) {
     if (session.workspace_id !== workspaceId || !isLive(session)) continue;
-    void setDebugBreakpoints(session.id, breakpoints).then(merge, (error: unknown) => {
+    void setDebugBreakpoints(session.id, breakpoints).catch((error: unknown) => {
       useDebugStore.setState({ error: error instanceof Error ? error.message : String(error) });
     });
   }
@@ -215,9 +222,15 @@ export const useDebugStore = create<DebugState>((set, get) => {
       return session;
     },
 
-    act: async (sessionId, action) => merge(await resumeDebugSession(sessionId, action)),
+    act: async (sessionId, action) => {
+      await resumeDebugSession(sessionId, action);
+      void follow();
+    },
 
-    stop: async (sessionId) => merge(await stopDebugSession(sessionId)),
+    stop: async (sessionId) => {
+      await stopDebugSession(sessionId);
+      void follow();
+    },
 
     dismiss: async (sessionId) => {
       await removeDebugSession(sessionId);

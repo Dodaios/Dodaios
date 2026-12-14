@@ -13,7 +13,7 @@ variables and the breakpoints instead of a description of the bug.
 | Where it stops | On a breakpoint, and on an error that nothing catches. The editor opens the line and highlights it |
 | Steer it | **Continue**, **Step over**, **Step into**, **Step out**, **Pause**, **Stop** |
 | Read its state | **Call stack** (a click opens the line and shows that call's variables), **Variables** (an arrow opens an object, a list or a dictionary), the expression field (evaluates in the selected call), **Output** |
-| Give it to an agent | **Attach to chat** in the Debug tab, or the bug button in a thread's message box (shown while a program is paused). Choose the whole session, all variables of one scope, one variable, or the value of an expression. The choice appears as a pill above the message and is sent with it |
+| Give it to an agent | **Attach to chat** in the Debug tab, or the bug button in a thread's message box (shown while a program is paused). Choose the whole session, all variables of one scope, one variable, or the value of an expression. The choice appears as a pill above the message and is sent with it; a click on the pill shows its text |
 
 Up to four programs can be under the debugger at the same time.
 
@@ -33,10 +33,16 @@ are counted, not listed. The block is cut at 14,000 characters.
 
 **A value whose name looks like a credential is not sent.** A variable named
 like `api_key`, `token`, `password`, `secret`, `credential`, `cookie` or
-`authorization` appears as `<hidden: the name looks like a credential>`. The
-Debug tab itself shows the person their own values. The check goes by the name
-only: a secret inside a variable called `config` is sent, so look at the pill's
-content before sending when the program handles secrets.
+`authorization` appears as `<hidden: the name looks like a credential>`. A
+dictionary or an object whose own text mentions such a name appears as
+`<hidden: a name inside looks like a credential>`, and its parts are listed
+one by one with the same rule. The Debug tab itself shows the person their own
+values.
+
+The check goes by names. A secret under an ordinary name (`config.value`), in
+a plain text value or in the program's output is sent as it is. A click on the
+pill shows the exact text the agent will receive: read it before sending when
+the program handles secrets.
 
 ## Runtimes
 
@@ -57,6 +63,9 @@ command typed into one of the workspace's terminals. Its standard input is close
   the program runs in its own code, not inside a long call into C code.
 - Node.js: breakpoints are placed by file and line of the file that runs. Code
   that a bundler or a transpiler rewrote first (source maps) is not mapped back.
+- Node.js: a child process the program forks runs without the debugger.
+- A breakpoint keeps its line when the whole file is reloaded from disk (an
+  agent's edit); it does not follow the code in that case.
 - A program that reads from the keyboard cannot be debugged here; use a terminal.
 - Sessions are kept in memory. A program under the debugger ends when the app quits.
 - Breakpoints are kept per workspace in the window's local storage.

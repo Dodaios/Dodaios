@@ -97,7 +97,7 @@ export function DebugVariables({ session, frame, onAttach }: {
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   // A new pause or another frame: the last answer no longer describes what is shown.
-  const place = `${session.id}:${frame.id}:${frame.path}:${frame.line}`;
+  const place = `${session.id}:${session.pause?.seq ?? 0}:${frame.id}`;
   useEffect(() => {
     setResult(null);
     setProblem("");

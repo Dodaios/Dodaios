@@ -323,7 +323,7 @@ export function DebugTab() {
   const frames = session?.pause?.frames ?? [];
   const frame = frames.find((item) => item.id === frameId) ?? frames[0] ?? null;
   // Every new stop starts at the innermost frame again.
-  const stop = session ? `${session.id}:${frames[0]?.path ?? ""}:${frames[0]?.line ?? 0}:${frames.length}` : "";
+  const stop = session ? `${session.id}:${session.pause?.seq ?? 0}` : "";
   useEffect(() => setFrameId(0), [stop]);
   useEffect(() => {
     if (!note) return;

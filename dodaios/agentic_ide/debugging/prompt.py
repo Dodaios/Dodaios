@@ -34,6 +34,12 @@ SOURCE_CONTEXT_LINES = 3
 MAX_SOURCE_BYTES = 2_000_000
 
 HIDDEN = "<hidden: the name looks like a credential>"
+HIDDEN_INSIDE = "<hidden: a name inside looks like a credential>"
+#: Types whose text is the value itself, not a listing of named parts.
+_PLAIN_TYPES = frozenset(
+    {"str", "bytes", "int", "float", "bool", "NoneType", "complex"}
+    | {"string", "number", "boolean", "bigint", "null", "undefined", "symbol"}
+)
 _CREDENTIAL = re.compile(
     r"api[_-]?key|secret|token|passw|passphrase|credential|private[_-]?key|authorization|cookie",
     re.IGNORECASE,
@@ -59,7 +65,13 @@ def looks_like_credential(name: str) -> bool:
 
 
 def _value(item: Variable) -> str:
-    return HIDDEN if looks_like_credential(item.name) else item.value
+    if looks_like_credential(item.name):
+        return HIDDEN
+    # The text of a dictionary or an object repeats what is inside it: one
+    # credential name in there and the whole value stays here.
+    if item.type not in _PLAIN_TYPES and _CREDENTIAL.search(item.value):
+        return HIDDEN_INSIDE
+    return item.value
 
 
 def _line(item: Variable, indent: str = "") -> str:

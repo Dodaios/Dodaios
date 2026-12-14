@@ -5,6 +5,15 @@ import { isDebuggablePath, isLive, NO_BREAKPOINTS, pausedAt, useDebugStore } fro
 import { modelOf } from "./editorModels";
 import { monaco } from "./monacoRuntime";
 
+/** Did this change put a whole new text into the model (a reload from disk)? */
+export function replacesWholeText(
+  change: { range: { startLineNumber: number; startColumn: number }; text: string },
+  model: { getValueLength: () => number },
+): boolean {
+  const { startLineNumber, startColumn } = change.range;
+  return startLineNumber === 1 && startColumn === 1 && change.text.length > 0 && change.text.length === model.getValueLength();
+}
+
 /**
  * The debugger in the editor's margin: a click left of a line number sets or
  * removes a breakpoint, a red dot marks each one, and the line a program is
@@ -54,24 +63,32 @@ export function useDebugGutter(
     const editor = editorRef.current;
     const model = modelOf(fileKey);
     if (!editor || !debuggable || !model || editor.getModel() !== model) return;
-    const last = model.getLineCount();
-    const marked = lines.map((line) => Math.min(line, last));
-    const collection = editor.createDecorationsCollection([
-      ...marked.map((line) => ({
-        range: new monaco.Range(line, 1, line, 1),
-        options: {
-          glyphMarginClassName: unplaced.includes(line) ? "jarvis-debug-breakpoint-unplaced" : "jarvis-debug-breakpoint",
-          stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-        },
-      })),
-      ...pausedLines.map((line) => ({
-        range: new monaco.Range(Math.min(line, last), 1, Math.min(line, last), 1),
-        options: { isWholeLine: true, className: "jarvis-debug-paused-line", glyphMarginClassName: "jarvis-debug-paused-glyph" },
-      })),
-    ]);
-    // After an edit the decorations sit where the code went; the breakpoints follow them.
-    const listener = model.onDidChangeContent(() => {
-      const moved = collection.getRanges().slice(0, marked.length).map((range) => range.startLineNumber);
+    const marks = () => {
+      const last = model.getLineCount();
+      return [
+        ...lines.map((line) => ({
+          range: new monaco.Range(Math.min(line, last), 1, Math.min(line, last), 1),
+          options: {
+            glyphMarginClassName: unplaced.includes(line) ? "jarvis-debug-breakpoint-unplaced" : "jarvis-debug-breakpoint",
+            stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+          },
+        })),
+        ...pausedLines.map((line) => ({
+          range: new monaco.Range(Math.min(line, last), 1, Math.min(line, last), 1),
+          options: { isWholeLine: true, className: "jarvis-debug-paused-line", glyphMarginClassName: "jarvis-debug-paused-glyph" },
+        })),
+      ];
+    };
+    const collection = editor.createDecorationsCollection(marks());
+    const listener = model.onDidChangeContent((event) => {
+      // The whole text was replaced (the file changed on disk, an agent's edit):
+      // the marks cannot tell where their code went, so they stay on their lines.
+      if (event.isFlush || event.changes.some((change) => replacesWholeText(change, model))) {
+        collection.set(marks());
+        return;
+      }
+      // After an edit the marks sit where the code went; the breakpoints follow them.
+      const moved = collection.getRanges().slice(0, lines.length).map((range) => range.startLineNumber);
       useDebugStore.getState().moveBreakpoints(workspaceId, path, moved);
     });
     return () => {

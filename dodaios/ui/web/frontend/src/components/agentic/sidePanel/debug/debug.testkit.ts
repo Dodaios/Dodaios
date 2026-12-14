@@ -15,6 +15,7 @@ export function pausedSession(overrides: Partial<DebugSession> = {}): DebugSessi
     error: "",
     started_at: 1,
     pause: {
+      seq: 1,
       reason: "exception",
       thread: "MainThread",
       exception: { type: "AttributeError", message: "'NoneType' object has no attribute 'lower'" },

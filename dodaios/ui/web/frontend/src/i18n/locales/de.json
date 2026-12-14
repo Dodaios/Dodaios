@@ -9957,6 +9957,7 @@
       "stop": "Beenden",
       "strip_label": "Angehängte Debug-Daten",
       "strip_remove": "{item} entfernen",
+      "strip_show": "Anzeigen, was der Agent erhält",
       "variables": "Variablen"
     },
     "file_comments": {

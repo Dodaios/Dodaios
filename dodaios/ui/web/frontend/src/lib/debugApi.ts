@@ -33,6 +33,8 @@ export interface DebugFrame {
 export type DebugPauseReason = "breakpoint" | "exception" | "step" | "pause";
 
 export interface DebugPause {
+  /** Counts the session's pauses: two stops on the same line differ in it. */
+  seq: number;
   reason: DebugPauseReason | string;
   thread: string;
   exception: { type: string; message: string } | null;

@@ -70,6 +70,44 @@ describe("breakpoints", () => {
 });
 
 describe("sessions", () => {
+  it("take their state from the request that follows them, not from a step's own answer", async () => {
+    // The answer of a step describes the moment it was handled: here the old stop.
+    const old = pausedSession();
+    const next = pausedSession({ pause: { ...old.pause!, seq: 2, frames: [{ ...old.pause!.frames[0], line: 13 }] } });
+    const routes: Record<string, unknown> = {
+      "GET /api/agentic-ide/debug/sessions": { revision: 5, sessions: [old] },
+      "POST /api/agentic-ide/debug/sessions/s1/resume": old,
+    };
+    vi.stubGlobal("fetch", fakeDebugBackend(routes).fetcher);
+    const openFile = vi.spyOn(useCodeEditorStore.getState(), "openFile").mockImplementation(() => undefined);
+    await useDebugStore.getState().refresh();
+    expect(openFile).toHaveBeenCalledTimes(1);
+
+    routes["GET /api/agentic-ide/debug/sessions"] = { revision: 6, sessions: [next] };
+    await useDebugStore.getState().act("s1", "next");
+
+    await vi.waitFor(() => expect(pausedAt(useDebugStore.getState().sessions[0])).toEqual({ path: "blog.py", line: 13 }));
+    // The new stop opened its line once; the stale answer never put the old line back.
+    expect(openFile.mock.calls.map((call) => (call[2] as { line: number }).line)).toEqual([12, 13]);
+    routes["GET /api/agentic-ide/debug/sessions"] = { revision: 7, sessions: [pausedSession({ status: "exited", pause: null })] };
+    await vi.waitFor(() => expect(useDebugStore.getState().sessions[0].status).toBe("exited"));
+  });
+
+  it("open the same line again when the program stops there a second time", async () => {
+    const first = pausedSession();
+    const again = pausedSession({ pause: { ...first.pause!, seq: 2 } });
+    const routes: Record<string, unknown> = { "GET /api/agentic-ide/debug/sessions": { revision: 1, sessions: [first] } };
+    vi.stubGlobal("fetch", fakeDebugBackend(routes).fetcher);
+    const openFile = vi.spyOn(useCodeEditorStore.getState(), "openFile").mockImplementation(() => undefined);
+
+    await useDebugStore.getState().refresh();
+    routes["GET /api/agentic-ide/debug/sessions"] = { revision: 2, sessions: [again] };
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
+    routes["GET /api/agentic-ide/debug/sessions"] = { revision: 3, sessions: [pausedSession({ status: "exited", pause: null })] };
+    await vi.waitFor(() => expect(useDebugStore.getState().sessions[0].status).toBe("exited"));
+    expect(openFile).toHaveBeenCalledTimes(2);
+  });
+
   it("start with the workspace's breakpoints and open the line a program pauses on, once", async () => {
     const paused = pausedSession();
     const backend = fakeDebugBackend({

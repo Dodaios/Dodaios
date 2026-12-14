@@ -17,17 +17,20 @@ from dodaios.agentic_ide.debugging.session import DebugSession
 POST = Variable("post", "Post", "<Post object>", ref=1)
 CHILDREN = {
     1: [Variable("title", "str", "'Packing light'"), Variable("location", "NoneType", "None")],
+    2: [Variable("'api_key'", "str", "'sk-live-SECRET'"), Variable("'retries'", "int", "3")],
 }
 
 
 def canned_pause(file: str) -> Pause:
-    """Two frames; the innermost holds an object, a plain value and a credential."""
+    """Two frames; the innermost holds an object, a plain value and credentials."""
     inner = Scope(
         "local",
         (
             POST,
             Variable("query", "str", "'Japan'"),
             Variable("api_key", "str", "'sk-do-not-send'"),
+            # Its own text repeats the credential that sits inside it.
+            Variable("config", "dict", "{'api_key': 'sk-live-SECRET', 'retries': 3}", ref=2),
             Variable("helper", "function", "<function helper>", kind="function"),
         ),
     )

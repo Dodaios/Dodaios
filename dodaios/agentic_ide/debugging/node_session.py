@@ -50,6 +50,10 @@ _INSPECTOR_CHATTER = (
     "Debugger ending on ws://",
     "Waiting for the debugger to disconnect",
 )
+#: Run in the program before its first line: children it forks start without the inspector.
+_DROP_INSPECT_FLAGS = (
+    "process.execArgv = process.execArgv.filter((flag) => !flag.startsWith('--inspect'))"
+)
 _SCOPES = {"local": "local", "closure": "closure", "block": "block", "catch": "block"}
 _SCOPES["module"] = "module"
 _RESUME_METHODS = {
@@ -125,6 +129,44 @@ def _scalar(name: str, remote: dict[str, Any]) -> Variable | None:
     return None
 
 
+def _connect(url: str) -> Any:
+    """Connect to the inspector on this computer, never through a proxy."""
+    from websockets.sync.client import connect
+
+    options: dict[str, Any] = {"max_size": 32 * 1024 * 1024, "open_timeout": CONNECT_TIMEOUT_S}
+    try:
+        return connect(url, proxy=None, **options)
+    except TypeError:
+        # websockets before 15 has no proxy support, and so no "proxy" argument.
+        return connect(url, **options)
+
+
+def url_pattern(posix: str) -> str:
+    """A pattern for the address Node gives a script file.
+
+    ``posix`` is the file's path with forward slashes (``C:/app/a.js``,
+    ``/home/me/a.js``). Node and Python do not escape the same characters in a
+    file address (``[id].js``, ``(group)``, ``@scope``, a space), and Node
+    versions differ among themselves, so each such character matches written
+    out or escaped. On Windows the drive letter matches in both cases.
+    """
+    drive = len(posix) > 1 and posix[1] == ":"
+    parts = ["^file://" if posix.startswith("/") else "^file:///"]
+    for index, char in enumerate(posix):
+        if char == "/" or (char.isascii() and (char.isalnum() or char in "-_.~")):
+            if drive and index == 0:
+                parts.append(f"[{char.lower()}{char.upper()}]")
+            else:
+                parts.append(re.escape(char))
+        elif drive and index == 1:
+            parts.append(":")
+        else:
+            escaped = "".join(f"%{byte:02X}" for byte in char.encode("utf-8"))
+            parts.append(f"(?:{re.escape(char)}|{escaped})")
+    parts.append("$")
+    return "".join(parts)
+
+
 def _path_of(url: str) -> str | None:
     """The file a script URL names; None for Node's own modules and evaluated code."""
     if not url.startswith("file://"):
@@ -173,10 +215,9 @@ class NodeSession(DebugSession):
 
     def _run_channel(self, url: str) -> None:
         from websockets.exceptions import WebSocketException
-        from websockets.sync.client import connect
 
         try:
-            ws = connect(url, max_size=32 * 1024 * 1024, open_timeout=CONNECT_TIMEOUT_S)
+            ws = _connect(url)
         except (OSError, WebSocketException) as exc:
             # The session ends with this message; the panel shows it.
             self._fail(f"Could not reach Node's inspector: {exc}")
@@ -293,6 +334,12 @@ class NodeSession(DebugSession):
         except DebugError:
             text = ""  # the version is only a label; the session works without it
         self._set_runtime(f"Node.js {text}".strip())
+        try:
+            # A program that forks itself hands its own flags to the child; with
+            # --inspect-brk among them the child would wait for a debugger forever.
+            self._call("Runtime.evaluate", expression=_DROP_INSPECT_FLAGS)
+        except DebugError as exc:
+            logger.debug("debug session {}: inspector flags not dropped: {}", self.id, exc)
         self._call("Debugger.resume")
 
     def _read_pause(self, params: dict[str, Any]) -> Pause:
@@ -389,7 +436,10 @@ class NodeSession(DebugSession):
                 logger.debug("debug session {}: breakpoint not removed: {}", self.id, exc)
         placed = []
         for item in breakpoints:
-            params: dict[str, Any] = {"lineNumber": item.line - 1, "url": Path(item.file).as_uri()}
+            params: dict[str, Any] = {
+                "lineNumber": item.line - 1,
+                "urlRegex": url_pattern(Path(item.file).as_posix()),
+            }
             if item.condition:
                 params["condition"] = item.condition
             try:

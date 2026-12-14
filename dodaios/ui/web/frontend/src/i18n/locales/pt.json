@@ -9957,6 +9957,7 @@
       "stop": "Parar",
       "strip_label": "Dados de depuração anexados",
       "strip_remove": "Remover {item}",
+      "strip_show": "Mostrar o que o agente vai receber",
       "variables": "Variáveis"
     },
     "file_comments": {

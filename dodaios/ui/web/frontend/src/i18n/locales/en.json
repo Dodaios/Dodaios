@@ -9957,6 +9957,7 @@
       "stop": "Stop",
       "strip_label": "Attached debug data",
       "strip_remove": "Remove {item}",
+      "strip_show": "Show what the agent will receive",
       "variables": "Variables"
     },
     "file_comments": {

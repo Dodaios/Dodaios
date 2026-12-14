@@ -9957,6 +9957,7 @@
       "stop": "停止",
       "strip_label": "已附加的调试数据",
       "strip_remove": "移除 {item}",
+      "strip_show": "查看智能体将收到的内容",
       "variables": "变量"
     },
     "file_comments": {

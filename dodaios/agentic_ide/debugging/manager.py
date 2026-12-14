@@ -100,11 +100,12 @@ def resolve_launch(
     return kind, launch
 
 
-def _pause_dict(root: Path, pause: Pause) -> dict[str, Any]:
+def _pause_dict(root: Path, pause: Pause, seq: int) -> dict[str, Any]:
     error = None
     if pause.exception_type or pause.exception_message:
         error = {"type": pause.exception_type, "message": pause.exception_message}
     return {
+        "seq": seq,
         "reason": pause.reason,
         "thread": pause.thread,
         "exception": error,
@@ -153,7 +154,7 @@ def describe(session: DebugSession) -> dict[str, Any]:
         "exit_code": state.exit_code,
         "error": state.error,
         "started_at": session.started_at,
-        "pause": _pause_dict(session.root, state.pause) if state.pause else None,
+        "pause": (_pause_dict(session.root, state.pause, state.pause_seq) if state.pause else None),
         "breakpoints": [
             {
                 "path": display_path(session.root, item.file),
@@ -250,10 +251,13 @@ class DebugManager:
                 del self._sessions[key]
         try:
             session.start()
-        except DebugError:
+        except Exception as exc:  # broad-except: no half-started session stays, whatever failed
             with self._lock:
                 self._sessions.pop(session.id, None)
-            raise
+            session.stop()
+            if isinstance(exc, DebugError):
+                raise
+            raise DebugError("start_failed", f"The program could not be started: {exc}") from exc
         self._changed()
         return session
 

@@ -99,6 +99,8 @@ class SessionState:
 
     status: str = "starting"
     pause: Pause | None = None
+    #: Counts the pauses, so two stops on the same line can be told apart.
+    pause_seq: int = 0
     exit_code: int | None = None
     error: str = ""
     runtime: str = ""

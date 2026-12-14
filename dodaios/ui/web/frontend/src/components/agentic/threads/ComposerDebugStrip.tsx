@@ -50,26 +50,41 @@ export function ComposerDebugStrip({ threadKey, items, className }: {
   className?: string;
 }) {
   const t = useT();
+  const [shown, setShown] = useState<string | null>(null);
   if (items.length === 0) return null;
   const store = useDebugContextStore.getState();
+  const preview = items.find((item) => item.id === shown);
   return (
     <div role="region" aria-label={t("ide_side_panel.debug.strip_label")} data-testid="composer-debug-context"
-      className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      {items.map((item) => {
-        const title = debugAttachmentTitle(item.label, t);
-        return (
-          <span key={item.id} data-testid="composer-debug-item" title={title}
-            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/75 bg-secondary/45 py-1 pl-2 pr-1 text-xs text-foreground">
-            <Bug aria-hidden className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-            <span className="min-w-0 truncate">{title}</span>
-            <button type="button" aria-label={fill(t("ide_side_panel.debug.strip_remove"), { item: title })}
-              data-testid="composer-debug-remove" onClick={() => store.remove(threadKey, item.id)}
-              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <X className="h-3 w-3" aria-hidden />
-            </button>
-          </span>
-        );
-      })}
+      className={cn("flex flex-col gap-1.5", className)}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {items.map((item) => {
+          const title = debugAttachmentTitle(item.label, t);
+          return (
+            <span key={item.id} data-testid="composer-debug-item"
+              className="inline-flex max-w-full items-center gap-1 rounded-lg border border-border/75 bg-secondary/45 py-1 pl-1 pr-1 text-xs text-foreground">
+              {/* A click shows the exact text the agent will receive. */}
+              <button type="button" aria-expanded={item.id === shown} title={t("ide_side_panel.debug.strip_show")}
+                data-testid="composer-debug-show" onClick={() => setShown(item.id === shown ? null : item.id)}
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors hover:text-foreground-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Bug aria-hidden className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <span className="min-w-0 truncate">{title}</span>
+              </button>
+              <button type="button" aria-label={fill(t("ide_side_panel.debug.strip_remove"), { item: title })}
+                data-testid="composer-debug-remove" onClick={() => store.remove(threadKey, item.id)}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            </span>
+          );
+        })}
+      </div>
+      {preview && (
+        <pre data-testid="composer-debug-preview" tabIndex={0}
+          className="max-h-48 overflow-auto rounded-lg border border-border/60 bg-background/60 p-2 font-mono text-[11px] leading-[1.45] text-foreground scrollbar-jarvis">
+          {preview.text}
+        </pre>
+      )}
     </div>
   );
 }

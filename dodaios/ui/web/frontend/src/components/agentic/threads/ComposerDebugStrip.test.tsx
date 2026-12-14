@@ -28,6 +28,15 @@ describe("ComposerDebugStrip", () => {
     const pills = screen.getAllByTestId("composer-debug-item");
     expect(pills.map((pill) => pill.textContent)).toEqual(["blog.py · Paused on an error", "blog.py · post"]);
 
+    // A click on a pill shows the exact text the agent will receive; a second click hides it.
+    expect(screen.queryByTestId("composer-debug-preview")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("composer-debug-show")[1]);
+    expect(screen.getByTestId("composer-debug-preview").textContent).toBe("b");
+    fireEvent.click(screen.getAllByTestId("composer-debug-show")[0]);
+    expect(screen.getByTestId("composer-debug-preview").textContent).toBe("a");
+    fireEvent.click(screen.getAllByTestId("composer-debug-show")[0]);
+    expect(screen.queryByTestId("composer-debug-preview")).toBeNull();
+
     fireEvent.click(screen.getByRole("button", { name: "Remove blog.py · post" }));
     expect(screen.getAllByTestId("composer-debug-item")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("composer-debug-remove"));

@@ -64,6 +64,7 @@ class DebugSession:
         self._on_change = on_change
         self._process: subprocess.Popen[str] | None = None
         self._stopping = False
+        self._breakpoint_lock = threading.Lock()
 
     # -- what a runtime implements --------------------------------------------
 
@@ -113,11 +114,14 @@ class DebugSession:
         self._send_pause()
 
     def set_breakpoints(self, breakpoints: Sequence[Breakpoint]) -> None:
-        with self._lock:
-            if self._state.status == "exited":
-                return
-            self._state.breakpoints = tuple(breakpoints)
-        self._send_breakpoints(breakpoints)
+        # One change at a time: two overlapping ones could leave the program
+        # with another set than the session shows.
+        with self._breakpoint_lock:
+            with self._lock:
+                if self._state.status == "exited":
+                    return
+                self._state.breakpoints = tuple(breakpoints)
+            self._send_breakpoints(breakpoints)
         self._on_change()
 
     def stop(self) -> None:
@@ -126,11 +130,18 @@ class DebugSession:
             if self._stopping:
                 return
             self._stopping = True
+            if self._process is None:
+                # It never started: there is nothing to end and nobody to report an exit.
+                self._state.status = "exited"
+                self._state.pause = None
+        # The program first, its connection second: a paused Node program runs
+        # on the moment its debugger disconnects.
+        self._kill_tree()
         try:
             self._close_channel()
         except OSError as exc:
             logger.debug("debug session {}: closing its channel failed: {}", self.id, exc)
-        self._kill_tree()
+        self._on_change()
 
     # -- helpers for the runtimes ---------------------------------------------
 
@@ -158,7 +169,8 @@ class DebugSession:
                 errors="replace",
                 creationflags=NO_WINDOW_CREATIONFLAGS,
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
+            # ValueError: an argument the system cannot pass on (a NUL character).
             raise DebugError("no_runtime", f"Could not start {argv[0]}: {exc}") from exc
         self._process = process
         self._thread(self._watch_exit, "exit")
@@ -209,6 +221,7 @@ class DebugSession:
                 return
             self._state.status = "paused"
             self._state.pause = pause
+            self._state.pause_seq += 1
         self._on_change()
 
     def _set_verified(self, breakpoints: Sequence[Breakpoint]) -> None:

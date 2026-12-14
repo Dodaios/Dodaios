@@ -253,6 +253,14 @@ class Tracer(bdb.Bdb):
             self.set_step()
             return
         with self._interaction:
+            # A caller entered while its file had no breakpoint runs untraced:
+            # without this, "step out" and a step off the end of a function would
+            # not stop in it (Python 3.11 and older).
+            caller: types.FrameType | None = frame.f_back
+            while caller is not None:
+                if not _is_own(caller):
+                    caller.f_trace = self.trace_dispatch
+                caller = caller.f_back
             if self._has_breakpoint(frame):
                 reason = "breakpoint"
             elif self._pause_requested:
@@ -301,18 +309,27 @@ class Tracer(bdb.Bdb):
         return stack
 
     def _describe(self, name: str, value: object) -> dict:
-        _, total = _children(value)
-        ref = 0
-        if total:
-            ref = next(self._ref_ids)
-            self._refs[ref] = value
-        return {
-            "name": name,
-            "type": type(value).__name__,
-            "value": _safe_repr(value),
-            "kind": _kind(value),
-            "ref": ref,
-        }
+        try:
+            _, total = _children(value)
+            ref = 0
+            if total:
+                ref = next(self._ref_ids)
+                self._refs[ref] = value
+            return {
+                "name": name,
+                "type": type(value).__name__,
+                "value": _safe_repr(value),
+                "kind": _kind(value),
+                "ref": ref,
+            }
+        except Exception as exc:  # broad-except: unreadable values must not end the program
+            return {
+                "name": name,
+                "type": "",
+                "value": f"<cannot be read: {type(exc).__name__}>",
+                "kind": "data",
+                "ref": 0,
+            }
 
     def _frame_record(self, index: int, frame: types.FrameType, line: int) -> dict:
         code = frame.f_code
@@ -436,7 +453,9 @@ def _load_target(as_module: bool, target: str, arguments: list[str]) -> tuple[ty
         source = handle.read()
     sys.path[0] = os.path.dirname(path)
     sys.argv = [target] + arguments
-    return compile(source, path, "exec"), {
+    # dont_inherit: the program is compiled as it wrote itself, without this file's
+    # own "from __future__ import annotations".
+    return compile(source, path, "exec", dont_inherit=True), {
         "__name__": "__main__",
         "__file__": path,
         "__package__": None,
