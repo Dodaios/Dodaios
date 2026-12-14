@@ -81,7 +81,7 @@ class FakeWorld:
             for branch, path in self.trees.items():
                 lines += [f"worktree {path}", "HEAD x", f"branch refs/heads/{branch}", ""]
             return self.ok(cmd, "\n".join(lines))
-        if args[:2] == ["diff", "--name-only"] and args[-1] == "dodaios/ui/":
+        if args[:2] == ["diff", "--name-only"] and "--" in args:
             return self.ok(cmd, getattr(self, "ui_diff", ""))
         if args[:2] == ["status", "--porcelain"]:
             return self.ok(cmd, self.status.get(cwd, ""))
@@ -972,7 +972,7 @@ def test_preapproval_requires_green_ci_without_local_merge(world, draft, conclus
 
 def test_ui_evidence_must_match_tested_commit(world):
     world.branch("agent/feature")
-    world.ui_diff = "dodaios/ui/web/frontend/src/App.tsx"
+    world.ui_diff = "App.tsx"
     pr = world.pr("agent/feature", statusCheckRollup=[gate_ci("SUCCESS")])
     for body in ("", "Dev-UI: stale Opened settings"):
         pr["body"] = body
