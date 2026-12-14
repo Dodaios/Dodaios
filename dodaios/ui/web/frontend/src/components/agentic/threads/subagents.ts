@@ -265,7 +265,11 @@ const TURN_STATUS: Record<SubagentStatus, TurnStatus> = { running: "running", do
 export function subagentTurn(entry: SubagentEntry): TurnItem {
   const running = entry.status === "running";
   const endsInText = entry.blocks.length > 0 && entry.blocks[entry.blocks.length - 1].kind === "text";
-  const answer: TextBlock[] = !running && !endsInText && entry.summary.trim()
+  // File-backed summaries include the last real assistant message. Show
+  // that while the first detailed read is pending, keeping the turn live.
+  // Its own streamed blocks replace the preview without duplicating text.
+  const preview = running && !!entry.block.subagent?.threadId && entry.blocks.length === 0;
+  const answer: TextBlock[] = (!running || preview) && !endsInText && entry.summary.trim()
     ? [{ kind: "text", id: `answer:${entry.id}`, text: entry.summary }]
     : [];
   return {

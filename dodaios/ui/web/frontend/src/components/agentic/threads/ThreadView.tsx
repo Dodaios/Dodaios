@@ -324,7 +324,9 @@ export function ThreadView({ onScreen, column }: {
 
   // The sidebar lists the open thread's sub-agents under it — the main
   // column's thread only; a side column never overwrites or clears those rows.
-  useEffect(() => {
+  // Commit cached rows in the same frame as the conversation so the user
+  // cannot click an old sibling while switching between parents.
+  useLayoutEffect(() => {
     if (column) return;
     const rows: SubagentRow[] = agents.map((entry) => ({
       id: entry.id, parentId: entry.parentId, depth: entry.depth, title: entry.title,

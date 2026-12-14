@@ -354,6 +354,19 @@ describe("sub-agents the CLI filed on its own", () => {
     expect(timeline[0].type === "user" && timeline[0].text).toBe("Run echo");
   });
 
+  it("shows a real progress message while a selected child is loading and replaces it with history", () => {
+    const row = discovered({ status: "running", summary: "Checking the tree", events: [] });
+    const [agent] = listSubagents(mergeDiscovered([codexTurn("running")], [row], "root"));
+    const preview = subagentTurn(agent);
+    expect(preview.status).toBe("running");
+    expect(preview.blocks).toMatchObject([{ kind: "text", text: "Checking the tree" }]);
+    const full = withTranscript(agent, {
+      ...row,
+      events: [{ seq: 1, ts_ms: 5100, kind: "assistant_text", payload: { message_id: "answer", text: "Checked it" } }],
+    });
+    expect(subagentTurn(full!).blocks).toMatchObject([{ kind: "text", text: "Checked it" }]);
+  });
+
   it("upgrades a stopped spawn to done when its discovered rollout finished cleanly", () => {
     const turn = turnOf([
       ev("turn_started", { turn_id: "t1", provider: "openai-codex" }, 1000),

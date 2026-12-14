@@ -102,14 +102,19 @@ export function useSubagentDiscovery(
   const summary = useQuery({
     queryKey: summaryKey(source),
     enabled,
-    queryFn: async ({ signal }) => {
-      const rows = await fetchDiscoveredAgents(id, signal, "summary");
+    // A quick switch back should reuse an in-flight metadata read instead
+    // of aborting it on unmount and immediately repeating the disk scan.
+    // These small responses are scoped to the parent and its current root.
+    queryFn: async () => {
+      const rows = await fetchDiscoveredAgents(id, undefined, "summary");
       const previous = client.getQueryData<DiscoveredAgent[]>(summaryKey(source));
       if (!previous?.length) return rows;
       const byThread = new Map(previous.map((row) => [row.thread_id, row]));
       return rows.map((row) => reconcileAgent(byThread.get(row.thread_id), row));
     },
-    staleTime: 0,
+    // Never hold back a new launch or a final update. The lifecycle effect
+    // below refreshes those even when a recent snapshot is still fresh.
+    staleTime: running ? SUMMARY_ACTIVE_MS : REFRESH_ON_REOPEN_MS,
     gcTime: CACHE_MS,
     retry: false,
     refetchInterval: (query) => {

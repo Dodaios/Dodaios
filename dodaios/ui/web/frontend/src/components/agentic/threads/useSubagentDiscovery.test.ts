@@ -106,3 +106,21 @@ it("checks again after a pending initial summary when the parent stops", async (
   await waitFor(() => expect(result.current.rows[0]?.status).toBe("done"));
   expect(reads).toBe(2);
 });
+
+
+it("does not start another scan when the user returns before a summary is ready", async () => {
+  let finish!: (value: Response) => void;
+  const request = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  vi.stubGlobal("fetch", request);
+  const { result, rerender } = renderHook(({ id }) =>
+    useSubagentDiscovery(id, "root", true, false), { initialProps: { id: "parent" } });
+  rerender({ id: "" });
+  rerender({ id: "parent" });
+  expect(request).toHaveBeenCalledOnce();
+  await act(async () => finish(response(child)));
+  await waitFor(() => expect(result.current.rows[0].prompt).toBe(child.prompt));
+  rerender({ id: "" });
+  rerender({ id: "parent" });
+  expect(request).toHaveBeenCalledOnce();
+  expect(result.current.rows[0].thread_id).toBe(child.thread_id);
+});
