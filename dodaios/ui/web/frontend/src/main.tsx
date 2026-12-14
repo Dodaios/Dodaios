@@ -188,6 +188,18 @@ const QuickChatWindow = React.lazy(() => import("./views/QuickChatWindow"));
 const isEditorWindow = toolView === "appshot-editor";
 const CallTranscriptWindow = React.lazy(() => import("./views/CallTranscriptWindow"));
 
+// Overlap slow server startup with the visible window's static chunks.
+// Only mounted views behind AuthGate may start reading chat or project data.
+function warmChatAssets(): void {
+  const { solo, activeSection } = useEventStore.getState();
+  if (!solo && !useNavSidebarStore.getState().collapsed && !isEditorWindow && toolView !== "call-transcript") {
+    void loadThreadTree().catch(() => { /* React.lazy retries when the sidebar mounts. */ });
+  }
+  if (activeSection === "agentic-ide" || activeSection === "agentic-ide-classic" || activeSection === "chat-workspace") {
+    void sectionPrefetch.prefetchChunkOnly(activeSection);
+  }
+}
+
 function renderApp(): void {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
@@ -198,7 +210,7 @@ function renderApp(): void {
             resetKey="root"
             onRecover={() => window.location.reload()}
           >
-            <AuthGate quiet={isQuickChat || isEditorWindow || toolView === "call-transcript"}>
+            <AuthGate onSlowCheck={warmChatAssets} quiet={isQuickChat || isEditorWindow || toolView === "call-transcript"}>
               {isEditorWindow ? (
                 <React.Suspense
                   fallback={
@@ -230,13 +242,3 @@ function renderApp(): void {
 void loadUiLocale(useI18nStore.getState().ui)
   .catch((error: unknown) => console.warn("Stored interface language could not be loaded", error))
   .finally(renderApp);
-
-// Overlap the visible window's static chunks with locale and access checks.
-// Only mounted views behind AuthGate may start reading chat or project data.
-const { solo, activeSection } = useEventStore.getState();
-if (!solo && !useNavSidebarStore.getState().collapsed && !isEditorWindow && toolView !== "call-transcript") {
-  void loadThreadTree().catch(() => { /* React.lazy retries when the sidebar mounts. */ });
-}
-if (activeSection === "agentic-ide" || activeSection === "agentic-ide-classic" || activeSection === "chat-workspace") {
-  void sectionPrefetch.prefetchChunkOnly(activeSection);
-}
