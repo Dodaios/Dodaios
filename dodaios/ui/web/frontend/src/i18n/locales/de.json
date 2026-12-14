@@ -428,6 +428,7 @@
     "stop": "Stoppen"
   },
   "nav": {
+    "feature_reviews": "Funktionen testen",
     "code_review": "Code Review",
     "designs": "Designs",
     "chat_workspace": "Chat",

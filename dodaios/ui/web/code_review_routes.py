@@ -71,6 +71,31 @@ def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: boo
         logger.warning("Review thread lookup unavailable: {}", type(exc).__name__)
 
 
+@router.get("/preview-center")
+def preview_center() -> dict[str, bool]:
+    """Only advertise the optional local reviewer on the primary developer checkout."""
+    import hashlib
+    import json
+    import os
+    from http.client import HTTPConnection
+    from http.client import HTTPException as ProtocolError
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    if not (root / ".git").is_dir() or os.environ.get("DODAIOS_PREVIEW_SLOT"):
+        return {"available": False}
+    conn = HTTPConnection("127.0.0.1", 48970, timeout=1)
+    try:
+        conn.request("GET", "/project")
+        expected = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:20]
+        data = json.loads(conn.getresponse().read(512))
+        return {"available": isinstance(data, dict) and data.get("project") == expected}
+    except (OSError, ValueError, ProtocolError):
+        return {"available": False}
+    finally:
+        conn.close()
+
+
 @router.get("/threads")
 def threads(
     request: Request,

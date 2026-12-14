@@ -1,0 +1,19 @@
+*{box-sizing:border-box}body{margin:0;color:#242c30;background:#f5f6f7;font:15px/1.5 system-ui,sans-serif}
+main{width:min(980px,94%);margin:auto;padding-bottom:50px}header,.top,footer,.line,article,#stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{height:74px;border-bottom:1px solid #dfe3e6;font-weight:650;font-size:18px;gap:9px}
+.mark{background:#242c30;border-radius:8px;color:white;font-size:20px;line-height:32px;text-align:center;width:32px}
+.spacer{flex:1}.dev,.stage{font-size:12px;letter-spacing:.02em;border-radius:6px;padding:4px 9px;background:#eeeaff;color:#583cb0;font-weight:600}
+.top{justify-content:space-between;margin:38px 0 24px}h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.04em;margin:0}h2,h3,p{margin:0;overflow-wrap:anywhere}
+h3{font-size:17px;line-height:1.35}p,.muted{color:#57636a;font-size:14px}code{font:13px ui-monospace,monospace}
+button,select,a,textarea{font:inherit;color:inherit}button,select,a{border:1px solid #ced5da;background:white;border-radius:9px;padding:8px 13px;font-size:14px;font-weight:550;cursor:pointer;text-decoration:none}
+button:hover,a:hover{border-color:#593fbe}button:disabled{opacity:.5;cursor:default}
+.primary{color:white;background:#5234b6;border:1px solid #5234b6}.primary:hover{background:#42299d}
+article,#personal:not(:empty),dialog{padding:21px 23px;border:1px solid #dee3e6;border-radius:16px;background:white;margin-bottom:12px}
+#personal:not(:empty){border-color:#b9a8ee;background:#f3efff}#stats{margin:25px 0 12px;color:#515e66;font-size:14px}
+article.focus{outline:2px solid #745ad7}.info{flex:1;min-width:min(330px,100%)}.line{gap:8px}
+.info p,.info h3,#personal p,details{margin-top:7px}.line.actions{margin-top:12px}summary{cursor:pointer;color:#543aba;font-size:14px}
+.ready,.merged{color:#086449;background:#def6eb}.failed,.error,#error:not(:empty){color:#9e342b;background:#ffedeb}
+#error:not(:empty){padding:12px;margin:12px 0;border-radius:10px}input{width:18px;height:18px;accent-color:#5234b6}
+dialog{margin:auto;max-width:min(480px,95vw)}dialog p{margin:12px 0}textarea{width:100%;border:1px solid #ced5da;border-radius:8px;padding:10px}footer{justify-content:flex-end;margin-top:18px}
+dialog::backdrop{background:#13202c66}.danger{color:#a5382d}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #aa91fb;outline-offset:3px}
+@media(max-width:600px){article{padding:16px;gap:10px}.top{margin:22px 0}.actions button{flex-grow:1}}

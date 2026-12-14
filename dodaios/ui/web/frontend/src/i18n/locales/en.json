@@ -428,6 +428,7 @@
     "stop": "Stop"
   },
   "nav": {
+    "feature_reviews": "Feature reviews",
     "code_review": "Code Review",
     "designs": "Designs",
     "chat_workspace": "Chat",

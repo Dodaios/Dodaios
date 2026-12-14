@@ -13,6 +13,22 @@ import { AgentItem, AgentReview } from "./AgentReview";
 import { useCards, useLabels } from "./agentWork";
 import "./review.css";
 
+function FeatureReviews() {
+  const t = useT();
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  const { data } = useQuery({
+    queryKey: ["code-review", "preview-center"],
+    queryFn: async () => {
+      const result = await fetch("/api/agentic-ide/git/github/review/preview-center");
+      return result.ok && (await result.json()).available === true;
+    },
+    enabled: local, retry: false, refetchInterval: 30000,
+  });
+  return data ? <button className="cr-button mx-2 mb-2" onClick={() => void openExternalUrl("http://127.0.0.1:48970/")}>
+    {t("nav.feature_reviews")}
+  </button> : null;
+}
+
 const scopes = ["mine", "direct", "team"] as const;
 function useInbox(scope: string, search = "", enabled = true) {
   return useInfiniteQuery({
@@ -123,6 +139,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   const busy = index.isFetching || sets.some((s) => groups[s].isFetching) || detail.isFetching;
   return <div className={cn("cr-layout", !list && (agents ? currentCard : current) && "cr-detail-open")}>
     <aside className="cr-inbox" aria-label={nav("nav.code_review")}>
+      <FeatureReviews />
       <div className="flex items-center justify-between px-2 py-2">
         <h1 className="font-semibold">{nav("nav.code_review")}</h1>
         <button className="cr-icon" aria-label={t("refresh")} title={t("refresh")} disabled={busy} onClick={refresh}>

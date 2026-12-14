@@ -1,0 +1,187 @@
+"""Review concurrency, trust, and explicit acceptance using disposable app processes."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from scripts.previews import center, runtime
+from scripts.previews.pool import Pool
+from scripts.previews.repository import check_identity
+
+HEAD = "a" * 40
+
+
+class Origin:
+    slug = "org/repo"
+
+    def __init__(self):
+        self.head = HEAD
+
+    def facts(self, number, head):
+        if self.head != head:
+            raise ValueError("changed")
+        return {
+            "title": "Button",
+            "head": {"ref": f"agent/{number}"},
+            "body": f"Dev-UI: {head} clicked",
+            "draft": True,
+        }
+
+    verify = facts
+
+
+class Process:
+    def poll(self):
+        return None
+
+
+def wait(fn):
+    limit = time.monotonic() + 5
+    while not fn():
+        assert time.monotonic() < limit
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def pool(tmp_path, monkeypatch):
+    def boot(repo, items, profile, slot, cancel):
+        return Process(), f"http://127.0.0.1:{15000 + slot}/"
+
+    monkeypatch.setattr(runtime, "boot", boot)
+    monkeypatch.setattr(runtime, "stop", lambda proc: None)
+    pool = Pool(Origin(), tmp_path)
+    yield pool
+    for job in pool.jobs.values():
+        job["cancel"].set()
+    for queue in pool.queues:
+        queue.shutdown(wait=True)
+
+
+def ready(pool, n):
+    key = pool.register(n, HEAD, "Agent " + str(n), "settings")
+    pool.launch([key], False)
+    wait(lambda: pool.jobs[key]["state"] == "running")
+    pool.complete(key, "Tried the button")
+    pool.checked(key)
+    wait(lambda: pool.jobs[key]["state"] == "stopped")
+    return key
+
+
+def test_three_agents_queue_a_fourth_while_owner_has_an_independent_slot(pool):
+    review = ready(pool, 10)
+    keys = [pool.register(i, HEAD, str(i), "chats") for i in range(1, 5)]
+    for key in keys:
+        pool.launch([key], False)
+    wait(lambda: len(pool.taken) == 3)
+    assert pool.jobs[keys[3]]["state"] == "queued"
+    session = pool.launch([review], True)
+    wait(lambda: pool.jobs["personal"]["state"] == "running")
+    assert pool.taken == {0, 1, 2, 3}
+    with pytest.raises(ValueError, match="invalid"):
+        center.agent_call(pool, dict(action="stop", key="personal", id=session))
+    pool.complete(keys[0], "verified")
+    wait(lambda: pool.jobs[keys[3]]["state"] == "running")
+    assert pool.jobs["personal"]["id"] == session
+    assert pool.jobs["personal"]["url"].endswith("?view=settings")
+
+
+def test_no_agent_evidence_no_personal_test(pool):
+    key = pool.register(1, HEAD, "a", "chats")
+    pool.checked(key)
+    assert pool.rows[key]["stage"] == "verified"
+    with pytest.raises(ValueError, match="checks"):
+        pool.launch([key], True)
+
+
+def test_open_and_personal_acceptance_are_required_for_the_exact_revision(pool, monkeypatch):
+    commands = []
+    monkeypatch.setattr("scripts.previews.pool.command", lambda path, *args: commands.append(args))
+    pool.repo.path = pool.root
+    key = ready(pool, 1)
+    session = pool.launch([key], True)
+    wait(lambda: pool.jobs["personal"]["state"] == "running")
+    with pytest.raises(ValueError):
+        pool.action("accept", key, session, HEAD)
+    pool.action("open", key, session)
+    with pytest.raises(ValueError):
+        pool.action("approve", key, session, HEAD)
+    pool.action("accept", key, session, HEAD)
+    with pytest.raises(ValueError):
+        pool.action("approve", key, session, "b" * 40)
+    pool.repo.head = "b" * 40
+    with pytest.raises(ValueError, match="changed"):
+        pool.action("approve", key, session, HEAD)
+    assert commands == []
+    pool.repo.head = HEAD
+    pool.action("approve", key, session, HEAD)
+    assert commands[-1][-2:] == ("--match-head-commit", HEAD)
+    assert pool.rows[key]["stage"] == "approved"
+
+
+def test_feedback_and_new_commit_revoke_approval(pool):
+    key = ready(pool, 1)
+    session = pool.launch([key], True)
+    wait(lambda: pool.jobs["personal"]["state"] == "running")
+    pool.action("open", key, session)
+    pool.action("accept", key, session, HEAD)
+    pool.action("feedback", key, session, "Smaller")
+    assert pool.rows[key]["accepted"] is False
+    pool.repo.head = "b" * 40
+    new = pool.register(1, pool.repo.head, "a", "chats")
+    assert pool.rows[key]["stage"] == "stale"
+    assert pool.rows[new]["stage"] == "checking"
+    assert not pool.rows[new].get("accepted")
+    with pytest.raises(ValueError):
+        pool.action("approve", key, session, HEAD)
+
+
+def test_combined_test_never_approves_or_replaces_personal_session(pool):
+    keys = [ready(pool, 1), ready(pool, 2)]
+    session = pool.launch(keys, True)
+    wait(lambda: pool.jobs["personal"]["state"] == "running")
+    with pytest.raises(ValueError, match="busy"):
+        pool.launch([keys[1]], True)
+    with pytest.raises(ValueError):
+        pool.action("accept", keys[0], session, HEAD)
+
+
+def test_trust_and_request_boundaries():
+    facts = dict(
+        state="open",
+        base={"ref": "main"},
+        author_association="MEMBER",
+        head={"sha": HEAD, "ref": "agent/task", "repo": {"full_name": "org/repo"}},
+    )
+    check_identity(facts, "org/repo", HEAD)
+    with pytest.raises(ValueError):
+        check_identity(facts, "another/repo", HEAD)
+    with pytest.raises(ValueError):
+        check_identity(facts, "org/repo", "b" * 40)
+    host = center.URL.removeprefix("http://")
+    assert center.permitted(center.URL, host, "review", "user")
+    assert not center.permitted("https://example.com", host, "review", "user")
+    assert not center.permitted(center.URL, host, "review", "agent")
+    assert not center.permitted("", "elsewhere", "review", "agent")
+
+
+def test_environment_and_badge_are_isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_PROVIDER_SECRET", "never inherited")
+    env = runtime.environment(tmp_path / "one", 1)
+    other = runtime.environment(tmp_path / "two", 2)
+    assert env["JARVIS_INSTANCE"] == "dev" and "TEST_PROVIDER_SECRET" not in env
+    for key in ("HOME", "JARVIS_CONFIG", "JARVIS_DATA_DIR", "DODAIOS_PREVIEW_SLOT"):
+        assert env[key] != other[key]
+    page = tmp_path / "index.html"
+    page.write_text("<body></body>", encoding="utf-8")
+    runtime.stamp(page, [dict(number=9, head=HEAD, title="<script>", agent="Display")])
+    body = page.read_text(encoding="utf-8")
+    assert "&lt;script&gt;" in body and "#9" in body and "Display" in body
+    strings = json.loads(
+        (Path(center.__file__).parent / "locales/reviews.json").read_text(encoding="utf-8")
+    )
+    assert set(strings) == {"en", "de", "es", "pt", "zh"}
+    assert all(value.keys() == strings["en"].keys() for value in strings.values())

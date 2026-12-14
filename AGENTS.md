@@ -28,9 +28,9 @@ until GitHub is restored. Otherwise use the normal landing flow below.
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # check, push draft PR for CI
+python scripts/agent_land.py                                                  # push draft, start CI and an isolated agent preview
 python scripts/agent_land.py --approve                                        # mark ready and request merge queue
-python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
+python scripts/dev_preview.py <PR number>                                     # show this PR agent slot and link
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
 ```
@@ -84,27 +84,29 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 
 ## Frontend
 
-Every visible change requires an agent walkthrough in **Dodaios Dev**. After
-pushing, run `python scripts/dev_preview.py <PR number>` for your own PR. Verify
-the served bundle, exercise the changed flow and inspect layout, interaction and
-error states. Fix defects and retest. Record a PR body line
-`Dev-UI: <full head SHA> <steps and observed result>` for every change under
-`dodaios/ui/`. Refresh after each push. Never use the personal app or claim a
-walkthrough you could not perform. State a concrete blocker if Dev cannot run.
+Each PR gets an isolated agent preview. Run `python scripts/agent_land.py
+--agent "short task name" --view chats` with the relevant section. Use a
+distinct task name across parallel sessions. Run `python scripts/dev_preview.py
+<PR>` in your worktree to obtain the assigned app URL. Verify the served build
+and exercise the change, including layout, interaction and error states.
+Record the actual steps and result in English with `python scripts/dev_preview.py
+<PR> --tested "steps and result"`. This adds Dev-UI evidence for the exact head
+and releases only your agent slot. Never operate the person's acceptance
+controls, replace their preview or use their daily app. Report concrete blockers.
 
 ## Landing
 
-Run `python scripts/agent_land.py` from your worktree. It updates against
-`origin/main`, runs gates and focused tests, then pushes a draft PR. CI runs
-automatically before approval. Use `--resume` to recheck the same head. Monitor `python scripts/agent_done_gate.py --wait`.
-Own CI failures: inspect logs, reproduce locally, fix and push to the same PR.
-Report infrastructure failures with evidence. Never bypass required checks.
-Only after all applicable checks including CI gate and CodeQL pass and the user
-explicitly approves the tested head, run
-`python scripts/agent_land.py --approve` to enter the merge queue. `--discard`
-closes the PR. Neither operation merges a preview into local `main`.
-If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
-yourself and use `--skip-gates` only when everything else passes.
+`python scripts/agent_land.py` updates from origin/main, checks the worktree and
+pushes a draft. CI starts before approval. Diagnose and fix failures. Push
+corrections to the same PR and repeat the walkthrough for each new head.
+Use `--resume` after verification. Send the **personal test link** printed
+by the done gate, agent name, PR, short commit and test steps in your reply.
+Check local feedback with `python scripts/dev_preview.py <PR> --status`.
+The person tests the pinned version, confirms their test and approves the merge
+in Feature reviews. CLI `--approve` also requires recorded personal testing
+and explicit user approval of that revision. Combined previews never approve
+individual PRs. Never pass skip flags when publishing. See docs/dev-preview.md.
+
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 
