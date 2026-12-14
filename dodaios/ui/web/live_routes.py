@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.config import BrainTierConfig
-from dodaios.core.live_config import AUTO_PAIR, SUBSCRIPTION_LIVE, LiveConfig
+from dodaios.core.live_config import AUTO_PAIR, LiveConfig
 
 router = APIRouter(prefix="/api/live", tags=["live"])
 
@@ -78,7 +78,9 @@ async def get_live_options(
     subscription = auth_mode == "chatgpt_subscription"
     language = getattr(getattr(cfg, "ui", None), "language", None)
     if subscription:
-        catalog = await refresh(account=account_id, force=True)
+        catalog = await refresh(
+            account=account_id, force=True, follow_active=not profile.subscription_account_id
+        )
         if catalog is None:
             raise HTTPException(409, "Connect an eligible ChatGPT account to load its models.")
     else:
@@ -149,13 +151,10 @@ def _profile_for_runtime(cfg) -> LiveConfig:
 async def get_live_profile(request: Request) -> dict:
     cfg = _config(request)
     profile = _profile_for_runtime(cfg)
-    # Older saved profiles retain their original wire contract. A new setup
-    # starts on today's two documented, distinct voice endpoints.
-    if not profile.configured:
-        defaults = {"model": "gpt-live-1.1", "subscription_model": SUBSCRIPTION_LIVE}
-        profile = profile.model_copy(update={
-            k: v for k, v in defaults.items() if k not in profile.model_fields_set
-        })
+    # A new API setup starts on the current Live contract. Subscription
+    # voice is separately pinned by the selected subscription profile.
+    if not profile.configured and "model" not in profile.model_fields_set:
+        profile = profile.model_copy(update={"model": "gpt-live-1.1"})
     from dodaios.core.config import get_secret_any
     from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
 

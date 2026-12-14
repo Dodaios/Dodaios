@@ -35,7 +35,6 @@ class LiveConfig(BaseModel):
     auth_mode: Literal["api_key", "chatgpt_subscription"] = "api_key"
     subscription_account_id: str = Field(default="", max_length=256)
     subscription_voice: str = "cove"
-    subscription_model: Literal["gpt-live-1-codex", "gpt-live-1.1-codex"] = LEGACY_SUBSCRIPTION_LIVE
     subscription_backend_model: str = ""
     subscription_reasoning_effort: str = "medium"
 
@@ -52,13 +51,15 @@ class LiveConfig(BaseModel):
         return self.backend_model
 
     def for_session(self) -> LiveConfig:
-        """Resolve the saved floor even when the catalog is cold or offline.
+        """Resolve the concrete ids stored in the profile for settings and validation.
 
         The factory applies a newer eligible pair to a call-local copy. Keep
         this idempotent because the subscription also uses it for tool turns.
         """
         subscription = self.auth_mode == "chatgpt_subscription"
-        voice_model = self.subscription_model if subscription else self.model
+        voice_model = self.model
+        if subscription and voice_model not in (SUBSCRIPTION_LIVE, LEGACY_SUBSCRIPTION_LIVE):
+            voice_model = LEGACY_SUBSCRIPTION_LIVE
         backend = self.thinking_choice
         if backend.startswith(AUTO_PAIR):
             voice_model, _, backend = backend.removeprefix(AUTO_PAIR).partition("+")
@@ -73,7 +74,6 @@ class LiveConfig(BaseModel):
             update.update(
                 voice=self.subscription_voice,
                 subscription_backend_model=backend,
-                subscription_model=voice_model,
                 reasoning_effort=self.subscription_reasoning_effort,
             )
         return self.model_copy(update=update)

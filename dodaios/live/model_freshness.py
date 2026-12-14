@@ -116,15 +116,17 @@ async def _plan_models(account: str) -> tuple[list[dict[str, Any]], str]:
         await auth.aclose()
 
 
-async def _load(key: str, account: str) -> Catalog:
+async def _load(key: str, account: str, cached: Catalog | None) -> Catalog:
     if key:
         rows, ids = await _api_models(key)
-        eligible = await verified_models(ids)
         identity = _key_scope(key)
     else:
         rows, login = await _plan_models(account)
         identity = "login:" + login if login else ""
-        eligible = await verified_models({row["id"] for row in rows})
+        ids = {row["id"] for row in rows}
+    previous = cached.eligible if cached and cached.identity == identity else None
+    eligible = await verified_models(ids, previous=previous)
+    if not key:
         # The selected login must explicitly advertise the requested effort.
         eligible = {
             row["id"]: levels
@@ -135,7 +137,13 @@ async def _load(key: str, account: str) -> Catalog:
     return Catalog(identity, time.monotonic(), tuple(rows), eligible, not key)
 
 
-async def refresh(*, key: str = "", account: str = "", force: bool = False) -> Catalog | None:
+async def refresh(
+    *,
+    key: str = "",
+    account: str = "",
+    force: bool = False,
+    follow_active: bool = False,
+) -> Catalog | None:
     """One bounded refresh per scope. The picker may request a new plan listing."""
     scope = _key_scope(key) if key else _account_scope(account)
     with _lock:
@@ -146,20 +154,34 @@ async def refresh(*, key: str = "", account: str = "", force: bool = False) -> C
         if not force and 0 <= now - _attempts.get(scope, -_RETRY) < _RETRY:
             return None
         _attempts[scope] = now
+    alias = False
     try:
         async with asyncio.timeout(14):
-            result = await _load(key, account)
+            # The picker identifies the active account explicitly. Calls with
+            # "follow active" use a blank selector. Publish to both only when
+            # the login really is active, and never let a late response win.
+            if follow_active and account and not key:
+                from dodaios.agent_accounts import active_account
+
+                alias = (await asyncio.to_thread(active_account, "codex")).id == account
+            result = await _load(key, account, cached)
     except Exception as exc:  # broad-except: offline or invalid model data never starts inference
         log.info("Live model update unavailable (%s)", type(exc).__name__)
         if isinstance(exc, PermissionError) or getattr(exc, "status", 0) in (401, 403):
-            with _lock:
-                if _attempts.get(scope) == now:
-                    _catalogs[scope] = Catalog("", now, (), {}, not key)
+            _publish(scope, now, Catalog("", now, (), {}, not key), alias)
         return None
-    with _lock:
-        if _attempts.get(scope) == now and result.identity:
-            _catalogs[scope] = result
+    if result.identity:
+        _publish(scope, now, result, alias)
     return result
+
+
+def _publish(scope: str, now: float, result: Catalog, alias: bool) -> None:
+    with _lock:
+        if _attempts.get(scope) == now:
+            _catalogs[scope] = result
+            if alias and _attempts.get(_account_scope(""), -1) <= now:
+                _attempts[_account_scope("")] = now
+                _catalogs[_account_scope("")] = result
 
 
 def _pair(
@@ -226,9 +248,12 @@ def session_profile(profile: LiveConfig, *, key: str = "", auth: Any = None) -> 
     with _lock:
         catalog = _catalogs.get(scope)
         if not catalog:
-            # Cold/offline: only the concrete models the person explicitly
-            # chose are eligible, never a guess from another credential.
-            return effective
+            # A different login or rotated key must earn its own permission.
+            # The warmer or settings dialog can do this without a paid call.
+            log.info("No verified Live catalog for this credential yet.")
+            return effective.model_copy(
+                update={"backend_model": "", "subscription_backend_model": ""}
+            )
         tag = (catalog.identity, line, effective.reasoning_effort)
         if catalog.fresh():
             pair = _pair(catalog, line, effective.reasoning_effort, floor=floor)
@@ -261,7 +286,6 @@ def session_profile(profile: LiveConfig, *, key: str = "", auth: Any = None) -> 
             raise ValueError("Automatic subscription selection needs the selected account")
         auth.expected_catalog_identity = catalog.identity.removeprefix("login:")
         update["subscription_backend_model"] = brain
-        update["subscription_model"] = voice
     return effective.model_copy(update=update)
 
 

@@ -194,3 +194,14 @@ async def test_lookup_budget_is_bounded_per_line_and_uses_numeric_order(cards):
         docs[model] = _VOICE.replace("gpt-live-1.10", model)
     assert set(await evidence.verified_models(set(docs))) == {"gpt-live-1.10", "gpt-live-1.11"}
     assert len(seen) == 2
+
+
+async def test_only_transient_card_errors_keep_previously_verified_and_listed_ids(cards):
+    docs, _ = cards
+    model = "gpt-6.10-sol"
+    prior = {model: ("medium",)}
+    docs[model] = httpx.ConnectError("offline")
+    assert await evidence.verified_models({model}, previous=prior) == prior
+    assert await evidence.verified_models(set(), previous=prior) == {}
+    docs[model] = _REASONING.replace("$10", "$40")
+    assert await evidence.verified_models({model}, previous=prior) == {}

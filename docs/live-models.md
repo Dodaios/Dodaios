@@ -45,8 +45,10 @@ For new public versions, discovery reads only official model cards matching
 strictly numeric public release IDs. It checks endpoint, tools, modalities,
 pricing and applicable reasoning or turn settings. Incomplete evidence or a
 changed documentation format prevents a promotion. The process caches
-results by credential. Offline, the saved automatic pair supplies a concrete
-minimum, and an expired list cannot promote a model. A fresh list that
+results by credential. Before the first successful metadata refresh for a
+login or key in this process, automatic calls are unavailable. Offline, an
+expired list can retain a previous selection but cannot promote a model.
+A fresh list that
 withdraws a required model or effort blocks the automatic pair until the
 selection can be verified again. Choose an available fixed model in the
 same settings to recover.

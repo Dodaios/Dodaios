@@ -103,7 +103,7 @@ async def test_simulated_new_versions_and_permissions(monkeypatch, wire):
     cfg = _config(backend_model=_API)
     wire.ids += ["gpt-live-1.9", "gpt-live-1.10", "gpt-6.10-sol", "gpt-6.9-sol"]
 
-    async def verified(ids):
+    async def verified(ids, **kwargs):
         # Trusted model-card results. The wire and parser have separate tests.
         return {key: ("medium",) for key in ids}
 
@@ -111,7 +111,7 @@ async def test_simulated_new_versions_and_permissions(monkeypatch, wire):
     await live.warm_models(cfg, OpenAILiveProvider)
     result = live.session_profile(cfg.live, key="project-key")
     assert (result.model, result.backend_model) == ("gpt-live-1.10", "gpt-6.10-sol")
-    assert live.session_profile(cfg.live, key="different").backend_model == "gpt-6.1-sol"
+    assert live.session_profile(cfg.live, key="different").backend_model == ""
     wire.ids.remove("gpt-6.10-sol")
     await live.refresh(key="project-key", force=True)
     for _ in range(2):
@@ -236,3 +236,42 @@ def test_picker_offers_capable_pairs_and_refuses_unavailable_controls(monkeypatc
         assert opts["models"][0]["id"] == _API
         assert client.put("/api/live/profile", json=cfg.live.model_dump()).status_code == 409
         assert len(writes) == 1
+
+
+async def test_active_account_alias_cannot_mix_accounts(monkeypatch, wire):
+    from dodaios import agent_accounts
+
+    cfg = _config(auth_mode="chatgpt_subscription", subscription_backend_model=_PLAN)
+    current = SimpleNamespace(id="home")
+    monkeypatch.setattr(agent_accounts, "active_account", lambda _: current)
+
+    async def plan(account):
+        if account == "denied":
+            raise PermissionError
+        return [{"id": "gpt-6.3-astra", "efforts": ["medium"]}], identity(account, "plan")
+
+    monkeypatch.setattr(live, "_plan_models", plan)
+    for selected in ("home", "other"):
+        await live.refresh(account=selected, follow_active=True, force=True)
+        auth = SimpleNamespace()
+        assert live.session_profile(cfg.live, auth=auth).backend_model == "gpt-6.3-astra"
+        assert auth.expected_catalog_identity == identity("home", "plan")
+    current.id = "denied"
+    await live.refresh(account="denied", follow_active=True, force=True)
+    assert live.session_profile(cfg.live, auth=auth).backend_model == ""
+    assert wire.seen == []
+
+
+def test_native_catalog_applies_only_to_an_unpinned_instance(monkeypatch):
+    from dodaios.live import google_model_catalog
+    from dodaios.plugins.realtime.gemini_live import GeminiLiveProvider, VertexLiveProvider
+
+    cfg = _config()
+    monkeypatch.setattr(google_model_catalog, "latest_google_model", lambda _: "gemini-4.9-live")
+    first = factory._provider_with_key("gemini-live", GeminiLiveProvider, cfg, "test")
+    assert first.default_model == "gemini-4.9-live"
+    cfg.brain.providers["gemini-live"] = SimpleNamespace(model="gemini-3.8-live")
+    second = factory._provider_with_key("gemini-live", GeminiLiveProvider, cfg, "test")
+    assert second.default_model == "gemini-4-live"
+    assert first.default_model == "gemini-4.9-live"
+    assert VertexLiveProvider.default_model == "gemini-3.8-live"

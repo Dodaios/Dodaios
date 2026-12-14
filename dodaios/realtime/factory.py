@@ -104,6 +104,19 @@ def realtime_implicit_usage_fallback_allowed(cfg: Any) -> bool:
     return bool(getattr(provider_cls, "implicit_usage_fallback_allowed", True))
 
 
+def _provider_with_key(provider_id: str, provider_cls: Any, cfg: Any, key: str) -> Any:
+    """Apply a verified native default to this instance only."""
+    provider = provider_cls(api_key=key)
+    if provider_id == GOOGLE_LIVE and hasattr(provider, "set_verified_live_model"):
+        settings = getattr(getattr(cfg, "brain", None), "providers", {}).get(provider_id)
+        if not getattr(settings, "model", ""):
+            from dodaios.live.google_model_catalog import latest_google_model
+
+            if model := latest_google_model(key):
+                provider.set_verified_live_model(model)
+    return provider
+
+
 def _instantiate_realtime_provider(
     provider_id: str,
     provider_cls: Any,
@@ -143,15 +156,7 @@ def _instantiate_realtime_provider(
         provider.subscription_auth = auth
         return provider
     if api_key:
-        provider = provider_cls(api_key=api_key)
-        if provider_id == GOOGLE_LIVE and hasattr(provider, "set_verified_live_model"):
-            settings = getattr(getattr(cfg, "brain", None), "providers", {}).get(provider_id)
-            if not getattr(settings, "model", ""):
-                from dodaios.live.google_model_catalog import latest_google_model
-
-                if model := latest_google_model(api_key):
-                    provider.set_verified_live_model(model)
-        return provider
+        return _provider_with_key(provider_id, provider_cls, cfg, api_key)
     external_login_ready = getattr(provider_cls, "external_login_ready", None)
     if not callable(external_login_ready) or provider_id not in explicit_ids:
         return None

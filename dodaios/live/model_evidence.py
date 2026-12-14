@@ -97,8 +97,9 @@ def _check_card(model: str, card: str) -> tuple[str, ...] | None:
         return None
     details = _section(card, "Model details").splitlines()
     endpoint = "Live" if line == "live" else "Responses"
-    endpoints = [row for row in _section(card, "Endpoints").splitlines()
-                 if row.startswith(f"| {endpoint} |")]
+    endpoints = [
+        row for row in _section(card, "Endpoints").splitlines() if row.startswith(f"| {endpoint} |")
+    ]
     features = set(_section(card, "Supported features").splitlines())
     if not {"- streaming", "- function_calling"} <= features:
         return None
@@ -112,10 +113,10 @@ def _check_card(model: str, card: str) -> tuple[str, ...] | None:
         return None
     if (
         endpoints == ["| Responses | `v1/responses` | Supported |"]
-        and (
-            "- Input modalities: text, image" in details
-            or "- Input modalities: text, image, audio" in details
-        )
+        and {
+            "- Input modalities: text, image",
+            "- Input modalities: text, image, audio",
+        }.intersection(details)
         and "- Output modalities: text" in details
         and "- Reasoning token support" in details
         and {"- image_input", "- web_search"} <= features
@@ -125,12 +126,18 @@ def _check_card(model: str, card: str) -> tuple[str, ...] | None:
     return None
 
 
-async def _lookup(client: httpx.AsyncClient, model: str) -> tuple[str, ...] | None:
+async def _lookup(
+    client: httpx.AsyncClient,
+    model: str,
+    previous: tuple[str, ...] | None,
+) -> tuple[str, ...] | None:
     import httpx
 
     url = f"https://developers.openai.com/api/docs/models/{model}.md"
     try:
         async with asyncio.timeout(_TIMEOUT_S), client.stream("GET", url) as response:
+            if response.status_code == 429 or response.status_code >= 500:
+                return previous
             if response.status_code != 200:
                 return None
             if response.headers.get("content-type", "").split(";")[0] != "text/markdown":
@@ -143,12 +150,18 @@ async def _lookup(client: httpx.AsyncClient, model: str) -> tuple[str, ...] | No
                     return None
                 body.extend(chunk)
             return _check_card(model, body.decode("utf-8").replace("\r\n", "\n"))
-    except (httpx.HTTPError, OSError, UnicodeError) as exc:
+    except UnicodeError:
+        return None  # An unreadable card is not evidence of compatibility.
+    except (httpx.HTTPError, OSError, TimeoutError) as exc:
         log.debug("Live model card unavailable (%s)", type(exc).__name__)
-        return None
+        return previous
 
 
-async def verified_models(ids: set[str]) -> dict[str, tuple[str, ...]]:
+async def verified_models(
+    ids: set[str],
+    *,
+    previous: dict[str, tuple[str, ...]] | None = None,
+) -> dict[str, tuple[str, ...]]:
     """Intersect the credential's IDs with audited or freshly verified releases."""
     result = {key: value for key, value in _KNOWN.items() if key in ids}
     candidates: list[str] = []
@@ -163,10 +176,14 @@ async def verified_models(ids: set[str]) -> dict[str, tuple[str, ...]]:
 
     try:
         async with httpx.AsyncClient(
-            timeout=_TIMEOUT_S, trust_env=False, follow_redirects=False,
+            timeout=_TIMEOUT_S,
+            trust_env=False,
+            follow_redirects=False,
             headers={"Accept": "text/markdown", "Accept-Encoding": "identity"},
         ) as client:
-            checked = await asyncio.gather(*(_lookup(client, key) for key in candidates))
+            checked = await asyncio.gather(
+                *(_lookup(client, key, (previous or {}).get(key)) for key in candidates)
+            )
             for key, efforts in zip(candidates, checked, strict=True):
                 if efforts is not None:
                     result[key] = efforts
