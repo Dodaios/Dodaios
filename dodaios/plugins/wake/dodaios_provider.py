@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
+import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from copy import copy
 from typing import TYPE_CHECKING
 
@@ -13,6 +15,7 @@ import numpy as np
 
 from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE, PRODUCTION_WAKE_THRESHOLD
 from dodaios.core.wake_model import read_wake_model
+from dodaios.plugins.wake.playback_reference import PlaybackReference
 
 if TYPE_CHECKING:
     from dodaios.core.protocols import AudioChunk
@@ -60,7 +63,35 @@ def predict(x: np.ndarray, params: list[tuple[np.ndarray, np.ndarray]]) -> float
     return float(1 / (1 + np.exp(-np.clip(logit, -50, 50))))
 
 
-def _has_voicing(pcm: np.ndarray) -> bool:
+def _output_active() -> bool:
+    """Sample only the default render peak, never the playback audio."""
+    if sys.platform != "win32":
+        return False
+    from _ctypes import COMError
+
+    try:
+        import comtypes
+
+        def read_peak() -> bool:
+            from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+
+            # eRender, eMultimedia. Resolve afresh on the detector worker so
+            # device switches work and no COM pointers cross threads.
+            device = AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(0, 1)
+            interface = device.Activate(IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None)
+            return bool(interface.QueryInterface(IAudioMeterInformation).GetPeakValue() >= 0.01)
+
+        comtypes.CoInitialize()
+        try:
+            return read_peak()
+        finally:
+            comtypes.CoUninitialize()
+    except (ImportError, OSError, COMError, AttributeError, ValueError):
+        logging.getLogger(__name__).debug("Wake output meter unavailable", exc_info=True)
+        return False
+
+
+def _has_voicing(pcm: np.ndarray, floor: int = 16) -> bool:
     """Check for sustained signal and periodic vowels before trusting a match."""
     # Relative log-mel features can promote a few tiny peaks to full scale.
     # Require 150 ms above the noise floor, not necessarily contiguous. Remove
@@ -68,7 +99,7 @@ def _has_voicing(pcm: np.ndarray) -> bool:
     frames = pcm[-32 * 480 :].reshape(32, 480)
     frames = frames - frames.mean(axis=1, keepdims=True)
     energy = np.sum(frames * frames, axis=1)
-    active = frames[energy >= 480 * (16 / 32768) ** 2]
+    active = frames[energy >= 480 * (floor / 32768) ** 2]
     if len(active) < 5:
         return False
     # Two adjacent scores share 910 ms of audio. The same noise can fool
@@ -83,6 +114,8 @@ class Detector:
     """One second of audio, evaluated every 60 ms with two-hit confirmation."""
 
     def __init__(self, threshold: float = PRODUCTION_WAKE_THRESHOLD) -> None:
+        self.reference: PlaybackReference | None = None
+        self.output_active: Callable[[], bool] | None = None
         self.threshold = threshold
         data = read_wake_model()
         with np.load(io.BytesIO(data), allow_pickle=False) as archive:
@@ -94,6 +127,9 @@ class Detector:
         self.pending = b""
         self.last_score = 0.0
         self.unvoiced_windows = 0
+        self.echo_windows = 0
+        self.playback_windows = 0
+        self._hold_samples = 0
 
     def score(self, pcm: np.ndarray) -> float:
         if np.max(np.abs(pcm)) < 0.001:
@@ -102,6 +138,18 @@ class Detector:
         if score >= self.threshold and not _has_voicing(pcm):
             self.unvoiced_windows += 1
             return 0.0
+        if score >= self.threshold and self.reference and self.reference.matches(pcm):
+            self.echo_windows += 1
+            return 0.0
+        # Only probe plausible, faint matches. During playback require
+        # sustained voicing 12 dB above the usual floor. Hold across the
+        # overlapping windows of the same word, including catch-up batches.
+        if score >= self.threshold and self.output_active and not _has_voicing(pcm, floor=64):
+            if not self._hold_samples and self.output_active():
+                self._hold_samples = WINDOW
+            if self._hold_samples:
+                self.playback_windows += 1
+                return 0.0
         return score
 
     def feed(self, pcm: bytes) -> list[float]:
@@ -113,6 +161,7 @@ class Detector:
         for block in np.frombuffer(buf[:used], dtype="<i2").reshape(-1, STRIDE):
             self.audio[:-STRIDE] = self.audio[STRIDE:]
             self.audio[-STRIDE:] = block / 32768.0
+            self._hold_samples = max(0, self._hold_samples - STRIDE)
             current = self.score(self.audio)
             scores.append(min(current, self.last_score))
             self.last_score = current
@@ -126,15 +175,21 @@ class DodaiosWakeProvider:
     _keywords = supported_keywords
 
     def __init__(
-        self, *, activation_threshold: float = PRODUCTION_WAKE_THRESHOLD, cooldown_s: float = 2.0
+        self,
+        *,
+        activation_threshold: float = PRODUCTION_WAKE_THRESHOLD,
+        cooldown_s: float = 2.0,
+        compare_output: bool = False,
     ) -> None:
+        self._compare_output = compare_output and sys.platform in ("win32", "linux")
+        self._echo_windows = 0
         self._threshold = activation_threshold
         self._cooldown_s = cooldown_s
         self._model: Detector | None = None
         self._scores: asyncio.Queue[float | None] = asyncio.Queue(maxsize=1)
         self._last_trigger = -float("inf")
         self._peak = 0.0
-        self._frames = self._triggers = self._unvoiced_windows = 0
+        self._frames = self._triggers = self._playback_windows = self._unvoiced_windows = 0
 
     async def start(self) -> None:
         if self._model is None:
@@ -154,6 +209,8 @@ class DodaiosWakeProvider:
             "frames": self._frames,
             "max_score": self._peak,
             "triggers": self._triggers,
+            "echo_windows": self._echo_windows,
+            "playback_windows": self._playback_windows,
             "unvoiced_windows": self._unvoiced_windows,
         }
 
@@ -164,19 +221,32 @@ class DodaiosWakeProvider:
         assert self._model is not None
         model = copy(self._model)
         model.reset()
-        async for chunk in chunks:
-            before = model.unvoiced_windows
-            scores = await asyncio.to_thread(model.feed, chunk.pcm)
-            self._unvoiced_windows += model.unvoiced_windows - before
-            for score in scores:
-                self._publish_score(score)
-                self._frames += 1
-                self._peak = max(score, self._peak)
-                now = time.monotonic()
-                if score >= self._threshold and now - self._last_trigger >= self._cooldown_s:
-                    self._last_trigger = now
-                    self._triggers += 1
-                    yield DEFAULT_WAKE_PHRASE
+        model.output_active = _output_active
+        if self._compare_output:
+            model.reference = PlaybackReference()
+        try:
+            async for chunk in chunks:
+                if model.reference:
+                    model.reference.touch()
+                echo_before = model.echo_windows
+                before = model.unvoiced_windows
+                playback_before = model.playback_windows
+                scores = await asyncio.to_thread(model.feed, chunk.pcm)
+                self._echo_windows += model.echo_windows - echo_before
+                self._unvoiced_windows += model.unvoiced_windows - before
+                self._playback_windows += model.playback_windows - playback_before
+                for score in scores:
+                    self._publish_score(score)
+                    self._frames += 1
+                    self._peak = max(score, self._peak)
+                    now = time.monotonic()
+                    if score >= self._threshold and now - self._last_trigger >= self._cooldown_s:
+                        self._last_trigger = now
+                        self._triggers += 1
+                        yield DEFAULT_WAKE_PHRASE
+        finally:
+            if model.reference:
+                model.reference.close()
 
     async def stream(self) -> AsyncIterator[float]:
         """Observe current confidence without opening a second microphone."""
