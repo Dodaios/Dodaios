@@ -5,11 +5,13 @@ from __future__ import annotations
 import hmac
 import secrets
 
-# Neither the key nor the cache survives this process. Two installations (or
-# successive runs) cannot correlate the same credential through a cache tag.
-_PROCESS_KEY = secrets.token_bytes(32)
+# Authenticate a service-specific random challenge with the API key. The
+# credential is never the message or a cache entry. A new process generates
+# a new challenge, so cache tags are not reusable across runs.
+_CHALLENGE = secrets.token_bytes(32)
 
 
 def credential_tag(service: str, credential: str) -> bytes:
-    """Separate services and credentials without retaining a raw API key."""
-    return hmac.digest(_PROCESS_KEY, f"{service}\0{credential}".encode(), "sha256")
+    """Bind the in-memory model list to the same API credential and service."""
+    message = _CHALLENGE + service.encode("utf-8")
+    return hmac.digest(credential.encode("utf-8"), message, "sha256")

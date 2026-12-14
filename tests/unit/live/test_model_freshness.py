@@ -369,5 +369,5 @@ def test_catalog_credential_tags_only_match_the_same_process_and_service(monkeyp
     assert first == tags.credential_tag("openai-live", key)
     assert first != tags.credential_tag("gemini-live", key)
     assert first != tags.credential_tag("openai-live", key + "-rotated")
-    monkeypatch.setattr(tags, "_PROCESS_KEY", bytes(32))
+    monkeypatch.setattr(tags, "_CHALLENGE", bytes(32))
     assert first != tags.credential_tag("openai-live", key)
