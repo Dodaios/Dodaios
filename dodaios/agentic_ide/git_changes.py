@@ -372,8 +372,7 @@ def head_text(folder: str | Path, path: str, ref: str = "") -> str | None:
     root = Path(folder).expanduser()
     if ref and ref != INDEX_REF and not _COMMIT_ID.match(ref):
         raise ValueError("That is not a commit id.")
-    if ref != INDEX_REF and not _has_head(root):
-        return None
+    # The show result also tells us if the commit or repository is missing.
     # "./" makes git read the path relative to the workspace folder, which may
     # sit below the repository root.
     revision = "" if ref == INDEX_REF else ref or "HEAD"
@@ -442,8 +441,8 @@ def _diff_status_from_patch(text: str) -> str:
 
 def _tree_file_diff(root: Path, rel: str, left: str, right: str) -> FileDiff | None:
     diff = _git(
-        [*NO_INDEX_REFRESH, "diff", "--no-color", "--no-ext-diff", "--no-renames", "-U3"]
-        + [left, right, "--", rel],
+        [*NO_INDEX_REFRESH, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
+         "--no-renames", "-U3", left, right, "--", rel],
         root,
     )
     if diff is None or diff.returncode != 0 or not diff.stdout:
@@ -529,23 +528,32 @@ def file_diff(
     """
     rel = normalize_workspace_path(folder, path)
     root = Path(folder).expanduser()
-    is_repo, _prefix, _reason = _repo_prefix(root)
-    if not is_repo:
-        return FileDiff(path=rel, status="unchanged")
-
+    # One status answers all three questions: is this a repository, does it
+    # have a commit, and what changed? A clean file needs no patch process.
     status = _git(
-        ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", rel], root
+        [
+            "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--branch",
+            "--no-ahead-behind", "--no-renames", "--untracked-files=all", "--", rel,
+        ],
+        root,
     )
-    record = next(
-        (item for item in (status.stdout.split("\0") if status else []) if len(item) >= 4), ""
-    )
-    word = _status_word(record[:2]) if record else "unchanged"
-
-    if word == "untracked":
+    if status is None or status.returncode != 0:
+        return FileDiff(path=rel, status="unchanged")
+    records = status.stdout.split("\0")
+    record = next((item for item in records if item.startswith(("1 ", "u ", "? "))), "")
+    if not record:
+        if commits or since_ms > 0:
+            fallback = _fallback_file_diff(root, rel, commits, max(0, since_ms))
+            if fallback is not None:
+                return fallback
+        return FileDiff(path=rel, status="unchanged")
+    if record.startswith("? "):
         return untracked_diff(root, rel)
 
-    args = [*NO_INDEX_REFRESH, "diff", "--no-color", "--no-ext-diff", "--no-renames", "-U3"]
-    if _has_head(root):
+    word = _status_word(record[2:4])
+    args = [*NO_INDEX_REFRESH, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff",
+            "--no-renames", "-U3"]
+    if "# branch.oid (initial)" not in records:
         args.append("HEAD")
     diff = _git([*args, "--", rel], root)
     if diff is not None and diff.returncode == 0:
@@ -560,11 +568,6 @@ def file_diff(
                 removed=removed,
                 truncated=truncated,
             )
-
-    if word == "unchanged" and (commits or since_ms > 0):
-        fallback = _fallback_file_diff(root, rel, commits, max(0, since_ms))
-        if fallback is not None:
-            return fallback
 
     return FileDiff(path=rel, status=word)
 

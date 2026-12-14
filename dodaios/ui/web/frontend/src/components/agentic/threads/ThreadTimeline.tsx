@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
@@ -458,7 +459,7 @@ function LinePictures({ urls }: { urls: readonly string[] }) {
   const more = urls.length - shown.length;
   return <span className="flex shrink-0 items-center gap-1.5" data-testid="thread-line-pictures">
     {more > 0 && <span className="text-xs tabular-nums text-muted-foreground">+{more}</span>}
-    {shown.map((url, index) => <img key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
+    {shown.map((url, index) => <ChatThumbnail key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
       className="h-5 w-7 shrink-0 rounded-[4px] border border-border/80 bg-secondary object-cover object-top" />)}
   </span>;
 }
@@ -544,8 +545,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
       <MediaPreview
         src={shot}
         label={t("chat_media.image_fallback")}
-        kind="image"
-        bare
+        kind="image" bare eager={stretch.live}
         gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
       />
     </div>}

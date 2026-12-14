@@ -357,6 +357,7 @@ class AgentChatStore:
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
+        self._opening = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._voice = session_reader.ReadConnection(self._path, self._conn, self._lock)
         self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock)
@@ -448,6 +449,7 @@ class AgentChatStore:
 
     def close(self) -> None:
         self._sessions.close()
+        self._opening.close()
         self._history.close()
         self._scans.close()
         self._voice.close()
@@ -1585,9 +1587,13 @@ class AgentChatStore:
             ).fetchone()
         return self._decode_event_rows([row])[0] if row is not None else None
 
+    def recent_chat_events(self, session_id: str) -> list[dict[str, Any]]:
+        """Display-only rows. Never use these to resume a subscription."""
+        return self._decode_event_rows(self._opening.recent(session_id))
+
     def preload_events(self, session_id: str) -> list[dict[str, Any]] | None:
         """Only complete small transcripts can seed the sidebar cache."""
-        rows = self._history.preload(session_id)
+        rows = self._opening.preload(session_id)
         return self._decode_event_rows(rows) if rows is not None else None
 
     def snapshot_page(self, session_id: str, after: int, through: int) -> tuple[str, int]:

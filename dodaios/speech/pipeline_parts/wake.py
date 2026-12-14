@@ -219,6 +219,7 @@ class WakeMixin(_HostBase):
 
             async with _pl.MicrophoneCapture(
                 device=self._input_device,
+                resolve_on_open=True,
                 max_queue_chunks=_pl.REALTIME_QUEUE_CHUNKS,
                 device_priority=self._input_priority,
             ) as mic:
@@ -368,6 +369,7 @@ class WakeMixin(_HostBase):
 
         async with _pl.MicrophoneCapture(
             device=self._input_device,
+            resolve_on_open=True,
             device_priority=self._input_priority,
             # A dictation is a BULK consumer: every frame is the user's words,
             # so the queue's drop-oldest policy deletes speech rather than
@@ -604,6 +606,7 @@ class WakeMixin(_HostBase):
         async with _pl._wake_capture_with_release(
             _pl.MicrophoneCapture(
                 device=self._input_device,
+                resolve_on_open=True,
                 device_priority=self._input_priority,
                 # Background capture: it never makes macOS ask (the gate above
                 # already required a live grant) and reports a lost grant as

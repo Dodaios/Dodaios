@@ -1,3 +1,4 @@
+import { visibleChatItems } from "@/store/chatHistory";
 import { useTranscriptView } from "../society/chat/useTranscriptView";
 import { RoutineChatHost } from "../society/chat/RoutineChatHost";
 import { useRoutineNavigation } from "../society/chat/routineNavigation";
@@ -182,7 +183,7 @@ function ChatStageContent() {
     [roster, assistantName],
   );
   const surface = useAgentChat((s) => s.surface);
-  const allItems = useAgentChat((s) => s.timeline.items);
+  const allItems = useAgentChat(visibleChatItems);
   const cwd = useAgentChat((s) => s.draft.cwd);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   // A delegated agent's result is the assistant's to answer: its notice is

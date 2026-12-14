@@ -2,7 +2,7 @@ import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnap
 export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
-import { chatHistory, fetchAgentChatPreload } from "./chatHistory";
+import { chatHistory, fetchAgentChatPreload, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
@@ -63,7 +63,7 @@ import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
 import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
-import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
+import { outboxEntry, settleOutbox, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
@@ -174,6 +174,7 @@ export interface AgentChatStore {
   activeSessionId: string | null;
   activeSession: AgentChatSession | null;
   timeline: Timeline;
+  recent?: Timeline["items"];
   /**
    * The conversation that belongs on stage is still on its way: the lead's
    * id is being asked for, or an opened session's transcript has not arrived
@@ -336,8 +337,6 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   return picked && offered.includes(picked) ? picked : offered[0];
 }
 
-/** How many left-behind transcripts the store keeps for an instant switch-back. */
-const TIMELINE_CACHE_LIMIT = 24;
 /** Threads read ahead at once (`preloadSession`). */
 const PRELOAD_LIMIT = 2;
 
@@ -482,7 +481,7 @@ export function createAgentChatStore(
    * so the column never shows another conversation, and a return visit
    * paints immediately while the socket refreshes.
    */
-  const timelineCache = new Map<string, Timeline>();
+  const timelineCache = new TimelineCache();
   /** Transcripts being read ahead of an open (`preloadSession`); null when the read failed. */
   const preloads = new Map<string, Promise<Timeline | null>>();
   /** When this window last sent into a session whose next turn has not started yet. */
@@ -502,17 +501,6 @@ export function createAgentChatStore(
   function clearFrameWatchdog(): void {
     if (frameWatchdog !== null) clearTimeout(frameWatchdog);
     frameWatchdog = null;
-  }
-
-  function rememberTimeline(sessionId: string, timeline: Timeline): void {
-    if (timeline.lastSeq <= 0 && timeline.items.length === 0) return;
-    timelineCache.delete(sessionId);
-    timelineCache.set(sessionId, timeline);
-    while (timelineCache.size > TIMELINE_CACHE_LIMIT) {
-      const oldest = timelineCache.keys().next().value;
-      if (oldest === undefined) break;
-      timelineCache.delete(oldest);
-    }
   }
 
   function closeSocket(): void {
@@ -587,8 +575,8 @@ export function createAgentChatStore(
       closeSocket();
       joinPeers(peer);
       socketSession = sessionId;
-      set({ socketState: "connecting" });
-      const replay = chatHistory(sessionId, afterSeq, surface === "agent");
+      set({ socketState: "connecting", recent: undefined });
+      const replay = chatHistory(sessionId, afterSeq);
       const ws = new WebSocket(replay.url);
       socket = ws;
       armFrameWatchdog(ws, sessionId);
@@ -613,6 +601,10 @@ export function createAgentChatStore(
         }
         if (!page) return;
         const { frame, history } = page;
+        if (frame.type === "recent" && afterSeq === 0 && get().opening) {
+          set({ recent: reduceEvents(EMPTY_TIMELINE, frame.events ?? []).items });
+          return;
+        }
         if (frame.type === "snapshot" && frame.session) {
           const prev = get();
           // A snapshot after a reconnect only carries events past `after`;
@@ -636,7 +628,7 @@ export function createAgentChatStore(
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
-            timeline: { ...tl, sessionPatch: null },
+            timeline: { ...tl, sessionPatch: null }, recent: undefined,
             opening: false,
             draft: draftFromSession(session),
           });
@@ -650,7 +642,7 @@ export function createAgentChatStore(
       ws.onclose = () => {
         if (socket !== ws) return;
         socket = null;
-        set({ socketState: "closed" });
+        set({ socketState: "closed", recent: undefined });
         // Reconnect while this session is still the open one; the backend
         // replays what was missed from the last seq.
         // Jittered, escalating and paid for out of the shared connect budget.
@@ -1113,7 +1105,7 @@ export function createAgentChatStore(
         // and it then paints at once instead of reading it all again. Other
         // surfaces really leave for a blank page.
         const left = get();
-        if (surface === "jarvis" && left.activeSessionId) rememberTimeline(left.activeSessionId, left.timeline);
+        if (surface === "jarvis" && left.activeSessionId) timelineCache.remember(left.activeSessionId, left.timeline);
         closeSocket();
         newChatLane = emptySendLane();
         resetBlankComposerDraftTarget(chatStore);
@@ -1124,7 +1116,7 @@ export function createAgentChatStore(
           activeSessionId: null,
           activeSession: null,
           busy: false,
-          timeline: EMPTY_TIMELINE,
+          timeline: EMPTY_TIMELINE, recent: undefined,
           opening: false,
           socketState: "idle",
           lastError: null,
@@ -1147,7 +1139,7 @@ export function createAgentChatStore(
         if (get().activeSessionId === sessionId && socket) return;
         const prev = get();
         if (prev.activeSessionId && prev.activeSessionId !== sessionId) {
-          rememberTimeline(prev.activeSessionId, prev.timeline);
+          timelineCache.remember(prev.activeSessionId, prev.timeline);
         }
         // The transcript this window already holds for the session: the one
         // left behind on a switch, or the one still on screen when the same
@@ -1166,7 +1158,7 @@ export function createAgentChatStore(
           ...(surface === "agent" && {
             draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "" },
           }),
-          timeline,
+          timeline, recent: undefined,
           opening: known === null,
           busy: (sendLanes.get(sessionId)?.pending ?? 0) > 0,
           lastError: null,
@@ -1209,7 +1201,7 @@ export function createAgentChatStore(
         void loading.then((read) => {
           preloads.delete(sessionId);
           // Opened meanwhile: the open takes it from here.
-          if (read && get().activeSessionId !== sessionId) rememberTimeline(sessionId, read);
+          if (read && get().activeSessionId !== sessionId) timelineCache.remember(sessionId, read);
         });
       },
 
@@ -1252,7 +1244,7 @@ export function createAgentChatStore(
         lane.pending += 1;
         // The message shows in the chat now, not when the backend has
         // prepared its turn and the socket brought it back a second later.
-        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo)) : null;
+        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo), st.timeline.lastSeq) : null;
         set({ busy: true, lastError: null, ...(outgoing ? { outbox: [...(get().outbox ?? []), outgoing] } : {}) });
         // Serialize transport admission, not agent execution. A second send
         // shares an unfinished session creation and reaches the server in order.
@@ -1522,7 +1514,7 @@ export function createAgentChatStore(
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
         rereads.stop();
-        set({ socketState: "idle" });
+        set({ socketState: "idle", recent: undefined });
       },
     };
   });
@@ -1530,8 +1522,8 @@ export function createAgentChatStore(
   chatStore.subscribe((state, before) => {
     const sid = state.activeSessionId;
     if (state.timeline === before.timeline || !sid || !state.outbox?.length) return;
-    const done = recordedEntries(state.outbox.filter((entry) => entry.sessionId === sid), state.timeline.items);
-    if (done.size) chatStore.setState({ outbox: state.outbox.filter((entry) => !done.has(entry.id)) });
+    const outbox = settleOutbox(state.outbox, sid, state.timeline);
+    if (outbox !== state.outbox) chatStore.setState({ outbox });
   });
   return chatStore;
 }

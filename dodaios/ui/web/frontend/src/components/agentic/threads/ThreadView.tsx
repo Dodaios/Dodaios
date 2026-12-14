@@ -1,3 +1,4 @@
+import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, FolderPlus } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
@@ -351,7 +352,8 @@ export function ThreadView({ onScreen, column }: {
     };
   }, [discoversSubagents, selection.sessionId, running, onScreen]);
   // The store still holds the thread left behind until it opens the picked one: never show that.
-  const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
+  const visibleItems = chatStore(visibleChatItems);
+  const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : visibleItems;
   const items = useMemo(() => {
     const shown = withoutRecalled(timelineItems, recalled);
     return discovered && discovered.sessionId === selection.sessionId

@@ -83,6 +83,48 @@ class SessionReader(ReadConnection):
 class HistoryReader(ReadConnection):
     """Bound speculative work and release the reader between socket frames."""
 
+    @staticmethod
+    def _past(conn: sqlite3.Connection, session_id: str, limit: int) -> bool:
+        # A covering index seek avoids touching even the first tool result.
+        return conn.execute(
+            "SELECT seq FROM agent_chat_events WHERE session_id = ? AND seq >= "
+            "(SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?) "
+            "ORDER BY seq LIMIT 1 OFFSET ?",
+            (session_id, session_id, limit),
+        ).fetchone() is not None
+
+    def recent(self, session_id: str) -> list[sqlite3.Row]:
+        """A small display-only text window while the full history is read.
+
+        Use the existing partial text index. A turn can have thousands of
+        multi-megabyte tool records between the question and its answer.
+        """
+        remaining = 128 * 1024
+        rows: list[sqlite3.Row] = []
+        with self.read() as conn:
+            if not self._past(conn, session_id, 96):
+                return []
+            cursor = conn.execute(
+                "SELECT seq, ts_ms, kind, CASE WHEN length(CAST(payload AS BLOB)) <= ? "
+                "THEN CAST(payload AS BLOB) END AS payload FROM agent_chat_events "
+                "INDEXED BY idx_agent_chat_events_text_search "
+                "WHERE session_id = ? AND seq >= (SELECT cleared_seq FROM agent_chat_sessions "
+                "WHERE session_id = ?) AND kind IN "
+                "('user_message', 'agent_message', 'assistant_text') ORDER BY seq DESC LIMIT 12",
+                (remaining, session_id, session_id),
+            )
+            try:
+                for row in cursor:
+                    payload = row["payload"]
+                    if payload is None or len(payload) > remaining:
+                        break
+                    rows.append(row)
+                    remaining -= len(payload)
+            finally:
+                cursor.close()
+        rows.reverse()
+        return rows
+
     def preload(self, session_id: str) -> list[sqlite3.Row] | None:
         """Accept only a complete small transcript for a speculative sidebar read.
 
@@ -92,17 +134,19 @@ class HistoryReader(ReadConnection):
         remaining = 512 * 1024
         rows = []
         with self.read() as conn:
+            if self._past(conn, session_id, 128):
+                return None
             cursor = conn.execute(
                 "SELECT seq, ts_ms, kind, CASE WHEN length(CAST(payload AS BLOB)) <= ? "
                 "THEN CAST(payload AS BLOB) END AS payload FROM agent_chat_events "
                 "WHERE session_id = ? AND seq >= (SELECT cleared_seq FROM agent_chat_sessions "
-                "WHERE session_id = ?) ORDER BY seq LIMIT 129",
+                "WHERE session_id = ?) ORDER BY seq LIMIT 128",
                 (remaining, session_id, session_id),
             )
             try:
                 for row in cursor:
                     payload = row["payload"]
-                    if len(rows) == 128 or payload is None or len(payload) > remaining:
+                    if payload is None or len(payload) > remaining:
                         return None
                     remaining -= len(payload)
                     rows.append(row)

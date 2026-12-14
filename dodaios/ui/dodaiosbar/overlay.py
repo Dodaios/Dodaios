@@ -35,7 +35,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from dodaios.ui.dodaiosbar import interaction, pacing, renderer, win_layered
+from dodaios.ui.dodaiosbar import interaction, pacing, renderer, shortcut_feedback, win_layered
 
 log = logging.getLogger("dodaios.ui.dodaiosbar")
 
@@ -527,9 +527,17 @@ class JarvisBarOverlay:
             timeline = self._connect_timeline = renderer.ConnectTimeline()
         return timeline
 
+    _shortcut: shortcut_feedback.ShortcutHint | None = None
+
+    def note_shortcut(self, edge: str, observed: float) -> None:
+        shortcut_feedback.notify(
+            self, edge, observed, self._enqueue_ui, self._do_show
+        )
+
     def show(self, mode: str = "listen") -> None:
         if mode not in renderer.MODES:
             return
+        self._shortcut = None
         self._timeline().note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
         if self._root is None:
@@ -550,6 +558,7 @@ class JarvisBarOverlay:
             self._enqueue_ui(self._do_show)
 
     def hide(self) -> None:
+        self._shortcut = None
         if self._root is None:
             return
         self._enqueue_ui(self._do_hide)
@@ -1412,6 +1421,9 @@ class JarvisBarOverlay:
             )
 
             # A static bar skips drawing. An active drop or connection always animates.
+            effective_mode, surface_mode = shortcut_feedback.frame(
+                self, effective_mode, self._do_hide
+            )
             drop_visual = self._current_drop_visual()
             connect_look = self._timeline().look(self._mode, now)
             level = renderer.effective_ext_level(
@@ -1467,7 +1479,7 @@ class JarvisBarOverlay:
                     speaker_muted=getattr(self, "_speaker_muted", False),
                     hovered_action=hover_action,
                     call_ring=call_ring,
-                    surface_mode=self._mode,
+                    surface_mode=surface_mode,
                     prompt_mode=getattr(self, "_prompt_mode", False),
                     prompt_mode_paused=getattr(self, "_prompt_mode_paused", False),
                     drop_state=drop_visual,

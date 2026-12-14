@@ -1,6 +1,6 @@
 import type { ChatAttachment } from "@/lib/agentChatApi";
-import type { ReplyToMeta, TimelineItem, UserItem } from "./reduce";
-import { sentPreviewFor } from "./sentPreviews";
+import type { ReplyToMeta, Timeline, TimelineItem, UserItem } from "./reduce";
+import { bindSentPreview, pendingPreviewFor } from "./sentPreviews";
 
 /**
  * A message the person sent that the conversation has not recorded yet.
@@ -18,6 +18,8 @@ export interface OutboxEntry {
   /** The chat it went to; null while a new chat's session is still being created. */
   sessionId: string | null;
   item: UserItem;
+  /** Only a receipt newer than this published cursor can settle this send. */
+  afterSeq: number;
 }
 
 /**
@@ -37,18 +39,20 @@ export function outboxEntry(
   attachments: readonly ChatAttachment[],
   nowMs: number,
   replyTo?: ReplyToMeta,
+  afterSeq = 0,
 ): OutboxEntry {
   counter += 1;
   const id = `local-send-${nowMs}-${counter}`;
   return {
     id,
     sessionId,
+    afterSeq,
     item: {
       type: "user",
       id,
       text,
       attachments: attachments.map((file) => {
-        const preview = sentPreviewFor(file.name);
+        const preview = pendingPreviewFor(file);
         return {
           name: file.name,
           kind: file.kind,
@@ -67,23 +71,48 @@ export function outboxEntry(
  * answers one entry, oldest first, so two identical messages sent one after
  * the other each wait for their own.
  */
-export function recordedEntries(entries: readonly OutboxEntry[], items: readonly TimelineItem[]): Set<string> {
-  const done = new Set<string>();
+function matches(entries: readonly OutboxEntry[], items: readonly TimelineItem[]): Map<string, UserItem> {
+  const done = new Map<string, UserItem>();
   if (!entries.length) return done;
   const taken = new Set<string>();
   for (const entry of entries) {
-    const match = items.find((item) => item.type === "user" && !item.origin && !taken.has(item.id)
-      && item.text === entry.item.text && item.tsMs >= entry.item.tsMs - CLOCK_ROOM_MS);
+    const files = entry.item.attachments;
+    const match = items.find((item): item is UserItem => item.type === "user" && !item.origin && !item.author && !taken.has(item.id)
+      && item.text === entry.item.text && item.tsMs >= entry.item.tsMs - CLOCK_ROOM_MS
+      && (!entry.afterSeq || (item.id.startsWith("u-") && Number(item.id.slice(2)) > entry.afterSeq))
+      && item.attachments.length === files.length
+      && files.every((file, i) => file.name === item.attachments[i].name));
     if (!match) continue;
     taken.add(match.id);
-    done.add(entry.id);
+    done.set(entry.id, match);
   }
   return done;
 }
 
+/** Commit preview bindings only on receipt delivery, never during a render. */
+export function settleOutbox(entries: OutboxEntry[], sessionId: string, timeline: Timeline): OutboxEntry[] {
+  const done = matches(entries.filter(entry => entry.sessionId === sessionId), timeline.items);
+  if (!done.size) return entries;
+  const waiting: OutboxEntry[] = [];
+  for (const entry of entries) {
+    const match = done.get(entry.id);
+    if (!match) {
+      // A second queued send may have started before the first receipt arrived.
+      // Do not let a later render or event reuse that receipt.
+      waiting.push(entry.sessionId === sessionId ? { ...entry, afterSeq: Math.max(entry.afterSeq, timeline.lastSeq) } : entry);
+      continue;
+    }
+    for (const [index, attachment] of match.attachments.entries()) {
+      const sent = entry.item.attachments[index];
+      if (attachment.url && sent.url && attachment.kind === "image") bindSentPreview(attachment.url, sent.url);
+    }
+  }
+  return waiting;
+}
+
 /** The entries still waiting for their own message; `entries` itself when none arrived. */
 export function pendingEntries(entries: readonly OutboxEntry[], items: readonly TimelineItem[]): readonly OutboxEntry[] {
-  const done = recordedEntries(entries, items);
+  const done = matches(entries, items);
   return done.size ? entries.filter((entry) => !done.has(entry.id)) : entries;
 }
 

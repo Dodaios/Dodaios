@@ -18,11 +18,29 @@ from dodaios.speech import pipeline as _pl
 if TYPE_CHECKING:
     from typing import Any
 
+    from dodaios.dictation.take import Take, TakeResult
+
 
 if TYPE_CHECKING:
     from dodaios.speech.pipeline_parts._host_state import SpeechPipelineHostState as _HostBase
 else:
     _HostBase = object
+
+
+async def _finish_take(ready: asyncio.Task[None], take: Take) -> TakeResult:
+    """Start the last recognition once no further audio can enter the take."""
+    await ready
+    return await take.finish()
+
+
+async def _retire(*tasks: asyncio.Task[Any] | None) -> None:
+    """Stop recording helpers and join them before their owner can exit."""
+    owned = [task for task in tasks if task is not None]
+    for task in owned:
+        task.cancel()
+    # The recording already handled its drain error. On a cancelled session
+    # these results are only consumed to avoid a lost exception at teardown.
+    await asyncio.gather(*owned, return_exceptions=True)
 
 
 class DictationSessionMixin(_HostBase):
@@ -103,6 +121,7 @@ class DictationSessionMixin(_HostBase):
         # True once delivery was entered, so the crash handler below never
         # delivers a second time.
         finished = False
+        finalizer: asyncio.Task[TakeResult] | None = None
         try:
             # ONE microphone owner at a time: this takes the live wake stream
             # over when there is one and opens its own capture otherwise
@@ -199,30 +218,24 @@ class DictationSessionMixin(_HostBase):
                     )
                     capture_restart_count = int(getattr(source, "restart_count", 0) or 0)
                 finally:
-                    side_tasks = [drain_task, stop_task, hangup_task]
-                    if hold_task is not None:
-                        side_tasks.append(hold_task)
-                    for t in side_tasks:
-                        t.cancel()
-                    for t in side_tasks:
-                        try:
-                            await t
-                        except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110
-                            # Cancelled above; a drain error was read already.
-                            pass
+                    await _retire(drain_task, stop_task, hangup_task, hold_task)
 
-            # The microphone is closed on every end path. Now is the moment to
-            # say "no longer listening, still working". A hangup skips it:
-            # nothing is read and ``DictationCompleted`` follows at once.
-            if hung_up:
+                # No more frames can arrive. Read the captured speech while
+                # native teardown and the UI notification finish. Delivery and
+                # the next microphone lease still wait for teardown.
+                if not hung_up:
+                    finalizer = asyncio.create_task(
+                        _finish_take(recognizers_task, take), name="dictation-final"
+                    )
+
+            if finalizer is None:
                 take.cancel()
                 result = TakeResult(duration_s=take.duration_s)
             else:
                 await self._publish_dictation_event(
                     _pl.DictationTranscribing(source_layer="speech.dictation")
                 )
-                await recognizers_task
-                result = await take.finish()
+                result = await finalizer
 
             wall_clock_s = max(0.0, time.monotonic() - started_at)
             quality_metrics = audio_quality.snapshot(
@@ -332,8 +345,7 @@ class DictationSessionMixin(_HostBase):
             # the Parakeet model is released once nobody has dictated for a
             # while.
             take.cancel()
-            if not recognizers_task.done():
-                recognizers_task.cancel()
+            await _retire(finalizer, recognizers_task)
             try:
                 self._rest_dictation_parakeet()
             except Exception:  # noqa: BLE001 — a release is tidying, never a gate

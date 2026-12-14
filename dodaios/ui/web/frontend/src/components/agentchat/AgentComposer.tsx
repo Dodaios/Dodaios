@@ -323,7 +323,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     const selected = submitted.choices;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
-    rememberSentPreviews(held.previews);
+    rememberSentPreviews(held.attachments, held.previews);
     const draftTarget = captureComposerDraftTarget(store, sessionAtSend);
     writeComposerDraft(store, sessionAtSend, { text: "", choices: [] });
     fieldRef.current?.clear();

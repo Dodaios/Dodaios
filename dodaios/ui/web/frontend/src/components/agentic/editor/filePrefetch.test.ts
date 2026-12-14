@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearFilePrefetchCaches,
   invalidateFileCache,
+  loadGitDiffCached,
+  peekCachedDiff,
+  fetchHeadTextCached,
+  startEditorReads,
   loadTextFileCached,
   peekCachedTextFile,
   seedCachedTextFile,
+  tryFilePrefetch,
   workspaceRelativePath,
 } from "./filePrefetch";
 
@@ -31,6 +36,62 @@ describe("filePrefetch", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("keeps a slow hover response from replacing a newer disk read", async () => {
+    let finish!: (value: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json(sampleText("current", "v2")));
+    const old = loadTextFileCached("w1", "src/app.ts");
+    await loadTextFileCached("w1", "src/app.ts", { force: true });
+    finish(Response.json(sampleText("old")));
+    await old;
+    expect(peekCachedTextFile("w1", "src/app.ts")?.value.text).toBe("current");
+  });
+
+  it("bounds speculative work while a clicked file still opens immediately", async () => {
+    let release!: () => void;
+    const parked = new Promise<void>((resolve) => { release = resolve; });
+    const hover = vi.fn(() => parked);
+    for (let i = 0; i < 20; ++i) tryFilePrefetch(hover);
+    expect(hover).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce(Response.json(sampleText("selected")));
+    expect((await loadTextFileCached("w1", "selected.ts")).text).toBe("selected");
+    release();
+    await parked;
+    await Promise.resolve();
+    expect(hover).toHaveBeenCalledTimes(2);
+    tryFilePrefetch(hover);
+    expect(hover).toHaveBeenCalledTimes(3);
+  });
+
+  it("starts the chosen comparison with the file and shares both reads with the editor", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(sampleText("edited")))
+      .mockResolvedValueOnce(Response.json({ text: "earlier" }));
+    startEditorReads("w1", "src/app.ts", { ref: "abcd123" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("ref=abcd123");
+    expect((await loadTextFileCached("w1", "src/app.ts")).text).toBe("edited");
+    expect(await fetchHeadTextCached("w1", "src/app.ts", "abcd123")).toBe("earlier");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets an invalidated response without evicting other workspaces or similarly named files", async () => {
+    const file = { folder: "/project" };
+    const read = (ws: string, path: string) => loadGitDiffCached(ws, path, "/project/" + path, file);
+    let release!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }))
+      .mockResolvedValueOnce(Response.json({ hunks: [] }))
+      .mockResolvedValueOnce(Response.json({ hunks: [] }));
+    const late = read("w1", "src/app.ts");
+    await read("w2", "src/app.ts");
+    await read("w1", "src/app.tsx");
+    invalidateFileCache("w1", "src/app.ts");
+    release(Response.json({ hunks: [{ lines: [] }] }));
+    await late;
+    expect(peekCachedDiff("w1", "src/app.ts", {})).toBeNull();
+    expect(peekCachedDiff("w1", "src/app.tsx", {})?.value).toBeNull();
+    expect(peekCachedDiff("w2", "src/app.ts", {})?.value).toBeNull();
   });
 
   it("computes workspace-relative POSIX paths across Windows and POSIX roots", () => {

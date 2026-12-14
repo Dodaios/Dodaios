@@ -16,7 +16,7 @@ import math
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -35,7 +35,7 @@ else:
     except Exception:  # noqa: BLE001 — sounddevice/PortAudio (libportaudio2) absent (headless/slim)
         sd = None  # type: ignore[assignment]
 
-from dodaios.audio import topology
+from dodaios.audio import capture_io, topology
 from dodaios.audio.device_select import is_legacy_primary_mapper
 from dodaios.core.events import (
     PERMISSION_FEATURES,
@@ -729,7 +729,9 @@ def _is_virtual_input(name: str) -> bool:
     if any(virtual.lower() in low for virtual in _INPUT_DEPRIORITIZE):
         return True
     try:
-        from dodaios.audio.devices import is_virtual_device  # noqa: PLC0415 - devices imports capture
+        from dodaios.audio.devices import (
+            is_virtual_device,  # noqa: PLC0415 - devices imports capture
+        )
 
         return is_virtual_device(name)
     except Exception:  # noqa: BLE001 - a ranking hint, never a reason to fail a resolve
@@ -1194,6 +1196,8 @@ class MicrophoneCapture:
         interactive: bool = False,
         permission_wait_s: float = 0.0,
         permission_gate: PermissionGate | None = None,
+        *,
+        resolve_on_open: bool = False,
     ) -> None:
         if permission_feature not in PERMISSION_FEATURES:
             raise ValueError(f"Unknown permission feature: {permission_feature!r}")
@@ -1230,6 +1234,10 @@ class MicrophoneCapture:
                 cached,
             )
             self._device = cached
+        elif resolve_on_open and isinstance(device, str):
+            # The speech pipeline constructs this object on the event loop.
+            # Resolve only after permission, on the microphone worker.
+            self._device = device
         else:
             self._device = _resolve_input_device(device, self._device_priority)
         # Keep the originally resolved microphone separate from the currently
@@ -1556,6 +1564,12 @@ class MicrophoneCapture:
         abandoned): the stream is then closed here, because nobody else will.
         """
         with topology.stream_open_guard():
+            call.device_name = _input_name_of(device)
+            with call.lock:
+                if call.abandoned:
+                    return None
+            self._input_name = call.device_name
+            self._silence_switch_after = _silence_switch_after_s(call.device_name)
             ending = _StreamEnding()
             ends_itself = (
                 _END_FROM_CALLBACK and getattr(sd, "CallbackAbort", None) is not None
@@ -1637,10 +1651,22 @@ class MicrophoneCapture:
         raised unchanged.
         """
         await self._wait_for_audio_system()
-        call = _NativeCall(_input_name_of(device))
-        task = asyncio.ensure_future(
-            asyncio.to_thread(self._open_blocking, call, device, rate, blocksize)
-        )
+        call = _NativeCall("")
+        task = capture_io.submit(self._open_blocking, call, device, rate, blocksize)
+        return await self._await_native(call, task)
+
+    async def _probe_device(self, fn: Callable[..., Any], *args: Any) -> Any:
+        """A stalled device query must have the same bounds as a stalled open."""
+        await self._wait_for_audio_system()
+        call = _NativeCall(self._input_name)
+
+        @topology.native_stream_operation()
+        def probe() -> Any:
+            return None if call.abandoned else fn(*args)
+
+        return await self._await_native(call, capture_io.submit(probe))
+
+    async def _await_native(self, call: _NativeCall, task: asyncio.Task[Any]) -> Any:
         try:
             done, _waiting = await asyncio.wait({task}, timeout=_OPEN_TIMEOUT_S)
         except asyncio.CancelledError:
@@ -1651,9 +1677,8 @@ class MicrophoneCapture:
                 # will not close a stream it never saw.
                 stream, self._stream = self._stream, None
                 if stream is not None:
-                    asyncio.get_running_loop().run_in_executor(
-                        None, self._discard_stream, stream
-                    )
+                    cleanup = capture_io.submit(self._discard_stream, stream, closing=True)
+                    cleanup.add_done_callback(_consume_result)
             raise
         if done or not self._abandon_open(call):
             return await task
@@ -1719,53 +1744,21 @@ class MicrophoneCapture:
             # (``discard_native_stream``). The spec is a rule, not a device:
             # apply it to the current list rather than hand the words
             # "auto-headset" to PortAudio and land on a fallback.
-            resolved = await asyncio.to_thread(
+            self._preferred_device = await self._probe_device(
                 _resolve_input_device, self._device_spec, self._device_priority
             )
-            if resolved is not None:
-                self._preferred_device = resolved
         preferred_attempts: list[int | str | None] = [self._preferred_device]
-        try:
-            if isinstance(self._preferred_device, int):
-                for fallback in _fallback_input_devices(self._preferred_device):
-                    if fallback not in preferred_attempts:
-                        preferred_attempts.append(fallback)
-        except Exception as exc:  # noqa: BLE001
-            _log.debug("Mic host-API fallback enumeration failed: {}", exc)
-
-        # A numeric device is an explicit pin. ``None`` and string specs are
-        # automatic/name-based choices, so they may move to another real input
-        # when CoreAudio, ALSA, or a Windows endpoint refuses to reopen after a
-        # completed voice turn.
-        # Preserve the Windows recovery contract within each physical group:
-        # try 16 kHz on the selected endpoint and each same-device host-API twin
-        # before changing the hardware rate. Only after preferred-device target
-        # and native rates fail do we move to another physical microphone.
-        def _open_candidates() -> Iterator[tuple[int | str | None, int, bool]]:
-            for attempt in preferred_attempts:
-                yield attempt, self._sample_rate, False
-            # Lazy: native-rate queries and cross-device enumeration stay off
-            # the normal 16 kHz fast path and therefore do not add latency to a
-            # healthy wake→session microphone handover.
-            for attempt in preferred_attempts:
-                for rate in _native_input_rates(attempt, self._sample_rate):
-                    yield attempt, rate, False
-            if isinstance(self._device_spec, int):
-                return
-            alternate_attempts = [
-                candidate
-                for candidate in _ranked_input_device_indices(self._device_priority)
-                if candidate not in preferred_attempts
-            ]
-            for attempt in alternate_attempts:
-                yield attempt, self._sample_rate, True
-            for attempt in alternate_attempts:
-                for rate in _native_input_rates(attempt, self._sample_rate):
-                    yield attempt, rate, True
-
+        attempts = capture_io.candidates(
+            preferred_attempts, self._sample_rate, self._device_priority,
+            pinned=isinstance(self._device_spec, int),
+        )
         last_error: Exception | None = None
         attempt_count = 0
-        for attempt, capture_rate, physical_fallback in _open_candidates():
+        candidate: tuple[int | str | None, int, bool] | None = (
+            self._preferred_device, self._sample_rate, False
+        )
+        while candidate is not None:
+            attempt, capture_rate, physical_fallback = candidate
             attempt_count += 1
             stream = None
             try:
@@ -1797,12 +1790,10 @@ class MicrophoneCapture:
                 self._heard_signal = False
                 self._zero_since = None
                 self._silence_reported = False
-                input_name = _input_name_of(attempt)
-                self._input_name = input_name
-                self._silence_switch_after = _silence_switch_after_s(input_name)
                 stream = await self._open_native_stream(
                     attempt, capture_rate, capture_blocksize
                 )
+                input_name = self._input_name
                 _remember_input_latency(stream)
                 self._device = attempt
                 _remember_input_name(input_name)
@@ -1862,6 +1853,7 @@ class MicrophoneCapture:
                     capture_rate,
                     exc,
                 )
+                candidate = await self._probe_device(next, attempts, None)
         self._using_physical_fallback = False
         _log.error(
             "Mic-Open failed completely ({} attempt(s)) — last error: {}",
@@ -2146,8 +2138,14 @@ class MicrophoneCapture:
         thread; the coroutine waits a short grace so the normal case keeps its
         ordering, then moves on and lets the thread finish alone.
         """
-        call = _NativeCall(_input_name_of(getattr(stream, "device", None)))
-        task = asyncio.create_task(asyncio.to_thread(cls._discard_stream, stream))
+        call = _NativeCall("")
+
+        def _close() -> None:
+            if _CLOSE_HOLDS_DEVICE:
+                call.device_name = _input_name_of(getattr(stream, "device", None))
+            cls._discard_stream(stream)
+
+        task = capture_io.submit(_close, closing=True)
         done, _pending = await asyncio.wait({task}, timeout=cls._DISCARD_GRACE_S)
         if done:
             return

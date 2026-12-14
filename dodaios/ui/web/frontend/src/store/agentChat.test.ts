@@ -1109,6 +1109,34 @@ describe("a thread read ahead opens painted", () => {
     expect(store.getState().timeline.lastSeq).toBe(0);
   });
 
+  it("shows a recent view while keeping the cache, outbox and resume cursor authoritative", () => {
+    const row = session("opening", "agent");
+    const other = session("different", "agent");
+    const store = make("opening");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    expect(first.url).toContain("recent=1");
+    first.open();
+    first.frame({ type: "recent", events: transcript.slice(0, 1) });
+    expect(store.getState().recent).toHaveLength(1);
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    expect(store.getState().timeline.items).toHaveLength(0);
+    expect(store.getState().opening).toBe(true);
+    store.getState().openSession(other.session_id);
+    expect(store.getState().recent).toBeUndefined();
+    store.getState().openSession(row.session_id);
+    const next = ScriptedSocket.last();
+    expect(afterOf(next)).toBe(0);
+    next.open();
+    next.frame({ type: "recent", events: transcript.slice(0, 1) });
+    next.frame({ type: "history", events: transcript });
+    next.frame({ type: "snapshot", session: row, events: [] });
+    expect(store.getState().recent).toBeUndefined();
+    expect(store.getState().timeline.items.map(item => item.id)).toEqual(["u-1", "t1"]);
+    expect(store.getState().timeline.lastSeq).toBe(3);
+  });
+
   it("drops a read that lands after the socket's snapshot", async () => {
     const row = session("p-late", "agent");
     const { release } = heldRead(row, transcript.slice(0, 1));

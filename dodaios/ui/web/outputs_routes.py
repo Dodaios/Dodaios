@@ -1258,13 +1258,14 @@ async def get_output_artifact_raw(slug: str, path: str, request: Request) -> dic
 
 @router.get("/{slug}/files/{path:path}/download")
 async def download_output_artifact(
-    slug: str, path: str, request: Request, disposition: str = "attachment"
-) -> FileResponse:
+    slug: str, path: str, request: Request, disposition: str = "attachment", preview: str = ""
+) -> Response:
     """Serve a single artifact file for download or inline viewing.
 
     ``disposition=attachment`` (default) → browser saves to Downloads;
     ``disposition=inline`` → browser renders natively (PDF/HTML/image/text).
-    Streams the file (no 1 MiB inline ceiling). Sandboxed via the deliverable
+    Inline chat tiles may request a bounded raster copy with preview=chat.
+    Otherwise stream the original (no 1 MiB inline ceiling). Apply the deliverable
     allowlist in ``_resolve_artifact_target``.
     """
     if disposition not in ("attachment", "inline"):
@@ -1284,6 +1285,15 @@ async def download_output_artifact(
     # document, and the viewer renders out of the app origin anyway.
     if disposition == "inline" and media_type not in _INLINE_PLUGIN_TYPES:
         headers["Content-Security-Policy"] = VIEW_HEADER_CSP
+    if disposition == "inline" and preview == "chat" and "range" not in request.headers:
+        from dodaios.ui.web.chat_thumbnail import thumbnail
+
+        small = await thumbnail(slug, target)
+        if small is not None:
+            data, mime = small
+            headers["Cache-Control"] = "private, max-age=31536000, immutable"
+            headers["Content-Disposition"] = "inline"
+            return Response(data, media_type=mime, headers=headers)
     return FileResponse(
         target,
         media_type=media_type or "application/octet-stream",

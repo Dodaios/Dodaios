@@ -138,7 +138,7 @@ export function DodaiosComposer({
     if (files.analyzing > 0) return;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
-    rememberSentPreviews(held.previews);
+    rememberSentPreviews(held.attachments, held.previews);
 
     const prevText = value;
     const activeReply = replyTo;
