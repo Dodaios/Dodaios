@@ -20,6 +20,7 @@ from dodaios.agentic_ide.debugging.model import Breakpoint, DebugError, Launch, 
 from dodaios.agentic_ide.debugging.node_session import NodeSession
 from dodaios.agentic_ide.debugging.python_session import PythonSession
 from dodaios.agentic_ide.debugging.session import DebugSession
+from dodaios.core.path_safety import UnsafePathError, contained_path
 
 #: Programs under the debugger at the same time.
 MAX_LIVE_SESSIONS = 4
@@ -76,12 +77,14 @@ def resolve_launch(
             label=f"-m {program}",
         )
         return PythonSession, launch
-    home = root.resolve()
-    target = (home / program).resolve()
     try:
-        relative = target.relative_to(home)
-    except ValueError:
+        # Resolved and checked by the shared helper: "..", an absolute path, another
+        # drive or a link that leaves the workspace is refused.
+        target = contained_path(root, program)
+    except UnsafePathError:
         raise DebugError("bad_target", "The program has to be a file in this workspace.") from None
+    home = contained_path(root, ".")
+    relative = target.relative_to(home)
     if not target.is_file():
         raise DebugError("bad_target", f"{program} is not a file in this workspace.")
     kind = LANGUAGES.get(target.suffix.lower())

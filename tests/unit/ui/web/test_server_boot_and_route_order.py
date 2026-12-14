@@ -59,9 +59,10 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-# Twelve added route groups and twelve retired groups relative to the prior base.
-EXPECTED_ROUTE_COUNT = 134
-EXPECTED_ROUTE_DIGEST = "b85480652ebc3f5ea092b8f4435e716d04795a56539b540262e70168f70232ae"
+# Twelve added route groups and twelve retired groups relative to the prior base,
+# plus the IDE debugger's group (/api/agentic-ide/debug), mounted before the IDE's own.
+EXPECTED_ROUTE_COUNT = 135
+EXPECTED_ROUTE_DIGEST = "c1a9167c7612ea6231f404bf24d17923bd7eb2b00a23903723ee5c3cd3042751"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:
