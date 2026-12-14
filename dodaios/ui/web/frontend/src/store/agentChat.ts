@@ -2,6 +2,7 @@ import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnap
 export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { chatHistory, fetchAgentChatPreload } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
@@ -10,12 +11,10 @@ import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/heldFile
 
 import {
   AgentChatApiError,
-  agentChatSocketUrl,
   cancelAgentChatTurn,
   createAgentChatSession,
   deleteAgentChatSession,
   fetchAgentChatCatalog,
-  fetchAgentChatSession,
   fetchAgentChatSessions,
   fetchAgentConnections,
   fetchLeadSession,
@@ -589,7 +588,8 @@ export function createAgentChatStore(
       joinPeers(peer);
       socketSession = sessionId;
       set({ socketState: "connecting" });
-      const ws = new WebSocket(agentChatSocketUrl(sessionId, afterSeq));
+      const replay = chatHistory(sessionId, afterSeq, surface === "agent");
+      const ws = new WebSocket(replay.url);
       socket = ws;
       armFrameWatchdog(ws, sessionId);
       ws.onopen = () => {
@@ -604,12 +604,15 @@ export function createAgentChatStore(
         if (socket !== ws) return;
         // Every frame counts as life, pings included.
         armFrameWatchdog(ws, sessionId);
-        let frame: { type?: string; session?: AgentChatSession; events?: AgentChatEvent[]; event?: AgentChatEvent };
+        let page;
         try {
-          frame = JSON.parse(String(msg.data));
+          page = replay.read(String(msg.data));
         } catch {
+          ws.close(); // Discard any partial replay and resume from the last published cursor.
           return;
         }
+        if (!page) return;
+        const { frame, history } = page;
         if (frame.type === "snapshot" && frame.session) {
           const prev = get();
           // A snapshot after a reconnect only carries events past `after`;
@@ -621,7 +624,7 @@ export function createAgentChatStore(
             connect(sessionId, 0);
             return;
           }
-          const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
+          const base = afterSeq > 0 ? prev.timeline : history;
           const tl = reconcileParkedWaiting(
             reduceEvents(base, frame.events ?? []),
             frame.session.parked_waiting,
@@ -1192,14 +1195,16 @@ export function createAgentChatStore(
         if (get().activeSessionId === sessionId || timelineCache.has(sessionId) || preloads.has(sessionId)) return;
         // A sweep down the list reads one or two threads, not every one it crosses.
         if (preloads.size >= PRELOAD_LIMIT) return;
-        const loading = fetchAgentChatSession(sessionId)
-          .then(({ session, events }) =>
-            reconcileParkedWaiting(
+        const loading = fetchAgentChatPreload(sessionId)
+          .then((result) => {
+            if (!result) return null;
+            const { session, events } = result;
+            return reconcileParkedWaiting(
               reduceEvents(EMPTY_TIMELINE, events),
               session.parked_waiting,
               session.running,
-            ),
-          )
+            );
+          })
           .catch(() => null);
         preloads.set(sessionId, loading);
         void loading.then((read) => {

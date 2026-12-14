@@ -245,11 +245,38 @@ async def _name_model(svc: Any, session_id: str) -> None:
         _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
 
 
+async def _snapshot_events(
+    ws: WebSocket, svc: Any, session: Any, after: int
+) -> tuple[list[dict[str, Any]], int]:
+    """Cold coding threads can fold history privately until the final snapshot.
+
+    Freeze the upper bound after subscribing. Concurrent events above it stay
+    in the live queue. Legacy clients and resumed sockets retain one frame.
+    """
+    sid = session.session_id
+    if session.surface == "agent" and after == 0 and ws.query_params.get("pages") == "1":
+        through = await asyncio.to_thread(svc.store.last_seq, sid)
+        while after < through:
+            frame, after = await asyncio.to_thread(svc.store.snapshot_page, sid, after, through)
+            if not frame:
+                break
+            await ws.send_text(frame)
+        return [], after
+    events = await asyncio.to_thread(svc.store.list_events, sid, after_seq=after)
+    if session.surface == "jarvis":
+        events = await asyncio.to_thread(
+            mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
+        )
+    return events, events[-1]["seq"] if events else after
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
 
-    First frame: ``{"type": "snapshot", "session": {...}, "events": [...]}``
+    With ?pages=1 a cold coding thread can receive ordered history frames
+    before the snapshot. Otherwise the first frame is
+    ``{"type": "snapshot", "session": {...}, "events": [...]}``
     with every persisted event after ``?after=<seq>`` (default 0 = all).
     Then ``{"type": "event", "event": {...}}`` per live event, and a
     ``{"type": "ping"}`` every 20 s of silence so a proxy keeps the socket.
@@ -278,11 +305,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        events = await asyncio.to_thread(svc.store.list_events, session_id, after_seq=after)
-        if session.surface == "jarvis":
-            events = await asyncio.to_thread(
-                mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
-            )
+        events, last_seq = await _snapshot_events(ws, svc, session, after)
         d = session.to_dict()
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)
@@ -297,7 +320,6 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
             separators=(",", ":"), ensure_ascii=False,
         )
         await ws.send_text(snapshot)
-        last_seq = events[-1]["seq"] if events else after
         del snapshot, events
 
         async def _reader() -> None:

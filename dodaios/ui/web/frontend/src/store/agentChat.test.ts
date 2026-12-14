@@ -991,16 +991,16 @@ describe("a thread read ahead opens painted", () => {
   const transcript = [at(1, "user_message", { text: "one" }), at(2, "turn_started", { turn_id: "t1" }), at(3, "turn_finished", { turn_id: "t1", status: "done" })];
 
   /** A fetch whose session read waits for `release`, and counts how often it was asked. */
-  function heldRead(row: AgentChatSession, events: AgentChatEvent[]) {
+  function heldRead(row: AgentChatSession, events: AgentChatEvent[] | null) {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const reads: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       const url = String(input);
-      if (url === `/api/agent-chat/sessions/${row.session_id}`) {
+      if (url === `/api/agent-chat/sessions/${row.session_id}/preload`) {
         reads.push(url);
         await gate;
-        return new Response(JSON.stringify({ session: row, events }), { status: 200 });
+        return new Response(JSON.stringify(events ? { session: row, events } : null), { status: 200 });
       }
       if (url.startsWith("/api/agent-chat/catalog")) return new Response(JSON.stringify({ providers: [], default_cwd: "C:\\work", shell: "pwsh" }), { status: 200 });
       return new Response(null, { status: 404 });
@@ -1048,6 +1048,65 @@ describe("a thread read ahead opens painted", () => {
     await vi.waitFor(() => expect(store.getState().timeline.lastSeq).toBe(3));
     expect(first.closed).toBe(true);
     expect(afterOf(ScriptedSocket.last())).toBe(3);
+  });
+
+  it("opens from the start when a large thread declines read-ahead", async () => {
+    const row = session("p-large", "agent");
+    const { reads, release } = heldRead(row, null);
+    const store = make("p-large");
+    store.setState({ sessions: [row] });
+    store.getState().preloadSession(row.session_id);
+    expect(reads).toHaveLength(1);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    expect(afterOf(ws)).toBe(0);
+    expect(store.getState().opening).toBe(true);
+    ws.open();
+    ws.frame({ type: "snapshot", session: row, events: transcript });
+    expect(store.getState().timeline.lastSeq).toBe(3);
+  });
+
+  it("publishes ordered history pages only with the final snapshot and resumes at its end", () => {
+    const row = session("p-pages", "agent");
+    const store = make("p-pages");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    expect(ws.url).toContain("?pages=1");
+    ws.open();
+    for (const event of transcript) ws.frame({ type: "history", events: [event] });
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    expect(store.getState().opening).toBe(true);
+    ws.frame({ type: "snapshot", session: row, events: [] });
+    expect(store.getState().timeline.lastSeq).toBe(3);
+    expect(store.getState().opening).toBe(false);
+    ws.frame({ type: "event", event: at(4, "user_message", { text: "two" }) });
+    expect(store.getState().timeline.lastSeq).toBe(4);
+    store.getState().disconnect();
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(4);
+    expect(ScriptedSocket.last().url).not.toContain("pages=");
+  });
+
+  it("discards a partial replay on a switch and cannot leak a cursor to a different chat", () => {
+    const row = session("partial", "agent");
+    const other = session("other", "agent");
+    const store = make("p-switch");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    first.open();
+    first.frame({ type: "history", events: transcript });
+    store.getState().openSession(other.session_id);
+    const second = ScriptedSocket.last();
+    second.open();
+    second.frame({ type: "snapshot", session: other, events: [] });
+    expect(store.getState().timeline.items).toHaveLength(0);
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(0);
+    expect(store.getState().timeline.lastSeq).toBe(0);
   });
 
   it("drops a read that lands after the socket's snapshot", async () => {

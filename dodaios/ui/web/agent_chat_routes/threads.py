@@ -298,6 +298,27 @@ async def handover_session(
     return d
 
 
+@router.get(
+    "/sessions/{session_id}/preload",
+    summary="Read a small coding thread ahead of opening it",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def preload_session(session_id: str, request: Request) -> dict[str, Any] | None:
+    """A hover must not reattach a runner or start loading a large conversation."""
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
+    if session is None or session.surface != "agent":
+        return None
+    events = await asyncio.to_thread(svc.store.preload_events, session_id)
+    if not events:
+        return None
+    d = session.to_dict()
+    d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    return {"session": d, "events": events}
+
+
 @router.get("/sessions/{session_id}")
 async def get_session(
     session_id: str,

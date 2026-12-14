@@ -707,6 +707,11 @@ class FastBootstrap:
                 log_level="warning",
                 lifespan="on",
                 loop="asyncio",
+                # Compressing a large chat snapshot synchronously stalls the
+                # same loop that handles hotkeys. Desktop traffic stays local.
+                ws_per_message_deflate=not (
+                    self._desktop_chrome and host in ("127.0.0.1", "::1", "localhost")
+                ),
             )
         )
         self._task = asyncio.create_task(self._server.serve())
