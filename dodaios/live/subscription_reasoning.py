@@ -463,6 +463,29 @@ class SubscriptionReasoning:
         return next((e for e in _LIGHTEST_FIRST[start:] if e in supported), "")
 
     async def _events(self, response: Any) -> AsyncIterator[dict[str, Any]]:
+        """Keep a streamed answer in the next turn even with an empty final snapshot."""
+        chunks: list[str] = []
+        has_item = False
+        async for event in self._read_events(response):
+            kind = event["type"]
+            if kind == "response.output_text.delta" and event.get("delta"):
+                chunks.append(str(event["delta"]))
+            elif kind == "response.output_item.done":
+                has_item |= (event.get("item") or {}).get("type") in {"message", "function_call"}
+            elif kind == "response.completed" and chunks and not has_item:
+                result = event.setdefault("response", {})
+                output = result.get("output") or []
+                if not any(item.get("type") in {"message", "function_call"} for item in output):
+                    # Only a validated completion can turn text into history.
+                    # Never synthesize a call from deltas or duplicate a final item.
+                    result["output"] = [*output, {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "".join(chunks)}],
+                    }]
+            yield event
+
+    async def _read_events(self, response: Any) -> AsyncIterator[dict[str, Any]]:
         parts: list[str] = []
         size = 0
         completed = False
