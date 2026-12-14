@@ -766,6 +766,16 @@ class AgentChatService(
         self._narrow_rules: dict[str, list[dict[str, str]]] = PersistedBags(
             self.store, "narrow", "list"
         )
+        # Timed "allow always" grants from the phone (``{tool, expires_at}``):
+        # they answer the same tool until the clock runs out, then the card
+        # asks again. Unlike the standing rules they are never widened and
+        # they die with their own expiry, not with a revocation.
+        self._timed_always: dict[str, list[dict[str, Any]]] = PersistedBags(
+            self.store, "timed", "list"
+        )
+        # The seconds a just-answered card carried a timed grant for, by
+        # approval id: the resolved event tells the chat how long the grant lives.
+        self._approval_timed: dict[str, float] = {}
         self._load_approval_memory()
         # A reversible action the executor ran for one of these chats leaves
         # its inverse in the undo ledger; the chat posts the undo notice.
@@ -817,6 +827,7 @@ class AgentChatService(
             "tool": self._tool_always,
             "cli": self._cli_rules,
             "narrow": self._narrow_rules,
+            "timed": self._timed_always,
         }
         for name, bag in bags.items():
             bag.load([(sid, entry) for sid, b, entry in rows if b == name])  # type: ignore[attr-defined]

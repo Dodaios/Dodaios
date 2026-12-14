@@ -228,6 +228,10 @@ class MobilePushNotifier:
                 continue
             if session_id and session_id not in (device.session_ids or []):
                 continue
+            if self.devices.is_present(device.id):
+                # The phone is open and polling: the screen shows the same
+                # state the push would only repeat on the lock screen.
+                continue
             if not self._fresh(f"{device.id}:{tag}:{revision}"):
                 continue
             assert device.push is not None

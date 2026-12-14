@@ -175,30 +175,72 @@ def test_pairing_flow_me_and_self_service(harness) -> None:
     assert me.status_code == 200 and me.json()["push_key"]
 
 
-def test_general_phone_routes_are_denied_for_every_credential(harness) -> None:
-    """TP-02: restricted V1 phones get decisions only — no prompt, audio, timeline."""
+def _strip_lead_grant(harness) -> None:
+    """Rewrite the stored record as a pre-chat pairing: decisions only."""
+    import json as _json
+
+    data = _json.loads(harness.store.path.read_text(encoding="utf-8"))
+    data["devices"][0]["capabilities"] = [
+        "decisions.read", "decisions.respond", "operations.read"
+    ]
+    harness.store.path.write_text(_json.dumps(data), encoding="utf-8")
+    devices_mod.set_devices(devices_mod.MobileDevices(harness.store.path))
+
+
+def test_chat_routes_need_the_lead_grant(harness, monkeypatch) -> None:
+    """The companion chat is its own capability; decisions-only records stay out."""
+    from fastapi import Response as FastAPIResponse
+
+    from dodaios.ui.web import provider_routes
+
+    async def fake_read_aloud(body, request):
+        return FastAPIResponse(content=b"RIFF", media_type="audio/wav")
+
+    monkeypatch.setattr(provider_routes, "tts_read_aloud", fake_read_aloud)
+    monkeypatch.setattr(mobile_routes, "_voice_note_stt", lambda: None)
+
     token, _device = _pair(harness)
+    # A granted phone reaches every lead route.
+    assert harness.phone.get("/api/mobile/app/lead", headers=_auth(token)).status_code == 200
+    sent = harness.phone.post(
+        "/api/mobile/app/lead/messages", json={"text": "hi"}, headers=_auth(token)
+    )
+    assert sent.status_code == 200 and harness.svc.sent == ["hi"]
+    approved = harness.phone.post(
+        "/api/mobile/app/lead/approvals/ap1",
+        json={"decision": "allow_always", "ttl_s": 1800},
+        headers=_auth(token),
+    )
+    assert approved.status_code == 200
+    assert harness.svc.approvals == [(LEAD, "ap1", "allow_always")]
+    timed_on_once = harness.phone.post(
+        "/api/mobile/app/lead/approvals/ap1",
+        json={"decision": "allow", "ttl_s": 60},
+        headers=_auth(token),
+    )
+    assert timed_on_once.status_code == 422
+    # Voice notes pass the grant and fail later on the missing recognizer.
+    voice = harness.phone.post(
+        "/api/mobile/app/lead/voice-note", content=b"\x00" * 6400, headers=_auth(token)
+    )
+    assert voice.status_code == 503
+    spoken = harness.phone.post(
+        "/api/mobile/app/speak", json={"text": "hi"}, headers=_auth(token)
+    )
+    assert spoken.status_code == 200 and spoken.content == b"RIFF"
+
+    # The same credential without lead.chat is denied on all of them.
+    _strip_lead_grant(harness)
     for method, path, kwargs in (
         ("get", "/api/mobile/app/lead", {}),
         ("post", "/api/mobile/app/lead/messages", {"json": {"text": "hi"}}),
         ("post", "/api/mobile/app/lead/approvals/ap1", {"json": {"decision": "allow"}}),
         ("post", "/api/mobile/app/lead/voice-note", {"content": b"\x00" * 6400}),
+        ("post", "/api/mobile/app/speak", {"json": {"text": "hi"}}),
     ):
         response = getattr(harness.phone, method)(path, headers=_auth(token), **kwargs)
         assert response.status_code == 403, (method, path, response.status_code)
-    # Nothing reached the conversation.
-    assert harness.svc.sent == [] and harness.svc.approvals == []
-    # The same denial holds for the cookie credential, not only Bearer.
-    cookie_only = TestClient(
-        harness.phone.app,
-        base_url="http://192.168.1.20:47821",
-        client=("192.168.1.55", 5000),
-        headers={"origin": "http://192.168.1.20:47821"},
-    )
-    cookie_only.cookies.set(MOBILE_COOKIE_NAME, token, path=MOBILE_COOKIE_PATH)
-    assert cookie_only.post(
-        "/api/mobile/app/lead/messages", json={"text": "via cookie"}
-    ).status_code == 403
+    assert harness.svc.sent == ["hi"] and len(harness.svc.approvals) == 1
 
 
 def test_legacy_phone_keeps_only_self_service(harness) -> None:
@@ -383,9 +425,10 @@ def test_plain_http_from_a_public_address_is_refused(harness) -> None:
     assert public.post("/api/mobile/pair/redeem", json={"code": code}).status_code == 403
 
 
-def test_voice_note_route_is_denied_for_phone_credentials(harness, monkeypatch) -> None:
-    """V1 removes audio intake entirely: the route answers 403 before any STT."""
+def test_voice_note_route_needs_the_lead_grant(harness, monkeypatch) -> None:
+    """Without lead.chat the route answers 403 before any STT is touched."""
     token, _device = _pair(harness)
+    _strip_lead_grant(harness)
     called = False
 
     def _stt():

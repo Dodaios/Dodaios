@@ -28,7 +28,7 @@ import socket
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -117,10 +117,12 @@ def require_device(request: Request) -> PairedDevice:
         # Remember legacy Bearer callers so /api/mobile/app/me can upgrade them
         # to the HttpOnly cookie seamlessly.
         request.state.mobile_upgrade_token = token
+    devices = get_devices()
     try:
-        get_devices().touch(device.id)
-    except Exception:  # noqa: BLE001 — a last-seen stamp is never worth failing a call
-        log.debug("mobile: last-seen stamp failed", exc_info=True)
+        devices.touch(device.id)
+        devices.note_presence(device.id)
+    except Exception:  # noqa: BLE001 — a stamp is never worth failing a call
+        log.debug("mobile: last-seen/presence stamp failed", exc_info=True)
     return device
 
 
@@ -395,14 +397,15 @@ def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
 # ------------------------------------------------------------- phone side
 
 
-def _general_routes_denied() -> None:
-    """V1 makes the phone a decision surface only (SAD §4, AC-02).
+def _require_lead_chat(device: PairedDevice) -> None:
+    """The companion chat is its own grant (``lead.chat``).
 
-    General prompts, the timeline read, standing approvals and audio intake
-    are closed to EVERY phone credential — restricted grant or legacy record —
-    so a bypassed interface still cannot start work.
+    A phone paired before the grant existed, or a legacy record, keeps the
+    decision surface only: no prompt, timeline, audio or standing approval —
+    a bypassed interface still cannot start work without the capability.
     """
-    raise HTTPException(403, "The phone companion answers decisions only.")
+    if not device.has_lead_chat():
+        raise HTTPException(403, "This phone has no chat grant.")
 
 
 def _service(request: Request) -> Any:
@@ -647,7 +650,7 @@ async def phone_lead(
     tail: int = Query(160, ge=1, le=500),
 ) -> JSONResponse:
     """The lead conversation folded for a phone screen (newest ``tail`` events)."""
-    _general_routes_denied()
+    _require_lead_chat(device)
     from dodaios.agent_chat.lead import lead_session
     from dodaios.mobile.timeline import fold_events
 
@@ -674,7 +677,7 @@ async def phone_send(
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     """Type into the lead conversation from the phone (same queue as the desktop)."""
-    _general_routes_denied()
+    _require_lead_chat(device)
     from dodaios.agent_chat.lead import lead_session
     from dodaios.agent_chat.send_queue import QueueFull, send_or_queue
 
@@ -695,7 +698,10 @@ async def phone_send(
 
 
 class ApprovalBody(BaseModel):
-    decision: str = Field(pattern=r"^(allow|deny)$")
+    decision: str = Field(pattern=r"^(allow|deny|allow_always)$")
+    # Seconds the "always" lasts: 0 = this chat only (a standing rule the
+    # Trust page can revoke), >0 = a timed grant that expires on its own.
+    ttl_s: int = Field(default=0, ge=0, le=86_400)
 
 
 @router.post(
@@ -707,21 +713,48 @@ async def phone_approve(
     body: ApprovalBody,
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
-    """Allow or deny one waiting card from the phone. Never a standing rule."""
-    _general_routes_denied()
+    """Allow or deny one waiting card from the phone.
+
+    ``allow``/``deny`` answer once. ``allow_always`` without ``ttl_s`` saves a
+    rule for this chat; with ``ttl_s`` it grants the same tool for that long
+    and nothing longer — both stay inside the chat's own approval rules.
+    """
+    _require_lead_chat(device)
     from dodaios.agent_chat.lead import lead_session
 
     svc = await _async_service(request)
     session = await asyncio.to_thread(lead_session, svc, create=False)
     if session is None:
         raise HTTPException(404, "No conversation yet.")
-    ok = svc.resolve_approval(session.session_id, approval_id, body.decision)
+    if body.ttl_s and body.decision != "allow_always":
+        raise HTTPException(422, "ttl_s only applies to allow_always.")
+    try:
+        if body.decision == "allow_always":
+            ok = svc.resolve_approval(
+                session.session_id,
+                approval_id,
+                "allow_always",
+                ttl_s=float(body.ttl_s),
+                scope="" if body.ttl_s else "chat",
+                breadth="action",
+            )
+        else:
+            ok = svc.resolve_approval(session.session_id, approval_id, body.decision)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     if not ok:
         closer = getattr(svc, "close_stale_approval", None)
         if callable(closer) and await closer(session.session_id, approval_id):
             raise HTTPException(410, "This request expired and nothing ran.")
         raise HTTPException(404, "No such pending approval.")
-    return _json({"ok": True, "approval_id": approval_id, "decision": body.decision})
+    return _json(
+        {
+            "ok": True,
+            "approval_id": approval_id,
+            "decision": body.decision,
+            "timed_s": body.ttl_s or None,
+        }
+    )
 
 
 @router.post("/api/mobile/app/lead/voice-note", operation_id="mobile_lead_voice_note")
@@ -732,7 +765,7 @@ async def phone_voice_note(
     language: str = Query("", max_length=8),
 ) -> JSONResponse:
     """A recorded note (16 kHz int16 mono PCM body) transcribed and sent as text."""
-    _general_routes_denied()
+    _require_lead_chat(device)
     if sample_rate != 16_000:
         raise HTTPException(422, "Voice notes need 16 kHz audio.")
     pcm = await request.body()
@@ -773,6 +806,35 @@ def _voice_note_stt() -> Any:
         return _restore_stt(_pipeline())
     except Exception:  # noqa: BLE001 — a headless host has no recognizer
         return None
+
+
+# ------------------------------------------------------------------ speak
+
+
+class SpeakBody(BaseModel):
+    text: str = Field(min_length=1, max_length=4_000)
+    # The answer's language ("de", "en", ...); "" detects it from the text.
+    language: str = Field(default="", max_length=16)
+
+
+@router.post("/api/mobile/app/speak", operation_id="mobile_speak")
+async def phone_speak(
+    request: Request,
+    body: SpeakBody,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> Response:
+    """Speak a stretch of text with the person's own voice settings.
+
+    The same engine the desktop's read-aloud button uses: the configured TTS
+    provider (crossed to a family that has a key, with its fallback), returned
+    as ``audio/wav`` for the phone's speaker.
+    """
+    _require_lead_chat(device)
+    from .provider_routes import ReadAloudBody, tts_read_aloud
+
+    return await tts_read_aloud(
+        ReadAloudBody(text=body.text, language=body.language), request
+    )
 
 
 # ------------------------------------------------------------------- push

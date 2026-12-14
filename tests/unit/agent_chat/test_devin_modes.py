@@ -415,8 +415,11 @@ async def test_a_devin_card_offers_only_what_can_reach_devin(
         service._ask("thread", "turn-1", "call-1", name, args, "do it")
     )
     async with asyncio.timeout(5):
-        # The approval store has no event to await in this fake-driven test.
-        while not service._approvals:  # noqa: ASYNC110
+        # _approvals fills before _emit lands the card; wait for the event itself.
+        while not any(
+            event["kind"] == "approval_required"
+            for event in service.store.list_events("thread")
+        ):
             await asyncio.sleep(0.01)
     [card] = [
         event["payload"]

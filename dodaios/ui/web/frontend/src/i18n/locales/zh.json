@@ -12108,6 +12108,12 @@
       "device_expires": "访问有效期至 {date}"
     },
     "app": {
+      "chat": "聊天",
+      "listen": "朗读",
+      "always_30m": "30 分钟",
+      "always_1h": "1 小时",
+      "always_chat": "本聊天",
+      "speak_failed": "语音播放失败。",
       "title": "助手",
       "pairing_title": "配对此手机",
       "pairing_body": "在电脑上打开 设置 → 手机 并扫描二维码，或在此输入配对码。",

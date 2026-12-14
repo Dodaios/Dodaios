@@ -12108,6 +12108,12 @@
       "device_expires": "Acceso hasta {date}"
     },
     "app": {
+      "chat": "Chat",
+      "listen": "Escuchar",
+      "always_30m": "30 min",
+      "always_1h": "1 hora",
+      "always_chat": "Este chat",
+      "speak_failed": "No se pudo reproducir la voz.",
       "title": "Asistente",
       "pairing_title": "Emparejar este teléfono",
       "pairing_body": "En el ordenador, abre Ajustes → Teléfono y escanea el código, o escríbelo aquí.",

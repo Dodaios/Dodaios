@@ -223,3 +223,18 @@ async def test_tp08_dedupe_is_per_device_and_revision(paired: MobileDevices) -> 
     assert await notifier.push(tag="needs-a", title="t", body="b", revision="r1") == 2
     assert await notifier.push(tag="needs-a", title="t", body="b", revision="r1") == 0
     assert await notifier.push(tag="needs-a", title="t", body="b", revision="r2") == 2
+
+
+@pytest.mark.asyncio
+async def test_an_open_phone_gets_no_push(paired: MobileDevices) -> None:
+    """Presence: a phone that just called is looking at the same state."""
+    sender = _Sender()
+    notifier = MobilePushNotifier(devices=paired, sender=sender)
+    one = paired.devices()[0]
+    paired.note_presence(one.id)
+    sent = await notifier.push(tag="needs-y", title="t", body="b")
+    assert sent == 1
+    assert [e for e, _ in sender.sent] == ["https://push.test/two"]
+    # Once the window passes the quiet phone hears again.
+    paired._presence[one.id] = 0.0  # noqa: SLF001
+    assert await notifier.push(tag="needs-z", title="t", body="b") == 2

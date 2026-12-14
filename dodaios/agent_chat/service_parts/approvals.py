@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -13,6 +14,10 @@ if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
 else:
     _HostBase = object
+
+#: The longest a timed "allow always" may run (the phone offers 30m/1h/chat;
+#: a day is the ceiling so a typo cannot wave a tool through for a week).
+_TIMED_ALWAYS_MAX_S: float = 24 * 3600.0
 
 
 def _as_shown_only(card: dict[str, Any]) -> dict[str, Any]:
@@ -58,16 +63,12 @@ class ApprovalsMixin(_HostBase):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.
             return "allow"
-        if self._saved_rules_may_answer(session_id, name, args):
-            # The same tool call asked again after a restart answers on the card
-            # the person already sees (_hold_unanswered_approvals).
-            if self._narrow_allows(session_id, name, args):
-                # The person's own narrow rule from an earlier card covers this call.
-                return "allow"
-            if name in self._tool_always.get(session_id, ()):
-                return "allow"
-            if self._standing_rule_allows(session_id, name, args):
-                return "allow"
+        if self._saved_rules_may_answer(session_id, name, args) and self._rule_allows(
+            session_id, name, args
+        ):
+            # A rule the person saved earlier answers instead of a new card:
+            # their own narrow rule, a standing "always", or a timed grant.
+            return "allow"
         held = self._unanswered.pop((session_id, turn_id, call_id), "") if call_id else ""
         approval_id = held if held and held not in self._approvals else uuid.uuid4().hex
         loop = asyncio.get_running_loop()
@@ -115,6 +116,7 @@ class ApprovalsMixin(_HostBase):
             _clear_acp_options(self, approval_id)
             edits = self._approval_edits.pop(approval_id, None)
             choice = self._approval_choice.pop(approval_id, None)
+            timed_s = self._approval_timed.pop(approval_id, 0.0)
             feedback = self._approval_feedback.pop(approval_id, "")
             if feedback and call_id:
                 self._deny_feedback[(session_id, call_id)] = feedback
@@ -174,6 +176,7 @@ class ApprovalsMixin(_HostBase):
                     "approval_id": approval_id,
                     "decision": decision,
                     **({"scope": choice[0]} if decision == "allow_always" and choice else {}),
+                    **({"timed_s": int(timed_s)} if timed_s else {}),
                     **({"edited": changed} if changed else {}),
                     # The plan that is built, whole: the timeline shows it in
                     # place of the agent's own (``edited`` clips long texts).
@@ -273,6 +276,7 @@ class ApprovalsMixin(_HostBase):
         feedback: str = "",
         edits: dict[str, Any] | None = None,
         review: PlanReview | None = None,
+        ttl_s: float = 0.0,
     ) -> bool:
         """Answer an open card. ``scope``/``breadth`` say where an "Always allow"
         lives (the card's rule editor), ``narrow`` how far a chat rule reaches;
@@ -299,6 +303,9 @@ class ApprovalsMixin(_HostBase):
         if narrow and scope != "chat":
             raise ValueError("a narrow rule lives in this chat")
         deferred = self.deferred_approvals.session_of(approval_id) == session_id
+        decision = self._apply_timed_grant(
+            approval_id, session_id, deferred, decision, ttl_s
+        )
         feedback_limit = 2000
         if review is not None:
             item = self.deferred_approvals.get(approval_id) if deferred else None
@@ -661,6 +668,81 @@ class ApprovalsMixin(_HostBase):
         except Exception:  # noqa: BLE001 — no match: the card asks as usual
             _s.log.warning("agent chat: narrow rule check failed for %s", name, exc_info=True)
             return False
+
+    # -------------------------------------------------------- timed grants
+
+    def _apply_timed_grant(
+        self,
+        approval_id: str,
+        session_id: str,
+        deferred: bool,
+        decision: str,
+        ttl_s: float,
+    ) -> str:
+        """Validate a timed "always" and record the grant; returns the decision.
+
+        The grant, not a standing rule, answers the same tool until it expires:
+        this card itself only runs once, so its decision becomes a plain allow.
+        """
+        if not ttl_s:
+            return decision
+        if decision != "allow_always":
+            raise ValueError("a timed grant only rides on allow_always")
+        if not 0 < ttl_s <= _TIMED_ALWAYS_MAX_S:
+            raise ValueError(f"ttl_s must be between 1 and {int(_TIMED_ALWAYS_MAX_S)}")
+        tool_name = self._timed_grant_tool(approval_id, session_id, deferred)
+        if tool_name:
+            self._grant_timed(session_id, tool_name, ttl_s)
+            if not deferred:
+                self._approval_timed[approval_id] = ttl_s
+            return "allow"
+        return decision
+
+    def _rule_allows(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Any saved rule — narrow, standing or timed — that covers this call."""
+        return (
+            self._narrow_allows(session_id, name, args)
+            or name in self._tool_always.get(session_id, ())
+            or self._broad_rules_allow(session_id, name, args)
+        )
+
+    def _broad_rules_allow(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Standing and timed "always" rules that answer without a new card."""
+        return self._timed_allows(session_id, name) or self._standing_rule_allows(
+            session_id, name, args
+        )
+
+    def _timed_grant_tool(self, approval_id: str, session_id: str, deferred: bool) -> str:
+        """The tool a timed grant covers, from the card's recorded call."""
+        if deferred:
+            item = self.deferred_approvals.get(approval_id)
+            return str(getattr(item, "name", "") or "")
+        call = self._approval_call.get(approval_id)
+        return str(call[0]) if call else ""
+
+    def _timed_allows(self, session_id: str, name: str) -> bool:
+        """Whether a timed "allow always" still covers this tool in this chat."""
+        rules = self._timed_always.get(session_id)
+        if not rules:
+            return False
+        from dodaios.agent_chat.approval_bridge import _bare
+
+        now = time.time()
+        live = [r for r in rules if float(r.get("expires_at") or 0) > now]
+        if len(live) != len(rules):
+            rules[:] = live
+        return any(str(r.get("tool") or "") == _bare(name) for r in live)
+
+    def _grant_timed(self, session_id: str, name: str, ttl_s: float) -> None:
+        """Remember "this tool, until the clock runs out" for one chat."""
+        from dodaios.agent_chat.approval_bridge import _bare
+
+        tool = _bare(name)
+        rules = self._timed_always.setdefault(session_id, [])
+        kept = [r for r in rules if str(r.get("tool") or "") != tool]
+        if len(kept) != len(rules):
+            rules[:] = kept
+        rules.append({"tool": tool, "expires_at": time.time() + ttl_s})
 
     async def save_approval_rule(
         self,

@@ -16,8 +16,11 @@ import {
   type FieldError,
   type MobileApi,
   type Receipt,
+  type Timeline,
   Unpaired,
 } from "./api";
+import { blobToPcm16k, canRecord, startRecording, type Recorder } from "./audio";
+import { renderRows } from "./rows";
 import { language, t } from "./strings";
 
 const POLL_ACTIVE_MS = 3000;
@@ -41,11 +44,12 @@ interface Draft {
 }
 
 interface State {
-  screen: "pairing" | "inbox" | "question" | "approval" | "receipt";
+  screen: "pairing" | "inbox" | "question" | "approval" | "receipt" | "chat";
   assistant: string;
   pushKey: string;
   pushOn: boolean;
   devicePolicy: string;
+  canChat: boolean;
   page: DecisionPage | null;
   detail: Decision | null;
   draft: Draft;
@@ -55,6 +59,9 @@ interface State {
   busy: string;
   note: string;
   lastRefresh: number;
+  timeline: Timeline | null;
+  recording: Recorder | null;
+  lastSeq: number;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -86,6 +93,7 @@ export class PhoneApp {
     pushKey: "",
     pushOn: false,
     devicePolicy: "",
+    canChat: false,
     page: null,
     detail: null,
     draft: { picks: new Map(), texts: new Map() },
@@ -95,9 +103,16 @@ export class PhoneApp {
     busy: "",
     note: "",
     lastRefresh: 0,
+    timeline: null,
+    recording: null,
+    lastSeq: -1,
   };
   private timer: number | null = null;
   private readonly now: () => number;
+  /** Row id → text of the last painted timeline, for the listen button. */
+  private readonly chatTexts = new Map<string, string>();
+  private audio: HTMLAudioElement | null = null;
+  private audioUrl: string | null = null;
 
   constructor(private readonly options: AppOptions) {
     this.now = options.now ?? (() => Date.now());
@@ -176,6 +191,7 @@ export class PhoneApp {
       this.state.pushKey = me.push_key;
       this.state.pushOn = me.push_subscribed;
       this.state.devicePolicy = me.device.policy || "";
+      this.state.canChat = (me.device.capabilities ?? []).includes("lead.chat");
       document.title = me.assistant_name || document.title;
     } catch (cause) {
       if (cause instanceof Unpaired) {
@@ -198,6 +214,7 @@ export class PhoneApp {
         <button type="button" class="icon-btn" data-action="menu" aria-label="${t("menu")}">···</button>
       </header>
       <div class="menu" data-menu hidden>
+        ${this.state.canChat && this.state.screen !== "chat" ? `<button type="button" class="menu-item" data-action="open-chat">${t("chat")}</button>` : ""}
         <button type="button" class="menu-item" data-action="toggle-push">${this.state.pushOn ? t("notifications_off") : t("notifications_on")}</button>
         <button type="button" class="menu-item is-danger" data-action="unpair">${t("unpair")}</button>
       </div>`;
@@ -417,9 +434,175 @@ export class PhoneApp {
       <footer class="composer"><button type="button" class="btn btn-primary" data-action="back-inbox">${t("back_to_inbox")}</button></footer>`;
   }
 
+  // ------------------------------------------------------------------ chat
+
+  private openChat(): void {
+    this.state.screen = "chat";
+    this.renderChat();
+    void this.refreshChat(true);
+  }
+
+  private renderChat(): void {
+    this.options.root.innerHTML = `
+      ${this.header(this.state.assistant || t("title"))}
+      <p class="status" data-status>${this.escape(this.chatStatusLine())}</p>
+      <main class="timeline-wrap"><ul class="timeline" data-timeline></ul></main>
+      ${this.state.note ? `<p class="note is-error" role="alert" data-note>${this.escape(this.state.note)}</p>` : ""}
+      <form class="composer" data-form="send">
+        <textarea name="text" rows="1" placeholder="${t("placeholder")}" aria-label="${t("placeholder")}"></textarea>
+        ${canRecord() ? `<button type="button" class="icon-btn ${this.state.recording ? "is-recording" : ""}" data-action="record" aria-label="${this.state.recording ? t("stop") : t("record")}">${this.state.recording ? "■" : "●"}</button>` : ""}
+        <button type="submit" class="btn btn-primary" data-send>${t("send")}</button>
+      </form>`;
+    this.paintTimeline(true);
+  }
+
+  private chatStatusLine(): string {
+    const timeline = this.state.timeline;
+    if (this.state.busy === "transcribing") return t("transcribing");
+    if (this.state.recording) return t("recording");
+    if (!timeline) return t("loading");
+    if (timeline.pending_approvals.length) return t("approvals_waiting", { count: timeline.pending_approvals.length });
+    if (timeline.waiting) return t("needs_you");
+    if (timeline.running) return t("running");
+    return "";
+  }
+
+  private paintTimeline(force = false): void {
+    const list = el<"ul">(this.options.root, "[data-timeline]");
+    const status = el<"p">(this.options.root, "[data-status]");
+    if (status) status.textContent = this.chatStatusLine();
+    const timeline = this.state.timeline;
+    if (!list || !timeline) return;
+    if (!force && timeline.last_seq === this.state.lastSeq) return;
+    const wrap = list.parentElement;
+    const atBottom = !wrap || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80;
+    this.chatTexts.clear();
+    for (const row of timeline.rows) this.chatTexts.set(row.id, row.text);
+    list.innerHTML = renderRows(timeline.rows, t, this.now(), language());
+    this.state.lastSeq = timeline.last_seq;
+    if (atBottom && wrap) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  private async refreshChat(immediate = false): Promise<void> {
+    if (this.state.screen !== "chat") return;
+    this.stopPolling();
+    if (immediate || this.state.timeline === null) {
+      try {
+        this.state.timeline = await this.options.api.lead();
+        if (this.state.note === t("load_failed") || this.state.note === t("offline")) {
+          this.state.note = "";
+        }
+        this.paintTimeline();
+      } catch (cause) {
+        if (cause instanceof Unpaired) {
+          this.state.note = t("unpaired");
+          this.renderPairing();
+          return;
+        }
+        this.setNote(t("offline"));
+      }
+    }
+    if (document.visibilityState === "hidden") return;
+    const active = Boolean(this.state.timeline?.running || this.state.timeline?.waiting);
+    this.timer = window.setTimeout(
+      () => void this.refreshChat(true),
+      active ? POLL_ACTIVE_MS : POLL_IDLE_MS,
+    );
+  }
+
+  private async sendTyped(form: HTMLFormElement): Promise<void> {
+    const area = form.elements.namedItem("text") as HTMLTextAreaElement | null;
+    const text = (area?.value ?? "").trim();
+    if (!text || this.state.busy) return;
+    this.state.busy = "sending";
+    const button = el<"button">(form, "[data-send]");
+    if (button) button.disabled = true;
+    try {
+      await this.options.api.sendMessage(text);
+      if (area) area.value = "";
+      this.setNote("");
+      await this.refreshChat(true);
+    } catch (cause) {
+      this.setNote(
+        cause instanceof Unpaired
+          ? t("unpaired")
+          : cause instanceof ApiError
+            ? cause.message
+            : t("send_failed"),
+      );
+    } finally {
+      this.state.busy = "";
+      if (button) button.disabled = false;
+    }
+  }
+
+  private async decideApproval(
+    approvalId: string,
+    decision: "allow" | "deny" | "allow_always",
+    ttlS = 0,
+  ): Promise<void> {
+    try {
+      await this.options.api.decide(approvalId, decision, ttlS);
+    } catch (cause) {
+      this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
+    }
+    await this.refreshChat(true);
+  }
+
+  private async speakRow(rowId: string): Promise<void> {
+    const text = this.chatTexts.get(rowId);
+    if (!text || this.state.busy === "speaking") return;
+    this.state.busy = "speaking";
+    this.setNote("");
+    try {
+      const blob = await this.options.api.speak(text.slice(0, 4000));
+      if (this.audioUrl) URL.revokeObjectURL(this.audioUrl);
+      this.audioUrl = URL.createObjectURL(blob);
+      this.audio ??= new Audio();
+      this.audio.src = this.audioUrl;
+      await this.audio.play();
+    } catch {
+      this.setNote(t("speak_failed"));
+    } finally {
+      this.state.busy = "";
+    }
+  }
+
+  private async toggleRecording(): Promise<void> {
+    if (this.state.recording) {
+      const recorder = this.state.recording;
+      this.state.recording = null;
+      this.state.busy = "transcribing";
+      this.renderChat();
+      try {
+        const blob = await recorder.stop();
+        const pcm = await blobToPcm16k(blob);
+        await this.options.api.voiceNote(pcm, language());
+        this.setNote("");
+      } catch (cause) {
+        this.setNote(cause instanceof ApiError ? cause.message : t("voice_failed"));
+      } finally {
+        this.state.busy = "";
+        this.renderChat();
+        await this.refreshChat(true);
+      }
+      return;
+    }
+    try {
+      this.state.recording = await startRecording();
+      this.renderChat();
+    } catch {
+      this.setNote(t("microphone_denied"));
+    }
+  }
+
   // ------------------------------------------------------------ polling
 
   async refresh(immediate = false): Promise<void> {
+    if (this.state.screen === "chat") {
+      await this.refreshChat(immediate);
+      return;
+    }
     if (this.state.screen === "pairing" || this.state.screen === "receipt") return;
     this.stopPolling();
     if (immediate || this.state.page === null) {
@@ -466,7 +649,8 @@ export class PhoneApp {
       note.textContent = text;
       note.hidden = !text;
     } else if (text && this.state.screen !== "pairing") {
-      this.renderInbox();
+      if (this.state.screen === "chat") this.renderChat();
+      else this.renderInbox();
     }
   }
 
@@ -481,6 +665,8 @@ export class PhoneApp {
       if (code) void this.pair(code);
     } else if (form.dataset.form === "answers") {
       void this.submitAnswers();
+    } else if (form.dataset.form === "send") {
+      void this.sendTyped(form);
     }
   }
 
@@ -638,10 +824,25 @@ export class PhoneApp {
 
   private onClick(event: Event): void {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-action],[data-approve]",
+      "[data-action],[data-approve],[data-speak]",
     );
     if (!target) {
       // Option picks are handled by onChange; nothing else to do here.
+      return;
+    }
+    if (target.dataset.speak) {
+      void this.speakRow(target.dataset.speak);
+      return;
+    }
+    if (target.dataset.approve !== undefined) {
+      const raw = target.dataset.decision;
+      const decision =
+        raw === "deny" ? "deny" : raw === "allow_always" ? "allow_always" : "allow";
+      void this.decideApproval(
+        target.dataset.approve,
+        decision,
+        Number(target.dataset.ttl ?? 0) || 0,
+      );
       return;
     }
     const decision = target.dataset.decision;
@@ -653,6 +854,12 @@ export class PhoneApp {
     switch (target.dataset.action) {
       case "open":
         if (id) void this.openDecision(id);
+        break;
+      case "open-chat":
+        this.openChat();
+        break;
+      case "record":
+        void this.toggleRecording();
         break;
       case "back":
       case "back-inbox":
@@ -731,7 +938,8 @@ export class PhoneApp {
         this.state.pushOn = true;
       }
       this.setNote("");
-      this.renderInbox();
+      if (this.state.screen === "chat") this.renderChat();
+      else this.renderInbox();
     } catch (cause) {
       this.setNote(cause instanceof ApiError ? cause.message : t("notifications_unavailable"));
     }

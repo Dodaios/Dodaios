@@ -140,7 +140,20 @@ button, input, textarea { font: inherit; color: inherit; }
 .card-name { color: var(--fg-2); text-transform: none; letter-spacing: 0; }
 .card-text { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .card-hint, .card-decided { margin: 8px 0 0; font-size: 0.85rem; color: var(--muted); }
-.card-actions { display: flex; gap: 8px; margin-top: 12px; }
+.card-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.card-actions-always { margin-top: 6px; }
+.card-actions-always .btn { padding: 6px 10px; font-size: 0.8rem; }
+.speak-btn {
+  align-self: flex-start;
+  margin: 2px 0 0 4px;
+  padding: 2px 8px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.speak-btn:active { color: var(--accent); }
 
 /* Composer */
 .composer {

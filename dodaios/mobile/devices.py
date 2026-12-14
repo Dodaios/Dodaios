@@ -33,6 +33,9 @@ MAX_FAILED_ATTEMPTS = 20
 #: Codes are typeable: no 0/O or 1/I, upper case only.
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _CODE_LENGTH = 10
+#: A phone that called within this window counts as open: the app is polling,
+#: so a lock-screen push would only repeat what the screen already shows.
+PRESENCE_TTL_S = 45.0
 #: Marks a phone token apart from the control key and session tokens (not a secret).
 _TOKEN_PREFIX = "mdt_"  # noqa: S105 — a format marker, not a credential
 #: The only grant version this build enforces. Anything else has no decision
@@ -40,6 +43,11 @@ _TOKEN_PREFIX = "mdt_"  # noqa: S105 — a format marker, not a credential
 POLICY_VERSION = "mobile_decisions_v1"
 #: What a V1 grant may do. Fixed at redeem time; a phone cannot widen it.
 DECISION_CAPABILITIES = ("decisions.read", "decisions.respond", "operations.read")
+#: The companion-chat grant: lead timeline, messages, voice notes, card
+#: approvals and read-aloud. New pairings carry it; records paired before it
+#: existed keep decisions only until they pair again.
+LEAD_CAPABILITIES = ("lead.chat",)
+GRANTED_CAPABILITIES = DECISION_CAPABILITIES + LEAD_CAPABILITIES
 #: Seven days absolute, one day idle (spec A-02 / NFR-04).
 GRANT_TTL_S = 7 * 24 * 3600.0
 GRANT_IDLE_S = 24 * 3600.0
@@ -88,6 +96,10 @@ class PairedDevice(BaseModel):
         """Whether decision routes may trust this credential at all."""
         return self.is_restricted()
 
+    def has_lead_chat(self) -> bool:
+        """Whether this phone may open the companion chat (its own grant)."""
+        return "lead.chat" in (self.capabilities or [])
+
     def public(self) -> dict[str, Any]:
         """What the settings page shows: never the digest, never the endpoint."""
         return {
@@ -97,6 +109,7 @@ class PairedDevice(BaseModel):
             "last_seen_at": self.last_seen_at,
             "push": self.push is not None,
             "policy": self.policy_version if self.is_restricted() else "legacy",
+            "capabilities": list(self.capabilities),
             "session_count": len(self.session_ids),
             "expires_at": self.expires_at or None,
         }
@@ -128,6 +141,8 @@ class MobileDevices:
         # code -> (monotonic expiry, enrolled session snapshot)
         self._codes: dict[str, tuple[float, tuple[str, ...]]] = {}
         self._failed = 0
+        # device id -> monotonic time of the last authenticated call
+        self._presence: dict[str, float] = {}
 
     # ------------------------------------------------------------ storage
 
@@ -223,7 +238,7 @@ class MobileDevices:
                 last_seen_at=issued_at,
                 user_agent=(user_agent or "")[:300],
                 policy_version=POLICY_VERSION,
-                capabilities=list(DECISION_CAPABILITIES),
+                capabilities=list(GRANTED_CAPABILITIES),
                 session_ids=list(sessions),
                 credential_epoch=1,
                 issued_at=issued_at,
@@ -328,6 +343,30 @@ class MobileDevices:
     def push_targets(self) -> list[PairedDevice]:
         return [d for d in self.devices() if d.push is not None]
 
+    # ---------------------------------------------------------- presence
+
+    def note_presence(self, device_id: str) -> None:
+        """Mark a phone as open. Every authenticated call counts: the app polls.
+
+        Process-local on purpose — presence is a hint for "don't buzz the
+        pocket of someone already looking", never authority, so it does not
+        survive a restart (and a restart means every app reloads anyway).
+        """
+        with self._lock:
+            now = time.monotonic()
+            self._presence[device_id] = now
+            if len(self._presence) > 64:
+                cutoff = now - PRESENCE_TTL_S
+                for key, seen in list(self._presence.items()):
+                    if seen < cutoff:
+                        self._presence.pop(key, None)
+
+    def is_present(self, device_id: str) -> bool:
+        """Whether the phone called within ``PRESENCE_TTL_S`` (still open)."""
+        with self._lock:
+            seen = self._presence.get(device_id)
+            return seen is not None and time.monotonic() - seen < PRESENCE_TTL_S
+
 
 _DEVICES: MobileDevices | None = None
 _DEVICES_LOCK = threading.Lock()
@@ -360,9 +399,12 @@ def device_token_valid(token: str | None) -> bool:
 __all__ = [
     "CODE_TTL_S",
     "DECISION_CAPABILITIES",
+    "GRANTED_CAPABILITIES",
     "GRANT_IDLE_S",
     "GRANT_TTL_S",
     "MAX_SESSION_IDS",
+    "LEAD_CAPABILITIES",
+    "PRESENCE_TTL_S",
     "MobileDevices",
     "POLICY_VERSION",
     "PairedDevice",

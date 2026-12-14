@@ -58,7 +58,13 @@ export interface Timeline {
 }
 
 export interface Me {
-  device: { id: string; name: string; push: boolean; policy?: string };
+  device: {
+    id: string;
+    name: string;
+    push: boolean;
+    policy?: string;
+    capabilities?: string[];
+  };
   assistant_name: string;
   push_key: string;
   push_subscribed: boolean;
@@ -247,11 +253,32 @@ export class MobileApi {
     });
   }
 
-  decide(approvalId: string, decision: "allow" | "deny"): Promise<{ ok: boolean }> {
+  decide(
+    approvalId: string,
+    decision: "allow" | "deny" | "allow_always",
+    ttlS = 0,
+  ): Promise<{ ok: boolean; timed_s?: number | null }> {
     return this.send(`/api/mobile/app/lead/approvals/${encodeURIComponent(approvalId)}`, {
       method: "POST",
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({ decision, ttl_s: ttlS }),
     });
+  }
+
+  /** Synthesized speech for `text` as a WAV blob (the desktop's own voice). */
+  async speak(text: string, language = ""): Promise<Blob> {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    const legacyToken = this.token;
+    if (legacyToken) headers.set("Authorization", `Bearer ${legacyToken}`);
+    const response = await this.fetchImpl("/api/mobile/app/speak", {
+      method: "POST",
+      headers,
+      credentials: "same-origin",
+      body: JSON.stringify({ text, language }),
+    });
+    if (!response.ok) {
+      throw new ApiError(response.status, `speak ${response.status}`);
+    }
+    return response.blob();
   }
 
   voiceNote(pcm: ArrayBuffer, language: string): Promise<{ text: string }> {

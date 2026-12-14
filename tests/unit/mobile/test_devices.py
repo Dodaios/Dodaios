@@ -106,7 +106,7 @@ def test_redeem_binds_the_code_session_snapshot_into_a_restricted_grant(
     assert device.policy_version == mod.POLICY_VERSION
     assert device.session_ids == ["s1", "s2"]
     assert device.credential_epoch == 1
-    assert set(device.capabilities) == set(mod.DECISION_CAPABILITIES)
+    assert set(device.capabilities) == set(mod.GRANTED_CAPABILITIES)
     assert device.issued_at > 0 and device.expires_at == pytest.approx(
         device.issued_at + mod.GRANT_TTL_S
     )
@@ -192,3 +192,19 @@ def test_a_phone_cannot_widen_its_own_grant(store: MobileDevices) -> None:
     renamed = store.rename(device.id, "New name")
     assert renamed.session_ids == ["s1"]
     assert renamed.policy_version == mod.POLICY_VERSION
+
+
+def test_presence_marks_an_open_phone_and_expires(store: MobileDevices) -> None:
+    device, _token = store.redeem(store.issue_code()["code"], "Phone")
+    assert not store.is_present(device.id)
+    store.note_presence(device.id)
+    assert store.is_present(device.id)
+    # An expiry in the past reads as gone; presence is a hint, not a record.
+    store._presence[device.id] = 0.0  # noqa: SLF001
+    assert not store.is_present(device.id)
+
+
+def test_new_pairings_carry_the_lead_chat_grant(store: MobileDevices) -> None:
+    device, _token = store.redeem(store.issue_code()["code"], "Phone")
+    assert device.has_lead_chat()
+    assert "lead.chat" in device.public()["capabilities"]

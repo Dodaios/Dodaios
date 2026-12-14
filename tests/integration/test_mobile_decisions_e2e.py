@@ -204,6 +204,18 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _strip_lead_grant(journey) -> None:
+    """Rewrite the paired record without ``lead.chat``: decisions only."""
+    import json as _json
+
+    data = _json.loads(journey.devices.path.read_text(encoding="utf-8"))
+    data["devices"][0]["capabilities"] = [
+        "decisions.read", "decisions.respond", "operations.read"
+    ]
+    journey.devices.path.write_text(_json.dumps(data), encoding="utf-8")
+    devices_mod.set_devices(devices_mod.MobileDevices(journey.devices.path))
+
+
 def _decision(journey, token: str, decision_id: str) -> dict:
     response = journey.phone.get(f"/api/mobile/app/decisions/{decision_id}", headers=_auth(token))
     assert response.status_code == 200, response.text
@@ -216,6 +228,7 @@ def test_composite_decision_journey(journey) -> None:
     sessions = journey.desktop.get("/api/mobile/sessions").json()["sessions"]
     assert {s["id"] for s in sessions} == {LEAD, OTHER}
     token, device = _pair(journey, session_ids=[LEAD])
+    _strip_lead_grant(journey)
 
     # AC-03/AC-14: a needs-input push is generic and session-scoped.
     journey.devices.set_push(
