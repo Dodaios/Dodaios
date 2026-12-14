@@ -552,10 +552,12 @@ def sync_local_main(ctx: Ctx, sha: str, *, merged_branch: str = "") -> tuple[boo
     managed_tip = str(reg.get("managed_tip") or "")
     tracked_branches = list(reg.get("branches") or [])
     if managed_tip or (merged_branch and merged_branch in tracked_branches):
-        ctx.git("fetch", "--quiet", "origin", base)
+        if ctx.git("fetch", "--quiet", "origin", base).returncode:
+            return False, "Could not fetch the merged main. Local previews are untouched."
         res = local_main.sync_local_main(
             ctx.cwd,
             remote="origin",
+            merged_sha=sha,
             drop_branches={merged_branch} if merged_branch else set(),
             check_github=True,
             runner=_make_local_main_runner(ctx),

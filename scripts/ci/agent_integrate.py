@@ -1345,9 +1345,10 @@ def plan(repo: str, max_updates: int, now: datetime | None = None) -> dict[str, 
             continue
         git("fetch", "--quiet", "origin", branch, check=False)
         behind = git("merge-base", "--is-ancestor", main_sha, sha, check=False).returncode != 0
+        head_runs = gate_runs(repo, sha)
         runs = [
             run
-            for run in gate_runs(repo, sha)
+            for run in head_runs
             if run.get("head_sha") == sha
             and any(
                 link.get("number") == number and (link.get("head") or {}).get("sha") == sha
@@ -1355,6 +1356,12 @@ def plan(repo: str, max_updates: int, now: datetime | None = None) -> dict[str, 
             )
         ]
         state, run_id = run_state(runs)
+        proof = None
+        if state == "missing" and not head_runs:
+            # A PR run can attach to the test merge instead of the head.
+            proof = pr_checks.inspect_pr(_read, repo, number, sha)
+            if proof.state == "green":
+                state = "success"
         mergeable = pr.get("mergeable") or ""
         action = decide(
             mergeable,
@@ -1369,7 +1376,7 @@ def plan(repo: str, max_updates: int, now: datetime | None = None) -> dict[str, 
             # Updates, approvals and reruns go on; nothing else lands.
             action, note = "frozen", merge_freeze.describe(freeze)
         if action == "merge":
-            result = pr_checks.inspect_pr(_read, repo, number, sha)
+            result = proof or pr_checks.inspect_pr(_read, repo, number, sha)
             if result.state != "green":
                 action, note, state = "wait", result.reason, "unverified"
         if action == "merge" and queued is None:

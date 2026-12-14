@@ -317,3 +317,11 @@ def test_additive_preview_preserves_live_settings_and_refuses_overlap(env_repo):
     conflict = _commit_file(wt, path, "changed upstream", "edit baseline")
     assert not local_main.integrate_branch("agent/preview", wt, expected_head=conflict).ok
     assert settings.read_bytes() == original
+    assert not local_main.sync_local_main(wt, merged_sha=conflict).ok
+    squash = _commit_file(pusher, "feature.txt", "tested change", "squash")
+    _git(pusher, "push", "-q", "origin", "main")
+    _git(main, "fetch", "-q", "origin", "main")
+    synced = local_main.sync_local_main(wt, merged_sha=squash, drop_branches={"agent/preview"})
+    assert synced.ok and not synced.active_branches
+    assert _git(main, "merge-base", "--is-ancestor", squash, "main").returncode == 0
+    assert settings.read_bytes() == original and settings.stat().st_mtime_ns == stamp

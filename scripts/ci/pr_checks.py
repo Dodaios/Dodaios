@@ -169,7 +169,11 @@ def _evaluate(
                 # The aggregate is published separately from Analyze, often
                 # before the last language finishes uploading its results.
                 links = item.get("pull_requests") or []
-                if item["started_at"] >= runs[CODEQL]["created_at"] and any(
+                scan = runs[CODEQL]
+                since = (
+                    scan["run_started_at"] if scan.get("run_attempt", 1) > 1 else scan["created_at"]
+                )
+                if item["started_at"] >= since and any(
                     p["number"] == number and p["head"]["sha"] == head for p in links
                 ):
                     aggregate = True

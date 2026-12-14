@@ -396,6 +396,7 @@ def sync_local_main(
     *,
     remote: str = "origin",
     drop_branches: set[str] | None = None,
+    merged_sha: str = "",
     include_branch: str | None = None,
     check_github: bool = False,
     force: bool = False,
@@ -408,6 +409,10 @@ def sync_local_main(
             return LocalMainResult(
                 ok=False,
                 message="Local main is locked by another landing command; retry shortly.",
+            )
+        if merged_sha:
+            return _sync_merged(
+                repo_dir, common_dir, remote, merged_sha, drop_branches or set(), runner
             )
         return _sync_local_main_unlocked(
             repo_dir,
@@ -476,6 +481,48 @@ def _check_main_worktree(
             f"({', '.join(dirty[:3])}); left untouched."
         )
     return main_wt, None
+
+
+def _sync_merged(
+    repo_dir: Path,
+    common_dir: Path | None,
+    remote: str,
+    merged_sha: str,
+    drop: set[str],
+    runner: Runner,
+) -> LocalMainResult:
+    """Bring in the squash commit without resetting the checkout or replaying moving branches."""
+    upstream = _rev_parse(repo_dir, f"refs/remotes/{remote}/main", runner)
+    if not _is_ancestor(repo_dir, merged_sha, upstream, runner):
+        return LocalMainResult(False, f"{remote}/main does not yet include {merged_sha[:12]}.")
+    main_wt, err = _check_main_worktree(repo_dir, runner, preserve=(upstream,))
+    if main_wt is None:
+        return LocalMainResult(False, err or "Local main unavailable.")
+    reg = load_registry(common_dir)
+    original = _rev_parse(main_wt, "HEAD", runner)
+    path = main_wt / SETTINGS_BASELINE
+    before = path.read_bytes() if _preserved_settings(main_wt, (upstream,), runner) else None
+    ok, conflicts, tip = _merge_branch_into_main(main_wt, f"{remote}/main", upstream, runner)
+    if not ok:
+        return LocalMainResult(False, f"Upstream merge failed: {tip}", conflicts=conflicts)
+    if before is not None and before != path.read_bytes():
+        return LocalMainResult(False, "Settings changed during sync. Verify local main again.")
+    if not _is_ancestor(main_wt, merged_sha, tip, runner):
+        return LocalMainResult(False, "Local main is still missing the squash commit.")
+    active = [b for b in reg["branches"] if b not in drop]
+    heads = {k: v for k, v in dict(reg.get("heads") or {}).items() if k in active}
+    save_registry(
+        common_dir,
+        {
+            "base_sha": upstream,
+            "branches": active,
+            "heads": heads,
+            "managed_tip": tip if reg["managed_tip"] == original else "",
+        },
+    )
+    return LocalMainResult(
+        True, f"Synced {remote}/main through {upstream[:12]}.", main_sha=tip, active_branches=active
+    )
 
 
 def _evidence_path(repo_dir: Path, branch: str, runner: Runner) -> Path:

@@ -221,3 +221,11 @@ def test_wait_polls_registration_without_dispatch_and_stops_on_red_or_timeout():
         sleep=sleeps.append,
     )
     assert result.state == "pending" and sum(sleeps) == 20
+
+
+def test_previous_codeql_attempt_cannot_cover_a_rerun():
+    gh = Github()
+    gh.runs[1].update(run_attempt=2, run_started_at="2026-01-04")
+    assert gh.observe().state == "pending"
+    gh.jobs[-1]["started_at"] = "2026-01-05"
+    assert gh.observe().state == "green"

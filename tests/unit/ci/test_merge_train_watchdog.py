@@ -392,6 +392,10 @@ def test_train_needs_approval_for_this_pr_and_revision(monkeypatch):
     run["pull_requests"][0]["number"] = 8
     assert entries()[0]["action"] == "wait"
     run["pull_requests"][0]["number"] = 7
+    # When no head run exists, the shared proof can see the PR test merge.
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_integrate, "gate_runs", lambda *args: [])
+        assert entries()[0]["action"] == "merge"
     status["statuses"][0]["state"] = "pending"
     assert not entries()
     status["statuses"][0]["state"] = "success"
