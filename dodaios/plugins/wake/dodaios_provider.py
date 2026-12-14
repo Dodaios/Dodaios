@@ -15,6 +15,7 @@ import numpy as np
 
 from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE, PRODUCTION_WAKE_THRESHOLD
 from dodaios.core.wake_model import read_wake_model
+from dodaios.plugins.wake.playback_reference import PlaybackReference
 
 if TYPE_CHECKING:
     from dodaios.core.protocols import AudioChunk
@@ -113,6 +114,7 @@ class Detector:
     """One second of audio, evaluated every 60 ms with two-hit confirmation."""
 
     def __init__(self, threshold: float = PRODUCTION_WAKE_THRESHOLD) -> None:
+        self.reference: PlaybackReference | None = None
         self.output_active: Callable[[], bool] | None = None
         self.threshold = threshold
         data = read_wake_model()
@@ -125,6 +127,7 @@ class Detector:
         self.pending = b""
         self.last_score = 0.0
         self.unvoiced_windows = 0
+        self.echo_windows = 0
         self.playback_windows = 0
         self._hold_samples = 0
 
@@ -134,6 +137,9 @@ class Detector:
         score = predict(features(pcm), self.params)
         if score >= self.threshold and not _has_voicing(pcm):
             self.unvoiced_windows += 1
+            return 0.0
+        if score >= self.threshold and self.reference and self.reference.matches(pcm):
+            self.echo_windows += 1
             return 0.0
         # Only probe plausible, faint matches. During playback require
         # sustained voicing 12 dB above the usual floor. Hold across the
@@ -169,8 +175,14 @@ class DodaiosWakeProvider:
     _keywords = supported_keywords
 
     def __init__(
-        self, *, activation_threshold: float = PRODUCTION_WAKE_THRESHOLD, cooldown_s: float = 2.0
+        self,
+        *,
+        activation_threshold: float = PRODUCTION_WAKE_THRESHOLD,
+        cooldown_s: float = 2.0,
+        compare_output: bool = False,
     ) -> None:
+        self._compare_output = compare_output and sys.platform in ("win32", "linux")
+        self._echo_windows = 0
         self._threshold = activation_threshold
         self._cooldown_s = cooldown_s
         self._model: Detector | None = None
@@ -197,6 +209,7 @@ class DodaiosWakeProvider:
             "frames": self._frames,
             "max_score": self._peak,
             "triggers": self._triggers,
+            "echo_windows": self._echo_windows,
             "playback_windows": self._playback_windows,
             "unvoiced_windows": self._unvoiced_windows,
         }
@@ -209,21 +222,31 @@ class DodaiosWakeProvider:
         model = copy(self._model)
         model.reset()
         model.output_active = _output_active
-        async for chunk in chunks:
-            before = model.unvoiced_windows
-            playback_before = model.playback_windows
-            scores = await asyncio.to_thread(model.feed, chunk.pcm)
-            self._unvoiced_windows += model.unvoiced_windows - before
-            self._playback_windows += model.playback_windows - playback_before
-            for score in scores:
-                self._publish_score(score)
-                self._frames += 1
-                self._peak = max(score, self._peak)
-                now = time.monotonic()
-                if score >= self._threshold and now - self._last_trigger >= self._cooldown_s:
-                    self._last_trigger = now
-                    self._triggers += 1
-                    yield DEFAULT_WAKE_PHRASE
+        if self._compare_output:
+            model.reference = PlaybackReference()
+        try:
+            async for chunk in chunks:
+                if model.reference:
+                    model.reference.touch()
+                echo_before = model.echo_windows
+                before = model.unvoiced_windows
+                playback_before = model.playback_windows
+                scores = await asyncio.to_thread(model.feed, chunk.pcm)
+                self._echo_windows += model.echo_windows - echo_before
+                self._unvoiced_windows += model.unvoiced_windows - before
+                self._playback_windows += model.playback_windows - playback_before
+                for score in scores:
+                    self._publish_score(score)
+                    self._frames += 1
+                    self._peak = max(score, self._peak)
+                    now = time.monotonic()
+                    if score >= self._threshold and now - self._last_trigger >= self._cooldown_s:
+                        self._last_trigger = now
+                        self._triggers += 1
+                        yield DEFAULT_WAKE_PHRASE
+        finally:
+            if model.reference:
+                model.reference.close()
 
     async def stream(self) -> AsyncIterator[float]:
         """Observe current confidence without opening a second microphone."""
