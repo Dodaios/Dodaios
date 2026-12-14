@@ -22,6 +22,7 @@ export interface LiveProfileValue {
   subscription_voice?: string;
   subscription_backend_model?: string;
   subscription_reasoning_effort?: string;
+  subscription_speed?: "standard" | "fast";
   model: string;
   voice: string;
   backend_model: string;
@@ -40,6 +41,7 @@ export interface LiveProfileState {
   subscription?: {
     account_id: string;
     account_connected: boolean;
+    fast_status?: "confirmed" | "not_applied" | "unconfirmed";
     /** What the last call start proved: "ready", "unavailable" or "unverified". */
     voice_status: string;
     /** Why voice is unavailable: "voice_not_offered" or "access_denied". */
@@ -141,7 +143,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     queryKey: subscription ? ["live-options", authMode, accountId] : ["live-options"],
     queryFn: ({ signal }) =>
       read<{
-        models: { id: string; label: string; efforts?: string[]; default_effort?: string }[];
+        models: { id: string; label: string; efforts?: string[]; fast_available?: boolean; default_effort?: string }[];
         voices: string[];
         efforts: string[];
       }>(subscription
@@ -188,6 +190,12 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const reasoningEffort = value ? (subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort) : "";
   const models = options.data?.models ?? [];
   const selectedModel = models.find((model) => model.id === backendModel);
+  const speed = value?.subscription_speed ?? "standard";
+  const fastModel = backendModel.startsWith("auto:") ? backendModel.split("+")[1] : backendModel;
+  const fastAvailable = credentialReady && !options.isError &&
+    models.some((model) => model.id === fastModel && model.fast_available);
+  const fastStatus = !dirty && ready && profile.data?.subscription?.account_id === accountId
+    ? profile.data.subscription.fast_status : undefined;
   const efforts = subscription && selectedModel?.efforts
     ? ["", ...selectedModel.efforts.filter(Boolean)]
     : options.data?.efforts ?? ["", reasoningEffort];
@@ -417,6 +425,30 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
             />
           }
         />
+        {subscription && (
+          <SettingsRow
+            title={t("live.reasoning_speed")}
+            description={options.isLoading ? t("live.loading") : fastAvailable
+              ? t("live.fast_usage") : t("live.fast_unavailable")}
+            status={speed === "fast" && fastAvailable && (
+              <span role="status">{fastStatus === "confirmed" ? t("live.fast_confirmed")
+                : fastStatus === "not_applied" ? t("live.fast_not_applied")
+                : t("live.fast_unconfirmed")}</span>
+            )}
+            control={
+              <Segmented<"standard" | "fast">
+                label={t("live.reasoning_speed")}
+                value={speed}
+                disabled={saving}
+                options={[
+                  { value: "standard", label: t("live.speed_standard") },
+                  { value: "fast", label: t("live.speed_fast"), disabled: !fastAvailable },
+                ]}
+                onChange={(subscription_speed) => choose({ subscription_speed })}
+              />
+            }
+          />
+        )}
         <SettingsRow
           title={t("live.reasoning")}
           control={

@@ -11,11 +11,12 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from dodaios.core.http_pool import HttpClientPool
 from dodaios.core.protocols import BrainDelta, BrainRequest
+from dodaios.live import subscription_voice_status as voice_status
 from dodaios.live.subscription_auth import SubscriptionAuthError, SubscriptionCredentials
 
 _BASE_URL = "https://chatgpt.com/backend-api/codex"
@@ -230,6 +231,7 @@ class SubscriptionReasoning:
         self._pool = http_pool or HttpClientPool(timeout_s=60.0)
         self._session_id = session_id or str(uuid4())
         self._model_efforts: dict[str, tuple[str, ...]] = {}
+        self._priority_models: set[str] | None = None
         self._catalog_slugs: frozenset[str] = frozenset()
 
     def _headers(self, credentials: SubscriptionCredentials) -> dict[str, str]:
@@ -296,6 +298,11 @@ class SubscriptionReasoning:
                     value = row.get(source)
                     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
                         model[target] = value
+                tiers = row.get("service_tiers")
+                if isinstance(tiers, list) and any(
+                    isinstance(tier, dict) and tier.get("id") == "priority" for tier in tiers
+                ):
+                    model["fast_available"] = True
                 levels = row.get("supported_reasoning_levels")
                 if isinstance(levels, list):
                     efforts: list[str] = []
@@ -317,6 +324,7 @@ class SubscriptionReasoning:
                 ):
                     model["default_effort"] = default
                 models.append(model)
+            self._priority_models = {m["id"] for m in models if m.get("fast_available")}
             self._model_efforts = model_efforts
             return models
         raise _failure(401)
@@ -329,6 +337,7 @@ class SubscriptionReasoning:
         instructions: str,
         tools: list[dict[str, Any]],
         reasoning_effort: str = "",
+        voice_speed: Literal["standard", "fast"] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         import httpx
 
@@ -340,6 +349,14 @@ class SubscriptionReasoning:
             raise _invalid_request("Subscription reasoning accepts only Dodaios function tools.")
         if reasoning_effort and not _SAFE_EFFORT.fullmatch(reasoning_effort):
             raise _invalid_request("The subscription thinking effort is invalid.")
+        if voice_speed is not None:
+            voice_status.clear_speed()
+        fast = voice_speed == "fast"
+        if fast and self._priority_models is None:
+            try:
+                await self.list_models()
+            except SubscriptionReasoningError:
+                log.info("Voice speed catalog unavailable, using standard subscription routing.")
         if reasoning_effort in {"none", "minimal"}:
             reasoning_effort = await self._lightest_effort(model, reasoning_effort)
         if reasoning_effort and reasoning_effort not in _KNOWN_EFFORTS:
@@ -371,6 +388,8 @@ class SubscriptionReasoning:
             "include": ["reasoning.encrypted_content"],
             "reasoning": reasoning,
         }
+        if fast and self._priority_models and model in self._priority_models:
+            body["service_tier"] = "priority"
         for attempt in range(2):
             credentials = await self._credentials(force_refresh=bool(attempt))
             try:
@@ -397,6 +416,13 @@ class SubscriptionReasoning:
                             )
                         raise failure
                     async for event in self._events(response):
+                        if fast and event.get("type") == "response.completed":
+                            voice_status.record_speed(
+                                voice_status.identity(credentials.account_id, credentials.plan),
+                                model,
+                                requested="service_tier" in body,
+                                actual=event.get("response", {}).get("service_tier"),
+                            )
                         yield event
                     return
             except httpx.HTTPError as exc:

@@ -133,8 +133,8 @@ it("applies a new thinking model at once when Live is already set up", async () 
   client.clear();
 });
 
-function subscriptionSetup({ accountMode = "subscription", catalogFails = false, modelEfforts, selectedAuthMode }: {
-  accountMode?: string; catalogFails?: boolean; modelEfforts?: string[]; selectedAuthMode?: LiveAuthMode;
+function subscriptionSetup({ fast = false, accountMode = "subscription", catalogFails = false, modelEfforts, selectedAuthMode }: {
+  fast?: boolean; accountMode?: string; catalogFails?: boolean; modelEfforts?: string[]; selectedAuthMode?: LiveAuthMode;
 } = {}) {
   let saved: LiveProfileValue = {
     auth_mode: "api_key", model: "gpt-live-1", voice: "gleam", backend_model: "api-model",
@@ -156,7 +156,7 @@ function subscriptionSetup({ accountMode = "subscription", catalogFails = false,
     }] }) };
     if (path.includes("auth_mode=chatgpt_subscription")) return {
       ok: !catalogFails, status: catalogFails ? 503 : 200,
-      json: async () => ({ models: [{ id: "subscription-model", label: "Subscription model", efforts: modelEfforts }], voices: ["cove"], efforts: ["medium"] }),
+      json: async () => ({ models: [{ id: "subscription-model", label: "Subscription model", fast_available: fast, efforts: modelEfforts }], voices: ["cove"], efforts: ["medium"] }),
     };
     if (path.endsWith("options")) return { ok: true, json: async () => ({
       models: [{ id: "api-model", label: "API model" }], voices: ["gleam"], efforts: ["high"],
@@ -220,6 +220,8 @@ it("saves subscription voice without an API key and preserves the complete API s
   expect(screen.queryByRole("option", { name: /API model/ })).toBeNull();
   fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
   await waitFor(() => expect(writes).toHaveLength(1));
+  expect(screen.getByText("live.fast_unavailable")).toBeTruthy();
+  expect((screen.getByRole("radio", { name: "live.speed_fast" }) as HTMLButtonElement).disabled).toBe(true);
   expect(writes[0]).toMatchObject({
     auth_mode: "chatgpt_subscription", subscription_backend_model: "subscription-model",
     subscription_voice: "cove", subscription_reasoning_effort: "medium",
@@ -361,5 +363,33 @@ it("refreshes subscription accounts and profile when jarvis:subscription-changed
   await waitFor(() =>
     expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(false),
   );
+  client.clear();
+});
+
+it("saves Fast and Standard independently of model, effort and API access", async () => {
+  const { client, writes } = subscriptionSetup({ fast: true });
+  await selectSubscription();
+  await screen.findByText("live.subscription_connected");
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "live.thinking_model" }) as HTMLButtonElement).disabled).toBe(false));
+  const radio = (name: string) => screen.getByRole("radio", { name });
+  expect(radio("live.speed_standard").getAttribute("aria-checked")).toBe("true");
+  expect((radio("live.speed_fast") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("combobox", { name: "live.thinking_model" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Subscription model/ }));
+  await screen.findByText("live.saved");
+  fireEvent.click(radio("live.speed_fast"));
+  await screen.findByText("live.fast_unconfirmed");
+  await waitFor(() => expect(writes[1]).toMatchObject({
+    auth_mode: "chatgpt_subscription", subscription_speed: "fast",
+    subscription_backend_model: "subscription-model", subscription_reasoning_effort: "medium",
+  }));
+  await screen.findByText("live.saved");
+  client.setQueryData(["live-profile"], {
+    active: true, profile: writes[1],
+    subscription: { account_id: "codex:default", account_connected: true, fast_status: "not_applied" },
+  });
+  await screen.findByText("live.fast_not_applied");
+  fireEvent.click(radio("live.speed_standard"));
+  await waitFor(() => expect(writes[2]?.subscription_speed).toBe("standard"));
   client.clear();
 });
