@@ -433,4 +433,53 @@ describe("useComposerDictation", () => {
     expect(sentModes()).toEqual(["start"]);
     expect(a.result.current.dictating).toBe(true);
   });
+
+  it("streams live committed and interim words straight into the box and replaces cleanly on finish", () => {
+    const { box, setValue } = makeBox("f");
+    const { result } = renderHook(() => useComposerDictation(setValue));
+    act(() => result.current.start());
+
+    act(() => useEventStore.getState().updateDictationLive("", "Hello, I"));
+    expect(box.text).toBe("f Hello, I");
+    expect(result.current.liveCommitted).toBe("");
+    expect(result.current.liveInterim).toBe("Hello, I");
+
+    act(() => useEventStore.getState().updateDictationLive("Hello, I", "would like"));
+    expect(box.text).toBe("f Hello, I would like");
+    expect(result.current.liveCommitted).toBe("Hello, I");
+    expect(result.current.liveInterim).toBe("would like");
+
+    act(() => result.current.stop());
+    finish("Hello, I would like help fixing bugs.", "text");
+    expect(box.text).toBe("f Hello, I would like help fixing bugs.");
+    expect(result.current.liveInterim).toBe("");
+  });
+
+  it("cancel sends mode cancel and restores the exact pre-dictation text", () => {
+    const { box, setValue } = makeBox("f");
+    const { result } = renderHook(() => useComposerDictation(setValue));
+    act(() => result.current.start());
+
+    act(() => useEventStore.getState().updateDictationLive("Hello", "world"));
+    expect(box.text).toBe("f Hello world");
+
+    act(() => result.current.cancel());
+    expect(sentModes()).toEqual(["start", "cancel"]);
+    expect(box.text).toBe("f");
+    expect(result.current.dictating).toBe(false);
+    expect(useEventStore.getState().dictationPhase).toBe("idle");
+  });
+
+  it("restores pre-dictation text if cancelled externally (e.g. via Dodaios Bar X)", () => {
+    const { box, setValue } = makeBox("existing");
+    const { result } = renderHook(() => useComposerDictation(setValue));
+    act(() => result.current.start());
+
+    act(() => useEventStore.getState().updateDictationLive("", "spoken words"));
+    expect(box.text).toBe("existing spoken words");
+
+    finish("", "cancelled");
+    expect(box.text).toBe("existing");
+    expect(result.current.dictating).toBe(false);
+  });
 });

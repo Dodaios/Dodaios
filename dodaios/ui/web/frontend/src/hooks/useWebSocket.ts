@@ -883,6 +883,10 @@ interface DictationTranscriptPayload {
   target?: string;
   /** Set when the backend waits to hear what this window did with the text. */
   delivery_id?: string;
+  /** Stable words agreed upon so far during live streaming. */
+  committed_text?: string;
+  /** Provisional trailing words currently being spoken. */
+  interim_text?: string;
 }
 
 /** What this window did with a dictation routed into the app. */
@@ -944,9 +948,22 @@ function failOpenDictation(): void {
  *    vanishes without a word (see lib/dictationTarget.ts).
  */
 function routeDictationTranscript(payload: DictationTranscriptPayload): void {
-  if (payload.is_final !== true) return;
   const text = typeof payload.text === "string" ? payload.text : "";
   const store = useEventStore.getState();
+  if (payload.is_final !== true) {
+    if (store.dictationOwner !== null && store.dictationPhase === "recording") {
+      const committed =
+        typeof payload.committed_text === "string" ? payload.committed_text : "";
+      const interim =
+        typeof payload.interim_text === "string" ? payload.interim_text : "";
+      if (committed || interim) {
+        store.updateDictationLive(committed, interim);
+      } else if (text.trim()) {
+        store.updateDictationLive("", text.trim());
+      }
+    }
+    return;
+  }
   if (store.dictationOwner !== null && store.dictationPhase !== "idle") {
     if (text.trim()) store.finishDictation(text, "text");
     return;

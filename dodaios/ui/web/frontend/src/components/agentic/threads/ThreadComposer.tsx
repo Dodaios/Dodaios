@@ -4,7 +4,7 @@ import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip"
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
 import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
@@ -576,7 +576,9 @@ export function ThreadComposer({
     frameRef,
     onFocusDraft: () => { dictationOwner = threadKey; },
   });
-  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || allNamed.length > 0;
+  const liveInterim = dictation.dictating ? dictation.liveInterim : "";
+  const interimAtEnd = liveInterim.length > 0 && value.endsWith(liveInterim);
+  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || allNamed.length > 0 || interimAtEnd;
   // While a thread or chat file is dragged over the box, the backdrop also draws its text:
   // a drop point is measured against it.
   const mirrored = ink || mentionDrag;
@@ -765,6 +767,11 @@ export function ThreadComposer({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (typeahead.onKeyDown(event)) return;
+    if (event.key === "Escape" && dictation.dictating) {
+      event.preventDefault();
+      dictation.cancel();
+      return;
+    }
     // Backspace right after a named thread takes the whole name, as one piece.
     const box = event.currentTarget;
     if (event.key === "Backspace" && box.selectionStart === box.selectionEnd) {
@@ -835,7 +842,14 @@ export function ThreadComposer({
       {mirrored && <div ref={magicRef} aria-hidden data-testid="thread-composer-magic"
         className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground",
           !ink && "text-transparent")}>
-        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />{"​"}
+        {interimAtEnd ? (
+          <>
+            <MagicWordText text={value.slice(0, value.length - liveInterim.length)} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />
+            <span className="text-muted-foreground" data-testid="dictation-interim">{liveInterim}</span>
+          </>
+        ) : (
+          <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />
+        )}{"​"}
       </div>}
       {dropCaret && <span aria-hidden data-testid="thread-mention-caret"
         className="pointer-events-none absolute z-10 w-0.5 rounded-full bg-accent"
@@ -855,46 +869,68 @@ export function ThreadComposer({
           ink && "relative text-transparent caret-foreground")} />
       </div>
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1">
-        {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
-        <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
-        <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
-          lockedProvider={working && activeSessionId ? draft.provider : null}
-          lockedHint={t("ide_threads.hint_turn_running")}
-          handoverFrom={started && activeSessionId && !working ? draft.provider : null}
-          subagentModel={subagentModel}
-          onOpen={() => chat.getState().refreshCatalog()}
-          onPick={(nextProvider, model) => {
-            if (started && activeSessionId && !working && nextProvider !== draft.provider) {
-              void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
-            } else {
-              void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
-            }
-          }} />
-        <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
-          onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
-        <AccessPicker provider={provider} draft={draft} separated
-          onPick={(permissionMode) => void (draft.permissionMode === "plan"
-            ? chat.getState().setDraft({ buildMode: permissionMode })
-            : pick({ permissionMode }))}
-          onPlan={(on) => void chat.getState().setPlan(on)} />
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {!dictation.dictating && !dictation.finishing && handover}
-          <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
-            onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} disabled={dictation.micHeld}
-            startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
-          {working && !canSend
-            ? <button type="button" aria-label={t("ide_threads.stop_agent")} title={t("ide_threads.stop")} data-testid="thread-stop"
-              onClick={() => { setPaused(true); void chat.getState().cancel("thread-stop-button"); }}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Square className="h-3 w-3 fill-current" />
-            </button>
-            : <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
-              data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-            </button>}
-        </div>
+        {dictation.dictating || dictation.finishing ? (
+          <>
+            <DictationBar
+              dictating={dictation.dictating}
+              transcribing={dictation.finishing}
+              sendQueued={dictation.sendQueued}
+              onStop={dictation.stop}
+              onCancel={dictation.cancel}
+              stopLabel={t("chats_view.dictation_stop")}
+            />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
+                data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
+            <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
+            <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
+              lockedProvider={working && activeSessionId ? draft.provider : null}
+              lockedHint={t("ide_threads.hint_turn_running")}
+              handoverFrom={started && activeSessionId && !working ? draft.provider : null}
+              subagentModel={subagentModel}
+              onOpen={() => chat.getState().refreshCatalog()}
+              onPick={(nextProvider, model) => {
+                if (started && activeSessionId && !working && nextProvider !== draft.provider) {
+                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
+                } else {
+                  void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
+                }
+              }} />
+            <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
+              onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
+            <AccessPicker provider={provider} draft={draft} separated
+              onPick={(permissionMode) => void (draft.permissionMode === "plan"
+                ? chat.getState().setDraft({ buildMode: permissionMode })
+                : pick({ permissionMode }))}
+              onPlan={(on) => void chat.getState().setPlan(on)} />
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {handover}
+              <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
+                onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} onCancel={dictation.cancel} disabled={dictation.micHeld}
+                startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
+              {working && !canSend
+                ? <button type="button" aria-label={t("ide_threads.stop_agent")} title={t("ide_threads.stop")} data-testid="thread-stop"
+                  onClick={() => { setPaused(true); void chat.getState().cancel("thread-stop-button"); }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Square className="h-3 w-3 fill-current" />
+                </button>
+                : <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
+                  data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>}
+            </div>
+          </>
+        )}
       </div>
       </div>
     </div>

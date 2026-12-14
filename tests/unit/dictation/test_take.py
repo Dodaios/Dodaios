@@ -1097,3 +1097,58 @@ async def test_a_recognizer_that_timed_out_is_not_the_one_tried_again(
     assert calls == ["slow", "busy"]
     assert result.text == ""
     assert result.lost_audio_s > 0
+
+
+def test_split_stable_prefix_uses_local_agreement() -> None:
+    assert take_module._split_stable_prefix("", "Hello, I") == ("", "Hello, I")
+    assert take_module._split_stable_prefix("Hello, I", "Hello, I would like") == (
+        "Hello, I",
+        "would like",
+    )
+    assert take_module._split_stable_prefix(
+        "Hello, I would like", "Hello, I would like, help fixing"
+    ) == ("Hello, I would like,", "help fixing")
+
+
+@pytest.mark.asyncio
+async def test_take_streams_live_partials_on_device(speech_by_loudness: None) -> None:
+    """Interactive dictation emits (committed, interim) live while speaking."""
+    partials: list[tuple[str, str]] = []
+    recognizer = _Scripted("Hello, I", "Hello, I would like", "Hello, I would like")
+    take = Take(
+        [Recognizer("local", recognizer, on_device=True)],
+        on_partial=lambda c, i: partials.append((c, i)),
+    )
+
+    take.feed(_speech(0.5))
+    await asyncio.sleep(0.05)
+    take.feed(_speech(0.5))
+    await asyncio.sleep(0.05)
+
+    result = await take.finish()
+    assert result.text == "Hello, I would like"
+    assert len(partials) >= 2
+    assert partials[0] == ("", "Hello, I")
+    assert partials[1] == ("Hello, I", "would like")
+
+
+@pytest.mark.asyncio
+async def test_take_streams_live_partials_for_cloud_recognizer(
+    speech_by_loudness: None,
+) -> None:
+    """Cloud recognizers also stream live partials during interactive dictation."""
+    partials: list[tuple[str, str]] = []
+    recognizer = _Scripted("Hello world", "Hello world how are you", "Hello world how are you")
+    take = Take(
+        [Recognizer("cloud", recognizer, on_device=False)],
+        on_partial=lambda c, i: partials.append((c, i)),
+    )
+
+    take.feed(_speech(1.0))
+    await asyncio.sleep(0.05)
+    take.feed(_speech(1.0))
+    await asyncio.sleep(0.05)
+
+    result = await take.finish()
+    assert result.text == "Hello world how are you"
+    assert partials == [("", "Hello world"), ("Hello world", "how are you")]

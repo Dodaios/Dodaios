@@ -38,14 +38,13 @@ _METER_FLOOR_RMS = 0.00025
 _METER_CEILING_RMS = 0.25
 _METER_LOG_SPAN = math.log(_METER_CEILING_RMS / _METER_FLOOR_RMS)
 _METER_CURVE = 1.15
-# Display squelch: mapped levels below this render as dead zero. Breaths, chair
-# creaks and room murmur that sneak past the adaptive gate land in this band and
-# used to keep the bars twitching while the user was silent. Real speech — even
-# on a quiet laptop mic (~0.004 RMS → ~0.28 mapped) — sits well above it.
-_DISPLAY_SQUELCH = 0.10
+# Display squelch: mapped levels below this render as dead zero. Kept low enough
+# that soft speech and opening syllables deflect immediately on frame 0 while
+# quiet room murmur stays flat.
+_DISPLAY_SQUELCH = 0.08
 # Once the input is squelched, snap the decaying envelope straight to zero below
 # this remainder instead of letting an invisible tail keep the bars animating.
-_RELEASE_SNAP = 0.04
+_RELEASE_SNAP = 0.03
 
 
 class LevelNormalizer:
@@ -91,9 +90,9 @@ class LevelNormalizer:
         # fast release that bridges syllable gaps, and a hard snap to zero so
         # silence reads as silence immediately instead of a ~300 ms wiggle-out.
         if raw > self._smoothed:
-            self._smoothed = 0.15 * self._smoothed + 0.85 * raw
+            self._smoothed = 0.10 * self._smoothed + 0.90 * raw
         else:
-            self._smoothed = 0.45 * self._smoothed + 0.55 * raw
+            self._smoothed = 0.40 * self._smoothed + 0.60 * raw
             if raw == 0.0 and self._smoothed < _RELEASE_SNAP:
                 self._smoothed = 0.0
         return self._smoothed
