@@ -9,7 +9,7 @@ the only way to see whether its pyobjc frameworks loaded (BUG-222).
 Headless startup deliberately leaves the optional browser idle. The probe
 requests installation through the same authenticated API as the product UI.
 
-Each boot also calls the tools a chat draws and writes with (whiteboard,
+The first boot also calls the tools a chat draws and writes with (whiteboard,
 document) over the MCP surface a chat's coding CLI uses, and the run first
 feeds the secret-store guard hook the file and shell calls Claude Code hands
 it (#1879).
@@ -33,6 +33,7 @@ import socket
 import subprocess
 import sys
 import time
+import tomllib
 import traceback
 from pathlib import Path
 
@@ -333,7 +334,7 @@ def capture_frame(port: int, key: str, output: Path) -> dict:
     raise TimeoutError("Frozen browser did not produce a frame within 60 seconds")
 
 
-def check_setup(port: int, key: str) -> dict:
+def check_setup(port: int, key: str, *, restart: bool = False) -> dict:
     """Verify the fixed identity, bundled detector and a real settings write.
 
     Use the wizard's current activation API. A fresh test profile must never
@@ -347,6 +348,8 @@ def check_setup(port: int, key: str) -> dict:
         raise RuntimeError("Frozen setup reported the wrong wake detector.")
     if wake.get("wake_available") is not True or wake.get("enabled") is not False:
         raise RuntimeError("Expected the bundled detector with wake listening off.")
+    if restart:
+        return {"setup_identity": identity["resolved"], "wake_disabled_restored": True}
     saved = request_json(
         port, "/api/settings/wake-word/activation", key, method="POST", body={"enabled": False}
     )
@@ -355,13 +358,23 @@ def check_setup(port: int, key: str) -> dict:
     return {"setup_identity": identity["resolved"], "wake_disabled_saved": True}
 
 
+def check_saved_activation(profile: Path) -> None:
+    """The API default is also false, so require an explicit on-disk preference."""
+    config = tomllib.loads((profile / "jarvis.toml").read_text(encoding="utf-8-sig"))
+    if config.get("trigger", {}).get("wake_word_enabled") is not False:
+        raise RuntimeError("Frozen setup lost the saved wake preference.")
+
+
 def boot(
-    executable: Path, profile: Path, output: Path, key: str, timeout: float, *, tools: bool = True
+    executable: Path, profile: Path, output: Path, key: str, timeout: float,
+    *, restart: bool = False,
 ) -> dict:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env = isolated_env(profile, port, key)
+    if restart:
+        check_saved_activation(profile)
     started = time.monotonic()
     report: dict = {"browser_install_requested": False}
     with output.with_suffix(".log").open("w", encoding="utf-8") as log:
@@ -387,10 +400,10 @@ def boot(
                             raise RuntimeError("Frozen probe reached the wrong app instance")
                         report["healthy_seconds"] = round(time.monotonic() - started, 3)
                     if "healthy_seconds" in report and "setup_identity" not in report:
-                        report.update(check_setup(port, key))
+                        report.update(check_setup(port, key, restart=restart))
                     if "permissions" not in report and "healthy_seconds" in report:
                         report["permissions"] = check_macos_permissions(port, key)
-                    if tools and "mcp_tools" not in report and "healthy_seconds" in report:
+                    if not restart and "mcp_tools" not in report and "healthy_seconds" in report:
                         # Asked again after a 503: the tools surface may come up later.
                         report.update(check_chat_tools(port, key))
                     status = request_json(port, "/api/society/browser/status", key)
@@ -527,8 +540,10 @@ def main() -> int:
             report["bare_start"] = check_bare_start_settles(executable, output / "bare-profile")
         for name in ("first-install", "restart"):
             # The tools once: the restart boot proves the browser comes back.
-            tools = name == "first-install"
-            row = boot(executable, profile, output / name, key, args.timeout, tools=tools)
+            row = boot(
+                executable, profile, output / name, key, args.timeout, restart=name == "restart"
+            )
+            check_saved_activation(profile)
             report["boots"].append({"name": name, **row})
         report["passed"] = True
         return 0

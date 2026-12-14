@@ -26,6 +26,7 @@ git() {
         *--quiet*) return "$BUNDLE_DIFF_EXIT" ;;
         *--name-only*) printf "$STAGED_PATHS" ;;
       esac ;;
+    write-tree) printf '%s\n' "$FAKE_TREE" ;;
     show-ref) return "$TAG_EXISTS" ;;
     show) printf '[project]\n' ;;
     checkout) : > checked-out ;;
@@ -127,6 +128,8 @@ def _exercise(
             "LAND_EXIT": "0",
             "ADMIT_EXIT": "0",
             "ANCESTOR_EXIT": "0",
+            "TREE": "a" * 40,
+            "FAKE_TREE": "a" * 40,
             "FAKE_SHA": _SHA,
             "RESUME_SHA": _SHA,
             "BASE_VERSION": "1.2.3",
@@ -373,14 +376,14 @@ def test_resume_names_the_version_commit_when_given_a_later_one(tmp_path):
 
 
 _TAG = "Tag the admitted release"
-_ADD = "git add -f -A -- dodaios/ui/web/dist"
+_ADD = "git add --chmod=-x -f -A -- dodaios/ui/web/dist"
 _COMMIT = "git commit -q -m chore(release): frontend bundle for v1.2.3"
 
 
 def test_tag_carries_a_bundle_commit_on_the_admitted_commit(tmp_path):
     result, commands = _exercise(
         tmp_path,
-        [_TAG],
+        ["Prepare the candidate tree", _TAG],
         job_id="tag",
         BUNDLE_DIFF_EXIT="1",
         STAGED_PATHS="dodaios/ui/web/dist/index.html\\n",
@@ -422,5 +425,46 @@ def test_bundle_job_builds_without_secrets():
     assert bundle["permissions"] == {"contents": "read"}
     assert "environment" not in bundle
     assert "secrets." not in yaml.safe_dump(bundle)
-    assert jobs["tag"]["needs"] == ["cut", "bundle"]
+    assert jobs["tag"]["needs"] == ["cut", "bundle", "installers"]
     assert "npm" not in yaml.safe_dump(jobs["tag"])
+
+
+def test_tag_refuses_a_different_tree(tmp_path):
+    result, commands = _exercise(tmp_path, [_TAG], FAKE_TREE="b" * 40)
+    assert result.returncode != 0
+    assert "Candidate tree changed" in result.stdout
+    assert not any(command.startswith(("git tag ", "git push ")) for command in commands)
+
+
+def test_every_desktop_target_checks_the_same_candidate_before_tagging():
+    jobs = _release_cut_jobs()
+    candidate = jobs["installers"]
+    assert candidate["needs"] == ["cut", "bundle"]
+    assert candidate["permissions"] == {"contents": "read"}
+    assert "environment" not in candidate and "secrets." not in yaml.safe_dump(candidate)
+    assert "if" not in jobs["tag"] and "if" not in candidate
+    assert not candidate.get("continue-on-error")
+    root = Path(__file__).resolve().parents[3]
+    desktop = yaml.safe_load((root / ".github/workflows/desktop-installers.yml").read_text("utf-8"))
+    publishers = desktop["jobs"]
+    assert candidate["strategy"]["matrix"]["include"] == [
+        {"runner": publishers["windows"]["runs-on"], "arch": "x64"},
+        {"runner": publishers["linux"]["runs-on"], "arch": "x86_64"},
+        *publishers["macos"]["strategy"]["matrix"]["include"],
+    ]
+    for job in (candidate, jobs["tag"]):
+        steps = job["steps"]
+        assert steps[0]["with"]["ref"] == "${{ needs.cut.outputs.sha }}"
+        downloads = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
+        assert len(downloads) == 1
+        assert downloads[0]["with"]["artifact-ids"] == "${{ needs.bundle.outputs.artifact }}"
+        assert downloads[0]["with"]["path"] == "dodaios/ui/web/dist"
+    runs = "\n".join(step.get("run", "") for step in candidate["steps"])
+    for script in ("windows/build.ps1", "linux/build.sh", "macos/build.sh"):
+        assert "packaging/" + script in runs
+    assert runs.index("git write-tree") < runs.index("install_locked.py")
+    assert "run_setup(" in runs and "check_frozen_browser.py" in runs
+    assert "smoke_desktop_package.sh" in runs
+    smoke = (root / "scripts/ci/smoke_desktop_package.sh").read_text("utf-8")
+    assert "hdiutil attach" in smoke and "--appimage-extract" in smoke
+    assert smoke.count("check_frozen_browser.py") == 2
