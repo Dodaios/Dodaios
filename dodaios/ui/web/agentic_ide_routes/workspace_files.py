@@ -753,6 +753,25 @@ async def grant_outside_file(
     return {"workspace_id": workspace_id, **opened}
 
 
+@router.get(
+    "/diagnostics/typescript",
+    summary="Project-aware TypeScript diagnostics for a workspace path",
+)
+async def get_typescript_diagnostics(
+    workspace_id: str = Query(..., min_length=1),
+    path: str = Query("", max_length=1000),
+) -> dict[str, object]:
+    """Run read-only ``tsc --noEmit`` against the nearest ``tsconfig.json`` in the workspace."""
+    folder = await _r._workspace_folder(workspace_id)
+    try:
+        report = await asyncio.to_thread(
+            _r.ts_diagnostics.run_typescript_diagnostics, folder, path
+        )
+    except ValueError as exc:
+        raise _r.HTTPException(status_code=400, detail=str(exc)) from None
+    return {"workspace_id": workspace_id, **report.to_dict()}
+
+
 @router.get("/recents", response_model=RecentsResponse, summary="Recently opened workspaces")
 async def get_recents() -> RecentsResponse:
     """Workspaces opened before, newest first, with their previous layout."""

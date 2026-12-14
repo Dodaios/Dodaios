@@ -261,3 +261,50 @@ def test_routes_report_git_errors_with_a_code(repo: Path) -> None:
         routes.push_branch(routes.FolderRequest(folder=str(repo)))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "no_remote"
+
+
+def test_stage_unstage_and_commit_staged_or_selected_paths(repo: Path) -> None:
+    from dodaios.ui.web import agentic_ide_git_routes as routes
+
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    (repo / "b.txt").write_text("b\n", encoding="utf-8")
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+
+    # Sensitive path is rejected by selective staging.
+    with pytest.raises(GitError) as exc_sec:
+        git_ops.stage_files(repo, [".env"])
+    assert exc_sec.value.code == "invalid"
+
+    # Selective stage & unstage via route.
+    staged = routes.stage_selected_paths(routes.PathsRequest(folder=str(repo), paths=["a.txt"]))
+    assert staged == {"ok": True, "paths": ["a.txt"]}
+
+    # Commit ONLY staged files leaves b.txt and .env untracked.
+    res = routes.commit_changes(
+        routes.CommitRequest(folder=str(repo), message="feat: only a", staged_only=True)
+    )
+    assert res["ok"] is True and res["commit"]
+    assert _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines() == ["a.txt"]
+
+    info = git_ops.inspect(repo).to_dict()
+    assert info["clean"] is False
+    assert info["has_untracked"] is True
+    assert "b.txt" in info["untracked_files"]
+
+    # Nothing staged now, untracked files remain -> error explicitly surfaces untracked files.
+    with pytest.raises(GitError) as exc_clean:
+        git_ops.commit_staged(repo, "feat: empty")
+    assert exc_clean.value.code == "clean"
+    assert "untracked" in str(exc_clean.value).lower()
+
+    # Selective commit by explicit paths commits only b.txt.
+    sha = git_ops.commit_staged(repo, "feat: only b", paths=["b.txt"])
+    assert sha
+    assert _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines() == ["b.txt"]
+
+    # Brief explicitly surfaces untracked count and clean=False while .env remains untracked.
+    summary = git_ops.brief(repo)
+    assert summary is not None
+    assert summary["untracked"] == 1
+    assert summary["clean"] is False
+

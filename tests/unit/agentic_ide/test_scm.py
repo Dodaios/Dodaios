@@ -341,3 +341,64 @@ def test_session_file_diff_reads_the_base_and_the_disk(repo: Path) -> None:
         scm.session_file_diff(repo, "../outside.txt", base)
     with pytest.raises(GitError):
         scm.session_file_diff(repo, "app.py", "not-a-commit")
+
+
+def test_selective_path_commit_leaves_other_staged_and_unstaged_intact(repo: Path) -> None:
+    (repo / "keep_staged.txt").write_text("staged\n", encoding="utf-8")
+    (repo / "pick_me.txt").write_text("picked\n", encoding="utf-8")
+    (repo / "leave_unstaged.txt").write_text("later\n", encoding="utf-8")
+    scm.stage(repo, ["keep_staged.txt"])
+
+    sha = scm.commit(repo, "feat: only picked", paths=["pick_me.txt"])
+    assert sha
+    committed = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert committed == ["pick_me.txt"]
+
+    status = scm.read_status(repo)
+    assert _letters(status.staged) == {"keep_staged.txt": "A"}
+    assert _letters(status.changes) == {"leave_unstaged.txt": "U"}
+    assert status.untracked_count == 1
+    assert status.untracked_files == ["leave_unstaged.txt"]
+    assert status.has_untracked is True
+    assert status.working_tree_clean is False
+
+    with pytest.raises(GitError) as exc:
+        scm.commit(repo, "bad combo", all_changes=True, paths=["keep_staged.txt"])
+    assert exc.value.code == "invalid"
+
+
+def test_status_surfaces_untracked_files_before_reporting_clean(repo: Path) -> None:
+    clean_status = scm.read_status(repo).to_dict()
+    assert clean_status["working_tree_clean"] is True
+    assert clean_status["has_untracked"] is False
+    assert clean_status["untracked_count"] == 0
+
+    (repo / "stray.txt").write_text("untracked\n", encoding="utf-8")
+    dirty_status = scm.read_status(repo).to_dict()
+    assert dirty_status["working_tree_clean"] is False
+    assert dirty_status["has_untracked"] is True
+    assert dirty_status["untracked_count"] == 1
+    assert dirty_status["untracked_files"] == ["stray.txt"]
+
+    with pytest.raises(GitError) as exc:
+        scm.commit(repo, "try commit with nothing staged")
+    assert exc.value.code == "clean"
+    assert "untracked" in str(exc.value).lower()
+
+
+def test_stage_blocks_sensitive_files_while_ignore_and_unstage_allow_them(repo: Path) -> None:
+    (repo / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+    (repo / "server.key").write_text("PRIVATE\n", encoding="utf-8")
+
+    for bad in [".env", "server.key", ".git/config", "../escape.txt"]:
+        with pytest.raises(GitError) as exc:
+            scm.stage(repo, [bad])
+        assert exc.value.code == "invalid"
+
+    # Unstaging and ignoring sensitive files remain possible so users can clean up.
+    _git(repo, "add", ".env")
+    scm.unstage(repo, [".env"])
+    assert ".env" not in {entry.path for entry in scm.read_status(repo).staged}
+    scm.ignore(repo, [".env"])
+    assert "/.env" in (repo / ".gitignore").read_text(encoding="utf-8")
+

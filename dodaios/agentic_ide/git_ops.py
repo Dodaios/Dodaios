@@ -36,6 +36,7 @@ from typing import Any, Literal
 
 from loguru import logger
 
+from dodaios.core.path_guards import PathGuardError, validate_repo_relative_path
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: The folder under the repository root that holds agent worktrees.
@@ -241,6 +242,7 @@ class RepoInfo:
     remote_branches: list[str] = field(default_factory=list)
     worktrees: list[Worktree] = field(default_factory=list)
     changes: list[Change] = field(default_factory=list)
+    untracked_files: list[str] = field(default_factory=list)
     suggested_branch: str = ""
     # Where :func:`prepare` would put a worktree for ``suggested_branch``.
     worktree_dir: str = ""
@@ -251,9 +253,15 @@ class RepoInfo:
     def dirty(self) -> bool:
         return bool(self.staged or self.unstaged or self.untracked or self.conflicted)
 
+    @property
+    def clean(self) -> bool:
+        return not self.dirty
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["dirty"] = self.dirty
+        data["clean"] = self.clean
+        data["has_untracked"] = self.untracked > 0
         return data
 
 
@@ -324,8 +332,11 @@ def _parse_status(text: str, info: RepoInfo) -> None:
                 info.changes.append(Change(path=path, index="U", worktree="U"))
         elif line.startswith("? "):
             info.untracked += 1
+            untracked_path = line[2:]
+            if len(info.untracked_files) < _MAX_CHANGES:
+                info.untracked_files.append(untracked_path)
             if len(info.changes) < _MAX_CHANGES:
-                info.changes.append(Change(path=line[2:], index="?", worktree="?"))
+                info.changes.append(Change(path=untracked_path, index="?", worktree="?"))
 
 
 def _parse_worktrees(text: str, current_root: Path) -> list[Worktree]:
@@ -493,6 +504,8 @@ def brief(folder: str | Path) -> dict[str, Any] | None:
         "ahead": info.ahead,
         "behind": info.behind,
         "changed_files": changed,
+        "untracked": info.untracked,
+        "clean": info.clean,
         "conflicted": info.conflicted,
         # A linked worktree keeps a ``.git`` FILE pointing at the shared repository.
         "worktree": (root / ".git").is_file(),
@@ -720,6 +733,86 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
 
 
 # ------------------------------------------------------------------- finish
+
+
+def _validate_paths(paths: list[str], *, allow_sensitive: bool = False) -> list[str]:
+    cleaned: list[str] = []
+    for raw in paths:
+        try:
+            cleaned.append(validate_repo_relative_path(raw, allow_sensitive=allow_sensitive))
+        except PathGuardError as exc:
+            raise GitError(str(exc), code="invalid") from exc
+    if not cleaned:
+        raise GitError("No files were named.", code="invalid")
+    return cleaned
+
+
+def stage_files(folder: str | Path, paths: list[str]) -> list[str]:
+    """Stage only the named repository-relative paths."""
+    path = _folder(folder)
+    root = repo_root(path)
+    if root is None:
+        raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    cleaned = _validate_paths(paths)
+    _ok(["add", "--all", "--", *cleaned], root, what="stage the selected changes")
+    return cleaned
+
+
+def unstage_files(folder: str | Path, paths: list[str]) -> list[str]:
+    """Unstage only the named repository-relative paths, preserving working-tree edits."""
+    path = _folder(folder)
+    root = repo_root(path)
+    if root is None:
+        raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    cleaned = _validate_paths(paths, allow_sensitive=True)
+    has_head = _run(["rev-parse", "--verify", "--quiet", "HEAD"], root).returncode == 0
+    if has_head:
+        _ok(["restore", "--staged", "--", *cleaned], root, what="unstage the selected changes")
+    else:
+        _ok(
+            ["rm", "--cached", "-r", "--quiet", "--", *cleaned],
+            root,
+            what="unstage the selected changes",
+        )
+    return cleaned
+
+
+def commit_staged(folder: str | Path, message: str, *, paths: list[str] | None = None) -> str:
+    """Commit only staged files (or explicit validated ``paths``). Returns the short sha."""
+    path = _folder(folder)
+    root = repo_root(path)
+    if root is None:
+        raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    text = (message or "").strip()
+    if not text:
+        raise GitError("The commit needs a message.", code="invalid")
+    has_head = _run(["rev-parse", "--verify", "--quiet", "HEAD"], root).returncode == 0
+    if paths is not None:
+        cleaned = _validate_paths(paths)
+        _ok(["add", "--all", "--", *cleaned], root, what="stage the selected changes")
+        args = ["commit", "-m", text]
+        if has_head:
+            args.append("--only")
+        args.extend(["--", *cleaned])
+        _ok(args, root, what="commit")
+        return _ok(["rev-parse", "--short", "HEAD"], root).strip()
+
+    if has_head:
+        has_staged = _run(["diff", "--cached", "--quiet"], root).returncode != 0
+    else:
+        listed = _run(["ls-files", "--cached", "-z"], root)
+        has_staged = bool((listed.stdout or "").strip("\0"))
+    if not has_staged:
+        info = inspect(root)
+        if info.untracked > 0:
+            raise GitError(
+                f"There are no staged changes to commit "
+                f"({info.untracked} untracked file(s) not staged).",
+                code="clean",
+            )
+        raise GitError("There are no staged changes to commit.", code="clean")
+    _ok(["commit", "-m", text], root, what="commit")
+    return _ok(["rev-parse", "--short", "HEAD"], root).strip()
 
 
 def commit_all(folder: str | Path, message: str) -> str:

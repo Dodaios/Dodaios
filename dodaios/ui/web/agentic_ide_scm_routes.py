@@ -63,6 +63,11 @@ class CommitBody(WorkspaceBody):
     signoff: bool = False
     no_verify: bool = False
     allow_empty: bool = False
+    paths: list[str] | None = Field(
+        default=None,
+        max_length=20_000,
+        description="Optional explicit repository-relative paths to commit selectively",
+    )
 
 
 class FetchBody(WorkspaceBody):
@@ -277,6 +282,7 @@ def commit(body: CommitBody) -> dict:
             signoff=body.signoff,
             no_verify=body.no_verify,
             allow_empty=body.allow_empty,
+            paths=body.paths,
         )
     except GitError as exc:
         raise _fail(exc) from exc

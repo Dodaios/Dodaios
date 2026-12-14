@@ -14,10 +14,12 @@ import {
   buildRows,
   dirName,
   groupsOf,
+  isWorkingTreeClean,
   letterTone,
   pathsOfRow,
   primaryAction,
   statusKey,
+  untrackedFilesOf,
   workspacePath,
   type GroupId,
   type Row,
@@ -259,7 +261,17 @@ export function ChangesView({
   const rowIndex = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows]);
   const action = primaryAction(status);
   const branchLabel = status.detached ? status.head.slice(0, 8) : status.branch || "—";
-  const dirty = status.staged.length + status.changes.length + status.merge.length > 0;
+  const dirty = !isWorkingTreeClean(status);
+  const untrackedFiles = useMemo(() => untrackedFilesOf(status), [status]);
+  const selectedPaths = useMemo(() => {
+    const picked = new Set<string>();
+    for (const key of selection) {
+      const target = rows[rowIndex.get(key) ?? -1];
+      if (!target) continue;
+      for (const path of pathsOfRow(target, groups)) picked.add(path);
+    }
+    return [...picked];
+  }, [selection, rows, rowIndex, groups]);
 
   // Drop a selection whose files are gone.
   useEffect(() => {
@@ -416,6 +428,13 @@ export function ChangesView({
       }
       if (row.group === "staged") items.push({ id: "unstage", label: t("ide_side_panel.git.scm.unstage_changes"), run: () => unstageRow(row) });
       else items.push({ id: "stage", label: t(row.group === "merge" ? "ide_side_panel.git.scm.mark_resolved" : "ide_side_panel.git.scm.stage_changes"), run: () => stageRow(row) });
+      if (paths.length > 0) {
+        items.push({
+          id: "commit-selected",
+          label: fill(t("ide_side_panel.git.scm.commit_selected"), { n: paths.length }),
+          run: () => void onCommit({ kind: "commit", paths }),
+        });
+      }
       if (row.group === "changes") {
         items.push({ id: "discard", label: t("ide_side_panel.git.scm.discard_changes"), run: () => discardRow(row) });
         if (files.every((file) => file.letter === "U")) items.push({ id: "ignore", label: t("ide_side_panel.git.scm.add_to_gitignore"), run: () => void commands.ignore(paths) });
@@ -436,7 +455,7 @@ export function ChangesView({
       }
       return items;
     },
-    [filesOf, status.root, status.prefix, workspaceId, openChanges, openFile, stageRow, unstageRow, discardRow, commands, copy, t],
+    [filesOf, status.root, status.prefix, workspaceId, openChanges, openFile, stageRow, unstageRow, discardRow, commands, copy, onCommit, t],
   );
 
   const groupMenu = useCallback(
@@ -476,6 +495,10 @@ export function ChangesView({
 
   const commitMenu = (): MenuItem[] => [
     { id: "commit", label: t("ide_side_panel.git.scm.commit"), run: () => void runCommit({ kind: "commit" }) },
+    { id: "commit-staged", label: t("ide_side_panel.git.scm.commit_staged"), disabled: status.staged.length === 0, run: () => void runCommit({ kind: "commit", scope: "staged" }) },
+    ...(selectedPaths.length > 0
+      ? [{ id: "commit-selected", label: fill(t("ide_side_panel.git.scm.commit_selected"), { n: selectedPaths.length }), run: () => void runCommit({ kind: "commit", paths: selectedPaths }) }]
+      : []),
     { id: "commit-amend", label: t("ide_side_panel.git.scm.commit_amend"), run: () => void runCommit({ kind: "amend" }) },
     { id: "commit-push", label: t("ide_side_panel.git.scm.commit_push"), run: () => void runCommit({ kind: "push" }) },
     { id: "commit-sync", label: t("ide_side_panel.git.scm.commit_sync"), run: () => void runCommit({ kind: "sync" }) },
@@ -704,6 +727,26 @@ export function ChangesView({
               </>
             )}
           </div>
+          {untrackedFiles.length > 0 && (
+            <div
+              data-testid="scm-untracked-guard"
+              className="mt-[6px] flex items-center gap-1.5 rounded-sm border border-[var(--scm-untracked)] px-[6px] py-[2px] text-[12px] leading-[18px]"
+            >
+              <Codicon name="warning" className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                {fill(t("ide_side_panel.git.scm.untracked_guard"), { n: untrackedFiles.length })}
+              </span>
+              <button
+                type="button"
+                data-testid="scm-stage-untracked"
+                disabled={busy !== ""}
+                onClick={() => void commands.stage(untrackedFiles.map((file) => file.path))}
+                className="shrink-0 text-[var(--scm-focus)] hover:underline disabled:opacity-50"
+              >
+                {t("ide_side_panel.git.scm.stage_untracked")}
+              </button>
+            </div>
+          )}
         </div>
 
         )}

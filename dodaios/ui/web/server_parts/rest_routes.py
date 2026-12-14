@@ -58,12 +58,15 @@ class RestRoutesMixin(_HostBase):
             # (``dodaios.core.instance``): "default" or "dev".
             # ``degraded`` names the optional modules that failed to start or
             # load; the app answers without them (reasons: /api/diagnostics/modules).
+            from ..dist_freshness import cached_dist_freshness
 
+            freshness = await asyncio.to_thread(cached_dist_freshness)
             return {
                 "ok": True,
                 "version": __version__,
                 "instance": _instance_name(),
                 "degraded": module_health.degraded_names(),
+                "dist_freshness": freshness.status,
             }
 
         @app.post("/api/ui/shell-painted", status_code=204, response_model=None)

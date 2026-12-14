@@ -26,6 +26,7 @@ from pathlib import Path, PurePosixPath
 
 from loguru import logger
 
+from dodaios.core.path_guards import validate_repo_relative_path
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _GIT_TIMEOUT_S = 8.0
@@ -281,7 +282,7 @@ def normalize_workspace_path(folder: str | Path, path: str) -> str:
             raise ValueError("That path is outside the open workspace.") from exc
     if rel in {"", "."}:
         raise ValueError("That is the workspace folder itself.")
-    return rel
+    return validate_repo_relative_path(rel)
 
 
 def _parse_unified(text: str) -> tuple[list[DiffHunk], int, int, bool, bool]:

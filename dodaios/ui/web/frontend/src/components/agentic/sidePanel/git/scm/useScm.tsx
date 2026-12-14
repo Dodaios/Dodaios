@@ -185,6 +185,8 @@ export interface CommitOptions {
   kind: CommitKind;
   /** `staged` commits the index only, `all` stages everything first; omitted = decide (smart commit). */
   scope?: "staged" | "all";
+  /** Optional explicit repository-relative paths to commit selectively. */
+  paths?: string[];
   signoff?: boolean;
   noVerify?: boolean;
 }
@@ -329,8 +331,11 @@ export function useScmCommands({
       const current = statusRef.current;
       if (!current) return false;
       const amend = options.kind === "amend";
+      const selectedPaths = options.paths?.length ? options.paths : undefined;
       let scope = options.scope;
-      if (!scope) {
+      if (selectedPaths) {
+        scope = "staged";
+      } else if (!scope) {
         if (current.staged.length > 0 || current.operation === "merge") scope = "staged";
         else if (current.changes.length > 0) {
           const smart = storage.get("jarvis.git.scm.smartCommit");
@@ -357,9 +362,10 @@ export function useScmCommands({
       const made = await run("commit", () =>
         scmApi.commitChanges(id, message, {
           amend,
-          all_changes: scope === "all",
+          all_changes: selectedPaths ? false : scope === "all",
           signoff: options.signoff,
           no_verify: options.noVerify,
+          ...(selectedPaths ? { paths: selectedPaths } : {}),
         }),
       );
       if (!made) return false;

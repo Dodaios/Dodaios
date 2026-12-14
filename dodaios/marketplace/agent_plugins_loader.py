@@ -31,6 +31,11 @@ from dodaios.core.branding import (
     LEGACY_MARKETPLACE_EXTENSION_NAMESPACES,
     MARKETPLACE_EXTENSION_NAMESPACE,
 )
+from dodaios.core.path_guards import (
+    PathGuardError,
+    validate_plugin_args,
+    validate_plugin_options,
+)
 from dodaios.marketplace.catalog import PluginSpec
 
 #: The namespace this app WRITES: the key of its block in ``plugin.json``'s
@@ -477,6 +482,10 @@ def _convert_stdio_server(name: str, server: Mapping[str, Any]) -> dict[str, Any
     if not isinstance(raw_args, list) or not all(isinstance(a, str) for a in raw_args):
         raise AgentPluginError(f"mcp.json server {name!r}: args must be strings")
     _validate_stdio_args(name, launcher, list(raw_args))
+    try:
+        validate_plugin_args(raw_args)
+    except PathGuardError as exc:
+        raise AgentPluginError(f"mcp.json server {name!r}: {exc}") from exc
     env_template: dict[str, str] = {}
     raw_env = server.get("env", {})
     if not isinstance(raw_env, Mapping):
@@ -683,6 +692,17 @@ def convert_manifest(
         raise AgentPluginError(
             "fallback_auth is redundant on a pat_paste-primary plugin"
         )
+
+    options = extension.get("options")
+    if options is not None:
+        if not isinstance(options, Mapping):
+            raise AgentPluginError(
+                f'extensions["{EXTENSION_NAMESPACE}"].options must be an object'
+            )
+        try:
+            validate_plugin_options(options)
+        except PathGuardError as exc:
+            raise AgentPluginError(f"plugin options rejected: {exc}") from exc
 
     mcp_server = _convert_mcp_json(name, mcp_json, extension) if mcp_json is not None else None
 

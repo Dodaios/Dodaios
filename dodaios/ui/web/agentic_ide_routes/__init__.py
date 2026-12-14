@@ -90,6 +90,7 @@ from dodaios.agentic_ide import (
     recents,
     resume_store,
     screen_feed,
+    ts_diagnostics,
     workspace_catalog,
 )
 from dodaios.agentic_ide import python_intel as python_intel_module
@@ -385,6 +386,7 @@ from dodaios.ui.web.agentic_ide_routes.workspace_files import (
     delete_workspace_entry,
     get_editor_state,
     get_recents,
+    get_typescript_diagnostics,
     get_workspace_file,
     get_workspace_file_list,
     get_workspace_file_preview,

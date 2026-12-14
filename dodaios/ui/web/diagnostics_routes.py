@@ -270,6 +270,14 @@ async def report_ui_stall(report: UiStallReport) -> dict[str, Any]:
     return {"ok": True}
 
 
+@router.get("/dist-freshness", summary="Frontend dist bundle freshness against frontend/src")
+def dist_freshness() -> dict[str, Any]:
+    """Compare newest ``frontend/src`` mtime against ``dist/index.html``."""
+    from dodaios.ui.web.dist_freshness import check_dist_freshness
+
+    return check_dist_freshness().to_dict()
+
+
 @router.get("/event-loop-lag")
 async def event_loop_lag() -> dict[str, Any]:
     """Measure scheduling lag of the serving loop.

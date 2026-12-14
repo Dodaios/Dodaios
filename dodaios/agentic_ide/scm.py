@@ -21,12 +21,13 @@ import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
 
 from dodaios.agentic_ide.git_ops import GitError
+from dodaios.core.path_guards import PathGuardError, validate_repo_relative_path
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READ_TIMEOUT_S = 15.0
@@ -135,20 +136,16 @@ def _prefix(folder: Path, root: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _clean_paths(paths: list[str]) -> list[str]:
-    """Repository-relative paths, refusing anything that would leave the repository."""
+def _clean_paths(paths: list[str], *, allow_sensitive: bool = False) -> list[str]:
+    """Repository-relative paths, refusing traversal, ``.git/``, and protected files."""
     cleaned: list[str] = []
     for raw in paths:
-        value = (raw or "").strip().replace("\\", "/")
-        posix = PurePosixPath(value)
-        if (
-            not value
-            or posix.is_absolute()
-            or ".." in posix.parts
-            or re.match(r"^[A-Za-z]:", value)
-        ):
-            raise GitError(f"{raw!r} is not a path inside the repository.", code="invalid")
-        cleaned.append(posix.as_posix())
+        try:
+            cleaned.append(
+                validate_repo_relative_path(raw, allow_sensitive=allow_sensitive)
+            )
+        except PathGuardError as exc:
+            raise GitError(str(exc), code="invalid") from exc
     if not cleaned:
         raise GitError("No files were named.", code="invalid")
     return cleaned
@@ -220,12 +217,25 @@ class ScmStatus:
     merge: list[ScmFile] = field(default_factory=list)
     staged: list[ScmFile] = field(default_factory=list)
     changes: list[ScmFile] = field(default_factory=list)
+    untracked_count: int = 0
+    untracked_files: list[str] = field(default_factory=list)
     truncated: bool = False
     #: The last commit's message, for an amend.
     head_message: str = ""
 
+    @property
+    def has_untracked(self) -> bool:
+        return self.untracked_count > 0
+
+    @property
+    def working_tree_clean(self) -> bool:
+        return not (self.merge or self.staged or self.changes or self.untracked_count)
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["has_untracked"] = self.has_untracked
+        data["working_tree_clean"] = self.working_tree_clean
+        return data
 
 
 _INDEX_STATUS = {
@@ -307,7 +317,10 @@ def parse_status(text: str, status: ScmStatus) -> None:
             continue
         kind = record[:1]
         if kind == "?":
-            status.changes.append(ScmFile(path=record[2:], letter="U", status="untracked"))
+            untracked_path = record[2:]
+            status.changes.append(ScmFile(path=untracked_path, letter="U", status="untracked"))
+            status.untracked_count += 1
+            status.untracked_files.append(untracked_path)
             count += 1
         elif kind == "!":
             continue
@@ -403,7 +416,7 @@ def stage_all(folder: str | Path, *, tracked_only: bool = False) -> None:
 def unstage(folder: str | Path, paths: list[str]) -> None:
     """Take the named files out of the index; the working tree keeps them."""
     root = repository_root(folder)
-    cleaned = _clean_paths(paths)
+    cleaned = _clean_paths(paths, allow_sensitive=True)
     if _has_head(root):
         args = ["restore", "--staged", "--pathspec-from-file=-", "--pathspec-file-nul"]
     else:
@@ -486,7 +499,7 @@ def discard_all(folder: str | Path, *, untracked: bool) -> None:
 def ignore(folder: str | Path, paths: list[str]) -> str:
     """Append the named files to the repository's ``.gitignore``; returns its path."""
     root = repository_root(folder)
-    cleaned = _clean_paths(paths)
+    cleaned = _clean_paths(paths, allow_sensitive=True)
     target = root / ".gitignore"
     existing = target.read_text(encoding="utf-8") if target.exists() else ""
     known = {line.strip() for line in existing.splitlines()}
@@ -501,6 +514,17 @@ def ignore(folder: str | Path, paths: list[str]) -> str:
 # ------------------------------------------------------------------ commit
 
 
+def _untracked_paths(root: Path) -> list[str]:
+    listed = _read(["ls-files", "-z", "--others", "--exclude-standard"], root) or ""
+    return [entry for entry in listed.split("\0") if entry]
+
+
+def _has_staged_changes(root: Path) -> bool:
+    if _has_head(root):
+        return _run(["diff", "--cached", "--quiet"], root).returncode != 0
+    return bool((_read(["ls-files", "--cached", "-z"], root) or "").strip("\0"))
+
+
 def commit(
     folder: str | Path,
     message: str,
@@ -511,17 +535,39 @@ def commit(
     signoff: bool = False,
     no_verify: bool = False,
     allow_empty: bool = False,
+    paths: list[str] | None = None,
 ) -> str:
-    """Commit the index (or every change, with ``all_changes``). Returns the short id."""
+    """Commit the index (or selected ``paths``, or every change with ``all_changes``)."""
     root = repository_root(folder)
     text = (message or "").strip()
     if not text and not amend:
         raise GitError("The commit needs a message.", code="invalid")
-    if all_changes:
+    if paths is not None and all_changes:
+        raise GitError("Cannot combine explicit paths with all_changes.", code="invalid")
+
+    selected = _clean_paths(paths) if paths is not None else None
+    if selected is not None:
+        # Stage the named paths (including untracked files) before committing
+        # strictly those paths with ``--only`` so unrelated staged work stays intact.
+        _ok(
+            [*_LITERAL, "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            root,
+            what="stage the selected changes",
+            stdin=_pathspec(selected),
+        )
+    elif all_changes:
         _ok(["add", "--all" if include_untracked else "--update"], root, what="stage the changes")
-    nothing = _run(["diff", "--cached", "--quiet"], root).returncode == 0 and _has_head(root)
-    if nothing and not amend and not allow_empty:
+
+    if selected is None and not _has_staged_changes(root) and not amend and not allow_empty:
+        untracked = _untracked_paths(root)
+        if untracked:
+            raise GitError(
+                f"There are no staged changes to commit "
+                f"({len(untracked)} untracked file(s) not staged).",
+                code="clean",
+            )
         raise GitError("There are no staged changes to commit.", code="clean")
+
     args = ["commit", "--cleanup=strip"]
     if amend:
         args.append("--amend")
@@ -537,6 +583,10 @@ def commit(
         stdin = text + "\n"
     else:
         args.append("--no-edit")
+    if selected is not None:
+        if _has_head(root):
+            args.append("--only")
+        args.extend(["--", *selected])
     _ok(args, root, what="commit", timeout=_COMMIT_TIMEOUT_S, stdin=stdin)
     return _ok(["rev-parse", "--short", "HEAD"], root, what="read the new commit").strip()
 
