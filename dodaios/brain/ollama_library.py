@@ -85,14 +85,12 @@ SEARCH_CAPABILITIES: tuple[str, ...] = ("tools", "vision", "embedding", "thinkin
 #: no second slash, no query characters.
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?")
 
-#: Quantization as far as the TAG NAME says it — the tags page prints no
-#: separate quantization column (verified 2026-08-24), so ``27b-q8_0`` is the
-#: only place the fact lives. A tag without such a suffix (``latest``, ``27b``)
-#: is the library's default quant and reads as an empty string, never a guess.
-_QUANT_RE = re.compile(
-    r"(?:^|-)((?:i?q\d(?:_[a-z0-9]+)*)|(?:bf16|fp16|f16|fp32|f32|mxfp8|nvfp4|fp8|fp4))$",
-    re.IGNORECASE,
+#: Named non-``Q`` quantization suffixes recognized on Ollama tag names.
+_OLLAMA_NAMED_QUANTS: frozenset[str] = frozenset(
+    {"bf16", "fp16", "f16", "fp32", "f32", "mxfp8", "nvfp4", "fp8", "fp4"}
 )
+_OLLAMA_MAX_QUANT_PARTS = 4
+_OLLAMA_MAX_QUANT_PART_LEN = 8
 
 #: Capability badges the search page renders, in display order. "cloud" is
 #: handled separately: it is a hosting fact, not a model capability.
@@ -153,9 +151,34 @@ def _tags_path(name: str) -> str:
 
 
 def _quantization(tag: str) -> str:
-    """The quantization a tag name declares (``q4_K_M``, ``bf16``…), or ``""``."""
-    match = _QUANT_RE.search(tag)
-    return match.group(1) if match else ""
+    """The quantization a tag name declares (``q4_K_M``, ``bf16``…), or ``""``.
+
+    Parsed linearly from the final ``-``-delimited suffix without backtracking.
+    """
+    if not tag:
+        return ""
+    suffix = tag.rsplit("-", 1)[-1]
+    if not suffix or len(suffix) > 48:
+        return ""
+    lowered = suffix.lower()
+    if lowered in _OLLAMA_NAMED_QUANTS:
+        return suffix
+    parts = lowered.split("_")
+    head = parts[0]
+    is_q = (len(head) == 2 and head[0] == "q" and head[1].isascii() and head[1].isdigit()) or (
+        len(head) == 3 and head[:2] == "iq" and head[2].isascii() and head[2].isdigit()
+    )
+    if not is_q:
+        return ""
+    tail = parts[1:]
+    if len(tail) > _OLLAMA_MAX_QUANT_PARTS:
+        return ""
+    if all(
+        part and len(part) <= _OLLAMA_MAX_QUANT_PART_LEN and part.isascii() and part.isalnum()
+        for part in tail
+    ):
+        return suffix
+    return ""
 
 
 def _text(fragment: str) -> str:

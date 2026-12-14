@@ -560,6 +560,7 @@ _RELAY_INDICATOR_HEADERS = (
     "forwarded",
     "x-forwarded-for",
     "x-forwarded-host",
+    "x-forwarded-proto",
     "x-real-ip",
     "via",
     "cf-connecting-ip",
@@ -567,11 +568,85 @@ _RELAY_INDICATOR_HEADERS = (
     "fly-client-ip",
 )
 
+#: Public tuple of edge/proxy forwarding headers that mark a request as off-loopback.
+EDGE_FORWARDING_HEADERS: tuple[str, ...] = _RELAY_INDICATOR_HEADERS
+
+#: HTTP 403 error message returned when an admin route is hit off loopback or via an edge proxy.
+ADMIN_OFF_EDGE_DETAIL = "Administration endpoints are restricted to local loopback."
+
+#: Admin path prefixes where ANY HTTP method is restricted to direct local loopback.
+_ADMIN_ANY_METHOD_PREFIXES: tuple[str, ...] = (
+    "/api/control/api-key",
+    "/api/secrets",
+    "/api/control/secrets",
+)
+
+#: Admin paths where unsafe HTTP methods (POST/PUT/PATCH/DELETE) stay off the edge.
+_ADMIN_UNSAFE_METHOD_PREFIXES: tuple[str, ...] = (
+    "/api/settings/restart-app",
+    "/api/settings/restart-unelevated",
+    "/api/plugins",
+    "/api/marketplace/install",
+    "/api/marketplace/uninstall",
+    "/api/marketplace/plugins/install",
+    "/api/marketplace/plugins/uninstall",
+    "/api/control/config",
+    "/api/config",
+)
+
+
+def _host_is_loopback(host: str) -> bool:
+    """True only for genuine loopback addresses (including IPv4-mapped IPv6)."""
+    candidate = host.strip().lower()
+    if not candidate:
+        return False
+    if candidate == "localhost":
+        return True
+    try:
+        addr = ipaddress.ip_address(candidate)
+    except ValueError:
+        log.debug("surface_security: host %r is not a loopback IP literal", host)
+        return False
+    if addr.is_loopback:
+        return True
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool(mapped is not None and mapped.is_loopback)
+
 
 def _relay_indicator_present(scope: Scope) -> bool:
     for name in _RELAY_INDICATOR_HEADERS:
         if _headers(scope, name):
             return True
+    return False
+
+
+def is_edge_forwarded_scope(scope: Scope) -> bool:
+    """True when *scope* carries any reverse-proxy / CDN forwarding header."""
+    return _relay_indicator_present(scope)
+
+
+def is_loopback_peer_scope(scope: Scope) -> bool:
+    """True only when *scope* came directly from a loopback peer with no edge headers."""
+    if is_edge_forwarded_scope(scope):
+        return False
+    client = scope.get("client")
+    if not (isinstance(client, (tuple, list)) and client):
+        return False
+    return _host_is_loopback(str(client[0]))
+
+
+def _path_matches_prefix(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(f"{prefix}/")
+
+
+def is_admin_surface_path(path: str, method: str) -> bool:
+    """True when ``(path, method)`` targets a local-only administration surface (ADR-0045)."""
+    normalized_path = (path or "").rstrip("/") or "/"
+    upper_method = (method or "GET").upper()
+    if any(_path_matches_prefix(normalized_path, p) for p in _ADMIN_ANY_METHOD_PREFIXES):
+        return True
+    if upper_method in _UNSAFE_HTTP_METHODS:
+        return any(_path_matches_prefix(normalized_path, p) for p in _ADMIN_UNSAFE_METHOD_PREFIXES)
     return False
 
 
@@ -866,6 +941,20 @@ async def reject_unauthorized(scope: Scope, send: Send, receive: Receive | None 
     )
 
 
+async def reject_admin_off_edge(
+    scope: Scope, send: Send, receive: Receive | None = None
+) -> None:
+    """Reject an administration request that arrived off loopback or via an edge proxy."""
+    await _reject(
+        scope,
+        send,
+        status_code=403,
+        detail=ADMIN_OFF_EDGE_DETAIL,
+        ws_code=4403,
+        receive=receive,
+    )
+
+
 def _presented_ws_ticket(scope: Scope) -> str | None:
     """Extract the single ``ticket`` query value from a websocket scope.
 
@@ -984,8 +1073,10 @@ class SurfaceSecurity:
         bootstrap_tokens: tuple[str, ...] = (),
         control_key_validator: CredentialValidator | None = None,
         session_validator: CredentialValidator | None = None,
+        allow_remote_admin: bool = False,
     ) -> None:
         self.app = app
+        self._allow_remote_admin = bool(allow_remote_admin)
         self._trusted_hosts = _trusted_hostnames(
             trusted_hosts=trusted_hosts,
             public_urls=public_urls,
@@ -1332,6 +1423,14 @@ class SurfaceSecurity:
         )
         await send({"type": "http.response.body", "body": body})
 
+    def _admin_request_blocked(self, scope: Scope, path: str, method: str) -> bool:
+        """True when an administration endpoint is reached across the edge (ADR-0045)."""
+        if self._allow_remote_admin:
+            return False
+        if not is_admin_surface_path(path, method):
+            return False
+        return not (is_loopback_peer_scope(scope) and is_loopback_request(scope))
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         kind = scope.get("type")
         if kind not in {"http", "websocket"}:
@@ -1392,6 +1491,9 @@ class SurfaceSecurity:
                 return
             if _http_auth_exception(path, method):
                 await self.app(scope, receive, send)
+                return
+            if self._admin_request_blocked(scope, path, method):
+                await reject_admin_off_edge(scope, send, receive)
                 return
 
             auth_kind = self._authenticate(scope)
@@ -1472,7 +1574,9 @@ class SurfaceSecurity:
 
 
 __all__ = [
+    "ADMIN_OFF_EDGE_DETAIL",
     "COOKIE_NAME",
+    "EDGE_FORWARDING_HEADERS",
     "MOBILE_COOKIE_NAME",
     "MOBILE_COOKIE_PATH",
     "SurfaceSecurity",
@@ -1484,9 +1588,13 @@ __all__ = [
     "build_set_cookie_header",
     "credentials_valid",
     "foreign_site_initiated",
+    "is_admin_surface_path",
+    "is_edge_forwarded_scope",
+    "is_loopback_peer_scope",
     "is_loopback_request",
     "is_secure_or_loopback",
     "open_access_granted",
+    "reject_admin_off_edge",
     "reject_host",
     "reject_origin",
     "reject_unauthorized",

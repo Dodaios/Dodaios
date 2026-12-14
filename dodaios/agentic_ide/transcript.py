@@ -31,13 +31,14 @@ from dataclasses import dataclass, field
 
 from loguru import logger
 
+from dodaios.core.terminal_sanitize import strip_osc_sequences
+
 from .screen import ScreenBuffer
 from .scrollback import ScrollbackMirror
 
 # Kept for callers that want plain text out of a coloured string (the prompt
 # sanitizer uses it). Screen replay does NOT go through this.
 _CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _ESC_RE = re.compile(r"\x1b[@-Z\\-_]")
 _MISC_RE = re.compile(r"\x1b[<>=]")
 
@@ -76,7 +77,7 @@ _SPINNER_CHARS = set("|/\\-◐◓◑◒✻✽✢·✳✶⣿")
 
 def strip_ansi(text: str) -> str:
     """Remove terminal escape sequences, leaving printable text."""
-    text = _OSC_RE.sub("", text)
+    text = strip_osc_sequences(text)
     text = _CSI_RE.sub("", text)
     text = _MISC_RE.sub("", text)
     text = _ESC_RE.sub("", text)

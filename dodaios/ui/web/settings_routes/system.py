@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from dodaios.ui.overlay_styles import OVERLAY_STYLES
 from dodaios.ui.web import settings_routes as _r
+from dodaios.ui.web.control_auth import require_local_admin
 
 router = APIRouter()
 
@@ -656,7 +657,11 @@ async def _run_off_pool(fn: Callable[[], object]) -> object:
     return await fut
 
 
-@router.post("/restart-app", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/restart-app",
+    dependencies=[Depends(require_local_admin)],
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def restart_app(request: Request, force: bool = False) -> dict[str, object]:
     """Cleanly self-restart the desktop app.
 

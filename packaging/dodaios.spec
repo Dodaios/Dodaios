@@ -394,7 +394,11 @@ block_cipher = None
 
 binaries: list[tuple[str, str]] = []
 if sys.platform == "win32":
-    # ConPTY requires winpty-agent.exe + OpenConsole.exe alongside winpty.
+    # ConPTY requires winpty Python submodules + winpty-agent.exe + OpenConsole.exe.
+    try:
+        hiddenimports += collect_submodules("winpty")
+    except Exception as exc:
+        print(f"[dodaios.spec] WARNING: cannot collect winpty submodules: {exc}")
     for _collector in (collect_data_files, collect_dynamic_libs):
         try:
             binaries.extend(_collector("winpty"))

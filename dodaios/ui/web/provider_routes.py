@@ -26,7 +26,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Final, Literal, get_args
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from dodaios.brain import background_policy
@@ -55,6 +55,7 @@ from dodaios.missions.worker_runtime.provider_map import (
 )
 from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 from dodaios.speech.local_models import whisper_card_model
+from dodaios.ui.web.control_auth import require_local_admin
 
 from .provider_spec import (
     DICTATION_SPEC_ID_BY_FAMILY,
@@ -4316,7 +4317,11 @@ def _secret_slot_labels(slots: tuple[str, ...]) -> list[str]:
     return list(labels)
 
 
-@router.post("/secrets/{key}", openapi_extra={"x-jarvis-dangerous": True})
+@router.post(
+    "/secrets/{key}",
+    dependencies=[Depends(require_local_admin)],
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict[str, Any]:
     """Save a key for its whole provider family, or ask which scope was meant.
 
@@ -4376,7 +4381,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
     }
 
 
-@router.delete("/secrets/{key}")
+@router.delete("/secrets/{key}", dependencies=[Depends(require_local_admin)])
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")

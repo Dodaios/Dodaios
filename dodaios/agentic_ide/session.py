@@ -987,28 +987,117 @@ def _behind_win_shim(spec: workspace_agents.WorkspaceAgent, shim: str) -> tuple[
     return workspace_agents.behind_win_shim(spec, shim)
 
 
+_NODE_VALUE_FLAGS = frozenset(
+    {
+        "-r",
+        "--require",
+        "--import",
+        "--loader",
+        "--experimental-loader",
+        "--env-file",
+        "-C",
+        "--conditions",
+    }
+)
+_POWERSHELL_VALUE_FLAGS = frozenset(
+    {
+        "-executionpolicy",
+        "-ep",
+        "-inputformat",
+        "-outputformat",
+        "-windowstyle",
+        "-workingdirectory",
+    }
+)
+_PYTHON_VALUE_FLAGS = frozenset({"-w", "-x", "-c"})
+
+
 def _command_prefix_len(argv: tuple[str, ...]) -> int:
     """How many leading tokens belong to the wrapper + target CLI script.
 
-    On Windows a ``.cmd`` or ``.ps1`` shim may launch through ``cmd.exe /c <shim>``,
-    ``powershell -File <shim>``, or ``node <entry.js>``. Injecting agent flags
-    immediately after ``argv[0]`` puts CLI flags before ``/c`` or the script
-    path, causing the wrapper to reject them.
+    On Windows a ``.cmd``, ``.bat``, or ``.ps1`` shim may launch through
+    ``cmd.exe [/d /s ...] /c <shim>``, ``powershell [... -File <shim>]``,
+    ``node [... <entry.js>]``, or ``python [-m <mod> | <script.py>]``.
+    Injecting agent flags immediately after ``argv[0]`` would place CLI flags
+    before ``/c`` or the script target, causing the wrapper to reject or
+    reorder them.
     """
     if not argv:
         return 0
     exe = Path(argv[0]).name.lower()
-    if exe in ("cmd", "cmd.exe") and len(argv) >= 3 and argv[1].lower() == "/c":
-        return 3
-    if (
-        exe in ("powershell", "powershell.exe", "pwsh", "pwsh.exe")
-        and len(argv) >= 5
-        and argv[3].lower() == "-file"
-    ):
-        return 5
-    if exe in ("node", "node.exe") and len(argv) >= 2 and not argv[1].startswith("-"):
-        return 2
+
+    if exe in ("cmd", "cmd.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx].lower()
+            if tok in ("/c", "/k"):
+                return min(idx + 2, len(argv))
+            if tok.startswith("/"):
+                idx += 1
+                continue
+            break
+        return 1
+
+    if exe in ("powershell", "powershell.exe", "pwsh", "pwsh.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx].lower()
+            if tok in ("-file", "-f") and idx + 1 < len(argv):
+                return idx + 2
+            if tok in _POWERSHELL_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            break
+        return 1
+
+    if exe in ("node", "node.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx]
+            if tok == "--":
+                return min(idx + 2, len(argv))
+            if tok in _NODE_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            return idx + 1
+        return 1
+
+    if exe in ("python", "python.exe", "python3", "python3.exe", "py", "py.exe"):
+        idx = 1
+        while idx < len(argv):
+            tok = argv[idx]
+            lower = tok.lower()
+            if lower == "-m" and idx + 1 < len(argv):
+                return idx + 2
+            if lower in _PYTHON_VALUE_FLAGS:
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            return idx + 1
+        return 1
+
     return 1
+
+
+def inject_agent_argv(argv: tuple[str, ...], extra_args: Sequence[str]) -> tuple[str, ...]:
+    """Insert *extra_args* immediately after the wrapper+target prefix of *argv*.
+
+    Preserves the exact order of wrapper flags before the command target and
+    preserves all existing CLI flags/resume arguments after it.
+    """
+    extra = tuple(extra_args)
+    if not extra:
+        return tuple(argv)
+    prefix_len = _command_prefix_len(tuple(argv))
+    return (*argv[:prefix_len], *extra, *argv[prefix_len:])
 
 
 @dataclass(slots=True)
@@ -4699,8 +4788,7 @@ class Registry:
                 pane_sessions.launch_wiring, term.history_id
             )
             # Right behind the binary (or Windows wrapper + target), so resume arguments stay last.
-            prefix_len = _command_prefix_len(argv)
-            argv = (*argv[:prefix_len], *wiring_argv, *argv[prefix_len:])
+            argv = inject_agent_argv(argv, wiring_argv)
             base = env if env is not None else _without_parent_agent_session(dict(os.environ))
             env = {**(base if base is not None else os.environ), **wiring_env}
 

@@ -1243,6 +1243,11 @@ class BrainConfig(BaseModel):
     # Show the model a small frozen core of tools; the rest sit behind ``find_tools``. Better choice
     # and a stable prompt-cache prefix with hundreds of tools. Small-window models always defer.
     defer_tools: bool = True
+    # OpenRouter privacy & rate-limit resilience (read by dodaios/plugins/brain/openrouter.py):
+    # - ``openrouter_zero_data_retention`` attaches ``provider.data_collection = "deny"``.
+    # - ``openrouter_fallback_models`` defines ordered HTTP 429 fallback targets.
+    openrouter_zero_data_retention: bool = False
+    openrouter_fallback_models: list[str] = Field(default_factory=list)
 
     @field_validator("proactivity", mode="before")
     @classmethod

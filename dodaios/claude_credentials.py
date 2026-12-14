@@ -27,6 +27,8 @@ missing directory, file, or profile manager is simply not a candidate.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -34,6 +36,64 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+#: Default domain-separation salt for keyed HKDF-SHA256 credential fingerprints.
+_HKDF_HASH_LEN = 32
+_DEFAULT_FINGERPRINT_SALT = b"dodaios:hkdf:credential-fingerprint:v1"
+_DEFAULT_FINGERPRINT_CONTEXT = "dodaios:credential:v1"
+
+
+def hkdf_sha256(
+    ikm: bytes,
+    *,
+    salt: bytes = b"",
+    info: bytes = b"",
+    length: int = _HKDF_HASH_LEN,
+) -> bytes:
+    """Derive ``length`` bytes from *ikm* using RFC 5869 HKDF-SHA256 (extract + expand)."""
+    if length <= 0 or length > 255 * _HKDF_HASH_LEN:
+        raise ValueError(f"HKDF-SHA256 output length out of range: {length}")
+    actual_salt = salt if salt else (b"\x00" * _HKDF_HASH_LEN)
+    prk = hmac.new(actual_salt, ikm, hashlib.sha256).digest()
+    okm = bytearray()
+    prev = b""
+    counter = 1
+    while len(okm) < length:
+        prev = hmac.new(prk, prev + info + bytes([counter]), hashlib.sha256).digest()
+        okm.extend(prev)
+        counter += 1
+    return bytes(okm[:length])
+
+
+def credential_fingerprint(
+    secret: str | bytes | None,
+    *,
+    context: str = _DEFAULT_FINGERPRINT_CONTEXT,
+    salt: bytes | str | None = None,
+    hex_chars: int = 16,
+) -> str | None:
+    """Return a domain-separated HKDF-SHA256 hex fingerprint of *secret*, or ``None``.
+
+    Replaces bare unsalted SHA-256 credential hashes with keyed RFC 5869
+    extract-and-expand derivation so identical secrets fingerprinted under
+    different contexts or salts produce independent digests. Never returns or
+    logs the raw secret.
+    """
+    if secret is None or len(secret) == 0:
+        return None
+    if hex_chars <= 0 or hex_chars > 128:
+        raise ValueError(f"hex_chars must be between 1 and 128, got {hex_chars}")
+    ikm = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
+    if salt is None:
+        salt_bytes = _DEFAULT_FINGERPRINT_SALT
+    elif isinstance(salt, str):
+        salt_bytes = salt.encode("utf-8")
+    else:
+        salt_bytes = bytes(salt)
+    info_bytes = context.encode("utf-8")
+    byte_len = max(16, (hex_chars + 1) // 2)
+    derived = hkdf_sha256(ikm, salt=salt_bytes, info=info_bytes, length=byte_len)
+    return derived.hex()[:hex_chars]
 
 # Minimum remaining lifetime for a login to count as live. An isolated
 # mission worker holds no refresh token, so a bearer dying seconds after the
@@ -368,6 +428,8 @@ __all__ = [
     "ClaudeOAuthSnapshot",
     "claude_config_dirs",
     "claude_login_in",
+    "credential_fingerprint",
     "freshest_claude_oauth",
+    "hkdf_sha256",
     "keychain_bearer",
 ]

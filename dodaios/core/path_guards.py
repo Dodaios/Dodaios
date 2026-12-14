@@ -16,10 +16,18 @@ marketplace plugin option manifests:
 
 from __future__ import annotations
 
+import logging
+import os
 import re
-from collections.abc import Iterable, Mapping
-from pathlib import PurePosixPath
+import stat
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path, PurePosixPath
 from typing import Any
+
+log = logging.getLogger(__name__)
+
+#: Win32 ``FILE_ATTRIBUTE_REPARSE_POINT`` bit set on NTFS junctions and symlinks.
+FILE_ATTRIBUTE_REPARSE_POINT: int = 0x0400
 
 #: Sensitive credential basenames (matched case-insensitively).
 SENSITIVE_EXACT_NAMES: frozenset[str] = frozenset(
@@ -255,7 +263,85 @@ def validate_plugin_args(args: Iterable[str]) -> list[str]:
     return checked
 
 
+def _default_is_reparse_or_symlink(path: Path) -> bool:
+    """True if *path* is a symlink or a Windows NTFS reparse point (junction/mount)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        log.debug("path_guards: path component %s does not exist yet", path)
+        return False
+    except OSError:
+        log.debug("path_guards: lstat failed on %s; failing closed", path, exc_info=True)
+        return True
+    mode = getattr(st, "st_mode", 0)
+    if stat.S_ISLNK(mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def reject_reparse_or_symlink_components(
+    root: Path,
+    relative_path: str,
+    *,
+    is_reparse_or_symlink: Callable[[Path], bool] | None = None,
+) -> Path:
+    """Walk *relative_path* lexically from *root* downward BEFORE calling ``resolve()``.
+
+    Checks every intermediate and final path component with ``os.path.islink()``
+    and Windows ``FILE_ATTRIBUTE_REPARSE_POINT`` (via ``os.lstat``), rejecting
+    any symlink or NTFS junction with :class:`PathGuardError`
+    (``code="symlink_or_junction"``). Traversal, absolute paths, drive-letter
+    paths, and control characters are rejected before any filesystem access.
+    """
+    if not isinstance(relative_path, str):
+        raise PathGuardError("Path must be a string.", code="invalid_path")
+    if any(ord(ch) < 32 for ch in relative_path):
+        raise PathGuardError("Path contains control characters.", code="invalid_path")
+    value = relative_path.strip().replace("\\", "/")
+    if not value:
+        raise PathGuardError("No path given.", code="invalid_path")
+    if (
+        value.startswith("/")
+        or _DRIVE_PREFIX_RE.match(value)
+        or value == "~"
+        or value.startswith("~/")
+    ):
+        raise PathGuardError(
+            f"{relative_path!r} must be a path relative to the allowed root.",
+            code="traversal",
+        )
+
+    raw_parts = [part for part in value.split("/") if part]
+    if any(part == ".." for part in raw_parts):
+        raise PathGuardError(
+            f"{relative_path!r} contains path traversal ('..').",
+            code="traversal",
+        )
+    parts = [part for part in raw_parts if part != "."]
+
+    detector = is_reparse_or_symlink or _default_is_reparse_or_symlink
+    current = Path(root)
+    for part in parts:
+        current = current / part
+        if detector(current):
+            raise PathGuardError(
+                f"Path component {part!r} in {relative_path!r} is a symlink or NTFS junction.",
+                code="symlink_or_junction",
+            )
+
+    resolved_root = Path(root).resolve()
+    resolved_target = current.resolve()
+    if not resolved_target.is_relative_to(resolved_root):
+        raise PathGuardError(
+            f"{relative_path!r} resolves outside the allowed root.",
+            code="traversal",
+        )
+    return resolved_target
+
+
 __all__ = [
+    "FILE_ATTRIBUTE_REPARSE_POINT",
     "RESERVED_OPTION_KEYS",
     "SAFE_ENV_TEMPLATES",
     "SENSITIVE_EXACT_NAMES",
@@ -263,6 +349,7 @@ __all__ = [
     "PathGuardError",
     "is_git_internal_path",
     "is_sensitive_filename",
+    "reject_reparse_or_symlink_components",
     "validate_plugin_args",
     "validate_plugin_option_value",
     "validate_plugin_options",

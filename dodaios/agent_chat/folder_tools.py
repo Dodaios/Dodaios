@@ -27,10 +27,13 @@ the tool-use loop resolves exact names first.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from dodaios.agent_chat import tools as folder
 from dodaios.core.protocols import ExecutionContext, RiskTier, Tool, ToolResult
+
+if TYPE_CHECKING:  # pragma: no cover
+    from dodaios.agent_chat.authorization import WorkerAuthorizationEnvelope
 
 #: The stance ids of the Jarvis ladder this module reads (permissions.py).
 PLAN_STANCE: Final[str] = "plan"
@@ -49,20 +52,41 @@ FOLDER_RISK_TIERS: Final[dict[str, RiskTier]] = {
 class FolderTool:
     """One folder tool as a Jarvis ``Tool``: the spec from ``tools.py``, a cwd, a tier."""
 
-    def __init__(self, spec: dict[str, Any], cwd: Path, risk_tier: RiskTier) -> None:
+    def __init__(
+        self,
+        spec: dict[str, Any],
+        cwd: Path,
+        risk_tier: RiskTier,
+        *,
+        envelope: WorkerAuthorizationEnvelope | None = None,
+    ) -> None:
         self.name: str = str(spec["name"])
         self.description: str = str(spec.get("description") or self.name)
         self.schema: dict[str, Any] = dict(spec.get("input_schema") or {"type": "object"})
         self.risk_tier: RiskTier = risk_tier
         self.read_only = self.name in folder.READ_ONLY_TOOLS
         self._cwd = cwd
+        self._envelope = envelope
 
     @property
     def cwd(self) -> Path:
         return self._cwd
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
-        output, is_error = await folder.execute_tool(self.name, dict(args or {}), cwd=self._cwd)
+        active_envelope = self._envelope
+        cfg_dict = ctx.config if isinstance(ctx.config, dict) else {}
+        worker_id = cfg_dict.get("worker_id")
+        session_id = cfg_dict.get("session_id")
+        if active_envelope is None and (worker_id or session_id):
+            from dodaios.agent_chat.authorization import resolve_active_envelope
+
+            active_envelope = resolve_active_envelope(
+                worker_id=str(worker_id) if worker_id else None,
+                session_id=str(session_id) if session_id else None,
+            )
+        output, is_error = await folder.execute_tool(
+            self.name, dict(args or {}), cwd=self._cwd, envelope=active_envelope
+        )
         return ToolResult(
             success=not is_error,
             output=output,
@@ -78,7 +102,12 @@ class FolderTool:
         return f"FolderTool({self.name!r}, cwd={str(self._cwd)!r}, tier={self.risk_tier!r})"
 
 
-def folder_tools(cwd: Path, *, stance: str = "ask") -> dict[str, Tool]:
+def folder_tools(
+    cwd: Path,
+    *,
+    stance: str = "ask",
+    envelope: WorkerAuthorizationEnvelope | None = None,
+) -> dict[str, Tool]:
     """The folder tools for one chat turn, keyed by name.
 
     In ``plan`` only the read-only tools are offered at all — a plan-mode
@@ -90,7 +119,7 @@ def folder_tools(cwd: Path, *, stance: str = "ask") -> dict[str, Tool]:
         name = str(spec["name"])
         if read_only and name not in folder.READ_ONLY_TOOLS:
             continue
-        out[name] = FolderTool(spec, cwd, FOLDER_RISK_TIERS.get(name, "ask"))
+        out[name] = FolderTool(spec, cwd, FOLDER_RISK_TIERS.get(name, "ask"), envelope=envelope)
     return out
 
 

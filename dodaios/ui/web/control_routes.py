@@ -50,6 +50,7 @@ from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallb
 from dodaios.ui.web.control_auth import (
     require_control_key,
     require_control_key_or_session,
+    require_local_admin,
 )
 from dodaios.ui.web.error_text import internal_error
 
@@ -464,7 +465,10 @@ async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-@router.get("/api-key", dependencies=[Depends(require_control_key_or_session)])
+@router.get(
+    "/api-key",
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
+)
 def get_api_key(request: Request, response: Response) -> dict[str, Any]:
     key = control_key.get_control_key()
     # Audit every reveal without logging either credential.
@@ -476,7 +480,7 @@ def get_api_key(request: Request, response: Response) -> dict[str, Any]:
 
 @router.post(
     "/api-key/rotate",
-    dependencies=[Depends(require_control_key_or_session)],
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def rotate_api_key(body: RotateBody, response: Response) -> dict[str, Any]:
@@ -496,7 +500,7 @@ def rotate_api_key(body: RotateBody, response: Response) -> dict[str, Any]:
 
 @router.put(
     "/api-key",
-    dependencies=[Depends(require_control_key_or_session)],
+    dependencies=[Depends(require_control_key_or_session), Depends(require_local_admin)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
 def set_api_key(body: SetKeyBody, request: Request) -> dict[str, Any]:

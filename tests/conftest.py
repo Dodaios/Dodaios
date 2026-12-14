@@ -330,6 +330,7 @@ def _authenticated_test_clients(request, monkeypatch):  # noqa: ANN001
         headers = dict(kwargs.get("headers") or {})
         headers.setdefault("origin", origin)
         kwargs["headers"] = headers
+        kwargs.setdefault("client", ("127.0.0.1", 50_000))
         register_token(token)
         original_init(client, *args, **kwargs)
         client.cookies.set(COOKIE_NAME, token)

@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Any
+
 from dodaios.core.protocols import ExecutionContext, ToolResult, WorkspaceOrchestrationGateway
+
+log = logging.getLogger(__name__)
 
 # Operations that only look; everything else changes the repository.
 _READS = frozenset({"state", "worktrees", "pull_requests"})
@@ -78,8 +83,14 @@ class WorkspaceGitTool:
         "required": ["op"],
     }
 
-    def __init__(self, gateway: WorkspaceOrchestrationGateway) -> None:
+    def __init__(
+        self,
+        gateway: WorkspaceOrchestrationGateway,
+        *,
+        envelope: Any = None,
+    ) -> None:
         self.gateway = gateway
+        self._envelope = envelope
 
     def risk_tier_for_args(self, args: dict) -> str:
         return "safe" if args.get("op") in _READS else "monitor"
@@ -98,6 +109,31 @@ class WorkspaceGitTool:
         }
 
     async def execute(self, args: dict, ctx: ExecutionContext) -> ToolResult:
+        cfg_dict = ctx.config if isinstance(ctx.config, dict) else {}
+        worker_id = cfg_dict.get("worker_id")
+        session_id = cfg_dict.get("session_id")
+        if self._envelope is not None or worker_id or session_id:
+            from dodaios.agent_chat.authorization import (
+                DelegatedAuthorizationError,
+                resolve_active_envelope,
+            )
+
+            active = resolve_active_envelope(
+                worker_id=str(worker_id) if worker_id else None,
+                session_id=str(session_id) if session_id else None,
+                envelope=self._envelope,
+            )
+            if active is not None:
+                try:
+                    active.authorize_tool(self.name)
+                    active.authorize_git_op(str(args.get("op") or ""))
+                except DelegatedAuthorizationError as exc:
+                    log.warning("workspace-git denied (%s): %s", exc.code, exc.detail)
+                    return ToolResult(
+                        success=False,
+                        output=None,
+                        error=f"Authorization denied ({exc.code}): {exc.detail}",
+                    )
         try:
             result = await self.gateway.run({**args, "action": "git"}, trace_id=str(ctx.trace_id))
         except ValueError as exc:

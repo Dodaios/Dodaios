@@ -29,10 +29,13 @@ next dead-auth mission). Monotonic clock so it is immune to wall-clock jumps;
 """
 from __future__ import annotations
 
-import hashlib
 import threading
 import time
 from collections.abc import Callable
+
+from dodaios.claude_credentials import credential_fingerprint as _hkdf_fingerprint
+
+_CLAUDE_AUTH_FINGERPRINT_CONTEXT = "dodaios:claude-auth-state:v1"
 
 # 15 minutes: long enough that a mission's 3-iteration retry loop never
 # re-probes the same dead credential, short enough that a fixed-out-of-band
@@ -46,13 +49,11 @@ _dead_fingerprint: str | None = None
 
 
 def credential_fingerprint(credential: str | None) -> str | None:
-    """Return a short, non-reversible fingerprint of a credential, or ``None``.
+    """Return a short, non-reversible HKDF-SHA256 fingerprint of a credential, or ``None``.
 
     Never the raw secret — safe to keep in memory next to log statements.
     """
-    if not credential:
-        return None
-    return hashlib.sha256(credential.encode("utf-8")).hexdigest()[:16]
+    return _hkdf_fingerprint(credential, context=_CLAUDE_AUTH_FINGERPRINT_CONTEXT, hex_chars=16)
 
 
 def mark_claude_auth_dead(

@@ -27,6 +27,8 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 
+from dodaios.core.terminal_sanitize import strip_osc_sequences
+
 # A wide terminal minimizes hard-wrap artifacts in multi-line answers (agy
 # renders to the PTY width). The brain's answers are short; the worker captures
 # its result from the git diff, not this text, so wrapping there is harmless.
@@ -35,9 +37,6 @@ _ROWS = 50
 _READ_SIZE = 8192
 _POLL_S = 0.05
 
-# OSC = Operating System Command (window titles): ESC ] ... terminated by BEL
-# (\x07) or ST (ESC \). agy emits these for every npm/cmd subprocess it spawns.
-_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 # CSI = Control Sequence Introducer: ESC [ params intermediates final.
 _CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # Other 2-byte ESC sequences (charset select, keypad mode, lone ESC at EOF).
@@ -55,7 +54,7 @@ def strip_terminal_noise(raw: str) -> str:
 
     Preserves printable text plus TAB/LF/CR; the answer text survives intact.
     """
-    out = _OSC_RE.sub("", raw)
+    out = strip_osc_sequences(raw)
     out = _CSI_RE.sub("", out)
     out = _ESC_RE.sub("", out)
     out = _CTRL_RE.sub("", out)

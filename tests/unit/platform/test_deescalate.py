@@ -14,10 +14,12 @@ from dodaios.platform.deescalate import (
     DEESCALATION_ATTEMPTED_ENV,
     KEEP_ELEVATION_ENV,
     DeescalationResult,
+    _select_verified_unelevated_token,
     environment_block,
     maybe_relaunch_unelevated,
     spawn_unelevated,
     token_creationflags,
+    verify_token_unelevated,
 )
 
 
@@ -271,3 +273,60 @@ class TestBootTimeDeescalation:
         )
 
         assert result is not None and result.ok is False
+
+
+class TestHonestTokenElevationVerification:
+    """Lote 8.4: never falsely claim unelevated restart if the duplicated token is elevated."""
+
+    def test_verify_token_unelevated_accepts_false_and_rejects_true_or_none(self):
+        ok, _ = verify_token_unelevated(101, query_elevation=lambda _h: False)
+        assert ok is True
+
+        ok_elev, reason_elev = verify_token_unelevated(102, query_elevation=lambda _h: True)
+        assert ok_elev is False
+        assert "elevated" in reason_elev
+
+        ok_unk, reason_unk = verify_token_unelevated(103, query_elevation=lambda _h: None)
+        assert ok_unk is False
+        assert "verify" in reason_unk
+
+        ok_none, _ = verify_token_unelevated(None, query_elevation=lambda _h: False)
+        assert ok_none is False
+
+    def test_elevated_shell_token_is_rejected_and_falls_back_to_verified_linked_token(self):
+        closed: list[object] = []
+        elevation_by_handle = {"shell-h": True, "linked-h": False}
+
+        primary, source, failures = _select_verified_unelevated_token(
+            (
+                lambda: ("shell-h", "shell token"),
+                lambda: ("linked-h", "linked token"),
+            ),
+            query_elevation=lambda h: elevation_by_handle[h],
+            close_handle=closed.append,
+        )
+
+        assert primary == "linked-h"
+        assert source == "linked token"
+        assert closed == ["shell-h"]
+        assert any("still elevated" in msg for msg in failures)
+
+    def test_all_elevated_or_unreadable_tokens_fail_closed_honestly(self):
+        closed: list[object] = []
+        elevation_by_handle = {"shell-h": True, "linked-h": None}
+
+        primary, source, failures = _select_verified_unelevated_token(
+            (
+                lambda: ("shell-h", "shell token"),
+                lambda: ("linked-h", "linked token"),
+            ),
+            query_elevation=lambda h: elevation_by_handle[h],
+            close_handle=closed.append,
+        )
+
+        assert primary is None
+        assert source == ""
+        assert closed == ["shell-h", "linked-h"]
+        assert len(failures) == 2
+        assert any("still elevated" in msg for msg in failures)
+        assert any("could not verify" in msg for msg in failures)

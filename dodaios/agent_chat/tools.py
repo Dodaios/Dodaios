@@ -30,9 +30,12 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+if TYPE_CHECKING:  # pragma: no cover
+    from dodaios.agent_chat.authorization import WorkerAuthorizationEnvelope
 
 log = logging.getLogger(__name__)
 
@@ -246,8 +249,39 @@ def _cap(text: str, limit: int) -> str:
 # ---------------------------------------------------------------- tools
 
 
-async def execute_tool(name: str, args: dict[str, Any], *, cwd: Path) -> tuple[str, bool]:
+def _enforce_envelope(
+    name: str,
+    args: dict[str, Any],
+    cwd: Path,
+    envelope: WorkerAuthorizationEnvelope,
+) -> None:
+    """Validate tool name, shell privilege, and target path against *envelope*."""
+    envelope.authorize_tool(name)
+    if name in {"Read", "Write", "Edit"}:
+        envelope.authorize_path(str(args.get("file_path") or ""), cwd=cwd)
+    elif name in {"Ls", "Glob", "Grep"}:
+        raw_path = args.get("path")
+        envelope.authorize_path(str(raw_path) if raw_path else ".", cwd=cwd)
+    elif name == "RunCommand":
+        envelope.authorize_path(cwd)
+
+
+async def execute_tool(
+    name: str,
+    args: dict[str, Any],
+    *,
+    cwd: Path,
+    envelope: WorkerAuthorizationEnvelope | None = None,
+) -> tuple[str, bool]:
     """Run one tool. Returns ``(output, is_error)`` — never raises."""
+    if envelope is not None:
+        from dodaios.agent_chat.authorization import DelegatedAuthorizationError
+
+        try:
+            _enforce_envelope(name, args, cwd, envelope)
+        except DelegatedAuthorizationError as exc:
+            log.warning("agent chat tool %s denied (%s): %s", name, exc.code, exc.detail)
+            return f"Authorization denied ({exc.code}): {exc.detail}", True
     try:
         if name == "Read":
             return await asyncio.to_thread(_read, args, cwd)

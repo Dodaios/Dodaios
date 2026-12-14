@@ -33,7 +33,9 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,7 @@ _TOKEN_ASSIGN_PRIMARY = 0x0001
 _TOKEN_ALL_ACCESS = 0xF01FF
 _PROCESS_QUERY_INFORMATION = 0x0400
 _TokenLinkedToken = 19
+_TokenElevation = 20
 _SecurityImpersonation = 2
 _TokenPrimary = 1
 
@@ -95,6 +98,94 @@ def token_creationflags(creationflags: int) -> int:
         | _CREATE_UNICODE_ENVIRONMENT
         | _NORMAL_PRIORITY_CLASS
     )
+
+
+def _query_token_elevation_windows(token_handle: Any) -> bool | None:
+    """Query ``TokenElevation`` on an open Windows token handle.
+
+    Returns ``True`` if elevated, ``False`` if unelevated, or ``None`` if the
+    token cannot be inspected (or on non-Windows platforms).
+    """
+    if sys.platform != "win32" or not token_handle:
+        return None
+    try:
+        import ctypes  # noqa: PLC0415 — lazy so this module imports on every OS
+        from ctypes import wintypes  # noqa: PLC0415
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi32.GetTokenInformation.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        elevated = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
+        ok = advapi32.GetTokenInformation(
+            token_handle,
+            _TokenElevation,
+            ctypes.cast(ctypes.byref(elevated), wintypes.LPVOID),
+            ctypes.sizeof(elevated),
+            ctypes.byref(returned),
+        )
+        if not ok:
+            log.debug(
+                "GetTokenInformation(TokenElevation) failed (%s)",
+                ctypes.get_last_error(),
+            )
+            return None
+        return bool(elevated.value)
+    except Exception:  # noqa: BLE001 — fail closed via None when ctypes inspection fails
+        log.debug("Token elevation verification probe failed", exc_info=True)
+        return None
+
+
+def verify_token_unelevated(
+    token_handle: Any,
+    *,
+    query_elevation: Callable[[Any], bool | None] | None = None,
+) -> tuple[bool, str]:
+    """Fail-closed check that *token_handle* is genuinely NOT elevated.
+
+    If Explorer or the linked token is itself elevated (for example on a
+    built-in Administrator session or with UAC disabled), launching through
+    ``CreateProcessWithTokenW`` would silently spawn another elevated process
+    while reporting success. Returning ``(False, reason)`` forces an honest
+    failure instead.
+    """
+    if not token_handle:
+        return False, "missing token handle"
+    probe = query_elevation or _query_token_elevation_windows
+    elevated = probe(token_handle)
+    if elevated is False:
+        return True, "verified unelevated"
+    if elevated is True:
+        return False, "duplicated token is still elevated"
+    return False, "could not verify token elevation state"
+
+
+def _select_verified_unelevated_token(
+    candidates: Sequence[Callable[[], tuple[Any | None, str]]],
+    *,
+    query_elevation: Callable[[Any], bool | None],
+    close_handle: Callable[[Any], Any],
+) -> tuple[Any | None, str, list[str]]:
+    """Return the first candidate token verified as unelevated, closing rejected handles."""
+    failures: list[str] = []
+    for candidate in candidates:
+        handle, detail = candidate()
+        if not handle:
+            failures.append(detail)
+            continue
+        ok, verdict = verify_token_unelevated(handle, query_elevation=query_elevation)
+        if ok:
+            return handle, detail, failures
+        log.warning("Rejecting %s for unelevated restart: %s", detail, verdict)
+        close_handle(handle)
+        failures.append(f"{detail}: {verdict}")
+    return None, "", failures
 
 
 def _spawn_unelevated_windows(
@@ -278,21 +369,17 @@ def _spawn_unelevated_windows(
         finally:
             kernel32.CloseHandle(own)
 
-    primary = None
-    source = ""
-    failures: list[str] = []
-    for candidate in (_shell_token, _linked_token):
-        handle, detail = candidate()
-        if handle:
-            primary, source = handle, detail
-            break
-        failures.append(detail)
+    primary, source, failures = _select_verified_unelevated_token(
+        (_shell_token, _linked_token),
+        query_elevation=_query_token_elevation_windows,
+        close_handle=kernel32.CloseHandle,
+    )
 
     if primary is None:
         return DeescalationResult(
             False,
             None,
-            "Could not obtain an unelevated token on this Windows account "
+            "Could not obtain a verified unelevated token on this Windows account "
             f"({'; '.join(failures)}), so the app cannot drop its administrator "
             "rights by itself.",
         )
@@ -449,4 +536,5 @@ __all__ = [
     "maybe_relaunch_unelevated",
     "spawn_unelevated",
     "token_creationflags",
+    "verify_token_unelevated",
 ]
