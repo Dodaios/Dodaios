@@ -985,17 +985,8 @@ class AudioPlayer:
             return True
         return False
 
-    @topology.native_stream_operation()
-    def _play_blob(
-        self, pcm: bytes, source_rate: int, playback_generation: int,
-        output_generation: int | None = None,
-        cue_submitted: float | None = None,
-    ) -> None:
-        """Sync: open, register, write, and close one cancellation-safe stream."""
-        self._log_device_once()
-        arr = np.frombuffer(pcm, dtype=np.int16)
-        if output_generation is None:
-            output_generation = self.output_generation
+    def _retire_before_one_shot(self, playback_generation: int, output_generation: int) -> None:
+        """Release any idle speech stream before opening a short sound."""
         state_lock = self._get_stream_state_lock()
         with state_lock:
             if (getattr(self, "_playback_generation", 0) != playback_generation
@@ -1015,6 +1006,19 @@ class AudioPlayer:
                     self._unclean_stream = old_stream
                 raise _PlaybackSuperseded
 
+    @topology.native_stream_operation()
+    def _play_blob(
+        self, pcm: bytes, source_rate: int, playback_generation: int,
+        output_generation: int | None = None,
+        cue_submitted: float | None = None,
+    ) -> None:
+        """Sync: open, register, write, and close one cancellation-safe stream."""
+        self._log_device_once()
+        arr = np.frombuffer(pcm, dtype=np.int16)
+        if output_generation is None:
+            output_generation = self.output_generation
+        self._retire_before_one_shot(playback_generation, output_generation)
+        state_lock = self._get_stream_state_lock()
         if cue_submitted is not None:
             if self._cue_expired(cue_submitted):
                 return

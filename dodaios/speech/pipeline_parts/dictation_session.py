@@ -1119,9 +1119,8 @@ class DictationSessionMixin(_HostBase):
             f"final_notification:{final_notification_status}",
         )
 
-        # Mark the turn closed BEFORE the publish attempt: this flag answers
-        # "does the teardown still owe a terminal event", and a publish that
-        # raised is not a reason to fire a second, contradictory completion.
+        # Claim completion before publishing so teardown cannot emit a
+        # contradictory result when a subscriber fails.
         self._dictation_completion_published = True
         try:
             await self._publish_dictation_event(
@@ -1156,18 +1155,7 @@ class DictationSessionMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001
             _pl.log.debug("dictation completion publish failed: %s", exc)
 
-        # A completed, delivered dictation owns no device. Its history write
-        # must not reject the next key press. Preserve write order, bound the
-        # backlog to one task and keep recovery audio on the awaited path.
-        previous = getattr(self, "_dictation_history_task", None)
-        if previous is not None and not previous.done():
-            await asyncio.wait({previous})
-        background = (
-            getattr(self, "_dictation_task", None) is asyncio.current_task()
-            and outcome_name in ("chat", "inserted", "paste_sent")
-            and bool(getattr(cfg, "history_enabled", True))
-        )
-        record = self._record_dictation(
+        await self._save_dictation(
             raw_text=raw_text,
             cleaned=cleaned,
             language=effective_language,
@@ -1177,7 +1165,7 @@ class DictationSessionMixin(_HostBase):
             removed_words=removed_words,
             cleanup_reason=cleanup_reason,
             stt_error=stt_error,
-            audio=None if background else audio,
+            audio=audio,
             polish_status=polish_status,
             polish_provider=polish_provider,
             polish_latency_ms=polish_latency_ms,
@@ -1194,6 +1182,27 @@ class DictationSessionMixin(_HostBase):
             audio_dropouts=max(0, int(audio_dropouts)),
             audio_dropout_ms=max(0, int(audio_dropout_ms)),
         )
+        return cleaned
+
+    async def _save_dictation(
+        self, *, outcome_name: str, audio: bytes | None, **fields: Any
+    ) -> None:
+        """Serialize history writes without holding the recording lane on success."""
+        cfg = getattr(self, "_dictation_cfg", None)
+        # A completed, delivered dictation owns no device. Its history write
+        # must not reject the next key press. Preserve write order, bound the
+        # backlog to one task and keep recovery audio on the awaited path.
+        previous = getattr(self, "_dictation_history_task", None)
+        if previous is not None and not previous.done():
+            await asyncio.wait({previous})
+        background = (
+            getattr(self, "_dictation_task", None) is asyncio.current_task()
+            and outcome_name in ("chat", "inserted", "paste_sent")
+            and bool(getattr(cfg, "history_enabled", True))
+        )
+        record = self._record_dictation(
+            outcome_name=outcome_name, audio=None if background else audio, **fields
+        )
         if background:
             from dodaios.dictation.recognition_io import observe_abandoned
 
@@ -1202,7 +1211,6 @@ class DictationSessionMixin(_HostBase):
             self._dictation_history_task = task
         else:
             await record
-        return cleaned
 
     async def _record_dictation(
         self,

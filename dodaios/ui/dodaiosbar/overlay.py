@@ -1380,15 +1380,10 @@ class JarvisBarOverlay:
             or self._mode in DICTATION_MODES
             or getattr(self._renderer, "easing", False)
         )
-        # A late Tk timer should not shift the entire animation. Anchor one
-        # frame ahead of its scheduled time. An input preemption or a missed
-        # full frame starts a fresh interval, never a burst of catch-up work.
-        due = getattr(self, "_motion_due", 0.0)
         if fast:
-            interval = MOTION_FRAME_MS / 1000
-            if due > tick_started or tick_started - due >= interval:
-                due = tick_started
-            due += interval
+            due = pacing.next_motion_frame(
+                tick_started, getattr(self, "_motion_due", 0.0), MOTION_FRAME_MS / 1000
+            )
             self._motion_due = due
         else:
             self._motion_due = 0.0
