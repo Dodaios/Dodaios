@@ -359,3 +359,15 @@ async def test_automatic_sol_roundtrip_reloads_on_same_login(tmp_path, monkeypat
     assert (actual.model, actual.backend_model) == (SUBSCRIPTION_LIVE, "gpt-6.2-sol")
     assert actual.voice == "cove" and actual.reasoning_effort == "medium"
     assert loaded.live.subscription_backend_model == selection
+
+
+def test_catalog_credential_tags_only_match_the_same_process_and_service(monkeypatch):
+    from dodaios.live import catalog_identity as tags
+
+    key = "test-credential"
+    first = tags.credential_tag("openai-live", key)
+    assert first == tags.credential_tag("openai-live", key)
+    assert first != tags.credential_tag("gemini-live", key)
+    assert first != tags.credential_tag("openai-live", key + "-rotated")
+    monkeypatch.setattr(tags, "_PROCESS_KEY", bytes(32))
+    assert first != tags.credential_tag("openai-live", key)

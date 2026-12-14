@@ -8,13 +8,14 @@ must independently confirm the adapter's default turn contract and tariffs.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import re
 import threading
 import time
 from typing import TYPE_CHECKING
+
+from dodaios.live.catalog_identity import credential_tag
 
 if TYPE_CHECKING:
     import httpx
@@ -34,7 +35,7 @@ _lock = threading.Lock()
 def latest_google_model(key: str) -> str:
     """Snapshot for a new unpinned call. An empty result keeps the adapter default."""
     with _lock:
-        return _cache.get(hashlib.sha256(key.encode()).digest(), (0, ""))[1]
+        return _cache.get(credential_tag("gemini-live", key), (0, ""))[1]
 
 
 def _version(model: str) -> tuple[int, ...]:
@@ -164,7 +165,7 @@ async def refresh_google_models(key: str) -> None:
     # No extra route probe. Ambiguous keys wait for the provider's decision.
     if google_genai._resolve_preamble(key)[1] != "aistudio":
         return
-    fingerprint = hashlib.sha256(key.encode()).digest()
+    fingerprint = credential_tag("gemini-live", key)
     with _lock:
         deadline, chosen = _cache.get(fingerprint, (0.0, ""))
         if fingerprint in _busy or deadline > time.monotonic():

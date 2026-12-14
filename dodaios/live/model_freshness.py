@@ -8,7 +8,6 @@ Refresh only via free list operations. Session construction only reads memory.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import threading
 import time
@@ -16,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dodaios.core.live_config import AUTO_PAIR, SUBSCRIPTION_LIVE, LiveConfig
+from dodaios.live.catalog_identity import credential_tag
 from dodaios.live.model_evidence import model_line, verified_models, version
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ _lock = threading.Lock()
 
 
 def _key_scope(key: str) -> str:
-    return "key:" + hashlib.sha256(key.encode()).hexdigest()
+    return "key:" + credential_tag("openai-live", key).hex()
 
 
 def _account_scope(account: str) -> str:
