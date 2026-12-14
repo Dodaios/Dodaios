@@ -488,7 +488,10 @@ describe("NavRail", () => {
       }));
       renderRail();
       const tile = await screen.findByTestId("rail-notice");
+      // Mount the destination so revealCard resolves before the DOM is torn down.
+      const target = render(<div data-card-ref="bt1" data-testid="browser-takeover-card" data-state="open" />);
       fireEvent.click(tile);
+      await waitFor(() => expect(target.container.firstElementChild?.getAttribute("data-attention-highlight")).toBe("true"));
       expect(useEventStore.getState().activeSection).toBe("chats");
       expect(stageRequests).toEqual([{ agentId: "jarvis", takeover: true }]);
     } finally {

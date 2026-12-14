@@ -383,14 +383,10 @@ def test_merge_queue_runs_the_whole_suite_and_is_never_cancelled():
     assert "plan_run.py plan" in mode["run"]
     assert "merge_group.base_sha" in mode["env"]["PR_BASE"]
     assert plan_run.decide("merge_group")["tier"] == "queue"
-    assert ci["jobs"]["gate"]["if"] == (
-        "${{ !cancelled() && (github.event_name != 'pull_request' "
-        "|| !github.event.pull_request.draft) }}"
-    )
+    assert ci["jobs"]["gate"]["if"] == "${{ !cancelled() }}"
 
 
-def test_draft_pull_requests_skip_ci_until_ready_for_review():
-    draft_guard = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+def test_draft_pull_requests_run_ci_without_duplicate_ready_runs():
     pr_workflows = (
         ("ci.yml", ("detect", "gate")),
         ("app-zoom-input.yml", ("zoom",)),
@@ -402,9 +398,11 @@ def test_draft_pull_requests_skip_ci_until_ready_for_review():
         wf = all_workflows[name]
         triggers = wf.get("on", wf.get(True))
         pr_types = triggers["pull_request"]["types"]
-        assert {"opened", "synchronize", "reopened", "ready_for_review"} <= set(pr_types), name
+        assert {"opened", "synchronize", "reopened"} == set(pr_types), name
         for job_name in guarded_jobs:
-            assert draft_guard in str(wf["jobs"][job_name].get("if", "")), f"{name}:{job_name}"
+            assert "pull_request.draft" not in str(wf["jobs"][job_name].get("if", "")), (
+                f"{name}:{job_name}"
+            )
 
     ci_jobs = all_workflows["ci.yml"]["jobs"]
     for job_name, job in ci_jobs.items():
@@ -412,8 +410,8 @@ def test_draft_pull_requests_skip_ci_until_ready_for_review():
             continue
         needs = job.get("needs")
         needed = [needs] if isinstance(needs, str) else list(needs or [])
-        assert "detect" in needed, f"ci.yml:{job_name} must wait on detect so drafts skip it"
-        assert "always()" not in str(job.get("if", "")), f"ci.yml:{job_name} bypasses draft skip"
+        assert "detect" in needed, f"ci.yml:{job_name} must wait on detect for change detection"
+        assert "always()" not in str(job.get("if", "")), f"ci.yml:{job_name} bypasses cancellation"
 
 
 # --------------------------------------------------------------------------- tiers
