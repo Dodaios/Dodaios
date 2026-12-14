@@ -12,6 +12,7 @@ versioning per [SemVer](https://semver.org/).
 ### Added
 
 - Jump between your own messages in a coding thread with the prompt rail: one line per message at the conversation's edge, a preview of the message and its answer on hover, and a click or arrow keys to scroll there. It works the same for every coding-agent runner (#2523)
+- See the coding agent's suggested next message greyed in an empty thread composer and take it with the Right Arrow key; it is never sent by itself. It appears for every runner whose CLI reports a suggestion (#2533)
 - Choose the Fast tier for subscription voice reasoning in the OpenAI Live voice settings, and see which tier the provider actually used (#2524)
 
 ### Changed
