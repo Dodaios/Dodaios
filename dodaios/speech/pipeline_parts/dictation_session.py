@@ -1288,7 +1288,7 @@ class DictationSessionMixin(_HostBase):
                 max_entries=int(getattr(cfg, "history_max_entries", 200)),
                 retention_days=int(getattr(cfg, "history_retention_days", 30)),
             )
-            extra = {
+            extra: dict[str, Any] = {
                 "polish_status": polish_status,
                 "polish_provider": polish_provider,
                 "polish_latency_ms": polish_latency_ms,

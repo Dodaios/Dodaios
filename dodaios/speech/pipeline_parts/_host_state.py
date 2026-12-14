@@ -104,6 +104,8 @@ class SpeechPipelineHostState:
     _dictation_task: asyncio.Task[None] | None
     _dictation_history_task: asyncio.Task[None] | None
     _dictation_edge_ns: int
+    _dictation_pressed_ns: int
+    _dictation_stopped_ns: int
     _dictation_wake_block_until: float
     _dictation_warmup_shutdown: bool
     _dictation_warmup_task: asyncio.Task | None

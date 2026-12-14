@@ -516,7 +516,7 @@ class DictationControlMixin(_HostBase):
                 return
             if getattr(self, "_dictation_discard_requested", False):
                 return
-            if kind == "start" and getattr(self, "_dictation_stopped_ns", 0):
+            if kind == "start" and getattr(self, "_dictation_stopped_ns", 0) > 0:
                 return
             await self._play_earcon(pcm, dictation_at=observed)
 
