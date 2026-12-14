@@ -19,6 +19,15 @@ WATCHDOG_IDLE_MS = 2000
 LOOP_WAKER_IDLE_S = 2.0
 
 
+def next_motion_frame(started: float, previous_due: float, interval: float) -> float:
+    """Compensate for a late Tk timer without accumulating a burst of redraws."""
+    # A pointer or key can preempt the timer. Reset the schedule on an
+    # early wake or a missed full frame and catch up only within one frame.
+    if not 0 <= started - previous_due < interval:
+        return started + interval
+    return previous_due + interval
+
+
 def batch(commands: queue.Queue[Callable[[], None]]) -> Iterator[Callable[[], None]]:
     """Yield control back to Tk after a few commands or a single slow one."""
     deadline = time.perf_counter() + COMMAND_BUDGET_S

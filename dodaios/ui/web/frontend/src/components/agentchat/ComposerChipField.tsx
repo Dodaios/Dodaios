@@ -22,6 +22,7 @@ export interface ComposerDraft {
 }
 
 export interface ComposerChipFieldHandle {
+  readonly scrollElement: HTMLDivElement | null;
   insertChip: (row: ToolChoice) => void;
   insertText: (text: string) => void;
   hydrate: (text: string, choices?: ToolChoice[]) => void;
@@ -312,6 +313,7 @@ export const ComposerChipField = forwardRef<
   };
 
   useImperativeHandle(ref, () => ({
+    get scrollElement() { return elRef.current; },
     insertChip(row) {
       // A connector is a per-message selection, not a repeatable word. The
       // Add menu may be reopened after the field has emitted its draft, so

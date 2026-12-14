@@ -93,7 +93,7 @@ export function SideChatTab() {
   }, [setMessage]);
   // Send during a dictation sends once the transcript is in the box.
   const sendRef = useRef<() => void>(() => undefined);
-  const dictation = useComposerDictation(setDictated, () => sendRef.current());
+  const dictation = useComposerDictation(setDictated, () => sendRef.current(), { ref: input, value: message });
 
   // Focusing when "Ask in side chat" or "Quote" stages a passage here (fresh mount or keepAlive switch).
   const lastQuoteFocus = useRef(0);

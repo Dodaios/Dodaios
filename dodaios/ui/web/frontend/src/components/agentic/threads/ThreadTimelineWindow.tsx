@@ -67,6 +67,13 @@ export function useThreadTimelineWindow<T>({
       setWindowLimit((current) => current + THREAD_WINDOW_STEP);
     });
   }, [scroller, pinned]);
+  /** Widen the window so `items[index]` and everything after it are on the page; the caller places the scroll. */
+  const itemCount = items.length;
+  const revealIndex = useCallback((index: number) => {
+    const needed = itemCount - Math.max(0, index);
+    setSettled(sessionId);
+    setWindowLimit((current) => Math.max(current, needed));
+  }, [itemCount, sessionId]);
 
   useLayoutEffect(() => {
     pinned.current = true;
@@ -143,7 +150,7 @@ export function useThreadTimelineWindow<T>({
   }, [scroller, pinned]);
 
   const deferThreshold = shown.length > 20 ? shown.length - OPENING_TAIL : 0;
-  return { shown, hiddenCount, expandEarlier, deferThreshold };
+  return { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold };
 }
 
 export function ThreadTimelineShowEarlier({

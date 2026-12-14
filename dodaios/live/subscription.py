@@ -1039,6 +1039,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             instructions=instructions,
             tools=tools,
             reasoning_effort=self._config.live.reasoning_effort,
+            voice_speed=self._config.live.subscription_speed,
         ):
             kind = event.get("type")
             if kind == "response.created":
