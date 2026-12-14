@@ -12,15 +12,18 @@ card never performs an external side effect until the user clicks an action.
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from dodaios.core.events import VoiceContentShown
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.core.voice_tool_context import (
+    SPOKEN_DELIVERY_FAILED_HINT,
     SPOKEN_MESSAGE_HINT,
     SPOKEN_VISUAL_HINT,
     dispatch_voice_connect_card,
     dispatch_voice_draft_card,
+    dispatch_voice_markdown,
     has_visual_markup,
     resolve_voice_call_id,
     split_draft_fence,
@@ -139,7 +142,102 @@ class ShowOnScreenTool:
         return ToolResult(success=True, output=outcome)
 
     @staticmethod
+    async def _publish_markdown_to_screen(
+        cfg: dict[str, Any],
+        ctx: ExecutionContext,
+        call_id: str,
+        *,
+        title: str,
+        markdown: str,
+        delivery_id: str,
+        in_chat: bool,
+    ) -> tuple[bool, bool]:
+        kept_in_call = False
+        session_id = str(cfg.get("live_session_id") or "").strip()
+        if session_id:
+            from dodaios.live.runtime import show_content
+
+            show_kwargs: dict[str, Any] = {"title": title, "markdown": markdown}
+            if delivery_id and "delivery_id" in inspect.signature(show_content).parameters:
+                show_kwargs["delivery_id"] = delivery_id
+            kept_in_call = bool(await show_content(session_id, **show_kwargs))
+        if kept_in_call:
+            return True, False
+        bus = _app_bus()
+        if bus is None:
+            return False, False
+        # A classic, native, or subscription voice tool inherits its call via scope.
+        # An ended live call whose session is gone falls back without borrowing one.
+        fallback_call_id = str(voice_tool_session.get() or "") or ("" if session_id else call_id)
+        await bus.publish(
+            VoiceContentShown(
+                trace_id=ctx.trace_id,
+                source_layer="brain.tool.show_on_screen",
+                session_id=fallback_call_id,
+                title=title,
+                markdown=markdown,
+                delivery_id=delivery_id if in_chat else "",
+            )
+        )
+        return False, True
+
+    @staticmethod
+    def _markdown_result(
+        *,
+        chat_outcome: dict[str, Any],
+        in_chat: bool,
+        kept_in_call: bool,
+        shown_on_bus: bool,
+        card_kind: str,
+        success_hint: str,
+    ) -> ToolResult:
+        chat_id = str(chat_outcome.get("chat_id") or "")
+        chat_error = str(chat_outcome.get("error") or "")
+        if in_chat:
+            return ToolResult(
+                success=True,
+                output={
+                    "shown": True,
+                    "in_chat": True,
+                    "chat_id": chat_id,
+                    "kept_in_call": kept_in_call,
+                    "card_kind": card_kind,
+                    "spoken_hint": success_hint,
+                },
+            )
+        if chat_outcome.get("status") == "delivery_failed":
+            return ToolResult(
+                success=False,
+                output={
+                    "shown": bool(kept_in_call or shown_on_bus),
+                    "in_chat": False,
+                    "kept_in_call": kept_in_call,
+                    "card_kind": card_kind,
+                    "status": "delivery_failed",
+                    "spoken_hint": SPOKEN_DELIVERY_FAILED_HINT,
+                },
+                error=chat_error or "Could not deliver content to the active chat.",
+            )
+        if kept_in_call or shown_on_bus:
+            return ToolResult(
+                success=True,
+                output={
+                    "shown": True,
+                    "in_chat": False,
+                    "kept_in_call": kept_in_call,
+                    "card_kind": card_kind,
+                    "spoken_hint": SPOKEN_DELIVERY_FAILED_HINT,
+                },
+            )
+        return ToolResult(
+            success=False,
+            output=None,
+            error=chat_error or "No screen is connected to show this on.",
+        )
+
+    @classmethod
     async def _execute_markdown(
+        cls,
         cfg: dict[str, Any],
         ctx: ExecutionContext,
         call_id: str,
@@ -149,47 +247,30 @@ class ShowOnScreenTool:
     ) -> ToolResult:
         visual = has_visual_markup(markdown)
         card_kind = "visual" if visual else "message"
-        spoken_hint = SPOKEN_VISUAL_HINT if visual else SPOKEN_MESSAGE_HINT
-
-        session_id = str(cfg.get("live_session_id") or "")
-        if session_id:
-            from dodaios.live.runtime import show_content
-
-            if await show_content(session_id, title=title, markdown=markdown):
-                return ToolResult(
-                    success=True,
-                    output={
-                        "shown": True,
-                        "in_chat": True,
-                        "kept_in_call": True,
-                        "card_kind": card_kind,
-                        "spoken_hint": spoken_hint,
-                    },
-                )
-        bus = _app_bus()
-        if bus is None:
-            return ToolResult(
-                success=False, output=None, error="No screen is connected to show this on."
+        success_hint = SPOKEN_VISUAL_HINT if visual else SPOKEN_MESSAGE_HINT
+        delivery_id = f"shown:{call_id}:{ctx.trace_id}" if call_id else ""
+        chat_outcome = (
+            await dispatch_voice_markdown(
+                call_id, title=title, markdown=markdown, delivery_id=delivery_id
             )
-        # A classic, native, or subscription voice tool inherits its call via scope.
-        # An ended live call whose session is gone falls back without borrowing one.
-        fallback_call_id = str(voice_tool_session.get() or "")
-        await bus.publish(
-            VoiceContentShown(
-                trace_id=ctx.trace_id,
-                source_layer="brain.tool.show_on_screen",
-                session_id=fallback_call_id,
-                title=title,
-                markdown=markdown,
-            )
+            if call_id
+            else {}
         )
-        return ToolResult(
-            success=True,
-            output={
-                "shown": True,
-                "in_chat": bool(fallback_call_id),
-                "kept_in_call": False,
-                "card_kind": card_kind,
-                "spoken_hint": spoken_hint,
-            },
+        in_chat = bool(chat_outcome.get("ok") and chat_outcome.get("in_chat"))
+        kept_in_call, shown_on_bus = await cls._publish_markdown_to_screen(
+            cfg,
+            ctx,
+            call_id,
+            title=title,
+            markdown=markdown,
+            delivery_id=delivery_id,
+            in_chat=in_chat,
+        )
+        return cls._markdown_result(
+            chat_outcome=chat_outcome,
+            in_chat=in_chat,
+            kept_in_call=kept_in_call,
+            shown_on_bus=shown_on_bus,
+            card_kind=card_kind,
+            success_hint=success_hint,
         )
