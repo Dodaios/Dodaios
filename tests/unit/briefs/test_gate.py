@@ -332,7 +332,23 @@ async def test_a_pass_past_its_deadline_that_took_the_revision_still_answers(
     # while it still records the order (slow on Windows). Its answer is then
     # the one that counts: checking the wording again would find no revision
     # waiting and treat the person's revised brief as a new order.
+    import threading
     import time
+
+    committed = threading.Event()
+
+    class LateDeadline(gate.Claim):
+        """The deadline fires only once the pass committed, however slow its look-up."""
+
+        def commit(self) -> bool:
+            try:
+                return super().commit()
+            finally:
+                committed.set()
+
+        def abandon(self) -> bool:
+            assert committed.wait(15)
+            return super().abandon()
 
     recipients = [Recipient(cli="claude", folder=str(project))]
     first = await handoff.check(
@@ -346,6 +362,7 @@ async def test_a_pass_past_its_deadline_that_took_the_revision_still_answers(
         return record(*args, **kwargs)
 
     monkeypatch.setattr(gate, "_record", slow_record)
+    monkeypatch.setattr(gate, "Claim", LateDeadline)
     monkeypatch.setattr(handoff, "PASS_DEADLINE_S", 0.2)
     revised = await handoff.check(
         {"prompt": REVISED.text(), "_person_words": "fix the upload"}, recipients
