@@ -51,6 +51,23 @@
   color: hsl(var(--muted-foreground));
   pointer-events: none;
 }
+/* The agent's suggested next message: in the place of the placeholder, with the
+   key that takes it behind it (ComposerChipField, `suggestion`). */
+.composer-chip-field[data-suggestion]:empty::before {
+  content: attr(data-suggestion);
+}
+.composer-chip-field[data-suggestion]:empty::after {
+  content: attr(data-suggestion-hint);
+  margin-left: 0.6em;
+  padding: 0.1em 0.5em;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+  color: hsl(var(--muted-foreground));
+  font-size: 0.75em;
+  white-space: nowrap;
+  vertical-align: 0.1em;
+  pointer-events: none;
+}
 .composer-chip-field .tool-choice-chip,
 .tool-choice-chip[data-inline="true"] {
   display: inline-flex;

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, FolderPlus } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2 } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
@@ -67,6 +67,7 @@ export function ThreadView({ onScreen, column }: {
   const chatStore = useThreadChat();
   const pushToast = useEventStore((state) => state.pushToast);
   const projects = useIdeProjectsStore((state) => state.projects);
+  const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
   const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const connectProject = useIdeProjectsStore((state) => state.connectProject);
   const picked = useIdeThreadsStore((state) => state.selection);
@@ -422,7 +423,7 @@ export function ThreadView({ onScreen, column }: {
     openSideChatWithQuote(selectedText);
   }, []);
   const [forking, setForking] = useState(false);
-  const canForkThread = Boolean(session && (sessionRow?.thread_fork?.supported ?? true));
+  const canForkThread = Boolean(project && session && (sessionRow?.thread_fork?.supported ?? true));
   const forkBusy = running || forking || Boolean((listedSession ?? session)?.pending_approvals?.length);
   const handleForkTurn = useCallback(async (turnId: string) => {
     if (!session || !project || forking) return;
@@ -441,7 +442,14 @@ export function ThreadView({ onScreen, column }: {
     }
   }, [session, listedSession, project, forking, pushToast]);
 
-  if (!project) {
+  // An existing session owns its checkout. Its history and composer can open
+  // before the library returns. Drafts and project actions need a real project.
+  if (!project && !projectsLoaded && (!session || selection.team)) {
+    return <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}
+    </div>;
+  }
+  if (!project && projectsLoaded) {
     return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
       <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
       <h1 className="text-lg font-medium">{t("ide_threads.connect_a_project")}</h1>
@@ -450,7 +458,7 @@ export function ThreadView({ onScreen, column }: {
     </div>;
   }
 
-  if (selection.team) {
+  if (selection.team && project) {
     return (
       <Suspense fallback={null}>
         <TeamThreadView key={selection.team} team={selection.team} project={project} onScreen={onScreen} />
@@ -473,7 +481,7 @@ export function ThreadView({ onScreen, column }: {
   const platform = isRemoteComputer ? "" : activeProvider?.agent ?? "";
   const cloudRepo = session?.cloud_repo ?? draft.cloudRepo ?? "";
   const cloudBranch = session?.cloud_branch ?? draft.cloudBranch ?? "";
-  const effectiveCloudRepo = (cloudRepo || linkedRepos[project.id] || "").trim();
+  const effectiveCloudRepo = (cloudRepo || (project && linkedRepos[project.id]) || "").trim();
   const handleProjectPick = (id: string) => {
     void chatStore.getState().setDraft({ cloudRepo: "", cloudBranch: "" });
     useIdeThreadsStore.getState().newThread(id);
@@ -500,7 +508,7 @@ export function ThreadView({ onScreen, column }: {
     viewBox.height - BAR_PX * (memberOf ? 2 : 1) - 2 * OVERVIEW_GAP_PX);
 
   // The bar tucks under the composer card, so it must come right after it.
-  const strip = <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
+  const strip = project && <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
     onProject={handleProjectPick} onConnect={connectProject}
     remoteSessionId={isRemoteComputer ? session?.session_id : undefined}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
@@ -520,8 +528,8 @@ export function ThreadView({ onScreen, column }: {
     pendingMove={session?.pending_move ?? ""} />;
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
-    {memberOf && <BackToTeam teamId={memberOf} projectId={project.id} />}
-    {session && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
+    {memberOf && project && <BackToTeam teamId={memberOf} projectId={project.id} />}
+    {session && project && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
       overview={overviewAvailable ? { shown: overviewShown, onToggle: toggleOverview } : undefined} />}
     {/* No height of its own: the card hangs from the title bar's lower edge, over the column's right margin. */}
     {session && overviewShown && <div className="relative z-20 h-0 shrink-0">
@@ -529,7 +537,7 @@ export function ThreadView({ onScreen, column }: {
         items={items} running={running} onScreen={onScreen} floating={!overviewFits.beside} maxHeight={overviewMaxHeight}
         onHide={toggleOverview} onNavigate={() => setOverviewPeek(false)} />
     </div>}
-    {empty
+    {empty && project
       ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16">
         <h2 className="font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong sm:text-[38px]">
           {buildBefore}
@@ -574,7 +582,7 @@ export function ThreadView({ onScreen, column }: {
             )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
-              handover={session ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
+              handover={session && project ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
           </div>
         </div>

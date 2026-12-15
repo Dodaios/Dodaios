@@ -19,7 +19,8 @@ export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
-import { parseReplyTo, type ReplyToMeta } from "./replyTo";
+import { messageAuthor, parseReplyTo, type ReplyToMeta } from "./replyTo";
+import { foldSuggestion, type SuggestionState } from "./promptSuggestion";
 
 export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
@@ -396,7 +397,7 @@ export interface ContextReading {
   model: string;
 }
 
-export interface Timeline {
+export interface Timeline extends SuggestionState {
   control?: ChatControlState;
   /** The newest context-window reading of the thread's agent; absent until one arrives. */
   context?: ContextReading;
@@ -414,14 +415,6 @@ export const EMPTY_TIMELINE: Timeline = {
   lastSeq: 0,
   sessionPatch: null,
 };
-
-/** Who wrote a message on the person's behalf (`author` on `user_message`), if anyone. */
-function messageAuthor(raw: unknown): { agentId: string; name: string } | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const row = raw as Record<string, unknown>;
-  const name = typeof row.name === "string" ? row.name : "";
-  return name ? { agentId: typeof row.agent_id === "string" ? row.agent_id : "", name } : undefined;
-}
 
 function str(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
@@ -984,8 +977,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const p = ev.payload ?? {};
   const seq = typeof ev.seq === "number" ? ev.seq : 0;
   const turnId = str(p.turn_id);
-  const stamped: Timeline =
+  const settled: Timeline =
     seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
+  const stamped = foldSuggestion(settled, ev.kind, p);
   if (p.voice_transcript) return stamped;
   if (ev.kind === "assistant_text" && p.media_only === true) {
     const turn = stamped.items[findTurn(stamped.items, turnId)];
