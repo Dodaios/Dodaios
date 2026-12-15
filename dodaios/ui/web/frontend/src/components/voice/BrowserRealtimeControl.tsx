@@ -315,11 +315,10 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
     };
     client = new RealtimeAudioClient(
       {
-        onTranscript: (text, isFinal, role) => {
+        // Live captions arrive via the event bus. Decline the socket mirror
+        // so sending a second copy cannot delay the first playback packet.
+        onTranscript: callBrowserAudio ? undefined : (text, isFinal, role) => {
           if (!isCurrent()) return;
-          // Live adapters project all speaker snapshots onto the shared bus.
-          // Keeping a second local caption would overwrite the conversation.
-          if (callBrowserAudio) return;
           if (role === "user") setTranscription(text, isFinal);
           if (role === "user" && isFinal) setVoice("thinking");
         },

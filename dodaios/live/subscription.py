@@ -29,7 +29,9 @@ from dodaios.live.chat_link_delivery import (
 from dodaios.live.coordination import spoken_language_rule
 from dodaios.live.hangup_control import emit_audio_closed_once, note_live_user_caption
 from dodaios.live.identity import _identity, recall_memory
+from dodaios.live.playback import has_signal
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
+from dodaios.live.reply_watch import ReplyWatch
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import TranscriptFragment
 from dodaios.live.subscription_auth import SubscriptionAuth
@@ -69,6 +71,8 @@ def _is_computer_call(call: dict) -> bool:
 class SubscriptionLiveVoiceSession(LiveVoiceSession):
     """Native audio continues independently from the subscription reasoning loop."""
 
+    input_snapshots = True
+
     def __init__(self, **kwargs: Any) -> None:
         config = copy.copy(kwargs["config"])
         config.live = config.live.model_copy(
@@ -106,6 +110,71 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         self._user_caption_segments: dict[str, None] = {}
         self._assistant_caption_segments: dict[str, None] = {}
         self._subscription_report_excluded_segments: set[str] = set()
+        self._reply_watch = ReplyWatch()
+
+    def _observe_wire_event(self, event: dict) -> None:
+        super()._observe_wire_event(event)
+        kind = event.get("type")
+        if kind in {"session.input_transcript.delta", "session.input_transcript.done"}:
+            segment = event.get("segment_id")
+            text = event.get("transcript") or ""
+            if segment and text:
+                self._reply_watch.input(
+                    segment, final=bool(event.get("is_final")), text=text, now=time.monotonic(),
+                )
+        elif kind in {"session.output_transcript.delta", "session.output_transcript.done",
+                      "session.delegation.created", "session.closed", "error"}:
+            self._reply_watch.clear()
+        elif kind == "session.output_audio.delta" and self._reply_watch.pending:
+            # The continuous stream sends digital silence even while listening.
+            if has_signal(event.get("delta", "")):
+                self._reply_watch.clear()
+
+    def _observe_media_sample(self) -> None:
+        watch = self._reply_watch
+        if (self.playback_active or self._input_muted or self._recovering
+                or self._resume_needs_input or self._hangup_suppress_output
+                or self._has_pending_work() or self.report_pending
+                or (self._tools is not None
+                    and (self._tools.hangup_pending or self._tools._pending))):
+            watch.clear()
+            return
+        action = watch.sample(
+            time.monotonic(), quiet=self._floor_open, talking=self._input_active,
+        )
+        if action:
+            task = asyncio.create_task(
+                self._check_reply(action, watch.revision), name="live-reply-check",
+            )
+            self._control_tasks.add(task)
+            task.add_done_callback(self._control_tasks.discard)
+
+    async def _check_reply(self, action: str, revision: int) -> None:
+        if (not self._floor_open or self._input_muted or self._hangup_suppress_output
+                or self._reply_watch.revision != revision or self._tools is None
+                or self._tools.hangup_pending or self._tools._pending):
+            return
+        try:
+            async with asyncio.timeout(1):
+                if action == "notice":
+                    log.info("Live reply still missing after a quiet microphone interval")
+                    await self._send_json({
+                        "type": "provider_warning",
+                        "error": t("realtime.reply_missing", self._language),
+                    })
+                else:
+                    # The native speaker owns turn boundaries. Never manufacture
+                    # a user message or delegation from provisional ASR text.
+                    log.info("Live reply pending after a quiet microphone interval")
+                    await self._connection.send({
+                        "type": "session.commentary.append", "delegation_id": None,
+                        "content": "The microphone has gone quiet. If a reply is due, "
+                        "respond briefly now. If the person is still composing a thought "
+                        "or asked you to wait, keep listening. This is a timing signal "
+                        "only. Do not start, repeat or authorize any action from it.",
+                    })
+        except Exception:  # broad-except: a best-effort hint must never end the call
+            log.warning("Live reply check could not be delivered")
 
     def _history_tokens(self) -> int:
         """This route sends its brief beside the history, within one limit."""
@@ -181,6 +250,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             log.warning("Subscription voice outcome could not be recorded.", exc_info=True)
 
     async def handle_control(self, message: dict) -> None:
+        if message.get("type") in {"cancel_work", "text_input", "barge_in", "audio_stop"}:
+            self._reply_watch.clear()
         if message.get("type") == "cancel_work":
             await super().handle_control(message)
             tasks = tuple(self._jobs)
@@ -811,11 +882,16 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         assert self._tools is not None
         from dodaios.live.config import build_backend_config
 
+        # The speaking and reasoning models share the call's standing brief.
+        # Only the query-specific memory lookup belongs on each turn.
+        identity = self._session_identity
+        if identity is None:
+            identity = await asyncio.to_thread(_identity, self._config)
         backend = build_backend_config(
             self._config.live,
             language="auto",  # Each round appends the latest confirmed user language.
             tools=self._tools.declarations(defer_catalog=True),
-            identity=_identity(self._config),
+            identity=identity,
         )
         if not application_event:
             recalled = await recall_memory(query)
@@ -1263,6 +1339,10 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         # under its connection budget, including while backend jobs run. This
         # hook is reached only for a new allocation after the old call expires.
         return await super()._recover()
+
+    async def _wait_for_connection(self, *, session_expired: bool = False) -> bool:
+        self._reply_watch.clear()
+        return await super()._wait_for_connection(session_expired=session_expired)
 
     async def _stop_recovery_for_error(self, error: Exception) -> bool:
         code = getattr(error, "code", "")
