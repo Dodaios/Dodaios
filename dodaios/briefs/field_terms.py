@@ -18,6 +18,13 @@ reading, it costs nothing, and it works without any provider signed in. The
 writers that are models get the reading as a start and name the terms of
 fields the lexicon does not know themselves (``WRITER_RULE``).
 
+People rarely say a phrase the way the lexicon wrote it, so each term also
+has a *fingerprint*: the content words of all its phrases in every language
+and of its names, each weighted by how few terms share it. A request that
+holds three of a term's words, close together and rare enough between them,
+describes the term too ("the voice gets super quiet whenever the music kicks
+in" is sidechain ducking, though no phrase says it so).
+
 A reading is a reading of the person's words, never a fact about the
 repository: everywhere it is shown it says so, and the code's own name wins
 where it differs.
@@ -34,13 +41,17 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from typing import Any, Final
+
+from dodaios.briefs.terms import STOP_WORDS
 
 __all__ = [
     "LANGUAGES",
@@ -74,6 +85,15 @@ _THRESHOLD: Final[int] = 3
 _SECOND_SHARE: Final[float] = 0.5
 _MAX_FIELDS: Final[int] = 2
 _MAX_TERMS: Final[int] = 6
+#: A fingerprint match: this many of a term's words, within this many words of
+#: a text, weighing at least this much together (each word by its rarity).
+_LOOSE_WORDS: Final[int] = 3
+_LOOSE_SPAN: Final[int] = 14
+_LOOSE_WEIGHT: Final[float] = 6.0
+#: A fingerprint match this heavy shows its field on its own, like a strong cue.
+_LOOSE_SURE: Final[float] = 12.0
+#: Words shorter than this say too little to be part of a fingerprint.
+_MIN_PRINT: Final[int] = 4
 #: Only the start of a long text is read: a request is said in its first lines.
 _MAX_CHARS: Final[int] = 6_000
 #: A brief is read whole when it is checked for the terms it names already.
@@ -113,6 +133,8 @@ class Term:
     code: tuple[str, ...] = ()
     #: The term's own name as a phrase: the person who uses it shows the field.
     named: _Phrase | None = None
+    #: The content words of its phrases and names: (word, prefix, weight).
+    print: tuple[tuple[str, bool, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +207,76 @@ def _compile(source: str) -> _Phrase | None:
     return _Phrase(source=source, words=tuple(words)) if words else None
 
 
+#: Common words of Spanish and Portuguese, and a few more of English, joining the
+#: stop words of ``dodaios.briefs.terms``: speech vocabulary, matching data.
+_STOP_MORE: Final[str] = (
+    "para como pero cuando porque esta este esto estos todo todos mucho "  # i18n-allow
+    "muito cada donde algo nada otra otro hace hacer tiene tener puede "  # i18n-allow
+    "quiero favor quando isso esse essa onde outra outro fazer pode quero "  # i18n-allow
+    "voce sempre nunca tambem siempre solo mais menos muy bien tudo cosa coisa "  # i18n-allow
+    "aqui alli agora ahora entonces entao depois despues antes "  # i18n-allow
+    "with when that this have from they them their what which would could should into "
+    "your just like then than also only even dont doesn about after before again"
+)
+#: Words of ordinary software requests in every field ("convert this script to
+#: typescript", "the background colour of the container"): rare in the lexicon,
+#: so a fingerprint would weigh them heavily, yet they show no field. Phrases may
+#: still use them; fingerprints leave them out. Matching data in four languages.
+_EVERYDAY_CODE: Final[str] = (
+    "script scripts javascript typescript python code codes coding file files folder "
+    "function functions class classes method module component components container "
+    "element convert type typed types background color colors colour colours "
+    "datei dateien ordner funktion klasse hintergrund farbe farben "  # i18n-allow
+    "archivo carpeta funcion fondo arquivo pasta funcao fundo "  # i18n-allow
+)
+_STOP: Final[frozenset[str]] = frozenset(
+    _norm(word) for word in (*STOP_WORDS, *_STOP_MORE.split())
+)
+_NOT_PRINTED: Final[frozenset[str]] = _STOP | frozenset(
+    _norm(word) for word in _EVERYDAY_CODE.split()
+)
+
+
+def _printable(word: str) -> bool:
+    """Whether a word says enough to be part of a fingerprint."""
+    return len(word) >= _MIN_PRINT and word not in _NOT_PRINTED
+
+
+def _print_of(said: Sequence[_Phrase], names: Sequence[str]) -> tuple[tuple[str, bool, float], ...]:
+    """A term's content words, unweighted: its phrases' words, then its names' words."""
+    found: dict[str, bool] = {}
+    for phrase in said:
+        for step in phrase.words:
+            for word, prefix in step:
+                if _printable(word):
+                    found[word] = found.get(word, False) or prefix
+    for name in names:
+        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", name).replace("_", " ")
+        for word in _TOKEN.findall(_norm(spaced)):
+            if _printable(word):
+                found.setdefault(word, False)
+    return tuple((word, prefix, 0.0) for word, prefix in found.items())
+
+
+def _weighted(fields: Iterable[Field]) -> tuple[Field, ...]:
+    """The fields with each fingerprint word weighted by how few terms share it."""
+    fields = tuple(fields)
+    terms = [term for field in fields for term in field.terms]
+    shared = Counter(word for term in terms for word, _, _ in term.print)
+    total = len(terms)
+
+    def weigh(term: Term) -> Term:
+        return replace(
+            term,
+            print=tuple(
+                (word, prefix, math.log((total + 1) / (shared[word] + 0.5)))
+                for word, prefix, _ in term.print
+            ),
+        )
+
+    return tuple(replace(field, terms=tuple(weigh(t) for t in field.terms)) for field in fields)
+
+
 def _name_phrase(name: str) -> _Phrase | None:
     """A term or code name as a phrase: its words in order, each with any ending
     ("flaky tests" names "flaky test"); words under four letters exactly."""
@@ -218,13 +310,16 @@ def _field(row: dict[str, Any]) -> Field | None:
         if not isinstance(item, dict) or not str(item.get("term") or "").strip():
             continue
         name = str(item["term"]).strip()
+        said = _phrases(item.get("said"))
+        code = tuple(str(c).strip() for c in item.get("code") or [] if str(c).strip())
         terms.append(
             Term(
                 term=name,
                 means=" ".join(str(item.get("means") or "").split()),
-                said=_phrases(item.get("said")),
-                code=tuple(str(c).strip() for c in item.get("code") or [] if str(c).strip()),
+                said=said,
+                code=code,
                 named=_name_phrase(name),
+                print=_print_of(said, (name, *code)),
             )
         )
     return Field(
@@ -259,7 +354,7 @@ def lexicon() -> tuple[Field, ...]:
             if field.key in found:
                 log.warning("field terms: field %r is defined twice; %s wins", field.key, path.name)
             found[field.key] = field
-    return tuple(found.values())
+    return _weighted(found.values())
 
 
 # --- matching ------------------------------------------------------------------
@@ -288,6 +383,18 @@ class _Text:
         return " ".join(self.original[self.spans[first][0] : self.spans[last][1]].split())
 
 
+def _same_stem(word: str, other: str, prefix: bool) -> bool:
+    """Whether ``word`` of a text is ``other`` of a fingerprint in another form."""
+    if word == other or (prefix and word.startswith(other)):
+        return True
+    common = 0
+    for left, right in zip(word, other, strict=False):
+        if left != right:
+            break
+        common += 1
+    return common >= max(_MIN_PRINT, min(len(word), len(other)) - 1)
+
+
 class _Index:
     """Where each word of a text stands, for fast lookups of exact words and prefixes."""
 
@@ -300,6 +407,11 @@ class _Index:
         for word in self._at:
             self._by_head.setdefault(word[:2], []).append(word)
         self._cache: dict[tuple[str, bool], frozenset[int]] = {}
+        self._by_stem: dict[str, list[str]] = {}
+        for word in self._at:
+            if _printable(word):
+                self._by_stem.setdefault(word[:_MIN_PRINT], []).append(word)
+        self._stems: dict[tuple[str, bool], list[int]] = {}
 
     def positions(self, word: str, prefix: bool) -> frozenset[int]:
         key = (word, prefix)
@@ -316,6 +428,43 @@ class _Index:
                 )
             self._cache[key] = hit
         return hit
+
+    def stems(self, word: str, prefix: bool) -> list[int]:
+        """Where the text holds ``word`` in another form: the same start, any ending."""
+        key = (word, prefix)
+        hit = self._stems.get(key)
+        if hit is None:
+            hit = sorted(
+                position
+                for candidate in self._by_stem.get(word[:_MIN_PRINT], ())
+                if _same_stem(candidate, word, prefix)
+                for position in self._at[candidate]
+            )
+            self._stems[key] = hit
+        return hit
+
+    def loose(
+        self, print_: Sequence[tuple[str, bool, float]]
+    ) -> tuple[tuple[int, int], float] | None:
+        """Where the text holds enough of a fingerprint close together, and its weight."""
+        heads = self._by_stem
+        # Most of a fingerprint is not in a given text: a word whose start the
+        # text lacks is passed over before any closer look.
+        present = [entry for entry in print_ if entry[0][:_MIN_PRINT] in heads]
+        if len(present) < _LOOSE_WORDS:
+            return None
+        taken: set[int] = set()
+        weight = 0.0
+        for word, prefix, rarity in present:
+            for position in self.stems(word, prefix):
+                if position not in taken:  # one word of the text stands for one word
+                    taken.add(position)
+                    weight += rarity
+                    break
+        if len(taken) < _LOOSE_WORDS or weight < _LOOSE_WEIGHT:
+            return None
+        first, last = min(taken), max(taken)
+        return ((first, last), weight) if last - first <= _LOOSE_SPAN else None
 
     def find(self, phrase: _Phrase) -> tuple[int, int] | None:
         """The first and last word of the earliest place the phrase occurs, else ``None``."""
@@ -497,31 +646,49 @@ def _cue_score(index: _Index, field: Field) -> int:
     return score
 
 
-def _score(index: _Index, field: Field) -> tuple[int, list[tuple[Term, tuple[int, int]]]]:
-    score = _cue_score(index, field)
-    described: list[tuple[Term, tuple[int, int]]] = []
+_Described = list[tuple[Term, tuple[int, int]]]
+
+
+def _score(index: _Index, field: Field) -> tuple[int, int, _Described]:
+    """A field's score, the part of it that only fingerprints gave, and its described terms."""
+    score, loose = _cue_score(index, field), 0
+    described: _Described = []
     for term in field.terms:
         if term.named is not None and index.find(term.named) is not None:
             score += _STRONG
             continue
-        for phrase in term.said:
-            where = index.find(phrase)
-            if where is not None:
-                described.append((term, where))
-                score += _DESCRIBED
-                break
-    return score, described
+        where = next(
+            (hit for hit in (index.find(phrase) for phrase in term.said) if hit is not None),
+            None,
+        )
+        points = _DESCRIBED
+        if where is None and term.print:
+            found = index.loose(term.print)
+            if found is not None:
+                where, weight = found
+                points = _STRONG if weight >= _LOOSE_SURE else _DESCRIBED
+                loose += points
+        if where is not None:
+            described.append((term, where))
+            score += points
+    return score, loose, described
 
 
-def _keep(scored: list[tuple[int, Field]]) -> list[tuple[int, Field]]:
-    scored = sorted(
-        ((score, field) for score, field in scored if score >= _THRESHOLD),
-        key=lambda pair: -pair[0],
+def _keep(scored: list[tuple[int, int, Field]]) -> list[tuple[int, Field]]:
+    """The fields that count, best first: what the lexicon's own phrases show ranks a
+    field before what only fingerprints show, which may still lift it over the bar."""
+    eligible = sorted(
+        (entry for entry in scored if entry[0] >= _THRESHOLD),
+        key=lambda entry: (-(entry[0] - entry[1]), -entry[0]),
     )
-    if not scored:
+    if not eligible:
         return []
-    top = scored[0][0]
-    return [pair for pair in scored[:_MAX_FIELDS] if pair[0] >= top * _SECOND_SHARE]
+    top = eligible[0][0]
+    return [
+        (score, field)
+        for score, _loose, field in eligible[:_MAX_FIELDS]
+        if score >= top * _SECOND_SHARE
+    ]
 
 
 def read(
@@ -543,15 +710,16 @@ def read(
         return Reading()
     index = _Index(said)
     context_index = _Index(_Text.of(context)) if (context or "").strip() else None
-    scored: list[tuple[int, Field]] = []
-    described_by: dict[str, list[tuple[Term, tuple[int, int]]]] = {}
-    for field in lexicon() if fields is None else fields:
-        score, described = _score(index, field)
+    scored: list[tuple[int, int, Field]] = []
+    described_by: dict[str, _Described] = {}
+    for field in lexicon() if fields is None else _weighted(fields):
+        score, loose, described = _score(index, field)
         if context_index is not None:
-            extra, _ = _score(context_index, field)
+            extra, extra_loose, _ = _score(context_index, field)
             score += extra // 2
+            loose += extra_loose // 2
         if score:
-            scored.append((score, field))
+            scored.append((score, loose, field))
             described_by[field.key] = described
     kept = _keep(scored)
     hits: list[TermHit] = []

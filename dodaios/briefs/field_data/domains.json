@@ -4,10 +4,10 @@
       "key": "finance_accounting",
       "title": "finance and accounting",
       "cues": {
-        "en": ["invoice*", "ledger*", "bookkeeping", "accountant*", "vat", "tax|taxes", "fiscal", "payroll", "balance sheet*", "cent|cents"],
-        "de": ["rechnung|rechnungen", "buchhalt*", "mehrwertsteuer|umsatzsteuer|mwst|steuersatz*", "bilanz*", "geschaftsjahr*", "jahresabschluss*", "steuerberater*"],
-        "es": ["factura*", "contabilidad", "contable*", "iva", "impuesto*", "ejercicio fiscal"],
-        "pt": ["fatura*", "nota fiscal|notas fiscais", "contabil*", "imposto*", "livro razao"]
+        "en": ["invoice*", "ledger*", "bookkeeping", "accountant*", "vat", "tax|taxes", "fiscal", "payroll", "balance sheet*", "cent|cents", "exchange rate*", "currency|currencies"],
+        "de": ["rechnung|rechnungen", "buchhalt*", "mehrwertsteuer|umsatzsteuer|mwst|steuersatz*", "bilanz*", "geschaftsjahr*", "jahresabschluss*", "steuerberater*", "wechselkurs*", "wahrung*"],
+        "es": ["factura*", "contabilidad", "contable*", "iva", "impuesto*", "ejercicio fiscal", "tipo de cambio", "moneda*"],
+        "pt": ["fatura*", "nota|notas fiscal|fiscais", "contabil*", "imposto*", "livro razao", "cotacao", "moeda*"]
       },
       "strong": ["double entry bookkeeping|accounting", "general ledger", "chart of accounts", "accrual*", "gaap", "ifrs", "accounts payable|receivable", "reverse charge", "doppelte buchfuhrung", "kontenrahmen", "partida doble", "partidas dobradas", "conciliacion bancaria", "conciliacao bancaria", "bankabgleich"],
       "terms": [
@@ -38,8 +38,8 @@
           "means": "every booking posts equal debits and credits to the ledger; books that do not balance point to a missing, one-sided or duplicated entry",
           "code": ["debit", "credit", "journal_entry", "ledger", "trial_balance", "posting"],
           "said": {
-            "en": ["debit* credit* * match|balance|equal", "books * balance", "balance sheet * balance", "only one side * booked|posted|entry"],
-            "de": ["soll * haben * stimm*|ausgeglichen|gleich|auf", "bilanz * nicht auf", "gegenbuchung * fehlt", "buchung* * einseitig", "buchung* * nur * eine seite"],
+            "en": ["debit* credit* * match|balance|equal", "books * balance", "balance sheet * balance", "only one side * booked|posted|entry", "ledger * not|don|doesn * match|balance"],
+            "de": ["soll * haben * stimm*|ausgeglichen|gleich|auf", "bilanz * nicht auf", "gegenbuchung * fehlt", "buchung* * einseitig", "buchung* * nur * eine seite", "hauptbuch * stimmt|geht * nicht"],
             "es": ["debe haber * cuadr*", "balance * no cuadra", "asiento* * solo * un lado", "asiento* * descuadrad*"],
             "pt": ["debito* * credito* * bate*|batem|fecha*", "balanco * nao fecha|bate", "lancamento* * so * um lado"]
           }
@@ -49,7 +49,7 @@
           "means": "tax computed on the wrong base (gross instead of net), twice, with the wrong rate, or rounded per line versus per invoice, so totals and tax lines disagree",
           "code": ["vat_rate", "tax_rate", "net_amount", "gross_amount", "tax_inclusive", "tax_amount"],
           "said": {
-            "en": ["tax * added|charged|calculated * twice|on top", "tax * calculated * wrong", "net * gross * mix*|wrong|confus*|swapped", "price* * including|incl * tax * wrong|off"],
+            "en": ["tax * added|charged|calculated * twice", "tax * added|charged|calculated * on top", "tax * calculated * wrong", "net * gross * mix*|wrong|confus*|swapped", "price* * including|incl * tax * wrong|off"],
             "de": ["mwst|mehrwertsteuer|steuer * falsch|doppelt", "netto * brutto * verwechsel*|falsch|durcheinander|vertauscht", "steuer * doppelt * berechnet|drauf"],
             "es": ["iva * mal|doble|incorrecto", "iva * dos veces", "neto * bruto * confund*|mal|mezcl*", "impuesto* * dos veces"],
             "pt": ["imposto* * errad*|dobrad*", "imposto* duas vezes", "liquido * bruto * confund*|errad*|troc*", "valor * com|sem imposto * errad*"]
@@ -105,7 +105,7 @@
       "key": "payments_ecommerce",
       "title": "payments and e-commerce",
       "cues": {
-        "en": ["checkout", "cart|basket", "payment|payments", "refund*", "coupon*|voucher*", "promo code*", "ecommerce|storefront|webshop", "e-commerce", "credit card|cards", "sku|skus", "out of stock"],
+        "en": ["checkout", "cart|basket", "payment|payments", "refund*", "coupon*|voucher*", "promo code*", "ecommerce|storefront|webshop", "e-commerce", "credit card|cards", "sku|skus", "out of stock", "pay button"],
         "de": ["warenkorb*", "kasse", "bezahl*", "zahlung|zahlungen", "gutschein*", "ruckerstatt*|erstattung*", "bestellung|bestellungen", "onlineshop|shop", "lagerbestand*"],
         "es": ["carrito", "pago|pagos", "tienda online|virtual", "reembolso*", "cupon|cupones", "pedido|pedidos", "tarjeta|tarjetas"],
         "pt": ["carrinho", "pagamento*", "loja virtual|online", "estorno*", "cupom|cupons", "cartao|cartoes", "estoque"]
@@ -120,7 +120,7 @@
             "en": ["charged * twice|double", "double charg*", "pay* * twice * click*|button", "paid twice"],
             "de": ["doppelt * abgebucht|belastet|bezahlt|berechnet|abgerechnet", "zweimal * abgebucht|belastet|bezahlt|berechnet|abgerechnet"],
             "es": ["cobr* * dos veces", "cobr* * doble|duplicad*", "cargo* * duplicad*|doble"],
-            "pt": ["cobr* * duas vezes", "cobr* * dobrad*|duplicad*|em dobro", "cobranca* * duplicad*|dupla*"]
+            "pt": ["cobr* * duas vezes", "cobr* * dobrad*|duplicad*", "cobr* * em dobro", "cobranca* * duplicad*|dupla*"]
           }
         },
         {
@@ -139,8 +139,8 @@
           "means": "two buyers take the last item at the same time because stock is checked and decremented in separate steps; the stock is reserved or decremented atomically at checkout",
           "code": ["stock", "inventory", "reserve_stock", "quantity_available", "select_for_update"],
           "said": {
-            "en": ["sold * more than * stock|have|available", "sold out * still * buy|order|bought", "stock * negative|below zero|minus", "two customers * bought * last"],
-            "de": ["mehr verkauft * als * lager|bestand|vorrat|da", "ausverkauft * trotzdem * bestell*|kauf*|gekauft", "bestand * negativ|minus|unter null"],
+            "en": ["sold * more than * stock|have|available", "sold out * still * buy|order|bought", "stock * negative|minus", "stock * below zero", "two customers * bought * last"],
+            "de": ["mehr verkauft * als * lager|bestand|vorrat|da", "ausverkauft * trotzdem * bestell*|kauf*|gekauft", "bestand * negativ|minus", "bestand * unter null"],
             "es": ["vend* * mas * stock|inventario|existencias", "agotado * todavia|aun|igual * compr*|pedi*", "stock|inventario * negativo"],
             "pt": ["vend* * mais * estoque", "esgotado * ainda|mesmo * compr*", "estoque * negativo"]
           }
@@ -185,8 +185,8 @@
           "said": {
             "en": ["two|multiple|several * coupons|codes|discounts * same|together|once|combine*", "discount* * applied * twice", "price* * negative|zero|free * coupon*|discount*"],
             "de": ["mehrere|zwei * gutschein*|rabatt* * gleichzeitig|kombin*|zusammen|einlos*", "rabatt* * doppelt", "preis * negativ|null * rabatt*|gutschein*"],
-            "es": ["varios|dos * cupon*|descuento* * junt*|acumul*|combin*", "descuento* * dos veces|doble", "precio * negativo|cero * cupon*|descuento*"],
-            "pt": ["varios|dois * cupo*|desconto* * junt*|acumul*|combin*", "desconto* * duas vezes|dobrad*", "preco * negativo|zero * cupo*|desconto*"]
+            "es": ["varios|dos * cupon*|descuento* * junt*|acumul*|combin*", "descuento* * dos veces", "descuento* * doble", "precio * negativo|cero * cupon*|descuento*"],
+            "pt": ["varios|dois * cupo*|desconto* * junt*|acumul*|combin*", "desconto* * duas vezes", "desconto* * dobrad*", "preco * negativo|zero * cupo*|desconto*"]
           }
         }
       ]
@@ -195,9 +195,9 @@
       "key": "machine_learning",
       "title": "machine learning and language models",
       "cues": {
-        "en": ["machine learning", "neural network*", "training data|set", "trained", "llm|llms", "chatbot*", "classifier*", "inference", "deep learning", "embeddings", "fine-tun*", "epoch|epochs", "language model*"],
-        "de": ["maschinell* lernen*", "trainingsdaten", "sprachmodell*", "ki modell*", "neuronal*", "trainier*", "klassifikator*"],
-        "es": ["aprendizaje automatico", "entrenamiento|entrenar|entrenado|entrenada", "modelo* de lenguaje", "red|redes neuronal*", "clasificador*"],
+        "en": ["machine learning", "neural network*", "training data|set", "trained", "llm|llms", "chatbot*", "classifier*", "inference", "deep learning", "embeddings", "fine-tun*", "epoch|epochs", "language model*", "ai model*", "ai assistant*"],
+        "de": ["maschinell* lernen*", "trainingsdaten", "sprachmodell*", "ki modell*", "neuronal*", "trainier*", "klassifikator*", "ki"],
+        "es": ["aprendizaje automatico", "entrenamiento|entrenar|entrenado|entrenada", "modelo* de lenguaje", "red|redes neuronal*", "clasificador*", "inteligencia artificial"],
         "pt": ["aprendizado de maquina", "treinamento|treinar|treinado|treinada|treino", "modelo* de linguagem", "rede|redes neura*", "classificador"]
       },
       "strong": ["overfit*", "underfit*", "hyperparameter*", "rag", "retrieval augmented", "vector database|store|db", "confusion matrix", "cross validation", "f1 score", "gradient descent", "loss function|curve", "train test split", "precision recall"],
@@ -262,10 +262,10 @@
           "means": "the setting that controls how random a model's next-token choice is; high temperature varies answers to the same input, zero makes them nearly repeatable",
           "code": ["temperature", "top_p", "top_k", "seed", "sampling"],
           "said": {
-            "en": ["different * answer*|response*|output* * every|each time", "same * question|prompt|input * different * answer*|response*|output*", "answer*|response* * too * random|creative|repetitive|boring"],
-            "de": ["jedes mal * andere * antwort*|ergebnis*|ausgabe*", "gleiche|selbe * frage|prompt|eingabe * andere * antwort*|ergebnis*", "antwort* * zu * zufallig|kreativ|langweilig"],
-            "es": ["cada vez * respuesta* * distinta*|diferente*", "misma pregunta * respuesta* * distinta*|diferente*", "respuesta* * demasiado * aleatori*|creativ*|repetitiv*"],
-            "pt": ["cada vez * resposta* * diferente*", "mesma pergunta * resposta* * diferente*", "resposta* * muito * aleatori*|criativ*|repetitiv*"]
+            "en": ["different * answer*|response*|output* * every|each time", "same * question|prompt|input * different * answer*|response*|output*", "answer*|response* * too * random|creative|repetitive|boring", "answer*|response* * different * every|each time"],
+            "de": ["jedes mal * andere * antwort*|ergebnis*|ausgabe*", "gleiche|selbe * frage|prompt|eingabe * andere * antwort*|ergebnis*", "antwort* * zu * zufallig|kreativ|langweilig", "antwort* * jedes mal * anders|andere"],
+            "es": ["cada vez * respuesta* * distinta*|diferente*", "misma pregunta * respuesta* * distinta*|diferente*", "respuesta* * demasiado * aleatori*|creativ*|repetitiv*", "respuesta* * distinta*|diferente* * cada vez"],
+            "pt": ["cada vez * resposta* * diferente*", "mesma pergunta * resposta* * diferente*", "resposta* * muito * aleatori*|criativ*|repetitiv*", "resposta* * diferente* * cada vez"]
           }
         },
         {
@@ -284,7 +284,7 @@
           "means": "instructions hidden in user input or in a fetched document, page or email take over the model and override what the application told it to do",
           "code": ["system_prompt", "untrusted_input", "sanitize", "guardrail", "tool_permissions"],
           "said": {
-            "en": ["ignore * previous|above|prior * instructions", "text * in * document|page|email|website * tells|makes|controls * model|bot|ai|assistant", "users|user * trick* * bot|ai|model|chatbot|assistant"],
+            "en": ["ignor* * previous|above|prior * instructions", "text * in * document|page|email|website * tells|makes|controls * model|bot|ai|assistant", "users|user * trick* * bot|ai|model|chatbot|assistant"],
             "de": ["ignoriere * vorherig*|bisherig*|obig* * anweisung*", "nutzer|user|leute * trick* * bot|ki|chatbot|assistent*", "text * dokument|webseite|mail * steuert|ubernimmt * ki|bot|modell"],
             "es": ["ignora * instrucciones * anteriores", "usuario* * engan* * bot|ia|chatbot|modelo|asistente"],
             "pt": ["ignore|ignora * instrucoes * anteriores", "usuario* * engan* * bot|ia|chatbot|modelo|assistente"]
@@ -312,7 +312,7 @@
         "es": ["hoja* de calculo*", "tabla dinamica", "promedio*", "estadistica*", "analisis de datos"],
         "pt": ["planilha*", "tabela dinamica", "estatistica*", "analise de dados", "grafico|graficos"]
       },
-      "strong": ["pivot table*", "deduplicat*", "dedup", "vlookup|xlookup|sverweis|buscarv|procv", "groupby", "outlier*", "ausreisser*", "valor* atipico*", "standard deviation|standardabweichung", "sampling bias"],
+      "strong": ["pivot table*", "deduplicat*", "dedup", "vlookup|xlookup|sverweis|buscarv|procv", "groupby", "outlier*", "ausreisser*", "valor* atipico*", "standard deviation", "standardabweichung", "sampling bias"],
       "terms": [
         {
           "term": "duplicate records (deduplication)",
@@ -420,10 +420,10 @@
           "means": "one library expects (latitude, longitude) and another (longitude, latitude), as GeoJSON does; swapped values put points in the ocean or on another continent",
           "code": ["lat", "lng", "lon", "coordinates", "LatLng", "geojson"],
           "said": {
-            "en": ["pin*|marker*|point*|location* * ocean|sea|africa|antarctica", "pin*|marker*|point* * wrong * country|continent", "coordinates * swapped|reversed|flipped|backwards"],
-            "de": ["marker*|pin*|punkt*|standort* * meer|ozean|afrika|antarktis", "marker*|pin*|punkt* * falsch* * land|kontinent", "koordinaten * vertauscht|verdreht", "koordinaten * falsch herum"],
-            "es": ["marcador*|punto*|pin* * mar|oceano|africa|antartida", "coordenadas * invertid*|cambiad*|volteadas", "coordenadas * al reves"],
-            "pt": ["marcador*|ponto*|pin* * mar|oceano|africa|antartida", "coordenadas * invertid*|trocad*"]
+            "en": ["pin*|marker*|point*|location* * ocean|sea|africa|antarctica", "pin*|marker*|point* * wrong * country|continent", "coordinates * swapped|reversed|flipped|backwards", "pin*|marker*|point* * show* up * ocean|sea|africa|antarctica|atlantic", "middle of * ocean|sea|atlantic"],
+            "de": ["marker*|pin*|punkt*|standort* * meer|ozean|afrika|antarktis", "marker*|pin*|punkt* * falsch* * land|kontinent", "koordinaten * vertauscht|verdreht", "koordinaten * falsch herum", "mitten im * meer|ozean|atlantik"],
+            "es": ["marcador*|punto*|pin* * mar|oceano|africa|antartida", "coordenadas * invertid*|cambiad*|volteadas", "coordenadas * al reves", "medio del * mar|oceano|atlantico"],
+            "pt": ["marcador*|ponto*|pin* * mar|oceano|africa|antartida", "coordenadas * invertid*|trocad*", "meio do * mar|oceano|atlantico"]
           }
         },
         {
@@ -442,8 +442,8 @@
           "means": "turning an address into coordinates (and back, reverse geocoding); ambiguous or partial addresses land on the wrong place or the town center",
           "code": ["geocode", "reverse_geocode", "address", "place_id", "lat", "lng"],
           "said": {
-            "en": ["address* * wrong * location|place|spot|city|town", "pin * wrong * address", "address* * into|to * coordinates|position|lat"],
-            "de": ["adresse* * falsch* * ort|stelle|stadt|position", "adresse* * nicht gefunden * karte", "adresse* * in * koordinaten"],
+            "en": ["address* * wrong * location|place|spot|city|town", "pin * wrong * address", "address* * into|to * coordinates|position|lat", "address* * shows|shown|appears * wrong * place|location|spot"],
+            "de": ["adresse* * falsch* * ort|stelle|stadt|position", "karte * falsch* * stelle|ort|position", "adresse* * nicht gefunden * karte", "adresse* * in * koordinaten"],
             "es": ["direccion* * lugar|sitio|ciudad * equivocad*|incorrect*", "direccion* * a|en * coordenadas"],
             "pt": ["endereco* * lugar|local|cidade * errad*", "endereco* * para|em * coordenadas"]
           }
@@ -521,7 +521,7 @@
           "means": "a mechanical button or switch bounces for a few milliseconds when pressed, so one press reads as several; filtered in software with a short lock-out time or in hardware with an RC filter",
           "code": ["debounce", "DEBOUNCE_MS", "millis", "last_press", "bounce"],
           "said": {
-            "en": ["button press* * counted|registered|detected|read * twice|double|multiple|several", "one press * several|multiple|two * signals|counts|triggers|times", "switch|button * bounc*|flicker*"],
+            "en": ["button press* * counted|registered|detected|read * twice|double|multiple|several", "one press * several|multiple|two * signals|counts|triggers|times", "switch|button * bounc*|flicker*", "button press* * counted|registered|detected|read * three|four|many|times"],
             "de": ["taster|knopf|schalter * prellt|prellen", "ein* druck * mehrfach|doppelt|zweimal * erkannt|gezahlt|ausgelost", "taster|schalter * mehrfach|doppelt|zweimal * ausgelost|erkannt|gezahlt"],
             "es": ["pulsador|boton|interruptor * rebota|rebote|rebotes", "una pulsacion * varias|dos * veces", "pulsador * detecta * varias|dos * veces"],
             "pt": ["botao * trepida*|repique|rebote|rebota", "um aperto * varias|duas * vezes", "botao fisico * duas|varias * vezes"]
@@ -587,10 +587,10 @@
           "means": "installing new firmware over the air; without an A/B partition, checksum and rollback, an interrupted or bad image leaves the device unable to boot",
           "code": ["ota", "Update", "partition", "rollback", "bootloader", "esp_ota"],
           "said": {
-            "en": ["update * bricked|dead", "update * interrupted|power * bricked|dead|boot*", "boot * after * update|flash*|flashing"],
-            "de": ["nach * update * bootet * nicht|mehr", "update * abgebrochen * tot|bootet|startet", "gerat * tot * update|flashen"],
-            "es": ["actualiz* * no * arranca|enciende|inicia", "actualiz* * interrump* * muert*|brick*|arranca"],
-            "pt": ["atualiz* * nao * liga|inicia|boota", "atualiz* * interromp* * mort*|brick*|liga"]
+            "en": ["update * bricked|dead", "update * interrupted|power * bricked|dead|boot*", "boot * after * update|flash*|flashing", "update* * interrupted|aborted|cancelled|canceled", "won|wont|doesn|not * boot * anymore|after|since"],
+            "de": ["nach * update * bootet * nicht|mehr", "update * abgebrochen * tot|bootet|startet", "gerat * tot * update|flashen", "update* * abgebrochen|unterbrochen", "bootet * nicht mehr"],
+            "es": ["actualiz* * no * arranca|enciende|inicia", "actualiz* * interrump* * muert*|brick*|arranca", "actualiz* * interrump*|cancelad*|cortad*"],
+            "pt": ["atualiz* * nao * liga|inicia|boota", "atualiz* * interromp* * mort*|brick*|liga", "atualiz* * interromp*|cancelad*|cortad*"]
           }
         },
         {
@@ -633,10 +633,10 @@
           "means": "timestamps are stored in UTC and converted to the viewer's time zone only for display; storing local or naive times shows wrong hours to people in other zones",
           "code": ["utc", "timezone", "tzinfo", "astimezone", "toLocaleString", "naive_datetime"],
           "said": {
-            "en": ["wrong time * other|different * country|countries", "times|time * shifted * hours", "saved * time * different * shown|displayed", "time * off * hours * other|users|customers|abroad"],
-            "de": ["uhrzeit* * falsch * anderen|ausland|land", "uhrzeit* * verschoben * stunden", "zeit * gespeichert * anders * angezeigt", "uhrzeit* * ausland|kunden * falsch|verschoben"],
-            "es": ["hora* * mal|incorrecta* * otro*|otra* * pais*", "hora* * desfas* * horas", "hora * guardada * distinta|diferente"],
-            "pt": ["horario*|hora* * errad* * outro*|outra* * pais*|paises", "horario*|hora* * deslocad*|defasad* * horas", "hora * salva * diferente"]
+            "en": ["wrong time * other|different * country|countries", "times|time * shifted * hours", "saved * time * different * shown|displayed", "time * off * hours * other|users|customers|abroad", "other|different * country|countries * wrong time"],
+            "de": ["uhrzeit* * falsch * anderen|ausland|land", "uhrzeit* * verschoben * stunden", "zeit * gespeichert * anders * angezeigt", "uhrzeit* * ausland|kunden * falsch|verschoben", "ausland * falsch* uhrzeit|zeit", "anderen land* * falsch* uhrzeit|zeit"],
+            "es": ["hora* * mal|incorrecta* * otro*|otra* * pais*", "hora* * desfas* * horas", "hora * guardada * distinta|diferente", "otro|otra * pais * hora* * mal|equivocad*|incorrect*"],
+            "pt": ["horario*|hora* * errad* * outro*|outra* * pais*|paises", "horario*|hora* * deslocad*|defasad* * horas", "hora * salva * diferente", "outro*|outra* * pais*|paises * horario*|hora* * errad*", "deslocad*|defasad* * horas"]
           }
         },
         {
@@ -644,10 +644,10 @@
           "means": "a repeating event is stored once as a recurrence rule (RFC 5545 RRULE) with exceptions and expanded per occurrence; rules like 'every month on the 31st' and edits to single occurrences are where it breaks",
           "code": ["rrule", "recurrence", "exdate", "occurrence", "dateutil.rrule"],
           "said": {
-            "en": ["repeat* * every * month * 31|31st|last", "weekly * meeting|event|appointment* * skip*|missing|duplicat*|wrong", "series * edit* * one|single * occurrence|instance|event", "edit * one * occurrence|instance * series|all"],
-            "de": ["wiederhol* * jeden * monat * 31|letzten", "wochentlich* * termin*|meeting* * fehlt|fehlen|doppelt|falsch", "serie* * einzeln* * termin*|andern|loschen", "serientermin*"],
-            "es": ["repetir|repite * cada * mes * 31|ultimo", "evento*|cita* * semanal* * falta|duplicad*|salt*", "serie * solo * una * cita|ocurrencia|instancia"],
-            "pt": ["repetir|repete * todo * mes * 31|ultimo", "evento*|compromisso* * semana* * falt*|duplicad*|pul*", "serie * so|apenas * um|uma * evento|ocorrencia|compromisso"]
+            "en": ["repeat* * every * month * 31|31st|last", "weekly * meeting|event|appointment* * skip*|missing|duplicat*|wrong", "series * edit* * one|single * occurrence|instance|event", "edit * one * occurrence|instance * series|all", "every month * 31|31st", "every month * last day"],
+            "de": ["wiederhol* * jeden * monat * 31|letzten", "wochentlich* * termin*|meeting* * fehlt|fehlen|doppelt|falsch", "serie* * einzeln* * termin*|andern|loschen", "serientermin*", "jeden monat * 31|letzten"],
+            "es": ["repetir|repite * cada * mes * 31|ultimo", "evento*|cita* * semanal* * falta|duplicad*|salt*", "serie * solo * una * cita|ocurrencia|instancia", "cada mes * 31|ultimo"],
+            "pt": ["repetir|repete * todo * mes * 31|ultimo", "evento*|compromisso* * semana* * falt*|duplicad*|pul*", "serie * so|apenas * um|uma * evento|ocorrencia|compromisso", "todo mes * 31|ultimo"]
           }
         },
         {
@@ -688,10 +688,10 @@
           "means": "invitations travel as iCalendar (.ics) data with a UID, time zone and sequence number; a missing TZID or UID shows the wrong time or duplicates the event in the recipient's calendar",
           "code": ["ics", "icalendar", "VEVENT", "VTIMEZONE", "uid", "sequence", "method"],
           "said": {
-            "en": ["invite|invitation|invites * wrong time", "invite|invitation|invites * duplicat*|twice", "invite* * not * calendar", "add to calendar * wrong|doesn|not|broken", "calendar invite* * wrong|missing|duplicat*"],
-            "de": ["einladung* * kalender * falsch*|nicht|fehlt|doppelt", "in den kalender * eintragen|ubernehmen * falsch|nicht|doppelt", "termineinladung*"],
-            "es": ["invitacion* * calendario * mal|no|incorrect*|duplicad*", "anadir|agregar * calendario * mal|no|duplicad*"],
-            "pt": ["convite* * agenda|calendario * errad*|nao|duplicad*", "adicionar * agenda|calendario * errad*|nao|duplicad*"]
+            "en": ["invite|invitation|invites * wrong time", "invite|invitation|invites * duplicat*|twice", "invite* * not * calendar", "add to calendar * wrong|doesn|not|broken", "calendar invite* * wrong|missing|duplicat*", "invite*|invitation* * shows|show|has * wrong time"],
+            "de": ["einladung* * kalender * falsch*|nicht|fehlt|doppelt", "in den kalender * eintragen|ubernehmen * falsch|nicht|doppelt", "termineinladung*", "einladung* * zeigt * falsche* uhrzeit|zeit"],
+            "es": ["invitacion* * calendario * mal|no|incorrect*|duplicad*", "anadir|agregar * calendario * mal|no|duplicad*", "invitacion* * muestra * hora * mal|equivocada|incorrecta"],
+            "pt": ["convite* * agenda|calendario * errad*|nao|duplicad*", "adicionar * agenda|calendario * errad*|nao|duplicad*", "convite* * mostra * horario|hora * errad*"]
           }
         }
       ]
@@ -804,8 +804,8 @@
           "said": {
             "en": ["email*|mails|mail * land*|end*|goes|going|go * spam|junk", "spam|junk folder", "email*|mails * never|not|don|doesn * arriv*", "not|never|don|doesn * receiv* * email*|mails"],
             "de": ["mail* * spam*|junk", "mail* * kommen|kommt * nicht|nie * an", "spamordner"],
-            "es": ["correo* * spam|no deseado", "correo* * no|nunca * llega*"],
-            "pt": ["mail* * spam|lixo", "mail* * nao|nunca * chega*"]
+            "es": ["correo* * spam", "correo* * no deseado", "correo* * no|nunca * llega*", "email*|mail*|correo* * llegan|van|caen * spam"],
+            "pt": ["mail* * spam|lixo", "mail* * nao|nunca * chega*", "email*|mail*|correio* * caem|vao|chegam * spam"]
           }
         },
         {
@@ -892,10 +892,10 @@
           "means": "a PDF stores positioned glyphs, not paragraphs; extracted text loses spaces or comes out as garbage when fonts lack a Unicode mapping, and scanned PDFs have no text layer at all",
           "code": ["extract_text", "pdfminer", "pypdf", "text_layer", "ToUnicode", "get_text"],
           "said": {
-            "en": ["copy* * text * pdf * gibberish|garbage|nothing|weird|symbols", "text * from|of * pdf * garbled|empty|weird|gibberish|garbage|nothing", "extract* * text * pdf* * empty|garbled|nothing|missing|weird", "pdf * spaces * missing|between"],
-            "de": ["text * aus * pdf* * kaputt|leer|wirr|komisch|zeichensalat|nichts", "pdf * text * kopier* * kaputt|komisch|leer|zeichensalat", "zeichensalat"],
-            "es": ["texto * pdf * raro|vacio|basura|ilegible|nada", "extraer * texto * pdf * vacio|mal|raro|basura"],
-            "pt": ["texto * pdf * estranh*|vazio|lixo|embaralhad*|nada", "extrair * texto * pdf * vazio|errad*|estranh*|lixo"]
+            "en": ["copy* * text * pdf * gibberish|garbage|nothing|weird|symbols", "text * from|of * pdf * garbled|empty|weird|gibberish|garbage|nothing", "extract* * text * pdf* * empty|garbled|nothing|missing|weird", "pdf * spaces * missing|between", "copy* * paste * pdf * weird|symbols|gibberish|garbage|nonsense", "pdf * just|only|all * gibberish|garbage|symbols|nonsense"],
+            "de": ["text * aus * pdf* * kaputt|leer|wirr|komisch|zeichensalat|nichts", "pdf * text * kopier* * kaputt|komisch|leer|zeichensalat", "zeichensalat", "pdf * nur * zeichensalat|mull|kauderwelsch"],
+            "es": ["texto * pdf * raro|vacio|basura|ilegible|nada", "extraer * texto * pdf * vacio|mal|raro|basura", "pdf * solo * basura|simbolos", "pdf * solo * caracteres raros"],
+            "pt": ["texto * pdf * estranh*|vazio|lixo|embaralhad*|nada", "extrair * texto * pdf * vazio|errad*|estranh*|lixo", "pdf * so|apenas * lixo|simbolos", "pdf * so|apenas * caracteres estranhos"]
           }
         },
         {
@@ -903,10 +903,10 @@
           "means": "optical character recognition guesses characters from pixels; poor scans, unusual fonts or the wrong language model confuse look-alikes such as 0/O and 1/l/I",
           "code": ["ocr", "tesseract", "lang", "confidence", "psm", "preprocess"],
           "said": {
-            "en": ["recogni* * wrong * letters|characters|numbers|digits", "confus* * 0 * o|1 * l", "scan* * text * wrong|garbage|mistakes|typos|errors", "letters|numbers|digits * mixed|confused * scan*"],
-            "de": ["erkennt * buchstaben|zahlen|zeichen|ziffern * falsch", "verwechselt * 0 * o|1 * l|buchstaben|ziffern", "gescannt* * text * fehler*|falsch|mull"],
-            "es": ["reconoce * letras|numeros|caracteres * mal", "confunde * 0 * o|1 * l|letras", "escanead* * texto * errores|mal|basura"],
-            "pt": ["reconhece * letras|numeros|caracteres * errad*", "confunde * 0 * o|1 * l|letras", "digitalizad*|escanead* * texto * erros|errad*|lixo"]
+            "en": ["recogni* * wrong * letters|characters|numbers|digits", "confus* * 0 * o", "confus* * 1 * l|i", "scan* * text * wrong|garbage|mistakes|typos|errors", "letters|numbers|digits * mixed|confused * scan*", "ocr * garbage|nonsense|mess|wrong"],
+            "de": ["erkennt * buchstaben|zahlen|zeichen|ziffern * falsch", "verwechselt * 0 * o", "verwechselt * 1 * l|i", "verwechselt * buchstaben|ziffern", "gescannt* * text * fehler*|falsch|mull", "texterkennung|ocr * nur * mist|mull|quatsch|murks"],
+            "es": ["reconoce * letras|numeros|caracteres * mal", "confunde * 0 * o", "confunde * 1 * l|i", "confunde * letras|numeros", "escanead* * texto * errores|mal|basura"],
+            "pt": ["reconhece * letras|numeros|caracteres * errad*", "confunde * 0 * o", "confunde * 1 * l|i", "confunde * letras|numeros", "digitalizad*|escanead* * texto * erros|errad*|lixo"]
           }
         },
         {
@@ -936,10 +936,10 @@
           "means": "a PDF shows its text in the intended font only when the font (or the used subset) is embedded; otherwise the viewer substitutes another font or shows boxes for missing glyphs",
           "code": ["embed_fonts", "font_subset", "ttf", "glyph", "register_font"],
           "said": {
-            "en": ["pdf * font* * wrong|replaced|different|boxes|missing|squares", "characters|letters * show* * boxes|squares * pdf", "font * looks * different * other * computer|printer|machine"],
-            "de": ["pdf * schrift*|font* * falsch|anders|ersetzt|kastchen|fehlt", "schrift* * anders * anderen * rechner|drucker|computer", "kastchen * statt * buchstaben|zeichen"],
-            "es": ["pdf * fuente* * mal|diferente|cambiad*|cuadritos|falta", "fuente* * distinta|diferente * otro * ordenador|computador|impresora"],
-            "pt": ["pdf * fonte* * errad*|diferente|trocad*|quadradinhos|falta*", "fonte* * diferente * outro * computador|impressora"]
+            "en": ["pdf * font* * wrong|replaced|different|boxes|missing|squares", "characters|letters * show* * boxes|squares * pdf", "font * looks * different * other * computer|printer|machine", "show* up as * boxes|squares|rectangles", "font* * different * other * computer*|printer*|machine*|device*"],
+            "de": ["pdf * schrift*|font* * falsch|anders|ersetzt|kastchen|fehlt", "schrift* * anders * anderen * rechner|drucker|computer", "kastchen * statt * buchstaben|zeichen", "als * kastchen * angezeigt|erscheinen"],
+            "es": ["pdf * fuente* * mal|diferente|cambiad*|cuadritos|falta", "fuente* * distinta|diferente * otro * ordenador|computador|impresora", "salen|aparecen * como * cuadritos|cuadrados"],
+            "pt": ["pdf * fonte* * errad*|diferente|trocad*|quadradinhos|falta*", "fonte* * diferente * outro * computador|impressora", "aparecem * como * quadradinhos|quadrados"]
           }
         },
         {

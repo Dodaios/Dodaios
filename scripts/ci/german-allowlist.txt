@@ -523,3 +523,4 @@ external-licenses/THIRD_PARTY_NOTICES.txt
 #     vocabulary, matching data and not prose; the cases that pin them ---
 dodaios/briefs/field_data/*
 tests/fixtures/field_terms/*
+tests/fixtures/field_terms_heldout/*

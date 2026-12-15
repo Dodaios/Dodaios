@@ -160,7 +160,7 @@
 - id: mail-spam-en
   said: all our emails land in spam for most users, the newsletter basically never arrives
   field: email_messaging
-  terms: [email deliverability (SPF, DKIM, DMARC)]
+  terms: ["email deliverability (SPF, DKIM, DMARC)"]
 - id: mail-unsubscribe-de
   said: leute haben sich vom newsletter abgemeldet und kriegen trotzdem weiter mails
   field: email_messaging

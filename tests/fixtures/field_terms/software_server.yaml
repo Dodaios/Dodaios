@@ -3,7 +3,9 @@
 # --- backend and apis -----------------------------------------------------------
 - id: api-idempotency-en
   said: ugh customers say they got charged twice when they double click the pay button, can you look at the checkout endpoint
-  field: backend_api
+  # A double charge at checkout is a payment problem first; the API's
+  # idempotency key is read as well (backend_api comes second).
+  field: payments_ecommerce
   terms: [idempotency key]
 - id: api-idempotency-de
   said: die Bestellung wird manchmal doppelt angelegt wenn das Handy kurz hängt, schau dir mal den API Aufruf an

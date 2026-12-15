@@ -72,6 +72,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from dodaios.core.agent_brief import FIELD_TERMS
+
 from . import conversation as conversation_module
 from .task_kind import (
     KIND_IMPLEMENT,
@@ -96,7 +98,7 @@ You write the prompt Dodaios sends to a coding agent (Claude Code or Codex) \
 running in the user's repository. Words that address the agent ("tell T2 \
 to ...") are the handover, not its task. The agent sees only your text: \
 replace references to the conversation with what they stand for, and state \
-the user's goal and constraints, not an implementation.
+the user's goal and constraints, not an implementation. {FIELD_TERMS}
 
 English Markdown, no preamble or code fence, at most {TARGET_MAX_CHARS} \
 characters. `## Task` is required; optional: `## Key files` (`@path` from the \

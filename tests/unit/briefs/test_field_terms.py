@@ -300,3 +300,68 @@ def test_a_typed_out_umlaut_matches_the_phrase_written_with_one():
     assert _matches("schärfe fehlt", "die Schärfe fehlt")  # i18n-allow
     assert _matches("lücke*", "eine luecke im schnitt")  # i18n-allow
     assert not _matches("lücke*", "eine lucie")  # i18n-allow
+
+
+# --- fingerprints: a term recognised from its words, not from one exact phrase ---
+
+_DUCKING = {
+    "term": "sidechain ducking",
+    "means": "the music is turned down while someone speaks",
+    "said": {"en": ["music quieter when voice"]},
+    "code": ["ducking"],
+}
+
+
+def _with_rare_words(*fields: field_terms.Field) -> list[field_terms.Field]:
+    """The fields beside thirty unrelated terms, so a word of one term is rare, as in
+    the shipped lexicon; the unrelated field has no cues and never scores."""
+    filler = [
+        {"term": f"filler {n}", "means": "m", "said": {"en": [f"qqfill{n}a qqfill{n}b"]}}
+        for n in range(30)
+    ]
+    return [*fields, _make("other", terms=filler)]
+
+
+def _audio(*, cues: Sequence[str] = ("mix",)) -> list[field_terms.Field]:
+    return _with_rare_words(_make("audio", cues=cues, terms=[_DUCKING]))
+
+
+def test_three_words_of_a_term_in_any_order_describe_it():
+    reading = read("the voice gets super quiet whenever the music kicks in, fix the mix",
+                   fields=_audio())
+    assert [hit.key for hit in reading.fields] == ["audio"]
+    assert [hit.term for hit in reading.terms] == ["sidechain ducking"]
+    assert reading.terms[0].said == "voice gets super quiet whenever the music"
+
+
+def test_two_words_of_a_term_are_not_enough():
+    assert read("the voice and the music, fix the mix", fields=_audio()).terms == ()
+
+
+def test_the_words_of_a_term_have_to_stand_close_together():
+    far = "the voice " + "and so on " * 6 + "is quieter, and the music, fix the mix"
+    assert read(far, fields=_audio()).terms == ()
+
+
+def test_a_heavy_match_shows_its_field_without_a_cue_and_a_light_one_does_not():
+    light = "the voice is quiet with music"
+    heavy = "the voice is quiet with music, sidechain style"
+    assert read(light, fields=_audio(cues=())).fields == ()
+    assert [hit.key for hit in read(heavy, fields=_audio(cues=())).fields] == ["audio"]
+
+
+def test_everyday_code_words_are_never_part_of_a_fingerprint():
+    assert not field_terms._printable("javascript")
+    assert not field_terms._printable("container")
+    assert field_terms._printable("quieter")
+    term = {"term": "t", "means": "m", "said": {"en": ["convert the script to javascript"]}}
+    assert _make(terms=[term]).terms[0].print == ()
+
+
+def test_a_phrase_of_the_lexicon_outranks_words_that_only_fit_a_fingerprint():
+    video = _make("video", cues=["clip"], terms=[_KEYFRAME])
+    fields = _with_rare_words(video, _make("audio", cues=["mix"], terms=[_DUCKING]))
+    said = "the clip animation jumps, and the voice is quieter with music, sidechain, mix"
+    reading = read(said, fields=fields)
+    assert reading.fields[0].key == "video"
+    assert {hit.key for hit in reading.fields} == {"video", "audio"}

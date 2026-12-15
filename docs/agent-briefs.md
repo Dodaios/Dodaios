@@ -84,8 +84,22 @@ networking, accounting, payments, machine learning, data analysis, maps,
 embedded devices, time and scheduling, localization, email and messaging, and
 documents. Each field has the words that show it and its terms, each with the
 everyday phrases people use for it in every supported language and the names
-it has in code. The reading asks no model, costs nothing and gives the same
-answer for the same words.
+it has in code. People rarely say a phrase the way the lexicon wrote it, so
+each term also has a fingerprint: the content words of all its phrases and
+names, each weighted by how few terms share it. Three of a term's words close
+together describe it in any order ("the voice gets super quiet whenever the
+music kicks in" is sidechain ducking). Words of every coding request (script,
+file, function, color) are never part of a fingerprint. Where a phrase of the
+lexicon and a fingerprint point at different fields, the phrase ranks first.
+The reading asks no model, takes a few milliseconds and gives the same answer
+for the same words.
+
+Measured on 94 requests written by people who did not write the lexicon
+(`tests/fixtures/field_terms_heldout`, the last third written after the last
+change to the matcher): a reading was given for 57 and was right for 56, and
+none of 75 ordinary coding requests was read as a field. A request in words
+the lexicon does not know gets no reading rather than a wrong one; the rule
+for model writers below covers it.
 
 The reading goes three ways:
 
@@ -100,10 +114,13 @@ The reading goes three ways:
   overrides. A synthesized brief gets none: its writer had the reading and
   kept what the code confirmed.
 
-The lexicon cannot know every field. Every writer that is a model is
-therefore also told to name the thing by the term of the person's field next
-to their words, whatever the field, where the term surely fits
-(`dodaios/core/agent_brief.py`).
+The lexicon cannot know every field or every way of saying a thing. Every
+writer that is a model (the lead, the voice models, society agents, the
+synthesizer and the voice composer) is therefore also told to name the thing
+by the term of the person's field next to their words, whatever the field,
+where the term surely fits (`FIELD_TERMS` in `dodaios/core/agent_brief.py`).
+That rule does not follow the switch below; it is part of how a brief is
+written.
 
 `python -m dodaios.briefs.field_terms "what was said"` shows the reading of a
 request; `python scripts/field_terms_report.py` shows it for every case in
