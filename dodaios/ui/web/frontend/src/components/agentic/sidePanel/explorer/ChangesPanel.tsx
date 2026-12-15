@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Columns2, FolderTree, GitBranch, GitPullRequest, List, RefreshCw, WrapText, X } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Columns2, FolderTree, GitBranch, GitPullRequest, List, RefreshCw, WrapText, X } from "lucide-react";
+import { BrandedSelect } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useIdeChatStore, usePanelWorkspace, type IdeWorkspace } from "@/store/ideChat";
@@ -32,13 +33,10 @@ function Action({ label, run, active, children }: { label: string; run: () => vo
 function Picker({ label, value, options, onChange }: {
   label: string; value: string; options: Map<string, string>; onChange: (id: string) => void;
 }) {
-  return <label title={options.get(value)} className="relative flex h-7 min-w-0 items-center gap-1 rounded-full px-2 text-xs font-medium hover:bg-muted focus-within:ring-2 focus-within:ring-ring">
-    <span className="truncate">{options.get(value)}</span><ChevronDown className="h-3 w-3 shrink-0" />
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
-      className="absolute inset-0 w-full cursor-pointer bg-card text-foreground opacity-0">
-      {[...options].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-    </select>
-  </label>;
+  return <BrandedSelect ariaLabel={label} value={value}
+    options={Array.from(options, ([value, label]) => ({ value, label }))}
+    onValueChange={onChange}
+    className="h-7 w-auto min-w-0 gap-1 rounded-full bg-transparent px-2 py-0 text-xs font-medium text-inherit hover:bg-muted hover:text-foreground [&>svg]:h-3 [&>svg]:w-3" />;
 }
 
 function PullRequests({ session }: { session: string }) {

@@ -57,7 +57,8 @@ it("reviews exactly the chosen turn even before mount, changes scope and jumps t
   expect(feed.getByText("test/")).toBeTruthy();
   expect(feed.queryByText("lib/")).toBeNull();
   const scope = screen.getByLabelText("Compare");
-  fireEvent.change(scope, { target: { value: "thread" } });
+  fireEvent.click(scope);
+  fireEvent.click(await screen.findByRole("option", { name: "Entire thread" }));
   expect(feed.getAllByRole("article")).toHaveLength(3);
   fireEvent.click(screen.getByTitle("Side by side"));
   expect(feed.getAllByTestId("explorer-diff")[0].querySelector(".grid-cols-2")).toBeTruthy();
@@ -67,7 +68,10 @@ it("reviews exactly the chosen turn even before mount, changes scope and jumps t
   fireEvent.click(within(screen.getByRole("navigation")).getByText("b.ts"));
   expect(await feed.findByTestId("explorer-diff")).toBeTruthy();
   expect(feed.getAllByRole("article")).toHaveLength(1);
-  fireEvent.change(scope, { target: { value: "working" } });
+  fireEvent.click(scope);
+  const menu = await screen.findByRole("listbox");
+  fireEvent.keyDown(menu, { key: "End" });
+  fireEvent.keyDown(menu, { key: "Enter" });
   expect(await feed.findByText(/not text/)).toBeTruthy();
   fireEvent.click(screen.getByText("All files"));
   expect(await screen.findByText("config.ts")).toBeTruthy();
