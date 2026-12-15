@@ -5,7 +5,7 @@
 [![Downloads](https://img.shields.io/github/downloads/Dodaios/Dodaios/total?style=flat-square&label=downloads&color=15803d)](https://github.com/Dodaios/Dodaios/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-64748b?style=flat-square)](https://github.com/Dodaios/Dodaios/blob/main/LICENSE)
 
-**You speak human. Dodaios speaks coding agent.** Turn your rough ideas, messy prompts, and voice notes into precise, professionally engineered prompts. Dodaios understands your codebase, briefs each coding agent like a senior engineer, and orchestrates them all from one chat.
+**Dodaios translates your ideas into better prompts for coding agents.** Turn your rough ideas, messy prompts, and voice notes into precise, professionally engineered prompts. Dodaios understands your codebase, briefs each coding agent like a senior engineer, and orchestrates them all from one chat.
 
 [**Install**](#install) · [Coding agent orchestrator](#coding-agent-orchestrator) · [Agentic IDE](#agentic-ide) · [Quick start](#quick-start) · [Docs](#documentation) · [Discord](https://discord.gg/x7USduHxbc)
 
