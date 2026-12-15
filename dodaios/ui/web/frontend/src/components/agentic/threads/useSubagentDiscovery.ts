@@ -68,13 +68,18 @@ export const PrepareSubagent = createContext<PrepareAgent | undefined>(undefined
 /** Hover intent has one pending timer per visible list and never warms unrelated siblings. */
 export function useSubagentIntent(prepare: PrepareAgent | undefined) {
   const timer = useRef<number | undefined>(undefined);
-  const cancel = useCallback(() => window.clearTimeout(timer.current), []);
+  const cancel = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
   useEffect(() => cancel, [cancel, prepare]);
   return (threadId?: string) => {
     if (!prepare || !threadId) return {};
     return {
-      onPointerEnter: () => {
-        cancel();
+      // Expanding a list can move a different row under a stationary pointer.
+      // Only real movement within the row indicates interest in that transcript.
+      onPointerMove: () => {
+        if (timer.current !== undefined) return;
         timer.current = window.setTimeout(() => prepare(threadId), 100);
       },
       onPointerLeave: cancel,

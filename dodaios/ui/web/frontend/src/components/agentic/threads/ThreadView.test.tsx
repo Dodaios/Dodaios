@@ -717,6 +717,7 @@ describe("ThreadView", () => {
     fireEvent.click(screen.getByTestId("thread-subagent-dock-toggle"));
     const buttons = screen.getAllByTestId("thread-subagent-row");
     fireEvent.pointerEnter(buttons[0]);
+    fireEvent.pointerMove(buttons[0]);
     await waitFor(() => expect(replies.has("one")).toBe(true));
     fireEvent.click(buttons[0]);
     const text = () => within(screen.getByTestId("thread-timeline"));
