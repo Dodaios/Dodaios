@@ -159,7 +159,7 @@ export function useChatAttachments(
     async (payload: PaneDropPayload, silent = false) => {
       if (isEmptyPayload(payload)) return;
       const uploadTarget = attachmentTarget(owner, key);
-      const pendingItems = silent ? [] : buildPendingItems(payload);
+      const pendingItems = silent ? [] : buildPendingItems(payload, voiceSessionId ? "" : cwd);
       const batchIds = new Set(pendingItems.map((item) => item.id));
       if (pendingItems.length > 0) {
         updateHeld(owner, uploadTarget.key, (current) => ({
@@ -234,7 +234,7 @@ export function useChatAttachments(
             accepted.push(item);
 
             let previewUrl: string | undefined;
-            if (matched?.previewUrl && attachmentMedia(item) !== null) {
+            if (matched?.previewUrl && attachmentMedia(item) !== null && matchesPreview(matched.previewUrl, folder, item.reference)) {
               previewUrl = matched.previewUrl;
               usedPendingIds.add(matched.id);
             } else if (silentPictures[item.name]) {
@@ -408,14 +408,38 @@ function mediaForFile(file: File): "image" | "video" | null {
   return null;
 }
 
-function buildPendingItems(payload: PaneDropPayload): PendingAttachment[] {
+/**
+ * Internal explorer drops and desktop paste carry authorized paths. For a
+ * picture already inside the active workspace, ask the existing sandboxed
+ * attachment route while analysis runs. A path hint from a chat still needs
+ * resolution first. Outside files must wait for the backend's own copy.
+ */
+function workspaceImage(cwd: string, path: string): string | undefined {
+  const root = cwd.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+  const file = path.replaceAll("\\", "/");
+  if (!cwd || !/^(?:[a-z]:\/|\/(?!\/))/i.test(root) || !file.startsWith(root)) return;
+  const relative = file.slice(root.length);
+  if (relative.split("/").some(part => !part || part === "." || part === ".." || part.includes(":"))) return;
+  // A workspace file can change without changing its name.
+  return attachmentFileUrl(cwd, '"' + relative + '"') + "&draft=" + Date.now();
+}
+
+function matchesPreview(url: string, folder: string, reference: string): boolean {
+  if (url.startsWith("blob:")) return true;
+  // A changed target, copied file or resolved link owns the server's receipt.
+  const quoted = reference.startsWith("@") ? '"' + reference.slice(1) + '"' : reference;
+  return !!folder && url.startsWith(attachmentFileUrl(folder, quoted) + "&draft=");
+}
+
+function buildPendingItems(payload: PaneDropPayload, cwd: string): PendingAttachment[] {
   const out: PendingAttachment[] = [];
   const canPreview = typeof URL.createObjectURL === "function";
   for (const path of payload.paths) {
     const name = path.split(/[/\\]/).filter(Boolean).pop() || path;
     const media = attachmentMedia({ name, kind: IMAGE_EXT.test(name) ? "image" : "other" });
     const kind = media === "image" ? "image" : PDF_EXT.test(name) ? "pdf" : "other";
-    out.push({ id: nextPendingId(), name, kind, media });
+    const previewUrl = media === "image" && !payload.chatRef ? workspaceImage(cwd, path) : undefined;
+    out.push({ id: nextPendingId(), name, kind, media, ...(previewUrl ? { previewUrl } : {}) });
   }
   for (const file of payload.files) {
     const name = file.name || "file";

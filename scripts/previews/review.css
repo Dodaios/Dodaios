@@ -1,0 +1,104 @@
+/* The review list belongs to Code Review. Keep the desktop's conversation unobstructed. */
+:root {
+  color-scheme: dark;
+  --bg: #111213;
+  --surface: #1c1d1f;
+  --control: #26272a;
+  --line: #303134;
+  --text: #f0f1f3;
+  --muted: #b2b5ba;
+  --accent: #82bfff;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+main { width: min(940px, 100%); margin: auto; padding: 18px 24px 48px }
+header, .top, footer, .line, article, #stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+header { min-height: 36px }
+.spacer { flex: 1 }
+.top { justify-content: space-between; margin-block: 4px 20px }
+h1, h2, h3, p { margin: 0; overflow-wrap: anywhere }
+h1 { font-size: 19px; font-weight: 600 }
+h2 { font-size: 17px }
+h3 { font-size: 15px; line-height: 1.4; font-weight: 550 }
+p, .muted, code, #stats { color: var(--muted); font-size: 13px }
+code { font: 12px ui-monospace, monospace }
+button, select, a, textarea { font: inherit; color: inherit }
+button, select, a {
+  border: 1px solid transparent;
+  background: var(--control);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+button:hover, a:hover { background: #37393c }
+button:disabled { opacity: .5; cursor: default }
+.primary { color: #111213; background: #eceef1; font-weight: 600 }
+.primary:hover { background: #fff }
+article { padding-block: 20px; border-bottom: 1px solid var(--line) }
+article.focus .info h3 { color: var(--text) }
+#personal:not(:empty) {
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--surface);
+  margin-bottom: 18px;
+}
+#stats { padding-bottom: 12px; border-bottom: 1px solid var(--line) }
+.info { flex: 1; min-width: min(300px,100%) }
+.line { gap: 8px }
+.info p, .info h3, #personal p, details { margin-top: 6px }
+.line.actions { margin-top: 8px }
+summary { cursor: pointer; color: var(--muted); font-size: 13px }
+.stage { color: var(--accent); font-size: 12px; font-weight: 500 }
+.stage::before { content: ""; display: inline-block; background: currentColor; width: 7px; height: 7px; margin-right: 6px; border-radius: 50% }
+.ready, .merged { color: #84dab2 }
+.failed, .error, #error:not(:empty), .danger { color: #ffa8a2 }
+#error:not(:empty) { padding: 12px 0 }
+.danger { background: transparent }
+input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent) }
+dialog {
+  margin: auto;
+  width: min(460px,94vw);
+  border: 1px solid var(--line);
+  padding: 20px;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 14px;
+}
+dialog p { margin: 12px 0 }
+textarea { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px }
+footer { justify-content: flex-end; margin-top: 18px }
+dialog::backdrop { background: #0009 }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.photos {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(204px,100%),1fr));
+  gap: 12px;
+}
+.photos button { display: flex; flex-direction: column; text-align: left; overflow: hidden; padding: 0; gap: 8px; background: var(--surface); border-color: var(--line) }
+.photos button:hover { border-color: var(--muted) }
+.photos img { display: block; width: 100%; aspect-ratio: 16/10; object-fit: contain; background: var(--bg); border-bottom: 1px solid var(--line) }
+.photos span { padding: 0 12px 10px; overflow-wrap: anywhere; color: var(--muted) }
+#gallery { width: auto; max-width: 96vw; max-height: 96vh; padding: 14px }
+#gallery img { display: block; max-width: 91vw; max-height: 76vh; margin: auto; object-fit: contain }
+#gallery footer { max-width: 90vw; gap: 8px; margin-top: 12px }
+#caption { flex: 1; min-width: 160px; overflow-wrap: anywhere }
+@media(max-width:600px) {
+  main { padding: 12px }
+  article { gap: 8px }
+  .actions button { flex-grow: 1 }
+}

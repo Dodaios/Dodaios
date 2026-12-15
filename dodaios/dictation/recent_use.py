@@ -50,7 +50,8 @@ def note(folder: Path) -> None:
     try:
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / f"{FILE_NAME}.{os.getpid()}.tmp"
-        tmp.write_text(f"{now:.0f}", encoding="utf-8")
+        # Rounded down: a time rounded up lies in the future for half a second.
+        tmp.write_text(str(int(now)), encoding="utf-8")
         os.replace(tmp, folder / FILE_NAME)
     except OSError as exc:
         logger.debug("Dictation: the time of this dictation could not be kept ({})", exc)

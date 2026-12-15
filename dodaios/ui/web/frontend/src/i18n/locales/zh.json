@@ -436,6 +436,7 @@
     "stop": "停止"
   },
   "nav": {
+    "feature_reviews": "功能验收",
     "code_review": "代码审查",
     "designs": "设计",
     "chat_workspace": "对话",
@@ -1041,6 +1042,7 @@
     "skills_all": "全部技能",
     "assistant_working": "工作中",
     "assistant_new": "对话有新内容",
+    "assistant_new_short": "新",
     "assistant_panel_show": "显示助手面板",
     "assistant_panel_hide": "隐藏助手面板",
     "terminals": "终端",
@@ -11209,6 +11211,19 @@
     "tokens": "{count} 个 token",
     "waiting_approval": "等待你的批准",
     "waiting_answer": "等待你的回答",
+    "row_state": {
+      "question": "待回答",
+      "approval": "待批准",
+      "plan": "计划就绪",
+      "plan_hint": "有一份计划等待你的决定",
+      "access": "需要授权",
+      "access_hint": "正在等待你登录或提供密钥",
+      "failed": "失败",
+      "failed_hint": "上一轮以错误结束",
+      "waiting": "等待中",
+      "waiting_hint": "正在等待后台任务或耗时命令",
+      "unseen": "新"
+    },
     "using_tool": "正在使用 {tool}",
     "stopped_before_answer": "在回答前已停止",
     "finished": "已完成",
@@ -11233,6 +11248,7 @@
     "the_main_agent": "主智能体",
     "show_less": "收起",
     "show_whole_task": "显示完整任务",
+    "subagent_history_error": "无法加载此子智能体的对话。",
     "unstreamed_running": "此智能体的 CLI 不会流式传输子智能体的步骤。完成后其回答会显示在这里。",
     "unstreamed_done": "此智能体的 CLI 只报告了任务和回答，没有报告子智能体的步骤。",
     "new_thread": "新线程",

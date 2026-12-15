@@ -139,6 +139,7 @@ function restoreScrollAnchor(box: HTMLDivElement, saved: SavedThreadScroll): voi
  */
 export function useThreadTimelineWindow<T>({
   items,
+  opening = false,
   sessionId,
   scroller,
   pinned,
@@ -146,8 +147,10 @@ export function useThreadTimelineWindow<T>({
   lead,
   onAwayChange,
   lastUserItemId = null,
+  showTaskFirst = false,
 }: {
   items: readonly T[];
+  opening?: boolean;
   sessionId: string | null;
   scroller: RefObject<HTMLDivElement | null>;
   pinned: MutableRefObject<boolean>;
@@ -156,6 +159,8 @@ export function useThreadTimelineWindow<T>({
   onAwayChange: (away: boolean) => void;
   /** ID of the newest user message in the thread; a new one snaps back to the bottom. */
   lastUserItemId?: string | null;
+  /** Open a delegated conversation at its task even when a long history follows. */
+  showTaskFirst?: boolean;
 }) {
   const [settled, setSettled] = useState<string | null | typeof OPENING>(OPENING);
   const [windowLimit, setWindowLimit] = useState(THREAD_INITIAL_WINDOW);
@@ -359,7 +364,7 @@ export function useThreadTimelineWindow<T>({
   );
 
   // Switching threads: restore a previously scrolled-up position if one exists,
-  // otherwise land cleanly at the very bottom.
+  // otherwise show the initial task for a child or the newest line in a regular chat.
   useLayoutEffect(() => {
     endGlide();
     cancelSettle();
@@ -380,16 +385,19 @@ export function useThreadTimelineWindow<T>({
       setSettled(sessionId);
       return;
     }
-    pinned.current = true;
+    pinned.current = !showTaskFirst;
     onAwayChange(false);
     pendingRestoreRef.current = null;
     setWindowLimit(THREAD_INITIAL_WINDOW);
     const box = scroller.current;
-    if (box) {
-      pinToEnd(box);
-      settle();
+    if (!box) return;
+    if (showTaskFirst) {
+      box.scrollTop = 0;
+      return;
     }
-  }, [sessionId, scroller, pinned, onAwayChange, endGlide, cancelSettle, pinToEnd, settle]);
+    pinToEnd(box);
+    settle();
+  }, [sessionId, showTaskFirst, scroller, pinned, onAwayChange, endGlide, cancelSettle, pinToEnd, settle]);
 
   const revealed = useRef<string | null | typeof OPENING>(OPENING);
   const revealAnim = useRef<Animation | null>(null);
@@ -416,7 +424,9 @@ export function useThreadTimelineWindow<T>({
   }, [sessionId, hasItems, scroller]);
 
   useEffect(() => {
-    if (!fresh || !hasItems) return;
+    // An excerpt is already small. Keep the first full paint bounded too,
+    // instead of rendering the whole window when the snapshot catches up.
+    if (!fresh || !hasItems || opening) return;
     let cancelled = false;
     let frame: number | undefined;
     const schedule = () => {
@@ -429,11 +439,17 @@ export function useThreadTimelineWindow<T>({
       cancelled = true;
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [fresh, trimmed, sessionId, hasItems]);
+  }, [fresh, trimmed, sessionId, hasItems, opening]);
 
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return;
+    // The opening excerpt has provisional message IDs and too little
+    // height to restore a saved anchor. Wait for the complete history.
+    if (opening) {
+      if (pinned.current && !glideRef.current) pinToEnd(box);
+      return;
+    }
     // Sending a new user message snaps back to the bottom even if scrolled up.
     if (lastUserItemId) {
       const previousUser = lastUserRef.current;
@@ -481,6 +497,10 @@ export function useThreadTimelineWindow<T>({
       settle();
       return;
     }
+    if (showTaskFirst && box.scrollTop === 0) {
+      // Late transcript data can push the task above the fold after first paint.
+      onAwayChange(!isNearEnd(0, box.scrollHeight, box.clientHeight));
+    }
     if (scrollRestoreRef.current) {
       const delta = box.scrollHeight - scrollRestoreRef.current.height;
       if (delta > 0) box.scrollTop = scrollRestoreRef.current.top + delta;
@@ -490,6 +510,7 @@ export function useThreadTimelineWindow<T>({
     }
   }, [
     shown,
+    opening,
     bottomInset,
     lead,
     scroller,
@@ -499,6 +520,7 @@ export function useThreadTimelineWindow<T>({
     items.length,
     windowLimit,
     lastUserItemId,
+    showTaskFirst,
     endGlide,
     onAwayChange,
     pinToEnd,
@@ -536,7 +558,7 @@ export function useThreadTimelineWindow<T>({
         }
         // Returning from a hidden view (display: none): restore the saved position
         // if the browser reset scrollTop to 0 when the container reappeared.
-        if (lastHeightRef.current === 0) {
+        if (!pendingRestoreRef.current && lastHeightRef.current === 0) {
           const saved = readThreadScroll(sessionIdRef.current);
           if (saved) restoreScrollAnchor(box, saved);
         }

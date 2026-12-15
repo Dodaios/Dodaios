@@ -531,6 +531,7 @@ class ChatThreads:
         if busy_reply is not None:
             return busy_reply
         if service.pending_questions(session_id):
+            state = await asyncio.to_thread(self._state, service, session_id)
             return {
                 "status": "not_accepted",
                 "reason": "The thread waits for an answer to its question. Answer it with "
@@ -538,7 +539,7 @@ class ChatThreads:
                           "person answers it in the Agentic IDE.",
                 "input_written": False,
                 "completed": False,
-                **self._answerable(session_id, self._state(service, session_id)),
+                **self._answerable(session_id, state),
             }
         image_brief = ""
         pictures: list[Any] = []
@@ -557,7 +558,8 @@ class ChatThreads:
                     "input_written": False,
                     "completed": False,
                 }
-        label = name or self.name_of(session)
+        # The sidebar title lookup can also persist a newly discovered name.
+        label = name or await asyncio.to_thread(self.name_of, session)
         started_ms = int(time.time() * 1000)
         from dodaios.orchestrator import jobs
 
@@ -942,6 +944,7 @@ class ChatThreads:
                 f"Give exactly {len(specs)} answer(s), one line per question:\n"
                 + describe_questions(card)
             )
+        label = await asyncio.to_thread(self.name_of, session)
         previous = self._tracked.get(session_id)
         asked_under = previous.job_id if previous is not None else ""
         live = not card.get("deferred")
@@ -970,7 +973,6 @@ class ChatThreads:
             standing = self._orders.get(session_id) or self._recorded_order(session_id)
             if standing is not None:
                 ticket, evidence_from = standing
-        label = self.name_of(session)
         started_ms = int(time.time() * 1000)
         tracked = self._track(session_id, label, describe_questions(card), origin, started_ms)
         if tracked is not None:

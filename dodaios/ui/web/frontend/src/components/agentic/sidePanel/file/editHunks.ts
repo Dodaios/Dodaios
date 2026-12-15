@@ -9,7 +9,7 @@ const MAX_FULL_FILE_DIFF_LINES = 10_000;
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 function fileLines(text: string): string[] {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const lines = text.split(/\r\n?|\n/);
   // A file ending in a newline has no empty last line.
   if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
   return lines;
@@ -70,12 +70,44 @@ export function expandFullFileHunks(hunks: DiffHunk[], text: string): DiffHunk[]
   return [{ header: "", lines: merged }];
 }
 
-/** Where `needle` starts in `lines`, looking from `from` first and then from the top; -1 when absent. */
-function locate(lines: string[], needle: string[], from: number): number {
+type Anchors = Map<string, number[]>;
+
+/** Locate each segment by its first surviving line, starting after the previous hit. */
+function locate(lines: string[], needle: string[], from: number, anchors?: Anchors): number {
   const matchesAt = (start: number) => needle.every((text, i) => lines[start + i] === text);
-  for (let start = from; start + needle.length <= lines.length; start++) if (matchesAt(start)) return start;
-  for (let start = 0; start < Math.min(from, lines.length - needle.length + 1); start++) if (matchesAt(start)) return start;
+  if (anchors) {
+    const places = anchors.get(needle[0]) ?? [];
+    for (const at of places) if (at >= from && matchesAt(at)) return at;
+    for (const at of places) if (at < from && matchesAt(at)) return at;
+    return -1;
+  }
+  for (let at = lines.indexOf(needle[0], from); at >= 0; at = lines.indexOf(needle[0], at + 1)) {
+    if (matchesAt(at)) return at;
+  }
+  for (let at = lines.indexOf(needle[0]); at >= 0 && at < from; at = lines.indexOf(needle[0], at + 1)) {
+    if (matchesAt(at)) return at;
+  }
   return -1;
+}
+
+/** All tool edits on the same file share a single split and one pass over the disk text. */
+export function fileEditHunks(edits: DiffFile[], text: string): DiffHunk[][] {
+  const lines = fileLines(text);
+  if (edits.length === 1) return [placeEdit(edits[0], lines)];
+  const anchors: Anchors = new Map();
+  // Index only candidate anchors, keeping memory proportional to the relevant lines.
+  for (const edit of edits) {
+    let first = true;
+    for (const line of edit.lines) {
+      if (line.kind === "gap") first = true;
+      else if (first && line.kind !== "del") {
+        anchors.set(line.text, []);
+        first = false;
+      }
+    }
+  }
+  lines.forEach((value, index) => anchors.get(value)?.push(index));
+  return edits.map((edit) => placeEdit(edit, lines, anchors));
 }
 
 /**
@@ -88,12 +120,15 @@ function locate(lines: string[], needle: string[], from: number): number {
  * the edit, the hunk is drawn without numbers.
  */
 export function editHunks(file: DiffFile, text: string | null): DiffHunk[] {
+  return placeEdit(file, text === null ? null : fileLines(text));
+}
+
+function placeEdit(file: DiffFile, lines: string[] | null, anchors?: Anchors): DiffHunk[] {
   const segments: EditLine[][] = [[]];
   for (const line of file.lines) {
     if (line.kind === "gap") segments.push([]);
     else segments[segments.length - 1].push(line);
   }
-  const lines = text === null ? null : fileLines(text);
   let from = 0;
   // How far the old numbering runs ahead of the new one, from the hunks above.
   let shift = 0;
@@ -102,7 +137,7 @@ export function editHunks(file: DiffFile, text: string | null): DiffHunk[] {
     if (!segment.length) continue;
     const after = segment.filter((line) => line.kind !== "del").map((line) => line.text);
     const before = segment.length - segment.filter((line) => line.kind === "add").length;
-    const at = lines && after.length ? locate(lines, after, from) : -1;
+    const at = lines && after.length ? locate(lines, after, from, anchors) : -1;
     let oldNo = at < 0 ? null : at + 1 + shift;
     let newNo = at < 0 ? null : at + 1;
     const out: DiffLine[] = segment.map((line) => {

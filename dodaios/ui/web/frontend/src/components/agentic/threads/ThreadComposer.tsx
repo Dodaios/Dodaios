@@ -691,7 +691,7 @@ export function ThreadComposer({
     }
     const key = threadKey;
     const held = files.take();
-    rememberSentPreviews(held.previews);
+    rememberSentPreviews(held.attachments, held.previews);
     const takenQuotes = useComposerQuotesStore.getState().takeQuotes(key);
     const takenAnnotations = useBrowserAnnotationsStore.getState().takeBundles(key);
     const takenFileComments = useFileCommentsStore.getState().takeComments(key);

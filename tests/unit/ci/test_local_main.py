@@ -123,3 +123,30 @@ def test_sync_preserves_local_work_and_never_resets(env_repo, monkeypatch, obsta
     assert (main / "shared.txt").read_text().strip() == (
         "base" if obstacle == "locked" else "private"
     )
+
+
+def test_follow_after_offline_and_protect_local_edits(env_repo, tmp_path):
+    from scripts import follow_main_once as follow
+
+    _, main = env_repo
+    origin = _git(main, "remote", "get-url", "origin").stdout.strip()
+    seed = main.parent / "seed"
+    marker = tmp_path / "pending"
+    old = _git(main, "rev-parse", "HEAD").stdout.strip()
+    latest = _commit_file(seed, "cloud.txt", "cloud", "cloud contribution")
+    _git(seed, "push", "origin", "main")
+    _git(main, "config", "dodaios.localOnly", "true")
+    assert follow.sync(main, origin, marker) == "local-only"
+    assert _git(main, "rev-parse", "HEAD").stdout.strip() == old
+    _git(main, "config", "--unset", "dodaios.localOnly")
+    (main / "shared.txt").write_text("mine", encoding="utf-8")
+    assert follow.sync(main, origin, marker) == "updated"
+    assert _git(main, "rev-parse", "HEAD").stdout.strip() == latest
+    assert (main / "shared.txt").read_text() == "mine"
+    assert follow.sync(main, origin, marker) == "current"
+    _commit_file(seed, "shared.txt", "change", "another contribution")
+    _git(seed, "push", "origin", "main")
+    with pytest.raises(RuntimeError, match="merge blocked"):
+        follow.sync(main, origin, marker)
+    assert (main / "shared.txt").read_text() == "mine"
+    assert _git(main, "rev-parse", "HEAD").stdout.strip() == latest

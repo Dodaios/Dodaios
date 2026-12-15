@@ -1,40 +1,71 @@
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { Activity, Bot, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
-import type { SidePanelTabId } from "@/store/ideSidePanel";
+import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
+import { useT } from "@/i18n";
+import { leaves } from "@/store/sidePanelLayout";
+import type { ExplorerView } from "@/store/ideExplorer";
+
+export function PanelLoading() {
+  const t = useT();
+  return (
+    <div role="status" aria-busy="true" className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+      <span className="h-3 w-3 rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" aria-hidden />
+      {t("common.loading")}
+    </div>
+  );
+}
+
+/** Hover, restoration and a real open all share a single module request.
+ * An unsuccessful speculative request can be retried on actual use. */
+export function panelModule<P extends object = object>(read: () => Promise<{ default: ComponentType<P> }>) {
+  let request: ReturnType<typeof read> | undefined;
+  function load() {
+    return request ??= read().catch((error: unknown) => {
+      request = undefined;
+      throw error;
+    });
+  }
+  return Object.assign(lazy(load), {
+    preload() {
+      // Only a mounted surface should hand failures to its error boundary.
+      void load().catch(() => undefined);
+    },
+  });
+}
 
 // Every side-panel surface loads lazily in its own chunk so opening one tab
 // (or keeping the panel closed) never parses Explorer icons, Browser canvas,
 // Skills markdown editor, Git overview, Search, SideChat, or charts upfront.
-const BrowserTab = lazy(() =>
-  import("./browser/BrowserTab").then((module) => ({ default: module.BrowserTab })),
-);
-const AgentsOverview = lazy(() =>
-  import("./AgentsOverview").then((module) => ({ default: module.AgentsOverview })),
-);
-const ExplorerPanel = lazy(() =>
-  import("./explorer/ExplorerPanel").then((module) => ({ default: module.ExplorerPanel })),
-);
-const SearchPanel = lazy(() =>
-  import("./search/SearchPanel").then((module) => ({ default: module.SearchPanel })),
-);
-const GitOverviewTab = lazy(() =>
-  import("./git/GitOverviewTab").then((module) => ({ default: module.GitOverviewTab })),
-);
-const SkillsTab = lazy(() =>
-  import("./skills/SkillsTab").then((module) => ({ default: module.SkillsTab })),
-);
-const SideChatTab = lazy(() =>
-  import("./chat/SideChatTab").then((module) => ({ default: module.SideChatTab })),
-);
-const SubscriptionsTab = lazy(() =>
-  import("./subscriptions/SubscriptionsTab").then((module) => ({ default: module.SubscriptionsTab })),
-);
-const ResourcesTab = lazy(() =>
-  import("./resources/ResourcesTab").then((module) => ({ default: module.ResourcesTab })),
-);
-const FileTab = lazy(() =>
-  import("./file/FileTab").then((module) => ({ default: module.FileTab })),
-);
+const BrowserTab = panelModule(async () => ({
+  default: (await import("./browser/BrowserTab")).BrowserTab,
+}));
+const AgentsOverview = panelModule(async () => ({
+  default: (await import("./AgentsOverview")).AgentsOverview,
+}));
+const ExplorerPanel = panelModule<{ view: ExplorerView }>(async () => ({
+  default: (await import("./explorer/ExplorerPanel")).ExplorerPanel,
+}));
+const SearchPanel = panelModule(async () => ({
+  default: (await import("./search/SearchPanel")).SearchPanel,
+}));
+const GitOverviewTab = panelModule(async () => ({
+  default: (await import("./git/GitOverviewTab")).GitOverviewTab,
+}));
+const SkillsTab = panelModule(async () => ({
+  default: (await import("./skills/SkillsTab")).SkillsTab,
+}));
+const SideChatTab = panelModule(async () => ({
+  default: (await import("./chat/SideChatTab")).SideChatTab,
+}));
+const SubscriptionsTab = panelModule(async () => ({
+  default: (await import("./subscriptions/SubscriptionsTab")).SubscriptionsTab,
+}));
+const ResourcesTab = panelModule(async () => ({
+  default: (await import("./resources/ResourcesTab")).ResourcesTab,
+}));
+const FileTab = panelModule(async () => ({
+  default: (await import("./file/FileTab")).FileTab,
+}));
 
 /** One function the side panel can show. */
 export interface SidePanelTabDef {
@@ -47,6 +78,7 @@ export interface SidePanelTabDef {
    * menu. Unique across the registry and "T" (reserved for a plain terminal).
    */
   shortcut: string;
+  preload: () => void;
   render: () => ReactNode;
   /**
    * Stay mounted while the tab is open but not in front, so switching away
@@ -68,8 +100,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.browser",
     icon: Globe,
     shortcut: "B",
+    preload: BrowserTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <BrowserTab />
       </Suspense>
     ),
@@ -80,8 +113,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.agents",
     shortcut: "A",
     icon: Bot,
+    preload: AgentsOverview.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <AgentsOverview />
       </Suspense>
     ),
@@ -91,8 +125,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.changes",
     shortcut: "C",
     icon: FileDiff,
+    preload: ExplorerPanel.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <ExplorerPanel view="changes" />
       </Suspense>
     ),
@@ -102,8 +137,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.files",
     shortcut: "F",
     icon: FolderTree,
+    preload: ExplorerPanel.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <ExplorerPanel view="files" />
       </Suspense>
     ),
@@ -113,8 +149,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.search",
     shortcut: "S",
     icon: Search,
+    preload: SearchPanel.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <SearchPanel />
       </Suspense>
     ),
@@ -124,8 +161,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.git",
     shortcut: "G",
     icon: GitBranch,
+    preload: GitOverviewTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <GitOverviewTab />
       </Suspense>
     ),
@@ -135,8 +173,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.skills",
     shortcut: "K",
     icon: Files,
+    preload: SkillsTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <SkillsTab />
       </Suspense>
     ),
@@ -146,8 +185,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.chat",
     shortcut: "H",
     icon: MessageSquare,
+    preload: SideChatTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <SideChatTab />
       </Suspense>
     ),
@@ -159,8 +199,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.subscriptions",
     shortcut: "U",
     icon: CreditCard,
+    preload: SubscriptionsTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <SubscriptionsTab />
       </Suspense>
     ),
@@ -170,8 +211,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.resources",
     shortcut: "R",
     icon: Activity,
+    preload: ResourcesTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <ResourcesTab />
       </Suspense>
     ),
@@ -181,8 +223,9 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.file",
     shortcut: "E",
     icon: FileCode2,
+    preload: FileTab.preload,
     render: () => (
-      <Suspense fallback={null}>
+      <Suspense fallback={<PanelLoading />}>
         <FileTab />
       </Suspense>
     ),
@@ -193,4 +236,13 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
 
 export function sidePanelTab(id: SidePanelTabId): SidePanelTabDef | undefined {
   return SIDE_PANEL_TABS.find((tab) => tab.id === id);
+}
+
+/** Only load tools the user will actually see. No background terminal starts. */
+export function preloadVisibleTabs() {
+  const { active, layout, tabs } = useIdeSidePanelStore.getState();
+  const ids = layout ? leaves(layout).map((pane) => pane.tab) : [active];
+  for (const id of ids) {
+    if (tabs.includes(id)) sidePanelTab(id)?.preload();
+  }
 }

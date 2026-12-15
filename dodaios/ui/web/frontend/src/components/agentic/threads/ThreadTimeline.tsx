@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ThreadPromptRail } from "./ThreadPromptRail";
@@ -460,7 +461,7 @@ function LinePictures({ urls }: { urls: readonly string[] }) {
   const more = urls.length - shown.length;
   return <span className="flex shrink-0 items-center gap-1.5" data-testid="thread-line-pictures">
     {more > 0 && <span className="text-xs tabular-nums text-muted-foreground">+{more}</span>}
-    {shown.map((url, index) => <img key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
+    {shown.map((url, index) => <ChatThumbnail key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
       className="h-5 w-7 shrink-0 rounded-[4px] border border-border/80 bg-secondary object-cover object-top" />)}
   </span>;
 }
@@ -546,8 +547,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
       <MediaPreview
         src={shot}
         label={t("chat_media.image_fallback")}
-        kind="image"
-        bare
+        kind="image" bare eager={stretch.live}
         gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
       />
     </div>}
@@ -1166,8 +1166,9 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
-  items: TimelineItem[]; sessionId: string | null; bottomInset: number;
+export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, sessionId, showTaskFirst = false, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
+  items: TimelineItem[]; opening?: boolean; sessionId: string | null; bottomInset: number;
+  showTaskFirst?: boolean;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
   /** How every turn's status lines read (see `ThreadTurnProps.tone`). */
@@ -1200,6 +1201,8 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   }, [timelineItems]);
   const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
     items: timelineItems,
+    opening,
+    showTaskFirst,
     sessionId,
     scroller,
     pinned,

@@ -2173,7 +2173,11 @@ def _run_desktop_fast(args) -> int | None:
             name="jarvis-backend", daemon=True,
         )
         backend.start()
-        app_url = _fast_vite_dev_url(bool(args.dev)) or f"http://127.0.0.1:{port}"
+        from dodaios.core.instance import current_instance
+
+        app_url = _fast_vite_dev_url(bool(args.dev)) or current_instance().preview_url(
+            f"http://127.0.0.1:{port}"
+        )
         prestarted = _eh.prestart_electron_after_bootstrap(
             bootstrap_bound, app_ready, app_url, token, broker_token
         )

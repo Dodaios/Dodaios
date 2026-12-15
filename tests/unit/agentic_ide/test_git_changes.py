@@ -86,6 +86,57 @@ def test_head_text_reads_a_named_commit_and_refuses_anything_else(repo: Path) ->
         git_changes.head_text(repo, "top.txt", "HEAD~1")
 
 
+def test_opening_one_file_uses_one_status_and_only_fetches_a_patch_for_changes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+    original = git_changes._git
+
+    def counted(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str] | None:
+        calls.append(args)
+        return original(args, cwd)
+
+    monkeypatch.setattr(git_changes, "_git", counted)
+    folder = repo / "app"
+    assert git_changes.file_diff(folder, "main.py").status == "unchanged"
+    assert len(calls) == 1 and "status" in calls[0]
+
+    calls.clear()
+    assert git_changes.head_text(folder, "main.py") == "one\ntwo\nthree\n"
+    assert len(calls) == 1 and "show" in calls[0]
+
+    calls.clear()
+    (folder / "main.py").write_text("new\n", encoding="utf-8")
+    assert git_changes.file_diff(folder, "main.py").added == 1
+    assert len(calls) == 2 and "status" in calls[0] and "diff" in calls[1]
+
+    calls.clear()
+    (folder / "new.py").write_text("new\n", encoding="utf-8")
+    assert git_changes.file_diff(folder, "new.py").status == "untracked"
+    assert len(calls) == 1 and "status" in calls[0]
+
+
+def test_file_diff_respects_literal_brackets_and_staged_files(repo: Path) -> None:
+    (repo / "route[id].py").write_text("line\n", encoding="utf-8")
+    (repo / "routei.py").write_text("other\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    diff = git_changes.file_diff(repo, "route[id].py")
+    assert diff.status == "added"
+    assert [row.text for row in diff.hunks[0].lines] == ["line"]
+
+
+def test_file_diff_without_head_or_repository(tmp_path: Path) -> None:
+    file = tmp_path / "new.txt"
+    file.write_text("before\n", encoding="utf-8")
+    assert git_changes.file_diff(tmp_path, file.name).status == "unchanged"
+    _git(tmp_path, "init", "-q")
+    assert git_changes.head_text(tmp_path, file.name) is None
+    assert git_changes.file_diff(tmp_path, file.name).status == "untracked"
+    _git(tmp_path, "add", "-A")
+    file.write_text("after\n", encoding="utf-8")
+    assert git_changes.file_diff(tmp_path, file.name).added == 1
+
+
 def test_a_sub_folder_workspace_sees_only_its_own_changes_relative_to_itself(repo: Path) -> None:
     (repo / "app" / "main.py").write_text("changed\n", encoding="utf-8")
     (repo / "top.txt").write_text("changed\n", encoding="utf-8")

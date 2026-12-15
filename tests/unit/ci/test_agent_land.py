@@ -143,6 +143,7 @@ def test_followup_cannot_inherit_an_earlier_approval():
 
 
 def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
+    monkeypatch.setattr(agent_land, "_accepted", lambda *_: True)
     monkeypatch.setattr(
         agent_land.pr_checks,
         "inspect_pr",
