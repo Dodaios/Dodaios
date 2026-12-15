@@ -960,6 +960,13 @@ class Take:
             self._run_cloud_live_preview(lead, start, end),
             name="dictation-live-preview",
         )
+        self._live_preview_task.add_done_callback(self._catch_up_cloud)
+
+    def _catch_up_cloud(self, task: asyncio.Task[None]) -> None:
+        # Audio can arrive while a request is in flight. One fresh preview
+        # covers the entire backlog, even when no further frame arrives.
+        if self._live_preview_task is task and not task.cancelled() and not self._closed:
+            self._update_preview()
 
     async def _run_cloud_live_preview(
         self, recognizer: Recognizer, start: int, end: int
@@ -1169,6 +1176,8 @@ class Take:
             if piece.ahead:
                 try:
                     self._ahead_settled(piece)
+                    if self._on_partial is not None and not self._closed:
+                        self._update_preview()
                 except Exception:  # noqa: BLE001 - the stop reads the piece instead
                     if piece.settled is not None:
                         piece.settled.set()

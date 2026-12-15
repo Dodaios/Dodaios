@@ -41,6 +41,42 @@ async def _settle() -> None:
         await asyncio.sleep(0)
 
 
+@pytest.mark.parametrize("local", [True, False])
+async def test_words_received_during_a_slow_read_appear_without_another_frame(monkeypatch, local):
+    started, release, caught_up = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    monkeypatch.setattr(module, "_LIVE_PREVIEW_MIN_INTERVAL_S", 0.0)
+
+    class Delayed(_Words):
+        async def transcribe_pcm(self, pcm, language=None):
+            started.set()
+            await release.wait()
+            return await super().transcribe_pcm(pcm, language)
+
+    seen = []
+
+    def show(committed, interim):
+        seen.append(f"{committed} {interim}".split())
+        if seen[-1][-1] == "word5":
+            caught_up.set()
+
+    engine = Delayed()
+    take = Take([Recognizer("test", engine, on_device=local)], on_partial=show)
+    try:
+        async with asyncio.timeout(3):
+            take.feed(_word(1))
+            await started.wait()
+            for index in range(2, 6):
+                take.feed(_word(index))
+            release.set()
+            await caught_up.wait()
+            assert len(engine.clips) == 2
+            expected = [f"word{i}" for i in range(1, 6)]
+            assert seen[-1] == expected
+            assert (await take.finish()).text.split() == expected
+    finally:
+        take.cancel()
+
+
 async def test_corrected_words_can_replace_an_equal_length_preview() -> None:
     displayed: list[str] = []
     take = Take([], on_partial=lambda c, i: displayed.append(f"{c} {i}".strip()))

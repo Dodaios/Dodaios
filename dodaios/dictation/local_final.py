@@ -52,7 +52,13 @@ from typing import Any
 
 from dodaios.core.protocols import Transcript
 from dodaios.dictation.idle_release import DEFAULT_IDLE_MINUTES, IdleRelease
-from dodaios.dictation.recognition_io import observe_abandoned, run_decode, run_recovery
+from dodaios.dictation.recognition_io import (
+    DecodeReader,
+    dispatch_decode,
+    observe_abandoned,
+    prepare_reader,
+    run_recovery,
+)
 
 log = logging.getLogger(__name__)
 
@@ -217,6 +223,7 @@ class LocalFinalSTT:
         #: True while a background measurement holds the call lock.
         self._probe_running = False
         self._worker: Any = None
+        self._reader: DecodeReader | None = None
         self._device = ""
         self._engine_compute = ""
         self._spawn_lock = threading.Lock()
@@ -355,6 +362,7 @@ class LocalFinalSTT:
                 if self._idle.due_in() > 0:
                     return False  # used between the watch's look and this lock
                 worker, self._worker = self._worker, None
+                self._retire_reader()
                 if worker is None:
                     return True
                 self._device = ""
@@ -452,8 +460,8 @@ class LocalFinalSTT:
                 decoding.clear()
                 guard.release()
 
-        work = asyncio.create_task(run_decode(read))
         try:
+            work = dispatch_decode(self._reader, read)
             return await asyncio.shield(work)
         except asyncio.CancelledError:
             abandoned.set()
@@ -700,6 +708,7 @@ class LocalFinalSTT:
                 else "",
             )
             return None
+        self._reader = prepare_reader()
         self._worker = worker
         self._device = device
         self._engine_compute = str(getattr(worker, "compute", "") or "")
@@ -757,7 +766,14 @@ class LocalFinalSTT:
             "provider takes this dictation"
         )
 
+    def _retire_reader(self) -> None:
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            # A failed exchange can itself retire the reader.
+            reader.close()
+
     def _drop_worker_locked(self) -> None:
+        self._retire_reader()
         worker, self._worker = self._worker, None
         self._device = ""
         self._engine_compute = ""

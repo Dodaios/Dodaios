@@ -55,6 +55,7 @@ CHANNELS = 1               # Mono is sufficient for speech
 # without increasing inference work or changing the PCM presented downstream.
 BLOCKSIZE = 512
 DTYPE = "int16"
+_NATIVE_INPUT = getattr(sd, "InputStream", None)
 
 CAPTURE_BLOCK_DURATION_S = BLOCKSIZE / SAMPLE_RATE
 
@@ -1361,17 +1362,14 @@ class MicrophoneCapture:
         that will be overwritten by the next callback) and dispatch them
         thread-safely into the asyncio queue.
         """
-        if status and getattr(status, "input_overflow", False):
-            # PortAudio's own word that its input buffer overran: audio was
-            # lost BEFORE it reached this callback. It is the one hardware-level
-            # loss signal there is, and it used to be discarded right here — so
-            # a dictation with a hole in it was reported whole, and the only
-            # loss anyone could see was a timestamp gap that cannot tell a real
-            # hole from callback jitter. A plain increment on the audio thread
-            # (atomic under the GIL); readers take the delta over their own
-            # lifetime through ``overflow_count``.
-            self._overflows += 1
-        pcm_bytes = bytes(indata)  # copy
+        overflow = int(bool(status and getattr(status, "input_overflow", False)))
+        self._accept_block(bytes(indata), time.time_ns(), overflow)
+
+    def _accept_block(self, pcm_bytes: bytes, stamp: int, lost: int) -> None:
+        """Preserve capture time even if a backed-up desktop reads this later."""
+        self._overflows += lost
+        # A healthy device can outlive a stall in the loop that drains it.
+        self._last_chunk_monotonic = time.monotonic()
         resampler = self._capture_resampler
         if resampler is not None:
             try:
@@ -1388,14 +1386,10 @@ class MicrophoneCapture:
         chunk = AudioChunk(
             pcm=pcm_bytes,
             sample_rate=self._sample_rate,
-            timestamp_ns=time.time_ns(),
+            timestamp_ns=stamp,
             channels=self._channels,
         )
-        # put_nowait is thread-safe on asyncio.Queue when wired up before the loop
-        # starts — the safer alternative is call_soon_threadsafe. However,
-        # call_soon_threadsafe schedules the call only at the next loop tick —
-        # if the queue is full by then, an "Exception in callback" asyncio ERROR
-        # is raised. We therefore wrap put_nowait in a helper that catches QueueFull.
+        # Only the owning event loop may touch the queue or handle QueueFull.
         if self._loop and not self._loop.is_closed():
             try:
                 self._loop.call_soon_threadsafe(self._safe_put, chunk)
@@ -1582,7 +1576,17 @@ class MicrophoneCapture:
                     raise sd.CallbackAbort
                 self._callback(indata, frames, time_info, status)
 
-            if ends_itself:
+            isolated = None
+            if sys.platform == "win32" and sd.InputStream is _NATIVE_INPUT:
+                from dodaios.audio.capture_host import open_input
+
+                isolated = open_input(
+                    self._permission_feature, device, self._input_name, rate,
+                    blocksize, self._channels, self._accept_block,
+                )
+            if isolated is not None:
+                opened = isolated
+            elif ends_itself:
                 opened = sd.InputStream(
                     device=device,
                     channels=self._channels,
@@ -1603,7 +1607,8 @@ class MicrophoneCapture:
                 )
             topology.register_native_stream(opened)
             try:
-                opened.start()
+                if isolated is None:
+                    opened.start()
             except BaseException:
                 # The failed native stream must not leak — the
                 # outer candidate loop only sees the exception.

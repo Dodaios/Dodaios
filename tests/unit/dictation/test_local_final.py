@@ -723,6 +723,38 @@ async def test_recognition_and_delivery_bypass_busy_desktop_queues(_local_ok, mo
 
 
 @pytest.mark.asyncio
+async def test_warm_decode_dispatches_before_the_next_ui_loop_turn(_local_ok):
+    entered = threading.Event()
+    threads = []
+
+    class Observed(_FakeWorker):
+        def transcribe(self, *args, **kwargs):
+            threads.append(threading.current_thread())
+            entered.set()
+            return super().transcribe(*args, **kwargs)
+
+    _local_ok["next"] = Observed()
+    stt = LocalFinalSTT(idle_release_s=0.0)
+    await run_recognizer_setup(stt.warm_up)
+    try:
+        for _ in range(2):
+            entered.clear()
+            task = asyncio.create_task(stt.transcribe_pcm(_pcm()))
+            await asyncio.sleep(0)
+            # Deliberately hold the loop. A queued coroutine would never
+            # start the decoder while the desktop is busy on this turn.
+            assert entered.wait(1.0)
+            await task
+        assert threads[0] is threads[1] and threads[0].daemon
+        assert threads[0] is not threading.current_thread()
+    finally:
+        stt.close()
+    assert stt._reader is None
+    await asyncio.to_thread(threads[0].join, 1)
+    assert not threads[0].is_alive()
+
+
+@pytest.mark.asyncio
 async def test_cancelled_warmups_keep_their_slots_without_starving_delivery_or_decode(_local_ok):
     from dodaios.dictation.recognition_io import _limit
 
