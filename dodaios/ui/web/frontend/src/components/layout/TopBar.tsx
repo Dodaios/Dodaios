@@ -46,10 +46,14 @@ export function TopBar() {
           if (chrome.frameless) chrome.command("maximize");
         }}
       >
-        {preview && <span data-testid="preview-caption"
-          className="pointer-events-none truncate px-3 text-xs text-muted-foreground">
-          {preview}
-        </span>}
+        {preview && (
+          <span className="pointer-events-none flex min-w-0 items-center gap-2 px-3">
+            <span className="rounded-sm bg-accent/20 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-accent">DEV</span>
+            <span data-testid="preview-caption" className="truncate text-xs text-muted-foreground">
+              {preview}
+            </span>
+          </span>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <ReadAloudBadge />

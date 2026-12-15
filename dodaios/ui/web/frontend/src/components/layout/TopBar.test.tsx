@@ -385,6 +385,7 @@ it("shows preview identity in the draggable caption only on stamped builds", () 
     rerender(<TopBar />);
     const label = screen.getByTestId("preview-caption");
     expect(label.textContent).toBe(meta.content);
+    expect(label.parentElement?.textContent).toContain("DEV");
     expect(label.closest(".pywebview-drag-region")).not.toBeNull();
   } finally {
     meta.remove();
