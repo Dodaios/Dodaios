@@ -5,10 +5,12 @@
 }
 
 /* The docked call card: crisp matte surface with a subtle neutral border,
-   free of background glows or coloured shadows. */
+   free of background glows or coloured shadows. It is a size container, so
+   the conversation can stack its speaker names where the card is narrow. */
 .call-window {
   position: relative;
   z-index: 10;
+  container-type: inline-size;
   width: 100%;
   height: clamp(200px, 31vh, 300px);
   min-height: 196px;
@@ -108,6 +110,279 @@
   );
 }
 
+/* ── The rim follows the microphone ─────────────────────────────────────
+   While the call listens, the card's edge says what the microphone hears:
+   a faint line when it hears nothing, brighter and deeper the louder the
+   person speaks. `--call-level` (0 to 1) and `data-mic` are written by
+   useCallLevel on this one element, so a level frame restyles nothing else.
+   The light stays inside the card's own edge: nothing glows onto the page. */
+.call-level-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 320ms ease;
+  will-change: opacity;
+}
+
+.call-level-ring[data-mic] {
+  opacity: 1;
+}
+
+.call-level-ring::before,
+.call-level-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* The line: always there while the microphone is open. */
+.call-level-ring::before {
+  box-shadow: inset 0 0 0 1.5px hsl(var(--accent));
+  opacity: calc(0.2 + var(--call-level, 0) * 0.8);
+}
+
+/* The depth: how loud. */
+.call-level-ring::after {
+  box-shadow:
+    inset 0 0 22px 0 hsl(var(--accent) / 0.5),
+    inset 0 0 5px 0 hsl(var(--accent) / 0.55);
+  opacity: var(--call-level, 0);
+}
+
+/* ── The conversation ───────────────────────────────────────────────────
+   Two columns: who spoke, and what was said. The name stands on the first
+   line of a speaker's turn only, so every line of text starts at one edge
+   and the work between two sentences hangs in the same column. */
+.call-conversation {
+  display: grid;
+  grid-template-columns: fit-content(9rem) minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 3px;
+  align-items: baseline;
+  /* The unseen first row that sizes the name column takes one row gap. */
+  padding: 7px 20px 16px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.call-who-sizer {
+  display: flex;
+  grid-column: 1;
+  height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 500;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.call-line-who {
+  grid-column: 1;
+  overflow: hidden;
+  padding-top: 9px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-line {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.call-line[data-lead="true"] {
+  padding-top: 9px;
+}
+
+.call-who-sizer + .call-line-who,
+.call-who-sizer + .call-line-who + .call-line {
+  padding-top: 0;
+}
+
+/* Content shown on screen instead of read out: a quiet panel in the lane. */
+.call-shown {
+  margin-top: 4px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: hsl(var(--secondary) / 0.35);
+  font-size: 13px;
+}
+
+/* What the assistant did between two sentences. */
+.call-activity {
+  display: flex;
+  grid-column: 2;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 1px 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.call-step,
+.call-activity-toggle {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  align-items: center;
+  gap: 7px;
+}
+
+.call-step {
+  animation: call-row-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.call-step-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.75;
+}
+
+.call-step[data-status="active"] .call-step-icon {
+  color: hsl(var(--accent));
+  opacity: 1;
+}
+
+.call-step-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-step:not([data-status="active"]) .call-step-label {
+  color: hsl(var(--foreground-secondary));
+}
+
+.call-step-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.7;
+}
+
+.call-step[data-status="active"] .call-step-state {
+  opacity: 1;
+}
+
+.call-step[data-status="error"] .call-step-state {
+  color: hsl(var(--destructive));
+  font-size: 12px;
+  opacity: 1;
+}
+
+.call-activity-toggle {
+  margin-left: -6px;
+  border-radius: 6px;
+  padding: 0 7px 0 5px;
+  color: inherit;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.call-activity-toggle:hover {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+}
+
+.call-activity-toggle:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+/* Thinking: three dots where the step's icon would stand. */
+.call-think-dots {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+}
+
+.call-think-dots > span {
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  background-color: hsl(var(--accent));
+  animation: call-think 1.25s ease-in-out infinite;
+}
+
+.call-think-dots > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.call-think-dots > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+/* The way back to the newest line, while the reader is further up. */
+.call-jump {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid hsl(var(--border-strong));
+  border-radius: 9999px;
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  animation: call-jump-in 160ms ease-out both;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.call-jump:hover {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+}
+
+.call-jump:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+
+/* A narrow card has no room for a column of names: they stand above. */
+@container (max-width: 400px) {
+  .call-conversation {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 16px;
+  }
+
+  .call-who-sizer {
+    display: none;
+  }
+
+  .call-line-who,
+  .call-line,
+  .call-activity {
+    grid-column: 1;
+  }
+
+  .call-line-who + .call-line[data-lead="true"] {
+    padding-top: 0;
+  }
+}
+
 @keyframes call-window-in {
   from {
     opacity: 0;
@@ -131,9 +406,49 @@
   }
 }
 
+@keyframes call-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes call-jump-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes call-think {
+  0%,
+  70%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .call-window,
+  .call-step,
+  .call-jump,
+  .call-think-dots > span,
   .call-speaker-bars[data-active="true"] > span {
     animation: none;
+  }
+
+  .call-level-ring {
+    transition: none;
   }
 }

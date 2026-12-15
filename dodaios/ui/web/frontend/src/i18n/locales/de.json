@@ -1172,7 +1172,15 @@
       "ended": "Anruf beendet",
       "settings": "Spracheinstellungen",
       "mute": "Mikrofon ausschalten",
-      "unmute": "Mikrofon einschalten"
+      "unmute": "Mikrofon einschalten",
+      "step_failed": "Fehlgeschlagen",
+      "step_denied": "Nicht genehmigt",
+      "steps_one": "{count} Schritt",
+      "steps_other": "{count} Schritte",
+      "steps_earlier_one": "{count} früherer Schritt",
+      "steps_earlier_other": "{count} frühere Schritte",
+      "steps_show": "Schritte anzeigen",
+      "steps_hide": "Schritte ausblenden"
     },
     "greeting_morning": "Guten Morgen{name_part}",
     "greeting_afternoon": "Guten Tag{name_part}",

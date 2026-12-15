@@ -86,7 +86,13 @@ speech and actual playback are separate states.
 A call belongs to one chat: the chat the page bound, else the lead's
 conversation. Its spoken turns are filed there as context for the next typed
 turn, marked with the call id (`voice_transcript`), and are not drawn as
-messages. When the call ends, `dodaios/agent_chat/voice_mirror.py` posts one
+messages. While the call runs, the call window above the composer
+(`components/home/CallWindow.tsx`) shows the conversation of that call and
+nothing from before it: what was said by whom and, between the sentences, the
+assistant's thinking and its tool calls. The window keeps its size; older
+lines leave through its top edge and scrolling brings them back. While the
+call listens, its rim follows the microphone level. When the call ends,
+`dodaios/agent_chat/voice_mirror.py` posts one
 recap card (a `call_recap` notice written by `agent_chat/call_recap.py`): what
 the caller wanted and what came of it, in the language most of the call was
 held in, at most 700 characters. If no model can write it, the card shows the

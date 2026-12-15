@@ -1172,7 +1172,15 @@
       "ended": "Call ended",
       "settings": "Voice settings",
       "mute": "Turn the microphone off",
-      "unmute": "Turn the microphone on"
+      "unmute": "Turn the microphone on",
+      "step_failed": "Failed",
+      "step_denied": "Not approved",
+      "steps_one": "{count} step",
+      "steps_other": "{count} steps",
+      "steps_earlier_one": "{count} earlier step",
+      "steps_earlier_other": "{count} earlier steps",
+      "steps_show": "Show the steps",
+      "steps_hide": "Hide the steps"
     },
     "greeting_morning": "Good morning{name_part}",
     "greeting_afternoon": "Good afternoon{name_part}",
