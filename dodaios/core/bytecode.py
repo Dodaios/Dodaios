@@ -49,12 +49,12 @@ def compile_package(root: Path | None = None, *, workers: int = 0) -> bool:
     target = package_dir() if root is None else root
     try:
         return bool(compileall.compile_dir(str(target), quiet=2, workers=workers))
-    except (OSError, ValueError, NotImplementedError):
-        # No process pool on this machine: one process does the same work.
-        try:
-            return bool(compileall.compile_dir(str(target), quiet=2, workers=1))
-        except (OSError, ValueError):
-            return False
+    except (OSError, ValueError, NotImplementedError):  # no process pool here: one process
+        pass
+    try:
+        return bool(compileall.compile_dir(str(target), quiet=2, workers=1))
+    except (OSError, ValueError):  # unwritable folder: the modules compile at import instead
+        return False
 
 
 def compile_commands(python: str, files: Sequence[str]) -> list[list[str]]:

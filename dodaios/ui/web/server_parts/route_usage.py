@@ -55,7 +55,7 @@ def load(folder: Path) -> Usage:
     """The noted group names; empty when nothing was noted or the file is unreadable."""
     try:
         raw = json.loads((folder / FILE_NAME).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except FileNotFoundError:  # nothing noted yet: a first start or a new data folder
         return Usage()
     except (OSError, ValueError) as exc:
         logger.warning("Route usage list unreadable ({}); starting a new one.", exc)
@@ -80,8 +80,7 @@ def save(folder: Path, usage: Usage) -> None:
         logger.warning("Route usage list not written ({}).", exc)
         try:
             tmp.unlink(missing_ok=True)
-        except OSError:
-            # Leftover temp file of a folder we could not write to; nothing reads it.
+        except OSError:  # a leftover temp file in a folder we cannot write; nothing reads it
             pass
 
 

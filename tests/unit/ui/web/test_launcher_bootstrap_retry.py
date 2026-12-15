@@ -167,7 +167,7 @@ class _Clock:
 
 
 def test_no_background_service_costs_no_wait() -> None:
-    from dodaios.ui.web.launcher import _ask_background_service_for_port
+    from dodaios.ui.web.service_handover import ask as _ask_background_service_for_port
 
     clock = _Clock()
     asked: list[str] = []
@@ -184,7 +184,7 @@ def test_no_background_service_costs_no_wait() -> None:
 
 
 def test_a_running_service_is_asked_first_and_the_port_is_waited_for() -> None:
-    from dodaios.ui.web.launcher import _ask_background_service_for_port
+    from dodaios.ui.web.service_handover import ask as _ask_background_service_for_port
 
     clock = _Clock()
     asked: list[float] = []
@@ -202,7 +202,7 @@ def test_a_running_service_is_asked_first_and_the_port_is_waited_for() -> None:
 
 
 def test_a_service_that_keeps_the_port_is_not_waited_for_forever() -> None:
-    from dodaios.ui.web.launcher import _ask_background_service_for_port
+    from dodaios.ui.web.service_handover import ask as _ask_background_service_for_port
 
     clock = _Clock()
     result = _ask_background_service_for_port(
@@ -219,7 +219,7 @@ def test_a_service_that_keeps_the_port_is_not_waited_for_forever() -> None:
 
 def test_a_persistent_server_is_never_asked_to_hand_back(monkeypatch) -> None:
     from dodaios.core import background_service as bg
-    from dodaios.ui.web.launcher import _ask_background_service_for_port
+    from dodaios.ui.web.service_handover import ask as _ask_background_service_for_port
 
     monkeypatch.setattr(bg, "read_marker", lambda: {"pid": 4242, "persistent": True})
     asked: list[str] = []
@@ -235,7 +235,7 @@ def test_a_persistent_server_is_never_asked_to_hand_back(monkeypatch) -> None:
 
 def test_a_request_that_cannot_be_written_does_not_stop_the_start(monkeypatch) -> None:
     from dodaios.core import background_service as bg
-    from dodaios.ui.web.launcher import _ask_background_service_for_port
+    from dodaios.ui.web.service_handover import ask as _ask_background_service_for_port
 
     monkeypatch.setattr(bg, "read_marker", lambda: {"pid": 4242})
 
@@ -256,7 +256,7 @@ def test_a_request_that_cannot_be_written_does_not_stop_the_start(monkeypatch) -
 def test_port_answers_tells_a_listener_from_a_free_port() -> None:
     import socket
 
-    from dodaios.ui.web.launcher import _port_answers
+    from dodaios.ui.web.service_handover import port_answers as _port_answers
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -267,3 +267,51 @@ def test_port_answers_tells_a_listener_from_a_free_port() -> None:
     finally:
         listener.close()
     assert _port_answers("127.0.0.1", port) is False
+
+
+def test_a_bind_that_fails_all_the_same_removes_the_request(monkeypatch) -> None:
+    from dodaios.ui.web import service_handover
+
+    cleared: list[str] = []
+    monkeypatch.setattr(service_handover, "ask", lambda host, port: True)
+    monkeypatch.setattr(service_handover, "clear", lambda: cleared.append("cleared"))
+
+    assert service_handover.bind(True, 47821, lambda: None) == (None, False)
+    assert cleared == ["cleared"]
+
+    cleared.clear()
+    assert service_handover.bind(True, 47821, lambda: "bootstrap") == ("bootstrap", True)
+    assert cleared == []
+
+
+def test_a_dev_instance_without_the_lock_asks_nobody(monkeypatch) -> None:
+    from dodaios.ui.web import service_handover
+
+    def must_not_ask(host: str, port: int) -> bool:
+        raise AssertionError("a --no-lock instance asked the service to leave")
+
+    monkeypatch.setattr(service_handover, "ask", must_not_ask)
+
+    assert service_handover.bind(False, 47821, lambda: "bootstrap") == ("bootstrap", False)
+
+
+def test_the_request_is_removed_once_the_lock_is_decided(monkeypatch) -> None:
+    import pytest
+
+    from dodaios.ui.web import service_handover
+
+    cleared: list[str] = []
+    monkeypatch.setattr(service_handover, "clear", lambda: cleared.append("cleared"))
+
+    assert service_handover.finish(True, lambda: "lock") == "lock"
+    assert cleared == ["cleared"]
+
+    def busy() -> None:
+        raise RuntimeError("another instance holds the lock")
+
+    with pytest.raises(RuntimeError):
+        service_handover.finish(True, busy)
+    assert cleared == ["cleared", "cleared"]
+
+    assert service_handover.finish(False, lambda: "lock") == "lock"
+    assert cleared == ["cleared", "cleared"]

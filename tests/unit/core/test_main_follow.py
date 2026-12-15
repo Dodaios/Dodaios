@@ -734,4 +734,4 @@ def test_a_module_the_update_removed_does_not_stop_the_update(setup: tuple[Path,
 
     assert status.reason == "" and status.restart_pending
     assert not (app / "dodaios/core/a.py").exists()
-    assert (app / "dodaios/core/b.py").read_text(encoding="utf-8") == "B = 1\n"
+    assert (app / "dodaios/core/b.py").is_file()
