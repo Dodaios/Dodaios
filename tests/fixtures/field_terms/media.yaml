@@ -1,0 +1,9 @@
+# Requests about media work, as people say them; see tests/eval/test_field_terms.py.
+- id: video-keyframe-de
+  said: die animation in meinem video springt so komisch zwischen den zwei punkten
+  field: video_editing
+  terms: [keyframe interpolation]
+- id: video-sync-en
+  said: in the exported video the audio is out of sync with the lips
+  field: video_editing
+  terms: [audio/video sync offset]

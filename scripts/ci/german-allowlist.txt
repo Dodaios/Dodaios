@@ -517,3 +517,9 @@ tests/fixtures/node_quality/requests.json
 
 # Upstream author names in the generated distribution notices.
 external-licenses/THIRD_PARTY_NOTICES.txt
+
+# --- Field-of-work terms (dodaios/briefs/field_terms.py): the everyday phrases
+#     people use for a term in every supported language are speech input
+#     vocabulary, matching data and not prose; the cases that pin them ---
+dodaios/briefs/field_data/*
+tests/fixtures/field_terms/*

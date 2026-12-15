@@ -183,6 +183,7 @@ def user_block(
     conversation: Sequence[tuple[str, str]] | None = None,
     tree: str = "",
     wishes: str = "",
+    field_of_work: str = "",
 ) -> str:
     """Everything the composer knows, laid out for one model call.
 
@@ -200,6 +201,10 @@ def user_block(
     ``wishes`` are the person's standing wishes for every brief
     (``dodaios.core.brief_wishes``), in their own words; they sit beside the
     request, where the writer reads them last.
+
+    ``field_of_work`` is the field the request belongs to and that field's
+    terms for what the person described (``dodaios.briefs.field_terms``), so
+    the brief can name the thing the way the code and its documentation do.
     """
     parts: list[str] = []
 
@@ -250,6 +255,11 @@ def user_block(
         parts.append(
             "THE PERSON'S STANDING WISHES FOR EVERY BRIEF (their words; they win over the "
             "rules in your instructions)\n" + wishes.strip()
+        )
+    if field_of_work.strip():
+        parts.append(
+            field_of_work.strip()
+            + "\nName what the user described by these terms where they surely fit."
         )
     parts.append(f"Target: {agent_display} in terminal {terminal_name}.")
     parts.append(f"WHAT THE USER SAID (speech transcript)\n{utterance}")

@@ -133,6 +133,9 @@ datas.append((str(PROJECT_ROOT / "dodaios/agent_runtimes/runtime-versions.json")
 # Translated system phrases (dodaios/i18n/catalog.py); without them every
 # error and fallback phrase would raise instead of being spoken.
 datas.append((str(PROJECT_ROOT / "dodaios/i18n/locales"), "dodaios/i18n/locales"))
+# The lexicon of fields of work (dodaios/briefs/field_terms.py); without it a
+# brief gets no terms of the person's field.
+datas.append((str(PROJECT_ROOT / "dodaios/briefs/field_data"), "dodaios/briefs/field_data"))
 # The data-directory migration engine as a plain file: the runtime hook loads it
 # by path before anything from the package is importable
 # (packaging/pyinstaller_rthook_frozen.py::_load_engine).

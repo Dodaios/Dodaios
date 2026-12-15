@@ -1,0 +1,94 @@
+{
+  "fields": [
+    {
+      "key": "video_editing",
+      "title": "video editing",
+      "cues": {
+        "en": ["video*", "clip|clips", "timeline", "footage", "frame rate|framerate|fps", "transition*", "export*", "playhead", "scrub*", "subtitle*|caption*"],
+        "de": ["video*", "clip|clips", "zeitleiste", "timeline", "schnitt*", "uberblend*", "bildrate", "abspielkopf", "untertitel*", "rendern|gerendert"],
+        "es": ["video*", "clip|clips", "linea de tiempo", "montaje", "edicion de video", "transicion*", "fotogramas por segundo", "subtitulo*", "cabezal"],
+        "pt": ["video*", "clipe*", "linha do tempo", "montagem", "edicao de video", "transicao|transicoes", "quadros por segundo", "legenda*", "cabecote"]
+      },
+      "strong": ["keyframe*", "color grad*", "b-roll", "j-cut", "l-cut", "ripple edit*", "chroma key*", "nle", "rough cut", "lut|luts", "proxy media|proxies"],
+      "terms": [
+        {
+          "term": "keyframe interpolation",
+          "means": "how a property's value moves between two keyframes on the timeline (linear, ease-in/out, Bezier curve)",
+          "code": ["keyframe", "interpolation", "easing"],
+          "said": {
+            "en": ["jump* between * point*", "smooth* between * point*", "animation jump*|jerk*", "move* between two point*", "change* gradually"],
+            "de": ["spring* zwischen * punkt*", "weich* zwischen * punkt*", "animation spring*|ruckt*", "zwischen zwei punkt*", "allmahlich* veränder*|ander*"],
+            "es": ["salta* entre * punto*", "suave* entre * punto*", "animacion salta*", "entre dos punto*"],
+            "pt": ["pula* entre * ponto*", "suave* entre * ponto*", "animacao pula*", "entre dois ponto*"]
+          }
+        },
+        {
+          "term": "audio/video sync offset",
+          "means": "the sound runs ahead of or behind the picture (lip-sync drift); fixed by the offset or the timestamps (PTS) of the streams",
+          "code": ["av_sync", "pts", "audio_offset", "sync"],
+          "said": {
+            "en": ["sound|audio * not match* * mouth|lips|picture|video", "audio * out of sync", "voice * before|after * lips|mouth", "sound * delayed|late"],
+            "de": ["ton * nicht * synchron", "ton * passt nicht * bild|lippen|mund", "ton * zu spat|fruh|verzogert", "lippen * nicht synchron"],
+            "es": ["sonido|audio * no * coincide* * imagen|labios", "audio * desincronizado", "sonido * retrasado|atrasado"],
+            "pt": ["som|audio * nao * bate* * imagem|labios", "audio * dessincronizado|fora de sincronia", "som * atrasado"]
+          }
+        },
+        {
+          "term": "dropped frames",
+          "means": "frames the player or renderer skips because it cannot keep up, seen as stutter in playback or in the exported file",
+          "code": ["dropped_frames", "frame_drop", "fps"],
+          "said": {
+            "en": ["video * stutter*|choppy|jerky", "playback * stutter*|choppy|jerky", "skip* frames"],
+            "de": ["video * ruckelt|stottert|hakt", "wiedergabe * ruckelt|stottert|hakt", "bild * ruckelt"],
+            "es": ["video * se traba|entrecortado|tartamudea", "reproduccion * entrecortad*|se traba"],
+            "pt": ["video * travando|engasgando|picotando", "reproducao * travando|engasgando"]
+          }
+        },
+        {
+          "term": "aspect ratio and letterboxing",
+          "means": "the frame's width-to-height ratio; a mismatch with the output shows black bars (letterbox, pillarbox) or stretching",
+          "code": ["aspect_ratio", "letterbox", "pillarbox", "resolution"],
+          "said": {
+            "en": ["black bars|stripes", "video * stretched|squished|squashed", "wrong * format * vertical|portrait|landscape"],
+            "de": ["schwarz* balken|streifen", "video * gestreckt|gequetscht|verzerrt", "hochformat|querformat * falsch"],
+            "es": ["barras|franjas negras", "video * estirado|aplastado|deformado"],
+            "pt": ["barras|faixas pretas", "video * esticado|achatado|distorcido"]
+          }
+        },
+        {
+          "term": "J-cut / L-cut (split edit)",
+          "means": "an edit where the audio of the next clip starts before its picture (J-cut) or the audio of the previous clip runs on under the next picture (L-cut)",
+          "code": ["split_edit", "j_cut", "l_cut"],
+          "said": {
+            "en": ["sound * start* before * cut", "audio * continue* after * cut", "hear * next * before * see"],
+            "de": ["ton * vor dem schnitt", "ton * lauft * nach dem schnitt weiter|uber den schnitt", "ton * fruher * als * bild"],
+            "es": ["sonido * empieza * antes * corte", "audio * continua * despues * corte"],
+            "pt": ["som * comeca * antes * corte", "audio * continua * depois * corte"]
+          }
+        },
+        {
+          "term": "ripple delete",
+          "means": "removing a clip and closing the gap by moving everything after it left on the timeline",
+          "code": ["ripple", "ripple_delete", "close_gap"],
+          "said": {
+            "en": ["gap * after * delet*", "delete * clip * leave* * gap|hole", "close * gap|gaps", "move* everything * after * left"],
+            "de": ["lucke * nach * losch*", "losch* * clip * lucke|loch", "lucke * schliess*", "alles * danach * nachruck*|aufruck*"],
+            "es": ["hueco * despues * borrar|eliminar", "cerrar * hueco|huecos"],
+            "pt": ["buraco|espaco|lacuna * depois * apagar|excluir", "fechar * buraco|espaco|lacuna"]
+          }
+        },
+        {
+          "term": "color grading",
+          "means": "adjusting the look of the picture (exposure, contrast, white balance, a LUT) across clips so they match",
+          "code": ["color_grade", "lut", "white_balance", "color_correction"],
+          "said": {
+            "en": ["color*|colour* * look* * different * clip*", "clips * not match * color*|colour*", "video * too * dark|bright|washed out|yellow|blue", "color*|colour* * look* * off"],
+            "de": ["farbe* * unterschiedlich * clip*", "clips * farb* * passen nicht", "video * zu * dunkel|hell|blass|gelb|blaustichig", "farben * komisch|falsch"],
+            "es": ["color* * diferente* * clip*", "video * muy * oscuro|claro|apagado|amarillento"],
+            "pt": ["cor|cores * diferente* * clipe*", "video * muito * escuro|claro|lavado|amarelado"]
+          }
+        }
+      ]
+    }
+  ]
+}
