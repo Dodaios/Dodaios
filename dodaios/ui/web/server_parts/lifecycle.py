@@ -262,7 +262,10 @@ class LifecycleMixin(_HostBase):
         # Start the skill hot-reload watcher once the loop is stable.
         if self._skill_registry is not None:
             try:
-                self._skill_registry.start_watcher(asyncio.get_running_loop())
+                # On a worker: it walks the skill folder and starts the observer.
+                await asyncio.to_thread(
+                    self._skill_registry.start_watcher, asyncio.get_running_loop()
+                )
             except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — skill-watcher
                 module_health.report_failure("skill-watcher", exc)
                 logger.opt(exception=exc).warning(
@@ -273,7 +276,9 @@ class LifecycleMixin(_HostBase):
         # observer thread per root.
         if self._doc_registry is not None:
             try:
-                self._doc_registry.start_watcher(asyncio.get_running_loop())
+                await asyncio.to_thread(
+                    self._doc_registry.start_watcher, asyncio.get_running_loop()
+                )
             except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — doc-watcher
                 module_health.report_failure("doc-watcher", exc)
                 logger.opt(exception=exc).warning(
@@ -470,6 +475,7 @@ class LifecycleMixin(_HostBase):
             import dodaios.sessions.init  # noqa: F401
             import dodaios.tasks.runner  # noqa: F401
             import dodaios.tasks.scheduler  # noqa: F401
+            import dodaios.tasks.source_runtime  # noqa: F401 — the scheduler imports it when built
             import dodaios.tasks.store  # noqa: F401
         except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
             logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)

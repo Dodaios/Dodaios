@@ -7,6 +7,7 @@ stay quiet while the person is already looking at the agent in question.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -15,10 +16,26 @@ from pydantic import BaseModel, ConfigDict, Field
 router = APIRouter(prefix="/api/agent-chat/attention", tags=["agent-chat"])
 
 
-async def _attention(request: Request) -> Any:
+def _load() -> tuple[Any, Any, Any]:
     from dodaios.agent_chat.attention import attention_of, install
 
     from .agent_chat_routes import _async_service
+
+    return attention_of, install, _async_service
+
+
+_loaded: tuple[Any, Any, Any] | None = None
+
+
+async def _attention(request: Request) -> Any:
+    # Imported on a worker the first time. The first screen asks for this
+    # while the chat routes are still being imported on another thread, and an
+    # import here made the serving loop wait for that import's lock: 0.6 to
+    # 0.95 s of standstill in every measured start (2026-12-15).
+    global _loaded
+    if _loaded is None:
+        _loaded = await asyncio.to_thread(_load)
+    attention_of, install, _async_service = _loaded
 
     service = await _async_service(request)
     # The server installs it with the app bus when it builds the service; a
