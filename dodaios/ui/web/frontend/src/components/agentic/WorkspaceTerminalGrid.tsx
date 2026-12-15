@@ -499,7 +499,7 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
             drag?.id === id && "opacity-50",
             spotlitPane === terminal.name && "ring-2 ring-accent ring-offset-2 ring-offset-background",
             visibleMaximized && visibleMaximized !== id && "hidden")}>
-          <AgenticTerminal active={active} headerMode={minimal ? "minimal" : "compact"} agent={terminal.agent}
+          <AgenticTerminal active={active} staggerBuild headerMode={minimal ? "minimal" : "compact"} agent={terminal.agent}
             name={terminal.name} workspaceId={session.id} displayName={terminal.display_name}
             recap={terminal.recap} promptCount={terminal.prompts_sent} appearance={appearance ?? theme} fontSize={fontSize}
             focused={active && selected === terminal.name} markFocus={!panelInUse}
