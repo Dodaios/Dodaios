@@ -64,7 +64,7 @@ Kinds (``payload`` keys in brackets):
 ``plan_ready``         [turn_id, build_mode]           — a coding agent's plan card
 ``plan_resolved``      [turn_id, decision]             decision: build | keep
 ``draft_required``     [turn_id, draft_id, kind, channel, tool_name, input, summary,
-                        preview, hard_limit?, checks?] — a standalone outbound draft card
+                        preview, hard_limit?, checks?, copy_only?] — a standalone draft card
                         (draft_cards.py) from a ``jarvis-draft`` fence
 ``draft_resolved``     [turn_id, draft_id, decision, edited?, url?, note?]
                         decision: send | save_draft | discard | superseded

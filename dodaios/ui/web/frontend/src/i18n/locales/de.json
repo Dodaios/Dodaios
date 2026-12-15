@@ -13163,6 +13163,14 @@
     "err_store_failed": "Die Schlüssel ließen sich auf diesem Computer nicht speichern."
   },
   "draft_card": {
+    "copy": {
+      "preview": "Entwurf",
+      "title": "Titel kopieren",
+      "subject": "Betreff kopieren",
+      "text": "Text kopieren",
+      "details": "Details kopieren",
+      "copied": "Kopiert"
+    },
     "kind": {
       "mail": "E-Mail",
       "message": "Nachricht",

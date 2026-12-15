@@ -13163,6 +13163,14 @@
     "err_store_failed": "Não foi possível guardar as chaves neste computador."
   },
   "draft_card": {
+    "copy": {
+      "preview": "Rascunho",
+      "title": "Copiar título",
+      "subject": "Copiar assunto",
+      "text": "Copiar texto",
+      "details": "Copiar detalhes",
+      "copied": "Copiado"
+    },
     "kind": {
       "mail": "E-mail",
       "message": "Mensagem",
