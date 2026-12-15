@@ -13,7 +13,7 @@ import { fill, useT } from "@/i18n";
 import type { ThinkingStep } from "@/lib/thinkingSteps";
 import { describeToolStep, type ToolFamily } from "@/lib/toolStepLabel";
 import { cn } from "@/lib/utils";
-import type { CallActivityItem, CallItem, CallTextItem } from "./callConversation";
+import type { CallActivityItem, CallItem, CallTextItem } from "./callConversationItems";
 
 // The Markdown renderer is only needed once the assistant shows a table or code.
 const ChatMarkdown = lazy(() =>

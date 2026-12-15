@@ -11,7 +11,7 @@ import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { CallConversation } from "./CallConversation";
 import { CallRim, callRimMode } from "./CallRim";
-import { selectCallConversation } from "./callConversation";
+import { selectCallConversation } from "./callConversationItems";
 import { useCallMute } from "./useCallMute";
 import { useCallSpeaker } from "./useCallSpeaker";
 import "./callWindow.css";
