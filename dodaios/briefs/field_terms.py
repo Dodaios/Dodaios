@@ -149,13 +149,13 @@ class Field:
 
 
 def _norm(word: str) -> str:
-    folded = unicodedata.normalize("NFKD", word.casefold().replace("ß", "ss"))
+    folded = unicodedata.normalize("NFKD", word.casefold().replace("ß", "ss"))  # i18n-allow
     return "".join(ch for ch in folded if not unicodedata.combining(ch))
 
 
-#: A German umlaut is often typed out ("schaerfe" for "schärfe"); a phrase with one
+#: A German umlaut is often typed out ("ae" for the a with two dots); a phrase with one
 #: matches both spellings.
-_TYPED_OUT: Final[dict[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue"}
+_TYPED_OUT: Final[dict[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue"}  # i18n-allow
 
 
 def _split(option: str) -> tuple[list[str], bool]:
