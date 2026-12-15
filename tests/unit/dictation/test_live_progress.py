@@ -205,6 +205,22 @@ async def test_stop_skips_a_queued_preview_but_reads_every_word():
         take.cancel()
 
 
+async def test_drain_keeps_last_words_without_starting_another_preview():
+    engine = _Words()
+    take = Take([Recognizer("local", engine, on_device=True)], on_partial=lambda *_: None)
+    try:
+        take.feed(_word(1))
+        take.stop_previews()
+        take.feed(_word(2))
+        await _settle()
+        assert not engine.clips
+        result = await take.finish()
+        assert result.text == "word1 word2"
+        assert engine.clips == [["word1", "word2"]]
+    finally:
+        take.cancel()
+
+
 async def test_a_late_local_refusal_cannot_start_a_remote_preview_after_stop():
     from dodaios.dictation.local_final import LocalEngineUnavailable
 

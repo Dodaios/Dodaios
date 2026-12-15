@@ -13,6 +13,7 @@ import threading
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from dodaios.audio.player import AudioPlayer
@@ -102,6 +103,7 @@ class SpeechPipelineHostState:
     _dictation_stop_event: asyncio.Event
     _dictation_target: str
     _dictation_task: asyncio.Task[None] | None
+    _dictation_indicator: asyncio.Task[bool] | None
     _dictation_history_task: asyncio.Task[None] | None
     _dictation_edge_ns: int
     _dictation_pressed_ns: int
@@ -260,6 +262,9 @@ class SpeechPipelineHostState:
     def _defer_agent_reply(self, event: AnnouncementRequested) -> None:
         raise NotImplementedError
 
+    def _begin_dictation_processing(self) -> None:
+        raise NotImplementedError
+
     def _dictation_blocks_activation(self) -> bool:
         raise NotImplementedError
 
@@ -281,6 +286,9 @@ class SpeechPipelineHostState:
         raise NotImplementedError
 
     def _dictation_protected_terms(self) -> tuple[str, ...]:
+        raise NotImplementedError
+
+    def _dictation_use_dir(self) -> Path:
         raise NotImplementedError
 
     def _dictation_resolution(self) -> Any:
