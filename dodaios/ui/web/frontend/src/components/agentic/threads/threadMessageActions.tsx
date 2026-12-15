@@ -2,11 +2,12 @@
  * Copying a thread message, as a button under it and as right-click entries
  * on it (see lib/contextActions.ts).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Copy, FileDiff, GitFork, Loader2, Pause, Play, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { Check, Copy, FileDiff, GitBranch, GitFork, Loader2, Pause, Play, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
 
 import { fill, useT } from "@/i18n";
+import { ThreadPopover } from "./ThreadPopover";
 import {
   fetchSessionCheckpoints,
   fetchTurnCheckpointDiff,
@@ -61,30 +62,118 @@ export function ReadAloudButton({ id, text, sessionId }: { id: string; text: str
   </button>;
 }
 
+export interface ForkTurnOptions {
+  worktree?: boolean;
+}
+
 /**
  * Forks the conversation at this finished turn into a new coding thread in
- * the sidebar. Shows a spinner while the fork is created and stays disabled
- * while a turn or another fork is in flight.
+ * the sidebar. When the thread has a local git-capable folder, clicking opens
+ * a compact menu letting the person choose between a fresh git worktree
+ * (restoring this turn's saved git checkpoint when available) and forking in
+ * the same folder.
  */
-export function ForkButton({ onFork, disabled }: { onFork: () => Promise<void> | void; disabled?: boolean }) {
+export function ForkButton({
+  onFork,
+  disabled,
+  canForkWorktree = false,
+  hasCheckpoint = false,
+  isEarlierTurn = false,
+}: {
+  onFork: (options?: ForkTurnOptions) => Promise<void> | void;
+  disabled?: boolean;
+  canForkWorktree?: boolean;
+  hasCheckpoint?: boolean;
+  isEarlierTurn?: boolean;
+}) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const label = busy ? t("thread_turn.forking_chat") : t("thread_turn.fork_chat");
-  const run = async () => {
+  const run = async (options?: ForkTurnOptions) => {
     if (busy || disabled) return;
+    setOpen(false);
     setBusy(true);
     try {
-      await onFork();
+      await (options ? onFork(options) : onFork());
     } finally {
       setBusy(false);
     }
   };
-  return <button type="button" aria-label={label} title={label} aria-busy={busy || undefined}
-    disabled={disabled || busy} data-testid="thread-fork-turn"
-    onClick={() => { void run(); }}
-    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent">
-    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitFork className="h-3.5 w-3.5" />}
-  </button>;
+  const worktreeOption = (
+    <button
+      key="worktree"
+      type="button"
+      role="menuitem"
+      data-testid="thread-fork-worktree"
+      onClick={() => { void run({ worktree: true }); }}
+      className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-foreground">{t("ide_threads.fork_worktree")}</span>
+        <span className="block text-xs text-muted-foreground">
+          {hasCheckpoint ? t("thread_turn.fork_worktree_checkpoint_hint") : t("thread_turn.fork_worktree_head_hint")}
+        </span>
+      </span>
+    </button>
+  );
+  const sameFolderOption = (
+    <button
+      key="here"
+      type="button"
+      role="menuitem"
+      data-testid="thread-fork-here"
+      onClick={() => { void run({ worktree: false }); }}
+      className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <GitFork className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-foreground">{t("thread_turn.fork_here")}</span>
+        <span className="block text-xs text-muted-foreground">{t("thread_turn.fork_here_hint")}</span>
+      </span>
+    </button>
+  );
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-busy={busy || undefined}
+        aria-haspopup={canForkWorktree ? "menu" : undefined}
+        aria-expanded={canForkWorktree ? open : undefined}
+        disabled={disabled || busy}
+        data-testid="thread-fork-turn"
+        onClick={() => {
+          if (canForkWorktree) {
+            setOpen((prev) => !prev);
+          } else {
+            void run();
+          }
+        }}
+        className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitFork className="h-3.5 w-3.5" />}
+      </button>
+      {canForkWorktree && (
+        <ThreadPopover
+          anchor={buttonRef}
+          open={open}
+          onClose={() => setOpen(false)}
+          align="start"
+          width={284}
+          label={label}
+        >
+          <div role="menu" className="space-y-0.5">
+            {isEarlierTurn ? [worktreeOption, sameFolderOption] : [sameFolderOption, worktreeOption]}
+          </div>
+        </ThreadPopover>
+      )}
+    </>
+  );
 }
 
 /**
@@ -458,9 +547,10 @@ export function useAnswerMenu(
   running: boolean,
   onFork?: () => Promise<void> | void,
   sessionId?: string | null,
+  onForkWorktree?: () => Promise<void> | void,
 ) {
   const t = useT();
-  return useContextActions(!running && (answer || onFork) ? () => {
+  return useContextActions(!running && (answer || onFork || onForkWorktree) ? () => {
     const phase = answer ? readAloudPhase(turnId) : null;
     const readAction = phase === "playing"
       ? { id: "read-aloud", label: t("thread_turn.pause_reading"), icon: Pause, run: () => toggleReadAloud(turnId, answer, { sessionId }) }
@@ -475,6 +565,7 @@ export function useAnswerMenu(
         ...(canStop ? [{ id: "stop-read-aloud", label: t("thread_turn.stop_reading"), icon: Square, run: async () => { stopReadAloud(); } }] : []),
       ] : []),
       ...(onFork ? [{ id: "fork-chat", label: t("thread_turn.fork_chat"), icon: GitFork, run: onFork }] : []),
+      ...(onForkWorktree ? [{ id: "fork-worktree", label: t("ide_threads.fork_worktree"), icon: GitBranch, run: onForkWorktree }] : []),
     ];
   } : null);
 }

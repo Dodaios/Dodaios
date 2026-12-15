@@ -162,6 +162,7 @@ def fork_session(
     cwd: str | None = None,
     title: str = "",
     up_to_turn_id: str = "",
+    source_running: bool = False,
 ) -> AgentChatSession:
     """A new thread carrying ``source``'s picks, transcript and (when local) conversation."""
     from dodaios.agent_chat.events import now_ms
@@ -170,6 +171,9 @@ def fork_session(
     selected, is_latest = select_fork_events(
         svc.store.list_events(source.session_id), up_to_turn_id=up_to_turn_id
     )
+    if source_running:
+        # Never reuse a live CLI session via native fork while a turn is active.
+        is_latest = False
     copy = svc.store.create_session(
         provider=source.provider,
         model=source.model,
