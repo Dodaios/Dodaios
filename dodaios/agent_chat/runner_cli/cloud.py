@@ -570,7 +570,17 @@ def _parse_caas_environments(payload: Any, *, scope: str = "") -> list[dict[str,
         detail = (
             ", ".join(hints) if hints else ("workspace" if scope == "workspace" else "Codex Cloud")
         )
-        out.append({"id": env_id, "label": label, "detail": detail, "provider": "caas"})
+        entry = {"id": env_id, "label": label, "detail": detail, "provider": "caas"}
+        repositories = row.get("repositories")
+        if isinstance(repositories, list):
+            ids = [
+                str(r["repositoryId"])
+                for r in repositories
+                if isinstance(r, dict) and r.get("repositoryId")
+            ]
+            if ids:
+                entry["repository_ids"] = ",".join(ids)
+        out.append(entry)
     return out
 
 

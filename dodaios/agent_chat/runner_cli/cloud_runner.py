@@ -39,6 +39,7 @@ from dodaios.agent_chat.runner_cli.claude_cloud_stream import (
 from dodaios.agent_chat.runner_cli.cloud import (
     CodexEnvResolution,
     _env_matches_repo,
+    _github_numeric_repo_id,
     cloud_capability,
     cloud_session_url,
     provision_codex_wham_environment,
@@ -64,6 +65,7 @@ from dodaios.agent_chat.runner_cli.codex_cloud_wham import (
 )
 from dodaios.agent_chat.runner_cli.codex_cloud_ws import (
     codex_cloud_ws_enabled,
+    is_cloud_environment_config,
     is_durable_codex_thread_id,
     run_codex_cloud_ws_turn,
 )
@@ -102,6 +104,7 @@ class CloudTurnResult(tuple[str, str | None, str | None]):
         obj.usage = dict(usage or {})
         obj.cost_usd = cost_usd
         return obj
+
 
 _CLAUDE_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Session ID:\s*|claude\.ai/code/)([A-Za-z0-9_-]{8,})"
@@ -915,6 +918,9 @@ async def _continue_codex_task(
     prompt: str,
     env: dict[str, str],
     language: str,
+    model: str = "",
+    effort: str = "",
+    fallback_reason: str = "",
 ) -> tuple[str, str | None, str]:
     parent = await asyncio.to_thread(get_wham_task_details, task_id, env=env)
     if handle.cancel.is_set():
@@ -935,6 +941,9 @@ async def _continue_codex_task(
         return "error", receipt.error, task_id
     if receipt is None or receipt.task_id != task_id:
         return "error", t("clis.cloud.unconfirmed", language), task_id
+    await _note_codex_default_model(
+        handle, model=model, effort=effort, reason=fallback_reason, language=language
+    )
     started_at = time.time()
     on_progress = _codex_progress_tracker(
         handle,
@@ -1081,6 +1090,7 @@ async def _try_codex_ws_first(
     account_id: str,
     explicit_caas_env: str,
     repo: str,
+    branch: str,
     caas_envs: tuple[dict[str, str], ...],
     permission_mode: str,
     model: str,
@@ -1100,6 +1110,13 @@ async def _try_codex_ws_first(
     )
     if caas_cancelled:
         return ("cancelled", None, None), ""
+    selected = next((e for e in caas_envs if e["id"] == ws_env_id), {})
+    repository_ids = selected.get("repository_ids", "").split(",")
+    checkout = None
+    if branch and repo and (selected.get("repository_ids") or explicit_caas_env):
+        numeric_id = await asyncio.to_thread(_github_numeric_repo_id, repo)
+        if numeric_id and (explicit_caas_env or f"github-{numeric_id}" in repository_ids):
+            checkout = {"repositoryId": f"github-{numeric_id}", "ref": branch}
     ws_res = await run_codex_cloud_ws_turn(
         handle,
         prompt=prompt,
@@ -1107,6 +1124,7 @@ async def _try_codex_ws_first(
         account_id=account_id,
         resume=None,
         environment_id=ws_env_id,
+        checkout=checkout,
         permission_mode=permission_mode,
         model=model,
         effort=effort,
@@ -1160,6 +1178,9 @@ async def _run_codex_wham_or_cli_turn(
     env: dict[str, str],
     cancel: asyncio.Event | None,
     language: str,
+    model: str = "",
+    effort: str = "",
+    fallback_reason: str = "",
 ) -> tuple[str, str | None, str | None]:
     await handle.emit(
         make_event(
@@ -1177,6 +1198,9 @@ async def _run_codex_wham_or_cli_turn(
     if submit_err:
         return "error", submit_err, None
     _persist_conversation(handle, task_id)
+    await _note_codex_default_model(
+        handle, model=model, effort=effort, reason=fallback_reason, language=language
+    )
     started_at = time.time()
     on_progress = _codex_progress_tracker(
         handle,
@@ -1313,10 +1337,9 @@ async def _resume_codex_cloud_turn(
         reason = ws_res.fallback_reason
     else:
         reason = ""
-    await _note_codex_default_model(
-        handle, model=model, effort=effort, reason=reason, language=language
+    return await _continue_codex_task(
+        handle, resume, prompt, env, language, model=model, effort=effort, fallback_reason=reason
     )
-    return await _continue_codex_task(handle, resume, prompt, env, language)
 
 
 async def _run_codex_cloud_turn(
@@ -1358,8 +1381,8 @@ async def _run_codex_cloud_turn(
     repo = (cloud_repo or "").strip() or await asyncio.to_thread(_detect_github_repo, work)
     branch = await asyncio.to_thread(_remote_cloud_branch, work, cloud_branch)
     cleaned_env = (cloud_env or "").strip()
-    explicit_wham_env = bool(cleaned_env) and not cleaned_env.startswith("asenvcfg_")
-    explicit_caas_env = cleaned_env if cleaned_env.startswith("asenvcfg_") else ""
+    explicit_wham_env = bool(cleaned_env) and not is_cloud_environment_config(cleaned_env)
+    explicit_caas_env = cleaned_env if is_cloud_environment_config(cleaned_env) else ""
 
     resolution = (
         CodexEnvResolution()
@@ -1377,6 +1400,7 @@ async def _run_codex_cloud_turn(
             explicit_caas_env=explicit_caas_env,
             repo=repo,
             caas_envs=resolution.caas_environments,
+            branch=branch,
             permission_mode=permission_mode,
             model=model,
             effort=effort,
@@ -1400,11 +1424,11 @@ async def _run_codex_cloud_turn(
         return "cancelled", None, None
     if env_err:
         return "error", env_err, None
-    await _note_codex_default_model(
-        handle, model=model, effort=effort, reason=ws_reason, language=language
-    )
     return await _run_codex_wham_or_cli_turn(
         handle,
+        model=model,
+        effort=effort,
+        fallback_reason=ws_reason,
         resolved_env=resolved_env,
         env_label=env_label,
         repo=repo,

@@ -242,12 +242,13 @@ async def test_unconfirmed_first_cloud_post_never_repeats_creation_via_cli(tmp_p
     monkeypatch.setattr(
         cloud_runner, "_run_subproc", lambda *a, **kw: pytest.fail("duplicate submission")
     )
+    handle = _FakeHandle()
     status, error, sid = await cloud_runner.run_async_cloud_turn(
-        _FakeHandle(),
+        handle,
         runner="codex-cli",
         prompt="Hello",
         cwd=tmp_path,
-        model="",
+        model="picked-model",
         effort="",
         resume=None,
         cloud_env="env_test",
@@ -255,6 +256,7 @@ async def test_unconfirmed_first_cloud_post_never_repeats_creation_via_cli(tmp_p
         cloud_branch="main",
     )
     assert status == "error" and error and sid is None
+    assert not any(e["kind"] == "notice" for e in handle.events)
     assert len(posts) == 1 and "new_task" in posts[0]
 
 
