@@ -90,6 +90,7 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     from dodaios.agent_chat.thread_sessions import fork_session as make_fork
     from dodaios.agent_chat.thread_sessions import select_fork_events
     from dodaios.agentic_ide import fork as worktree_fork
+    from dodaios.agentic_ide.turn_checkpoints import resolve_checkpoint_for_turn
 
     svc = await _r._async_service(request)
     source = svc.store.get_session(session_id)
@@ -97,9 +98,10 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         raise HTTPException(404, "session not found")
     if source.surface != "agent":
         raise HTTPException(400, "Only coding threads can be forked.")
-    if svc.is_running(session_id):
-        raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
     up_to_turn = body.up_to_turn_id.strip()
+    source_running = svc.is_running(session_id)
+    if source_running and not up_to_turn:
+        raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
     if up_to_turn:
         try:
             await asyncio.to_thread(
@@ -111,16 +113,34 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         source.provider, surface=source.surface, account_id=source.account_id
     )
     cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, source.cwd)
+    checkpoint_restored = False
+    worktree_branch = ""
     if body.worktree:
         await _check_fork_root(cwd)
         name = body.name.strip() or await asyncio.to_thread(
             worktree_fork.suggest_name, cwd, source.title or "thread"
         )
+        checkpoint_ref = ""
+        checkpoint_head = ""
+        if up_to_turn:
+            resolved = await asyncio.to_thread(
+                resolve_checkpoint_for_turn, cwd, source.session_id, up_to_turn
+            )
+            if resolved is not None:
+                checkpoint_ref, checkpoint_head = resolved
         try:
-            created = await asyncio.to_thread(worktree_fork.create_worktree, cwd, name)
+            created = await asyncio.to_thread(
+                worktree_fork.create_worktree,
+                cwd,
+                name,
+                start_point=checkpoint_head,
+                checkpoint_ref=checkpoint_ref,
+            )
         except worktree_fork.ForkError as exc:
             raise HTTPException(409, str(exc)) from exc
         cwd = str(created.folder)
+        worktree_branch = created.branch
+        checkpoint_restored = bool(checkpoint_ref)
     try:
         copy = await asyncio.to_thread(
             make_fork,
@@ -130,11 +150,15 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
             cwd=cwd,
             title=body.title.strip() or source.title,
             up_to_turn_id=up_to_turn,
+            source_running=source_running,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     d = copy.to_dict()
     d["running"] = False
+    if worktree_branch:
+        d["worktree_branch"] = worktree_branch
+        d["checkpoint_restored"] = checkpoint_restored
     await asyncio.to_thread(_r._decorate_session_title, svc, copy, d)
     return d
 

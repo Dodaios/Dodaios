@@ -258,8 +258,14 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
     }
     if (name === "VoiceSessionStarted") {
       // A call already started elsewhere must not be ended on card re-entry.
-      const sessionId = (payload as { session_id?: string })?.session_id || null;
+      const start = payload as { session_id?: string; connecting?: boolean } | null;
+      const sessionId = start?.session_id || null;
       const events = useEventStore.getState();
+      // Capture and the supervisor transition are separate events. Transfer
+      // ownership before clearing the pending card, even on a slow event bus.
+      if (start?.connecting === true && (events.voiceState === "idle" || events.voiceState === "error")) {
+        events.setVoice("connecting");
+      }
       const continued = get().continuedVoiceId;
       set({
         freshVoicePending: false,

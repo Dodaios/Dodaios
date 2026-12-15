@@ -1,5 +1,7 @@
 """Fork a thread, and continue an existing CLI session in a thread."""
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -235,3 +237,185 @@ def test_fork_refuses_a_revoked_working_folder(client, tmp_path, monkeypatch):
     response = http.post(f"/api/agent-chat/sessions/{source.session_id}/fork", json={})
     assert response.status_code == 403
     assert [s.session_id for s in svc.store.list_sessions()] == [source.session_id]
+
+
+def test_fork_earlier_turn_allowed_while_newer_turn_is_running(client):
+    http, svc = client
+    src = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd="", title="Multi turn", surface="agent"
+    )
+    svc.store.update_session(src.session_id, vendor_session=UUID)
+    for kind, payload in (
+        ("user_message", {"text": "turn one"}),
+        ("turn_started", {"turn_id": "t1"}),
+        ("assistant_text", {"turn_id": "t1", "text": "answer one"}),
+        ("turn_finished", {"turn_id": "t1", "status": "done"}),
+        ("user_message", {"text": "turn two"}),
+        ("turn_started", {"turn_id": "t2"}),
+        ("assistant_text", {"turn_id": "t2", "text": "answer two"}),
+        ("turn_finished", {"turn_id": "t2", "status": "done"}),
+        ("user_message", {"text": "turn three"}),
+        ("turn_started", {"turn_id": "t3"}),
+    ):
+        svc.store.append_event(src.session_id, make_event(kind, payload))
+    svc._running[src.session_id] = SimpleNamespace(task=None)  # noqa: SLF001 — simulate active turn
+
+    # Whole-thread fork still waits for the active turn; in-flight turn id is rejected.
+    whole = http.post(f"/api/agent-chat/sessions/{src.session_id}/fork", json={})
+    assert whole.status_code == 409
+    inflight = http.post(
+        f"/api/agent-chat/sessions/{src.session_id}/fork", json={"up_to_turn_id": "t3"}
+    )
+    assert inflight.status_code == 400
+
+    # Forking an earlier completed turn (2 prompts ago) succeeds without touching the live CLI.
+    earlier = http.post(
+        f"/api/agent-chat/sessions/{src.session_id}/fork", json={"up_to_turn_id": "t1"}
+    )
+    assert earlier.status_code == 201
+    copy = svc.store.get_session(earlier.json()["session_id"])
+    assert copy is not None
+    assert copy.forked_from == src.session_id
+    assert not copy.vendor_session
+    texts = [
+        e["payload"].get("text")
+        for e in svc.store.list_events(copy.session_id)
+        if e["kind"] in ("user_message", "assistant_text")
+    ]
+    assert texts == ["turn one", "answer one"]
+
+
+def _git_ok(repo, *args):
+    import subprocess
+
+    res = subprocess.run(
+        ["git", *args],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert res.returncode == 0, f"git {args} failed: {res.stderr or res.stdout}"
+    return res.stdout.strip()
+
+
+def test_fork_earlier_turn_into_worktree_restores_checkpoint_without_touching_source(
+    client, approved_chat_folder
+):
+    from pathlib import Path
+
+    from dodaios.agentic_ide.turn_checkpoints import capture_turn_checkpoint
+
+    http, svc = client
+    repo = approved_chat_folder
+    _git_ok(repo, "init")
+    _git_ok(repo, "config", "user.name", "Test")
+    _git_ok(repo, "config", "user.email", "test@example.com")
+    (repo / "app.txt").write_text("v1\n", encoding="utf-8")
+    _git_ok(repo, "add", "app.txt")
+    _git_ok(repo, "commit", "-m", "initial")
+    c1 = _git_ok(repo, "rev-parse", "HEAD")
+
+    src = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=str(repo), title="Launch", surface="agent"
+    )
+    for kind, payload in (
+        ("user_message", {"text": "setup"}),
+        ("turn_started", {"turn_id": "t1"}),
+        ("assistant_text", {"turn_id": "t1", "text": "done setup"}),
+        ("turn_finished", {"turn_id": "t1", "status": "done"}),
+    ):
+        svc.store.append_event(src.session_id, make_event(kind, payload))
+
+    # End of turn 1: modified tracked file + untracked note.
+    (repo / "app.txt").write_text("v2-from-t1\n", encoding="utf-8")
+    (repo / "t1_note.txt").write_text("note-from-t1\n", encoding="utf-8")
+    assert capture_turn_checkpoint(repo, src.session_id, "t1") is not None
+
+    # Turn 2 advances HEAD, removes t1_note.txt, and adds t2_extra.txt.
+    (repo / "app.txt").write_text("v3-from-t2\n", encoding="utf-8")
+    (repo / "t1_note.txt").unlink()
+    (repo / "t2_extra.txt").write_text("from-t2\n", encoding="utf-8")
+    _git_ok(repo, "add", "-A")
+    _git_ok(repo, "commit", "-m", "turn 2 commit")
+    for kind, payload in (
+        ("user_message", {"text": "marketing"}),
+        ("turn_started", {"turn_id": "t2"}),
+        ("assistant_text", {"turn_id": "t2", "text": "done marketing"}),
+        ("turn_finished", {"turn_id": "t2", "status": "done"}),
+        ("user_message", {"text": "more marketing"}),
+        ("turn_started", {"turn_id": "t3"}),
+    ):
+        svc.store.append_event(src.session_id, make_event(kind, payload))
+    assert capture_turn_checkpoint(repo, src.session_id, "t2") is not None
+
+    # Turn 3 is currently running and editing files in the original repo.
+    (repo / "app.txt").write_text("v4-t3-wip\n", encoding="utf-8")
+    svc._running[src.session_id] = SimpleNamespace(task=None)  # noqa: SLF001
+
+    res = http.post(
+        f"/api/agent-chat/sessions/{src.session_id}/fork",
+        json={"up_to_turn_id": "t1", "worktree": True, "name": "fork-from-t1"},
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["checkpoint_restored"] is True
+    assert body["worktree_branch"] == "fork-from-t1"
+
+    wt = Path(body["cwd"])
+    assert wt.is_dir() and wt != repo
+    # Branch starts cleanly on c1 (no synthetic turn-checkpoint commit in git log).
+    assert _git_ok(wt, "rev-parse", "HEAD") == c1
+    assert _git_ok(wt, "log", "-1", "--format=%s") == "initial"
+    assert (wt / "app.txt").read_text(encoding="utf-8") == "v2-from-t1\n"
+    assert (wt / "t1_note.txt").read_text(encoding="utf-8") == "note-from-t1\n"
+    assert not (wt / "t2_extra.txt").exists()
+
+    # Original working folder is completely untouched.
+    assert (repo / "app.txt").read_text(encoding="utf-8") == "v4-t3-wip\n"
+    assert (repo / "t2_extra.txt").exists()
+
+
+def test_fork_earlier_turn_into_worktree_works_on_unborn_repo_with_checkpoint(
+    client, approved_chat_folder
+):
+    from pathlib import Path
+
+    from dodaios.agentic_ide.turn_checkpoints import capture_turn_checkpoint
+
+    http, svc = client
+    repo = approved_chat_folder
+    _git_ok(repo, "init")
+
+    src = svc.store.create_session(
+        provider="claude-api", model="m", effort="", cwd=str(repo), title="Unborn", surface="agent"
+    )
+    for kind, payload in (
+        ("user_message", {"text": "init docs"}),
+        ("turn_started", {"turn_id": "t1"}),
+        ("assistant_text", {"turn_id": "t1", "text": "created docs"}),
+        ("turn_finished", {"turn_id": "t1", "status": "done"}),
+        ("user_message", {"text": "next step"}),
+        ("turn_started", {"turn_id": "t2"}),
+    ):
+        svc.store.append_event(src.session_id, make_event(kind, payload))
+
+    (repo / "README.md").write_text("v1\n", encoding="utf-8")
+    assert capture_turn_checkpoint(repo, src.session_id, "t1") is not None
+
+    # Turn 2 changes files while still unborn and running.
+    (repo / "README.md").write_text("v2-running\n", encoding="utf-8")
+    (repo / "later.md").write_text("later\n", encoding="utf-8")
+    svc._running[src.session_id] = SimpleNamespace(task=None)  # noqa: SLF001
+
+    res = http.post(
+        f"/api/agent-chat/sessions/{src.session_id}/fork",
+        json={"up_to_turn_id": "t1", "worktree": True, "name": "unborn-t1"},
+    )
+    assert res.status_code == 201, res.text
+    wt = Path(res.json()["cwd"])
+    assert (wt / "README.md").read_text(encoding="utf-8") == "v1\n"
+    assert not (wt / "later.md").exists()
+    assert (repo / "README.md").read_text(encoding="utf-8") == "v2-running\n"
+    assert (repo / "later.md").exists()

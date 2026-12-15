@@ -30,6 +30,7 @@ from dodaios.core.tcp_prestage import (
     has_proxy_env,
     open_tcp_socket_sync,
 )
+from dodaios.core.voice_startup import run_startup_io
 
 log = logging.getLogger(__name__)
 
@@ -151,11 +152,9 @@ def _prepare_sync(session_id: str, cfg: Any, brain: Any) -> StagedContext:
 async def _run_prestage(
     session_id: str, cfg: Any, brain: Any, cancelled: list[bool],
 ) -> StagedContext:
-    ctx = await asyncio.to_thread(_prepare_sync, session_id, cfg, brain)
-    with _lock:
-        if cancelled[0]:
-            await asyncio.to_thread(ctx.close_unused)
-            return ctx
+    ctx = await run_startup_io(_prepare_sync, session_id, cfg, brain)
+    if cancelled[0]:
+        await run_startup_io(ctx.close_unused)
     return ctx
 
 
@@ -180,7 +179,11 @@ def start(session_id: str, *, cfg: Any = None, brain: Any = None) -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:  # synchronous caller with no event loop; skip prestage
         return
-    discard(session_id)
+    # The speech pipeline can start this before announcing capture. The
+    # subsequent browser handoff must reuse the same session's work.
+    with _lock:
+        if session_id in _entries:
+            return
     cancelled = [False]
     task = loop.create_task(
         _run_prestage(session_id, cfg, brain, cancelled), name=f"live-prestage-{session_id}"
@@ -256,17 +259,21 @@ async def claim(
             # the speech loop: wrap a threadsafe bridge so we never block.
             fut: asyncio.Future[StagedContext] = current_loop.create_future()
 
-            def _bridge(done_task: asyncio.Task[StagedContext]) -> None:
+            def _deliver(done_task: asyncio.Task[StagedContext]) -> None:
                 if fut.done():
                     return
                 if done_task.cancelled():
-                    current_loop.call_soon_threadsafe(fut.cancel)
+                    fut.cancel()
                     return
                 exc = done_task.exception()
                 if exc is not None:
-                    current_loop.call_soon_threadsafe(fut.set_exception, exc)
+                    fut.set_exception(exc)
                 else:
-                    current_loop.call_soon_threadsafe(fut.set_result, done_task.result())
+                    fut.set_result(done_task.result())
+
+            def _bridge(done_task: asyncio.Task[StagedContext]) -> None:
+                if not current_loop.is_closed():
+                    current_loop.call_soon_threadsafe(_deliver, done_task)
 
             def _attach() -> None:
                 if entry.task.done():
@@ -276,7 +283,10 @@ async def claim(
 
             entry.loop.call_soon_threadsafe(_attach)
             ctx = await fut
-    except (asyncio.CancelledError, Exception):  # broad-except: fall back to cold load
+    except asyncio.CancelledError:
+        _retire(entry)
+        raise
+    except Exception:  # broad-except: fall back to cold load
         log.debug("live prestage: claim fell back to cold load", exc_info=True)
         _take_ready_tcp_socket(entry)
         return None
@@ -311,13 +321,17 @@ def discard(session_id: str) -> None:
                 entry.cancelled_flag[0] = True
     if entry is None:
         return
+    _retire(entry)
+
+
+def _retire(entry: _Entry) -> None:
+    """An in-flight worker still owns its ledger until it returns."""
 
     def _cancel_on_owner() -> None:
         if entry.task.done():
             _reap_unclaimed(entry.task)
         else:
             entry.task.add_done_callback(_reap_unclaimed)
-            entry.task.cancel()
         tcp_task = entry.tcp_task
         entry.tcp_task = None
         if tcp_task is not None:
@@ -347,8 +361,8 @@ async def open_or_claim_ledger(
         ledger, staged.ledger = staged.ledger, None
         session._ledger = ledger
         return ledger
-    await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
-    ledger = await asyncio.to_thread(ledger_cls, ledger_path)
+    await run_startup_io(root.mkdir, parents=True, exist_ok=True)
+    ledger = await run_startup_io(ledger_cls, ledger_path)
     if session._closing:
         await asyncio.to_thread(ledger.close)
         return ledger
@@ -369,7 +383,7 @@ async def load_or_claim_context(
         is getattr(base_cls, "_take_initial_context", None)
     ):
         return staged.initial_seed
-    return await asyncio.to_thread(session._take_initial_context)
+    return await run_startup_io(session._take_initial_context)
 
 
 async def take_connection_permit() -> None:
@@ -392,7 +406,7 @@ async def load_or_claim_identity(
         and identity_fn is real_identity_fn
     ):
         return staged.identity_with_memory
-    return await asyncio.to_thread(identity_fn, config)
+    return await run_startup_io(identity_fn, config)
 
 
 async def load_or_claim_native_prompts(
@@ -416,7 +430,7 @@ async def load_or_claim_native_prompts(
         and wishes_fn is real_wishes_fn
     ):
         return staged.identity_without_memory, staged.memory, staged.wishes
-    return await asyncio.to_thread(
+    return await run_startup_io(
         lambda: (identity_fn(config, include_memory=False), memory_fn(), wishes_fn())
     )
 

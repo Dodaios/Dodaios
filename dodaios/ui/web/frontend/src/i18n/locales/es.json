@@ -8080,6 +8080,10 @@
     "read_aloud_failed": "No se pudo leer en voz alta: {error}",
     "fork_chat": "Bifurcar chat",
     "forking_chat": "Bifurcando chat…",
+    "fork_here": "Bifurcar en la misma carpeta",
+    "fork_here_hint": "Mantiene los archivos actuales",
+    "fork_worktree_checkpoint_hint": "Restaura el estado Git de este turno en una nueva rama",
+    "fork_worktree_head_hint": "Nueva rama desde HEAD",
     "revert_turn": "Revertir a este turno",
     "revert_title": "¿Revertir a este turno?",
     "revert_checking_files": "Comprobando cambios en el espacio de trabajo…",
@@ -8532,7 +8536,9 @@
     "previous": "Imagen anterior",
     "next": "Siguiente imagen",
     "more_images": "Mostrar {count} imágenes más",
-    "gallery_position": "{current} de {total}"
+    "gallery_position": "{current} de {total}",
+    "zoom_in": "Ampliar para leer",
+    "zoom_fit": "Mostrar la imagen completa"
   },
   "slash": {
     "locale": "es",

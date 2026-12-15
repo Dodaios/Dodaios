@@ -42,7 +42,7 @@ export class StartupAudioQueue {
     this.prefix = pcm;
   }
 
-  start(): void {
+  start(afterRingback = false): void {
     if (this.started) return;
     if (this.prefix) {
       this.frames.unshift(this.prefix);
@@ -59,7 +59,7 @@ export class StartupAudioQueue {
     // zeros can be a spoken pause if the native prefix already contains speech.
     // Keep the original catch-up decision so a compacted 100 ms reserve does
     // not become a permanent offset behind the live microphone.
-    this.compactLeadingSilence();
+    this.compactLeadingSilence(afterRingback);
   }
 
   suspend(): void {
@@ -122,7 +122,7 @@ export class StartupAudioQueue {
     }
   }
 
-  private compactLeadingSilence(): void {
+  private compactLeadingSilence(afterRingback: boolean): void {
     let leading = 0;
     opening: for (let frameIndex = this.head; frameIndex < this.frames.length; frameIndex++) {
       const frame = this.frames[frameIndex];
@@ -134,7 +134,10 @@ export class StartupAudioQueue {
     // Only exact digital silence before the first nonzero sample is removed.
     // Quiet speech and every pause after it retain their original samples.
     // The short reserve keeps an onset separate from the transport boundary.
-    const removable = leading - Math.round(this.rate * 0.1);
+    // At pickup, an entirely silent opening has no onset to protect. Any
+    // nonzero sample (including a native prefix) keeps the full guard.
+    const removable = afterRingback && leading === this.samples
+      ? leading : leading - Math.round(this.rate * 0.1);
     if (removable > 0) this.consume(removable);
   }
 

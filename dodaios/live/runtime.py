@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -209,11 +212,41 @@ async def close_all(reason: str = "hotkey") -> None:
     )
 
 
+@asynccontextmanager
+async def _handoff_deadline(timeout_s: float | None, cfg: Any) -> AsyncIterator[None]:
+    """Let media open while a provider-specific timeout is being resolved."""
+    if timeout_s is not None:
+        async with asyncio.timeout(timeout_s):
+            yield
+        return
+
+    from dodaios.core.voice_startup import run_startup_io
+    from dodaios.realtime.factory import realtime_handshake_budget_s
+
+    start = asyncio.get_running_loop().time()
+    async with asyncio.timeout_at(start + 45.0) as deadline:
+        async def extend() -> None:
+            try:
+                budget = await run_startup_io(realtime_handshake_budget_s, cfg)
+            except Exception:  # broad-except: a plugin's budget probe must not end a valid call
+                logging.getLogger(__name__).warning("Voice deadline probe failed", exc_info=True)
+                return
+            if budget + 5.0 > 45.0 and not deadline.expired():
+                deadline.reschedule(start + budget + 5.0)
+
+        task = asyncio.create_task(extend(), name="voice-handoff-deadline")
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def run_browser_call(
     bus: Any,
     hangup: asyncio.Event,
     *,
-    timeout_s: float = 45.0,
+    timeout_s: float | None = 45.0,
     input_buffer: Any = None,
     session_id: str = "",
     outcome: dict[str, str] | None = None,
@@ -272,7 +305,7 @@ async def run_browser_call(
             action="start", request_id=request_id, ringback_volume=ringback_volume,
         ))
         # UI permission and device setup can take time. No idle billed connection.
-        async with asyncio.timeout(timeout_s):
+        async with _handoff_deadline(timeout_s, cfg):
             while (not pending.registered and not own_sessions()
                    and not hangup.is_set() and owns_request()):
                 if pending.failed or (session_id and active()):

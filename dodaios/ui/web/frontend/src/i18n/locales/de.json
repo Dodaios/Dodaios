@@ -8080,6 +8080,10 @@
     "read_aloud_failed": "Vorlesen fehlgeschlagen: {error}",
     "fork_chat": "Chat forken",
     "forking_chat": "Chat wird geforkt…",
+    "fork_here": "Im gleichen Ordner forken",
+    "fork_here_hint": "Behält aktuelle Dateien",
+    "fork_worktree_checkpoint_hint": "Stellt den Git-Stand dieses Turns auf neuem Branch her",
+    "fork_worktree_head_hint": "Neuer Branch ab HEAD",
     "revert_turn": "Auf diesen Zug zurücksetzen",
     "revert_title": "Auf diesen Zug zurücksetzen?",
     "revert_checking_files": "Änderungen im Arbeitsbereich werden geprüft…",
@@ -8532,7 +8536,9 @@
     "previous": "Vorheriges Bild",
     "next": "Nächstes Bild",
     "more_images": "{count} weitere Bilder anzeigen",
-    "gallery_position": "{current} von {total}"
+    "gallery_position": "{current} von {total}",
+    "zoom_in": "Vergrößern zum Lesen",
+    "zoom_fit": "Ganzes Bild zeigen"
   },
   "slash": {
     "locale": "de",
