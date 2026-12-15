@@ -450,7 +450,7 @@ function createMainWindow() {
         return "";
       }
     })();
-    if (first && loadedPath === "/" && !detachedWindows.has("quick-chat")) {
+    if (first && loadedPath === "/" && Boolean(process.env.DODAIOS_SHELL_CONTROL_TOKEN) && !detachedWindows.has("quick-chat")) {
       // Prewarm the bar chat well after boot so the first click pops up
       // instantly without adding any work to the boot critical path.
       setTimeout(() => {
