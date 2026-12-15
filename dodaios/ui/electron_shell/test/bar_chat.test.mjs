@@ -86,3 +86,58 @@ test("Keep the native bar until ready, reuse the page on collapse and restore th
   assert.deepEqual(events, [true, false, true, false]);
   assert.equal(windows.size, 0);
 });
+
+test("Prewarming loads the bar chat hidden and throttled, then reveals instantly on first click", () => {
+  const windows = new Map(), events = [], loads = [], origins = [];
+  class Window extends EventEmitter {
+    constructor(options) {
+      super();
+      this.options = options;
+      this.visible = options.show;
+      this.webContents = Object.assign(new EventEmitter(), {
+        ipc: new EventEmitter(),
+        invalidate: () => {},
+        setBackgroundThrottling: (throttle) => { this.throttled = throttle; },
+        send: (name, value, ticket) => origins.push([name, value, ticket]),
+      });
+    }
+    getSize() { return [424, 476]; }
+    isMinimized() { return false; }
+    isVisible() { return this.visible; }
+    isDestroyed() { return false; }
+    setBounds(bounds) { this.bounds = bounds; }
+    show() { this.visible = true; this.emit("show"); }
+    hide() { this.visible = false; this.emit("hide"); }
+    focus() { this.focused = true; }
+    async loadURL(url) { loads.push(url); }
+    destroy() { this.emit("closed"); }
+  }
+  const input = {
+    BrowserWindow: Window, windows, emit: (event) => events.push(event.visible),
+    anchor: null, url: "/?view=quick-chat&solo=1",
+    screen: {
+      screenToDipRect: (_, rect) => rect,
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }),
+      getCursorScreenPoint: () => ({ x: 800, y: 860 }),
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }),
+    },
+  };
+  openBarChat({ ...input, prewarm: true });
+  const win = windows.get("quick-chat");
+  assert.equal(win.isVisible(), false);
+  win.webContents.ipc.emit("dodaios:bar-ready");
+  assert.equal(win.isVisible(), false, "prewarmed window must stay hidden until clicked");
+  assert.equal(win.throttled, true, "prewarmed window stays throttled in background");
+  assert.deepEqual(origins, []);
+
+  // First real click reuses the prewarmed window immediately without reloading.
+  const opened = openBarChat({ ...input, anchor: { x: 300, y: 860, width: 160, height: 32 } });
+  assert.equal(opened.already_open, true);
+  assert.equal(win.isVisible(), true);
+  assert.equal(win.focused, true);
+  assert.equal(loads.length, 1);
+  assert.equal(origins.length, 1);
+  win.webContents.ipc.emit("dodaios:bar-painted", {}, origins[0][2]);
+  assert.deepEqual(events, [true]);
+  win.destroy();
+});

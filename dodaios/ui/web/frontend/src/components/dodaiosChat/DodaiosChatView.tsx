@@ -27,6 +27,7 @@ import { useHistoryRows } from "@/hooks/useHistoryRows";
 import { useHistoryPolling } from "@/hooks/useHistoryPolling";
 import { revealChatMessage } from "@/lib/revealChatMessage";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
+import { readLeadSessionId } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
@@ -231,16 +232,16 @@ export function resolveBottomWorkingStatus(
  * same real `useAgentChatStore` / `useEventStore` data flow (message sending,
  * streaming, live reasoning & tool steps, voice call overlay, history loading).
  */
-export function DodaiosChatView() {
+export function DodaiosChatView({ compact = false }: { compact?: boolean } = {}) {
   const sessionId = useAgentChat((s) => s.activeSessionId);
   return (
     <PairConversationBoundary key={sessionId} recipient={{ id: "jarvis", name: "Dodaios" }}>
-      <DodaiosChatContent />
+      <DodaiosChatContent compact={compact} />
     </PairConversationBoundary>
   );
 }
 
-function DodaiosChatContent() {
+function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   const surface = useAgentChat((s) => s.surface);
   const allItems = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
@@ -288,7 +289,7 @@ function DodaiosChatContent() {
   useEffect(() => {
     if (!catalog || catalogStale) void loadCatalog();
   }, [catalog, catalogStale, loadCatalog]);
-  useHistoryPolling(loadSessions);
+  useHistoryPolling(loadSessions, !compact);
 
   const onDecide = useCallback(
     (
@@ -306,7 +307,7 @@ function DodaiosChatContent() {
   );
 
   const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
-  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd);
+  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd, !compact);
   const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
   const [focusSignal, setFocusSignal] = useState(0);
   const [reactions, setReactions] = useState<ReactionMap>(() => loadStoredReactions(activeSessionId));
@@ -423,7 +424,10 @@ function DodaiosChatContent() {
     );
   }
 
-  if (!hasContent) {
+  const hydratingLead =
+    surface === "jarvis" && (opening || (activeSessionId === null && Boolean(readLeadSessionId())));
+
+  if (!hasContent && !hydratingLead) {
     return (
       <div
         className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-x-clip px-6 pb-16"
@@ -432,7 +436,7 @@ function DodaiosChatContent() {
         data-opening={opening ? "true" : undefined}
       >
         <div className="dodaios-chat-column flex flex-col items-center gap-7">
-          {!opening && <Greeting suggestions />}
+          <Greeting suggestions />
           <div className="w-full">
             <CallSlot />
             <DodaiosComposer autoFocus />
@@ -447,6 +451,7 @@ function DodaiosChatContent() {
       className="dodaios-chat-root flex min-h-0 flex-1 flex-col items-center overflow-x-clip"
       data-testid="dodaios-chat-view"
       data-empty="false"
+      data-opening={opening || hydratingLead ? "true" : undefined}
     >
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
         <PictureLayoutContext.Provider value="compact">
