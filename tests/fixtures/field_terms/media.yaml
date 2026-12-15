@@ -159,9 +159,13 @@
 - id: media-none-cache-layer
   said: add a layer of caching in front of the database so the API stays fast
   field: null
-- id: media-none-css-keyframes
-  said: add a css keyframes animation to the loading spinner
+- id: media-none-keyframes-spinner
+  said: add a keyframes animation to the loading spinner
   field: null
+# CSS keyframes are web frontend work, not animation or video editing.
+- id: media-css-keyframes-is-frontend
+  said: add a css keyframes animation to the loading spinner
+  field: web_frontend
 - id: media-none-de-pdf
   said: exportiere die rechnungen als pdf und zeig vorher eine vorschau an
   field: null

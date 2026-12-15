@@ -470,14 +470,29 @@ def _telling(code: str) -> bool:
     return len(code) >= 7 or "_" in code or code != code.lower()
 
 
-def _score(index: _Index, field: Field) -> tuple[int, list[tuple[Term, tuple[int, int]]]]:
+def _cue_score(index: _Index, field: Field) -> int:
+    """What the cues of a field score, each word of the text counted once.
+
+    "audio" and "audio*" are two cues of one field and one word of a text:
+    it shows the field once.
+    """
     score = 0
-    for phrase in field.strong:
-        if index.find(phrase) is not None:
-            score += _STRONG
-    for phrase in field.cues:
-        if index.find(phrase) is not None:
-            score += _CUE
+    counted: set[int] = set()
+    for phrases, weight in ((field.strong, _STRONG), (field.cues, _CUE)):
+        for phrase in phrases:
+            where = index.find(phrase)
+            if where is None:
+                continue
+            span = set(range(where[0], where[1] + 1))
+            if span & counted:
+                continue
+            counted |= span
+            score += weight
+    return score
+
+
+def _score(index: _Index, field: Field) -> tuple[int, list[tuple[Term, tuple[int, int]]]]:
+    score = _cue_score(index, field)
     described: list[tuple[Term, tuple[int, int]]] = []
     for term in field.terms:
         if term.named is not None and index.find(term.named) is not None:
