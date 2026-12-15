@@ -4,7 +4,7 @@
       "key": "web_frontend",
       "title": "web frontend",
       "cues": {
-        "en": ["css", "html", "dom", "browser", "viewport", "layout", "page|pages|webpage|website", "frontend", "front end", "react|vue|svelte|angular|nextjs|nuxt", "next js", "tailwind", "stylesheet*", "spinner"],
+        "en": ["css", "html", "dom", "browser", "viewport", "layout", "page|pages|webpage|website", "frontend", "front end", "react|vue|svelte|angular|nextjs|nuxt", "next js", "tailwind", "stylesheet*", "spinner", "navbar|sidebar|dropdown|modal|tooltip|popover"],
         "de": ["seite|webseite|startseite|unterseite|homepage", "darstellung im browser"],
         "es": ["pagina|paginas", "sitio web", "navegador", "maquetacion", "hoja de estilo*"],
         "pt": ["site|sites", "folha de estilo*", "layout da pagina"]
@@ -38,7 +38,7 @@
           "means": "text longer than its box spills out, wraps badly or is cut off; CSS truncates it with text-overflow: ellipsis, which needs overflow: hidden, white-space: nowrap and a bounded width (min-width: 0 inside flex)",
           "code": ["text-overflow", "ellipsis", "overflow", "white-space", "nowrap", "line-clamp", "min-width"],
           "said": {
-            "en": ["text * cut off", "text * overflow*|spill*", "text * stick* out", "text * goes out of|outside", "three dots", "text * too long * box|card|column|button"],
+            "en": ["text * cut off", "label|title|heading|column|button * cut off", "text * overflow*|spill*", "text * stick* out", "text * goes out of|outside", "three dots", "text * too long * box|card|column|button"],
             "de": ["text * abgeschnitten", "text * ragt * raus|heraus|uber", "text * lauft * raus|uber", "drei punkte", "text * zu lang * box|karte|spalte|button"],
             "es": ["texto * cortado", "texto se corta", "texto * se sale", "texto * desborda*", "tres puntos", "puntos suspensivos", "texto * muy largo * caja|tarjeta|columna|boton"],
             "pt": ["texto * cortado", "texto * sai|vaza|transborda*", "tres pontinhos", "reticencias", "texto * muito grande|longo * caixa|card|coluna|botao"]
@@ -490,7 +490,7 @@
         "es": ["prueba|pruebas", "testear|testeo"],
         "pt": ["teste|testes|testar"]
       },
-      "strong": ["flaky|flakey|flakiness", "conftest", "beforeeach|aftereach|beforeall|afterall", "monkeypatch", "test double*", "snapshot test*", "mutation test*", "end to end test*"],
+      "strong": ["flaky|flakey|flakiness", "unit test*", "integration test*", "conftest", "beforeeach|aftereach|beforeall|afterall", "monkeypatch", "test double*", "snapshot test*", "mutation test*", "end to end test*"],
       "terms": [
         {
           "term": "test flakiness",

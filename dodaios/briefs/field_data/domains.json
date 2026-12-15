@@ -695,6 +695,186 @@
           }
         }
       ]
+    },
+    {
+      "key": "localization",
+      "title": "localization and translation",
+      "cues": {
+        "en": ["translation*|translate*|translator*", "locale|locales", "multilingual", "plural|plurals", "arabic|hebrew|german|french|spanish|portuguese|japanese|chinese|russian", "other language*", "language switch*"],
+        "de": ["ubersetz*", "sprachdatei*", "mehrsprachig*", "arabisch*|hebraisch*|deutsch*|englisch*|franzosisch*|spanisch*|japanisch*|chinesisch*", "andere* sprache*"],
+        "es": ["traduc*", "idioma|idiomas", "multilingue", "arabe|hebreo|aleman|ingles|frances|japones|chino"],
+        "pt": ["traduzi*|traduz", "lingua|linguas", "alemao|espanhol|hebraico|portugues"]
+      },
+      "strong": ["i18n", "l10n", "rtl", "gettext", "icu messageformat", "cldr", "pluraliz*", "xliff", "translation key*", "untranslated", "unubersetzt*", "sin traducir", "sem traducao", "unicode normaliz*", "mojibake"],
+      "terms": [
+        {
+          "term": "plural rules (CLDR plural categories)",
+          "means": "languages have different plural forms (English two, Polish and Russian more, some none); building 'item' + 's' in code gives '1 items' and wrong forms in other languages, a message format with plural categories does not",
+          "code": ["ngettext", "plural", "Intl.PluralRules", "count", "icu_plural", "one_other"],
+          "said": {
+            "en": ["1 items|files|messages|days|results|minutes|hours|users|comments", "one items|files|messages|days|results", "singular * plural * wrong|mixed|broken"],
+            "de": ["1 dateien|nachrichten|tage|elemente|eintrage|minuten|stunden|ergebnisse", "einzahl * mehrzahl", "singular * plural * falsch"],
+            "es": ["1 archivos|mensajes|dias|elementos|resultados|minutos|horas", "singular * plural * mal|incorrecto"],
+            "pt": ["1 arquivos|mensagens|dias|itens|resultados|minutos|horas", "singular * plural * errad*"]
+          }
+        },
+        {
+          "term": "right-to-left (RTL) layout mirroring",
+          "means": "Arabic, Hebrew and Persian read right to left, so the layout, icons and alignment mirror (dir=\"rtl\", logical start/end properties) and mixed text needs bidirectional handling",
+          "code": ["dir", "rtl", "bidi", "margin-inline-start", "text-align: start", "isRTL"],
+          "said": {
+            "en": ["arabic|hebrew|persian|farsi * layout|text|page|ui * broken|wrong|backwards|mirrored|left|reversed", "arabic|hebrew * punctuation * wrong|end|start", "text * starts * wrong side"],
+            "de": ["arabisch*|hebraisch*|persisch* * layout|text|seite|oberflache * kaputt|falsch|verkehrt|gespiegelt|links", "text * falschen seite"],
+            "es": ["arabe|hebreo * diseno|texto|pagina * roto|mal|reves|espejo|izquierda"],
+            "pt": ["arabe|hebraico * layout|texto|pagina * quebrad*|errad*|invertid*|espelh*|esquerda"]
+          }
+        },
+        {
+          "term": "string concatenation in translations (message placeholders)",
+          "means": "a sentence glued together from translated pieces cannot be reordered for other languages; each sentence is one translatable message with named placeholders",
+          "code": ["placeholder", "interpolation", "format_message", "t()", "gettext", "{name}"],
+          "said": {
+            "en": ["word order * wrong|broken|weird", "sentence* * pieced|glued|stuck|put * together * translat*|language*", "translat* * sentence* * pieces|fragments|halves|parts"],
+            "de": ["satzstellung|wortstellung * falsch|komisch|kaputt", "reihenfolge der worter * falsch|komisch", "satz|satze * zusammengesetzt|zusammengebaut|zusammengestuckelt", "ubersetz* * satz* * stucke|teile|fragmente|bruchstucke"],
+            "es": ["orden de las palabras * mal|incorrecto|raro", "frase* * pedazos|trozos|fragmentos * traduc*", "traduc* * frase* * pedazos|trozos|fragmentos"],
+            "pt": ["ordem das palavras * errad*|estranh*", "frase* * pedacos|fragmentos * tradu*", "tradu* * frase* * pedacos|fragmentos|partes"]
+          }
+        },
+        {
+          "term": "locale-aware number and date formatting",
+          "means": "decimal and thousands separators, date order and currency placement differ by locale (1,234.5 vs 1.234,5; MM/DD vs DD.MM); formatting goes through the locale, never a fixed pattern",
+          "code": ["Intl.NumberFormat", "Intl.DateTimeFormat", "toLocaleString", "babel.numbers", "format_decimal", "locale"],
+          "said": {
+            "en": ["comma * instead of * dot|point|period", "dot|point|period * instead of * comma", "thousands separator* * wrong", "date format * american|us|wrong * german|european|users|country"],
+            "de": ["komma * statt|anstatt * punkt", "punkt * statt|anstatt * komma", "tausendertrennzeichen|tausenderpunkt", "datumsformat * amerikanisch|falsch|englisch"],
+            "es": ["coma * vez|lugar * punto", "punto * vez|lugar * coma", "formato * fecha * americano|ingles|incorrecto"],
+            "pt": ["virgula * vez|lugar * ponto", "ponto * vez|lugar * virgula", "formato * data * americano|ingles|errado"]
+          }
+        },
+        {
+          "term": "text expansion in translated UI",
+          "means": "translations run 30 to 50 percent longer than English (German, Portuguese), so fixed-width labels and buttons cut them off or overflow; layouts size to content",
+          "code": ["min-width", "text-overflow", "flex-wrap", "pseudo_localization", "max_length"],
+          "said": {
+            "en": ["german|translated|french|spanish|portuguese * text|label*|button*|word* * cut|overflow*|truncat*|fit|long", "translation* * too long * button*|label*|field*|menu"],
+            "de": ["deutsch*|ubersetz* * abgeschnitten|uberlauf*|uberlapp*", "deutsch*|ubersetz* * zu lang", "deutsch*|ubersetz* * passt * nicht"],
+            "es": ["aleman|traduc* * cortad*|desborda*|cabe|largo*"],
+            "pt": ["alemao|traduz*|traduc* * cortad*|transborda*|cabe|compriment*|longo*"]
+          }
+        },
+        {
+          "term": "character encoding and Unicode normalization (mojibake)",
+          "means": "text decoded with the wrong encoding turns accented letters into sequences like 'Ã¼' or '?', and the same letter stored composed or decomposed fails comparison and search unless normalized (NFC)",
+          "code": ["utf-8", "encoding", "decode", "unicodedata.normalize", "NFC", "charset"],
+          "said": {
+            "en": ["umlauts|accents * broken|weird|garbled|question|wrong", "special characters * broken|weird|garbled|question|wrong", "weird|strange|garbled * characters|symbols * instead of", "same * name|word * accent* * search|sort*|compare|match"],
+            "de": ["umlaute * kaputt|komisch|falsch|zerschossen|fragezeichen", "komische|seltsame * zeichen * statt|anstatt", "sonderzeichen * kaputt|falsch|komisch|zerschossen"],
+            "es": ["acentos|tildes|enes * rotos|raros|mal|interrogacion", "caracteres * raros|extranos * vez|lugar"],
+            "pt": ["acentos|cedilha * quebrad*|estranh*|errad*|interrogacao", "caracteres * estranh* * vez|lugar"]
+          }
+        },
+        {
+          "term": "missing translation keys (fallback locale)",
+          "means": "a text without a translation in the active locale shows its raw key or falls back to the default language; caught by checking catalogs for missing keys",
+          "code": ["fallback_locale", "missing_key", "t(", "i18n_key", "catalog", "default_locale"],
+          "said": {
+            "en": ["shows * key|keys * instead of * text|translation|label", "raw * keys|key * ui|screen|page|interface", "still * english", "half * english * half"],
+            "de": ["zeigt * schlussel|keys|key * statt|anstatt * text|ubersetzung", "noch * englisch", "halb * englisch * halb|deutsch"],
+            "es": ["muestra * claves|keys * vez|lugar * texto|traduccion", "todavia|sigue * en ingles", "mitad * ingles"],
+            "pt": ["mostra * chaves|keys * vez|lugar * texto|traducao", "ainda * em ingles", "metade * ingles"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "email_messaging",
+      "title": "email and messaging",
+      "cues": {
+        "en": ["email*", "newsletter*", "inbox", "spam", "smtp", "mailing list*", "messaging", "chat room*", "read receipt*", "mail server"],
+        "de": ["e-mail*", "postfach", "rundmail*", "mailversand", "absender*", "messenger", "spamordner"],
+        "es": ["correo*", "bandeja de entrada", "boletin*", "remitente*", "mensajeria"],
+        "pt": ["caixa de entrada", "remetente*", "correio*", "lixo eletronico", "mensageria|mensageiro"]
+      },
+      "strong": ["spf", "dkim", "dmarc", "list unsubscribe", "bounce rate", "mx record*", "deliverability", "zustellbarkeit", "entregabilidad", "entregabilidade", "mailer daemon", "imap", "transactional email*", "sendgrid|mailgun|postmark|mailchimp"],
+      "terms": [
+        {
+          "term": "email deliverability (SPF, DKIM, DMARC)",
+          "means": "whether mail reaches the inbox depends on the sending domain's SPF, DKIM and DMARC records, the sender's reputation and content; missing records send it to spam or drop it",
+          "code": ["spf", "dkim", "dmarc", "return_path", "from_address", "dns_txt"],
+          "said": {
+            "en": ["email*|mails|mail * land*|end*|goes|going|go * spam|junk", "spam|junk folder", "email*|mails * never|not|don|doesn * arriv*", "not|never|don|doesn * receiv* * email*|mails"],
+            "de": ["mail* * spam*|junk", "mail* * kommen|kommt * nicht|nie * an", "spamordner"],
+            "es": ["correo* * spam|no deseado", "correo* * no|nunca * llega*"],
+            "pt": ["mail* * spam|lixo", "mail* * nao|nunca * chega*"]
+          }
+        },
+        {
+          "term": "bounce handling (hard and soft bounces)",
+          "means": "mail the receiving server rejects comes back as a bounce; hard bounces (address does not exist) are suppressed for good, soft bounces retried, or the sender's reputation drops",
+          "code": ["bounce", "hard_bounce", "soft_bounce", "suppression_list", "dsn"],
+          "said": {
+            "en": ["returned * mail*|emails", "undeliverable", "mailer daemon", "keep* sending * invalid|dead|old|wrong * address*"],
+            "de": ["unzustellbar*", "mail* * zuruckgekommen|zuruck", "ungultig* * adresse* * weiter * schick*|send*|verschick*"],
+            "es": ["correo* * devuelto*|rebot*", "direccion* * invalida* * seguir|sigue * enviando"],
+            "pt": ["nao entregue", "mail* * devolvid*|voltou|volta", "endereco* * invalid* * continua* * envi*"]
+          }
+        },
+        {
+          "term": "unsubscribe handling (List-Unsubscribe)",
+          "means": "every bulk mail carries a working unsubscribe link and the List-Unsubscribe header, and an opt-out takes effect at once on every list; ignoring it is illegal in many countries and gets mail flagged as spam",
+          "code": ["unsubscribe", "list_unsubscribe", "opt_out", "suppression", "consent"],
+          "said": {
+            "en": ["unsubscrib* * link|newsletter|email*|mail*|button", "still * get*|receiv* * email*|newsletter* * after * unsubscrib*|opt*", "opt out * link|ignored|work*"],
+            "de": ["abmelde* * link|newsletter|funktioniert", "abgemeldet * trotzdem * mail*|newsletter", "abgemeldet * immer noch * mail*|newsletter", "newsletter * abbestell*"],
+            "es": ["darse de baja", "baja * newsletter|boletin|correo*", "siguen llegando * correo* * despues * baja"],
+            "pt": ["descadastr*", "cancelar * inscricao * newsletter|email*", "continua* * recebendo * email*|mail*|newsletter * depois"]
+          }
+        },
+        {
+          "term": "sending rate limits and throttling",
+          "means": "mail providers cap messages per second, hour and day; a bulk send without a queue and pacing gets throttled, deferred or the account blocked",
+          "code": ["send_rate", "throttle", "queue", "batch_size", "daily_quota", "backoff"],
+          "said": {
+            "en": ["send* * many|thousands|lots * email*|mails * blocked|fail*|stop*|reject*", "only * first * emails|mails * sent|out", "provider|account * block* * sending|bulk"],
+            "de": ["viele|tausend*|massen* * mail* * blockiert|abgelehnt|gesperrt|abbrech*", "massenversand", "nur * erste* * mail* * raus|gesendet|verschickt"],
+            "es": ["envi* * muchos|miles * correo* * bloque*|fall*|rechaz*", "solo * primeros * correo* * sal*|envi*"],
+            "pt": ["envi* * muitos|milhares * email*|mail* * bloque*|falh*|recusad*", "so|apenas * primeiros * email*|mail* * sai*|envi*"]
+          }
+        },
+        {
+          "term": "HTML email rendering",
+          "means": "mail clients support only old, table-based HTML with inline styles and often block images, so a layout built like a web page breaks or looks different per client",
+          "code": ["inline_css", "table_layout", "mjml", "alt_text", "plain_text_part"],
+          "said": {
+            "en": ["email*|newsletter|mail * looks * broken|different|weird|messed", "email* * layout * broken|messed|wrong", "images * not|missing|blocked * email*|newsletter"],
+            "de": ["mail*|newsletter * sieht * kaputt|anders|komisch|verschoben|zerschossen", "mail* * layout * kaputt|verschoben|zerschossen"],
+            "es": ["correo*|boletin|newsletter * ve * mal|roto|raro|distinto|descuadrad*"],
+            "pt": ["email*|mail*|newsletter * fica|aparece * quebrad*|estranh*|desconfigurad*|diferente"]
+          }
+        },
+        {
+          "term": "mail merge template variables",
+          "means": "personal fields in a mail template are filled per recipient; a missing value or a wrong variable name sends the raw placeholder or an empty greeting",
+          "code": ["template", "context", "placeholder", "merge_fields", "render_template", "default"],
+          "said": {
+            "en": ["placeholder*|variable*|name * not * replaced|filled", "hello|hi|dear * null|undefined|none|blank", "curly braces * email*|mail*|newsletter"],
+            "de": ["platzhalter|variable* * nicht * ersetzt|gefullt", "hallo|liebe|lieber * null|undefined|none", "anrede * leer|fehlt|falsch"],
+            "es": ["variable*|marcador* * no * reemplaz*|sustitu*", "hola * null|undefined|vacio"],
+            "pt": ["variave*|marcador* * nao * substitu*", "ola * null|undefined|vazio"]
+          }
+        },
+        {
+          "term": "real-time message ordering and read receipts",
+          "means": "chat messages from several devices arrive out of order or twice unless ordered by a server sequence number and deduplicated by message id; read state is a per-user cursor, not a flag per message",
+          "code": ["sequence", "message_id", "created_at", "last_read", "read_receipt", "dedupe"],
+          "said": {
+            "en": ["messages * wrong order", "messages * out of order", "read * receipt*|ticks|checkmarks * wrong|update*|stay|stuck", "seen|read * status * update*|wrong|stuck"],
+            "de": ["nachrichten * falsche* reihenfolge", "nachrichten * durcheinander", "gelesen * haken|status * falsch|aktualis*|nicht"],
+            "es": ["mensajes * desordenad*", "mensajes * orden incorrecto|equivocado", "visto|leido * no * actualiza|cambia"],
+            "pt": ["mensagens * fora de ordem", "mensagens * ordem errada", "mensagens * embaralhad*", "visto|lido|lida * nao * atualiza|muda"]
+          }
+        }
+      ]
     }
   ]
 }
