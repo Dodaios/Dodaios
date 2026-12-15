@@ -17,7 +17,7 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "c8eb1e5e7706bf1d42251d7bc26bebaa4c56228cdaf7cb1e418bb093d2071a60"
+CANOPY_ACTIVE_SHA256 = "57fa4151ebdfcb27a85c11f1c133eccd2aea24122f0e2c9c8cf251c4f26b7f04"
 _LAUNCHER = "Canopy-Station.exe"
 _PAGES = (
     "audio.js",
