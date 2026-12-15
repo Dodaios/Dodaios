@@ -50,9 +50,13 @@ describe("ThreadHeader", () => {
     }
   });
 
-  it("reviews the changes in the thread's folder", () => {
+  it("opens the review tab directly and keeps the folder dialog in the menu", async () => {
     render(<ThreadHeader session={SESSION} projectId="p1" folder="/repo/wt" workspaceId="w1" />);
     fireEvent.click(screen.getByTestId("thread-header-review-changes"));
+    expect(useIdeSidePanelStore.getState().active).toBe("changes");
+    expect(screen.queryByTestId("thread-changes")).toBeNull();
+    fireEvent.click(screen.getByTestId("thread-header-more"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Review changes" }));
     expect(screen.getByTestId("thread-changes").getAttribute("data-folder")).toBe("/repo/wt");
   });
 

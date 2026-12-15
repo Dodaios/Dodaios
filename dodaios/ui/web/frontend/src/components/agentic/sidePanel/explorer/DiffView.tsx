@@ -46,6 +46,25 @@ function lineIdentity(line: DiffLine): { lineNo: number; hasLineNo: boolean; sid
   return { lineNo: 0, hasLineNo: false, side: "new" };
 }
 
+// Pair replacement lines in the grid, retaining original indices for comments.
+function displayRows(lines: DiffLine[], split: boolean) {
+  const rows = lines.map((line, row) => ({ line, row, column: !split ? "" : line.kind === "ctx" ? "both" : line.kind === "del" ? "old" : "new" }));
+  if (!split) return rows;
+  const result: typeof rows = [];
+  for (let i = 0; i < rows.length;) {
+    if (rows[i].column === "both") { result.push(rows[i++]); continue; }
+    const start = i;
+    while (rows[i]?.column === "old") i++;
+    const middle = i;
+    while (rows[i]?.column === "new") i++;
+    for (let j = 0; j < Math.max(middle - start, i - middle); j++) {
+      if (start + j < middle) result.push(rows[start + j]);
+      if (middle + j < i) result.push(rows[middle + j]);
+    }
+  }
+  return result;
+}
+
 function buildSnippet(rows: readonly RowMeta[], startIdx: number, endIdx: number): string {
   const lo = Math.min(startIdx, endIdx);
   const hi = Math.max(startIdx, endIdx);
@@ -70,7 +89,13 @@ export function DiffView({
   hunks,
   review,
   onEditLine,
+  wrap = true,
+  split = false,
+  colors,
 }: {
+  wrap?: boolean;
+  split?: boolean;
+  colors?: readonly (readonly { content: string; color?: string }[])[];
   hunks: DiffHunk[];
   review?: DiffReviewConfig;
   /** Double-clicking a line opens the editable file at that line (when the file can be edited). */
@@ -120,7 +145,8 @@ export function DiffView({
               {hunk.header}
             </div>
           )}
-          {hunk.lines.map((line, row) => {
+          <div className={cn(split && "grid grid-cols-2", !wrap && "w-max min-w-full")}>
+          {displayRows(hunk.lines, split).map(({ line, row, column }) => {
             const isFirstChange = !markedFirstChange && (line.kind === "add" || line.kind === "del");
             if (isFirstChange) markedFirstChange = true;
             const flatIdx = rowIndexMap.get(`${index}:${row}`);
@@ -159,16 +185,19 @@ export function DiffView({
                   }}
                   className={cn(
                     "group relative flex",
+                    column === "both" && "col-span-2",
+                    column === "old" && "col-start-1 border-r border-border/60",
+                    column === "new" && "col-start-2",
                     line.kind === "add" && "bg-success/10",
                     line.kind === "del" && "bg-destructive/10",
                     selected && "bg-blue-500/15",
                   )}
                 >
-                  <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
+                  <span className={cn("w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70", split && column !== "both" && "hidden")}>
                     {line.old_no ?? ""}
                   </span>
                   <span className="relative w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
-                    {line.new_no ?? ""}
+                    {line.new_no ?? (split ? line.old_no : null) ?? ""}
                     {review && flatIdx !== undefined && meta && (
                       <button
                         type="button"
@@ -210,16 +239,20 @@ export function DiffView({
                   </span>
                   <span
                     className={cn(
-                      "min-w-0 flex-1 whitespace-pre-wrap pr-4 [overflow-wrap:anywhere]",
+                      "min-w-0 flex-1 pr-4",
+                      wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre",
                       line.kind === "add" && "text-success",
                       line.kind === "del" && "text-destructive",
                       line.kind === "ctx" && "text-foreground/80",
                     )}
                   >
-                    {line.text || " "}
+                    {flatIdx !== undefined && colors?.[flatIdx]?.length
+                      ? colors[flatIdx].map((token, i) => <span key={i} style={{ color: token.color }}>{token.content}</span>)
+                      : line.text || " "}
                   </span>
                 </div>
 
+                {(savedAfter.length > 0 || showComposerAfter) && <div className={cn(split && "col-span-2")}>
                 {savedAfter.map((item) => (
                   <InlineCommentCard
                     key={item.id}
@@ -257,9 +290,11 @@ export function DiffView({
                     />
                   );
                 })()}
+                </div>}
               </Fragment>
             );
           })}
+          </div>
         </div>
       ))}
     </div>

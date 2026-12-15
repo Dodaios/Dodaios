@@ -18,6 +18,8 @@ import { useT } from "@/i18n";
  * If the language isn't recognized, fall back to ``txt`` without highlighting.
  */
 type ShikiHighlighterApi = {
+  codeToTokens: (code: string, opts: { lang: BundledLanguage; theme: typeof CODE_THEMES[keyof typeof CODE_THEMES] }) =>
+    { tokens: { content: string; color?: string }[][] };
   codeToHtml: (
     code: string,
     opts: {
@@ -113,6 +115,14 @@ function writeCachedHighlight(key: string, html: string): void {
     if (oldest === undefined) break;
     highlightCache.delete(oldest);
   }
+}
+
+/** Share the docs highlighter with read-only code review, without parsing HTML. */
+export async function reviewTokens(code: string, language: string, dark: boolean) {
+  const lang = resolveLang(language);
+  if (lang === "txt") return undefined;
+  const highlighter = await loadHighlighter(lang);
+  return highlighter.codeToTokens(code, { lang, theme: dark ? CODE_THEMES.dark : CODE_THEMES.light }).tokens;
 }
 
 async function loadHighlighter(language: BundledLanguage): Promise<ShikiHighlighterApi> {

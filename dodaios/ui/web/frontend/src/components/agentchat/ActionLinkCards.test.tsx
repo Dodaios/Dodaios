@@ -99,6 +99,8 @@ describe("ActionLinkCards", () => {
 
     render(<ActionLinkCards turn={turn} />);
     const card = screen.getByTestId("action-link-card");
+    expect(card.querySelector("article")).toBeNull();
+    expect(card.tagName).toBe("SPAN");
     expect(card.textContent).toContain("#2223");
     expect(card.textContent).toContain("Dodaios/Dodaios");
     fireEvent.click(screen.getByTestId("action-link-open"));
