@@ -44,6 +44,17 @@ const RUNNING_TIMELINE: Timeline = {
 };
 
 const originalSend = useAgentChatStore.getState().send;
+
+it("types without a layout read per edit when native field sizing is available", () => {
+  vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => true });
+  renderComposer();
+  const field = screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement;
+  const height = vi.fn(() => 64);
+  Object.defineProperty(field, "scrollHeight", { get: height });
+  for (let n = 1; n <= 10; n++) fireEvent.change(field, { target: { value: "b".repeat(n) } });
+  expect(field.value).toBe("bbbbbbbbbb");
+  expect(height).not.toHaveBeenCalled();
+});
 const originalLoadCatalog = useAgentChatStore.getState().loadCatalog;
 
 function renderComposer() {

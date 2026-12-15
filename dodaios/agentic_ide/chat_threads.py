@@ -973,6 +973,7 @@ class ChatThreads:
             standing = self._orders.get(session_id) or self._recorded_order(session_id)
             if standing is not None:
                 ticket, evidence_from = standing
+        label = await asyncio.to_thread(self.name_of, session)
         started_ms = int(time.time() * 1000)
         tracked = self._track(session_id, label, describe_questions(card), origin, started_ms)
         if tracked is not None:

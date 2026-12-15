@@ -29,6 +29,7 @@ resolution can tie two fast appends.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import sqlite3
@@ -44,6 +45,8 @@ from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 from dodaios.agent_chat.store_search import fold_text as _fold
 from dodaios.agent_chat.store_search import search_sessions_multi as _search_sessions_multi
+from dodaios.agent_chat.store_selection import ChatSelection as ChatSelection
+from dodaios.agent_chat.store_selection import SelectionMixin
 
 log = logging.getLogger(__name__)
 
@@ -234,19 +237,6 @@ SURFACES: Final[tuple[str, ...]] = ("jarvis", "agent", "local-models", "society"
 DEFAULT_SURFACE: Final[str] = "agent"
 
 
-@dataclass(frozen=True, slots=True)
-class ChatSelection:
-    """The last explicit Jarvis chat pick, independent of viewed history or voice."""
-
-    provider: str
-    model: str = ""
-    effort: str = ""
-    account_id: str = ""
-
-    def to_dict(self) -> dict[str, str]:
-        return asdict(self)
-
-
 @dataclass(slots=True)
 class AgentChatSession:
     session_id: str
@@ -326,7 +316,7 @@ def _title_from(text: str) -> str:
     return line
 
 
-class AgentChatStore:
+class AgentChatStore(SelectionMixin):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
@@ -337,6 +327,7 @@ class AgentChatStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.create_function("dodaios_fold", 1, _fold, deterministic=True)
         self._lock = threading.Lock()
+        self._selection_order = itertools.count(1)
         with self._lock:
             if self._path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
@@ -451,44 +442,6 @@ class AgentChatStore:
         self._voice.close()
         with self._lock:
             self._conn.close()
-
-    def chat_selection(self) -> ChatSelection | None:
-        with self._lock:
-            row = self._conn.execute("SELECT * FROM jarvis_chat_selection WHERE id = 1").fetchone()
-            if row is None:
-                # Upgrade installs whose last choice exists only in chat history.
-                # Agent replies and automatic control turns must not win recency.
-                history = self._conn.execute(
-                    "SELECT s.provider, s.model, s.effort, s.account_id, e.payload "
-                    "FROM agent_chat_sessions s JOIN agent_chat_events e USING (session_id) "
-                    "WHERE s.surface = 'jarvis' AND e.kind = 'user_message' "
-                    "ORDER BY e.ts_ms DESC, e.seq DESC"
-                )
-                for previous in history:
-                    if (
-                        previous["provider"]
-                        and json.loads(previous["payload"]).get("origin") != "control"
-                    ):
-                        row = previous
-                        break
-        if row is None:
-            return None
-        return ChatSelection(
-            **{key: row[key] for key in ("provider", "model", "effort", "account_id")}
-        )
-
-    def save_chat_selection(self, selection: ChatSelection) -> None:
-        if not selection.provider.strip():
-            raise ValueError("A chat selection needs a provider")
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO jarvis_chat_selection (id, provider, model, effort, account_id) "
-                "VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-                "provider=excluded.provider, model=excluded.model, "
-                "effort=excluded.effort, account_id=excluded.account_id",
-                (selection.provider, selection.model, selection.effort, selection.account_id),
-            )
-            self._conn.commit()
 
     # --------------------------------------------------------- lead thread
 
@@ -767,10 +720,10 @@ class AgentChatStore:
             updated = self._conn.execute(
                 "UPDATE agent_chat_sessions SET cli_title = ? WHERE session_id = ? "
                 "AND title = ? AND cleared_seq = ? AND cli_title = ? "
-                "AND COALESCE(vendor_session, '') = ?",
+                "AND COALESCE(vendor_session, '') = ? AND created_ms = ?",
                 (
                     cleaned, session_id, session.title, session.cleared_seq,
-                    session.cli_title, session.vendor_session or "",
+                    session.cli_title, session.vendor_session or "", session.created_ms,
                 ),
             )
             self._conn.commit()

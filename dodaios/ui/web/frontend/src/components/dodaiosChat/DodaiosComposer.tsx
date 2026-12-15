@@ -102,7 +102,7 @@ export function DodaiosComposer({
   // Auto-resize textarea cleanly up to max-height.
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || globalThis.CSS?.supports?.("field-sizing", "content")) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
   }, [value]);

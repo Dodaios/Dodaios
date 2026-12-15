@@ -518,7 +518,7 @@ export function ThreadComposer({
   // Grow with the text, up to a third of the window.
   useEffect(() => {
     const box = textareaRef.current;
-    if (!box) return;
+    if (!box || globalThis.CSS?.supports?.("field-sizing", "content")) return;
     box.style.height = "auto";
     box.style.height = `${Math.min(box.scrollHeight, Math.max(160, window.innerHeight / 3))}px`;
   }, [value]);
@@ -874,7 +874,7 @@ export function ThreadComposer({
         onBlur={() => typeahead.blur()}
         onPaste={files.onPaste}
         onScroll={(event) => { if (magicRef.current) magicRef.current.scrollTop = event.currentTarget.scrollTop; }}
-        className={cn("block max-h-[42vh] min-h-[104px] w-full resize-none bg-transparent px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground outline-none placeholder:text-faint-foreground",
+        className={cn("block [field-sizing:content] max-h-[min(42vh,max(160px,33.333vh))] min-h-[104px] w-full resize-none bg-transparent px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground outline-none placeholder:text-faint-foreground",
           ink && "relative text-transparent caret-foreground")} />
       </div>
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1">

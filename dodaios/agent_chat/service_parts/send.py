@@ -588,7 +588,8 @@ class SendMixin(_HostBase):
             # command stays the first thing a CLI seat reads.
             from dodaios.society.proposals import decision_context
 
-            decided = decision_context(self.store.list_events(st.session_id, tail=200))
+            events = await asyncio.to_thread(self.store.list_events, st.session_id, tail=200)
+            decided = decision_context(events)
             if decided:
                 st.prompt_text = decided + "\n\n" + st.prompt_text if st.prompt_text else decided
                 st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
@@ -837,7 +838,7 @@ class SendMixin(_HostBase):
         ):
             from dodaios.agent_chat.store import ChatSelection
 
-            self.store.save_chat_selection(
+            await self.store.save_chat_selection_async(
                 ChatSelection(
                     st.session.provider,
                     st.session.model,
@@ -981,7 +982,7 @@ class SendMixin(_HostBase):
             and not st.kit.plain
             and bool(st.text)
             # A side thread of the conversation is the lead answering too.
-            and speaks_as_lead(self, st.session_id)
+            and await asyncio.to_thread(speaks_as_lead, self, st.session_id)
         )
         st.lead_pre = None
         if st.lead_contract:
@@ -992,7 +993,7 @@ class SendMixin(_HostBase):
             if not st.output_language:
                 manager = brain_manager()
                 spoken = st.history
-                parent = parent_of(self, st.session_id)
+                parent = await asyncio.to_thread(parent_of, self, st.session_id)
                 if parent:
                     # A side thread is the same conversation to the person:
                     # a short question beside it keeps its language.
@@ -1392,7 +1393,7 @@ class SendMixin(_HostBase):
             # conversation was last handed ([rsi] repo_index).
             repo_note = ""
             coding_note = ""
-            if not side_threads.is_side_thread(self, st.session_id):
+            if not await asyncio.to_thread(side_threads.is_side_thread, self, st.session_id):
                 from dodaios.rsi.repo_cards import cli_note
 
                 repo_note = cli_note(st.session_id, st.text)
@@ -1407,7 +1408,7 @@ class SendMixin(_HostBase):
                 for note in (
                     background,
                     side_threads.context_note(self, st.session_id),
-                    side_threads.running_note(self, st.session_id),
+                    await asyncio.to_thread(side_threads.running_note, self, st.session_id),
                     repo_note,
                     coding_note,
                 )
