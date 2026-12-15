@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
     permission_modes,
 )
+from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
@@ -142,6 +143,10 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
     if session.surface != "agent" or cli_title:
         return False
     if int(getattr(session, "message_count", 0) or 0) <= 0:
+        return False
+    # Cloud sessions may stay active at a prompt indefinitely. Keep the
+    # stored title visible until the remote service supplies a native one.
+    if is_cloud_target(getattr(session, "computer_id", "")):
         return False
     from dodaios.agent_chat.runner_cli import titles as _cli_titles
 
