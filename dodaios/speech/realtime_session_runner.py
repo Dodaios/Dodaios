@@ -199,61 +199,50 @@ class RealtimeSessionRunner:
         Returns ``(True, reason)`` when the browser call ran, else
         ``(False, None)`` and the desktop session continues.
         """
-        from dodaios.realtime.factory import realtime_handshake_budget_s
+        from dodaios.core.voice_startup import run_startup_io
 
         pipe = self.pipe
         config = pipe._config
-        cached_browser_audio = getattr(pipe, "_session_browser_audio", None)
-        if cached_browser_audio is False:
+        browser_audio = getattr(pipe, "_session_browser_audio", None)
+        if browser_audio is None:
+            browser_audio = await run_startup_io(pipe._realtime_browser_audio, config)
+        if not browser_audio:
             return False, None
 
-        def _browser_handover_budget_s() -> float | None:
-            """The hand-over budget when the browser owns this call, else ``None``.
+        from dodaios.live.runtime import run_browser_call
 
-            Both answers can read credentials (an unpinned engine is resolved
-            from the keys), so they run off the voice loop together.
-            """
-            if cached_browser_audio is None and not pipe._realtime_browser_audio(config):
-                return None
-            return realtime_handshake_budget_s(config)
-
-        handover_budget_s = await _pl._run_voice_critical_thread(_browser_handover_budget_s)
-        if handover_budget_s is not None:
-            from dodaios.live.runtime import run_browser_call
-
-            outcome: dict[str, str] = {}
-            reason = await run_browser_call(
-                pipe._bus,
-                pipe._hangup_event,
-                timeout_s=max(45.0, handover_budget_s + 5.0),
-                input_buffer=self.input_buffer,
-                session_id=pipe._current_voice_session_id or "",
-                outcome=outcome,
-                ringback_volume=(
-                    pipe.get_tts_volume()
-                    if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
-                    else 0.0
+        outcome: dict[str, str] = {}
+        reason = await run_browser_call(
+            pipe._bus,
+            pipe._hangup_event,
+            timeout_s=None,
+            input_buffer=self.input_buffer,
+            session_id=pipe._current_voice_session_id or "",
+            outcome=outcome,
+            ringback_volume=(
+                pipe.get_tts_volume()
+                if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
+                else 0.0
+            ),
+            cfg=config,
+            brain=getattr(pipe, "_brain", None),
+        )
+        if outcome.get("cause") == "timeout":
+            # No window took the call. The window that would show an error
+            # never saw the request, so without this the connecting state
+            # ends in idle with no reason anywhere (issue #828).
+            _pl.log.warning("Voice start timed out: the app window did not take the call.")
+            pipe._last_realtime_start_error = {
+                "provider": "",
+                "message": (
+                    "The app window did not start the voice call in time. "
+                    "Open the main window and start voice again."
                 ),
-                cfg=config,
-                brain=getattr(pipe, "_brain", None),
-            )
-            if outcome.get("cause") == "timeout":
-                # No window took the call. The window that would show an error
-                # never saw the request, so without this the connecting state
-                # ends in idle with no reason anywhere (issue #828).
-                _pl.log.warning("Voice start timed out: the app window did not take the call.")
-                pipe._last_realtime_start_error = {
-                    "provider": "",
-                    "message": (
-                        "The app window did not start the voice call in time. "
-                        "Open the main window and start voice again."
-                    ),
-                    "at": _pl.time.time(),
-                }
-            elif not outcome:
-                pipe._last_realtime_start_error = None
-            return True, reason
-        return False, None
+                "at": _pl.time.time(),
+            }
+        elif not outcome:
+            pipe._last_realtime_start_error = None
+        return True, reason
 
     def _prepare(self) -> bool:
         """Imports, detectors, the playback adapter and the barge-in warm-up.

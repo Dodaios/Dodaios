@@ -217,11 +217,17 @@ class WakeMixin(_HostBase):
             return
         # An unpinned engine is resolved from the credentials, so the answer
         # is read off the voice loop, like the session build.
-        browser_media = bool(
-            await _pl._run_voice_critical_thread(lambda: self._realtime_browser_audio(config))
-        )
+        from dodaios.core.voice_startup import run_startup_io
+        from dodaios.live import prestage
+
+        browser_media = bool(await run_startup_io(self._realtime_browser_audio, config))
         self._session_browser_audio = browser_media
+        session_id = self._current_voice_session_id if browser_media else None
         try:
+            if session_id:
+                # Overlap local reads with capture and event delivery. A provider
+                # still requires an accepted call and the browser's audio_start.
+                prestage.start(session_id, cfg=config, brain=getattr(self, "_brain", None))
             buffer = await self._claim_wake_capture_for_session()
             if browser_media and buffer is None:
                 browser_buffer = _pl._SessionInputBuffer()
@@ -263,6 +269,8 @@ class WakeMixin(_HostBase):
                 finally:
                     await buffer.close()
         finally:
+            if session_id:
+                prestage.discard(session_id)
             self._session_browser_audio = None
 
     async def _release_unclaimed_wake_handoff(self) -> None:

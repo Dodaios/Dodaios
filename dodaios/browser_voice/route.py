@@ -352,7 +352,9 @@ async def browser_voice_ws(ws: WebSocket) -> None:
         bus=bus, pipeline=pipeline, send_json=_send_json, send_binary=_send_binary,
         volume=float(getattr(getattr(cfg, "tts", None), "volume", 1.0)),
     )
-    session = await asyncio.to_thread(
+    from dodaios.core.voice_startup import run_startup_io
+
+    session = await run_startup_io(
         _build_browser_session,
         state=state,
         cfg=cfg,

@@ -199,6 +199,29 @@ describe("realtime audio client", () => {
     await result;
   });
 
+  it.each([false, true])("opens the mic at pickup even inside the ring tail (ended=%s)", async ended => {
+    installVoiceBrowserFakes();
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, arrayBuffer: async () => new ArrayBuffer(8), json: async () => ({ enabled: true }),
+    })));
+    const client = new RealtimeAudioClient({}, { ringbackVolume: 1 });
+    const ready = client.connect();
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    const ctx = FakeAudioContext.instances.at(-1)!;
+    await vi.waitFor(() => expect(ctx.createBufferSource).toHaveBeenCalledOnce());
+    const mic = ctx.createGain.mock.results[0].value.gain;
+    ctx.currentTime = ended ? 0.47 : 0.32;
+    if (ended) ctx.createBufferSource.mock.results[0].value.onended();
+    socket.receive({ type: "audio_ready", sound_effects: true });
+    await ready;
+    expect(mic.cancelScheduledValues).toHaveBeenCalledWith(ctx.currentTime);
+    expect(mic.setValueAtTime).toHaveBeenLastCalledWith(1, ctx.currentTime);
+    expect(FakeAudioContext.voices).toHaveLength(2);
+    await client.disconnect();
+  });
+
   it("never starts a recording decoded after pickup or cancellation", async () => {
     installVoiceBrowserFakes();
     let release!: (bytes: ArrayBuffer) => void;
