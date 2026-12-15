@@ -42,6 +42,7 @@ from typing import Any, Final
 from dodaios.agent_chat import session_reader
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
+from dodaios.agent_chat.read_pool import ReadPool
 from dodaios.agent_chat.store_search import (
     contains_any_needle as _contains_any,
 )
@@ -51,6 +52,7 @@ from dodaios.agent_chat.store_search import (
 from dodaios.agent_chat.store_search import (
     search_sessions_multi as _search_sessions_multi,
 )
+from dodaios.core.sqlite_tuning import tune_connection
 
 log = logging.getLogger(__name__)
 
@@ -354,6 +356,9 @@ class AgentChatStore:
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
+                # A page cache and a memory map sized for a database that grows
+                # to a gigabyte, and a wait for a held file instead of an error.
+                tune_connection(self._conn)
             self._conn.executescript(_SCHEMA)
             self._migrate()
             # A voice turn id only has to outlive a redelivery, not the chat.
@@ -363,6 +368,7 @@ class AgentChatStore:
             )
             self._conn.commit()
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
+        self._reads = ReadPool(self._path, self._conn, self._lock)
 
     def _migrate(self) -> None:
         """Add columns a database from an older build lacks (same idiom as
@@ -451,6 +457,7 @@ class AgentChatStore:
 
     def close(self) -> None:
         self._sessions.close()
+        self._reads.close()
         with self._lock:
             self._opening_cache.clear()
             self._conn.close()
@@ -572,15 +579,15 @@ class AgentChatStore:
         A side thread is part of the conversation it was started from and is
         drawn there, so it is never a chat of its own in a list.
         """
-        with self._lock:
+        with self._reads.reading() as conn:
             if surface is None:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     f"SELECT * FROM agent_chat_sessions WHERE {_NOT_A_SIDE_THREAD} "  # noqa: S608
                     "ORDER BY updated_ms DESC LIMIT ?",
                     (int(limit),),
                 ).fetchall()
             else:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     f"SELECT * FROM agent_chat_sessions WHERE surface = ? "  # noqa: S608
                     f"AND {_NOT_A_SIDE_THREAD} ORDER BY updated_ms DESC LIMIT ?",
                     (surface, int(limit)),
@@ -664,9 +671,12 @@ class AgentChatStore:
         self._opening_cache[key] = titles
         return titles
 
-    def _cleared_seq(self, session_id: str) -> int:
-        """The seq the session's conversation starts at, 0 = its first event (lock held)."""
-        row = self._conn.execute(
+    def _cleared_seq(self, session_id: str, conn: sqlite3.Connection | None = None) -> int:
+        """The seq the session's conversation starts at, 0 = its first event.
+
+        On the writer the lock is held; a reader passes its own connection.
+        """
+        row = (conn or self._conn).execute(
             "SELECT cleared_seq FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
         ).fetchone()
         return int(row[0] or 0) if row is not None else 0
@@ -1605,13 +1615,13 @@ class AgentChatStore:
         clear still gets the event itself and drops them. ``include_cleared``
         returns the stored rows from the first one on.
         """
-        with self._lock:
+        with self._reads.reading() as conn:
             floor = int(after_seq)
             ceiling = through_seq if through_seq is not None else 2**63 - 1
             if not include_cleared:
-                floor = max(floor, self._cleared_seq(session_id) - 1)
+                floor = max(floor, self._cleared_seq(session_id, conn) - 1)
             if tail is not None:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM ("
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                     "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT ?"
@@ -1619,7 +1629,7 @@ class AgentChatStore:
                     (session_id, floor, ceiling, max(0, int(tail))),
                 ).fetchall()
             else:
-                rows = self._conn.execute(
+                rows = conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                     "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC",
                     (session_id, floor, ceiling),
@@ -1656,9 +1666,9 @@ class AgentChatStore:
         """
         # Only "?" marks go into the text; the kinds are bound like every value.
         marks = ",".join("?" * len(kinds))
-        with self._lock:
-            floor = max(int(after_seq), self._cleared_seq(session_id) - 1)
-            rows = self._conn.execute(
+        with self._reads.reading() as conn:
+            floor = max(int(after_seq), self._cleared_seq(session_id, conn) - 1)
+            rows = conn.execute(
                 "SELECT seq, ts_ms, kind, "  # noqa: S608
                 "CASE WHEN kind = 'tool_result' THEN json_object("
                 "'call_id', json_extract(payload, '$.call_id'), "
@@ -1689,9 +1699,9 @@ class AgentChatStore:
         """
         cap = max(64, int(tool_result_chars))
         limit = max(0, int(tail))
-        with self._lock:
-            floor = max(int(after_seq), self._cleared_seq(session_id) - 1)
-            rows = self._conn.execute(
+        with self._reads.reading() as conn:
+            floor = max(int(after_seq), self._cleared_seq(session_id, conn) - 1)
+            rows = conn.execute(
                 "SELECT seq, ts_ms, kind, payload FROM ("
                 "SELECT seq, ts_ms, kind, "
                 "CASE WHEN kind = 'tool_result' AND length(payload) > ? THEN json_object("
@@ -1718,11 +1728,11 @@ class AgentChatStore:
         """Newest event seq per session via indexed scalar MAX seeks (chunked at 200)."""
         ids = list(dict.fromkeys(session_ids))
         out = {sid: 0 for sid in ids}
-        with self._lock:
+        with self._reads.reading() as conn:
             for i in range(0, len(ids), 200):
                 chunk = ids[i : i + 200]
                 vals = ",".join("(?)" for _ in chunk)
-                rows = self._conn.execute(
+                rows = conn.execute(
                     f"WITH ids(session_id) AS (VALUES {vals}) "  # noqa: S608
                     "SELECT ids.session_id, COALESCE((SELECT MAX(e.seq) "
                     "FROM agent_chat_events e WHERE e.session_id = ids.session_id), 0) AS seq "
