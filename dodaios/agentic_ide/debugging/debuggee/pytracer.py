@@ -246,7 +246,8 @@ class Tracer(bdb.Bdb):
         if self._booting:
             # bdb always stops on the first line of the program; only a breakpoint keeps it there.
             self._booting = False
-            if not self._has_breakpoint(frame):
+            # A pause asked for before the first line stops on it, like a breakpoint there.
+            if not self._has_breakpoint(frame) and not self._pause_requested:
                 self.set_continue()
                 return
         if _is_own(frame):

@@ -63,6 +63,8 @@ export interface DebugSession {
   status: DebugStatus;
   runtime: string;
   exit_code: number | null;
+  /** The person ended it with Stop; the exit code is then the system's, not the program's. */
+  stopped: boolean;
   error: string;
   started_at: number;
   pause: DebugPause | null;

@@ -9961,6 +9961,7 @@
       "status_exited_code": "已结束，退出码 {code}",
       "status_running": "运行中",
       "status_starting": "正在启动…",
+      "status_stopped": "已停止",
       "step_into": "单步进入",
       "step_out": "单步跳出",
       "step_over": "单步跳过",

@@ -9961,6 +9961,7 @@
       "status_exited_code": "Ended with code {code}",
       "status_running": "Running",
       "status_starting": "Starting…",
+      "status_stopped": "Stopped",
       "step_into": "Step into",
       "step_out": "Step out",
       "step_over": "Step over",

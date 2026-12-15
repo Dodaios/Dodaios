@@ -157,10 +157,11 @@ function SessionBar({ session, onAttach, onProblem }: { session: DebugSession; o
       <div className="flex min-w-0 items-center gap-1.5 text-xs">
         <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full",
           paused ? "bg-amber-500" : session.status === "exited" ? "bg-muted-foreground/50" : "bg-emerald-500")} />
-        <span className="min-w-0 truncate font-medium text-foreground" title={session.label}>{session.label}</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground" data-testid="debug-status">{sessionStatusLabel(session, t)}</span>
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={session.label}>{session.label}</span>
         {session.runtime && <span className="shrink-0 text-[11px] text-muted-foreground">{session.runtime}</span>}
       </div>
+      {/* On its own line: a long program path must never push the state out of sight. */}
+      <p className="pl-3.5 text-xs text-muted-foreground" data-testid="debug-status">{sessionStatusLabel(session, t)}</p>
       {session.pause?.exception && (
         <p className="font-mono text-[11.5px] text-destructive [overflow-wrap:anywhere]" data-testid="debug-exception">
           {session.pause.exception.type}: {session.pause.exception.message}

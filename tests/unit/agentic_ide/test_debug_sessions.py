@@ -51,6 +51,7 @@ PY_LOOP = """\
 import time
 
 count = 0
+print("ready", flush=True)
 while True:
     count += 1
     time.sleep(0.01)
@@ -162,6 +163,7 @@ def test_python_steps_then_pauses_on_the_error_nothing_caught(manager, project) 
     wait_for(session, "exited")
     state = session.state()
     assert state.exit_code == 1
+    assert state.stopped is False
     assert any("AttributeError" in line.text for line in state.output if line.stream == "stderr")
 
 
@@ -183,17 +185,31 @@ def test_python_module_runs_like_dash_m(manager, project) -> None:
 
 def test_python_pause_then_stop_ends_the_program(manager, project) -> None:
     session = start_python(manager, project, "loop.py")
-    wait_for(session, "running")
+    # Wait until the program is in its loop: only then does `count` exist.
+    wait_until(lambda: any(line.text == "ready" for line in session.state().output), "the loop")
     session.pause()
     wait_for(session, "paused")
     pause = session.state().pause
     assert pause.reason == "pause"
-    assert int(session.evaluate(pause.frames[0].id, "count").value) >= 0
+    assert int(session.evaluate(pause.frames[-1].id, "count").value) >= 0
 
     process = session._process
+    assert describe(session)["stopped"] is False
     session.stop()
     wait_for(session, "exited")
     assert process is not None and process.poll() is not None
+    # Ended by the person: the window says "Stopped", not the system's exit code.
+    assert describe(session)["stopped"] is True
+
+
+def test_python_pause_asked_before_the_first_line_is_not_lost(manager, project) -> None:
+    session = start_python(manager, project, "loop.py")
+    # "running" is reported as soon as the tracer answers, before the program's first line.
+    wait_for(session, "running")
+    session.pause()
+    wait_for(session, "paused")
+    assert session.state().pause.reason == "pause"
+    assert session.evaluate(session.state().pause.frames[0].id, "1 + 1").value == "2"
 
 
 def test_a_breakpoint_on_a_line_that_does_not_exist_is_reported(manager, project) -> None:

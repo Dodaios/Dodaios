@@ -130,6 +130,8 @@ class DebugSession:
             if self._stopping:
                 return
             self._stopping = True
+            if self._state.status != "exited":
+                self._state.stopped = True
             if self._process is None:
                 # It never started: there is nothing to end and nobody to report an exit.
                 self._state.status = "exited"

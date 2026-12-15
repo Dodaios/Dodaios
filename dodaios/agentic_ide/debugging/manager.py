@@ -155,6 +155,7 @@ def describe(session: DebugSession) -> dict[str, Any]:
         "status": state.status,
         "runtime": state.runtime,
         "exit_code": state.exit_code,
+        "stopped": state.stopped,
         "error": state.error,
         "started_at": session.started_at,
         "pause": (_pause_dict(session.root, state.pause, state.pause_seq) if state.pause else None),

@@ -78,6 +78,7 @@ describe("debug labels", () => {
     expect(sessionStatusLabel(pausedSession({ status: "running", pause: null }), translate)).toBe("Running");
     expect(sessionStatusLabel(pausedSession({ status: "exited", pause: null, exit_code: 0 }), translate)).toBe("Ended");
     expect(sessionStatusLabel(pausedSession({ status: "exited", pause: null, exit_code: 3 }), translate)).toBe("Ended with code 3");
+    expect(sessionStatusLabel(pausedSession({ status: "exited", pause: null, exit_code: 15, stopped: true }), translate)).toBe("Stopped");
   });
 
   it("titles each kind of attachment", () => {

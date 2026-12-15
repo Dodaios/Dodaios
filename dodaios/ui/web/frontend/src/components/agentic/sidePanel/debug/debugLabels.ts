@@ -20,6 +20,8 @@ export function scopeLabel(name: string, t: Translate): string {
 export function sessionStatusLabel(session: DebugSession, t: Translate): string {
   if (session.status === "paused") return pauseReasonLabel(session.pause?.reason ?? "pause", t);
   if (session.status === "exited") {
+    // Ended by the person: the code the system gives a killed program says nothing.
+    if (session.stopped) return t("ide_side_panel.debug.status_stopped");
     return session.exit_code === null || session.exit_code === 0
       ? t("ide_side_panel.debug.status_exited")
       : fill(t("ide_side_panel.debug.status_exited_code"), { code: session.exit_code });

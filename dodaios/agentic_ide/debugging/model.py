@@ -102,6 +102,8 @@ class SessionState:
     #: Counts the pauses, so two stops on the same line can be told apart.
     pause_seq: int = 0
     exit_code: int | None = None
+    #: The person ended it: the exit code is then the system's, not the program's.
+    stopped: bool = False
     error: str = ""
     runtime: str = ""
     breakpoints: tuple[Breakpoint, ...] = ()

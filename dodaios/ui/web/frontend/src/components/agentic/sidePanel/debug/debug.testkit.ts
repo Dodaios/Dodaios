@@ -12,6 +12,7 @@ export function pausedSession(overrides: Partial<DebugSession> = {}): DebugSessi
     status: "paused",
     runtime: "Python 3.12.0",
     exit_code: null,
+    stopped: false,
     error: "",
     started_at: 1,
     pause: {
