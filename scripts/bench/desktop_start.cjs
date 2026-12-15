@@ -126,6 +126,46 @@ async function stopBackend(child) {
   if (child.exitCode === null) child.kill("SIGKILL");
 }
 
+function post(port, route) {
+  return new Promise((resolve) => {
+    const request = http.request(
+      {
+        host: "127.0.0.1", port, path: route, method: "POST", timeout: 30000,
+        headers: { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json", "Content-Length": 2 },
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      },
+    );
+    request.on("error", () => resolve(0));
+    request.on("timeout", () => {
+      request.destroy();
+      resolve(0);
+    });
+    request.end("{}");
+  });
+}
+
+// A profile that was never opened shows the set-up dialog over the app. Finish
+// the set-up once per profile, so a start is measured as a person's start is.
+async function finishSetUp(root, opts) {
+  const port = await freePort();
+  const backend = startBackend(root, port, opts.python);
+  try {
+    while (!(await healthy(port))) {
+      if (backend.exitCode !== null) throw new Error(`The backend exited; see ${path.join(root, "server.log")}`);
+      await sleep(20);
+    }
+    for (const step of ["accept-terms", "acknowledge-wake-word", "complete", "tour-complete"]) {
+      const status = await post(port, `/api/onboarding/${step}`);
+      if (status !== 200) throw new Error(`Set-up step ${step} answered ${status}`);
+    }
+  } finally {
+    await stopBackend(backend);
+  }
+}
+
 const IN_PAGE_OBSERVERS = () => {
   window.__bench = { long: 0 };
   new PerformanceObserver((list) => {
@@ -245,7 +285,10 @@ async function main() {
   try {
     let root = "";
     for (let run = 0; run < opts.runs; run += 1) {
-      if (opts.mode === "cold" || run === 0) root = prepare(base, opts.mode === "cold" ? `run${run}` : "warm", opts);
+      if (opts.mode === "cold" || run === 0) {
+        root = prepare(base, opts.mode === "cold" ? `run${run}` : "warm", opts);
+        await finishSetUp(root, opts);
+      }
       if (opts.mode === "warm" && run === 0) await measure(root, `${root}-browser`, opts, chromium);
       const marks = await measure(root, `${root}-browser`, opts, chromium);
       runs.push(marks);
