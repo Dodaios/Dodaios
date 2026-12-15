@@ -9,7 +9,7 @@ import type { TranscriptLine } from "@/lib/homeTranscript";
 import { cn } from "@/lib/utils";
 import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
-import { CallConversation } from "./CallConversation";
+import { CallConversation } from "./CallConversationView";
 import { CallRim, callRimMode } from "./CallRim";
 import { selectCallConversation } from "./callConversation";
 import { useCallMute } from "./useCallMute";
