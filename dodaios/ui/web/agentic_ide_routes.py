@@ -68,6 +68,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     File,
     Form,
     HTTPException,
@@ -3121,8 +3122,26 @@ def get_workspaces() -> WorkspacesResponse:
     )
 
 
+async def _announce_switch(request: Request, session: Session | None) -> None:
+    """What every other window hears once a workspace has come to the front."""
+    # Each workspace carries its own coding mode, so bringing a different one to
+    # the front can change the answer without anyone touching the toggle.
+    await _announce_coding_mode(request)
+    await _announce_workspace(request, session, "activated")
+
+
+#: Stands in for FastAPI's per-request ``BackgroundTasks`` when a route is
+#: called as a plain coroutine: nothing runs after such a call, so it tells
+#: the other windows before it returns.
+_CALLED_DIRECTLY = BackgroundTasks()
+
+
 @router.put("/workspaces/active", summary="Switch to another workspace")
-async def activate_workspace(request: Request, req: ActivateWorkspaceRequest) -> dict:
+async def activate_workspace(
+    request: Request,
+    req: ActivateWorkspaceRequest,
+    after_answer: BackgroundTasks = _CALLED_DIRECTLY,
+) -> dict:
     """Bring one workspace to the front, or clear the front entirely.
 
     Nothing starts, stops or restarts: the agents in every open workspace keep
@@ -3139,10 +3158,14 @@ async def activate_workspace(request: Request, req: ActivateWorkspaceRequest) ->
         session = await get_registry().activate(req.id)
     except SessionError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    # Each workspace carries its own coding mode, so bringing a different one to
-    # the front can change the answer without anyone touching the toggle.
-    await _announce_coding_mode(request)
-    await _announce_workspace(request, session, "activated")
+    # Told AFTER the answer has gone out. The window that asked gets the new
+    # state in this response; the announcements are for the others, and a
+    # publish waits for every bus subscriber — each connected window's socket,
+    # the recorders — which held the switch on screen for all of them, twice.
+    if after_answer is _CALLED_DIRECTLY:
+        await _announce_switch(request, session)
+    else:
+        after_answer.add_task(_announce_switch, request, session)
     return {
         "ok": True,
         "active_id": session.id if session else None,

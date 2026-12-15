@@ -71,7 +71,7 @@ import shutil
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -653,6 +653,23 @@ def account_label(account_id: str | None) -> str | None:
 
     account = agent_accounts.resolve(account_id)
     return account.label if account is not None else None
+
+
+def account_labels(account_ids: Iterable[str | None]) -> dict[str, str | None]:
+    """:func:`account_label` for many panes from ONE listing of the account store.
+
+    Per pane, every state read re-read the store once per platform, on the event
+    loop. Searched in ``agent_accounts.resolve``'s order: built-in logins first.
+    """
+    wanted = {account_id for account_id in account_ids if account_id}
+    if not wanted:
+        return {}
+    from dodaios import agent_accounts
+
+    known: dict[str, str] = {}
+    for account in sorted(agent_accounts.all_accounts(), key=lambda a: not a.builtin):
+        known.setdefault(account.id, account.label)
+    return {account_id: known.get(account_id) for account_id in wanted}
 
 
 def _requested_account(entry: dict[str, Any]) -> str | None:
@@ -1412,7 +1429,9 @@ class Terminal:
     # every cold start behind the slowest one.
     attach_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, account_labels: Mapping[str, str | None] | None = None) -> dict[str, Any]:
+        # ``account_labels``: resolved for several panes at once by the caller
+        # (see :func:`account_labels`); a pane missing from it resolves its own.
         # Read the replayed screen ONCE. `lines()` walks the whole scrollback,
         # and both the line count below and the recap want it — asking twice per
         # pane per poll is a cost with nothing to show for it.
@@ -1420,8 +1439,9 @@ class Terminal:
         # The model-written recap when one has been produced for this pane, the
         # deterministic one until then. Reading only — the refresh is scheduled
         # by the /recaps poll, which is the caller that knows a human is
-        # actually looking at this workspace.
-        summary = recap_engine.recap_for(self, lines=lines)
+        # actually looking at this workspace. Only the headline and detail go
+        # out from here, so the recap is not asked to explain itself.
+        summary = recap_engine.recap_for(self, lines=lines, explain=False)
         reading = self.reading()
         return {
             "key": self.key,
@@ -1498,7 +1518,11 @@ class Terminal:
             # Chat-mode session list only. The grid still draws every pane.
             "archived": self.archived,
             "account": self.account,
-            "account_label": account_label(self.account),
+            "account_label": (
+                account_labels[account]
+                if (account := self.account) and account_labels and account in account_labels
+                else account_label(self.account)
+            ),
             # Set only for a pane running in a git worktree of its own.
             "folder": self.folder,
             "branch": self.branch,
@@ -1747,6 +1771,8 @@ class Session:
         return selected
 
     def to_dict(self) -> dict[str, Any]:
+        # One look at the account list for every pane, not one per pane.
+        labels = account_labels(t.account for t in self.terminals)
         return {
             "id": self.id,
             "project_id": self.project_id or library.project_id_for(self.folder),
@@ -1760,7 +1786,7 @@ class Session:
             # fields riding along below are coarse hints for consumers that
             # only talk ABOUT the layout; a client that renders it needs this.
             "layout": layout_tree.to_dict(self.layout) if self.layout else None,
-            "terminals": [t.to_dict() for t in self.terminals],
+            "terminals": [t.to_dict(account_labels=labels) for t in self.terminals],
         }
 
     def to_brief(self) -> dict[str, Any]:
@@ -2106,6 +2132,9 @@ class Registry:
         # Held across reading the state AND writing it — see `_persist` for the
         # interleaving that otherwise loses a freshly discovered conversation id.
         self._persist_lock = asyncio.Lock()
+        # The restore-point write a switch queues (``_persist_after_answer``).
+        self._front_persist: asyncio.Task[None] | None = None
+        self._front_persist_owed = False
         # (folder, account config dir) pairs already pre-trusted in this process.
         # A workspace of eight panes on one account would otherwise parse and
         # rewrite the same config file eight times — and that file grows to tens
@@ -3524,11 +3553,42 @@ class Registry:
             if session is None:
                 raise SessionError("That workspace is not open any more.")
             self._focus_locked(session)
-            # The front workspace is the one worth offering back after a
-            # restart, so switching re-points the restore snapshot at it.
-            await self._persist()
-            logger.info("Agentic IDE: switched to {}", session.folder)
-            return session
+        # The front workspace is the one worth offering back after a restart, so
+        # the restore snapshot is re-pointed at it — after the answer. Waiting
+        # put every pane's session record, the whole snapshot and a rewrite of
+        # the store in front of each switch, and behind any checkpoint holding it.
+        self._persist_after_answer()
+        logger.info("Agentic IDE: switched to {}", session.folder)
+        return session
+
+    def _persist_after_answer(self) -> None:
+        """Re-point the restore snapshot in the background, once per burst.
+
+        Clicking through five tabs owes ONE write that sees the last of them:
+        ``_persist`` builds its snapshot once it holds the store, so a write
+        owed while another runs is made after it and reads the newest front.
+        A task left on a loop that has since stopped never finishes, so only
+        one on this loop counts as running.
+        """
+        self._front_persist_owed = True
+        running = self._front_persist
+        if running and not running.done() and running.get_loop() is asyncio.get_running_loop():
+            return
+        self._front_persist = asyncio.create_task(self._persist_while_owed(), name="ide-persist")
+
+    async def _persist_while_owed(self) -> None:
+        while self._front_persist_owed:
+            self._front_persist_owed = False
+            try:
+                await self._persist()
+            except (OSError, RuntimeError, ValueError) as exc:  # nobody awaits this task
+                logger.warning("Agentic IDE: restore point not moved to the front tab: {}", exc)
+
+    async def restore_point_settled(self) -> None:
+        """Wait until the restore-point write a switch left owed has landed."""
+        running = self._front_persist
+        if running is not None and running.get_loop() is asyncio.get_running_loop():
+            await asyncio.wait({running})
 
     async def rename(self, workspace_id: str, name: str) -> Session:
         """Rename one workspace tab without changing its folder or agents."""
