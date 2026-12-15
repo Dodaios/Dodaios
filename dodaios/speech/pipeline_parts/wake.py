@@ -547,6 +547,11 @@ class WakeMixin(_HostBase):
         )
         wake_confirmed = False
         handoff_buffer: _SessionInputBuffer | None = None
+        # A short or cancelled dictation can start AND finish while the detector
+        # worker is busy. Its result and rolling window then belong to an old
+        # microphone owner, even though the live activation gate is open again.
+        press_at_open = getattr(self, "_dictation_pressed_ns", 0)
+        stop_at_open = getattr(self, "_dictation_stopped_ns", 0)
 
         async def _fanout(mic: MicrophoneCapture) -> None:
             source_error: BaseException | None = None
@@ -581,10 +586,18 @@ class WakeMixin(_HostBase):
                             dictation_opening.append(chunk)
                         # Dictated words must never reach the wake detector.
                         continue
-                    if dictation_opening:
-                        dictation_opening.clear()  # cancelled before the claim
+                    if getattr(self, "_dictation_pressed_ns", 0) != press_at_open:
+                        return  # re-arm with an empty queue and detector window
                     if muted:
                         continue
+                    # A queued callback can straddle the dictation release.
+                    # Discard the whole mixed block for wake only. Capture
+                    # stamps the END of each PCM16 block at the microphone.
+                    if stop_at_open and press_at_open <= chunk.timestamp_ns:
+                        elapsed = chunk.timestamp_ns - stop_at_open
+                        frames = elapsed * chunk.sample_rate // 1_000_000_000
+                        if frames * chunk.channels * 2 < len(chunk.pcm):
+                            continue
                     recent_chunks.append(chunk)
                     if self._wake_preroll_active:
                         self._pending_session_preroll.append(chunk)
@@ -760,6 +773,7 @@ class WakeMixin(_HostBase):
                             _pl.log.warning("Wake microphone fanout ended: %s", exc)
                     return
                 if handoff_task in done:
+                    detector_task.cancel()
                     buffer = _activate_handoff(confirmed=False)
                     await buffer.released.wait()
                     return
@@ -774,6 +788,9 @@ class WakeMixin(_HostBase):
                         continue
                     result = t.result()
                     if result:
+                        if getattr(self, "_dictation_pressed_ns", 0) != press_at_open:
+                            _pl.log.info("Wake detection discarded: dictation took over.")
+                            break
                         self._begin_wake_preroll()
                         _pl.log.info("🎙 Wake confirmed by %s", result)
                         if self._state == _pl.PipelineState.IDLE:
