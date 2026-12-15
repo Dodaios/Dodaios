@@ -14,7 +14,7 @@ import { localDiff, useLabels, type Card, type LocalFile, type Work } from "./ag
 export type Section = "summary" | "commits" | "checks" | "changes";
 type Fact = boolean | null | undefined;
 
-export function MainStatus({ local, github, pr, checking = false }: { local: Fact; github: Fact; pr?: number | null; checking?: boolean }) {
+export function MainStatus({ local, github, pr, remote = true, checking = false }: { remote?: boolean; local: Fact; github: Fact; pr?: number | null; checking?: boolean }) {
   const t = useLabels();
   const status = (name: string, value: Fact, custom?: string) => {
     const loading = checking && !custom;
@@ -24,9 +24,10 @@ export function MainStatus({ local, github, pr, checking = false }: { local: Fac
       <span>{name}</span><strong aria-busy={loading}>{loading ? t("pending") : custom || t(value == null ? "unknown" : value ? "yes" : "no")}</strong>
     </span>;
   };
+  if (!remote && local == null) return null;
   return <div className="cr-facts">
-    {status("GitHub PR", pr === undefined ? undefined : Boolean(pr), pr ? "#" + pr : pr === null ? t("noPR") : undefined)}
-    {status(t("remote"), github)}
+    {remote && status("GitHub PR", pr === undefined ? undefined : Boolean(pr), pr ? "#" + pr : pr === null ? t("noPR") : undefined)}
+    {remote && status(t("remote"), github)}
     {status(t("local"), local)}
   </div>;
 }
@@ -99,7 +100,7 @@ export function CheckList({ checks, more, url }: { checks: Check[]; more?: boole
       const Icon = good ? CheckCircle2 : fail ? XCircle : CircleDashed;
       const link = safeHttpUrl(check.detailsUrl ?? check.targetUrl);
       const state = good ? "passed" : fail ? "failed" : ["CANCELLED", "SKIPPED", "NEUTRAL", "STALE"].includes(status) ?
-        "skipped" : status === "IN_PROGRESS" ? "running" : "pending";
+        "skipped" : status === "UNKNOWN" ? "unknown" : status === "IN_PROGRESS" ? "running" : "pending";
       return <button key={i} className="cr-data-row" disabled={!link} onClick={() => link && void openExternalUrl(link)}>
         <Icon size={18} className={cn(good ? "cr-plus" : fail ? "cr-minus" : "text-muted-foreground")}/>
         <span className="flex-1">{check.name || check.context}</span>
@@ -113,12 +114,12 @@ export function CheckList({ checks, more, url }: { checks: Check[]; more?: boole
 function LocalPatch({ file, work, card, pending }: { file: LocalFile; work: Work; card: Card; pending: boolean }) {
   const [open, toggle] = useState(false);
   const t = useText();
-  const diff = useQuery({ queryKey: ["code-review", "diff", card.id, work.head, file.path, pending],
-    queryFn: () => localDiff(card, work, file.path, pending), enabled: open, retry: false });
+  const diff = useQuery({ queryKey: ["code-review", "diff", card.id, file.commit ?? work.head, file.path, pending],
+    queryFn: () => localDiff(card, file.commit ? { ...work, head: file.commit } : work, file.path, pending), enabled: open, retry: false });
   const Icon = open ? ChevronDown : ChevronRight;
   return <div>
     <button className="cr-data-row" aria-expanded={open} onClick={() => toggle(!open)}>
-      <Icon size={16}/><span className="flex-1 break-all font-mono">{file.path}</span>
+      <Icon size={16}/><span className="flex-1 break-all font-mono">{file.path}</span>{file.commit && <code>{file.commit.slice(0, 7)}</code>}
       {file.added != null && file.removed != null && <Count added={file.added} removed={file.removed}/>}
     </button>
     {open && <div className="overflow-x-auto text-[13px]">
@@ -140,9 +141,9 @@ export function LocalFiles({ work, card }: { work: Work; card: Card }) {
   if (!work.pending?.length && !work.files?.length) return <p className="cr-empty">{t("emptyFiles")}</p>;
   return <div className="cr-rows">
     {work.pending?.length ? <h3>{t("uncommitted")}</h3> : null}
-    {work.pending?.map((file) => <LocalPatch key={file.path} file={file} card={card} work={work} pending/>)}
+    {work.pending?.map((file) => <LocalPatch key={(file.commit ?? "pending") + ":" + file.path} file={file} card={card} work={work} pending/>)}
     {work.pending?.length && work.files?.length ? <h3>{t("committed")}</h3> : null}
-    {work.files?.map((file) => <LocalPatch key={file.path} file={file} card={card} work={work} pending={false}/>)}
+    {work.files?.map((file) => <LocalPatch key={(file.commit ?? "pending") + ":" + file.path} file={file} card={card} work={work} pending={false}/>)}
     {work.partial && <p>{t("limited")}</p>}
   </div>;
 }

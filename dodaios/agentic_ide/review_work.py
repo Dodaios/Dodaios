@@ -9,11 +9,64 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.agentic_ide import branch_contents, git_changes, github_link, session_branches
+from dodaios.agentic_ide import (
+    agent_transcript,
+    branch_contents,
+    change_authors,
+    git_changes,
+    github_link,
+    pane_changes,
+    session_branches,
+    session_calls,
+)
 from dodaios.agentic_ide.git_changes import _git
 
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-_LIMIT = 100
+_CHECK = re.compile(
+    r"(?:(?:python[\d.]*|py)(?:\.exe)?\s+(?:-m\s+)?|(?:uv\s+run|npx)\s+)?"
+    r"(?P<name>pytest|unittest|ruff check|mypy|vitest|jest|tsc|eslint|"
+    r"(?:npm|pnpm|yarn|bun)(?:\.cmd)? (?:run )?(?:test|build|lint|check|typecheck)|"
+    r"(?:cargo|go|dotnet) test|git diff --check|"
+    r"scripts[/\\](?:ci[/\\]run_(?:gates|tests_parallel)|agent_land)\.py)"
+    r"(?=\s|$)",
+    re.I,
+)
+
+
+def _events(record: session_branches.PaneBranchRecord) -> list[dict[str, Any]]:
+    events = record.events() if record.events else None
+    if events is None and record.session_id and agent_transcript.can_read(record.agent):
+        events = agent_transcript.read_events(record.agent, record.session_id, home=record.home)
+    return [e for e in events or [] if (e.get("ts_ms") or 0) >= record.started_at * 1000]
+
+
+def recorded_checks(record: session_branches.PaneBranchRecord) -> list[dict[str, str]]:
+    """Only show recognized check names, never command arguments or tool output."""
+    from dodaios.agent_chat.factory_orders import check_kind, check_summary, check_verdict
+
+    checks = []
+    for run in session_calls.tool_runs(_events(record)):
+        for command in session_calls.commands(run, record.folder):
+            text = command.text.strip()
+            match = _CHECK.match(text)
+            name = match["name"] if match else check_kind(text)
+            if not name:
+                continue
+            code = re.search(
+                r"(?im)^(?:process exited with code|exit code:)\s*(-?\d+)\s*$", run.output
+            )
+            passed = check_verdict(
+                run.is_error or bool(code and int(code[1])), check_summary(run.output)
+            )
+            state = "UNKNOWN"
+            if passed is False:
+                state = "FAILURE"
+            elif passed or code:
+                state = "SUCCESS"
+            elif re.search(r"(?im)^process running with session id", run.output):
+                state = "PENDING"
+            checks.append({"name": name, "state": state})
+    return checks
 
 
 def _text(root: Path, *args: str) -> str:
@@ -38,14 +91,14 @@ def in_main(root: Path, *revisions: str) -> bool | None:
     return None
 
 
-def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]], str, bool]:
+def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]], str]:
     """Bound the range by the branch creation, including after a local fast-forward.
 
     A shared checkout's complete history never stands in for an agent's work.
     After a rebase a newer main can be part of the range, so only take the
     first-parent suffix committed since the agent started.
     """
-    log = _text(root, "reflog", "show", "--format=%H%x09%gs", "--max-count=500", ref)
+    log = _text(root, "reflog", "show", "--format=%H%x09%gs", ref)
     base = ""
     for entry in log.splitlines():
         sha, _, reason = entry.partition("\t")
@@ -56,13 +109,12 @@ def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]]
             base = sha
             break
     if not base or not _SHA.fullmatch(base):
-        return [], "", False
+        return [], ""
     series = _text(
         root,
         "log",
         "--first-parent",
         "--format=%H%x09%P%x09%ct%x09%an%x09%s",
-        f"--max-count={_LIMIT + 1}",
         f"{base}..{ref}",
         "--",
     )
@@ -74,8 +126,6 @@ def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]]
         sha, parents, date, author, subject = bits
         if not parents or not _SHA.fullmatch(sha):
             break
-        if len(rows) == _LIMIT:
-            return rows, base, True
         base = parents.split()[0]
         rows.append(
             {
@@ -85,7 +135,7 @@ def _history(root: Path, ref: str, started: float) -> tuple[list[dict[str, Any]]
                 "timestamp": int(date),
             }
         )
-    return rows, base, False
+    return rows, base
 
 
 def _patch(root: Path, before: str, tip: str, path: str) -> dict[str, Any]:
@@ -147,6 +197,82 @@ def _reviewed_patch(
     return _patch(root, base, tip, file)
 
 
+def _shared_work(
+    record: session_branches.PaneBranchRecord, file: str, revision: str, pending: bool
+) -> dict[str, Any]:
+    """On a shared branch take only edits and commit receipts from this session."""
+    events = _events(record)
+    if not events:
+        return {}
+    root = Path(record.folder).resolve()
+    written = {
+        path
+        for raw in change_authors.written_paths(events)
+        if (path := change_authors.relative_path(raw, root, root))
+    }
+    refs = pane_changes.agent_commit_refs(events)
+    # A matching subject alone is not unique across sessions.
+    ids = pane_changes.resolve_commits(
+        root, pane_changes.CommitRefs(refs.ids, frozenset()), int(record.started_at * 1000)
+    )
+    if not ids and not written:
+        return {}
+    head = _text(root, "rev-parse", "--verify", "HEAD") or "unborn"
+    dirty = git_changes.workspace_changes(root, only=written) if written else None
+    if file and pending:
+        if revision != head or not dirty or not any(f.path == file for f in dirty.files):
+            raise github_link.GitHubError("Unknown file.", code="stale")
+        return asdict(git_changes.file_diff(root, file))
+    return _receipt_changes(root, ids, file, revision, head, dirty)
+
+
+def _receipt_changes(
+    root: Path,
+    ids: dict[str, int],
+    file: str,
+    revision: str,
+    head: str,
+    dirty: git_changes.WorkspaceChanges | None,
+) -> dict[str, Any]:
+    """Diff each confirmed commit against its parent, excluding intervening work."""
+    commits = []
+    files = []
+    partial = bool(dirty and dirty.truncated)
+    for oid in sorted(ids, key=ids.__getitem__, reverse=True):
+        if file and revision != oid:
+            continue
+        row = _text(root, "show", "-s", "--format=.%P%x09%an%x09%s", oid, "--")
+        parents, sep, details = row.removeprefix(".").partition("\t")
+        if not sep:
+            continue
+        author, _, subject = details.partition("\t")
+        commits.append(
+            {
+                "oid": oid,
+                "messageHeadline": subject,
+                "author": {"name": author},
+                "timestamp": ids[oid] // 1000,
+            }
+        )
+        base = parents.split()[0] if parents else git_changes._empty_tree(root)
+        if not base:
+            continue
+        changed, more = branch_contents._files(root, f"{base}..{oid}")
+        if file:
+            return _reviewed_patch(root, root, base, oid, changed, [], file, False)
+        files.extend({**asdict(item), "commit": oid} for item in changed)
+        partial |= more
+    if file:
+        raise github_link.GitHubError("Unknown file.", code="stale")
+    return {
+        "head": head,
+        "commits": commits,
+        "files": files,
+        "partial": partial,
+        "pending": [asdict(item) for item in dirty.files] if dirty else [],
+    }
+
+
 def snapshot(
     record: session_branches.PaneBranchRecord,
     *,
@@ -159,17 +285,17 @@ def snapshot(
         return {}
     branch = session_branches.owned_branch(record)
     if not branch or branch.branch == "main":
-        return {}
+        return _shared_work(record, file, revision, pending)
     root = Path(record.folder)
     ref = "refs/heads/" + branch.branch
     if _text(root, "check-ref-format", "--normalize", ref) != ref:
         return {}
     tip = _text(root, "rev-parse", "--verify", "--quiet", ref)
     if not _SHA.fullmatch(tip):
-        return {}
+        return _shared_work(record, file, revision, pending)
     if revision and revision != tip:
         raise github_link.GitHubError("Revision changed.", code="stale")
-    commits, base, limited = _history(root, ref, max(record.started_at, branch.called_at))
+    commits, base = _history(root, ref, max(record.started_at, branch.called_at))
     files, more = branch_contents._files(root, f"{base}..{tip}") if commits else ([], False)
     checkout, dirty, unlisted = _uncommitted(root, ref)
     if file:
@@ -180,7 +306,7 @@ def snapshot(
         "commits": commits,
         "files": [asdict(item) for item in files],
         "pending": [asdict(item) for item in dirty],
-        "partial": limited or more or unlisted,
+        "partial": more or unlisted,
         "localMain": in_main(root, tip) if commits else None,
         "repo": github_link.bound_repository(root) or github_link.remote_repository(root),
     }

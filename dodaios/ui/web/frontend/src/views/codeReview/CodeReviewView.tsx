@@ -64,10 +64,12 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   const [filter, filterAgents] = useState("");
   const { cards, list: index, waiting } = useCards(filter);
   const currentCard = cards.find((c) => c.id === agent) ?? cards[0];
-  const agents = mode === "agents" || (!mode && (waiting || cards.length > 0));
+  const connected = Boolean(mine.data) && errorKey(mine.error) !== "not_connected";
+  const agents = !connected || mode === "agents" || (!mode && (waiting || cards.length > 0 || Boolean(filter)));
   const [limit, setLimit] = useState(30);
   const t = useText();
   const nav = useT();
+  const searchLabel = !connected ? nav("quick_switch.sidebar_search") : agents ? l("search") : t("search");
   const client = useQueryClient();
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
@@ -76,7 +78,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   const [folded, fold] = useState<string[]>(["recent"]);
   const [pins, setPins] = useSavedList("review:pins:" + login);
   const [recent, setRecent] = useSavedList("review:recent:" + login);
-  const groups = { mine, direct: useInbox("direct", "", !!mine.data), team: useInbox("team", "", !!mine.data), search: useInbox("search", search, Boolean(search)) };
+  const groups = { mine, direct: useInbox("direct", "", connected), team: useInbox("team", "", connected), search: useInbox("search", search, connected && Boolean(search)) };
   const sets = search ? (["search"] as const) : scopes;
   const rows = sets.flatMap((id) => groups[id].data?.pages.flatMap((page) => page.rows) ?? []);
   const current = agents ? null : selected ?? rows[0] ?? null;
@@ -129,19 +131,19 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
           <RefreshCw size={15} className={busy ? "animate-spin" : ""} />
         </button>
       </div>
-      <div className="cr-switch">
+      {connected && <div className="cr-switch">
         <button aria-pressed={agents} onClick={() => switchMode("agents")}>{l("agents")}</button>
         <button aria-pressed={!agents} onClick={() => switchMode("github")}>GitHub</button>
-      </div>
+      </div>}
       <form className="mx-1 mb-2 flex items-center gap-2 rounded-full bg-secondary/70 px-3 py-2" onSubmit={(e) => {
         e.preventDefault();
         const ref = parseRef(input);
-        if (ref) { pick(ref); setSearch(""); }
+        if (connected && ref) { pick(ref); setSearch(""); }
         else if (agents) { filterAgents(input.trim()); selectAgent(""); setLimit(30); }
         else { setSearch(input.trim()); setSelected(null); }
       }}>
         <Search className="shrink-0 text-muted-foreground" size={15} />
-        <input aria-label={agents ? l("search") : t("search")} className="min-w-0 flex-1 bg-transparent text-[13px] outline-none" placeholder={agents ? l("search") : t("search")}
+        <input aria-label={searchLabel} className="min-w-0 flex-1 bg-transparent text-[13px] outline-none" placeholder={searchLabel}
           maxLength={256} value={input} onChange={(e) => { setInput(e.target.value); if (!e.target.value) { setSearch(""); filterAgents(""); } }}/>
         {input && <button type="button" className="text-muted-foreground" aria-label={t("clear")} onClick={() => { setInput(""); setSearch(""); filterAgents(""); }}><X size={14}/></button>}
       </form>
@@ -151,7 +153,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
           {!cards.length && <div className="cr-empty">{waiting ? "…" : l("emptyAgents")}</div>}
           {cards.slice(0, limit).map((card) =>
             <AgentItem card={card} key={card.id} selected={card.id === currentCard?.id}
-              link={card.pulls[0] ?? rows.find((row) => row.agents?.some((a) => a.thread === card.thread))}
+              link={!connected ? undefined : card.pulls[0] ?? rows.find((row) => row.agents?.some((a) => a.thread === card.thread))}
               pick={() => { selectAgent(card.id); setList(false); }}/>)}
           {(cards.length > limit || index.hasNextPage) && <button className="cr-link m-3"
             onClick={() => { if (index.hasNextPage && limit >= cards.length) void index.fetchNextPage(); setLimit((n) => n + 30); }}>{t("more")}</button>}
@@ -181,7 +183,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
       </div>
     </aside>
     <main className="cr-main">
-      {agents ? (currentCard ? <AgentReview key={currentCard.id} card={currentCard} back={() => setList(true)}
+      {agents ? (currentCard ? <AgentReview connected={connected} key={currentCard.id} card={currentCard} back={() => setList(true)}
         refresh={refresh} pins={pins} togglePin={togglePin} related={rows.filter((row) => row.agents?.some((a) => a.thread === currentCard.thread))}/> :
         <p className="cr-empty m-auto">{waiting ? "…" : l("emptyAgents")}</p>) : <>
       {detail.error && <div>
