@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MoveHorizontal } from "lucide-react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -10,13 +10,8 @@ import type { TerminalAppearance } from "../terminalThemes";
 import { useExplorerPathRouting } from "@/store/ideExplorer";
 import { usePaneReviewTracking } from "@/store/paneReviews";
 import { SIDE_PANEL_ID } from "./sidePanelIds";
-
-// Loaded lazily only once the side panel opens or holds a live terminal tab,
-// keeping the panel chrome, split-drag logic, and every side-panel tab out of
-// `AgenticIdeView`'s initial chunk.
-const IdeSidePanelContent = lazy(() =>
-  import("./IdeSidePanelContent").then((module) => ({ default: module.IdeSidePanel })),
-);
+import { preloadVisibleTabs } from "./sidePanelTabs";
+import { IdeSidePanel } from "./IdeSidePanelContent";
 
 const WIDTH_KEY = "jarvis.agenticIde.sidePanelWidth.v1";
 const DEFAULT_PX = 340;
@@ -60,6 +55,22 @@ export function IdeSidePanelFrame({ children, markInUse = false, appearance, onS
   const layout = useIdeSidePanelStore((state) => state.layout);
   const maximized = useIdeSidePanelStore((state) => state.maximized);
   const hasTerminals = useIdeSidePanelStore((state) => state.terminals.length > 0);
+  // A closed panel with a saved selection is a likely next click. Wait
+  // for the chat to paint and an actual idle slot. Never mount a hidden
+  // surface or start its data polling, browser or terminal as a warmup.
+  useEffect(() => {
+    if (open || !onScreen || !window.requestIdleCallback || !useIdeSidePanelStore.getState().tabs.length) return;
+    let idle: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      idle = window.requestIdleCallback(() => {
+        if (!document.hidden && !useIdeSidePanelStore.getState().open) preloadVisibleTabs();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+    };
+  }, [open, onScreen]);
   // Ctrl+click on a path in any terminal opens it in the Explorer tab.
   useExplorerPathRouting();
   // A click on a pane in the grid counts as reviewing that agent.
@@ -116,11 +127,8 @@ export function IdeSidePanelFrame({ children, markInUse = false, appearance, onS
           anchors to the frame and covers the whole view. */}
       <div
         data-testid="ide-side-panel-host"
-        className={cn(
-          "h-full shrink-0",
-          !maximized && "relative",
-          !pane.isResizing && "transition-[width] duration-200 motion-reduce:transition-none",
-        )}
+        // Change width once. Animating it laid the entire chat out on every frame.
+        className={cn("h-full shrink-0", !maximized && "relative")}
         style={{ width: open ? width : 0 }}
         aria-hidden={!open}
       >
@@ -166,9 +174,7 @@ export function IdeSidePanelFrame({ children, markInUse = false, appearance, onS
             <div hidden={!open} data-testid="ide-side-panel-body" data-closing={closing ? "true" : undefined}
               className={cn(maximized ? "absolute inset-0 z-30" : "relative h-full", closing && "opacity-40")}
               onPointerDownCapture={() => setInUse(true)}>
-              <Suspense fallback={null}>
-                <IdeSidePanelContent appearance={appearance} onScreen={onScreen} />
-              </Suspense>
+              <IdeSidePanel appearance={appearance} onScreen={onScreen} />
               {/* The "you are here" frame, drawn over everything in the panel so
                   no tab header or scene can cover part of it. */}
               {markInUse && inUse && (

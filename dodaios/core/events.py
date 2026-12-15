@@ -101,6 +101,7 @@ class VoiceContentShown(Event):
     session_id: str = ""
     title: str = ""
     markdown: str = ""
+    delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

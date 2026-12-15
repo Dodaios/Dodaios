@@ -347,6 +347,17 @@ function optimizeIndexHtml(): Plugin {
         let out = html;
         const bundle = ctx.bundle;
         if (bundle) {
+          // Publish the hashed editor URLs as inert metadata. The IDE can
+          // fetch them after paint without evaluating the editor during chat.
+          if (ctx.path === "/index.html") {
+            const editor = Object.keys(bundle).filter((name) =>
+              /^assets\/(?:monacoRuntime|FileEditor|EditorSurface|CodeEditorStage|FileTab)-[\w-]+\.js$/.test(name),
+            );
+            if (editor.length) {
+              const urls = editor.map((name) => "/" + name).join(" ");
+              out = out.replace("</head>", '    <meta name="ide-editor-modules" content="' + urls + '" />\n  </head>');
+            }
+          }
           const interLatin = Object.keys(bundle).find((name) =>
             /^assets\/inter-latin-wght-normal-[A-Za-z0-9_-]+\.woff2$/.test(name),
           );

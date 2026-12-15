@@ -145,6 +145,7 @@ async def record_and_publish_shown_content(
     title: str,
     markdown: str,
     source_layer: str,
+    delivery_id: str = "",
 ) -> None:
     """Keep shown content in the call's ledger and broadcast ``VoiceContentShown``."""
     from dodaios.core.events import VoiceContentShown
@@ -166,18 +167,24 @@ async def record_and_publish_shown_content(
                 session_id=session_id,
                 title=title,
                 markdown=markdown,
+                delivery_id=delivery_id,
             )
         )
 
 
-async def show_content(session_id: str, *, title: str, markdown: str) -> bool:
+async def show_content(
+    session_id: str, *, title: str, markdown: str, delivery_id: str = ""
+) -> bool:
     """Show content in the live call ``session_id``; False when it is not running."""
     session = _active.get(session_id)
     show = getattr(session, "show_content", None)
     if session is None or show is None:
         return False
+    kwargs: dict[str, Any] = {"title": title, "markdown": markdown}
+    if delivery_id:
+        kwargs["delivery_id"] = delivery_id
     try:
-        await on_session_loop(session, show, title=title, markdown=markdown)
+        await on_session_loop(session, show, **kwargs)
     except RuntimeError as exc:
         # The call ended between the lookup and the delivery. The caller shows
         # the content without a call record instead.

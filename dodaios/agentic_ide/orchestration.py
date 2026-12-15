@@ -2421,13 +2421,15 @@ class WorkspaceOrchestrator:
                 **({"interrupted": True} if exc.interrupted else {}),
                 "while_busy_options": {"steer": can_steer, "interrupt": True, "queue": True},
                 "next": (
-                    "The agent is in a turn. Only when the USER is correcting or redirecting "
-                    "this running work, resend this request with "
-                    + ("while_busy='steer' (reaches the running turn; nothing stops) or "
-                       if can_steer else "")
+                    "The agent is in a turn. Decide whether to send directly now or queue for "
+                    "after this turn: "
+                    + (
+                        "while_busy='steer' (directly into the running turn; nothing stops), "
+                        if can_steer
+                        else ""
+                    )
                     + "while_busy='interrupt' (stops the turn, keeps the session, then "
-                    "delivers). while_busy='queue' delivers it when the turn ends. A new or "
-                    "unrelated task waits, goes to another agent, or is the user's call."
+                    "delivers immediately), or while_busy='queue' (delivers when the turn ends)."
                 ),
             }
         except SessionError as exc:

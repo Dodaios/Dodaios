@@ -76,6 +76,25 @@ describe("ThreadTimeline scroll restoration and quick jump button", () => {
     expect(screen.queryByTestId("thread-scroll-end")).toBeNull();
   });
 
+  it("keeps a delegated task visible through delayed history without changing normal thread opens", () => {
+    const parent = [user("u1", "Parent"), reply("p1", "Parent answer")];
+    const task = user("prompt:child", "Check the plan");
+    const { rerender } = render(<ThreadTimeline items={parent} sessionId="parent" bottomInset={120} />);
+    const box = screen.getByTestId("thread-timeline");
+    setMetrics(box, { scrollHeight: 400, clientHeight: 400 });
+    rerender(<ThreadTimeline items={[task]} showTaskFirst sessionId="child" bottomInset={120} />);
+    setMetrics(box, { scrollHeight: 2400, clientHeight: 400 });
+    rerender(<ThreadTimeline items={[task, reply("work", "Full report")]} showTaskFirst sessionId="child" bottomInset={120} />);
+    expect(box.scrollTop).toBe(0);
+    expect(screen.getByTestId("thread-scroll-end")).toBeTruthy();
+    box.scrollTop = 640;
+    fireEvent.scroll(box);
+    rerender(<ThreadTimeline items={parent} sessionId="parent" bottomInset={120} />);
+    expect(box.scrollTop).toBe(2400);
+    rerender(<ThreadTimeline items={[task, reply("work", "Report")]} showTaskFirst sessionId="child" bottomInset={120} />);
+    expect(box.scrollTop).toBe(640);
+  });
+
   it("remembers a scrolled-up position per thread and restores it on return while new messages arrive", () => {
     const threadA = Array.from({ length: 12 }, (_, i) => user(`a${i}`, `thread-a-${i}`));
     const threadB = Array.from({ length: 12 }, (_, i) => user(`b${i}`, `thread-b-${i}`));
