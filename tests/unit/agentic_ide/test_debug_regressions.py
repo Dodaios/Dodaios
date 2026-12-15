@@ -72,8 +72,9 @@ def test_python_step_out_stops_in_a_caller_whose_file_has_no_breakpoint(manager,
     assert (first["frames"][0]["name"], first["seq"]) == ("helper", 1)
 
     session.resume("out")
+    # The first pause can clear between reads while the program steps out.
     wait_until(
-        lambda: describe(session)["pause"] is not None and describe(session)["pause"]["seq"] == 2,
+        lambda: (pause := describe(session)["pause"]) is not None and pause["seq"] == 2,
         "the stop in the caller",
     )
     second = describe(session)["pause"]
