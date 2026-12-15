@@ -97,8 +97,11 @@ async def test_a_switch_parses_only_the_records_it_rewrote(registry, tmp_path, m
     first = await registry.start(str(tmp_path), [{"agent": "claude"}], name="First")
     second = await registry.start(str(tmp_path), [{"agent": "codex"}], name="Second")
     workspace_catalog.project_graph(registry)
-    # The switch rewrites the store: the open workspaces' stamps move.
+    # The switch rewrites the store: the open workspaces' stamps move. Written
+    # before counting, so only the listing's own parses are counted, not the
+    # merge the background writer does.
     await registry.activate(first.id)
+    await registry.flush_saves()
 
     parsed: list[str] = []
     real = resume_store.SnapshotWorkspace.from_dict

@@ -78,6 +78,8 @@ async def _settle(registry: ide.Registry) -> None:
     """Let the work a reopen handed off finish."""
     while registry._after_restore:
         await asyncio.gather(*registry._after_restore, return_exceptions=True)
+    # The restore point it staged is written behind; wait for the disk too.
+    await registry.flush_saves()
 
 
 async def _noop(*_args: Any, **_kwargs: Any) -> None:
@@ -92,14 +94,14 @@ async def test_the_reopen_answers_while_the_restore_point_write_is_held(
 ) -> None:
     ws_id = _remember(tmp_path)
     saves: list[resume_store.Snapshot] = []
-    real_save = resume_store.save
+    real_write = resume_store._write_locked
 
-    def held_save(snapshot: resume_store.Snapshot) -> None:
+    def held_write(snapshot: resume_store.Snapshot, *args: Any) -> None:
         saves.append(snapshot)
         gate.wait(timeout=30)
-        real_save(snapshot)
+        real_write(snapshot, *args)
 
-    monkeypatch.setattr(resume_store, "save", held_save)
+    monkeypatch.setattr(resume_store, "_write_locked", held_write)
 
     answer = await asyncio.wait_for(
         routes.restore_saved_workspace(_request(), ws_id), timeout=_ANSWER_WITHIN_S

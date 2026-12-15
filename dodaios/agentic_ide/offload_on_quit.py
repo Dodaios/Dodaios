@@ -143,6 +143,13 @@ async def offload_before_quit(registry: Any, *, timeout_s: float = 170.0) -> lis
     except TimeoutError:
         logger.warning("Agentic IDE: reached quit transfer deadline")
     finally:
+        # Where each pane now runs is what the next start reconnects to. The
+        # registry writes it a moment after a change; this is the last moment
+        # the quit is guaranteed to wait for.
+        try:
+            await registry.flush_saves()
+        except Exception as exc:  # noqa: BLE001 - the outcome below must still be recorded
+            logger.warning("Agentic IDE: restore point not written before quit: {}", exc)
         try:
             await asyncio.to_thread(
                 _save,

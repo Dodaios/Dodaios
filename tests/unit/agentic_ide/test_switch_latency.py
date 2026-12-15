@@ -81,13 +81,13 @@ async def test_a_burst_of_switches_owes_one_write_of_the_last(
     one, two = await _two(registry, tmp_path)
     await registry.restore_point_settled()
     saves: list[str] = []
-    real_save = resume_store.save
+    real_write = resume_store._write_locked
 
-    def counting_save(snapshot: resume_store.Snapshot) -> None:
+    def counting_write(snapshot: resume_store.Snapshot, *args: Any) -> None:
         saves.append(snapshot.active_session_id)
-        real_save(snapshot)
+        real_write(snapshot, *args)
 
-    monkeypatch.setattr(resume_store, "save", counting_save)
+    monkeypatch.setattr(resume_store, "_write_locked", counting_write)
 
     async with registry._persist_lock:  # noqa: SLF001 - held so all five queue up
         for target in (one, two, one, two, one):

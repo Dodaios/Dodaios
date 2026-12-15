@@ -623,6 +623,18 @@ class LifecycleMixin(_HostBase):
     async def stop(self) -> None:
         from dodaios.core import runtime_refs
 
+        # Agentic-IDE workspace changes reach the restore point a moment after
+        # they happen. Write what is still waiting before anything is torn
+        # down, or a change made just before quitting is gone after restart.
+        # Looked up rather than imported: a run that never opened the IDE has
+        # nothing to write and should not load it on the way out.
+        ide_session = sys.modules.get("dodaios.agentic_ide.session")
+        if ide_session is not None:
+            try:
+                await asyncio.wait_for(ide_session.flush_pending_saves(), timeout=5.0)
+            except Exception as exc:  # noqa: BLE001 -- the rest of shutdown must still run
+                logger.opt(exception=exc).warning("Agentic IDE restore point not flushed")
+
         appshot_task = getattr(self, "_appshot_shortcut_task", None)
         if appshot_task is not None:
             appshot_task.cancel()

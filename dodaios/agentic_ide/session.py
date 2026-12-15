@@ -65,6 +65,7 @@ import asyncio
 import hashlib
 import math
 import os
+import queue
 import re
 import shlex
 import shutil
@@ -80,6 +81,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from concurrent.futures import Executor, Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -440,6 +442,14 @@ CONVERSATION_DELAYS_S = (1.5, 5.0, 15.0)
 # with no handle is a reason to look, and somebody pressing Enter ten times is
 # not ten reasons — each round opens up to _MAX_CANDIDATES session files.
 LOOKUP_COOLDOWN_S = 15.0
+
+# How long a workspace change waits before it is written to the restore point,
+# counted from the first change of a burst. Requests never wait for that write
+# (``Registry._persist`` stages, a background task flushes), so this only bounds
+# how stale the file on disk can get: long enough that opening a workspace and
+# connecting its dozen panes is one write instead of thirteen, short enough that
+# a crash loses at most this much.
+RESUME_SAVE_DELAY_S = 0.25
 
 # ---------------------------------------------------------------------------
 # How many agent CLIs may be COLD-STARTING at the same moment.
@@ -2116,6 +2126,54 @@ def _changed_since(top: Path, snapshot: str) -> bool:
         return False
 
 
+class _SaveThread(Executor):
+    """The one thread restore-point writes run on, in the order they were asked for.
+
+    Not the default executor: that pool is only cores + 4 threads, a workspace
+    opening fills it with spawn preparation and folder walks, and a save queued
+    behind those used to hold the registry lock for as long as they took.
+
+    A daemon thread, unlike a ``ThreadPoolExecutor`` worker, so an idle writer
+    never holds the process open at exit. Nothing is lost by that: every write
+    replaces the file atomically (an abandoned one leaves the previous file
+    whole), and the app flushes before it stops (``flush_pending_saves``).
+    """
+
+    def __init__(self) -> None:
+        self._jobs: queue.SimpleQueue[tuple[Future[Any], Callable[..., Any]]] = queue.SimpleQueue()
+        threading.Thread(target=self._work, name="ide-resume-save", daemon=True).start()
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        future: Future[Any] = Future()
+        self._jobs.put((future, lambda: fn(*args, **kwargs)))
+        return future
+
+    def _work(self) -> None:
+        while True:
+            future, job = self._jobs.get()
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = job()
+            except BaseException as exc:  # noqa: BLE001 - handed to whoever awaits the future
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+
+_SAVE_THREAD: _SaveThread | None = None
+_SAVE_THREAD_LOCK = threading.Lock()
+
+
+def _save_executor() -> _SaveThread:
+    """The save thread, started on first use (never at boot)."""
+    global _SAVE_THREAD
+    with _SAVE_THREAD_LOCK:
+        if _SAVE_THREAD is None:
+            _SAVE_THREAD = _SaveThread()
+        return _SAVE_THREAD
+
+
 class Registry:
     """Process-wide holder of the open Agentic-IDE workspaces.
 
@@ -2141,12 +2199,18 @@ class Registry:
         # without a real pseudo-terminal (and without a coding agent installed).
         self._pty: PtyManager | None = pty_manager
         self._lock = asyncio.Lock()
-        # Held across reading the state AND writing it — see `_persist` for the
-        # interleaving that otherwise loses a freshly discovered conversation id.
+        # Held while staged saves are written to the restore point, so one pass
+        # of the background writer (or a flush) at a time adopts hook-reported
+        # conversation ids and writes — see `_persist`. Requests never take it.
         self._persist_lock = asyncio.Lock()
-        # The restore-point write a switch queues (``_persist_after_answer``).
-        self._front_persist: asyncio.Task[None] | None = None
-        self._front_persist_owed = False
+        # The background write that follows a change (`_write_behind`), and
+        # whether a change since its last pass still has to reach the disk.
+        self._save_task: asyncio.Task[None] | None = None
+        self._save_due = False
+        # That task, only while it sits in its delay: what `flush_saves` may
+        # cancel once it has written everything itself, so no idle timer is
+        # left pending through shutdown.
+        self._save_sleeper: asyncio.Task[None] | None = None
         # (folder, account config dir) pairs already pre-trusted in this process.
         # A workspace of eight panes on one account would otherwise parse and
         # rewrite the same config file eight times — and that file grows to tens
@@ -3755,41 +3819,15 @@ class Registry:
                 raise SessionError("That workspace is not open any more.")
             self._focus_locked(session)
         # The front workspace is the one worth offering back after a restart, so
-        # the restore snapshot is re-pointed at it — after the answer. Waiting
-        # put every pane's session record, the whole snapshot and a rewrite of
-        # the store in front of each switch, and behind any checkpoint holding it.
-        self._persist_after_answer()
+        # the restore snapshot is re-pointed at it: captured outside the lock and
+        # written behind (``_persist``), so a switch never waits on the disk.
+        await self._persist()
         logger.info("Agentic IDE: switched to {}", session.folder)
         return session
 
-    def _persist_after_answer(self) -> None:
-        """Re-point the restore snapshot in the background, once per burst.
-
-        Clicking through five tabs owes ONE write that sees the last of them:
-        ``_persist`` builds its snapshot once it holds the store, so a write
-        owed while another runs is made after it and reads the newest front.
-        A task left on a loop that has since stopped never finishes, so only
-        one on this loop counts as running.
-        """
-        self._front_persist_owed = True
-        running = self._front_persist
-        if running and not running.done() and running.get_loop() is asyncio.get_running_loop():
-            return
-        self._front_persist = asyncio.create_task(self._persist_while_owed(), name="ide-persist")
-
-    async def _persist_while_owed(self) -> None:
-        while self._front_persist_owed:
-            self._front_persist_owed = False
-            try:
-                await self._persist()
-            except (OSError, RuntimeError, ValueError) as exc:  # nobody awaits this task
-                logger.warning("Agentic IDE: restore point not moved to the front tab: {}", exc)
-
     async def restore_point_settled(self) -> None:
-        """Wait until the restore-point write a switch left owed has landed."""
-        running = self._front_persist
-        if running is not None and running.get_loop() is asyncio.get_running_loop():
-            await asyncio.wait({running})
+        """Wait until the restore point holds every change made so far."""
+        await self.flush_saves()
 
     async def rename(self, workspace_id: str, name: str) -> Session:
         """Rename one workspace tab without changing its folder or agents."""
@@ -3843,10 +3881,14 @@ class Registry:
             closed = workspace_id in self._sessions
             if closed:
                 await self._close_locked(workspace_id)
-        # Under the persist lock so a save that read the old state cannot land
-        # after the record is gone and write it straight back.
+        # Saves staged while it was open are written by `forget` BEFORE it
+        # removes the record, so none of them can land afterwards and write it
+        # straight back; the persist lock keeps a writer pass (which may stage
+        # once more) from interleaving with the removal.
         async with self._persist_lock:
-            forgotten = await asyncio.to_thread(resume_store.forget, session_ids={workspace_id})
+            forgotten = await asyncio.get_running_loop().run_in_executor(
+                _save_executor(), lambda: resume_store.forget(session_ids={workspace_id})
+            )
         return closed or forgotten > 0
 
     async def close_all(self) -> int:
@@ -3860,30 +3902,34 @@ class Registry:
                 await self._close_locked(workspace_id)
             return count
 
-    def _sync_hooked_session(self, term: Terminal) -> None:
+    def _sync_hooked_session(self, term: Terminal) -> bool:
         """Adopt the conversation id the pane's session hook last reported.
 
         Runs off the loop (one small file read). A pane whose hook never fired
-        keeps the id it was launched with.
+        keeps the id it was launched with. True when the id changed.
         """
         latest = pane_sessions.latest_session(term.history_id)
         if latest is None:
-            return
+            return False
         session_id, at = latest
         if term.resume is not None and term.resume.id == session_id:
-            return
+            return False
         term.resume = ResumeHandle("claude_session", session_id, at or time.time())
         logger.info(
             "Agentic IDE: {} is now on conversation {} (reported by its session hook)",
             term.name,
             session_id[:8],
         )
+        return True
 
-    def _sync_hooked_sessions(self) -> None:
+    def _sync_hooked_sessions(self) -> bool:
+        """Adopt every pane's hook-reported conversation id; True if any changed."""
+        changed = False
         for session in list(self._sessions.values()):
             for term in list(session.terminals):
                 if not term.computer_id and reports_session_starts(term.agent):
-                    self._sync_hooked_session(term)
+                    changed = self._sync_hooked_session(term) or changed
+        return changed
 
     def runtime_status(self) -> dict[str, Any]:
         """Where the agents run right now, for the UI and ``jarvis api``.
@@ -3961,29 +4007,103 @@ class Registry:
         )
 
     async def _persist(self) -> None:
-        """Record the workspace so it can be offered back later.
+        """Record the workspaces so they can be offered back later.
 
-        Best-effort and off the event loop. A resume point is a convenience;
-        failing to write one must never break the workspace that is running
-        perfectly well right now.
+        Returns at once: the state is captured NOW, in memory, and written to
+        disk a moment later by a background task. Every grid action used to
+        await the whole save here — read and merge the restore point, write
+        it, both through the shared thread pool — mostly while holding the
+        registry lock, so switching a workspace or dragging a seam took as long
+        as a disk write behind whatever else the pool was doing, and opening a
+        workspace of twelve panes wrote the file thirteen times in a row.
 
-        **Reading the state and writing it are one indivisible step.** Without
-        that they interleave, and the interleaving loses exactly the valuable
-        part: a pane connecting collects the state and then hands it to a thread,
-        and if the background lookup finds a Codex conversation id in that gap and
-        writes it, the older collected state lands afterwards and erases it.
-        Serialising build-and-write means a later save always reads a state newer
-        than the one the previous save stored.
+        **The state is captured at the call, not at the write.** That keeps
+        every ordering the synchronous save had: snapshots are staged in the
+        order the changes happened and written in that order
+        (``resume_store.flush``), so an older state can never land after a
+        newer one — the interleaving that once lost a freshly discovered Codex
+        conversation id — and a workspace closed right after a change still
+        reaches the file with that change. Readers in this process see staged
+        saves immediately (``resume_store.load``).
+
+        Best-effort: a resume point is a convenience, and failing to write one
+        must never break the workspace that is running perfectly well right
+        now. A change reaches the disk within ``RESUME_SAVE_DELAY_S`` plus one
+        write; shutdown writes what is left (``flush_saves``).
+        """
+        if self._stage():
+            self._save_due = True
+            if self._save_task is None or self._save_task.done():
+                self._save_task = asyncio.get_running_loop().create_task(
+                    self._write_behind(), name="ide-resume-save"
+                )
+
+    def _stage(self) -> bool:
+        """Hand the current state to the restore point's queue. False when nothing is open."""
+        snapshot = self.snapshot()
+        if snapshot is None:
+            return False
+        try:
+            resume_store.stage(snapshot)
+        except Exception as exc:  # noqa: BLE001 - the workspace comes first
+            logger.warning("Agentic IDE: resume snapshot not staged: {}", exc)
+            return False
+        return True
+
+    async def _write_behind(self) -> None:
+        """Write staged saves a moment after the first change of a burst, until none are due."""
+        me = asyncio.current_task()
+        try:
+            while self._save_due:
+                self._save_sleeper = me
+                try:
+                    await asyncio.sleep(RESUME_SAVE_DELAY_S)
+                finally:
+                    self._save_sleeper = None
+                async with self._persist_lock:
+                    if self._save_due:
+                        await self._write_staged()
+        finally:
+            if self._save_task is me:
+                self._save_task = None
+
+    async def _write_staged(self) -> None:
+        """One pass of the writer. Caller holds ``_persist_lock``.
+
+        Adopts the conversation ids the panes' session hooks reported first,
+        as every save did — and stages once more only if that changed one, so
+        the pass stays one write. Both steps run on the save thread, never on
+        the shared pool.
+        """
+        self._save_due = False
+        loop = asyncio.get_running_loop()
+        try:
+            if await loop.run_in_executor(_save_executor(), self._sync_hooked_sessions):
+                self._stage()
+        except Exception as exc:  # noqa: BLE001 - what is staged is still worth writing
+            logger.warning("Agentic IDE: session hook ids not read before the save: {}", exc)
+        try:
+            await loop.run_in_executor(_save_executor(), resume_store.flush)
+        except Exception as exc:  # noqa: BLE001 - the workspace comes first
+            logger.warning("Agentic IDE: resume snapshot not written: {}", exc)
+
+    async def flush_saves(self) -> None:
+        """Write everything staged now instead of after the usual delay.
+
+        For shutdown: the app awaits this (``flush_pending_saves``) before it
+        tears anything down, so a change made just before quitting is not lost
+        to the delay. Safe to call at any time and more than once.
         """
         async with self._persist_lock:
-            await asyncio.to_thread(self._sync_hooked_sessions)
-            snapshot = self.snapshot()
-            if snapshot is None:
-                return
-            try:
-                await asyncio.to_thread(resume_store.save, snapshot)
-            except Exception as exc:  # noqa: BLE001 - the workspace comes first
-                logger.warning("Agentic IDE: resume snapshot not written: {}", exc)
+            await self._write_staged()
+        sleeper = self._save_sleeper
+        if sleeper is not None and not self._save_due:
+            # It was only waiting to write what was just written. Let go of it
+            # first, so a change arriving before the cancel is processed
+            # starts a writer of its own instead of counting on this one.
+            if self._save_task is sleeper:
+                self._save_task = None
+            sleeper.cancel()
 
     async def persist_resume_activity(self) -> None:
         """Checkpoint the "was working" evidence the bell and the resume use.
@@ -4086,7 +4206,11 @@ class Registry:
             # by itself at the next start: the user shut everything down on
             # purpose (see ``boot_restore``).
             try:
-                await asyncio.to_thread(resume_store.note_all_closed)
+                # On the save thread rather than the shared pool: closing the
+                # last tab must not queue behind spawn preparation.
+                await asyncio.get_running_loop().run_in_executor(
+                    _save_executor(), resume_store.note_all_closed
+                )
             except Exception as exc:  # noqa: BLE001 - closing must always succeed
                 logger.warning("Agentic IDE: could not record that everything closed: {}", exc)
         logger.info("Agentic IDE session ended: {}", session.id)
@@ -8270,6 +8394,20 @@ def schedule_boot_restore() -> asyncio.Task[None] | None:
     return loop.create_task(_run(), name="agentic-ide-boot-restore")
 
 
+async def flush_pending_saves() -> None:
+    """Write the restore point's staged changes now — the app's shutdown calls this.
+
+    Workspace changes reach the disk a moment after they happen
+    (``RESUME_SAVE_DELAY_S``); quitting inside that moment must not lose them.
+    Never creates the registry: a process that opened no workspace has nothing
+    to write.
+    """
+    with _REGISTRY_LOCK:
+        registry = _REGISTRY
+    if registry is not None:
+        await registry.flush_saves()
+
+
 def reset_registry() -> None:
     """Drop the registry — tests only."""
     global _REGISTRY
@@ -8297,6 +8435,7 @@ __all__ = [
     "agent_display",
     "coding_mode_active",
     "coding_mode_event",
+    "flush_pending_saves",
     "get_registry",
     "is_runnable",
     "prompt_sent_event",

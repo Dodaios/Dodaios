@@ -216,7 +216,8 @@ _STORE = FileMemo(_parse_remembered)
 def _remembered() -> tuple[_Remembered, ...]:
     """Every remembered workspace, open ones included, in the store's order."""
     try:
-        parsed = _STORE.read(resume_store._store_path())  # noqa: SLF001 - same package, read-only
+        # Saves staged a moment ago are written first, as `load` would.
+        parsed = _STORE.read(resume_store.settled_path())
     except FileNotFoundError:  # nothing remembered yet: the normal first-run state
         return ()
     except OSError as exc:
