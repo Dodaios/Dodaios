@@ -192,6 +192,7 @@ def test_event_to_ws_envelope_fast_path_preserves_contract() -> None:
 
 @pytest.mark.asyncio
 async def test_session_recorder_skips_thread_hop_when_idle(tmp_path: Path, monkeypatch) -> None:
+    from dodaios.core import voice_startup
     from dodaios.sessions.recorder import SessionRecorder
     from dodaios.sessions.store import SessionStore
 
@@ -205,6 +206,21 @@ async def test_session_recorder_skips_thread_hop_when_idle(tmp_path: Path, monke
 
     monkeypatch.setattr(asyncio, "to_thread", _counting_to_thread)
 
+    startup_io = voice_startup.run_startup_io
+    loop_thread = threading.get_ident()
+    startup_threads: list[int] = []
+
+    async def count_startup(fn, event):
+        nonlocal hops
+        hops += 1
+
+        def dispatch():
+            startup_threads.append(threading.get_ident())
+            return fn(event)
+
+        return await startup_io(dispatch)
+
+    monkeypatch.setattr(voice_startup, "run_startup_io", count_startup)
     store = SessionStore(tmp_path / "sessions.db")
     store.open()
     try:
@@ -221,11 +237,14 @@ async def test_session_recorder_skips_thread_hop_when_idle(tmp_path: Path, monke
             VoiceSessionStarted(session_id="sess-1", source_layer="speech")
         )
         assert hops == 1
+        assert len(startup_threads) == 1
+        assert startup_threads[0] != loop_thread
         assert recorder._state is not None
         await recorder._on_event(
             VoiceSessionEnded(session_id="sess-1", hangup_reason="user", source_layer="speech")
         )
         assert hops == 2
+        assert len(startup_threads) == 1
         assert recorder._state is None
     finally:
         store.close()

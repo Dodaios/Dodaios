@@ -618,7 +618,9 @@ export class RealtimeAudioClient {
       );
       if (this.options.ringbackVolume) {
         try {
-          this.ringback = new OutgoingRingback(this.ctx);
+          this.ringback = new OutgoingRingback(this.ctx, until =>
+            this.startupNode?.port.postMessage({ type: "ringback_gate", until }),
+          );
         } catch (error) {
           console.debug("Outgoing ringback unavailable", error);
         }
