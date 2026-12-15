@@ -1042,7 +1042,6 @@
     "skills_all": "Todas as skills",
     "assistant_working": "A trabalhar",
     "assistant_new": "Novidades na conversa",
-    "assistant_new_short": "Novo",
     "assistant_panel_show": "Mostrar o painel do assistente",
     "assistant_panel_hide": "Ocultar o painel do assistente",
     "terminals": "Terminais",
@@ -11286,12 +11285,7 @@
       "plan": "Plano pronto",
       "plan_hint": "Um plano aguarda a tua decisão",
       "access": "Precisa de acesso",
-      "access_hint": "Aguarda um início de sessão ou uma chave tua",
-      "failed": "Falhou",
-      "failed_hint": "O último turno terminou com um erro",
-      "waiting": "A aguardar",
-      "waiting_hint": "Aguarda tarefas em segundo plano ou um comando longo",
-      "unseen": "Novo"
+      "access_hint": "Aguarda um início de sessão ou uma chave tua"
     },
     "using_tool": "A usar {tool}",
     "stopped_before_answer": "Parou antes de responder",

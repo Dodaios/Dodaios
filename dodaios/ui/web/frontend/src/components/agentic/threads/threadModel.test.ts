@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { createAgentChatStore } from "@/store/agentChat";
-import { FAILED_SHOWN_MS, THREAD_ASKS, comparablePath, compactTitle, isInside, projectIdFor, shortAge, threadActivity, threadDayBreak, threadRowState, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
+import { THREAD_ASKS, asksPerson, comparablePath, compactTitle, isInside, projectIdFor, shortAge, threadActivity, threadDayBreak, threadRowState, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 function project(id: string, path: string): IdeProject {
   return {
@@ -135,33 +135,32 @@ describe("threadActivity", () => {
 });
 
 describe("threadRowState", () => {
-  const HOUR = 60 * 60 * 1000;
-  const now = 100 * HOUR;
-  const base = session("s", "/code", { updated_ms: now - HOUR });
+  const base = session("s", "/code", { updated_ms: 10 });
 
-  it("keeps what the thread needs and what it waits for", () => {
-    expect(threadRowState({ ...base, running: true, pending_approvals: ["a"] }, {}, null, now)).toBe("approval");
-    expect(threadRowState({ ...base, running: true, waiting_on: ["npm test"] }, {}, null, now)).toBe("waiting");
-    expect(threadRowState({ ...base, needs: "plan" }, {}, null, now)).toBe("plan");
-    expect(threadRowState({ ...base, running: true, needs: "credential" }, {}, null, now)).toBe("access");
+  it("names only what waits for the person", () => {
+    expect(threadRowState({ ...base, running: true, pending_questions: ["q"] }, {}, null)).toBe("question");
+    expect(threadRowState({ ...base, running: true, pending_approvals: ["a"] }, {}, null)).toBe("approval");
+    expect(threadRowState({ ...base, needs: "plan" }, {}, null)).toBe("plan");
+    expect(threadRowState({ ...base, running: true, needs: "credential" }, {}, null)).toBe("access");
   });
 
-  it("reads a message that only ends in a question mark as a thread at rest", () => {
-    expect(threadRowState({ ...base, needs: "reply" }, {}, null, now)).toBe("idle");
-    expect(threadRowState({ ...base, needs: "reply" }, { s: 5 }, null, now)).toBe("unseen");
+  it("reads an agent that waits for its own background tasks or a long command as an agent at work", () => {
+    expect(threadRowState({ ...base, running: true, waiting_on: ["npm test"] }, {}, null)).toBe("running");
+    expect(threadRowState({ ...base, running: true }, {}, null)).toBe("running");
   });
 
-  it("names a failed turn for a day, then lets the row rest", () => {
-    const failed = { ...base, needs: "failed" as const };
-    expect(threadRowState(failed, {}, null, now)).toBe("failed");
-    expect(threadRowState(failed, {}, null, base.updated_ms + FAILED_SHOWN_MS - 1)).toBe("failed");
-    expect(threadRowState(failed, {}, null, base.updated_ms + FAILED_SHOWN_MS)).toBe("idle");
-    // Old and never looked at since: still news.
-    expect(threadRowState(failed, { s: 5 }, null, base.updated_ms + FAILED_SHOWN_MS)).toBe("unseen");
+  it("reads a failed turn and a message that only ends in a question mark as a thread at rest", () => {
+    for (const needs of ["failed", "reply"] as const) {
+      expect(threadRowState({ ...base, needs }, {}, null)).toBe("idle");
+      // Not looked at since: news, as for any finished turn.
+      expect(threadRowState({ ...base, needs }, { s: 5 }, null)).toBe("unseen");
+    }
+    expect(threadRowState(base, { s: 5 }, null)).toBe("unseen");
   });
 
   it("lists the states that need the person, the most pressing first", () => {
     expect(THREAD_ASKS).toEqual(["question", "approval", "plan", "access"]);
+    expect((["question", "approval", "plan", "access", "running", "unseen", "idle"] as const).filter(asksPerson)).toEqual(THREAD_ASKS);
   });
 });
 

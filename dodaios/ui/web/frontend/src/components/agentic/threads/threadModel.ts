@@ -244,35 +244,38 @@ export function threadActivity(
   return status;
 }
 
-/** What a sidebar row says about its thread, in words. */
-export type ThreadRowState = Exclude<ThreadActivity, "reply">;
-
-/** How long a failed turn stays written on its row; the Agents board rests a failed card after the same time. */
-export const FAILED_SHOWN_MS = 24 * 60 * 60 * 1000;
+/** What a sidebar row shows: a word only where the thread waits for the person, else the spinner, the news dot or nothing. */
+export type ThreadAsk = "question" | "approval" | "plan" | "access";
+export type ThreadRowState = ThreadAsk | "running" | "unseen" | "idle";
 
 /**
- * The state a sidebar row names. Two things the board shows are left out of
- * the list, where they would stay for good: a message that merely ends in a
- * question mark, and a failure older than a day. Such a row reads as any
- * other thread at rest (news or nothing).
+ * The state a sidebar row shows. The list says in words only what needs the
+ * person. Everything else the board tells apart reads here as it always did:
+ * a turn that waits for its own background tasks or a long command is work
+ * (the spinner), and a failed turn or a message that ends in a question mark
+ * is a thread at rest (the news dot, or nothing).
  */
 export function threadRowState(
   session: ActivitySession,
   seen: Readonly<Record<string, number>>,
   openSessionId: string | null,
-  now = Date.now(),
 ): ThreadRowState {
   const activity = threadActivity(session, seen, openSessionId);
-  const stale = activity === "reply" || (activity === "failed" && now - session.updated_ms >= FAILED_SHOWN_MS);
-  if (!stale) return activity as ThreadRowState;
-  return threadStatus(session, seen, openSessionId);
+  if (activity === "waiting") return "running";
+  if (activity === "failed" || activity === "reply") return threadStatus(session, seen, openSessionId);
+  return activity;
 }
 
 /**
  * The states in which a thread cannot go on without the person, the most
  * pressing first. Their labels stay on screen whatever the pointer does.
  */
-export const THREAD_ASKS: readonly ThreadRowState[] = ["question", "approval", "plan", "access"];
+export const THREAD_ASKS: readonly ThreadAsk[] = ["question", "approval", "plan", "access"];
+
+/** Whether a row's thread waits for the person. */
+export function asksPerson(state: ThreadRowState): state is ThreadAsk {
+  return (THREAD_ASKS as readonly ThreadRowState[]).includes(state);
+}
 
 /** The CLIs a thread can run on: the catalog's coding-agent rows, installed ones first. */
 export function threadAgents(options: readonly ProviderOption[]): ProviderOption[] {
