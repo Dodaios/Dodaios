@@ -118,6 +118,14 @@ datas.append((str(PROJECT_ROOT / "dodaios/society/browser/model_reply.py"), "dod
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/commit_target.py"), "dodaios/society/browser"))
 # The worker cannot start without its request check (public websites only).
 datas.append((str(PROJECT_ROOT / "dodaios/society/browser/request_guard.py"), "dodaios/society/browser"))
+# The debugger starts this file with the person's own Python, so it has to be a
+# real file on disk, not bytecode inside the archive (agentic_ide/debugging).
+datas.append(
+    (
+        str(PROJECT_ROOT / "dodaios/agentic_ide/debugging/debuggee/pytracer.py"),
+        "dodaios/agentic_ide/debugging/debuggee",
+    )
+)
 # The Hermes / OpenClaw pins (agent_runtimes/versions.py). The package-data
 # sweep below also finds them; named here so a narrower sweep cannot drop them
 # and send a frozen app's setup to upstream latest.

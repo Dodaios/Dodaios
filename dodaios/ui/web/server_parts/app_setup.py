@@ -75,6 +75,7 @@ class AppSetupMixin(_HostBase):
         from ..agent_chat_routes import router as agent_chat_router
         from ..agent_chat_switch_routes import router as agent_chat_switch_router
         from ..agent_runtime_routes import router as agent_runtime_router
+        from ..agentic_ide_debug_routes import router as agentic_ide_debug_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
         from ..agentic_ide_routes import router as agentic_ide_router
@@ -307,6 +308,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(agentic_ide_git_router)
         app.include_router(code_review_router)
         app.include_router(agentic_ide_resources_router)
+        app.include_router(agentic_ide_debug_router)
         app.state.team_threads = None
         app.include_router(team_thread_router)
         _include_own_work_routes(app)

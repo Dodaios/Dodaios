@@ -86,3 +86,40 @@
 .monaco-diff-editor .diffOverview .diffViewport:active::after {
   background: var(--vscode-scrollbarSlider-activeBackground);
 }
+
+/* Debugger (see debugGutter.ts): a breakpoint is a dot in the glyph margin, a
+   breakpoint the program could not place a hollow one, and the line a program
+   is paused on carries an arrow and a tint. */
+.monaco-editor .glyph-margin-widgets .cgmr,
+.monaco-editor .margin-view-overlays .cgmr {
+  cursor: pointer;
+}
+.monaco-editor .jarvis-debug-breakpoint::before,
+.monaco-editor .jarvis-debug-breakpoint-unplaced::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: hsl(var(--destructive));
+}
+.monaco-editor .jarvis-debug-breakpoint-unplaced::before {
+  border: 2px solid hsl(var(--muted-foreground));
+  background: transparent;
+}
+.monaco-editor .jarvis-debug-paused-glyph::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  margin-top: -5px;
+  border: 5px solid transparent;
+  border-left-color: hsl(var(--warning));
+}
+.monaco-editor .jarvis-debug-paused-line {
+  background: hsl(var(--warning) / 0.18);
+}
