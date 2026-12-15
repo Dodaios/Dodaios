@@ -5,9 +5,9 @@
       "title": "video editing",
       "cues": {
         "en": ["video*", "clip|clips", "timeline", "footage", "frame rate", "framerate|fps", "transition*", "export*", "playhead", "scrub*", "subtitle*|caption*", "keyframe*"],
-        "de": ["video*", "clip|clips", "zeitleiste", "timeline", "schnitt*", "uberblend*", "bildrate", "abspielkopf", "untertitel*", "rendern|gerendert", "keyframe*"],
-        "es": ["video*", "clip|clips", "linea de tiempo", "montaje", "edicion de video", "transicion*", "fotogramas por segundo", "subtitulo*", "cabezal", "keyframe*"],
-        "pt": ["video*", "clipe*", "linha do tempo", "montagem", "edicao de video", "transicao|transicoes", "quadros por segundo", "legenda*", "cabecote", "keyframe*"]
+        "de": ["zeitleiste", "schnitt|schnitte|schnittprogramm*", "uberblend*", "bildrate", "abspielkopf", "untertitel*", "rendern|gerendert"],
+        "es": ["linea de tiempo", "montaje", "transicion|transiciones", "fotogramas por segundo", "subtitulo*", "cabezal"],
+        "pt": ["clipe|clipes", "linha do tempo", "montagem", "transicao|transicoes", "quadros por segundo", "legenda|legendas", "cabecote"]
       },
       "strong": ["color grad*", "b-roll", "j-cut", "l-cut", "ripple edit*", "chroma key*", "nle", "rough cut", "lut|luts", "proxy media"],
       "terms": [
@@ -116,10 +116,10 @@
       "key": "audio_production",
       "title": "audio production",
       "cues": {
-        "en": ["audio", "sound", "waveform*", "mixer|mixing|mixdown", "mastering", "decibel*", "sample rate", "samplerate", "microphone*|mic|mics", "headphone*|earbud*|earphone*", "vocal|vocals", "music|song|songs", "synth|synths|synthesizer*", "equalizer|equaliser", "reverb"],
-        "de": ["audio*", "ton|sound", "tonspur*", "mischpult", "abmisch*", "mastering", "dezibel", "abtastrate", "samplerate", "mikrofon*|mikro", "kopfhorer*", "gesang|gesangsspur", "musik*", "lied|lieder|song|songs", "synth|synthesizer", "equalizer", "nachhall"],
-        "es": ["audio|audios", "sonido", "pista de audio", "mezcla de audio|sonido", "masteriz*", "decibelio*", "frecuencia de muestreo", "microfono*|micro", "auricular*|cascos", "musica|cancion|canciones", "sintetizador*", "ecualizador", "reverberacion", "forma de onda"],
-        "pt": ["audio|audios", "som", "faixa de audio", "mixagem|mixar", "masteriza*", "decib*", "taxa de amostragem", "microfone*|mic", "fone|fones de ouvido", "musica|cancao|cancoes", "sintetizador*", "equalizador", "reverberacao", "forma de onda"]
+        "en": ["audio|audios", "sound", "waveform*", "mixer|mixing|mixdown", "mastering", "decibel*", "sample rate", "samplerate", "microphone*|mic|mics", "headphone*|earbud*|earphone*", "vocal|vocals", "music|song|songs", "synth|synths|synthesizer*", "equalizer|equaliser", "reverb"],
+        "de": ["ton", "audiospur*|audiodatei*|tonspur*", "mischpult", "abmisch*", "dezibel", "abtastrate", "mikrofon*|mikro", "kopfhorer*", "gesang|gesangsspur", "musik*", "lied|lieder", "nachhall"],
+        "es": ["sonido", "masteriz*", "frecuencia de muestreo", "microfono*|micro", "auricular*|cascos", "musica|cancion|canciones", "sintetizador*", "ecualizador", "reverberacion", "forma de onda"],
+        "pt": ["som", "mixagem|mixar", "decibeis", "taxa de amostragem", "microfone*", "fone|fones de ouvido", "cancao|cancoes", "equalizador", "reverberacao"]
       },
       "strong": ["daw", "lufs", "dbfs", "sidechain*", "side-chain*", "vst|vst3|vsti", "midi", "true peak"],
       "terms": [
@@ -250,10 +250,10 @@
       "key": "graphics_3d",
       "title": "3d graphics and rendering",
       "cues": {
-        "en": ["3d", "mesh|meshes", "shader|shaders", "vertex|vertices", "polygon|polygons", "texture|textures", "webgl|opengl|vulkan|directx", "raytrac*", "ray tracing", "rasteriz*", "lighting", "scene graph", "anti-alias*", "antialias*"],
-        "de": ["3d", "mesh|meshes", "shader*", "vertex|vertices|eckpunkt*", "polygon*", "textur|texturen", "webgl|opengl|vulkan|directx", "raytracing", "beleuchtung", "szenengraph", "kantenglattung"],
-        "es": ["3d", "malla|mallas", "shader|shaders|sombreador*", "vertice|vertices", "poligono*", "textura|texturas", "webgl|opengl|vulkan|directx", "trazado de rayos", "iluminacion", "antialiasing|antialias"],
-        "pt": ["3d", "malha|malhas", "shader|shaders", "vertice|vertices", "poligono*", "textura|texturas", "webgl|opengl|vulkan|directx", "ray tracing", "raytracing", "iluminacao", "antialiasing|antialias"]
+        "en": ["3d", "mesh|meshes", "shader*", "vertex|vertices", "polygon*", "texture|textures", "webgl|opengl|vulkan|directx", "raytrac*", "ray tracing", "rasteriz*", "lighting", "scene graph", "anti-alias*", "antialias*"],
+        "de": ["eckpunkt*", "textur|texturen", "beleuchtung", "szenengraph", "kantenglattung"],
+        "es": ["malla|mallas", "sombreador*", "vertice", "poligono*", "textura|texturas", "trazado de rayos", "iluminacion"],
+        "pt": ["malha|malhas", "iluminacao"]
       },
       "strong": ["z-fighting", "zfighting", "mipmap*", "backface*", "uv map*", "uv unwrap*", "normal map*", "depth buffer", "z-buffer", "zbuffer", "shadow map*", "msaa|fxaa|smaa", "glsl|hlsl|wgsl", "frustum*", "level of detail"],
       "terms": [
@@ -373,10 +373,10 @@
       "key": "image_design",
       "title": "image editing and graphic design",
       "cues": {
-        "en": ["photo|photos|photograph*", "photo|image editing|editor", "logo|logos", "font|fonts|typeface*", "typography", "poster|posters|flyer|flyers|brochure*", "print shop", "graphic design|designer", "brush|brushes", "eyedropper", "crop|cropping|cropped", "jpeg|jpg|png|webp|tiff|psd|heic", "dpi"],
-        "de": ["foto|fotos|fotografie*", "bildbearbeitung", "logo|logos", "schrift|schriften|schriftart*", "typografie", "plakat*|flyer|broschure*", "druckerei|druckvorlage*|druckdaten|druckdatei*", "grafikdesign*", "pinsel*", "zuschneid*|zugeschnitten", "jpeg|jpg|png|webp|tiff|psd|heic", "dpi", "freistell*|freigestellt*"],
-        "es": ["foto|fotos|fotografia*", "edicion|editor de imagen*|foto|fotos", "logo|logotipo*", "tipografia*", "tipo de letra", "cartel|carteles|folleto*|afiche*", "imprenta", "diseno grafico", "pincel*", "jpeg|jpg|png|webp|tiff|psd|heic", "dpi|ppp"],
-        "pt": ["foto|fotos|fotografia*", "edicao|editor de imagem|imagens|foto|fotos", "logo|logotipo*", "tipografia*", "tipo de letra", "cartaz|cartazes|folheto*|panfleto*|flyer", "design grafico", "pincel*", "jpeg|jpg|png|webp|tiff|psd|heic", "dpi"]
+        "en": ["photo|photos|photograph*", "image editing|editor", "logo|logos|logotype*", "font|fonts|typeface*", "typography", "poster|posters|flyer|flyers|brochure*", "print shop", "graphic design|designer", "brush|brushes", "eyedropper", "crop|cropping|cropped", "jpeg|jpg|png|webp|tiff|psd|heic", "dpi|ppi"],
+        "de": ["foto|fotos|fotografie*", "bildbearbeitung", "schrift|schriften|schriftart*", "typografie", "plakat*|broschure*", "druckerei|druckvorlage*|druckdaten|druckdatei*", "grafikdesign*", "pinsel*", "zuschneid*|zugeschnitten", "freistell*|freigestellt*"],
+        "es": ["fotografia*", "edicion|editor de imagen|imagenes", "logotipo*", "tipografia*", "tipo de letra", "cartel|carteles|folleto*|afiche*", "imprenta", "diseno grafico", "pincel*", "ppp"],
+        "pt": ["edicao de imagem|imagens", "cartaz|cartazes|folheto*|panfleto*", "design grafico"]
       },
       "strong": ["kerning", "cmyk", "dither*", "premultipl*", "blend mode*", "icc profile*", "color profile*", "colour profile*", "farbprofil*", "perfil de color|cor", "unsharp mask*", "chroma subsampling", "print bleed", "bleed margin*", "beschnittzugabe", "unterschneidung"],
       "terms": [
@@ -497,9 +497,9 @@
       "title": "animation and motion design",
       "cues": {
         "en": ["animation|animations|animated", "animator|animators", "motion design|graphics", "rig|rigs|rigging|rigged", "armature", "bones", "keyframe*", "tween|tweens|tweening", "sprite sheet|sheets", "spritesheet*", "walk|run cycle", "pose", "mocap", "motion capture"],
-        "de": ["animation*", "charakteranimation|figurenanimation", "animiert*", "animator*", "motion design|graphics", "rig|rigs|rigging|geriggt", "knochen", "keyframe*|schlusselbild*", "sprite sheet|sheets", "spritesheet*", "laufzyklus", "walk cycle", "pose|posen", "mocap", "bewegungserfassung"],
-        "es": ["animacion|animaciones|animado|animada|animar|animando", "animador*", "motion graphics|design", "rig|rigs|rigging|rigueo|riggeado", "huesos", "keyframe*", "fotograma|fotogramas clave", "ciclo de caminata|andar", "pose|poses", "mocap", "captura de movimiento"],
-        "pt": ["animacao|animacoes|animado|animada|animar|animando", "animador*", "motion graphics|design", "rig|rigs|rigging|riggado|riggar", "ossos", "keyframe*", "quadro|quadros chave|chaves", "ciclo de caminhada", "pose|poses", "mocap", "captura de movimento"]
+        "de": ["animationen", "charakteranimation|figurenanimation", "animiert|animierte|animierten", "geriggt", "knochen", "schlusselbild*", "laufzyklus", "posen", "bewegungserfassung"],
+        "es": ["animacion|animaciones|animado|animada|animar|animando", "animador*", "rigueo|riggeado", "huesos", "fotograma|fotogramas clave", "ciclo de caminata|andar", "captura de movimiento"],
+        "pt": ["animacao|animacoes", "riggado|riggar", "ossos", "quadro|quadros chave|chaves", "ciclo de caminhada", "captura de movimento"]
       },
       "strong": ["squash and stretch", "weight paint*", "inverse kinematic*", "ik chain*|handle*|target*", "onion skin*", "dope sheet*", "graph editor", "blend shape*", "shape key*", "morph target*", "inbetween*", "twelve|12 principles"],
       "terms": [
@@ -620,9 +620,9 @@
       "title": "game development",
       "cues": {
         "en": ["game|games|gameplay|gamedev", "player character|controller", "enemy|enemies|npc|npcs", "multiplayer", "sprite|sprites", "level design", "respawn*", "gamepad|joystick", "physics engine|body|bodies", "rigidbody|rigidbodies", "collider|colliders"],
-        "de": ["spiel|spiele|spiels|game|games|gameplay", "spieler|spielerin|spielfigur*", "gegner", "multiplayer|mehrspieler", "sprite|sprites", "gamepad|joystick", "physik*", "collider|rigidbody", "respawn*"],
-        "es": ["juego|juegos|videojuego*|gameplay", "jugador|jugadores", "enemigo|enemigos|npc|npcs", "multijugador|multiplayer", "sprite|sprites", "mando|gamepad|joystick", "partida|partidas", "motor de fisica*", "collider|rigidbody", "reaparec*|respawn*"],
-        "pt": ["jogo|jogos|game|games|gameplay", "jogador|jogadores", "inimigo|inimigos|npc|npcs", "multiplayer", "sprite|sprites", "gamepad|joystick|manete", "partida|partidas", "motor de fisica", "fisica do jogo", "collider|rigidbody", "respawn*|renasc*"]
+        "de": ["spiel|spiele|spiels", "spieler|spielerin|spielfigur*", "gegner", "mehrspieler", "physik*"],
+        "es": ["juego|juegos|videojuego*", "jugador|jugadores", "enemigo|enemigos", "multijugador", "mando", "partida|partidas", "motor de fisica*", "reaparec*"],
+        "pt": ["jogo|jogos", "jogador|jogadores", "inimigo|inimigos", "manete", "renasc*"]
       },
       "strong": ["hitbox*", "hurtbox*", "navmesh*", "netcode", "delta time", "deltatime", "fixed timestep", "fixedupdate", "game loop", "tick rate", "coyote time", "client-side prediction", "lag compensation", "savegame*", "spielstand*", "partida guardada|guardadas"],
       "terms": [
