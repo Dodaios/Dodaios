@@ -26,7 +26,14 @@ def _identity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "test@example.invalid")
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     # Long temp folders on Windows overflow MAX_PATH inside a bare repo's objects.
-    (tmp_path / "gitconfig").write_text("[core]\n\tlongpaths = true\n", encoding="utf-8")
+    # The real repository ignores compiled modules (.gitignore); these bare-bones
+    # checkouts get the same rule, so the modules an update compiles ahead are
+    # not read as leftovers of it.
+    (tmp_path / "gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    (tmp_path / "gitconfig").write_text(
+        f"[core]\n\tlongpaths = true\n\texcludesFile = {(tmp_path / 'gitignore').as_posix()}\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
 
 
@@ -686,3 +693,45 @@ def test_the_restart_gap_setting_defaults_to_half_an_hour_and_is_read_in_seconds
         lambda: SimpleNamespace(agentic_ide=SimpleNamespace(follow_main_restart_gap_minutes=45.0)),
     )
     assert background._follow_main_restart_gap_s() == 2700.0
+
+
+def test_changed_modules_are_compiled_before_the_restart_that_loads_them(
+    setup: tuple[Path, Path],
+) -> None:
+    import importlib.util
+
+    app, other = setup
+    _land(
+        other,
+        {
+            "dodaios/core/a.py": "A = 2\n",
+            "dodaios/core/new_module.py": "NEW = True\n",
+            "tests/test_a.py": "def test_a():\n    assert True\n",
+        },
+        "feat: new code",
+    )
+    recorder = Recorder(idle=False)
+
+    status = recorder.follower(app).tick()
+
+    # Not restarted yet (the app is in use), and the new modules are already compiled.
+    assert status.restart_pending and recorder.restarts == 0
+    for rel in ("dodaios/core/a.py", "dodaios/core/new_module.py"):
+        assert Path(importlib.util.cache_from_source(str(app / rel))).is_file(), rel
+    # Test code is not what a start imports.
+    assert not Path(importlib.util.cache_from_source(str(app / "tests/test_a.py"))).exists()
+
+
+def test_a_module_the_update_removed_does_not_stop_the_update(setup: tuple[Path, Path]) -> None:
+    app, other = setup
+    (other / "dodaios/core/a.py").unlink()
+    _write(other, "dodaios/core/b.py", "B = 1\n")
+    _git(other, "add", "-A")
+    _git(other, "commit", "-q", "-m", "refactor: a becomes b")
+    _git(other, "push", "-q")
+
+    status = Recorder(idle=False).follower(app).tick()
+
+    assert status.reason == "" and status.restart_pending
+    assert not (app / "dodaios/core/a.py").exists()
+    assert (app / "dodaios/core/b.py").read_text(encoding="utf-8") == "B = 1\n"

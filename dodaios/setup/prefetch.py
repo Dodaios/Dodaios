@@ -60,10 +60,24 @@ def _download_whisper_model(name: str) -> None:
         raise OSError(f"{name}: {issue}")
 
 
+def _compile_app_modules() -> bool:
+    """Seam for tests — compiling the package starts worker processes."""
+    from dodaios.core.bytecode import compile_package
+
+    return compile_package()
+
+
 def prefetch_all(
     echo: Callable[[str], None] = print,
 ) -> int:
     """Check the bundled wake model and prefetch configured transcription."""
+    # First, and never a failure of the install: without it the first start
+    # compiles about a thousand modules while the window is loading.
+    if _compile_app_modules():
+        echo("app modules: compiled for a fast first start")
+    else:
+        echo("app modules: not compiled ahead; the first start compiles them instead")
+
     # Tame the Hugging Face downloader BEFORE it is imported (both env vars
     # are read at import time): no tqdm progress bars — they shred the
     # installer's line-oriented transcript (Intel-Mac field report
