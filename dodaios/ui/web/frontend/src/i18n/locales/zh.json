@@ -1172,7 +1172,12 @@
       "ended": "通话已结束",
       "settings": "语音设置",
       "mute": "关闭麦克风",
-      "unmute": "打开麦克风"
+      "unmute": "打开麦克风",
+      "step_failed": "失败",
+      "step_denied": "未批准",
+      "steps": "{count} 个步骤",
+      "steps_show": "显示步骤",
+      "steps_hide": "隐藏步骤"
     },
     "greeting_morning": "早上好{name_part}",
     "greeting_afternoon": "下午好{name_part}",

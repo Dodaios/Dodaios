@@ -1172,7 +1172,12 @@
       "ended": "Chamada terminada",
       "settings": "Configurações de voz",
       "mute": "Desligar o microfone",
-      "unmute": "Ligar o microfone"
+      "unmute": "Ligar o microfone",
+      "step_failed": "Falhou",
+      "step_denied": "Não aprovado",
+      "steps": "{count} passos",
+      "steps_show": "Mostrar os passos",
+      "steps_hide": "Ocultar os passos"
     },
     "greeting_morning": "Bom dia{name_part}",
     "greeting_afternoon": "Boa tarde{name_part}",
