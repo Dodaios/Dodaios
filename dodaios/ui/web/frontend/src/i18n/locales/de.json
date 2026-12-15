@@ -1175,10 +1175,7 @@
       "unmute": "Mikrofon einschalten",
       "step_failed": "Fehlgeschlagen",
       "step_denied": "Nicht genehmigt",
-      "steps_one": "{count} Schritt",
-      "steps_other": "{count} Schritte",
-      "steps_earlier_one": "{count} früherer Schritt",
-      "steps_earlier_other": "{count} frühere Schritte",
+      "steps": "{count} Schritte",
       "steps_show": "Schritte anzeigen",
       "steps_hide": "Schritte ausblenden"
     },

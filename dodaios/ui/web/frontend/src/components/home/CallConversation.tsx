@@ -20,10 +20,6 @@ const ChatMarkdown = lazy(() =>
   import("@/components/agentchat/ChatMarkdown").then((module) => ({ default: module.ChatMarkdown })),
 );
 
-/** A running turn shows its newest steps; the ones before fold into one line. */
-const LIVE_ROWS = 3;
-/** A finished turn with more steps than this is one line that opens on a click. */
-const DONE_ROWS = 2;
 /** For this long after a wheel turn, a touch or a key, a move of the view is the reader's. */
 const HAND_MS = 600;
 
@@ -158,29 +154,42 @@ function CallThinkingRow() {
 }
 
 /**
- * What the assistant did between two sentences: tools, the screen, workers.
- * While the turn runs the newest steps stand as rows, the running
- * one with a spinner. A finished turn with more than a couple of steps folds
- * into one line, so a long piece of work never pushes the conversation out of
- * a card this small; a click opens it.
+ * What the assistant did between two sentences, on one line.
+ *
+ * The card is a few lines tall and belongs to the conversation, so work never
+ * stacks in it. While the turn runs there is exactly one line and it changes
+ * in place: the step that runs now, the thinking between two steps, or the
+ * step just finished while the assistant says something. Once the work is
+ * over, one step stays as its line and several become one summary line; a
+ * click on that line opens the steps for whoever wants to read them.
  */
 function CallActivity({ item }: { item: CallActivityItem }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const total = item.steps.length;
-  const foldable = total > (item.live ? LIVE_ROWS : DONE_ROWS);
-  const hidden = !foldable || open ? 0 : item.live ? total - LIVE_ROWS : total;
-  const rows = hidden > 0 ? item.steps.slice(hidden) : item.steps;
+
+  if (item.live) {
+    let running: ThinkingStep | undefined;
+    for (let i = total - 1; i >= 0 && !running; i--) {
+      if (item.steps[i].status === "active") running = item.steps[i];
+    }
+    const step = running ?? (item.thinking ? undefined : item.steps[total - 1]);
+    return (
+      <div className="call-activity" data-testid="call-activity" data-live="true">
+        {step ? <CallStepRow key={step.id} step={step} /> : <CallThinkingRow />}
+      </div>
+    );
+  }
+
+  const several = total > 1;
   const failed = item.steps.some((step) => step.status === "error");
-  const count = item.live ? total - LIVE_ROWS : total;
-  const noun = item.live ? "home.call.steps_earlier" : "home.call.steps";
   const summary = [
-    fill(t(count === 1 ? `${noun}_one` : `${noun}_other`), { count }),
-    !item.live && item.durationMs >= 1000 ? formatThoughtDuration(item.durationMs) : "",
+    fill(t("home.call.steps"), { count: total }),
+    item.durationMs >= 1000 ? formatThoughtDuration(item.durationMs) : "",
   ].filter(Boolean).join(" · ");
   return (
-    <div className="call-activity" data-testid="call-activity" data-live={item.live ? "true" : "false"}>
-      {foldable && (
+    <div className="call-activity" data-testid="call-activity" data-live="false">
+      {several && (
         <button
           type="button"
           onClick={() => setOpen((shown) => !shown)}
@@ -192,13 +201,10 @@ function CallActivity({ item }: { item: CallActivityItem }) {
         >
           <ChevronRight className={cn("h-3 w-3 shrink-0 transition-transform duration-150", open && "rotate-90")} aria-hidden />
           <span className="truncate">{summary}</span>
-          {!item.live && failed && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />}
+          {failed && <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />}
         </button>
       )}
-      {rows.map((step) => (
-        <CallStepRow key={step.id} step={step} />
-      ))}
-      {item.thinking && <CallThinkingRow />}
+      {(!several || open) && item.steps.map((step) => <CallStepRow key={step.id} step={step} />)}
     </div>
   );
 }

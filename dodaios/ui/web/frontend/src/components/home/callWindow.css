@@ -110,47 +110,102 @@
   );
 }
 
-/* ── The rim follows the microphone ─────────────────────────────────────
-   While the call listens, the card's edge says what the microphone hears:
-   a faint line when it hears nothing, brighter and deeper the louder the
-   person speaks. `--call-level` (0 to 1) and `data-mic` are written by
-   useCallLevel on this one element, so a level frame restyles nothing else.
-   The light stays inside the card's own edge: nothing glows onto the page. */
-.call-level-ring {
+/* ── The rim says what the call is doing ────────────────────────────────
+   Drawn on the card's own edge (components/home/CallRim): a meter of the
+   person's voice while the call listens, a light running round the card while
+   the assistant works, a breath while it answers, a still red line while the
+   microphone is off. The component writes dash patterns and opacities on
+   these paths from one animation frame loop; here are only the looks. The
+   light stays inside the card's edge: nothing glows onto the page. */
+.call-rim {
   position: absolute;
   inset: 0;
   z-index: 3;
-  border-radius: inherit;
+  display: block;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 320ms ease;
-  will-change: opacity;
 }
 
-.call-level-ring[data-mic] {
-  opacity: 1;
-}
-
-.call-level-ring::before,
-.call-level-ring::after {
-  content: "";
+.call-rim > svg {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-/* The line: always there while the microphone is open. */
-.call-level-ring::before {
-  box-shadow: inset 0 0 0 1.5px hsl(var(--accent));
-  opacity: calc(0.2 + var(--call-level, 0) * 0.8);
+.call-rim path {
+  fill: none;
+  stroke: hsl(var(--accent));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5px;
 }
 
-/* The depth: how loud. */
-.call-level-ring::after {
-  box-shadow:
-    inset 0 0 22px 0 hsl(var(--accent) / 0.5),
-    inset 0 0 5px 0 hsl(var(--accent) / 0.55);
-  opacity: var(--call-level, 0);
+.call-rim [data-rim="base"],
+.call-rim [data-rim="pulse"] {
+  stroke-width: 1.5px;
+}
+
+/* The meter's ends and the light's head are what moves, so they stand out
+   from the line: deeper on paper, lighter on the dark ground. */
+.call-rim [data-rim="meter-tip"],
+.call-rim [data-rim="comet"] path[data-head="true"],
+.call-rim [data-rim="comet-twin"] path[data-head="true"] {
+  stroke: color-mix(in srgb, hsl(var(--accent)) 72%, black);
+}
+
+.dark .call-rim [data-rim="meter-tip"],
+.dark .call-rim [data-rim="comet"] path[data-head="true"],
+.dark .call-rim [data-rim="comet-twin"] path[data-head="true"] {
+  stroke: color-mix(in srgb, hsl(var(--accent)) 45%, white);
+}
+
+/* The running light: every layer is faint, and they add up towards the head. */
+.call-rim [data-rim="comet"] path,
+.call-rim [data-rim="comet-twin"] path {
+  stroke-opacity: 0.17;
+}
+
+.call-rim [data-rim="comet"] path[data-head="true"],
+.call-rim [data-rim="comet-twin"] path[data-head="true"] {
+  stroke-opacity: 1;
+  stroke-width: 3px;
+}
+
+/* The glow: the same shapes, wider, blurred as one picture. */
+.call-rim-glow {
+  filter: blur(7px);
+}
+
+.call-rim-glow path {
+  stroke-width: 9px;
+}
+
+.call-rim-glow [data-rim="pulse-glow"] {
+  stroke-width: 7px;
+}
+
+/* A closed microphone is a fault the person can fix: it is told in red. */
+.call-rim[data-mode="muted"] [data-rim="base"] {
+  stroke: hsl(var(--destructive));
+}
+
+/* Not connected yet: the light runs, without the signal colour. */
+.call-rim[data-mode="connecting"] path,
+.call-rim[data-mode="connecting"] [data-rim="comet"] path[data-head="true"],
+.call-rim[data-mode="connecting"] [data-rim="comet-twin"] path[data-head="true"] {
+  stroke: hsl(var(--muted-foreground));
+}
+
+/* Tucked behind the composer, the bottom edge is out of sight and one light
+   would be gone for a third of every round: a second one runs opposite. */
+.call-rim .call-rim-twin {
+  display: none;
+}
+
+.call-dock[data-has-composer="true"] .call-rim .call-rim-twin {
+  display: inline;
 }
 
 /* ── The conversation ───────────────────────────────────────────────────
@@ -239,8 +294,10 @@
   gap: 7px;
 }
 
+/* The one line of a running turn changes in place: the new step rises into
+   the spot the last one held. */
 .call-step {
-  animation: call-row-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: call-row-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .call-step-icon {
@@ -409,7 +466,7 @@
 @keyframes call-row-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -446,9 +503,5 @@
   .call-think-dots > span,
   .call-speaker-bars[data-active="true"] > span {
     animation: none;
-  }
-
-  .call-level-ring {
-    transition: none;
   }
 }

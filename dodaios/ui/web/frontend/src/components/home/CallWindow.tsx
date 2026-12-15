@@ -10,8 +10,8 @@ import { cn } from "@/lib/utils";
 import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { CallConversation } from "./CallConversation";
+import { CallRim, callRimMode } from "./CallRim";
 import { selectCallConversation } from "./callConversation";
-import { useCallLevel } from "./useCallLevel";
 import { useCallMute } from "./useCallMute";
 import { useCallSpeaker } from "./useCallSpeaker";
 import "./callWindow.css";
@@ -65,9 +65,10 @@ export function formatCallElapsed(seconds: number): string {
  * what was said by whom, and between the sentences what the assistant did,
  * thinking and tool calls included, with word-by-word karaoke highlighting on
  * the answer being read. The card keeps its size; older lines leave through
- * the top edge and scrolling brings them back. The rim follows the microphone
- * while the call listens (`useCallLevel`): a faint line when it hears
- * nothing, brighter the louder the person speaks. After hang-up, the
+ * the top edge and scrolling brings them back. The rim says what the call is
+ * doing (`CallRim`): a meter of the person's voice while it listens, a light
+ * running round the card while the assistant works, a breath while it
+ * answers, a red line while the microphone is off. After hang-up, the
  * conversation receives the post-call summary recap card (`CallRecap`) with
  * full transcript access.
  */
@@ -190,9 +191,6 @@ export function CallWindow() {
       break;
     }
   }
-
-  // The rim follows the microphone while the call is listening to the person.
-  const levelRef = useCallLevel<HTMLSpanElement>(live && !muted && voiceState === "listening");
 
   const name = assistantName || t("agentic_grid.voice_bubble.assistant_fallback");
   const label = fill(t("home.call.label"), { name });
@@ -333,7 +331,7 @@ export function CallWindow() {
       aria-label={label}
       className={WINDOW}
     >
-      <span ref={levelRef} className="call-level-ring" data-testid="call-level" aria-hidden />
+      <CallRim mode={ended ? "off" : callRimMode(shown, muted)} />
       <header className="relative flex items-center justify-between gap-3 px-4 pb-1.5 pt-3">
         <div className="flex min-w-0 items-center gap-2">
           {headerSpeaker === "user" ? (

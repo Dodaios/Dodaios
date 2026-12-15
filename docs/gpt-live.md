@@ -90,8 +90,13 @@ messages. While the call runs, the call window above the composer
 (`components/home/CallWindow.tsx`) shows the conversation of that call and
 nothing from before it: what was said by whom and, between the sentences, the
 assistant's thinking and its tool calls. The window keeps its size; older
-lines leave through its top edge and scrolling brings them back. While the
-call listens, its rim follows the microphone level. When the call ends,
+lines leave through its top edge and scrolling brings them back. Its rim says
+what the call is doing (`components/home/CallRim.tsx`): while the call
+listens, a line that grows from the middle of the top edge down both sides
+with the loudness of the person's voice; a light running round the window
+while the assistant works; a glow that follows the assistant's voice while it
+answers; a red line while it is the person's turn and the microphone is off;
+a grey running light while the call connects. When the call ends,
 `dodaios/agent_chat/voice_mirror.py` posts one
 recap card (a `call_recap` notice written by `agent_chat/call_recap.py`): what
 the caller wanted and what came of it, in the language most of the call was

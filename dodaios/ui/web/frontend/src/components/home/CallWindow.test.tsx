@@ -202,41 +202,53 @@ describe("CallWindow (docked voice call card)", () => {
     expect(words).not.toContain("An earlier");
   });
 
-  it("shows what the assistant is doing while a turn runs: the tool call, its outcome, the thinking", () => {
-    useEventStore.setState({ voiceState: "thinking" });
-    useHomeStore.setState({
-      transcript: [
-        { id: "u1", who: "user", text: "Which agents are running?", ts: 1000 },
-        steps("s1", 1100, [
-          step("b", { kind: "brain", labelKey: "thinking.step_brain", status: "active", startedTs: 1100, durationMs: undefined }),
-          step("t1", { detail: "run_shell", args: { command: "agents list" }, status: "active", startedTs: 1200, durationMs: undefined }),
-        ], true),
-      ],
+  it("shows what a running turn is doing on one line that changes in place", () => {
+    const question: TranscriptLine = { id: "u1", who: "user", text: "Which agents are running?", ts: 1000 };
+    const turn = (rows: ThinkingStep[]) => act(() => {
+      useHomeStore.setState({ transcript: [question, steps("s1", 1100, rows, true)] });
     });
+    const running = (id: string, command: string, startedTs: number) =>
+      step(id, { detail: "run_shell", args: { command }, status: "active", startedTs, durationMs: undefined });
+    const done = (id: string, command: string, startedTs: number) =>
+      step(id, { detail: "run_shell", args: { command }, startedTs });
+
+    useEventStore.setState({ voiceState: "thinking" });
+    useHomeStore.setState({ transcript: [question] });
     const { rerender } = render(<CallWindow />);
-    const rows = screen.getAllByTestId("call-step");
-    expect(rows).toHaveLength(1);
-    expect(rows[0].dataset.status).toBe("active");
-    expect(rows[0].textContent).toContain("agents list");
-    // A running step says so itself; a second "Thinking" would say it twice.
+
+    // The first command runs: one line, and it says so itself.
+    turn([running("t1", "agents list", 1200)]);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").dataset.status).toBe("active");
+    expect(screen.getByTestId("call-step").textContent).toContain("agents list");
     expect(screen.queryByTestId("call-thinking")).toBeNull();
 
-    act(() => {
-      useHomeStore.setState({
-        transcript: [
-          { id: "u1", who: "user", text: "Which agents are running?", ts: 1000 },
-          steps("s1", 1100, [
-            step("t1", { detail: "run_shell", args: { command: "agents list" }, startedTs: 1200 }),
-            step("t2", { detail: "wiki-recall", status: "error", error: "No such page", startedTs: 1400 }),
-          ], true),
-        ],
-      });
-    });
+    // Between two steps the line is the thinking. The finished step does not stay beside it.
+    turn([done("t1", "agents list", 1200)]);
     rerender(<CallWindow />);
-    expect(screen.getAllByTestId("call-step").map((row) => row.dataset.status)).toEqual(["done", "error"]);
-    expect(screen.getAllByTestId("call-step")[1].textContent).toContain("Failed");
-    // Between two steps the assistant is thinking again.
+    expect(screen.queryByTestId("call-step")).toBeNull();
     expect(screen.getByTestId("call-thinking").textContent).toContain("Thinking");
+
+    // Five commands later there is still one line: the one that runs now.
+    turn([
+      done("t1", "agents list", 1200), done("t2", "agents stop build", 1400), done("t3", "agents start build", 1600),
+      done("t4", "git status", 1800), running("t5", "npm test", 2000),
+    ]);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").textContent).toContain("npm test");
+    expect(screen.queryByTestId("call-thinking")).toBeNull();
+    expect(screen.queryByTestId("call-activity-toggle")).toBeNull();
+    expect(screen.getByTestId("call-activity").children).toHaveLength(1);
+
+    // The assistant says something while the turn is still open: the line is the step just finished.
+    act(() => useEventStore.setState({ voiceState: "speaking" }));
+    turn([done("t1", "agents list", 1200), step("t2", { detail: "wiki-recall", status: "error", error: "No such page", startedTs: 1400 })]);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").dataset.status).toBe("error");
+    expect(screen.getByTestId("call-step").textContent).toContain("Failed");
   });
 
   it("says the assistant is thinking before a turn has a step to show", () => {
@@ -247,21 +259,41 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.queryByTestId("call-step")).toBeNull();
   });
 
-  it("folds a finished turn's many steps into one line that opens on a click", () => {
+  it("leaves one line for finished work: the step itself, or a summary that opens on a click", () => {
     useEventStore.setState({ voiceState: "listening" });
     const rows = [1, 2, 3, 4].map((n) => step(`t${n}`, { detail: "search_web", args: { query: `query ${n}` }, startedTs: 1000 + n * 500, durationMs: 400 }));
-    useHomeStore.setState({
-      transcript: [
-        { id: "u1", who: "user", text: "Look it up.", ts: 900 },
-        steps("s1", 1000, rows),
-        { id: "a1", who: "assistant", text: "Here is what I found.", ts: 4000 },
-      ],
+    const finished = (count: number) => act(() => {
+      useHomeStore.setState({
+        transcript: [
+          { id: "u1", who: "user", text: "Look it up.", ts: 900 },
+          steps("s1", 1000, rows.slice(0, count)),
+          { id: "a1", who: "assistant", text: "Here is what I found.", ts: 4000 },
+        ],
+      });
     });
-    render(<CallWindow />);
+    const { rerender } = render(<CallWindow />);
+
+    // One step is its own line.
+    finished(1);
+    rerender(<CallWindow />);
+    expect(screen.getAllByTestId("call-step")).toHaveLength(1);
+    expect(screen.getByTestId("call-step").dataset.status).toBe("done");
+    expect(screen.queryByTestId("call-activity-toggle")).toBeNull();
+
+    // Several steps are one line that counts them.
+    finished(2);
+    rerender(<CallWindow />);
     expect(screen.queryByTestId("call-step")).toBeNull();
+    expect(screen.getByTestId("call-activity-toggle").textContent).toContain("2 steps");
+
+    finished(4);
+    rerender(<CallWindow />);
+    expect(screen.queryByTestId("call-step")).toBeNull();
+    expect(screen.getByTestId("call-activity").children).toHaveLength(1);
     const toggle = screen.getByTestId("call-activity-toggle");
     expect(toggle.textContent).toContain("4 steps");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // Whoever wants to read them opens the line.
     fireEvent.click(toggle);
     expect(screen.getAllByTestId("call-step")).toHaveLength(4);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -269,84 +301,123 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.queryByTestId("call-step")).toBeNull();
   });
 
-  it("keeps the newest steps of a running turn in view and folds the earlier ones", () => {
-    useEventStore.setState({ voiceState: "thinking" });
-    const rows = [1, 2, 3, 4, 5].map((n) => step(`t${n}`, {
-      detail: "search_web", args: { query: `query ${n}` }, startedTs: 1000 + n * 500,
-      ...(n === 5 ? { status: "active" as const, durationMs: undefined } : {}),
-    }));
-    useHomeStore.setState({
-      transcript: [{ id: "u1", who: "user", text: "Look it up.", ts: 900 }, steps("s1", 1000, rows, true)],
-    });
-    render(<CallWindow />);
-    expect(screen.getAllByTestId("call-step").map((row) => row.textContent)).toEqual([
-      expect.stringContaining("query 3"), expect.stringContaining("query 4"), expect.stringContaining("query 5"),
-    ]);
-    expect(screen.getByTestId("call-activity-toggle").textContent).toContain("2 earlier steps");
-    fireEvent.click(screen.getByTestId("call-activity-toggle"));
-    expect(screen.getAllByTestId("call-step")).toHaveLength(5);
-  });
-
-  it("lights the rim with the microphone while the call listens, and not while it is muted or answering", async () => {
+  it("draws the call's state on the rim: a meter of the voice, a running light, a breath, a red line", async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
     vi.stubGlobal("cancelAnimationFrame", () => undefined);
     let now = performance.now();
-    const frame = () => {
-      now += 16;
-      const due = frames.splice(0);
-      for (const callback of due) callback(now);
-    };
+    /** Run animation frames; `level` is what the microphone hears meanwhile. */
+    const run = (count: number, level?: number) => act(() => {
+      for (let i = 0; i < count; i++) {
+        now += 16;
+        if (level !== undefined) setVoiceInputLevel(level, "native", now);
+        for (const callback of frames.splice(0)) callback(now);
+      }
+    });
+    /** How much of each half of the rim the meter lights, in percent of the rim. */
+    const reach = () => Number((rim.querySelector('[data-rim="meter"]')?.getAttribute("stroke-dasharray") ?? "0").split(" ")[0]);
+    const shown = (name: string) => Number(rim.querySelector(`[data-rim="${name}"]`)?.getAttribute("opacity") ?? "0");
+
     useEventStore.setState({ voiceState: "listening" });
     const { rerender } = render(<CallWindow />);
-    const rim = screen.getByTestId("call-level");
-    // Listening and hearing nothing: the faint line of an open microphone.
-    expect(rim.dataset.mic).toBe("quiet");
-    act(() => {
-      for (let i = 0; i < 12; i++) {
-        setVoiceInputLevel(0.7, "native", now + 16);
-        frame();
-      }
-    });
-    expect(rim.dataset.mic).toBe("speaking");
-    const loud = Number(rim.style.getPropertyValue("--call-level"));
-    expect(loud).toBeGreaterThan(0.5);
-    // A quieter voice draws a lower level.
-    act(() => {
-      for (let i = 0; i < 60; i++) {
-        setVoiceInputLevel(0.12, "native", now + 16);
-        frame();
-      }
-    });
-    expect(rim.dataset.mic).toBe("speaking");
-    const soft = Number(rim.style.getPropertyValue("--call-level"));
-    expect(soft).toBeGreaterThan(0);
-    expect(soft).toBeLessThan(loud);
-    // Silence: the line stays, the level goes.
-    act(() => {
-      for (let i = 0; i < 120; i++) {
-        setVoiceInputLevel(0, "native", now + 16);
-        frame();
-      }
-    });
-    expect(rim.dataset.mic).toBe("quiet");
-    expect(Number(rim.style.getPropertyValue("--call-level"))).toBe(0);
+    const rim = screen.getByTestId("call-rim");
+    expect(rim.dataset.mode).toBe("listening");
+    // The rim is a closed path round the card, starting in the middle of the top edge.
+    expect(rim.querySelector('[data-rim="base"]')?.getAttribute("d")).toMatch(/^M 300 /);
 
-    // The assistant answers: the rim is not about the person now.
+    // Listening and hearing nothing: the faint line of an open microphone, no meter.
+    run(40, 0);
+    expect(rim.dataset.mic).toBe("quiet");
+    expect(shown("base")).toBeGreaterThan(0.1);
+    expect(shown("meter")).toBe(0);
+
+    // How far the light reaches is how loud the voice is.
+    run(40, 0.3);
+    expect(rim.dataset.mic).toBe("speaking");
+    const quiet = reach();
+    run(40, 0.55);
+    const normal = reach();
+    run(40, 0.9);
+    const loud = reach();
+    expect(quiet).toBeGreaterThan(5);
+    expect(normal).toBeGreaterThan(quiet + 8);
+    expect(loud).toBeGreaterThan(normal + 8);
+    expect(loud).toBeLessThanOrEqual(50);
+    expect(shown("meter")).toBeGreaterThan(0.9);
+
+    // Silence: the meter sinks back to nothing.
+    run(140, 0);
+    expect(rim.dataset.mic).toBe("quiet");
+    expect(reach()).toBeLessThan(0.5);
+    expect(shown("meter")).toBe(0);
+
+    // Thinking: a light runs round the card, and keeps moving.
+    act(() => useEventStore.setState({ voiceState: "thinking" }));
+    rerender(<CallWindow />);
+    expect(rim.dataset.mode).toBe("thinking");
+    run(40);
+    expect(rim.dataset.mic).toBeUndefined();
+    expect(shown("comet")).toBeGreaterThan(0.9);
+    const head = rim.querySelector('[data-rim="comet"] path[data-head="true"]');
+    const before = head?.getAttribute("stroke-dashoffset");
+    run(10);
+    expect(head?.getAttribute("stroke-dashoffset")).not.toBe(before);
+
+    // Answering: the light goes, the whole rim breathes.
     act(() => useEventStore.setState({ voiceState: "speaking" }));
     rerender(<CallWindow />);
-    expect(rim.dataset.mic).toBeUndefined();
+    expect(rim.dataset.mode).toBe("speaking");
+    run(80);
+    expect(shown("comet")).toBe(0);
+    expect(shown("pulse")).toBeGreaterThan(0.2);
+
+    // A muted microphone hears nobody: a still line in the fault colour, no meter.
     act(() => useEventStore.setState({ voiceState: "listening" }));
     rerender(<CallWindow />);
-    expect(rim.dataset.mic).toBe("quiet");
-    // A muted microphone hears nobody.
     fireEvent.click(screen.getByTestId("call-mute"));
     await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("true"));
+    expect(rim.dataset.mode).toBe("muted");
+    run(120, 0.9);
     expect(rim.dataset.mic).toBeUndefined();
-    // Back on, and the rim is back: the switch is shared by every test here.
+    expect(shown("meter")).toBe(0);
+    expect(shown("pulse")).toBe(0);
+    expect(shown("base")).toBeGreaterThan(0.4);
+    // A rim that stands still asks for no more frames.
+    expect(frames).toHaveLength(0);
+
+    // Back on, and the meter is back: the switch is shared by every test here.
     fireEvent.click(screen.getByTestId("call-mute"));
     await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("false"));
-    expect(rim.dataset.mic).toBe("quiet");
+    expect(rim.dataset.mode).toBe("listening");
+    run(40, 0.6);
+    expect(rim.dataset.mic).toBe("speaking");
+  });
+
+  it("runs the rim's light in grey while the call connects, and puts it out when the call is over", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    let now = performance.now();
+    const run = (count: number) => act(() => {
+      for (let i = 0; i < count; i++) {
+        now += 16;
+        for (const callback of frames.splice(0)) callback(now);
+      }
+    });
+    useEventStore.setState({ voiceState: "connecting" });
+    const { rerender } = render(<CallWindow />);
+    const rim = screen.getByTestId("call-rim");
+    expect(rim.dataset.mode).toBe("connecting");
+    run(40);
+    expect(Number(rim.querySelector('[data-rim="comet"]')?.getAttribute("opacity"))).toBeGreaterThan(0.9);
+
+    act(() => useEventStore.setState({ voiceState: "idle" }));
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").dataset.state).toBe("ended");
+    expect(rim.dataset.mode).toBe("off");
+    run(200);
+    expect(Number(rim.querySelector('[data-rim="comet"]')?.getAttribute("opacity"))).toBe(0);
+    expect(frames).toHaveLength(0);
   });
 
   it("says in its own words when the chosen provider refused and the call went on another way", () => {

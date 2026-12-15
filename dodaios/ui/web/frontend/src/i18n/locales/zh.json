@@ -1175,10 +1175,7 @@
       "unmute": "打开麦克风",
       "step_failed": "失败",
       "step_denied": "未批准",
-      "steps_one": "{count} 个步骤",
-      "steps_other": "{count} 个步骤",
-      "steps_earlier_one": "更早的 {count} 个步骤",
-      "steps_earlier_other": "更早的 {count} 个步骤",
+      "steps": "{count} 个步骤",
       "steps_show": "显示步骤",
       "steps_hide": "隐藏步骤"
     },

@@ -1175,10 +1175,7 @@
       "unmute": "Turn the microphone on",
       "step_failed": "Failed",
       "step_denied": "Not approved",
-      "steps_one": "{count} step",
-      "steps_other": "{count} steps",
-      "steps_earlier_one": "{count} earlier step",
-      "steps_earlier_other": "{count} earlier steps",
+      "steps": "{count} steps",
       "steps_show": "Show the steps",
       "steps_hide": "Hide the steps"
     },
