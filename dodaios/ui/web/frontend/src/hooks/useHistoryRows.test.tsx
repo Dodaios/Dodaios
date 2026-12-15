@@ -1,0 +1,63 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { useRef } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { completeChatHistory } from "@/lib/completeChatHistory";
+import { useHistoryRows } from "./useHistoryRows";
+
+function List({ total, id, opening = false, atEnd = true }: { total: number; id: string; opening?: boolean; atEnd?: boolean }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const items = Array.from({ length: total }, (_, index) => id + index);
+  const { shown, pending } = useHistoryRows(items, id, opening, ref, atEnd);
+  return <div ref={ref} data-history-pending={pending || undefined}>
+    {shown.map(text => <span key={text}>{text}</span>)}
+  </div>;
+}
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("paints the newest rows immediately and restores the entire conversation between frames", () => {
+  const view = render(<List total={6} id="a" opening />);
+  view.rerender(<List total={150} id="a" />);
+  expect(screen.queryByText("a0")).toBeNull();
+  expect(screen.getByText("a149")).toBeTruthy();
+  for (let i = 0; i < 10; i++) act(() => vi.advanceTimersToNextFrame());
+  expect(screen.getByText("a0")).toBeTruthy();
+  expect(view.container.querySelector("[data-history-pending]")).toBeNull();
+  view.rerender(<List total={151} id="a" />);
+  expect(screen.getByText("a0")).toBeTruthy();
+});
+
+it("makes pending rows reachable synchronously and drops scheduled work on a switch", () => {
+  const view = render(<List total={250} id="a" />);
+  act(() => vi.advanceTimersToNextFrame());
+  view.rerender(<List total={300} id="b" />);
+  expect(screen.queryByText("b0")).toBeNull();
+  act(() => completeChatHistory());
+  expect(screen.getByText("b0")).toBeTruthy();
+  expect(screen.queryByText("a249")).toBeNull();
+  act(() => vi.advanceTimersToNextFrame());
+  expect(screen.getByText("b0")).toBeTruthy();
+});
+
+it("preserves the detached reader's position during repeated prepends", () => {
+  const view = render(<div data-radix-scroll-area-viewport><List total={400} id="a" atEnd={false} /></div>);
+  const viewport = view.container.firstElementChild as HTMLElement;
+  viewport.scrollTop = 90;
+  const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const index = this.tagName === "SPAN" ? Array.from(this.parentElement!.children).indexOf(this) : 0;
+    return { top: index * 10 } as DOMRect;
+  });
+  try {
+    act(() => vi.advanceTimersToNextFrame());
+    expect(viewport.scrollTop).toBe(290);
+    viewport.scrollTop -= 50;
+    act(() => vi.advanceTimersToNextFrame());
+    expect(viewport.scrollTop).toBe(440);
+  } finally {
+    rect.mockRestore();
+  }
+});

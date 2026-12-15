@@ -424,7 +424,7 @@ async def _sync_cli_title(
         return
     store = getattr(handle.control_service, "store", None)
     set_cli = getattr(store, "set_cli_title", None)
-    if callable(set_cli) and not set_cli(session.session_id, named):
+    if callable(set_cli) and not await asyncio.to_thread(set_cli, session.session_id, named):
         return
     kept_title[0] = named
     clear_title_settled(str(session.session_id))
@@ -458,7 +458,7 @@ def _schedule_late_cli_title(
             title = await asyncio.to_thread(
                 _cli_title.read_session_title_now, agent, vendor_session, account_id
             )
-            if title and store.set_cli_title(session_id, title):
+            if title and await asyncio.to_thread(store.set_cli_title, session_id, title):
                 updated = True
                 await emit(
                     session_id,

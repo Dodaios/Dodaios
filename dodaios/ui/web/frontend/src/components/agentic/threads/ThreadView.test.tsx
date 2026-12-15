@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useEventStore } from "@/store/events";
@@ -678,10 +679,22 @@ describe("ThreadView", () => {
       return new Promise<Response>((resolve) => replies.set(url.searchParams.get("thread_id") ?? "", resolve));
     });
     useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: parent.session_id } });
-    useThreadChatStore.setState({ catalog, activeSessionId: parent.session_id, activeSession: parent, sessions: [parent] });
+    const recent = reduceEvents(EMPTY_TIMELINE, [
+      { seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "Opening excerpt" } },
+      { seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "preview" } },
+      { seq: 3, ts_ms: 1100, kind: "turn_finished", payload: { turn_id: "preview", status: "done" } },
+    ]).items;
+    useThreadChatStore.setState({
+      catalog, activeSessionId: parent.session_id, activeSession: parent, sessions: [parent],
+      opening: true, recent, timeline: EMPTY_TIMELINE,
+    });
     render(<ThreadView onScreen />);
     const store = useThreadChatStore.getState();
+    await waitFor(() => expect(requests).toContain("?summary=true"));
+    expect(screen.getByTestId("thread-user-message").textContent).toContain("Opening excerpt");
+    expect(useThreadSubagentsStore.getState().rows).toHaveLength(0);
     act(() => {
+      useThreadChatStore.setState({ opening: false, recent: undefined });
       store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "Parent request" } });
       store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t" } });
       for (const [index, id] of ["one", "two"].entries()) {

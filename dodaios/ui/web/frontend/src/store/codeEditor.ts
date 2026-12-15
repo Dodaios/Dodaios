@@ -426,7 +426,7 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => ({
     const preview = options.preview ?? true;
     const fileKey = fileKeyOf(workspaceId, path);
     // Start reading the file and warming Monaco in parallel with React mounting the editor stage.
-    prefetchWorkspaceFile(workspaceId, path, { withHead: mode === "diff" });
+    prefetchWorkspaceFile(workspaceId, path, { opening: true, base: mode === "diff" ? options.base : undefined });
     bringForward();
     set((state) => {
       // The group that takes the file: the one named, the one to the right of

@@ -35,6 +35,8 @@ function AttachmentPicture({
   onBroken,
   mediaClassName,
   fillWidth = false,
+  opened,
+  setOpened,
 }: {
   src: string;
   name: string;
@@ -43,10 +45,12 @@ function AttachmentPicture({
   mediaClassName: string;
   /** The card look gives the picture a fixed square; the thumbnail look lets it keep its width. */
   fillWidth?: boolean;
+  opened: string | null;
+  setOpened: (url: string | null) => void;
 }) {
   const t = useT();
   return (
-    <Dialog.Root>
+    <Dialog.Root open={opened === src} onOpenChange={open => setOpened(open ? src : null)}>
       <Dialog.Trigger asChild>
         <button
           type="button"
@@ -67,7 +71,7 @@ function AttachmentPicture({
               </span>
             </>
           ) : (
-            <img src={src} alt="" onError={onBroken} className={mediaClassName} />
+            <img src={src} alt="" decoding="async" onError={onBroken} className={mediaClassName} />
           )}
         </button>
       </Dialog.Trigger>
@@ -122,18 +126,21 @@ export function ChatAttachmentStrip({
   look?: "card" | "thumbnail";
 }) {
   const t = useT();
-  // A picture that failed to load (an older backend, a file swept since)
-  // falls back to the file's icon instead of an empty frame.
+  // The upload can finish while the person is inspecting a local picture.
+  // Its object URL stays the same even if the server renames the file.
+  const [opened, setOpened] = useState<string | null>(null);
+  // Scope failures to a URL so a later picture with the same name can load.
   const [broken, setBroken] = useState<Record<string, boolean>>({});
+  const viewer = { opened, setOpened };
   if (attachments.length === 0 && pending.length === 0 && analyzing === 0) return null;
   if (look === "thumbnail") {
     return (
       <div data-testid="chat-attachments" className="flex max-h-40 shrink-0 flex-wrap items-center gap-2 overflow-y-auto scrollbar-jarvis">
         {attachments.map((item) => {
           const media = attachmentMedia(item);
-          const preview = media && !broken[item.name] ? previews[item.name] : undefined;
+          const preview = media && !broken[previews[item.name]] ? previews[item.name] : undefined;
           const Icon = media === "video" ? Film : item.kind === "image" ? ImageIcon : FileText;
-          const markBroken = () => setBroken((prev) => ({ ...prev, [item.name]: true }));
+          const markBroken = () => setBroken((prev) => ({ ...prev, [previews[item.name]]: true }));
           return (
             <span
               key={item.name}
@@ -147,6 +154,7 @@ export function ChatAttachmentStrip({
             >
               {preview && media ? (
                 <AttachmentPicture
+                  {...viewer}
                   src={preview}
                   name={item.name}
                   media={media}
@@ -189,23 +197,14 @@ export function ChatAttachmentStrip({
             >
               {preview && item.media ? (
                 <>
-                  {item.media === "video" ? (
-                    <video
-                      src={preview}
-                      muted
-                      playsInline
-                      preload="metadata"
-                      onError={markBroken}
-                      className="h-full w-auto max-w-[10rem] object-cover opacity-85"
-                    />
-                  ) : (
-                    <img
-                      src={preview}
-                      alt=""
-                      onError={markBroken}
-                      className="h-full min-w-[4rem] w-auto max-w-[10rem] object-cover opacity-85"
-                    />
-                  )}
+                  <AttachmentPicture
+                    {...viewer}
+                    src={preview}
+                    name={item.name}
+                    media={item.media}
+                    onBroken={markBroken}
+                    mediaClassName={cn("h-full w-auto max-w-[10rem] object-cover opacity-85", item.media === "image" && "min-w-[4rem]")}
+                  />
                   <span
                     aria-hidden
                     className="pointer-events-none absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white"
@@ -254,9 +253,9 @@ export function ChatAttachmentStrip({
       {attachments.map((item) => {
         const read = item.described_by !== "none" && item.detail.length > 0;
         const media = attachmentMedia(item);
-        const preview = media && !broken[item.name] ? previews[item.name] : undefined;
+        const preview = media && !broken[previews[item.name]] ? previews[item.name] : undefined;
         const Icon = media === "video" ? Film : item.kind === "image" ? ImageIcon : FileText;
-        const markBroken = () => setBroken((prev) => ({ ...prev, [item.name]: true }));
+        const markBroken = () => setBroken((prev) => ({ ...prev, [previews[item.name]]: true }));
         return (
           <span
             key={item.name}
@@ -280,6 +279,7 @@ export function ChatAttachmentStrip({
             >
               {preview && media ? (
                 <AttachmentPicture
+                  {...viewer}
                   src={preview}
                   name={item.name}
                   media={media}
@@ -346,23 +346,15 @@ export function ChatAttachmentStrip({
               )}
             >
               {preview && item.media ? (
-                item.media === "video" ? (
-                  <video
-                    src={preview}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    onError={markBroken}
-                    className="h-full w-full object-cover opacity-85"
-                  />
-                ) : (
-                  <img
-                    src={preview}
-                    alt=""
-                    onError={markBroken}
-                    className="h-full w-full object-cover opacity-85"
-                  />
-                )
+                <AttachmentPicture
+                  {...viewer}
+                  src={preview}
+                  name={item.name}
+                  media={item.media}
+                  onBroken={markBroken}
+                  mediaClassName="h-full w-full object-cover opacity-85"
+                  fillWidth
+                />
               ) : (
                 <Icon className="h-4 w-4" aria-hidden />
               )}

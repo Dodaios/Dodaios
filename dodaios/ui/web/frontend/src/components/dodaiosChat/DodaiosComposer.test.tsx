@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_TIMELINE, type Timeline } from "@/components/agentchat/reduce";
-import { clearSentPreviews, sentPreviewFor } from "@/components/agentchat/sentPreviews";
+import { clearSentPreviews, pendingPreviewFor } from "@/components/agentchat/sentPreviews";
 import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -221,7 +221,8 @@ describe("DodaiosComposer", () => {
     await act(async () => {
       fireEvent.click(sendBtn);
     });
-    expect(sentPreviewFor("20261211-182300-screenshot.png")).toBe("blob:instant-shot");
+    const sent = vi.mocked(useAgentChatStore.getState().send).mock.calls[0]?.[1]?.[0];
+    expect(sent && pendingPreviewFor(sent)).toBe("blob:instant-shot");
   });
 
   it("cancels an in-flight screenshot drop when the user removes its pending preview", async () => {

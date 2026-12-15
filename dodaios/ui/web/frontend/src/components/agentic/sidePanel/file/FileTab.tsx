@@ -30,7 +30,7 @@ import { openLocalPath } from "@/lib/openLocalPath";
 import { cn } from "@/lib/utils";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { absoluteFilePath, useSideFileStore, type SideFile } from "@/store/sideFile";
-import { editHunks, expandFullFileHunks } from "./editHunks";
+import { editHunks, expandFullFileHunks, fileEditHunks } from "./editHunks";
 import { discardDraft } from "./fileDrafts";
 import type { SavedFile } from "./FileEditor";
 
@@ -147,15 +147,18 @@ export function FileTab() {
   const workspacePath = panelWorkspace?.path ?? activeWorkspacePath;
   const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
   const [editTarget, setEditTarget] = useState<{ nonce: number; line: number; focusSeq: number } | null>(null);
-  const [reload, setReload] = useState(0);
+  const [reloadRequest, setReloadRequest] = useState<{ nonce: number; workspaceId: string | null; count: number } | null>(null);
+  const reload = reloadRequest?.nonce === nonce && reloadRequest.workspaceId === workspaceId
+    ? reloadRequest.count : 0;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const scrolledKeyRef = useRef<string | null>(null);
 
   const requested = file ? absoluteFilePath(file.path, file.folder) : "";
-  const loadKey = JSON.stringify([nonce, workspaceId, reload]);
+  const [saveCount, setSaveCount] = useState(0);
+  const loadKey = JSON.stringify([nonce, workspaceId, reload, saveCount]);
   const syncCached = useMemo(
     () => peekCachedSideResult(workspaceId, workspacePath, file, requested, reload),
-    [workspaceId, workspacePath, file, requested, reload],
+    [workspaceId, workspacePath, file, requested, reload, saveCount],
   );
   const [result, setResult] = useState<{ key: string; loaded: Loaded; absolute: string; gitDiff: FileDiff | null } | null>(null);
   const activeResult = result?.key === loadKey ? result : null;
@@ -224,10 +227,7 @@ export function FileTab() {
       (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
     );
     // If hover-prefetch just loaded fresh text + diff within 1.5s, zero network requests are needed.
-    if (!force && syncCached?.textFresh && syncCached.diffFresh) {
-      finishText(syncCached.loaded, syncCached.absolute, syncCached.gitDiff);
-      return;
-    }
+    if (!force && syncCached?.textFresh && syncCached.diffFresh) return;
 
     const loadGranted = async (granted: OpenedPath, resolvedAbsolute: string) => {
       if (cancelled) return;
@@ -240,12 +240,12 @@ export function FileTab() {
         finishText({ state: "media", kind: media, path: granted.path }, resolvedAbsolute, null);
         return;
       }
-      // Stream git diff in parallel WITHOUT blocking the editor on git subprocesses!
-      if (shouldLookupGitDiff) {
-        void loadGitDiffCached(workspaceId, granted.path, resolvedAbsolute, file, { force }).then(finishDiff);
-      }
-      const text = await loadTextFileCached(workspaceId, granted.path, { force });
-      finishText(loadedFromTextFile(granted.path, text), resolvedAbsolute);
+      // Let the visible text take the first free connection. A patch can arrive later.
+      const reading = loadTextFileCached(workspaceId, granted.path, { force });
+      const patch = shouldLookupGitDiff
+        ? loadGitDiffCached(workspaceId, granted.path, resolvedAbsolute, file, { force }) : null;
+      finishText(loadedFromTextFile(granted.path, await reading), resolvedAbsolute);
+      if (patch) void patch.then(finishDiff);
     };
 
     void (async () => {
@@ -259,12 +259,14 @@ export function FileTab() {
           finishText({ state: "media", kind: media, path: fastRelative }, requested, null);
           return;
         }
-        if (shouldLookupGitDiff) {
-          void loadGitDiffCached(workspaceId, fastRelative, requested, file, { force }).then(finishDiff);
-        }
+        const reading = loadTextFileCached(workspaceId, fastRelative, { force });
+        // Start both reads immediately. Only publish the diff of the path
+        // whose text actually opened, even if a failed candidate finishes late.
+        const patch = shouldLookupGitDiff
+          ? loadGitDiffCached(workspaceId, fastRelative, requested, file, { force }) : null;
         try {
-          const text = await loadTextFileCached(workspaceId, fastRelative, { force });
-          finishText(loadedFromTextFile(fastRelative, text), requested);
+          finishText(loadedFromTextFile(fastRelative, await reading), requested);
+          if (patch) void patch.then(finishDiff);
           return;
         } catch {
           // Could be a directory, renamed/moved file, or deleted file: fall through to full resolution.
@@ -303,12 +305,13 @@ export function FileTab() {
         binary: false,
         too_large: false,
       });
+    } else {
+      return; // A save finished while another file was still opening.
     }
-    setResult((current) => {
-      const base = current?.key === loadKey ? current : (syncCached ? { key: loadKey, loaded: syncCached.loaded, absolute: syncCached.absolute, gitDiff: syncCached.gitDiff } : null);
-      if (!base || base.loaded.state !== "ready") return current;
-      return { ...base, loaded: { ...base.loaded, ...done } };
-    });
+    // Restart the read effect on the saved version. Its new key rejects old
+    // responses and its fresh text is ready while the new diff is in flight.
+    setReloadRequest(null);
+    setSaveCount((count) => count + 1);
   };
   // Reading the disk again drops the unsaved text and forces a fresh disk + git read.
   const readAgain = () => {
@@ -318,7 +321,7 @@ export function FileTab() {
     } else if (workspaceId && requested) {
       invalidateFileCache(workspaceId, requested, requested);
     }
-    setReload((value) => value + 1);
+    setReloadRequest({ nonce, workspaceId, count: reload + 1 });
   };
 
   const hasToolDiff = Boolean(file?.diff?.length);
@@ -384,18 +387,21 @@ export function FileTab() {
       }
     : undefined;
   const gitDisplayHunks = useMemo(
-    () => (useGitDiff && gitDiff ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks) : null),
-    [useGitDiff, gitDiff, readyText],
+    () => (shown === "change" && useGitDiff && gitDiff
+      ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks)
+      : null),
+    [shown, useGitDiff, gitDiff, readyText],
   );
-  const toolRawHunks = useMemo(
+  const toolEdits = useMemo(
     () => (!useGitDiff && sameFile && readyText !== null && changes.length
-      ? changes.flatMap((change) => editHunks(change, readyText))
+      ? fileEditHunks(changes, readyText)
       : null),
     [useGitDiff, sameFile, readyText, changes],
   );
+  const toolRawHunks = useMemo(() => toolEdits?.flat() ?? null, [toolEdits]);
   const toolFullHunks = useMemo(
-    () => (toolRawHunks && readyText !== null ? expandFullFileHunks(toolRawHunks, readyText) : null),
-    [toolRawHunks, readyText],
+    () => (shown === "change" && toolRawHunks && readyText !== null ? expandFullFileHunks(toolRawHunks, readyText) : null),
+    [shown, toolRawHunks, readyText],
   );
   const editorDiffHunks = useGitDiff ? (gitDiff?.hunks ?? null) : toolRawHunks;
   const toolExpanded = Boolean(toolFullHunks && toolFullHunks.length === 1 && toolFullHunks[0].header === "");
@@ -471,7 +477,12 @@ export function FileTab() {
           switching files or flipping File/Change swaps models in ~0.2 ms with zero teardown. */}
       {persistentEditor && (
         <div className={cn("h-full w-full", !showLiveEditor && "hidden")}>
-          <Suspense fallback={<div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>}>
+          <Suspense fallback={
+            <pre data-testid="side-file-preview" aria-busy="true" aria-label={t("ide_side_panel.file.loading")}
+              className="h-full overflow-auto whitespace-pre px-3 py-2 font-mono text-xs text-foreground">
+              {persistentEditor.text}
+            </pre>
+          }>
             <FileEditor
               workspaceId={persistentEditor.workspaceId}
               path={persistentEditor.path}
@@ -510,7 +521,7 @@ export function FileTab() {
                 {/* One edit names one file; a patch over several names each above its lines. */}
                 {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
                 <DiffView
-                  hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)}
+                  hunks={toolEdits?.[index] ?? editHunks(change, null)}
                   review={sameFile ? reviewConfig : buildReviewConfig(absoluteFilePath(change.path, file.folder), change.path)}
                   onEditLine={sameFile ? handleEditLine : undefined}
                 />
