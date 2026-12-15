@@ -28,8 +28,15 @@ export const ROW_HOVER_SHOWN = cn(
   "focus-within:w-auto focus-within:pr-1 focus-within:opacity-100",
   "[@media(hover:none)]:w-auto [@media(hover:none)]:pr-1 [@media(hover:none)]:opacity-100",
 );
-/** A project row's actions, likewise folded away until its row is hovered or focused. */
-export const PROJECT_ACTIONS_SHOWN = "w-0 group-hover:w-auto group-focus-within:w-auto [@media(hover:none)]:w-auto";
+/** A project row's actions, likewise folded away until its row is hovered or one of them is focused. */
+export const PROJECT_ACTIONS_SHOWN = "w-0 group-hover:w-auto focus-within:w-auto [@media(hover:none)]:w-auto";
+/**
+ * A shut folder says what its threads need in a word. While the folder's
+ * actions show, the word gives them its place and a dot of its colour stays,
+ * so the folder's name is never squeezed out of its own row.
+ */
+export const FOLDER_LABEL = "group-hover:hidden [@media(hover:none)]:hidden";
+export const FOLDER_DOT = "hidden group-hover:block [@media(hover:none)]:block";
 /** The status mark gives its place to the actions while the row is hovered. */
 export const ROW_HOVER_HIDDEN = "group-hover/thread:hidden [@media(hover:none)]:hidden";
 
@@ -45,11 +52,11 @@ export const STATUS_LABEL = "h-[18px] shrink-0 rounded-full px-1.5";
  * A state written out at a row's end. It keeps its width, so a long title
  * gives way to it; `title` is the full sentence behind the short word.
  */
-export function StatusLabel({ tone, text, title, status }: {
-  tone: StatusTone; text: string; title?: string; status?: string;
+export function StatusLabel({ tone, text, title, status, className }: {
+  tone: StatusTone; text: string; title?: string; status?: string; className?: string;
 }) {
   return <span data-status={status} data-tone={tone} title={title ?? text}
-    className={cn(badgeVariants({ variant: STATUS_TONE[tone] }), STATUS_LABEL)}>
+    className={cn(badgeVariants({ variant: STATUS_TONE[tone] }), STATUS_LABEL, className)}>
     {text}
   </span>;
 }
@@ -71,14 +78,24 @@ const ROW_STATE: Record<Exclude<ThreadRowState, "running" | "idle">, { tone: Sta
  * failed or has news says so. Plain work keeps the spinner, which needs no
  * word; a thread at rest shows nothing.
  */
-export function StatusMark({ status }: { status: ThreadRowState }) {
+export function StatusMark({ status, className }: { status: ThreadRowState; className?: string }) {
   const t = useT();
   if (status === "idle") return null;
   if (status === "running") {
     return <Loader2 role="img" aria-label={t("ide_threads.sub_status_running")} data-status="running" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />;
   }
   const look = ROW_STATE[status];
-  return <StatusLabel tone={look.tone} text={t(look.text)} title={t(look.title)} status={status} />;
+  return <StatusLabel tone={look.tone} text={t(look.text)} title={t(look.title)} status={status} className={className} />;
+}
+
+const DOT_TONE: Record<StatusTone, string> = { ask: "bg-warning", failed: "bg-destructive", quiet: "bg-muted-foreground", news: "bg-accent" };
+
+/** The same state as a dot of its colour, for a place too narrow for the word; the word is its name. */
+export function StatusDot({ status, className }: { status: Exclude<ThreadRowState, "running" | "idle">; className?: string }) {
+  const t = useT();
+  const look = ROW_STATE[status];
+  return <span role="img" aria-label={t(look.text)} title={t(look.title)} data-status-dot={status}
+    className={cn("h-2 w-2 shrink-0 rounded-full", DOT_TONE[look.tone], className)} />;
 }
 
 /** A quiet heading over a group of rows, with its own small actions on the right. The space above it is what sets the group apart. */

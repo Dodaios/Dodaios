@@ -264,6 +264,12 @@ it("writes out at a row's end what the thread needs, waits for or brings, and ke
   fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
   const header = screen.getByTestId("thread-project-header-p1");
   expect(header.querySelector("[data-status]")?.textContent).toBe("Needs answer");
+  // While the folder's actions show, the word gives them its place and a dot of its colour stays: the name keeps its room.
+  expect(header.querySelector("[data-status]")?.className).toContain("group-hover:hidden");
+  const dot = within(header).getByRole("img", { name: "Needs answer" });
+  expect(dot.className).toContain("hidden group-hover:block");
+  // The actions unfold on hover or when one of them is focused, not because the folder's own button holds the focus.
+  expect(screen.getByTestId("thread-new-p1").parentElement?.className).not.toContain("group-focus-within:w-auto");
   // Only threads that work on their own count as working.
   expect(within(header).getByLabelText("2 working")).toBeTruthy();
 });
