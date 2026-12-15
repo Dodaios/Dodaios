@@ -3,7 +3,7 @@ export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
-import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
+import { adoptListedConversation, applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/heldFiles";
@@ -897,7 +897,7 @@ export function createAgentChatStore(
               ? shared.find((row) => row.session_id === sid) : undefined;
             if (opening) return { sessions: shared, activeSession: opening, draft: draftFromSession(opening) };
             const active = state.activeSession && state.activeSession.session_id === sid
-              ? align(state.activeSession)
+              ? align(adoptListedConversation(state.activeSession, shared.find((row) => row.session_id === sid)))
               : state.activeSession;
             if (shared === state.sessions && active === state.activeSession) return state;
             return { sessions: shared, activeSession: active };

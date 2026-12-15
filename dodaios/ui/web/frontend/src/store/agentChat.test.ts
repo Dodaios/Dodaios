@@ -604,6 +604,35 @@ it("unchanged session refreshes preserve list identity, while title/account chan
   }
 });
 
+it("takes the coding CLI's conversation id from the list onto the open thread after its first turn", async () => {
+  const created = { ...session("s1", "agent"), vendor_session: null, updated_ms: 2 };
+  stubFetch([{ ...created, vendor_session: "cli-conv-1", updated_ms: 50 }]);
+  try {
+    const store = createAgentChatStore("agent", "adopt-conversation");
+    store.setState({ activeSessionId: "s1", activeSession: created, sessions: [created], timeline: EMPTY_TIMELINE });
+    store.getState().ingest(chatEvent(1, "turn_started", { turn_id: "t1" }));
+    store.getState().ingest(chatEvent(2, "turn_finished", { turn_id: "t1", status: "done", duration_ms: 10 }));
+    await store.getState().loadSessions();
+    // Without the id the composer showed a fresh context handover as pending.
+    expect(store.getState().activeSession?.vendor_session).toBe("cli-conv-1");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a cleared conversation when a stale list row still names the old one", async () => {
+  const switched = { ...session("s1", "agent"), provider: "codex", vendor_session: null, updated_ms: 90 };
+  stubFetch([{ ...session("s1", "agent"), provider: "claude-api", vendor_session: "old-conv", updated_ms: 80 }]);
+  try {
+    const store = createAgentChatStore("agent", "stale-conversation");
+    store.setState({ activeSessionId: "s1", activeSession: switched, sessions: [switched], timeline: EMPTY_TIMELINE });
+    await store.getState().loadSessions();
+    expect(store.getState().activeSession?.vendor_session).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 /** A socket the test drives: it records where each one connected and lets the test send frames. */
 class ScriptedSocket {
   static all: ScriptedSocket[] = [];
