@@ -36,7 +36,7 @@ import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { DayLine, FOCUS_RING, FOLDER_DOT, FOLDER_LABEL, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusDot, StatusLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
 import { TeamThreadIcon } from "./ThreadStartIcons";
 import { ThreadTitleText } from "./ThreadTitleText";
-import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadRowState, threadTitle, threadWorktree, threadsByProject, useThreadChatStore, THREAD_ASKS } from "./threadModel";
+import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadRowState, threadTitle, threadWorktree, threadsByProject, useThreadChatStore, THREAD_ASKS, asksPerson } from "./threadModel";
 
 /**
  * Which project folders the person opened or shut by hand. A folder nobody
@@ -478,7 +478,7 @@ export function ThreadTree() {
     const dayLine = day && <DayLine label={day} />;
     const status = threadRowState(session, seen, openSessionId);
     // A thread that needs the person keeps its label on screen while the row's actions show.
-    const waiting = THREAD_ASKS.includes(status);
+    const waiting = asksPerson(status);
     // A card the running turn holds: its pull requests are read as those of a thread at work.
     const held = status === "question" || status === "approval";
     const mark = agentOf.get(session.provider);
@@ -657,7 +657,7 @@ export function ThreadTree() {
     // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
     const stateOf = (thread: AgentChatSession) => threadRowState(thread, seen, openSessionId);
-    const asks = (thread: AgentChatSession) => THREAD_ASKS.includes(stateOf(thread));
+    const asks = (thread: AgentChatSession) => asksPerson(stateOf(thread));
     // Keep requests visible even beyond the usual limit, without polling every older thread.
     const shown = showAll[project.id] ? inFolder : inFolder.filter((thread, index) =>
       index < FOLDED_COUNT || (reviewingHere && thread.session_id === reviewedId) || asks(thread));
@@ -741,7 +741,7 @@ export function ThreadTree() {
             ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
             : <Folder aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />}
           <span className="min-w-0 flex-1 truncate">{project.name}</span>
-          {asked && asked !== "running" && asked !== "idle" && <>
+          {asked && <>
             <StatusMark status={asked} className={FOLDER_LABEL} />
             <StatusDot status={asked} className={FOLDER_DOT} />
           </>}

@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react";
 import { badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
-import type { ThreadRowState } from "./threadModel";
+import type { ThreadAsk, ThreadRowState } from "./threadModel";
 
 /** The small parts every list of the thread tree is drawn from. */
 
@@ -40,11 +40,11 @@ export const FOLDER_DOT = "hidden group-hover:block [@media(hover:none)]:block";
 /** The status mark gives its place to the actions while the row is hovered. */
 export const ROW_HOVER_HIDDEN = "group-hover/thread:hidden [@media(hover:none)]:hidden";
 
-/** What a status label's colour says: the person is asked, a turn failed, the agent waits, or there is news. */
-export type StatusTone = "ask" | "failed" | "quiet" | "news";
+/** What a status label's colour says: the agent asks the person, or it has something ready for them to decide. */
+export type StatusTone = "ask" | "ready";
 
 /** The app's own badge washes, so a state reads here as it does on every other surface. */
-const STATUS_TONE = { ask: "warning", failed: "destructive", quiet: "secondary", news: "accent" } as const;
+const STATUS_TONE = { ask: "warning", ready: "success" } as const;
 /** A badge cut down to a list row: lower, rounder, and never squeezed by a long title. */
 export const STATUS_LABEL = "h-[18px] shrink-0 rounded-full px-1.5";
 
@@ -61,22 +61,20 @@ export function StatusLabel({ tone, text, title, status, className }: {
   </span>;
 }
 
-/** Each named state of a row: its colour, its word, and the sentence shown on hover. */
-const ROW_STATE: Record<Exclude<ThreadRowState, "running" | "idle">, { tone: StatusTone; text: string; title: string }> = {
+/** Each written state of a row: its colour, its word, and the sentence shown on hover. */
+const ROW_STATE: Record<ThreadAsk, { tone: StatusTone; text: string; title: string }> = {
   question: { tone: "ask", text: "ide_threads.row_state.question", title: "ide_threads.waiting_answer" },
   approval: { tone: "ask", text: "ide_threads.row_state.approval", title: "ide_threads.waiting_approval" },
-  plan: { tone: "ask", text: "ide_threads.row_state.plan", title: "ide_threads.row_state.plan_hint" },
+  plan: { tone: "ready", text: "ide_threads.row_state.plan", title: "ide_threads.row_state.plan_hint" },
   access: { tone: "ask", text: "ide_threads.row_state.access", title: "ide_threads.row_state.access_hint" },
-  failed: { tone: "failed", text: "ide_threads.row_state.failed", title: "ide_threads.row_state.failed_hint" },
-  waiting: { tone: "quiet", text: "ide_threads.row_state.waiting", title: "ide_threads.row_state.waiting_hint" },
-  unseen: { tone: "news", text: "ide_threads.row_state.unseen", title: "ide_threads.new_activity" },
 };
 
 /**
- * What stands at a row's end: the thread's state in a word. A thread that
- * needs the person says what it needs, in the warning colour; one that waits,
- * failed or has news says so. Plain work keeps the spinner, which needs no
- * word; a thread at rest shows nothing.
+ * What stands at a row's end. A word only where the thread waits for the
+ * person: a question, an approval or a sign-in in the warning colour, a plan
+ * to decide on in the colour of something ready. A thread that works keeps
+ * its spinner, whatever it is busy with; news since the last look is a dot;
+ * a thread at rest shows nothing.
  */
 export function StatusMark({ status, className }: { status: ThreadRowState; className?: string }) {
   const t = useT();
@@ -84,14 +82,17 @@ export function StatusMark({ status, className }: { status: ThreadRowState; clas
   if (status === "running") {
     return <Loader2 role="img" aria-label={t("ide_threads.sub_status_running")} data-status="running" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />;
   }
+  if (status === "unseen") {
+    return <span role="img" aria-label={t("ide_threads.new_activity")} title={t("ide_threads.new_activity")} data-status="unseen" className="h-2 w-2 shrink-0 rounded-full bg-accent" />;
+  }
   const look = ROW_STATE[status];
   return <StatusLabel tone={look.tone} text={t(look.text)} title={t(look.title)} status={status} className={className} />;
 }
 
-const DOT_TONE: Record<StatusTone, string> = { ask: "bg-warning", failed: "bg-destructive", quiet: "bg-muted-foreground", news: "bg-accent" };
+const DOT_TONE: Record<StatusTone, string> = { ask: "bg-warning", ready: "bg-success" };
 
 /** The same state as a dot of its colour, for a place too narrow for the word; the word is its name. */
-export function StatusDot({ status, className }: { status: Exclude<ThreadRowState, "running" | "idle">; className?: string }) {
+export function StatusDot({ status, className }: { status: ThreadAsk; className?: string }) {
   const t = useT();
   const look = ROW_STATE[status];
   return <span role="img" aria-label={t(look.text)} title={t(look.title)} data-status-dot={status}
