@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -219,6 +220,8 @@ async def test_duplicate_legacy_workspace_ids_do_not_overwrite_another_project(r
     assert len(restored.sessions) == len(registry.sessions) == 2
     assert {space.folder for space in registry.sessions} == {str(first), str(second)}
     assert {card["id"] for card in registry.state()["workspaces"]} == set(ids)
+    # The restore point is written right AFTER the reopen answers.
+    await asyncio.gather(*registry._after_restore)
     saved = resume_store.load()
     assert {space.session_id for space in saved.workspaces} == set(ids)
 

@@ -3090,6 +3090,26 @@ async def reorder_workspace_terminals(
     return {"ok": True, "workspace": session.to_dict(), "state": registry.state()}
 
 
+#: Announcements sent after a reopen has answered, held until delivered (asyncio
+#: keeps only weak references to tasks).
+_announcing: set[asyncio.Task[None]] = set()
+
+
+def _announce_reopen_after_answer(request: Request, session: object | None) -> None:
+    """Tell the OTHER windows about a reopen without holding up this answer.
+
+    The window that clicked gets the grid in the response itself. Awaited
+    before it, the announcement held the answer for every connected socket,
+    up to the bus's five-second ceiling for one that stalled (a sleeping
+    browser tab). ``_announce_workspace`` never raises, so nothing is lost.
+    """
+    task = asyncio.get_running_loop().create_task(
+        _announce_workspace(request, session, "restored"), name="ide-announce-restored"
+    )
+    _announcing.add(task)
+    task.add_done_callback(_announcing.discard)
+
+
 @router.post("/workspaces/{workspace_id}/restore", summary="Reopen one saved workspace")
 async def restore_saved_workspace(request: Request, workspace_id: str) -> dict:
     registry = get_registry()
@@ -3097,8 +3117,12 @@ async def restore_saved_workspace(request: Request, workspace_id: str) -> dict:
         session = await registry.restore_workspace(workspace_id)
     except SessionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await _announce_workspace(request, session, "restored")
-    return {"ok": True, "session": session.to_dict(), "state": registry.state()}
+    _announce_reopen_after_answer(request, session)
+    state = registry.state()
+    # The reopened workspace is at the front, so ``state`` already carries it:
+    # serialised once rather than walking every pane a second time.
+    current = state["session"] if state["active_id"] == session.id else session.to_dict()
+    return {"ok": True, "session": current, "state": state}
 
 
 @router.get(
@@ -3447,7 +3471,7 @@ async def resume_workspace(request: Request) -> dict:
     # most likely to miss. Reopened workspaces carry NEW ids, which means a view
     # that keeps the old ones has panes addressing workspaces that no longer
     # exist; saying so here is what turns that into a re-fetch.
-    await _announce_workspace(request, registry.session, "restored")
+    _announce_reopen_after_answer(request, registry.session)
     return {
         "ok": True,
         "state": registry.state(),
