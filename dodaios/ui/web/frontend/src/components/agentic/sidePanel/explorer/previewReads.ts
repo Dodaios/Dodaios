@@ -2,7 +2,11 @@ import { fetchWorkspaceFiles, type WorkspaceFilesResponse } from "@/lib/agenticI
 import { fetchWorkspaceChanges, type WorkspaceChanges } from "./explorerApi";
 
 const MAX_WORKSPACES = 6;
-const MAX_AGE_MS = 15_000;
+// How old a listing may be and still be painted while the new one is read.
+// Every open reads again, so an old listing is on screen for one round trip.
+// At 15 s, coming back to Files after a short look elsewhere showed "Loading"
+// in place of the tree for that round trip (1 s measured at 1 s latency).
+const MAX_AGE_MS = 10 * 60_000;
 const MAX_ROWS = 1500;
 
 interface Entry<T> {
