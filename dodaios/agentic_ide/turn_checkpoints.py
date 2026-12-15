@@ -370,6 +370,29 @@ def get_turn_checkpoint_diff(
     )
 
 
+def resolve_checkpoint_for_turn(
+    folder: str | Path,
+    session_id: str,
+    turn_id: str,
+) -> tuple[str, str] | None:
+    """Return ``(checkpoint_ref, parent_head)`` if a checkpoint exists for ``turn_id``.
+
+    ``parent_head`` is the HEAD commit SHA recorded when the checkpoint was taken,
+    or ``""`` when the checkpoint was captured on an unborn repository.
+    Returns ``None`` if ``folder`` is not a git repo or the checkpoint ref does not exist.
+    """
+    repo_root = _repo_root(folder)
+    if repo_root is None or not turn_id:
+        return None
+    ref = checkpoint_ref_for(session_id, turn_id)
+    probe = git_ops._run(["rev-parse", "--verify", f"{ref}^{{commit}}"], repo_root)
+    if probe.returncode != 0:
+        return None
+    parent_probe = git_ops._run(["rev-parse", "--verify", f"{ref}^"], repo_root)
+    parent_head = parent_probe.stdout.strip() if parent_probe.returncode == 0 else ""
+    return ref, parent_head
+
+
 def _resolve_checkpoint_tree(repo_root: Path, ref: str) -> str:
     """Validate ``ref`` belongs to our checkpoint namespace and return its tree SHA."""
     if not ref.startswith(CHECKPOINT_REF_PREFIX):
@@ -511,6 +534,7 @@ __all__ = [
     "diff_checkpoint_to_head",
     "get_turn_checkpoint_diff",
     "list_checkpoints",
+    "resolve_checkpoint_for_turn",
     "restore_checkpoint",
     "safe_ref_segment",
 ]
