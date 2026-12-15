@@ -991,7 +991,7 @@ describe("ThreadTree", () => {
     expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null, team: "new" });
   });
 
-  it("marks a thread whose agent asks a question or waits for an approval, in place of its spinner", async () => {
+  it("names what a thread's agent asks of the person (an answer, an approval), in place of its spinner", async () => {
     api.fetchAgentChatSessions.mockResolvedValue([
       sessionRow({ session_id: "s1", cli_title: "Asks", running: true, pending_questions: ["q1"] }),
       sessionRow({ session_id: "s2", cli_title: "Needs an OK", running: true, pending_approvals: ["a1"] }),
@@ -1000,11 +1000,12 @@ describe("ThreadTree", () => {
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Asks")).toBeTruthy());
     const mark = (id: string) => within(screen.getByTestId(`thread-row-${id}`));
-    expect(mark("s1").getByRole("img", { name: "Waiting for your answer" })).toBeTruthy();
+    // The word stands in the row; the full sentence is on its hover.
+    expect(mark("s1").getByText("Needs answer").getAttribute("title")).toBe("Waiting for your answer");
     expect(mark("s1").queryByRole("img", { name: "Working" })).toBeNull();
-    expect(mark("s2").getByRole("img", { name: "Waiting for your approval" })).toBeTruthy();
+    expect(mark("s2").getByText("Needs approval").getAttribute("title")).toBe("Waiting for your approval");
     expect(mark("s3").getByRole("img", { name: "Working" })).toBeTruthy();
-    expect(mark("s3").queryByRole("img", { name: "Waiting for your answer" })).toBeNull();
+    expect(mark("s3").queryByText("Needs answer")).toBeNull();
   });
 
   it("lists threads newest first and folds the rest behind Show more after 20", async () => {
