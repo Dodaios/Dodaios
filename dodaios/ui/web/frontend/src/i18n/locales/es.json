@@ -11197,7 +11197,14 @@
       "publish": "Se necesita una rama publicada en GitHub con el commit actual.",
       "login": "Inicia sesión en la cuenta elegida.",
       "setup": "Comprueba Git, la CLI y el acceso de escritura en destino.",
-      "unavailable": "Comprueba la conexión y vuelve a abrir este panel antes de reintentar."
+      "unavailable": "Comprueba la conexión y vuelve a abrir este panel antes de reintentar.",
+      "project": "Proyecto:",
+      "github": "Empieza desde el commit ya publicado en GitHub. Los cambios locales viajan solo como el parche que se muestra en el prompt. No se sube ningún otro archivo. Revisa el resultado en la nube.",
+      "untracked": "Hay demasiados archivos nuevos sin commit. Haz commit, añádelos a .gitignore o bórralos y vuelve a revisar.",
+      "restart": "Dodaios se actualizó, pero esta ventana aún habla con la versión anterior. Reinicia Dodaios para usar Continuar en la nube.",
+      "restart_now": "Reiniciar Dodaios",
+      "restart_blocked": "Una misión en curso se detendría. Reinicia Dodaios cuando termine.",
+      "restart_failed": "Dodaios no pudo reiniciarse. Ciérralo y ábrelo de nuevo."
     },
     "toolbar": {
       "review": "Confirmar cambios",

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 import uuid
 from typing import Any
 
@@ -25,6 +27,8 @@ _PROTOCOLS = {
     "codex-cli": ("environment", ["exec", "--sandbox", "workspace-write", "-"]),
 }
 _tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
+#: Room the session CLI's own flags leave for the prompt on a Windows command line.
+_ARGV_PROMPT_LIMIT = 27_000 if os.name == "nt" else 1_000_000
 
 
 def destinations(session: Any) -> list[dict[str, Any]]:
@@ -103,6 +107,41 @@ def idle(svc: Any, session: Any) -> None:
         raise Refused("permissions")
 
 
+def _workspace(folder: str, mode: str) -> tuple[Workspace, str]:
+    """What travels, and from where the destination starts.
+
+    ``github``: the destination starts from the commit already published on
+    GitHub and gets local edits as a reviewed patch. ``upload``: a copy of the
+    project's files. A cloud session takes GitHub when the branch is published,
+    because a large project never fits an upload; otherwise it uploads.
+    """
+    if mode == "environment":
+        return collect(folder, delta=True), "github"
+    if mode == "computer":
+        # A copy works for any project and needs nothing on the computer but
+        # Git; a project too large for it starts from GitHub there instead.
+        try:
+            return collect(folder, delta=False), "upload"
+        except Refused as upload:
+            if str(upload) != "size":
+                raise
+            try:
+                return collect(folder, delta=True), "github"
+            except Refused as published:
+                raise published from upload
+    try:
+        return collect(folder, delta=True), "github"
+    except Refused as published:
+        try:
+            return collect(folder, delta=False), "upload"
+        except Refused as upload:
+            # Too large to upload: what keeps the GitHub start from working is
+            # the thing the person can fix (publish, commit, remove a file).
+            if str(upload) == "size" and str(published) != "repository":
+                raise published from upload
+            raise
+
+
 def prepare(
     session: Any,
     folder: str,
@@ -119,9 +158,22 @@ def prepare(
         raise Refused("environment")
     if not text.strip() or sensitive(text) or "\x00" in text:
         raise Refused("unsafe")
-    work = collect(folder, delta=row["mode"] == "environment")
-    job = {**row, "id": job_id or uuid.uuid4().hex, "environment": environment, "seq": seq}
-    prompt = handoff_cloud.instruction(work, job["id"], text)
+    work, source = _workspace(folder, row["mode"])
+    job = {
+        **row,
+        "id": job_id or uuid.uuid4().hex,
+        "environment": environment,
+        "seq": seq,
+        "source": source,
+        "folder": folder,
+    }
+    prompt = handoff_cloud.instruction(
+        work, job["id"], text, applied=row["mode"] == "computer" and source == "github"
+    )
+    if row["mode"] == "bundle" and len(prompt) > _ARGV_PROMPT_LIMIT:
+        # The session CLI takes its first prompt on the command line, and Windows
+        # caps that. Found here, at review, instead of after the person confirmed.
+        raise Refused("size", re.findall(r"(?m)^\+\+\+ b/(.+)$", work.patch))
     job["digest"] = work.fingerprint(
         {
             "job": job,
@@ -164,7 +216,14 @@ async def _launch(
         if job["mode"] == "computer":
             runner = job["runner"]
             argv = [CLI_BINARIES[runner][0], *_PROTOCOLS[runner][1]]
-            await handoff_computer.launch(job["computer"], job["id"], work, argv, prompt)
+            await handoff_computer.launch(
+                job["computer"],
+                job["id"],
+                work,
+                argv,
+                prompt,
+                from_github=job.get("source") == "github",
+            )
         else:
             remote = await handoff_cloud.submit(job, work, session, prompt, job["account"])
             job = {**job, "remote": remote, "url": cloud_session_url(job["runner"], remote)}

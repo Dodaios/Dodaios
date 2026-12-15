@@ -11197,7 +11197,14 @@
       "publish": "此目标要求当前提交已发布至 GitHub 分支。",
       "login": "请先登录所选云账户。",
       "setup": "请检查目标的 Git、CLI 和写入权限。",
-      "unavailable": "请检查连接，重试前重新打开面板。"
+      "unavailable": "请检查连接，重试前重新打开面板。",
+      "project": "项目：",
+      "github": "从已发布到 GitHub 的提交开始。本地修改仅以提示中显示的补丁形式发送，不会上传其他文件。请在云端查看结果。",
+      "untracked": "未提交的新文件太多。请提交它们、加入 .gitignore 或删除，然后重新检查。",
+      "restart": "Dodaios 已更新，但此窗口仍在与旧版本通信。请重启 Dodaios 以使用“在云端继续”。",
+      "restart_now": "重启 Dodaios",
+      "restart_blocked": "正在运行的任务会被中断。请在其完成后重启 Dodaios。",
+      "restart_failed": "Dodaios 无法自行重启。请关闭后重新打开。"
     },
     "toolbar": {
       "review": "提交更改",

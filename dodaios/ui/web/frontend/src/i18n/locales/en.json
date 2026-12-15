@@ -11197,7 +11197,14 @@
       "publish": "This destination needs a GitHub branch already published at the current commit.",
       "login": "Sign in to the selected cloud account first.",
       "setup": "Check Git, the CLI and write access on the destination.",
-      "unavailable": "Check the connection and reopen this panel before retrying."
+      "unavailable": "Check the connection and reopen this panel before retrying.",
+      "project": "Project:",
+      "github": "Starts from the commit already published on GitHub. Local edits travel only as the patch shown in the prompt. No other files are uploaded. Review the result in the cloud.",
+      "untracked": "Too many new files are not committed. Commit them, add them to .gitignore or delete them, then review again.",
+      "restart": "Dodaios was updated, but this window still talks to the previous version. Restart Dodaios to use Continue in Cloud.",
+      "restart_now": "Restart Dodaios",
+      "restart_blocked": "A running mission would stop. Restart Dodaios when it is finished.",
+      "restart_failed": "Dodaios could not restart itself. Close and open it again."
     },
     "toolbar": {
       "review": "Commit changes",

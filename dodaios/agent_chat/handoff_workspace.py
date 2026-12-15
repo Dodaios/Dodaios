@@ -16,10 +16,28 @@ from dodaios.core.redact import redact_secrets
 
 MAX_BYTES = 32 * 1024 * 1024
 MAX_PATCH = 48 * 1024
+MAX_NEW_FILES = 80
+#: Read before any file is opened: a project this large never fits an upload,
+#: and reading it all only to refuse took about a minute on a large checkout.
+_BINARY_SUFFIXES = frozenset(
+    ".7z .a .avi .bin .bmp .dll .dylib .eot .exe .gif .glb .gz .ico .jar .jpeg .jpg .lib "
+    ".mkv .mov .mp3 .mp4 .o .obj .ogg .otf .pdf .png .psd .pyc .so .tar .tgz .ttf .uasset "
+    ".umap .wasm .wav .webm .webp .whl .woff .woff2 .xz .zip".split()
+)
+#: A refusal names at most this many files, the ones the person has to act on.
+MAX_NAMED = 20
 
 
 class Refused(ValueError):
-    """Stable reason for the localized recovery action."""
+    """Stable reason for the localized recovery action.
+
+    ``files`` names what caused it (a sensitive file, the largest folders) so the
+    person can fix exactly that instead of guessing.
+    """
+
+    def __init__(self, reason: str, files: list[str] | None = None) -> None:
+        super().__init__(reason)
+        self.files = list(files or [])[:MAX_NAMED]
 
 
 def git(root: Path, *args: str, isolated: bool = False, diff: bool = False) -> bytes:
@@ -175,6 +193,77 @@ def _names(data: bytes) -> list[str]:
     return [s.decode("utf-8") for s in data.split(b"\0") if s]
 
 
+def _largest_folders(sizes: dict[str, int]) -> list[str]:
+    """The top-level folders that hold most of ``sizes``, as "name (12 MiB)"."""
+    folders: dict[str, int] = {}
+    for name, size in sizes.items():
+        top = name.split("/", 1)[0] + ("/" if "/" in name else "")
+        folders[top] = folders.get(top, 0) + size
+    ranked = sorted(folders.items(), key=lambda item: -item[1])[:MAX_NAMED]
+    return [
+        f"{name} ({round(size / 1048576)} MiB)"
+        if size >= 1048576
+        else f"{name} ({-(-size // 1024)} KiB)"
+        for name, size in ranked
+    ]
+
+
+def _by_folder(names: list[str]) -> list[str]:
+    """Files in the project root by name, others as "folder/ (N files)", most first."""
+    counts: dict[str, int] = {}
+    for name in names:
+        key = name.split("/", 1)[0] + "/" if "/" in name else name
+        counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [f"{key} ({count} files)" if key.endswith("/") else key for key, count in ranked]
+
+
+def worktree_root(folder: str) -> str:
+    """The Git root above ``folder``, or "" when it is not in a repository."""
+    try:
+        return git(Path(folder), "rev-parse", "--show-toplevel").decode().strip()
+    except (Refused, OSError, subprocess.SubprocessError):
+        return ""
+
+
+def same_repository(first: str, second: str) -> bool:
+    """Whether two checkouts are worktrees of one repository (one shared Git store)."""
+
+    def common(folder: str) -> Path | None:
+        try:
+            out = git(Path(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
+        except (Refused, OSError, subprocess.SubprocessError):
+            return None
+        return Path(out.decode().strip()).resolve()
+
+    left = common(first)
+    return left is not None and left == common(second)
+
+
+def published_checkout(source: str, work: Workspace, root: Path) -> Path:
+    """A clean checkout of the published commit, for a CLI that starts from GitHub.
+
+    It shares the source's objects (``--shared``) and writes no project files
+    (an empty sparse checkout), so nothing local travels with it: only what
+    GitHub already has, plus the reviewed patch in the prompt. The source
+    repository is only read.
+    """
+    project = root / "project"
+
+    def run(*args: str, cwd: Path = project) -> bytes:
+        return git(cwd, *args, isolated=True)
+
+    run("clone", "--quiet", "--shared", "--no-checkout", "--", source, str(project), cwd=root)
+    run("sparse-checkout", "set", "--no-cone", "/.dodaios-handoff-empty")
+    run("remote", "set-url", "origin", f"https://github.com/{work.repo}.git")
+    run("update-ref", "refs/remotes/origin/" + work.branch, work.head)
+    run("checkout", "--quiet", "-B", work.branch, work.head)
+    run("branch", "--quiet", "--set-upstream-to=origin/" + work.branch)
+    if run("status", "--porcelain"):
+        raise Refused("repository")
+    return project
+
+
 def _cloud_delta(root: Path, head: str) -> Workspace:
     origin = git(root, "config", "--get", "remote.origin.url").decode().strip()
     match = re.fullmatch(
@@ -194,8 +283,9 @@ def _cloud_delta(root: Path, head: str) -> Workspace:
     flags = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
     names = _names(git(root, "diff", *flags, "--name-only", "-z", head, "--"))
     new = _names(git(root, "ls-files", "-oz", "--exclude-standard"))
-    if any(not safe_name(name) for name in names + new) or len(new) > 80:
-        raise Refused("unsafe")
+    if len(new) > MAX_NEW_FILES:
+        raise Refused("untracked", _by_folder(new))
+    unsafe = [name for name in names + new if not safe_name(name)]
     for name in names + new:
         path = root / name
         if (
@@ -203,21 +293,23 @@ def _cloud_delta(root: Path, head: str) -> Workspace:
             or path.resolve() != path
             or (path.exists() and (not path.is_file() or path.stat().st_size > MAX_BYTES))
         ):
-            raise Refused("unsafe")
+            unsafe.append(name)
+    if unsafe:
+        raise Refused("unsafe", sorted(set(unsafe)))
     body = git(root, "diff", *flags, "--full-index", head, "--")
     for name in new:
         if (root / name).stat().st_size > MAX_PATCH:
-            raise Refused("size")
+            raise Refused("size", [name])
         body += git(
             root, "diff", "--no-index", *flags, "--full-index", "--", "/dev/null", name, diff=True
         )
     if len(body) > MAX_PATCH:
-        raise Refused("size")
+        raise Refused("size", sorted(names + new))
     patch = body.decode("utf-8")
     if sensitive(patch) or re.search(
         r"(?m)^(Binary files |Submodule |.*mode (120000|160000))", patch
     ):
-        raise Refused("unsafe")
+        raise Refused("unsafe", sorted(names + new))
     return Workspace(head, {}, [], match[1], branch, patch)
 
 
@@ -236,6 +328,18 @@ def collect(folder: str, *, delta: bool) -> Workspace:
     paths = _names(git(root, "ls-files", "-coz", "--exclude-standard"))
     if len(paths) > 25000:
         raise Refused("size")
+    likely: dict[str, int] = {}
+    for name in paths:
+        if Path(name).suffix.lower() in _BINARY_SUFFIXES:
+            continue
+        try:
+            size = (root / name).lstat().st_size
+        except OSError:
+            continue  # A tracked deletion: nothing to read.
+        if size <= 2 * 1024 * 1024:
+            likely[name] = size
+    if sum(likely.values()) > MAX_BYTES:
+        raise Refused("size", _largest_folders(likely))
     result = Workspace(head, {}, [])
     size = 0
     for name in paths:
@@ -259,8 +363,8 @@ def collect(folder: str, *, delta: bool) -> Workspace:
             continue
         size += len(data)
         if size > MAX_BYTES:
-            raise Refused("size")
+            raise Refused("size", _largest_folders(likely))
         result.files[name] = (data, bool(path.stat().st_mode & 0o111))
     if not result.files:
-        raise Refused("unsafe")
+        raise Refused("unsafe", sorted(result.omitted))
     return result
