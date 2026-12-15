@@ -12,6 +12,7 @@ export function useHistoryRows<T>(
   opening: boolean,
   column: RefObject<HTMLDivElement | null>,
   atEnd: boolean,
+  autoPrepend = true,
 ) {
   const anchor = useRef<{ row: Element; offset: number } | null>(null);
   const [range, setWindow] = useState({ session, count: PAGE });
@@ -41,6 +42,34 @@ export function useHistoryRows<T>(
       return;
     }
     node?.addEventListener("complete-chat-history", showAll);
+    if (!autoPrepend) {
+      // Compact overlays keep only the latest window mounted until the reader
+      // actually scrolls near the top, avoiding back-to-back rAF mount storms.
+      const viewport = node?.closest<HTMLElement>("[data-radix-scroll-area-viewport]");
+      if (!viewport) {
+        return () => {
+          node?.removeEventListener("complete-chat-history", showAll);
+        };
+      }
+      let loadingMore = false;
+      const onScroll = () => {
+        if (loadingMore || viewport.scrollTop > 220) return;
+        loadingMore = true;
+        const row = node?.firstElementChild;
+        if (node && row) {
+          anchor.current = { row, offset: row.getBoundingClientRect().top - node.getBoundingClientRect().top };
+        }
+        startTransition(() => {
+          setWindow((before) => before.session === session && before.count === Infinity
+            ? before : { session, count: count + PAGE });
+        });
+      };
+      viewport.addEventListener("scroll", onScroll, { passive: true });
+      return () => {
+        viewport.removeEventListener("scroll", onScroll);
+        node?.removeEventListener("complete-chat-history", showAll);
+      };
+    }
     const frame = requestAnimationFrame(() => {
       const row = node?.firstElementChild;
       if (!atEnd && node && row) {
@@ -55,7 +84,7 @@ export function useHistoryRows<T>(
       cancelAnimationFrame(frame);
       node?.removeEventListener("complete-chat-history", showAll);
     };
-  }, [atEnd, column, count, opening, pending, rows.length, session, showAll]);
+  }, [atEnd, autoPrepend, column, count, opening, pending, rows.length, session, showAll]);
 
   return { shown: pending ? rows.slice(-count) : rows, pending, showAll };
 }

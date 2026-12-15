@@ -443,6 +443,21 @@ function createMainWindow() {
     revealMainWindow();
     broadcastMainActivity(true);
     broadcastMainChrome(true);
+    if (first && !detachedWindows.has("quick-chat")) {
+      // Prewarm the bar chat well after boot so the first click pops up
+      // instantly without adding any work to the boot critical path.
+      setTimeout(() => {
+        if (detachedWindows.has("quick-chat") || !mainWindow || mainWindow.isDestroyed()) return;
+        const { openBarChat } = require("./bar_chat");
+        const fullUrl = new URL("/?view=quick-chat&solo=1", APP_URL).href;
+        openBarChat({
+          BrowserWindow, screen, windows: detachedWindows, title: `${WINDOW_TITLE} — Chat`,
+          url: fullUrl, anchor: null, background: THEME_BG, prewarm: true,
+          wireActivity: typeof wireWindowActivity === "function" ? wireWindowActivity : undefined,
+          preload: path.join(__dirname, "preload.js"), inject: injectHostTokens, emit: emitProtocolLine,
+        });
+      }, 4000).unref?.();
+    }
   });
 
   surfaceManager = new BrowserSurfaceManager(mainWindow, mainView, {
