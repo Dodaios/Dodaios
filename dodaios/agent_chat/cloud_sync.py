@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import uuid
 from typing import Any
 
@@ -144,7 +145,7 @@ async def _watch(service: Any, sid: str, wake: asyncio.Event) -> None:
                 and sid not in service._preparing
             ):
                 cursor = await sync_once(service, session, runner, cursor)
-        except Exception:  # noqa: BLE001 - a provider outage must not disconnect the local socket
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, ImportError, sqlite3.Error):
             log.debug("Cloud transcript read failed for %s", sid, exc_info=True)
         if not service._subscribers.get(sid):
             return

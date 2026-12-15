@@ -32,6 +32,13 @@ def _text(content: Any) -> str:
     ).strip()
 
 
+def _is_prompt(data: Event) -> bool:
+    # Provider replays of internal task notifications also have role user.
+    return data.get("type") == "user" and not any(
+        data.get(flag) for flag in ("parent_tool_use_id", "isMeta", "isReplay", "origin")
+    )
+
+
 def session_prompts(envelopes: list[Event]) -> list[RemotePrompt]:
     from dodaios.agent_chat.runner_cli.claude_stream import _ClaudeState, translate_claude_line
 
@@ -40,13 +47,7 @@ def session_prompts(envelopes: list[Event]) -> list[RemotePrompt]:
     for envelope in envelopes:
         data = envelope.get("payload") or {}
         kind = data.get("type")
-        if (
-            kind == "user"
-            and not data.get("parent_tool_use_id")
-            and not data.get("isMeta")
-            and not data.get("isReplay")
-            and not data.get("origin")
-        ):
+        if _is_prompt(data):
             text = _text((data.get("message") or {}).get("content"))
             key = str(data.get("uuid") or envelope.get("sequence_num") or "")
             if text and key:
@@ -219,7 +220,12 @@ async def read_prompts(runner: str, sid: str, cursor: int) -> tuple[list[RemoteP
         env = await asyncio.to_thread(cli._account_env, "codex")
         token, account = await asyncio.to_thread(cloud._codex_auth_tokens, env)
         if token and codex_cloud_ws.is_durable_codex_thread_id(sid):
-            return await asyncio.wait_for(_read_thread(sid, token, account), 25), 0
+            from websockets.exceptions import WebSocketException
+
+            try:
+                return await asyncio.wait_for(_read_thread(sid, token, account), 25), 0
+            except WebSocketException as exc:
+                raise RuntimeError("Cloud history socket unavailable") from exc
         if token:
             url = f"{cloud._WHAM_BASE}/tasks/{urllib.parse.quote(sid, safe='')}/turns"
             data = await asyncio.to_thread(cloud._chatgpt_get_json, url, token, account)
