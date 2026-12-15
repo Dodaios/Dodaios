@@ -744,7 +744,7 @@ async def patch_session(
     if session.surface == "jarvis" and {"provider", "model", "effort"}.intersection(fields):
         from dodaios.agent_chat.store import ChatSelection
 
-        svc.store.save_chat_selection(
+        await svc.store.save_chat_selection_async(
             ChatSelection(session.provider, session.model, session.effort, session.account_id)
         )
     if current.surface == "society" and body.permission_mode is not None:
@@ -862,16 +862,12 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # The lead's conversation answers a message beside a turn that is
         # still working, in a side thread. A turn that only waits hands its
         # seat over instead, and the message is answered in the main thread.
-        if (
-            body.delivery != "after"
-            and side_threads.takes(svc, session_id)
-            and not await svc.release_waiting_turn(session_id)
-            and svc.is_running(session_id)
-        ):
+        if body.delivery != "after":
             side_id = await side_threads.start(
-                svc, session_id, body.text, body.attachments, **dispatch_kwargs
+                svc, session_id, body.text, body.attachments, check_running=True, **dispatch_kwargs
             )
-            return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
+            if side_id:
+                return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
         # A created agent's chat queues a message behind its running turn
         # instead of refusing it; every other chat answers 409 as before.
         turn_id, queue_id = await send_or_queue(

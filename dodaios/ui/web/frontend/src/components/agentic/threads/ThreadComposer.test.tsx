@@ -81,6 +81,20 @@ afterEach(() => {
 });
 
 describe("ThreadComposer", () => {
+  it("types without forcing layout when the browser sizes text fields", () => {
+    vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => true });
+    try {
+      const { box, write } = mount();
+      const height = vi.fn(() => 80);
+      Object.defineProperty(box, "scrollHeight", { get: height });
+      for (let n = 1; n <= 10; n++) write("a".repeat(n));
+      expect(box.value).toBe("aaaaaaaaaa");
+      expect(height).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends trimmed text on Enter and leaves Shift+Enter and IME confirmation to the textarea", () => {
     const { box, write, send } = mount();
     write("   ");

@@ -282,6 +282,7 @@
 }
 
 .dodaios-composer-textarea {
+  field-sizing: content;
   width: 100%;
   resize: none;
   background: transparent;
