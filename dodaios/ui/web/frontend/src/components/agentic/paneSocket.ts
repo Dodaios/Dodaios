@@ -364,6 +364,28 @@ export function openPaneSocket(
     document.addEventListener("visibilitychange", onDocumentVisible);
   }
 
+  /**
+   * The server announced a change to this pane's workspace — try now.
+   *
+   * A pane set up on another computer waits on "not yet" while its folder is
+   * copied there, and a copy of minutes has long pushed it to the half-minute
+   * knock: without this the agent started up to thirty seconds after the copy
+   * was done. Only the SERVER's announcement counts (it names a workspace);
+   * the "re-read your state" a pane asks for itself would wake every waiting
+   * pane at once for nothing. Pulls a waiting retry forward and nothing else.
+   */
+  const onWorkspaceChanged = (event: Event) => {
+    if (stopped || waits === 0 || cancelPending === null) return;
+    const detail = (event as CustomEvent<{ session_id?: unknown }>).detail;
+    const announced = typeof detail?.session_id === "string" ? detail.session_id : "";
+    if (!announced || (opts.workspaceId && announced !== opts.workspaceId)) return;
+    unschedule();
+    schedule(jitteredDelay(0, MIN_BACKOFF / 5, MIN_BACKOFF));
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener(WORKSPACE_CHANGED_EVENT, onWorkspaceChanged);
+  }
+
   const giveUp = (message: string) => {
     stopped = true;
     handlers.onTrouble(message, false);
@@ -612,6 +634,9 @@ export function openPaneSocket(
       stopped = true;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onDocumentVisible);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener(WORKSPACE_CHANGED_EVENT, onWorkspaceChanged);
       }
       unschedule();
       try {

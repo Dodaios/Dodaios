@@ -256,6 +256,7 @@ async def test_add_agent_is_pinned_to_workspace_even_when_another_is_visible(reg
     first = await registry.start(str(tmp_path), [{"agent": "claude"}])
     second = await registry.start(str(tmp_path), [{"agent": "codex"}])
     result = await routes.add_terminal(
+        request(),
         routes.AddTerminalRequest(
             workspace_id=first.id,
             agent="claude",
