@@ -13,6 +13,9 @@ import { useEventStore } from "@/store/events";
 const fetchWorkspaces = async () =>
   (await import("@/lib/agenticIdeApi")).fetchWorkspaces();
 
+/** How long a burst of change events is gathered into one read; well under what a badge shows. */
+const EVENT_BURST_MS = 100;
+
 /**
  * Keeps the app-wide "coding mode" indicator in sync with the backend.
  *
@@ -37,6 +40,11 @@ const fetchWorkspaces = async () =>
  * Deliberately NOT polled. The endpoint is in-memory but a global badge is
  * exactly the kind of surface that quietly turns into a per-second request for
  * the entire session; every path above is edge-triggered instead.
+ *
+ * Events come in bursts, and one read answers a burst. A single switch sends
+ * the mode event and the workspace event back to back, and a grid of panes
+ * that all find their workspace gone each ask for a re-read in the same few
+ * milliseconds: sixteen panes made seventeen identical requests.
  *
  * `GET /workspaces` is the light endpoint on purpose: it returns tab cards, so
  * it costs nothing per pane. `GET /state` would recompute every terminal's recap
@@ -68,12 +76,20 @@ export function useCodingMode(): void {
 
     void read();
 
-    const onChanged = () => void read();
+    let burst: ReturnType<typeof setTimeout> | undefined;
+    const onChanged = () => {
+      if (burst !== undefined) return;
+      burst = setTimeout(() => {
+        burst = undefined;
+        void read();
+      }, EVENT_BURST_MS);
+    };
     window.addEventListener("jarvis:agentic-ide-mode", onChanged);
     window.addEventListener("jarvis:agentic-ide-changed", onChanged);
 
     return () => {
       cancelled = true;
+      if (burst !== undefined) clearTimeout(burst);
       window.removeEventListener("jarvis:agentic-ide-mode", onChanged);
       window.removeEventListener("jarvis:agentic-ide-changed", onChanged);
     };

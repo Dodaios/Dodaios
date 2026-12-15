@@ -363,6 +363,7 @@ def test_run_desktop_fast_cleans_up_prestarted_on_already_running_and_app_none(
     order: list[str] = []
     prestarted_a = SimpleNamespace(shutdown=lambda: order.append("prestarted.shutdown"))
     monkeypatch.setattr(da, "focus_existing_instance_robust", lambda: order.append("focus") or True)
+    monkeypatch.setattr(launcher, "_health_answers", lambda _port: True)
 
     def _fake_backend_already_running(
         _args, _port, _token, holder, app_ready, bootstrap_bound=None, _broker_token=None

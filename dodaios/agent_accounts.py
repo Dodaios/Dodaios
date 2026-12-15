@@ -352,14 +352,8 @@ def _parse_account(raw: Any) -> AgentAccount | None:
 # ------------------------------------------------------------------ query
 
 
-def list_accounts(platform: Platform) -> list[AgentAccount]:
-    """Every account of *platform*, the built-in one first.
-
-    The order is what the switcher renders, and it is deliberately stable: the
-    default login stays at the top so the familiar entry never moves under the
-    cursor as accounts are added.
-    """
-    stored = _read_store()["accounts"]
+def _accounts_in(stored: list[Any], platform: Platform) -> list[AgentAccount]:
+    """The accounts of *platform* in one already-read store, built-in first."""
     added = [
         account
         for account in (_parse_account(entry) for entry in stored)
@@ -368,9 +362,51 @@ def list_accounts(platform: Platform) -> list[AgentAccount]:
     return [_builtin(platform), *added]
 
 
+def list_accounts(platform: Platform) -> list[AgentAccount]:
+    """Every account of *platform*, the built-in one first.
+
+    The order is what the switcher renders, and it is deliberately stable: the
+    default login stays at the top so the familiar entry never moves under the
+    cursor as accounts are added.
+    """
+    return _accounts_in(_read_store()["accounts"], platform)
+
+
 def all_accounts() -> list[AgentAccount]:
-    """Every account of every platform, grouped by platform."""
-    return [account for platform in platforms() for account in list_accounts(platform)]
+    """Every account of every platform, grouped by platform.
+
+    One read of the store for all of them. Reading it once per platform made
+    every id lookup cost a file read per CLI, and opening one workspace looks
+    ids up for every pane: 178 reads of this file for a 16-pane workspace.
+    """
+    stored = _read_store()["accounts"]
+    return [account for platform in platforms() for account in _accounts_in(stored, platform)]
+
+
+def _resolve_in(stored: list[Any], account_id: str) -> AgentAccount | None:
+    """``resolve`` against an already-read store."""
+    order = platforms()
+    for platform in order:
+        if account_id == builtin_id(platform):
+            return _builtin(platform)
+    # Only the rows carrying this id are parsed (a pane's account label asks
+    # this for every pane on every state read), and they are taken in platform
+    # order, as ``all_accounts`` lists them, so even a duplicated id in a
+    # hand-edited store resolves to the same row it always did.
+    found = [
+        account
+        for account in (
+            _parse_account(entry)
+            for entry in stored
+            if isinstance(entry, dict) and entry.get("id") == account_id
+        )
+        if account is not None
+    ]
+    for platform in order:
+        for account in found:
+            if account.platform == platform:
+                return account
+    return None
 
 
 def resolve(account_id: str | None) -> AgentAccount | None:
@@ -379,11 +415,9 @@ def resolve(account_id: str | None) -> AgentAccount | None:
         return None
     for platform in platforms():
         if account_id == builtin_id(platform):
+            # Known without the store: the built-in login is never written there.
             return _builtin(platform)
-    for account in all_accounts():
-        if account.id == account_id:
-            return account
-    return None
+    return _resolve_in(_read_store()["accounts"], account_id)
 
 
 def active_account(platform: Platform) -> AgentAccount:
@@ -393,9 +427,12 @@ def active_account(platform: Platform) -> AgentAccount:
     — a deleted or hand-edited account must degrade to the login that always
     exists, never to "no account" (which has no directory to spawn against).
     """
-    pinned = _read_store()["active"].get(platform)
+    state = _read_store()
+    pinned = state["active"].get(platform)
     if isinstance(pinned, str):
-        account = resolve(pinned)
+        # The same read answers both questions: which id is pinned, and
+        # whether it is still an account of this CLI.
+        account = _resolve_in(state["accounts"], pinned)
         if account is not None and account.platform == platform:
             return account
     return _builtin(platform)

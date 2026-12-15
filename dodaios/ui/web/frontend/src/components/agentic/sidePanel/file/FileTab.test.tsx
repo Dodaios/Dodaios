@@ -131,6 +131,21 @@ describe("the side panel's File tab", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("uses the warm cache on the next click after a manual disk reload", async () => {
+    const file = { path: "C:/demo/app.py", folder: "", diff: null };
+    const grant = () => answer({ workspace_id: "w1", path: file.path, kind: "file" });
+    fetchMock.mockResolvedValueOnce(grant()).mockResolvedValueOnce(answer(textFile("old")))
+      .mockResolvedValueOnce(grant()).mockResolvedValueOnce(answer(textFile("updated")));
+    act(() => useSideFileStore.getState().show(file));
+    render(<FileTab />);
+    await screen.findByText("old");
+    fireEvent.click(screen.getByRole("button", { name: "Read the file again" }));
+    await screen.findByText("updated");
+    act(() => useSideFileStore.getState().show({ ...file }));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("updated")).toBeTruthy();
+  });
+
   it("drops the unsaved text when the file is read again", async () => {
     fetchMock
       .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
@@ -485,6 +500,55 @@ describe("the side panel's File tab", () => {
     await waitFor(() => expect(screen.getByText("+6")).toBeTruthy());
     fireEvent.click(screen.getByRole("tab", { name: "Change" }));
     expect(await screen.findByText("truncated")).toBeTruthy();
+  });
+
+  it("ignores a late workspace patch if only the alternate file could be read", async () => {
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => { finish = resolve; });
+    const diffResponse = (added: number) => answer({
+      added, removed: 0, hunks: [{ header: "@@ -1,0 +1,1 @@", lines: [
+        { kind: "add", text: "alternate", old_no: null, new_no: 1 },
+      ] }],
+    });
+    let reads = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "C:/Repo/src/other.py", kind: "file" });
+      if (url.includes("/text-file?")) return ++reads === 1 ? answer({}, 404) : answer(textFile("alternate"));
+      if (url.includes("/git/diff?")) return diffResponse(2);
+      if (url.includes("/diff?")) return slow;
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/missing.py", "C:/Repo"));
+    render(<FileTab />);
+    expect(await screen.findByText("alternate")).toBeTruthy();
+    expect(await screen.findByText("+2")).toBeTruthy();
+    await act(async () => { finish(diffResponse(8)); await slow; });
+    expect(screen.queryByText("+8")).toBeNull();
+    expect(screen.getByText("+2")).toBeTruthy();
+  });
+
+  it("shows a saved file and refreshed changes even when its original diff arrives last", async () => {
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => { finish = resolve; });
+    const diffResponse = (added: number) => answer({
+      added, removed: 0, hunks: [{ header: "@@ -1,0 +1,1 @@", lines: [
+        { kind: "add", text: "saved text", old_no: null, new_no: 1 },
+      ] }],
+    });
+    let requests = 0;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes("/diff?")) return ++requests === 1 ? slow : Promise.resolve(diffResponse(2));
+      return Promise.resolve(answer(textFile("initial", { path: "src/fast.ts" })));
+    });
+    act(() => openPathBeside("src/fast.ts", "C:/Repo"));
+    render(<FileTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "mock save" }));
+    expect(await screen.findByText("+2")).toBeTruthy();
+    await act(async () => { finish(diffResponse(8)); await slow; });
+    expect(screen.getByText("saved text")).toBeTruthy();
+    expect(screen.queryByText("+8")).toBeNull();
+    expect(screen.getByText("+2")).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/text-file?"))).toHaveLength(1);
   });
 
   it("opens the editor immediately when text resolves without blocking on a slow git diff", async () => {

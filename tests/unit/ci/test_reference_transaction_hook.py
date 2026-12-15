@@ -133,12 +133,8 @@ def test_ci_runner_is_left_alone(clone, monkeypatch):
     assert _git(clone, "rev-parse", "main").stdout.strip() == tip
 
 
-def test_controlled_local_main_update_env_allows_moving_main(clone, monkeypatch):
+def test_legacy_preview_override_cannot_move_main(clone, monkeypatch):
     monkeypatch.setenv("DODAIOS_ALLOW_LOCAL_MAIN_UPDATE", "1")
-    tip = _commit(clone, "local-preview: controlled merge")
-    assert _git(clone, "rev-parse", "main").stdout.strip() == tip
-
-    monkeypatch.delenv("DODAIOS_ALLOW_LOCAL_MAIN_UPDATE", raising=False)
     blocked = _git(clone, "commit", "--allow-empty", "-m", "feat: raw local commit", check=False)
     assert blocked.returncode != 0
     assert "reference-transaction BLOCKED" in blocked.stderr

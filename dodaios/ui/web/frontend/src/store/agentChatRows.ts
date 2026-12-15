@@ -35,6 +35,30 @@ export function mergeSessionRow(
   return merged;
 }
 
+/**
+ * Take the coding CLI's conversation id from a fresh list row onto the open
+ * session. Nothing else tells the open session about it: no event carries the
+ * id, and the open thread keeps its own object, so a new thread held the
+ * `vendor_session: null` it was created with. The composer then announced a
+ * fresh context handover after every first turn that would never happen.
+ *
+ * Only a row at least as new as the open session, on the same provider, is
+ * taken: a list read in flight across a provider switch or a context reset
+ * must not bring back the conversation that was left.
+ */
+export function adoptListedConversation(
+  active: AgentChatSession,
+  listed: AgentChatSession | undefined,
+): AgentChatSession {
+  if (!listed || listed.session_id !== active.session_id) return active;
+  const vendor = listed.vendor_session || "";
+  if (!vendor || vendor === active.vendor_session) return active;
+  if (listed.provider !== active.provider) return active;
+  if ((listed.cleared_seq ?? 0) < (active.cleared_seq ?? 0)) return active;
+  if ((listed.updated_ms ?? 0) < (active.updated_ms ?? 0)) return active;
+  return { ...active, vendor_session: vendor };
+}
+
 /** Apply a live `session_updated` patch; an explicit rename or cleared CLI session drops stale `cli_title`. */
 export function applySessionPatch(row: AgentChatSession, patch: Record<string, unknown>): AgentChatSession {
   const updated = { ...row, ...patch } as AgentChatSession;

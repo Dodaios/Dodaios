@@ -56,6 +56,11 @@ Kinds (``payload`` keys in brackets):
                         needs (credential_requests.py); the value never appears in any event
 ``credential_resolved`` [turn_id, request_id, env, status]   status: saved | declined |
                         timeout | cancelled | superseded (a later turn shows it again)
+``prompt_suggestion``  [text, turn_id?]                — the coding agent's own guess at
+                        the person's next message, shown greyed in the empty composer
+                        until the next message or turn. Sent by a runner whose CLI
+                        predicts one (:func:`prompt_suggestion_event`); it may arrive
+                        after ``turn_finished``, and a runner that never sends it shows none
 ``plan_ready``         [turn_id, build_mode]           — a coding agent's plan card
 ``plan_resolved``      [turn_id, decision]             decision: build | keep
 ``draft_required``     [turn_id, draft_id, kind, channel, tool_name, input, summary,
@@ -154,6 +159,28 @@ def now_ms() -> int:
 def make_event(kind: str, payload: dict[str, Any] | None = None, *, seq: int = 0) -> dict[str, Any]:
     """Build one event dict. ``seq`` is assigned by the store on persist."""
     return {"seq": seq, "ts_ms": now_ms(), "kind": kind, "payload": dict(payload or {})}
+
+
+#: The longest suggested next message a composer shows; a longer one is no
+#: short next step any more and is dropped, never cut mid-sentence.
+PROMPT_SUGGESTION_MAX: Final[int] = 400
+
+
+def prompt_suggestion_event(text: Any, turn_id: str | None = None) -> dict[str, Any] | None:
+    """The agent's predicted next message as an event, or None when it named none.
+
+    One shape for every runner: a CLI stream line, an ACP update and a line
+    read after the turn ended all go through here.
+    """
+    if not isinstance(text, str):
+        return None
+    cleaned = " ".join(text.split())
+    if not cleaned or len(cleaned) > PROMPT_SUGGESTION_MAX:
+        return None
+    payload: dict[str, Any] = {"text": cleaned}
+    if turn_id:
+        payload["turn_id"] = turn_id
+    return make_event("prompt_suggestion", payload)
 
 
 #: The tool a runtime's own to-do list is filed under when the runtime reports

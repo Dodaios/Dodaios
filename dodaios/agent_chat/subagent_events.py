@@ -79,6 +79,27 @@ def _first_bool(lowered: dict[str, Any], keys: tuple[str, ...]) -> bool:
     return any(bool(lowered.get(key)) for key in keys)
 
 
+def _assignment_text(lowered: dict[str, Any]) -> str:
+    prompt = _first_str(
+        lowered, ("prompt", "message", "task", "instructions", "goal", "objective", "input")
+    )
+    if prompt:
+        return prompt
+    for key in ("prompt", "message", "items"):
+        parts = lowered.get(key)
+        if isinstance(parts, list):
+            text = "\n".join(
+                part["text"]
+                for part in parts
+                if isinstance(part, dict)
+                and part.get("type") in ("text", "input_text")
+                and isinstance(part.get("text"), str)
+            ).strip()
+            if text:
+                return text
+    return ""
+
+
 def extract_spawn_meta(tool_input: Any) -> dict[str, Any]:
     """Normalize spawn call arguments across CLIs (case-insensitive)."""
     if not isinstance(tool_input, dict):
@@ -98,9 +119,7 @@ def extract_spawn_meta(tool_input: Any) -> dict[str, Any]:
     )
     if agent_type and agent_type == description and "role" in lowered and "typename" not in lowered:
         agent_type = ""
-    prompt = _first_str(
-        lowered, ("prompt", "message", "task", "instructions", "goal", "objective", "input")
-    )
+    prompt = _assignment_text(lowered)
     model = _first_str(lowered, ("model", "model_id", "modelid"))
     background = _first_bool(lowered, ("run_in_background", "background", "async", "detached"))
     return {

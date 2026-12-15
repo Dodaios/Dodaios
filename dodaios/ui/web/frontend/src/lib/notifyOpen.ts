@@ -1,3 +1,4 @@
+import { completeChatHistory } from "./completeChatHistory";
 import { useEventStore } from "@/store/events";
 
 /**
@@ -27,6 +28,7 @@ export function onNotificationOpened(payload: unknown): void {
 
 export function scrollToMessage(messageId: string, retries: number): void {
   if (typeof document === "undefined") return;
+  completeChatHistory();
   const el = Array.from(document.querySelectorAll<HTMLElement>("[data-message-id]")).find(
     (node) => node.dataset.messageId === messageId,
   );

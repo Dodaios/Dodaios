@@ -214,6 +214,66 @@ export function threadStatus(
   return "idle";
 }
 
+/**
+ * Everything a thread can be doing, told apart: `threadStatus` plus what the
+ * thread list knows beyond "running" (`waiting_on`, `needs`). The Agents board
+ * and the sidebar both read this, so a thread never says two things.
+ *
+ * `access`: a running turn waits for a sign-in or a key. `waiting`: it waits
+ * for background tasks or one long command. `plan`: a plan waits for a
+ * decision. `failed`: the last turn ended in an error. `reply`: the last
+ * message ended in a question written in words.
+ */
+export type ThreadActivity = ThreadStatus | "access" | "waiting" | "plan" | "failed" | "reply";
+
+type ActivitySession = Pick<AgentChatSession,
+  "session_id" | "running" | "pending_approvals" | "pending_questions" | "needs" | "waiting_on" | "updated_ms">;
+
+export function threadActivity(
+  session: ActivitySession,
+  seen: Readonly<Record<string, number>>,
+  openSessionId: string | null,
+): ThreadActivity {
+  const status = threadStatus(session, seen, openSessionId);
+  if (status === "question" || status === "approval") return status;
+  if (status === "running") {
+    if (session.needs === "credential") return "access";
+    return session.waiting_on && session.waiting_on.length > 0 ? "waiting" : "running";
+  }
+  if (session.needs === "reply" || session.needs === "plan" || session.needs === "failed") return session.needs;
+  return status;
+}
+
+/** What a sidebar row says about its thread, in words. */
+export type ThreadRowState = Exclude<ThreadActivity, "reply">;
+
+/** How long a failed turn stays written on its row; the Agents board rests a failed card after the same time. */
+export const FAILED_SHOWN_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The state a sidebar row names. Two things the board shows are left out of
+ * the list, where they would stay for good: a message that merely ends in a
+ * question mark, and a failure older than a day. Such a row reads as any
+ * other thread at rest (news or nothing).
+ */
+export function threadRowState(
+  session: ActivitySession,
+  seen: Readonly<Record<string, number>>,
+  openSessionId: string | null,
+  now = Date.now(),
+): ThreadRowState {
+  const activity = threadActivity(session, seen, openSessionId);
+  const stale = activity === "reply" || (activity === "failed" && now - session.updated_ms >= FAILED_SHOWN_MS);
+  if (!stale) return activity as ThreadRowState;
+  return threadStatus(session, seen, openSessionId);
+}
+
+/**
+ * The states in which a thread cannot go on without the person, the most
+ * pressing first. Their labels stay on screen whatever the pointer does.
+ */
+export const THREAD_ASKS: readonly ThreadRowState[] = ["question", "approval", "plan", "access"];
+
 /** The CLIs a thread can run on: the catalog's coding-agent rows, installed ones first. */
 export function threadAgents(options: readonly ProviderOption[]): ProviderOption[] {
   return options

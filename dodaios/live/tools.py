@@ -357,8 +357,12 @@ class LiveTools:
             ),
         ]
         # One snapshot per declaration set. Execution checks the live grant again.
+        # Screen rounds, memory requests, and deferred chat delivery need their
+        # own declarations even when the rest of the catalog is deferred.
         catalog = tuple(self.catalog())
-        direct = _DIRECT_TOOLS | {"run_shell"} if defer_catalog else _DIRECT_TOOLS
+        direct = (
+            _DIRECT_TOOLS | {"run_shell", "show_on_screen"} if defer_catalog else _DIRECT_TOOLS
+        )
         for descriptor in catalog:
             if descriptor.name not in direct:
                 continue

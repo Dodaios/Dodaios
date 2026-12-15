@@ -712,3 +712,29 @@ async def test_the_lead_is_told_beside_the_message_to_take_the_task_on_first(
     assert "then call the tool in the same step" in line
     assert (line in str(seen["prompt"])) is (not continuation)
     assert str(seen["prompt"]).endswith(dodaios_harness.QUESTION_CARD_LINE)
+
+
+async def test_concurrent_close_waits_for_the_parent_receipt(chat, monkeypatch):
+    side = chat.store.create_session(provider="fake", model="m", effort="", cwd=".")
+    sid = side.session_id
+    chat.store.save_side_thread(sid, chat.sid, "picture")
+    entered, finish = asyncio.Event(), asyncio.Event()
+    original = chat.svc.post_notice
+
+    async def hold(parent, payload):
+        entered.set()
+        await finish.wait()
+        await original(parent, payload)
+
+    monkeypatch.setattr(chat.svc, "post_notice", hold)
+    first = asyncio.create_task(side_threads._close(chat.svc, sid, "done"))
+    await asyncio.wait_for(entered.wait(), 3)
+    second = asyncio.create_task(side_threads._close(chat.svc, sid, "done"))
+    try:
+        await asyncio.sleep(0)
+        assert not second.done()
+    finally:
+        finish.set()
+        results = await asyncio.gather(first, second)
+    assert results == [True, False]
+    assert len(chat.notices(side_threads.FINISHED)) == 1

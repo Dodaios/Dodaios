@@ -1,3 +1,4 @@
+import type { ChatAttachment } from "@/lib/agentChatApi";
 import { retainPreview, revokePreview } from "./heldFiles";
 
 /**
@@ -15,11 +16,10 @@ import { retainPreview, revokePreview } from "./heldFiles";
  */
 const MAX_SENT_PREVIEWS = 24;
 
-const byName = new Map<string, string>();
+const byAttachment = new Map<ChatAttachment, string>();
 const byServerUrl = new Map<string, string>();
-const warmedServerUrls = new Set<string>();
 
-function putBounded(map: Map<string, string>, key: string, url: string): void {
+function putBounded<K>(map: Map<K, string>, key: K, url: string): void {
   const existing = map.get(key);
   if (existing === url) {
     map.delete(key);
@@ -41,45 +41,33 @@ function putBounded(map: Map<string, string>, key: string, url: string): void {
   }
 }
 
-function warmServerImage(serverUrl: string): void {
-  if (!serverUrl || serverUrl.startsWith("blob:") || serverUrl.startsWith("data:")) return;
-  if (warmedServerUrls.has(serverUrl) || typeof Image === "undefined") return;
-  if (warmedServerUrls.size >= MAX_SENT_PREVIEWS * 2) {
-    const oldest = warmedServerUrls.values().next().value;
-    if (oldest !== undefined) warmedServerUrls.delete(oldest);
-  }
-  warmedServerUrls.add(serverUrl);
-  const img = new Image();
-  img.decoding = "async";
-  img.src = serverUrl;
-}
-
-/** Remember composer previews right as a message is sent so the sent bubble paints at 0 ms. */
-export function rememberSentPreviews(previews: Record<string, string>): void {
-  for (const [name, url] of Object.entries(previews)) {
-    if (!name || !url) continue;
-    putBounded(byName, name, url);
+/** The exact objects travel with one send, even while a new chat is being created. */
+export function rememberSentPreviews(attachments: readonly ChatAttachment[], previews: Record<string, string>): void {
+  for (const file of attachments) {
+    const url = Object.hasOwn(previews, file.name) ? previews[file.name] : undefined;
+    if (url) putBounded(byAttachment, file, url);
+    else {
+      const previous = byAttachment.get(file);
+      if (previous) revokePreview(previous);
+      byAttachment.delete(file);
+    }
   }
 }
 
-/**
- * Return an already-loaded preview URL for a just-sent image attachment, if one
- * is on hand. When `serverUrl` is supplied, bind the pair so later attachments
- * with the same filename never overwrite this bubble's picture, and warm the
- * canonical server URL in the background for immutable HTTP caching.
- */
-export function sentPreviewFor(name: string, serverUrl?: string): string | undefined {
-  if (serverUrl) {
-    const bound = byServerUrl.get(serverUrl);
-    if (bound) return bound;
-  }
-  const preview = byName.get(name);
-  if (!preview) return undefined;
-  if (serverUrl && serverUrl !== preview) {
+export function pendingPreviewFor(file: ChatAttachment): string | undefined {
+  return byAttachment.get(file);
+}
+
+/** An editable workspace path must never stand in for an immutable receipt. */
+export function bindSentPreview(serverUrl: string, preview: string): void {
+  if (!preview.startsWith("blob:") || !serverUrl.startsWith("/api/outputs/chat-media-")) return;
+  if (!byServerUrl.has(serverUrl) && [...byAttachment.values()].includes(preview)) {
     putBounded(byServerUrl, serverUrl, preview);
-    warmServerImage(serverUrl);
   }
-  return preview;
+}
+
+export function sentPreviewFor(serverUrl: string): string | undefined {
+  return byServerUrl.get(serverUrl);
 }
 
 /** Drop a preview URL that failed to load so callers fall back to the server URL. */
@@ -90,19 +78,18 @@ export function forgetSentPreview(url: string): void {
       revokePreview(value);
     }
   }
-  for (const [key, value] of byName) {
+  for (const [key, value] of byAttachment) {
     if (value === url) {
-      byName.delete(key);
+      byAttachment.delete(key);
       revokePreview(value);
     }
   }
 }
 
-/** Test helper: release every remembered preview and reset warmup state. */
+/** Test helper: release every remembered preview. */
 export function clearSentPreviews(): void {
   for (const url of byServerUrl.values()) revokePreview(url);
-  for (const url of byName.values()) revokePreview(url);
+  for (const url of byAttachment.values()) revokePreview(url);
   byServerUrl.clear();
-  byName.clear();
-  warmedServerUrls.clear();
+  byAttachment.clear();
 }

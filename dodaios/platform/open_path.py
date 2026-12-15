@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -21,6 +22,69 @@ from dodaios.platform import detect_platform
 from dodaios.platform.capabilities import detect_capabilities
 
 log = logging.getLogger(__name__)
+
+# Windows ShellExecute error when a file extension has no default handler yet.
+_WIN_ERROR_NO_ASSOCIATION = 1155
+# Single-threaded apartment COM init flag required by SHOpenFolderAndSelectItems.
+_COINIT_APARTMENTTHREADED = 0x2
+
+
+def _clean_launch_env() -> dict[str, str] | None:
+    """Return a child environment without ``ELECTRON_RUN_AS_NODE``, or None if clean."""
+    if "ELECTRON_RUN_AS_NODE" not in os.environ:
+        return None
+    env = os.environ.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    return env
+
+
+def _reveal_windows_shell(norm_path: str) -> bool:
+    """Select *norm_path* in Explorer via ``SHOpenFolderAndSelectItems``.
+
+    Handles spaces, commas and Unicode reliably and activates an already-open
+    Explorer window for the folder instead of spawning a duplicate. Returns
+    False off Windows or if the shell API declines (caller falls back to
+    ``explorer /select,``).
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes  # noqa: PLC0415 — Windows-only shell helper
+
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoUninitialize.restype = None
+        shell32.ILCreateFromPathW.argtypes = [ctypes.c_wchar_p]
+        shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+        ]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        shell32.ILFree.restype = None
+
+        hr_init = ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
+        co_inited = hr_init in (0, 1)  # S_OK or S_FALSE
+        try:
+            pidl = shell32.ILCreateFromPathW(norm_path)
+            if not pidl:
+                return False
+            try:
+                return bool(shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0) == 0)
+            finally:
+                shell32.ILFree(pidl)
+        finally:
+            if co_inited:
+                ole32.CoUninitialize()
+    except (OSError, AttributeError) as exc:
+        log.debug("reveal_in_folder: Win32 shell API failed for %s: %s", norm_path, exc)
+        return False
 
 
 def open_file(path: Path) -> bool:
@@ -35,8 +99,19 @@ def open_file(path: Path) -> bool:
     plat = detect_platform()
     try:
         if plat == "win32":
-            os.startfile(str(path))  # noqa: S606
-            return True
+            norm = os.path.normpath(str(path))
+            try:
+                os.startfile(norm)  # noqa: S606
+                return True
+            except OSError as exc:
+                if getattr(exc, "winerror", None) == _WIN_ERROR_NO_ASSOCIATION:
+                    subprocess.Popen(  # noqa: S603
+                        ["rundll32.exe", "shell32.dll,OpenAs_RunDLL", norm],
+                        creationflags=NO_WINDOW_CREATIONFLAGS,
+                        close_fds=True,
+                    )
+                    return True
+                raise
         # The argv list never goes through a shell. A relative path that
         # starts with "-" is anchored with "./" so it is never read as an option.
         path_str = path.as_posix()
@@ -57,8 +132,10 @@ def reveal_in_folder(path: Path) -> bool:
 
     Returns True if a launcher was invoked, False on a headless host. Never raises.
     On Linux there is no portable "select the file" verb, so the containing folder
-    is opened. On Windows, ``explorer /select,`` returns a non-zero exit code even
-    on success — spawning it is treated as success, the exit code is ignored.
+    is opened. On Windows, ``SHOpenFolderAndSelectItems`` is preferred because it
+    handles spaces, commas and Unicode cleanly and activates an existing window;
+    ``explorer /select,`` remains as the fallback (its non-zero exit code is
+    ignored because Explorer returns 1 even on success).
     """
     if not detect_capabilities().display_present:
         log.info("reveal_in_folder: no display present — skipping %s", path)
@@ -66,8 +143,11 @@ def reveal_in_folder(path: Path) -> bool:
     plat = detect_platform()
     try:
         if plat == "win32":
+            norm = os.path.normpath(str(path))
+            if _reveal_windows_shell(norm):
+                return True
             subprocess.Popen(  # noqa: S603
-                ["explorer", "/select,", str(path)],
+                ["explorer", "/select,", norm],
                 creationflags=NO_WINDOW_CREATIONFLAGS,
                 close_fds=True,
             )
@@ -111,11 +191,20 @@ def open_file_with(file: Path, launch_kind: str, launch_value: str) -> bool:
         if launch_kind == "executable":
             # Direct exe + the file as its argument (VSCode, Sublime, a browser
             # exe, …). CREATE_NO_WINDOW only suppresses a console, never the GUI.
-            subprocess.Popen(  # noqa: S603
-                [launch_value, str(file)],
-                creationflags=NO_WINDOW_CREATIONFLAGS,
-                close_fds=True,
-            )
+            env = _clean_launch_env()
+            if env is not None:
+                subprocess.Popen(  # noqa: S603
+                    [launch_value, str(file)],
+                    creationflags=NO_WINDOW_CREATIONFLAGS,
+                    close_fds=True,
+                    env=env,
+                )
+            else:
+                subprocess.Popen(  # noqa: S603
+                    [launch_value, str(file)],
+                    creationflags=NO_WINDOW_CREATIONFLAGS,
+                    close_fds=True,
+                )
             return True
         if launch_kind == "open_a":
             # macOS: `open -a <AppName> <file>` resolves the .app by name.
@@ -705,6 +794,175 @@ def _find_named_file(raw: str, roots: tuple[Path, ...]) -> Path | None:
     return next(iter(found)) if len(found) == 1 else None
 
 
+_LOCATION_SUFFIX = re.compile(
+    r"(?:#L[1-9]\d*(?:C[1-9]\d*|-L?[1-9]\d*)?|:[1-9]\d*(?::[1-9]\d*|-[1-9]\d*)?|\([1-9]\d*(?:,[1-9]\d*)?\))$"
+)
+
+
+def _strip_location_suffix(raw: str) -> str:
+    text = raw.strip()
+    if len(text) >= 2 and text[0] == "<" and text[-1] == ">":
+        inner = _LOCATION_SUFFIX.sub("", text[1:-1].strip())
+        return f"<{inner}>" if inner else text
+    return _LOCATION_SUFFIX.sub("", text)
+
+
+def _strip_repeated_folder(target: str, folder: Path) -> str | None:
+    """``Dodaios/docs/x.md`` named from ``.../Dodaios`` becomes ``docs/x.md``."""
+    parts = target.split("/")
+    folder_parts = [p for p in str(folder).replace("\\", "/").split("/") if p]
+    case_insensitive = os.name == "nt" or bool(re.match(r"^[A-Za-z]:", str(folder)))
+    fold = (lambda s: s.lower()) if case_insensitive else (lambda s: s)
+    for count in range(min(len(folder_parts), len(parts) - 1), 0, -1):
+        tail = folder_parts[-count:]
+        if all(fold(a) == fold(b) for a, b in zip(tail, parts[:count], strict=True)):
+            rest = "/".join(parts[count:])
+            return rest or None
+    return None
+
+
+def _folders_ending_with(
+    tail: str, file_entries: Sequence[str], dir_entries: Sequence[str]
+) -> list[str]:
+    found: set[str] = set()
+    inner = f"/{tail}/"
+    for entry in dir_entries:
+        if entry == tail or entry.endswith(f"/{tail}"):
+            found.add(entry)
+    for file_path in file_entries:
+        if file_path.startswith(f"{tail}/"):
+            found.add(tail)
+        start = 0
+        while True:
+            idx = file_path.find(inner, start)
+            if idx < 0:
+                break
+            found.add(file_path[: idx + len(inner) - 1])
+            start = idx + 1
+    if found:
+        return sorted(found)
+    # Case-insensitive fallback when no exact-case folder matched.
+    tail_low = tail.lower()
+    inner_low = f"/{tail_low}/"
+    for entry in dir_entries:
+        entry_low = entry.lower()
+        if entry_low == tail_low or entry_low.endswith(f"/{tail_low}"):
+            found.add(entry)
+    for file_path in file_entries:
+        file_low = file_path.lower()
+        if file_low.startswith(f"{tail_low}/"):
+            found.add(file_path[: len(tail)])
+        start = 0
+        while True:
+            idx = file_low.find(inner_low, start)
+            if idx < 0:
+                break
+            found.add(file_path[: idx + len(inner_low) - 1])
+            start = idx + 1
+    return sorted(found)
+
+
+def _partition_project_entries(entries: Sequence[str]) -> tuple[list[str], list[str]]:
+    file_entries: list[str] = []
+    dir_entries: list[str] = []
+    for raw_entry in entries:
+        entry = raw_entry.strip().replace("\\", "/")
+        if not entry:
+            continue
+        if entry.endswith("/"):
+            stripped_dir = entry.rstrip("/")
+            if stripped_dir:
+                dir_entries.append(stripped_dir)
+        else:
+            file_entries.append(entry)
+    return file_entries, dir_entries
+
+
+def _unique_or_none(matches: Sequence[str]) -> str | None:
+    return matches[0] if len(matches) == 1 else None
+
+
+def _match_unique_basename(target: str, file_entries: Sequence[str]) -> str | None:
+    exact = [f for f in file_entries if f.rsplit("/", 1)[-1] == target]
+    if exact:
+        return _unique_or_none(exact)
+    target_low = target.lower()
+    loose = [f for f in file_entries if f.rsplit("/", 1)[-1].lower() == target_low]
+    return _unique_or_none(loose) if loose else None
+
+
+def _match_unique_suffix(target: str, file_entries: Sequence[str]) -> str | None:
+    hits = [f for f in file_entries if f == target or f.endswith(f"/{target}")]
+    if hits:
+        return _unique_or_none(hits)
+    target_low = target.lower()
+    loose = [
+        f
+        for f in file_entries
+        if f.lower() == target_low or f.lower().endswith(f"/{target_low}")
+    ]
+    return _unique_or_none(loose) if loose else None
+
+
+def _match_stripped_prefix(
+    target: str,
+    folder: Path,
+    file_entries: Sequence[str],
+    dir_entries: Sequence[str],
+    *,
+    wants_folder: bool,
+) -> str | None:
+    stripped = _strip_repeated_folder(target, folder)
+    if not stripped:
+        return None
+    if not wants_folder and stripped in file_entries:
+        return stripped
+    if stripped in dir_entries or any(f.startswith(f"{stripped}/") for f in file_entries):
+        return stripped
+    return None
+
+
+def match_project_path(written: str, folder: Path, entries: Sequence[str]) -> str | None:
+    """Resolve a shortened or bare relative path against project entries.
+
+    Mirrors ``projectPathMatch.ts`` so right-click file actions (Show in
+    Explorer, Open, Open in VS Code/Cursor, Copy path) resolve the same nested
+    files as clicking to open in the built-in editor. Returns ``None`` when
+    zero or multiple candidates fit — never guesses between ambiguous files.
+    """
+    clean = written.strip().replace("\\", "/")
+    if (
+        not clean
+        or clean.startswith("/")
+        or re.match(r"^[A-Za-z]:/", clean)
+        or re.match(r"^(?:\.{1,2}|~)(?:/|$)", clean)
+    ):
+        return None
+    wants_folder = clean.endswith("/")
+    target = clean.rstrip("/")
+    if not target:
+        return None
+
+    file_entries, dir_entries = _partition_project_entries(entries)
+    if "/" not in target:
+        if not wants_folder:
+            matched_file = _match_unique_basename(target, file_entries)
+            if matched_file is not None:
+                return matched_file
+        return _unique_or_none(_folders_ending_with(target, file_entries, dir_entries))
+
+    prefixed = _match_stripped_prefix(
+        target, folder, file_entries, dir_entries, wants_folder=wants_folder
+    )
+    if prefixed is not None:
+        return prefixed
+    if not wants_folder:
+        matched_suffix = _match_unique_suffix(target, file_entries)
+        if matched_suffix is not None:
+            return matched_suffix
+    return _unique_or_none(_folders_ending_with(target, file_entries, dir_entries))
+
+
 def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...]) -> Path | None:
     """A working directory narrows a grant and cannot create one."""
     from dodaios.platform.approved_paths import approved_path
@@ -719,30 +977,101 @@ def _existing_in_cwd(raw: str, cwd: str, roots: tuple[Path, ...]) -> Path | None
     return approved_path(base.joinpath(*parts), (base,))
 
 
+def _lookup_in_cwd(
+    raw: str,
+    cwd: str,
+    roots: tuple[Path, ...],
+    project_lookup: Callable[[Path, str], Sequence[str]],
+) -> Path | None:
+    """Resolve a bare or shortened project path inside an approved *cwd*."""
+    from dodaios.platform.approved_paths import approved_path
+
+    local = chat_link_path(cwd)
+    parts = _relative_parts(raw)
+    if local is None or parts is None:
+        return None
+    base = approved_path(local, roots)
+    if base is None or not base.is_dir():
+        return None
+    entries = project_lookup(base, parts[-1])
+    matched = match_project_path(raw, base, entries)
+    if not matched:
+        return None
+    matched_parts = _relative_parts(matched)
+    if matched_parts is None:
+        return None
+    return approved_path(base.joinpath(*matched_parts), (base,))
+
+
+def _resolve_chat_target(
+    raw: str,
+    *,
+    roots: tuple[Path, ...],
+    cwd: str | None,
+    folders: Sequence[str] | None,
+    project_lookup: Callable[[Path, str], Sequence[str]] | None,
+) -> Path | None:
+    from dodaios.platform.approved_paths import approved_path
+
+    native = chat_link_path(raw)
+    if native is not None:
+        return approved_path(native, roots)
+    if cwd:
+        target = _existing_in_cwd(raw, cwd, roots)
+        if target is not None:
+            return target
+    for folder in folders or ():
+        target = _existing_in_cwd(raw, folder, roots)
+        if target is not None:
+            return target
+    if cwd and project_lookup is not None:
+        target = _lookup_in_cwd(raw, cwd, roots, project_lookup)
+        if target is not None:
+            return target
+    if not cwd:
+        return _find_named_file(raw, roots)
+    return None
+
+
 def prepare_chat_open(
     raw: str,
     *,
     roots: tuple[Path, ...] = (),
     cwd: str | None = None,
+    folders: Sequence[str] | None = None,
+    project_lookup: Callable[[Path, str], Sequence[str]] | None = None,
     allow_programs: bool = False,
 ) -> Path:
     """Open only the requested file or folder in a caller-approved directory.
 
-    Absolute links never fall back to another folder. A missing or unapproved
-    path has the same response, so probing the route cannot reveal its existence.
-    The program exception for reveal and editors never overrides folder access.
+    Absolute links never fall back to another folder. Relative links resolve
+    inside *cwd* (directly, via any approved *folders* named in the answer, or
+    via *project_lookup* inside *cwd* when unique). A missing or unapproved
+    path has the same response, so probing the route cannot reveal its
+    existence. The program exception for reveal and editors never overrides
+    folder access.
     """
-    from dodaios.platform.approved_paths import approved_path
+    candidates = [raw]
+    stripped = _strip_location_suffix(raw)
+    if stripped and stripped != raw.strip():
+        candidates.append(stripped)
 
-    native = chat_link_path(raw)
-    if native is not None:
-        target = approved_path(native, roots)
-    elif cwd:
-        target = _existing_in_cwd(raw, cwd, roots)
-    else:
-        if _relative_file_name(raw) is None:
-            raise ChatOpenRejected("not-a-local-path")
-        target = _find_named_file(raw, roots)
+    if not cwd and not folders and all(
+        chat_link_path(c) is None and _relative_file_name(c) is None for c in candidates
+    ):
+        raise ChatOpenRejected("not-a-local-path")
+
+    target: Path | None = None
+    for candidate in candidates:
+        target = _resolve_chat_target(
+            candidate,
+            roots=roots,
+            cwd=cwd,
+            folders=folders,
+            project_lookup=project_lookup,
+        )
+        if target is not None:
+            break
     if target is None:
         raise ChatOpenRejected("not-found")
     if not allow_programs and is_program_like(target):
@@ -754,6 +1083,7 @@ __all__ = [
     "ChatOpenRejected",
     "chat_link_path",
     "is_program_like",
+    "match_project_path",
     "open_file",
     "open_file_with",
     "open_url",

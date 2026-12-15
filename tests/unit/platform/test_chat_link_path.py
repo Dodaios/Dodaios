@@ -99,3 +99,132 @@ def test_a_full_path_never_falls_back_to_another_file_with_the_same_name(tmp_pat
     assert prepare_chat_open(str(exact), roots=(tmp_path,)) == exact.resolve()
     with pytest.raises(ChatOpenRejected):
         prepare_chat_open("clip.mp4", roots=(tmp_path, shared))
+
+
+def test_prepare_resolves_nested_bare_and_shortened_paths_via_project_lookup(
+    tmp_path: Path,
+) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    release = workflows / "release-cut.yml"
+    release.write_text("name: release\n", encoding="utf-8")
+
+    pkg = tmp_path / "dodaios" / "core"
+    pkg.mkdir(parents=True)
+    cfg = pkg / "config.py"
+    cfg.write_text("X = 1\n", encoding="utf-8")
+
+    entries = [
+        ".github/workflows/",
+        ".github/workflows/release-cut.yml",
+        "dodaios/core/",
+        "dodaios/core/config.py",
+    ]
+    lookup = lambda _folder, _query: entries  # noqa: E731
+
+    assert (
+        prepare_chat_open(
+            "release-cut.yml",
+            roots=(tmp_path,),
+            cwd=str(tmp_path),
+            project_lookup=lookup,
+        )
+        == release.resolve()
+    )
+    assert (
+        prepare_chat_open(
+            "release-cut.yml:14",
+            roots=(tmp_path,),
+            cwd=str(tmp_path),
+            project_lookup=lookup,
+        )
+        == release.resolve()
+    )
+    assert (
+        prepare_chat_open(
+            "core/config.py",
+            roots=(tmp_path,),
+            cwd=str(tmp_path),
+            project_lookup=lookup,
+            allow_programs=True,
+        )
+        == cfg.resolve()
+    )
+    assert (
+        prepare_chat_open(
+            f"{tmp_path.name}/.github/workflows/release-cut.yml",
+            roots=(tmp_path,),
+            cwd=str(tmp_path),
+            project_lookup=lookup,
+        )
+        == release.resolve()
+    )
+    assert (
+        prepare_chat_open(
+            "workflows/",
+            roots=(tmp_path,),
+            cwd=str(tmp_path),
+            project_lookup=lookup,
+        )
+        == workflows.resolve()
+    )
+
+
+def test_prepare_refuses_ambiguous_nested_lookup_and_escape_entries(tmp_path: Path) -> None:
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "dup.yml").write_text("a\n", encoding="utf-8")
+    (b / "dup.yml").write_text("b\n", encoding="utf-8")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("nope", encoding="utf-8")
+
+    with pytest.raises(ChatOpenRejected) as caught:
+        prepare_chat_open(
+            "dup.yml",
+            roots=(tmp_path,),
+            cwd=str(tmp_path),
+            project_lookup=lambda _f, _q: ["a/dup.yml", "b/dup.yml"],
+        )
+    assert caught.value.reason == "not-found"
+
+    # A hostile project_lookup entry trying to climb outside cwd is blocked.
+    with pytest.raises(ChatOpenRejected) as escaped:
+        prepare_chat_open(
+            "secret.txt",
+            roots=(tmp_path,),
+            cwd=str(a),
+            project_lookup=lambda _f, _q: ["../secret.txt"],
+        )
+    assert escaped.value.reason == "not-found"
+
+
+def test_prepare_checks_approved_answer_folders_only(tmp_path: Path) -> None:
+    approved_root = tmp_path / "approved"
+    unapproved_root = tmp_path / "unapproved"
+    out_dir = approved_root / "exports"
+    out_dir.mkdir(parents=True)
+    unapproved_root.mkdir()
+    logo = out_dir / "logo.png"
+    logo.write_bytes(b"png")
+    secret = unapproved_root / "secret.png"
+    secret.write_bytes(b"png")
+
+    assert (
+        prepare_chat_open(
+            "logo.png",
+            roots=(approved_root,),
+            cwd=str(approved_root),
+            folders=(str(out_dir),),
+        )
+        == logo.resolve()
+    )
+    with pytest.raises(ChatOpenRejected) as caught:
+        prepare_chat_open(
+            "secret.png",
+            roots=(approved_root,),
+            cwd=str(approved_root),
+            folders=(str(unapproved_root),),
+        )
+    assert caught.value.reason == "not-found"

@@ -68,6 +68,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     File,
     Form,
     HTTPException,
@@ -77,7 +78,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.agentic_ide import (
@@ -151,6 +152,52 @@ from dodaios.core import presence
 from dodaios.core.workspace_view import WORKSPACE_VIEWS, view_from_legacy_chat_flag
 from dodaios.ui.web import ide_placement
 
+from .agentic_ide_models import (
+    ChangeAuthorItem,
+    ChangedFileItem,
+    CopyWorkspaceEntryRequest,
+    CreateFolderRequest,
+    CreateFolderResponse,
+    DeleteWorkspaceEntryRequest,
+    EditorBackupRequest,
+    EditorTabsRequest,
+    FolderItem,
+    FoldersResponse,
+    GrantOutsideFileRequest,
+    MoveWorkspaceEntryRequest,
+    NativePickerSupport,
+    NativePickRequest,
+    NativePickResponse,
+    OpenTerminalTargetRequest,
+    PaneChangedFileItem,
+    PaneChangesResponse,
+    PaneFileDiffItem,
+    PythonIntelRequest,
+    RecentItem,
+    RecentsResponse,
+    ReplaceInFilesRequest,
+    ResolveRequest,
+    ResolveResponse,
+    RestoreWorkspaceEntryRequest,
+    SaveWorkspaceFileRequest,
+    SearchResponse,
+    WorkspaceChangesResponse,
+    WorkspaceEntryRequest,
+    WorkspaceFileDiffResponse,
+    WorkspaceFileItem,
+    WorkspaceFilePreviewResponse,
+    WorkspaceFilesResponse,
+    WorkspaceTextFileResponse,
+)
+from .agentic_ide_models import (
+    DiffHunkItem as DiffHunkItem,
+)
+from .agentic_ide_models import (
+    DiffLineItem as DiffLineItem,
+)
+from .agentic_ide_models import (
+    EditorTabState as EditorTabState,
+)
 from .control_auth import person_at_window
 from .surface_security import credentials_valid, is_loopback_request
 
@@ -915,386 +962,6 @@ class AgentsResponse(BaseModel):
     suggested_names: list[str]
     agents: list[AgentStatus]
 
-
-class FolderItem(BaseModel):
-    name: str
-    path: str
-    is_project: bool
-    is_repo: bool
-
-
-class FoldersResponse(BaseModel):
-    path: str | None
-    parent: str | None
-    entries: list[FolderItem]
-    error: str | None = None
-    # Human-facing name of this machine ("Ruben's MacBook"), so the picker can
-    # label the start points with the device rather than the account folder
-    # ("Administrator" tells the user nothing about which computer this is).
-    device_name: str | None = None
-    # The home folder: what a relative path typed on the start view is read
-    # against, and what an example path in a hint is built from.
-    home: str | None = None
-    # The folder holds more sub-folders than one listing carries.
-    truncated: bool = False
-
-
-class WorkspaceFileItem(BaseModel):
-    """One workspace-relative entry in the IDE file explorer."""
-
-    name: str
-    path: str = Field(description="POSIX-style path relative to the workspace root.")
-    is_directory: bool
-    is_symlink: bool = False
-    size: int | None = None
-
-
-class WorkspaceFilesResponse(BaseModel):
-    workspace_id: str
-    root_name: str
-    path: str
-    entries: list[WorkspaceFileItem]
-    truncated: bool = False
-    error: str | None = None
-
-
-class ChangeAuthorItem(BaseModel):
-    """A pane whose coding agent wrote a changed file, by its own record."""
-
-    pane: str = Field(description="The pane's call-sign, e.g. 'T3'.")
-    history_id: str
-    agent: str
-    display_name: str
-    last_edit_ms: int = Field(default=0, description="When it last wrote the file; 0 if unknown.")
-
-
-class ChangedFileItem(BaseModel):
-    """One path an agent changed, relative to the workspace root."""
-
-    path: str
-    status: str = Field(description="'modified', 'added', 'deleted', 'untracked' or 'conflicted'.")
-    added: int | None = Field(default=None, description="Lines added; null when unknown.")
-    removed: int | None = Field(default=None, description="Lines removed; null when unknown.")
-    is_directory: bool = False
-    authors: list[ChangeAuthorItem] = Field(
-        default_factory=list,
-        description="Panes whose agent wrote this file, newest first; empty when unknown.",
-    )
-
-
-class WorkspaceChangesResponse(BaseModel):
-    """What git reports as changed under the workspace folder."""
-
-    workspace_id: str
-    available: bool = Field(description="False when git or the repository is not usable.")
-    branch: str = ""
-    files: list[ChangedFileItem] = Field(default_factory=list)
-    truncated: bool = False
-    reason: str = ""
-
-
-class DiffLineItem(BaseModel):
-    kind: str = Field(description="'add', 'del' or 'ctx'.")
-    text: str
-    old_no: int | None = None
-    new_no: int | None = None
-
-
-class DiffHunkItem(BaseModel):
-    header: str
-    lines: list[DiffLineItem] = Field(default_factory=list)
-
-
-class WorkspaceFileDiffResponse(BaseModel):
-    """One file's difference from the last commit; an untracked file is all new."""
-
-    workspace_id: str
-    path: str
-    status: str
-    binary: bool = False
-    added: int = 0
-    removed: int = 0
-    hunks: list[DiffHunkItem] = Field(default_factory=list)
-    truncated: bool = False
-
-
-class PaneFileDiffItem(BaseModel):
-    """One file's diff inside a pane's review listing."""
-
-    status: str
-    binary: bool = False
-    added: int = 0
-    removed: int = 0
-    hunks: list[DiffHunkItem] = Field(default_factory=list)
-    truncated: bool = False
-
-
-class PaneChangedFileItem(ChangedFileItem):
-    """One file a pane's agent changed, compared with the code before its first write."""
-
-    committed: bool = Field(
-        default=False, description="True when nothing of it is left uncommitted."
-    )
-    diff: PaneFileDiffItem | None = Field(
-        default=None, description="Its diff against the base; null when it is read on demand."
-    )
-    checkout: str = Field(
-        default="",
-        description="The worktree the agent made and changed it in; empty: the pane folder.",
-    )
-    base: str = Field(default="", description="The commit this file is compared with.")
-
-
-class PaneChangesResponse(BaseModel):
-    """What one pane's agent changed, committed or not."""
-
-    workspace_id: str
-    available: bool = Field(description="False when git or the repository is not usable.")
-    branch: str = ""
-    files: list[PaneChangedFileItem] = Field(default_factory=list)
-    truncated: bool = False
-    reason: str = ""
-    base: str = Field(default="", description="The commit the files are compared with.")
-    since_ms: int = Field(default=0, description="The agent's first change; 0 when unknown.")
-    generated: int = Field(
-        default=0, description="Generated files (build output) the agent changed, not listed."
-    )
-
-
-class WorkspaceFilePreviewResponse(BaseModel):
-    """A bounded in-app preview without exposing an absolute host path."""
-
-    workspace_id: str
-    path: str
-    name: str
-    size: int
-    media_type: str
-    text: str | None = None
-    truncated: bool = False
-    hex_preview: str | None = None
-
-
-class WorkspaceTextFileResponse(BaseModel):
-    """One workspace file loaded byte-exact for the code editor."""
-
-    workspace_id: str
-    path: str
-    text: str | None = Field(
-        default=None, description="Exact file text; null when binary or too large."
-    )
-    version: str = Field(description="Content hash; send it back on save to detect conflicts.")
-    size: int
-    encoding: str = Field(description="Python codec the file is saved back in, e.g. utf-8, cp1252.")
-    eol: Literal["\n", "\r\n"]
-    binary: bool = False
-    too_large: bool = False
-    mixed_eol: bool = Field(
-        default=False, description="The file mixes line endings; a save writes `eol` throughout."
-    )
-
-
-class SaveWorkspaceFileRequest(BaseModel):
-    """Editor text to write over one workspace file."""
-
-    path: str = Field(min_length=1, max_length=4096)
-    text: str
-    expected_version: str | None = Field(
-        default=None,
-        max_length=128,
-        description="Version the editor loaded; null only when creating a new file.",
-    )
-    encoding: str = Field(default="utf-8", max_length=40)
-    create: bool = False
-
-
-class WorkspaceEntryRequest(BaseModel):
-    """Create one file or folder inside a workspace."""
-
-    path: str = Field(min_length=1, max_length=4096)
-    kind: Literal["file", "directory"] = "file"
-
-
-class MoveWorkspaceEntryRequest(BaseModel):
-    """Rename or move one file or folder inside a workspace."""
-
-    source: str = Field(min_length=1, max_length=4096)
-    destination: str = Field(min_length=1, max_length=4096)
-
-
-class EditorTabState(BaseModel):
-    path: str = Field(min_length=1, max_length=4096)
-    mode: Literal["edit", "diff"] = "edit"
-    preview: bool = False
-
-
-class EditorTabsRequest(BaseModel):
-    """The code editor's open tabs for one workspace, in order."""
-
-    tabs: list[EditorTabState] = Field(default_factory=list, max_length=200)
-    active: str | None = Field(default=None, max_length=4096)
-
-
-class EditorBackupRequest(BaseModel):
-    """Unsaved editor text, kept until it is saved or discarded."""
-
-    path: str = Field(min_length=1, max_length=4096)
-    text: str
-    base_version: str | None = Field(default=None, max_length=128)
-    encoding: str = Field(default="utf-8", max_length=40)
-
-
-class ReplaceInFilesRequest(BaseModel):
-    """Replace every match of a search in the given files."""
-
-    query: str = Field(min_length=1, max_length=1000)
-    replacement: str = Field(max_length=10_000)
-    regex: bool = False
-    case_sensitive: bool = False
-    whole_word: bool = False
-    paths: list[str] = Field(min_length=1, max_length=5000)
-
-
-class CopyWorkspaceEntryRequest(BaseModel):
-    """Copy one file or folder inside a workspace."""
-
-    source: str = Field(min_length=1, max_length=4096)
-    destination: str = Field(min_length=1, max_length=4096)
-    unique: bool = Field(
-        default=False, description="Pick a free 'copy' name when the destination is taken."
-    )
-
-
-class PythonIntelRequest(BaseModel):
-    """The editor's buffer and cursor, for Python completions and lookups."""
-
-    path: str = Field(min_length=1, max_length=4096)
-    text: str = Field(max_length=5 * 1024 * 1024)
-    line: int = Field(ge=1, description="1-based line of the cursor.")
-    column: int = Field(ge=1, description="1-based column of the cursor.")
-
-
-class DeleteWorkspaceEntryRequest(BaseModel):
-    """Delete one file or folder; it goes to the system trash unless permanent."""
-
-    path: str = Field(min_length=1, max_length=4096)
-    permanent: bool = False
-
-
-class RestoreWorkspaceEntryRequest(BaseModel):
-    """Undo a delete: put the copy kept under ``token`` back where it was."""
-
-    token: str = Field(min_length=1, max_length=64)
-
-
-class SearchResponse(BaseModel):
-    query: str
-    entries: list[FolderItem]
-    truncated: bool = False
-
-
-class CreateFolderRequest(BaseModel):
-    parent: str | None = Field(
-        default=None,
-        description="Folder to create it in; the home folder when omitted.",
-    )
-    name: str = Field(
-        min_length=1,
-        max_length=255,
-        description="Name of the new folder — one segment, no slashes.",
-    )
-
-
-class CreateFolderResponse(BaseModel):
-    folder: FolderItem | None = Field(
-        default=None, description="The folder, whether made just now or already there."
-    )
-    error: str | None = Field(default=None, description="Why nothing was created.")
-
-
-class RecentItem(BaseModel):
-    path: str
-    name: str
-    terminals: int
-    agents: dict[str, int]
-    last_used: float
-    exists: bool = True
-
-
-class RecentsResponse(BaseModel):
-    device_name: str
-    recents: list[RecentItem]
-
-
-class NativePickerSupport(BaseModel):
-    available: bool = Field(
-        description="Whether this machine can show the operating system's folder window."
-    )
-    backend: str | None = Field(
-        default=None, description="Which program would draw it (powershell, osascript, zenity, …)."
-    )
-    reason: str | None = Field(
-        default=None, description="Plain-language explanation when it is not available."
-    )
-
-
-class NativePickRequest(BaseModel):
-    start: str | None = Field(
-        default=None,
-        description="Folder the window should open at; ignored when it no longer exists.",
-    )
-
-
-class NativePickResponse(BaseModel):
-    path: str | None = Field(default=None, description="The chosen folder, if one was chosen.")
-    cancelled: bool = Field(
-        default=False, description="True when the user closed the window without choosing."
-    )
-    error: str | None = Field(default=None, description="Why no folder came back.")
-
-
-class GrantOutsideFileRequest(BaseModel):
-    """A file path Ctrl/Cmd-clicked in a terminal, possibly outside the workspace."""
-
-    path: str = Field(
-        min_length=1,
-        max_length=4096,
-        description="Printed path or file URI, optionally with a line and column suffix.",
-    )
-    browse_directory: bool = False
-
-
-class OpenTerminalTargetRequest(BaseModel):
-    """A path explicitly activated in one Agentic-IDE terminal."""
-
-    workspace_id: str = Field(
-        min_length=1,
-        max_length=160,
-        description="Workspace whose root relative paths are resolved against.",
-    )
-    target: str = Field(
-        min_length=1,
-        max_length=4096,
-        description=(
-            "Printed file/folder path or file URI, optionally followed by a line and column suffix."
-        ),
-    )
-
-
-class ResolveRequest(BaseModel):
-    path: str | None = Field(
-        default=None,
-        description="A full path from a drop (folder, file, or file:// URI).",
-    )
-    name: str | None = Field(
-        default=None,
-        description="Folder name only — used when the drop carried no path.",
-    )
-
-
-class ResolveResponse(BaseModel):
-    resolved: str | None = None
-    candidates: list[FolderItem] = Field(default_factory=list)
-    detail: str = ""
 
 
 class ResumeTerminal(BaseModel):
@@ -3056,9 +2723,9 @@ def _unwrap_file_uri(value: str) -> str:
 
 
 @router.get("/projects", summary="Projects with open and saved coding workspaces")
-def get_project_workspaces() -> dict:
-    """Return the sidebar hierarchy without starting any coding session."""
-    return workspace_catalog.project_graph(get_registry())
+def get_project_workspaces() -> JSONResponse:
+    """The sidebar tree, starting nothing; ready-made, as FastAPI's encoder cost more."""
+    return JSONResponse(workspace_catalog.project_graph(get_registry()))
 
 
 @router.put("/workspaces/order", summary="Reorder workspace tabs")
@@ -3089,6 +2756,26 @@ async def reorder_workspace_terminals(
     return {"ok": True, "workspace": session.to_dict(), "state": registry.state()}
 
 
+#: Announcements sent after a reopen has answered, held until delivered (asyncio
+#: keeps only weak references to tasks).
+_announcing: set[asyncio.Task[None]] = set()
+
+
+def _announce_reopen_after_answer(request: Request, session: object | None) -> None:
+    """Tell the OTHER windows about a reopen without holding up this answer.
+
+    The window that clicked gets the grid in the response itself. Awaited
+    before it, the announcement held the answer for every connected socket,
+    up to the bus's five-second ceiling for one that stalled (a sleeping
+    browser tab). ``_announce_workspace`` never raises, so nothing is lost.
+    """
+    task = asyncio.get_running_loop().create_task(
+        _announce_workspace(request, session, "restored"), name="ide-announce-restored"
+    )
+    _announcing.add(task)
+    task.add_done_callback(_announcing.discard)
+
+
 @router.post("/workspaces/{workspace_id}/restore", summary="Reopen one saved workspace")
 async def restore_saved_workspace(request: Request, workspace_id: str) -> dict:
     registry = get_registry()
@@ -3096,8 +2783,12 @@ async def restore_saved_workspace(request: Request, workspace_id: str) -> dict:
         session = await registry.restore_workspace(workspace_id)
     except SessionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    await _announce_workspace(request, session, "restored")
-    return {"ok": True, "session": session.to_dict(), "state": registry.state()}
+    _announce_reopen_after_answer(request, session)
+    state = registry.state()
+    # The reopened workspace is at the front, so ``state`` already carries it:
+    # serialised once rather than walking every pane a second time.
+    current = state["session"] if state["active_id"] == session.id else session.to_dict()
+    return {"ok": True, "session": current, "state": state}
 
 
 @router.get(
@@ -3121,8 +2812,26 @@ def get_workspaces() -> WorkspacesResponse:
     )
 
 
+async def _announce_switch(request: Request, session: Session | None) -> None:
+    """What every other window hears once a workspace has come to the front."""
+    # Each workspace carries its own coding mode, so bringing a different one to
+    # the front can change the answer without anyone touching the toggle.
+    await _announce_coding_mode(request)
+    await _announce_workspace(request, session, "activated")
+
+
+#: Stands in for FastAPI's per-request ``BackgroundTasks`` when a route is
+#: called as a plain coroutine: nothing runs after such a call, so it tells
+#: the other windows before it returns.
+_CALLED_DIRECTLY = BackgroundTasks()
+
+
 @router.put("/workspaces/active", summary="Switch to another workspace")
-async def activate_workspace(request: Request, req: ActivateWorkspaceRequest) -> dict:
+async def activate_workspace(
+    request: Request,
+    req: ActivateWorkspaceRequest,
+    after_answer: BackgroundTasks = _CALLED_DIRECTLY,
+) -> dict:
     """Bring one workspace to the front, or clear the front entirely.
 
     Nothing starts, stops or restarts: the agents in every open workspace keep
@@ -3139,10 +2848,14 @@ async def activate_workspace(request: Request, req: ActivateWorkspaceRequest) ->
         session = await get_registry().activate(req.id)
     except SessionError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    # Each workspace carries its own coding mode, so bringing a different one to
-    # the front can change the answer without anyone touching the toggle.
-    await _announce_coding_mode(request)
-    await _announce_workspace(request, session, "activated")
+    # Told AFTER the answer has gone out. The window that asked gets the new
+    # state in this response; the announcements are for the others, and a
+    # publish waits for every bus subscriber — each connected window's socket,
+    # the recorders — which held the switch on screen for all of them, twice.
+    if after_answer is _CALLED_DIRECTLY:
+        await _announce_switch(request, session)
+    else:
+        after_answer.add_task(_announce_switch, request, session)
     return {
         "ok": True,
         "active_id": session.id if session else None,
@@ -3191,7 +2904,12 @@ _NOT_AN_APP_ACTION = {"x-jarvis-exclude": True, "x-jarvis-instead": _NEW_CODING_
     summary="Open an Agentic-IDE workspace",
     openapi_extra=_NOT_AN_APP_ACTION,
 )
-async def start_session(request: Request, req: StartSessionRequest) -> dict:
+async def start_session(
+    request: Request,
+    req: StartSessionRequest,
+    # Annotated as the bare class: FastAPI injects nothing for an Optional.
+    after_answer: BackgroundTasks = None,  # type: ignore[assignment]
+) -> dict:
     """Open ``folder`` as another workspace, with one terminal per request entry.
 
     Whatever is already open STAYS open with its agents running — this adds a
@@ -3202,22 +2920,62 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
     rather than inside ``Registry.start``. Internal callers (especially unit
     tests using temporary directories) therefore cannot pollute the user's real
     history with folders the user never selected.
+
+    The answer is what the asking window draws its grid from, so nothing else
+    is in front of it: the history write and the announcement to the other
+    windows run once it has been sent (``after_answer``). A direct caller with
+    no response to send first gets them in line, as before.
     """
     try:
-        # With a computer, the panes are created gated and set up THERE before
-        # this returns; a viewer that attaches meanwhile is told "not yet".
+        # With a computer, the panes are created gated and set up THERE after
+        # this returns; a viewer that attaches meanwhile is told "not yet", and
+        # every window hears when the copy is done (``ide_placement.placement_listener``).
+        # Waiting for it here held the dialog on "Copying the folder..." for
+        # minutes with nothing moving on screen.
         session = await get_registry().start(
             req.folder,
             [t.model_dump() for t in req.terminals],
             project_id=req.project_id,
             name=req.name,
             computer_id=req.computer_id or None,
+            on_placed=ide_placement.placement_listener(request) if req.computer_id else None,
+            # The folder's trust pre-seed and the resume point run once this
+            # has answered; every pane's start still waits for the trust.
+            later=after_answer.add_task if after_answer is not None else None,
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except SessionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # Every other window has to hear this. One of them may be showing the grid
+    # of a workspace this one just replaced at the front, and a grid nobody
+    # corrects is a grid whose panes attach to the wrong workspace. Only THEY
+    # need it — this window gets the state below — so it goes out after the
+    # answer: delivering it waits on every bus subscriber, each window's socket
+    # among them.
+    if after_answer is None:
+        await _announce_workspace(request, session, "opened")
+        await _remember_recent_folder(session)
+    else:
+        after_answer.add_task(_announce_workspace, request, session, "opened")
+        after_answer.add_task(_remember_recent_folder, session)
+    state = get_registry().state()
+    # The new workspace is at the front, so the state already carries it in
+    # full. Building it a second time for ``session`` walked every pane again
+    # (account labels, recaps, scrollback) on the way to the first paint.
+    front = state.get("session")
+    notices = [t.notice for t in session.terminals if t.notice]
+    return {
+        "ok": True,
+        "session": front if front and front.get("id") == session.id else session.to_dict(),
+        "message": notices[0] if notices else "",
+        "state": state,
+    }
+
+
+async def _remember_recent_folder(session: Any) -> None:
+    """Put the folder a workspace was just opened on at the top of the history."""
     split: dict[str, int] = {}
     for terminal in session.terminals:
         split[terminal.agent] = split.get(terminal.agent, 0) + 1
@@ -3230,17 +2988,6 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
         )
     except Exception:  # noqa: BLE001 - history must never block opening a folder
         log.warning("Agentic IDE recent-folder history was not updated", exc_info=True)
-    # Every other window has to hear this. One of them may be showing the grid
-    # of a workspace this one just replaced at the front, and a grid nobody
-    # corrects is a grid whose panes attach to the wrong workspace.
-    await _announce_workspace(request, session, "opened")
-    notices = [t.notice for t in session.terminals if t.notice]
-    return {
-        "ok": True,
-        "session": session.to_dict(),
-        "message": notices[0] if notices else "",
-        "state": get_registry().state(),
-    }
 
 
 @router.delete(
@@ -3420,7 +3167,7 @@ async def resume_workspace(request: Request) -> dict:
     # most likely to miss. Reopened workspaces carry NEW ids, which means a view
     # that keeps the old ones has panes addressing workspaces that no longer
     # exist; saying so here is what turns that into a re-fetch.
-    await _announce_workspace(request, registry.session, "restored")
+    _announce_reopen_after_answer(request, registry.session)
     return {
         "ok": True,
         "state": registry.state(),
@@ -3830,7 +3577,7 @@ async def set_model_fallback(req: ModelFallbackRequest) -> dict:
     summary="Open one more terminal",
     openapi_extra=_NOT_AN_APP_ACTION,  # see /session
 )
-async def add_terminal(req: AddTerminalRequest) -> dict:
+async def add_terminal(request: Request, req: AddTerminalRequest) -> dict:
     """Add a terminal to the running workspace, beside or below another one.
 
     ``direction="right"`` opens a new column beside ``anchor``; ``"down"``
@@ -3855,6 +3602,9 @@ async def add_terminal(req: AddTerminalRequest) -> dict:
             computer_id=(
                 req.computer_id if "computer_id" in req.model_fields_set else INHERIT_PLACEMENT
             ),
+            # A pane for a computer is set up there after this returns, as for
+            # a new workspace: the pane shows the copy instead of the dialog.
+            on_placed=ide_placement.placement_listener(request),
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -6000,10 +5750,8 @@ async def agentic_pty(ws: WebSocket, name: str) -> None:
         # windows has two notice channels, and removing "the last one" would
         # silence the window that is still watching. Guarded because the pane
         # may already have been torn down (closing a workspace clears these).
-        try:
+        if on_prompt in term.prompt_viewers:
             term.prompt_viewers.remove(on_prompt)
-        except ValueError:
-            pass
 
 
 def _safe_int(value: object, default: int) -> int:

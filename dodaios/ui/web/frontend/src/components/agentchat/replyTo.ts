@@ -33,3 +33,11 @@ export function replyMetaFromPayload(replyTo?: ReplyToPayload | null): ReplyToMe
     ? { messageId: replyTo.message_id, author: replyTo.author, excerpt: replyTo.excerpt }
     : undefined;
 }
+
+/** Who wrote a message on the person's behalf (`author` on `user_message`), if anyone. */
+export function messageAuthor(raw: unknown): { agentId: string; name: string } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const row = raw as Record<string, unknown>;
+  const name = typeof row.name === "string" ? row.name : "";
+  return name ? { agentId: typeof row.agent_id === "string" ? row.agent_id : "", name } : undefined;
+}

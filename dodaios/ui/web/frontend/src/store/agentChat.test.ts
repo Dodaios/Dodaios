@@ -604,6 +604,35 @@ it("unchanged session refreshes preserve list identity, while title/account chan
   }
 });
 
+it("takes the coding CLI's conversation id from the list onto the open thread after its first turn", async () => {
+  const created = { ...session("s1", "agent"), vendor_session: null, updated_ms: 2 };
+  stubFetch([{ ...created, vendor_session: "cli-conv-1", updated_ms: 50 }]);
+  try {
+    const store = createAgentChatStore("agent", "adopt-conversation");
+    store.setState({ activeSessionId: "s1", activeSession: created, sessions: [created], timeline: EMPTY_TIMELINE });
+    store.getState().ingest(chatEvent(1, "turn_started", { turn_id: "t1" }));
+    store.getState().ingest(chatEvent(2, "turn_finished", { turn_id: "t1", status: "done", duration_ms: 10 }));
+    await store.getState().loadSessions();
+    // Without the id the composer showed a fresh context handover as pending.
+    expect(store.getState().activeSession?.vendor_session).toBe("cli-conv-1");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a cleared conversation when a stale list row still names the old one", async () => {
+  const switched = { ...session("s1", "agent"), provider: "codex", vendor_session: null, updated_ms: 90 };
+  stubFetch([{ ...session("s1", "agent"), provider: "claude-api", vendor_session: "old-conv", updated_ms: 80 }]);
+  try {
+    const store = createAgentChatStore("agent", "stale-conversation");
+    store.setState({ activeSessionId: "s1", activeSession: switched, sessions: [switched], timeline: EMPTY_TIMELINE });
+    await store.getState().loadSessions();
+    expect(store.getState().activeSession?.vendor_session).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 /** A socket the test drives: it records where each one connected and lets the test send frames. */
 class ScriptedSocket {
   static all: ScriptedSocket[] = [];
@@ -909,6 +938,29 @@ describe("thread running state stays in step with the turn", () => {
     expect(store.getState().activeSession?.running).toBe(false);
   });
 
+  it("retries a closed first socket at backend handoff without interrupting other chats", async () => {
+    const { resumeOpeningChats } = await import("./agentChatPeers");
+    vi.useFakeTimers();
+    const row = session("boot-retry", "agent");
+    stubFetch([row]);
+    const store = make("boot-retry");
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    first.open();
+    first.onclose?.();
+    const live = openWith(make("boot-live"), session("boot-live", "agent"), []);
+    resumeOpeningChats();
+    resumeOpeningChats();
+    expect(live.closed).toBe(false);
+    const retries = () => ScriptedSocket.all.filter((ws) => ws.url.includes("/boot-retry/"));
+    expect(retries()).toHaveLength(2);
+    retries()[1].open();
+    retries()[1].frame({ type: "snapshot", session: row, events: [at(1, "assistant_text", { text: "ready" })] });
+    expect(store.getState().opening).toBe(false);
+    vi.advanceTimersByTime(10_000);
+    expect(retries()).toHaveLength(2);
+  });
+
   it("resyncs at once when the window comes back, cutting a pending backoff short", () => {
     vi.useFakeTimers();
     const row = { ...session("a-focus", "agent"), running: true };
@@ -991,16 +1043,16 @@ describe("a thread read ahead opens painted", () => {
   const transcript = [at(1, "user_message", { text: "one" }), at(2, "turn_started", { turn_id: "t1" }), at(3, "turn_finished", { turn_id: "t1", status: "done" })];
 
   /** A fetch whose session read waits for `release`, and counts how often it was asked. */
-  function heldRead(row: AgentChatSession, events: AgentChatEvent[]) {
+  function heldRead(row: AgentChatSession, events: AgentChatEvent[] | null) {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const reads: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
       const url = String(input);
-      if (url === `/api/agent-chat/sessions/${row.session_id}`) {
+      if (url === `/api/agent-chat/sessions/${row.session_id}/preload`) {
         reads.push(url);
         await gate;
-        return new Response(JSON.stringify({ session: row, events }), { status: 200 });
+        return new Response(JSON.stringify(events ? { session: row, events } : null), { status: 200 });
       }
       if (url.startsWith("/api/agent-chat/catalog")) return new Response(JSON.stringify({ providers: [], default_cwd: "C:\\work", shell: "pwsh" }), { status: 200 });
       return new Response(null, { status: 404 });
@@ -1048,6 +1100,237 @@ describe("a thread read ahead opens painted", () => {
     await vi.waitFor(() => expect(store.getState().timeline.lastSeq).toBe(3));
     expect(first.closed).toBe(true);
     expect(afterOf(ScriptedSocket.last())).toBe(3);
+  });
+
+  it("opens from the start when a large thread declines read-ahead", async () => {
+    const row = session("p-large", "agent");
+    const { reads, release } = heldRead(row, null);
+    const store = make("p-large");
+    store.setState({ sessions: [row] });
+    store.getState().preloadSession(row.session_id);
+    expect(reads).toHaveLength(1);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    expect(afterOf(ws)).toBe(0);
+    expect(store.getState().opening).toBe(true);
+    ws.open();
+    ws.frame({ type: "snapshot", session: row, events: transcript });
+    expect(store.getState().timeline.lastSeq).toBe(3);
+  });
+
+  it("publishes ordered history pages only with the final snapshot and resumes at its end", () => {
+    const row = session("p-pages", "agent");
+    const store = make("p-pages");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    expect(ws.url).toContain("?pages=1");
+    ws.open();
+    for (const event of transcript) ws.frame({ type: "history", events: [event] });
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    expect(store.getState().opening).toBe(true);
+    ws.frame({ type: "snapshot", session: row, events: [] });
+    expect(store.getState().timeline.lastSeq).toBe(3);
+    expect(store.getState().opening).toBe(false);
+    ws.frame({ type: "event", event: at(4, "user_message", { text: "two" }) });
+    expect(store.getState().timeline.lastSeq).toBe(4);
+    store.getState().disconnect();
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(4);
+    expect(ScriptedSocket.last().url).not.toContain("pages=");
+  });
+
+  it("discards a partial replay on a switch and cannot leak a cursor to a different chat", () => {
+    const row = session("partial", "agent");
+    const other = session("other", "agent");
+    const store = make("p-switch");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    first.open();
+    first.frame({ type: "history", events: transcript });
+    store.getState().openSession(other.session_id);
+    const second = ScriptedSocket.last();
+    second.open();
+    second.frame({ type: "snapshot", session: other, events: [] });
+    expect(store.getState().timeline.items).toHaveLength(0);
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(0);
+    expect(store.getState().timeline.lastSeq).toBe(0);
+  });
+
+  it("shows a recent view while keeping the cache, outbox and resume cursor authoritative", () => {
+    const row = session("opening", "agent");
+    const other = session("different", "agent");
+    const store = make("opening");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    expect(first.url).toContain("recent=1");
+    first.open();
+    first.frame({ type: "recent", events: transcript.slice(0, 1) });
+    expect(store.getState().recent).toHaveLength(1);
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    expect(store.getState().timeline.items).toHaveLength(0);
+    expect(store.getState().opening).toBe(true);
+    store.getState().openSession(other.session_id);
+    expect(store.getState().recent).toBeUndefined();
+    store.getState().openSession(row.session_id);
+    const next = ScriptedSocket.last();
+    expect(afterOf(next)).toBe(0);
+    next.open();
+    next.frame({ type: "recent", events: transcript.slice(0, 1) });
+    next.frame({ type: "history", events: transcript });
+    next.frame({ type: "snapshot", session: row, events: [] });
+    expect(store.getState().recent).toBeUndefined();
+    expect(store.getState().timeline.items.map(item => item.id)).toEqual(["u-1", "t1"]);
+    expect(store.getState().timeline.lastSeq).toBe(3);
+  });
+
+  it("never revives a cleared thread from an old speculative request or an inactive cache", async () => {
+    const row = session("closed-read", "agent");
+    const other = session("switched", "agent");
+    const { release } = heldRead(row, transcript);
+    const store = make("closed-read");
+    store.setState({ sessions: [row, other] });
+    store.getState().preloadSession(row.session_id);
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.open();
+    ws.frame({ type: "snapshot", session: row, events: transcript });
+    ws.frame({ type: "event", event: at(4, "conversation_cleared", {}) });
+    store.getState().openSession(other.session_id);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(4);
+    ScriptedSocket.last().frame({ type: "event", event: at(5, "conversation_cleared", {}) });
+    store.getState().disconnect();
+    store.getState().openSession(row.session_id);
+    expect(afterOf(ScriptedSocket.last())).toBe(5);
+    expect(store.getState().timeline.items.some(item => item.type === "user")).toBe(false);
+  });
+
+  it("drops the cached transcript before painting a session cleared in another window", async () => {
+    const row = session("remote-clear", "agent");
+    const other = session("away", "agent");
+    const cleared = { ...row, cleared_seq: 5 };
+    stubFetch([cleared, other]);
+    const store = make("remote-clear");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    const old = at(4, "user_message", { text: "before" });
+    ScriptedSocket.last().frame({ type: "snapshot", session: row, events: [old] });
+    store.getState().openSession(other.session_id);
+    invalidateAgentChatSessions();
+    await store.getState().loadSessions();
+    expect(store.getState().sessions[0].cleared_seq).toBe(5);
+    store.getState().openSession(row.session_id);
+    expect(store.getState().timeline.items).toEqual([]);
+    expect(store.getState().opening).toBe(true);
+    const ws = ScriptedSocket.last();
+    expect(afterOf(ws)).toBe(0);
+    const fresh = at(6, "user_message", { text: "after" });
+    ws.frame({ type: "recent", events: [old, fresh] });
+    expect(store.getState().recent).toMatchObject([{ text: "after" }]);
+    ws.frame({ type: "history", events: [old, fresh] });
+    ws.frame({ type: "snapshot", session: cleared, events: [] });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    store.getState().openSession(other.session_id);
+    store.getState().openSession(row.session_id);
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    expect(afterOf(ScriptedSocket.last())).toBe(6);
+  });
+
+  it("does not promote a pending hover read after the list reports a clear", async () => {
+    const row = session("clear-in-flight", "agent");
+    const { release } = heldRead(row, transcript);
+    const store = make("clear-in-flight");
+    store.setState({ sessions: [row] });
+    store.getState().preloadSession(row.session_id);
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    stubFetch([{ ...row, cleared_seq: 5 }]);
+    invalidateAgentChatSessions();
+    await store.getState().loadSessions();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().timeline.items).toEqual([]);
+    expect(store.getState().opening).toBe(true);
+    expect(ScriptedSocket.last()).toBe(first);
+  });
+
+  it("keeps only post-clear messages from a mixed excerpt while opening", () => {
+    const row = { ...session("mixed", "agent"), cleared_seq: 5 };
+    const store = make("mixed");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    const events = [...transcript, at(6, "user_message", { text: "after" })];
+    ws.frame({ type: "recent", events });
+    expect(store.getState().recent).toMatchObject([{ text: "after" }]);
+    ws.frame({ type: "snapshot", session: row, events });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    ws.frame({ type: "event", event: at(4, "user_message", { text: "late" }) });
+    ws.frame({ type: "event", event: at(0, "user_message", { text: "live" }) });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }, { text: "live" }]);
+    expect(store.getState().timeline.lastSeq).toBe(6);
+  });
+
+  it("discards private pages and a visible excerpt if the list advances during replay", async () => {
+    const row = session("clear-during-pages", "agent");
+    stubFetch([{ ...row, cleared_seq: 5 }]);
+    const store = make("clear-during-pages");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.frame({ type: "recent", events: transcript });
+    ws.frame({ type: "history", events: transcript });
+    invalidateAgentChatSessions();
+    await store.getState().loadSessions();
+    expect(store.getState().recent).toBeUndefined();
+    ws.frame({ type: "snapshot", session: { ...row, cleared_seq: 0 }, events: [at(6, "user_message", { text: "after" })] });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    expect(store.getState().activeSession?.cleared_seq).toBe(5);
+  });
+
+  it("can preload fresh history as soon as the cached visit is obsolete", async () => {
+    const row = session("clear-refill", "agent");
+    const other = session("away", "agent");
+    const cleared = { ...row, cleared_seq: 5 };
+    const { release, reads } = heldRead(cleared, [...transcript, at(5, "conversation_cleared", {}), at(6, "user_message", { text: "after" })]);
+    const store = make("clear-refill");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    ScriptedSocket.last().frame({ type: "snapshot", session: row, events: transcript });
+    store.getState().openSession(other.session_id);
+    store.setState({ sessions: [cleared, other] });
+    store.getState().preloadSession(row.session_id);
+    expect(reads).toHaveLength(1);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().openSession(row.session_id);
+    expect(store.getState().timeline.items).toMatchObject([{ kind: "conversation_cleared" }, { text: "after" }]);
+    expect(afterOf(ScriptedSocket.last())).toBe(6);
+  });
+
+  it("never replaces a recent frame with a stale hover response", async () => {
+    const row = session("recent-wins", "agent");
+    const { release } = heldRead(row, transcript);
+    const store = make("recent-wins");
+    store.setState({ sessions: [row] });
+    store.getState().preloadSession(row.session_id);
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.open();
+    ws.frame({ type: "recent", events: [at(8, "user_message", { text: "latest" })] });
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().recent?.[0]).toMatchObject({ text: "latest" });
+    expect(store.getState().timeline.lastSeq).toBe(0);
+    expect(ScriptedSocket.last()).toBe(ws);
   });
 
   it("drops a read that lands after the socket's snapshot", async () => {

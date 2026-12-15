@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { FileText, Image as ImageIcon } from "lucide-react";
@@ -29,7 +30,7 @@ function SentPicture({
   initialIndex?: number;
 }) {
   const t = useT();
-  const preview = useMemo(() => sentPreviewFor(name, src), [name, src]);
+  const preview = useMemo(() => sentPreviewFor(src), [src]);
   const [fallbackToServer, setFallbackToServer] = useState(false);
   const [broken, setBroken] = useState(false);
   const displaySrc = !fallbackToServer && preview ? preview : src;
@@ -53,12 +54,11 @@ function SentPicture({
           data-testid="thread-sent-picture"
           className="block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <img
+          <ChatThumbnail
             src={displaySrc}
             alt={name}
             draggable={false}
-            loading="eager"
-            decoding="sync"
+            loading={preview ? "eager" : "lazy"}
             onError={() => {
               if (displaySrc !== src) {
                 forgetSentPreview(displaySrc);

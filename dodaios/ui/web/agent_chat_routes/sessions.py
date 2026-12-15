@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
     permission_modes,
 )
+from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
@@ -143,6 +144,10 @@ def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> 
         return False
     if int(getattr(session, "message_count", 0) or 0) <= 0:
         return False
+    # Cloud sessions may stay active at a prompt indefinitely. Keep the
+    # stored title visible until the remote service supplies a native one.
+    if is_cloud_target(getattr(session, "computer_id", "")):
+        return False
     from dodaios.agent_chat.runner_cli import titles as _cli_titles
 
     in_flight = _cli_titles.is_title_pending(session.session_id)
@@ -208,7 +213,9 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
             sid: str = sid, from_prompt: dict[str, str] = from_prompt
         ) -> list[tuple[str, str]]:
             texts: list[tuple[str, str]] = []
-            for event in svc.store.list_events(sid):
+            for event in svc.store.list_events_of(
+                sid, ("user_message", "agent_message", "assistant_text")
+            ):
                 payload = event.get("payload") or {}
                 text = str(payload.get("text") or "")
                 if event["kind"] == "user_message":

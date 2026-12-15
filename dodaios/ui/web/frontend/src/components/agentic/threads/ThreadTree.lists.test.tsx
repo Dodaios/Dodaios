@@ -227,6 +227,53 @@ it("shows on each row what the thread is doing, from the session itself", () => 
   expect(within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working")).toBeTruthy();
 });
 
+it("writes out at a row's end what the thread needs, waits for or brings, and keeps a spinner for plain work", () => {
+  useThreadChatStore.setState({ sessions: [
+    session("approve", "Run the migration", "p1", 1, { running: true, pending_approvals: ["a"] }),
+    session("ask", "Choose a name", "p1", 2, { running: true, pending_questions: ["q"] }),
+    session("plan", "Plan the importer", "p1", 3, { needs: "plan" }),
+    session("key", "Deploy the site", "p1", 4, { running: true, needs: "credential" }),
+    session("wait", "Run the tests", "p1", 5, { running: true, waiting_on: ["npm test"] }),
+    session("fail", "Fix the build", "p1", 6, { needs: "failed" }),
+    session("stale", "An old failure", "p1", 60 * 48, { needs: "failed" }),
+    session("work", "Write the parser", "p1", 7, { running: true }),
+    session("fresh", "Review the diff", "p1", 8),
+    session("rest", "Rename a file", "p1", 9, { needs: "reply" }),
+  ] });
+  useIdeThreadsStore.setState({ seen: { fresh: NOW - 60 * 60_000, rest: NOW } });
+  render(<ThreadTree />);
+  const mark = (id: string) => screen.getByTestId(`thread-row-${id}`).querySelector("[data-status]");
+  const words = (id: string) => [mark(id)?.getAttribute("data-status"), mark(id)?.textContent];
+  expect(words("approve")).toEqual(["approval", "Needs approval"]);
+  expect(words("ask")).toEqual(["question", "Needs answer"]);
+  expect(words("plan")).toEqual(["plan", "Plan ready"]);
+  expect(words("key")).toEqual(["access", "Needs access"]);
+  expect(words("wait")).toEqual(["waiting", "Waiting"]);
+  expect(words("fail")).toEqual(["failed", "Failed"]);
+  expect(words("fresh")).toEqual(["unseen", "New"]);
+  // Plain work needs no word; a failure of two days ago and a closing question mark are a thread at rest.
+  expect(words("work")).toEqual(["running", ""]);
+  expect(mark("stale")).toBeNull();
+  expect(mark("rest")).toBeNull();
+  // The short word carries its full sentence on hover.
+  expect(mark("approve")?.getAttribute("title")).toBe("Waiting for your approval");
+  // What needs the person stays beside the row's actions; the rest gives them its place.
+  for (const id of ["approve", "ask", "plan", "key"]) expect(mark(id)?.parentElement?.className).not.toContain("hidden");
+  for (const id of ["wait", "fail", "fresh", "work"]) expect(mark(id)?.parentElement?.className).toContain("group-hover/thread:hidden");
+  // A folder shut by hand names the most pressing need of its threads.
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const header = screen.getByTestId("thread-project-header-p1");
+  expect(header.querySelector("[data-status]")?.textContent).toBe("Needs answer");
+  // While the folder's actions show, the word gives them its place and a dot of its colour stays: the name keeps its room.
+  expect(header.querySelector("[data-status]")?.className).toContain("group-hover:hidden");
+  const dot = within(header).getByRole("img", { name: "Needs answer" });
+  expect(dot.className).toContain("hidden group-hover:block");
+  // The actions unfold on hover or when one of them is focused, not because the folder's own button holds the focus.
+  expect(screen.getByTestId("thread-new-p1").parentElement?.className).not.toContain("group-focus-within:w-auto");
+  // Only threads that work on their own count as working.
+  expect(within(header).getByLabelText("2 working")).toBeTruthy();
+});
+
 it("keeps a pinned question visible alongside actions until it is answered", () => {
   const waiting = session("ask", "Choose a name", "p1", 1, { running: true, pending_questions: ["q"] });
   useThreadChatStore.setState({ sessions: [waiting] });

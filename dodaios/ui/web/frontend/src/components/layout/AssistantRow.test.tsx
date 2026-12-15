@@ -69,6 +69,8 @@ describe("the assistant's row", () => {
     act(() => conversation(11));
     expect(activity()).toBe("unseen");
     expect(screen.getByTestId("assistant-activity").getAttribute("aria-label")).toBe("New in the conversation");
+    // Written out in the row, as on a thread's row.
+    expect(screen.getByTestId("assistant-activity").textContent).toBe("New");
     act(() => useEventStore.setState({ activeSection: "chats" }));
     expect(activity()).toBeNull();
     // Read now: leaving again does not bring the mark back.

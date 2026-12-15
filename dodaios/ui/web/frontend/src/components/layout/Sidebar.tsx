@@ -58,6 +58,7 @@ export function Sidebar({
   const setActive = useEventStore((s) => s.setActiveSection);
   const appInstance = useAppInstance();
   const devTag = appInstance?.isDev ? appInstance.name.toUpperCase() : null;
+  const stamped = Boolean(document.querySelector("meta#preview-identity"));
   const identity = usePublishIdentity();
   const userName = useUserName();
   const footerName =
@@ -90,7 +91,7 @@ export function Sidebar({
       data-railed="false"
       className="jarvis-nav-surface relative z-20 flex h-full shrink-0 flex-col border-r border-border/75 pt-1 select-none"
     >
-      {devTag && (
+      {stamped ? <div className="h-6 shrink-0" aria-hidden /> : devTag && (
         <div className="px-3 pb-1">
           <span
             data-testid="sidebar-instance-tag"

@@ -1,10 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
 import { EMPTY_TIMELINE, reduceEvent } from "@/components/agentchat/reduce";
-import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
+import { forgetHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { useFileDropGuard } from "@/hooks/useFileDropGuard";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -142,6 +142,59 @@ describe("chat composer attachments", () => {
     forgetHeldFiles(useAgentChatStore);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["C:\\work", "C:\\work\\screen.png"],
+    ["/home/user/space", "/home/user/space/screen.png"],
+  ])("previews an existing image in %s before upload, preserving its original draft", async (cwd, path) => {
+    let finish!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const owner = {};
+    const initialProps = { cwd, key: "first" };
+    const view = renderHook(({ cwd, key }) => useChatAttachments(
+      { cwd, sessionId: key, provider: "test", surface: "agent" }, vi.fn(), { owner, key },
+    ), { initialProps });
+    act(() => view.result.current.attachPaths([path]));
+    const preview = view.result.current.pending[0].previewUrl!;
+    const parsed = new URL(preview, window.location.origin);
+    expect(parsed.pathname).toBe("/api/agent-chat/attachments/file");
+    expect(parsed.searchParams.get("cwd")).toBe(cwd);
+    expect(parsed.searchParams.get("reference")).toBe('"screen.png"');
+    view.rerender({ cwd: "/different", key: "other" });
+    expect(view.result.current.pending).toHaveLength(0);
+    await act(async () => finish(new Response(JSON.stringify({
+      cwd, attachments: [{ ...ATTACHMENT, name: "screen.png", reference: "@screen.png" }],
+    }))));
+    expect(view.result.current.attachments).toHaveLength(0);
+    view.rerender(initialProps);
+    expect(view.result.current.previews["screen.png"]).toBe(preview);
+    view.unmount();
+    forgetHeldFiles(owner);
+  });
+
+  it("never tries an outside file, sibling, traversal or network path before the copy is authorized", () => {
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+    const { result } = renderHook(() => useChatAttachments(
+      { cwd: "C:\\work", sessionId: "first", provider: "test", surface: "agent" }, vi.fn(),
+    ));
+    const paths = ["C:\\work-old\\shot.png", "C:\\work\\..\\shot.png", "C:\\other\\shot.png", "\\\\server\\share\\shot.png", "shot.png"];
+    act(() => result.current.attachPaths(paths));
+    expect(result.current.pending).toHaveLength(paths.length);
+    expect(result.current.pending.some(item => item.previewUrl)).toBe(false);
+  });
+
+  it("switches to the receipt URL if the backend places an image in a different folder", async () => {
+    const { result } = renderHook(() => useChatAttachments(
+      { cwd: "/first", sessionId: "first", provider: "test", surface: "agent" }, vi.fn(),
+    ));
+    act(() => result.current.attachPaths(["/first/shot.png"]));
+    const preview = result.current.pending[0].previewUrl;
+    expect(preview).toBeTruthy();
+    await waitFor(() => expect(result.current.pending).toHaveLength(0));
+    const stored = result.current.previews["shot.png"];
+    expect(stored).not.toBe(preview);
+    expect(new URL(stored, window.location.origin).searchParams.get("cwd")).toBe("C:\\work");
   });
 
   it("takes a pasted image and shows it without a read receipt", async () => {
@@ -507,6 +560,34 @@ describe("the thumbnail strip", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Enlarge notes.pdf" })).toBeNull();
+  });
+
+  it.each(["thumbnail", "card"] as const)("opens a pending picture before analysis and keeps it open on rename (%s)", (look) => {
+    const preview = "blob:local-picture";
+    const view = render(<ChatAttachmentStrip
+      look={look} attachments={[]} pending={[{ id: "pending", name: "shot.png", kind: "image", media: "image", previewUrl: preview }]}
+      analyzing={1} onRemove={() => {}}
+    />);
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge shot.png" }));
+    expect(screen.getByRole("dialog").querySelector("img")?.getAttribute("src")).toBe(preview);
+    view.rerender(<ChatAttachmentStrip
+      look={look} attachments={[held("renamed.png", "image")]} previews={{ "renamed.png": preview }}
+      analyzing={0} onRemove={() => {}}
+    />);
+    const viewer = screen.getByRole("dialog", { name: "renamed.png" });
+    expect(viewer.querySelector("img")?.getAttribute("src")).toBe(preview);
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("tries a new picture even when an earlier picture with the same filename failed", () => {
+    const strip = (src: string) => <ChatAttachmentStrip attachments={[held("shot.png", "image")]}
+      analyzing={0} onRemove={() => {}} previews={{ "shot.png": src }} />;
+    const view = render(strip("blob:failed"));
+    fireEvent.error(screen.getByTestId("chat-attachment-shot.png").querySelector("img")!);
+    expect(screen.queryByRole("button", { name: "Enlarge shot.png" })).toBeNull();
+    view.rerender(strip("blob:next"));
+    expect(screen.getByRole("button", { name: "Enlarge shot.png" })).toBeTruthy();
   });
 
   it.each(["thumbnail", "card"] as const)("renders optimistic pending previews immediately (%s)", (look) => {
