@@ -295,12 +295,15 @@ async def test_a_hand_off_does_not_wait_for_a_repository_that_cannot_be_read(
 
     monkeypatch.setattr(handoff.gate, "review", observed_review)
     monkeypatch.setattr(repo_facts, "lookup", slow_lookup)
-    monkeypatch.setattr(handoff, "PASS_DEADLINE_S", 0.2)
     try:
-        decision = await handoff.check(
-            {"prompt": WEAK.task, "_person_words": "fix the upload"},
-            [Recipient(cli="claude", folder=str(project))],
-        )
+        # Only the blocked read should time out. Later revision checks must
+        # have their normal budget to finish recording the decision.
+        with monkeypatch.context() as blocked:
+            blocked.setattr(handoff, "PASS_DEADLINE_S", 0.2)
+            decision = await handoff.check(
+                {"prompt": WEAK.task, "_person_words": "fix the upload"},
+                [Recipient(cli="claude", folder=str(project))],
+            )
         # The decision must arrive while the read is still blocked, even on a
         # loaded runner. The safety timeout must never be what released it.
         assert await asyncio.to_thread(started.wait, 5)
