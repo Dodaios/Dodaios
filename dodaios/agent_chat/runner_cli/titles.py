@@ -88,7 +88,7 @@ def _opening_title_prompt(handle: TurnHandle, session: Any, fallback: str) -> st
     native title reflects the thread's actual topic.
     """
     msg_count = int(getattr(session, "message_count", 0) or 0)
-    if msg_count > 1:
+    if msg_count > 1 or not fallback.strip():
         for ev in getattr(handle, "history", None) or ():
             if isinstance(ev, dict) and ev.get("kind") == "user_message":
                 first = clean_claude_title_description(shown_text(ev.get("payload") or {}))
@@ -425,7 +425,12 @@ async def _sync_cli_title(
     store = getattr(handle.control_service, "store", None)
     set_cli = getattr(store, "set_cli_title", None)
     if callable(set_cli) and not set_cli(session.session_id, named):
-        return
+        # The sidebar's disk reader may have persisted the same title before
+        # the watcher. Still notify live subscribers, but respect manual edits.
+        read = getattr(store, "get_session", None)
+        current = await asyncio.to_thread(read, session.session_id) if callable(read) else None
+        if getattr(current, "cli_title", "") != named:
+            return
     kept_title[0] = named
     clear_title_settled(str(session.session_id))
     await handle.emit(make_event("session_updated", {"cli_title": named, "title_pending": False}))
