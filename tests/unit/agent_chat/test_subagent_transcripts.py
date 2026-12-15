@@ -480,6 +480,22 @@ def test_preferred_home_wins_for_both_projections_after_a_secondary_cache_hit(tm
     assert codex_subagents(PARENT, thread_id=CHILD, **kwargs)[0].prompt == "Primary"
 
 
+def test_windows_handle_change_time_is_not_the_creation_time(monkeypatch):
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat import subagent_transcripts as reader
+
+    monkeypatch.setattr(reader, "os", SimpleNamespace(name="nt"))
+    fields = dict(st_dev=1, st_ino=2, st_mtime_ns=300, st_size=400)
+    path = SimpleNamespace(**fields, st_ctime_ns=100, st_birthtime_ns=100)
+    handle = SimpleNamespace(**fields, st_ctime_ns=250, st_birthtime_ns=100)
+    assert reader._stamp(path) == reader._stamp(handle)
+    assert reader._stamp(path) == reader._stamp(SimpleNamespace(**fields, st_ctime_ns=100))
+    for key in ("st_birthtime_ns", "st_mtime_ns", "st_size", "st_ino"):
+        changed = SimpleNamespace(**{**vars(handle), key: 999})
+        assert reader._stamp(path) != reader._stamp(changed)
+
+
 def test_large_fork_seeks_to_child_and_keeps_incremental_lifecycle(tmp_path, monkeypatch):
     from dodaios.agent_chat import subagent_transcripts as reader
 
