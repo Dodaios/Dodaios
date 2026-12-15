@@ -356,6 +356,12 @@ test("the window is shown when the app's document arrives, before its scripts ha
     wc._url = "http://127.0.0.1:47821/";
     wc.emit("dom-ready");
     assert.equal(win.showCount, 1);
+
+    // Close it as the app does. On Windows the start-up paint helper checks
+    // the renderer's priority on a timer until the contents are gone.
+    win.emit("closed");
+    wc._destroyed = true;
+    wc.emit("destroyed");
   } finally {
     cleanup();
   }
