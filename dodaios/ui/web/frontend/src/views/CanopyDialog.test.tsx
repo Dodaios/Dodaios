@@ -5,11 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as threadActions from "@/components/agentic/threads/openCodingThread";
 import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
 import { translate, useI18nStore } from "@/i18n";
+import { installExternalLinkGuard } from "@/lib/externalLinkGuard";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import { openExternalUrl } from "@/lib/openExternal";
 import CanopyDialog, { canopyOrigin } from "./CanopyDialog";
 
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
+vi.mock("@/lib/openExternal", async (load) => ({
+  ...await load<typeof import("@/lib/openExternal")>(),
+  openExternalUrl: vi.fn(),
+}));
 
 const request = vi.fn<typeof fetch>();
 const ready = { app: "dodaios-canopy", installed: true, version: "1.3.0" };
@@ -38,6 +42,21 @@ it("keeps the session cookie on the app's own loopback host", () => {
   expect(canopyOrigin("192.168.10.1", "47821")).toBeNull();
 });
 
+function checkIsolatedTab(link: HTMLElement, url: string) {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const cleanupGuard = installExternalLinkGuard();
+  try {
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+    fireEvent.click(link);
+    expect(open).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  } finally {
+    cleanupGuard();
+  }
+}
+
 it("opens the installed extension directly and keeps the browser action on the same fixed address", async () => {
   useI18nStore.getState().setUi("de", { push: false });
   request.mockResolvedValue(Response.json({ ...ready, url: "https://example.invalid" }));
@@ -59,9 +78,21 @@ it("opens the installed extension directly and keeps the browser action on the s
   expect(frame.hasAttribute("allowfullscreen")).toBe(true);
   expect(frame.getAttribute("sandbox")).not.toMatch(/allow-(top-navigation|popups)/);
   expect(screen.getByText(ready.version)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: translate("sidebar.canopy.browser") }));
+  checkIsolatedTab(screen.getByRole("link", { name: translate("sidebar.canopy.browser") }), url);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("shows a verified address when the native browser handoff fails", async () => {
+  nativeWindows();
+  request.mockResolvedValue(Response.json(ready));
+  vi.mocked(openExternalUrl).mockResolvedValue(false);
+  const open = vi.spyOn(window, "open");
+  render(<CanopyDialog onClose={vi.fn()} />);
+  const url = `${origin}/?lang=en`;
+  fireEvent.click(await screen.findByRole("button", { name: translate("sidebar.canopy.browser") }));
   expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(url);
   expect(await screen.findByText(url)).toBeTruthy();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("shows the extension’s installation panel without starting a download", async () => {
@@ -89,10 +120,8 @@ it("offers an isolated link on a browser network error without guessing installa
   request.mockRejectedValueOnce(new TypeError("network")).mockResolvedValueOnce(Response.json(ready));
   render(<CanopyDialog onClose={vi.fn()} />);
   const link = await screen.findByRole("link", { name: translate("sidebar.canopy.browser") });
-  expect(link.getAttribute("href")).toBe(origin + "/?lang=en");
   expect(link.getAttribute("target")).toBe("_blank");
-  expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-  expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+  checkIsolatedTab(link, origin + "/?lang=en");
   expect(screen.getByRole("status").textContent).toBe(translate("sidebar.canopy.separate"));
   expect(document.querySelector("iframe")).toBeNull();
   expect(openExternalUrl).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import { Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { OverlayModal } from "@/components/layout/OverlayModal";
@@ -8,7 +8,7 @@ import { QuickTooltip } from "@/components/ui/tooltip";
 import { fill, useT, useUiLanguage } from "@/i18n";
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { revealInFolder } from "@/lib/fileActions";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openExternalUrl, openSafeHttpUrl } from "@/lib/openExternal";
 import { useCanopyDesk } from "./useCanopyDesk";
 
 const INSTALLER = "Canopy-Setup.exe";
@@ -30,6 +30,21 @@ type Status = "checking" | "offline" | "unreachable" | Ready;
 // A local browser origin may be outside the station's embedding allowlist.
 // Distinguish that transport failure from a response from an unknown app.
 class CanopyUnreachable extends Error {}
+
+function browserTab(url: string) {
+  return {
+    href: url,
+    target: "_blank",
+    rel: "noopener noreferrer",
+    referrerPolicy: "no-referrer" as const,
+    onClick(event: MouseEvent<HTMLAnchorElement>) {
+      // Keep the click in this browser even when the server has a desktop
+      // of its own. The app-wide handler owns only unhandled links.
+      event.preventDefault();
+      openSafeHttpUrl(url);
+    },
+  };
+}
 
 async function checkCanopy(origin: string, signal: AbortSignal): Promise<Ready> {
   const response = await fetch(`${origin}/ready`, {
@@ -104,7 +119,7 @@ function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, sepa
             {action}
             {separate && (
               <Button asChild>
-                <a href={separate} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                <a {...browserTab(separate)}>
                   <ExternalLink aria-hidden />
                   {t("sidebar.canopy.browser")}
                 </a>
@@ -128,7 +143,8 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
   const lang = useUiLanguage();
   const origin = canopyOrigin(window.location.hostname, window.location.port);
   const windows = /Windows|Win32|Win64/i.test(`${navigator.platform} ${navigator.userAgent}`);
-  const native = Boolean(origin && windows && hasEmbeddedDesktopBridge());
+  const embedded = hasEmbeddedDesktopBridge();
+  const native = Boolean(origin && windows && embedded);
   const [status, setStatus] = useState<Status>("checking");
   const [showAddress, setShowAddress] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -229,7 +245,7 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
   const frameUrl = native && url ? `${url}&host=desktop` : url;
   // Only an explicit link can leave the unverified browser state. Never
   // navigate automatically, include credentials or trust a response URL.
-  const separate = status === "unreachable" && origin && !native
+  const separate = status === "unreachable" && origin && !embedded
     ? `${origin}/?lang=${encodeURIComponent(lang)}` : null;
   const desk = useCanopyDesk(origin, frameUrl);
   const threadLabel = desk.resolve ? t(OPEN_THREAD) : "";
@@ -325,9 +341,12 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
               variant="ghost"
               className="h-7 w-7 text-muted-foreground"
               aria-label={browser}
-              onClick={async () => setShowAddress(!(await openExternalUrl(url)))}
+              asChild={!embedded}
+              onClick={embedded ? async () => setShowAddress(!(await openExternalUrl(url))) : undefined}
             >
-              <ExternalLink aria-hidden />
+              {embedded ? <ExternalLink aria-hidden /> : (
+                <a {...browserTab(url)}><ExternalLink aria-hidden /></a>
+              )}
             </Button>
           </QuickTooltip>
         </div>
