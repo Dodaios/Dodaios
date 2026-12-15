@@ -45,7 +45,7 @@ def _limit(lane: _Lane) -> CapacityLimiter:
     return limit
 
 
-def observe_abandoned(done: asyncio.Future[object]) -> None:
+def observe_abandoned(done: asyncio.Future[_T]) -> None:
     """Consume late errors without writing audio or transcript content to the log."""
     if not done.cancelled() and (error := done.exception()) is not None:
         log.debug("Abandoned dictation I/O finished with %s", type(error).__name__)
@@ -132,9 +132,7 @@ def prepare_reader() -> DecodeReader | None:
         return None
 
 
-def dispatch_decode(
-    reader: DecodeReader | None, fn: Callable[[], _T]
-) -> asyncio.Future[_T]:
+def dispatch_decode(reader: DecodeReader | None, fn: Callable[[], _T]) -> asyncio.Future[_T]:
     """Queue warm reads immediately, before yielding to a busy desktop loop."""
     if reader is None:
         return asyncio.create_task(run_decode(fn))

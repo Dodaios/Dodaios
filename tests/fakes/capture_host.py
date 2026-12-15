@@ -17,7 +17,8 @@ class RawInputStream:
         # has started, so a callback doing synchronous I/O would deadlock.
         for i in range(600):
             self.callback(
-                i.to_bytes(2, "little") * 512, 512,
+                i.to_bytes(2, "little") * 512,
+                512,
                 SimpleNamespace(currentTime=1.032, inputBufferAdcTime=1.0),
                 SimpleNamespace(input_overflow=False),
             )

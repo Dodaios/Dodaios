@@ -68,8 +68,12 @@ def _serve(source: Any, control: BinaryIO, output: BinaryIO) -> None:
             return
 
     with source.RawInputStream(
-        device=device, samplerate=rate, channels=spec["channels"],
-        blocksize=block, dtype="int16", callback=receive,
+        device=device,
+        samplerate=rate,
+        channels=spec["channels"],
+        blocksize=block,
+        dtype="int16",
+        callback=receive,
     ) as stream:
         output.write(_HEADER.pack(0, round(stream.latency * 1_000_000), 0))
         output.flush()
@@ -97,7 +101,12 @@ class CaptureHost:
     """One stream with the same start/abort/close lifecycle as InputStream."""
 
     def __init__(
-        self, device: int | str | None, name: str, rate: int, block: int, channels: int,
+        self,
+        device: int | str | None,
+        name: str,
+        rate: int,
+        block: int,
+        channels: int,
         sink: Callable[[bytes, int, int], None],
     ) -> None:
         self.device = device
@@ -115,7 +124,9 @@ class CaptureHost:
         # Binary PCM protocol. Explicitly encode the sole JSON control message.
         proc = subprocess.Popen(  # noqa: S603
             _command(),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
         self._process = proc
@@ -182,8 +193,13 @@ class CaptureHost:
 
 
 def open_input(
-    feature: str, device: int | str | None, name: str, rate: int, block: int,
-    channels: int, sink: Callable[[bytes, int, int], None],
+    feature: str,
+    device: int | str | None,
+    name: str,
+    rate: int,
+    block: int,
+    channels: int,
+    sink: Callable[[bytes, int, int], None],
 ) -> CaptureHost | None:
     """A dictation may borrow an existing wake microphone or open its own."""
     if feature not in {"wake_word", "dictation"}:

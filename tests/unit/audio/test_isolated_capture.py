@@ -18,7 +18,9 @@ async def test_isolated_capture_preserves_a_burst_longer_than_the_desktop_stall(
         capture_host, "_command", lambda: [sys.executable, "-u", "-m", "tests.fakes.capture_host"]
     )
     mic = capture.MicrophoneCapture(
-        device=0, permission_feature="dictation", access_gate=lambda: True,
+        device=0,
+        permission_feature="dictation",
+        access_gate=lambda: True,
         max_queue_chunks=pipeline._DICTATION_CAPTURE_QUEUE_CHUNKS,
     )
     mic._loop = asyncio.get_running_loop()
@@ -64,9 +66,7 @@ def test_parent_delay_does_not_change_capture_timestamps_or_loss_count():
 def test_device_change_refuses_to_open_a_different_microphone():
     source = SimpleNamespace(query_devices=lambda *_: {"name": "other"})
     with pytest.raises(OSError, match="device table changed"):
-        capture_host._serve(
-            source, io.BytesIO(b'{"name":"chosen","device":3}\n'), io.BytesIO()
-        )
+        capture_host._serve(source, io.BytesIO(b'{"name":"chosen","device":3}\n'), io.BytesIO())
 
 
 @pytest.mark.parametrize("feature", ["wake_word", "dictation"])
@@ -102,9 +102,13 @@ def test_windows_uses_one_device_and_closes_failed_host_before_fallback(
 
     monkeypatch.setattr(capture, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(capture, "_NATIVE_INPUT", Native)
-    monkeypatch.setattr(capture, "sd", SimpleNamespace(
-        InputStream=Native, RawInputStream=Native, query_devices=lambda *_: {"name": "fake"}
-    ))
+    monkeypatch.setattr(
+        capture,
+        "sd",
+        SimpleNamespace(
+            InputStream=Native, RawInputStream=Native, query_devices=lambda *_: {"name": "fake"}
+        ),
+    )
     monkeypatch.setattr(capture_host, "CaptureHost", Host)
     mic = capture.MicrophoneCapture(device=2, permission_feature=feature, access_gate=lambda: True)
     assert not events
