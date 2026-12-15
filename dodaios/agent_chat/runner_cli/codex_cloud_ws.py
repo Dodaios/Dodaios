@@ -1101,13 +1101,14 @@ async def run_codex_cloud_ws_turn(
                 log.debug("codex cloud ws on_conversation hook failed: %s", exc)
 
         cancelled = await _wait_for_turn_or_cancel(client, cancel)
+        thread_id = client.thread_id or resume
         if cancelled:
             return CodexWsOutcome(
                 attempted=True,
                 admitted=True,
                 status="cancelled",
                 error=None,
-                thread_id=client.thread_id or resume,
+                thread_id=thread_id,
             )
         if client.turn_status == "done":
             await client.recover_missing_answer()
@@ -1116,7 +1117,7 @@ async def run_codex_cloud_ws_turn(
             admitted=True,
             status=client.turn_status,
             error=client.turn_error,
-            thread_id=client.thread_id or resume,
+            thread_id=thread_id,
         )
     finally:
         await client.close_prompts()
