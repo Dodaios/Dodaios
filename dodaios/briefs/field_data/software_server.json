@@ -1,0 +1,687 @@
+{
+  "fields": [
+    {
+      "key": "backend_api",
+      "title": "backend and apis",
+      "cues": {
+        "en": ["endpoint*", "api|apis", "backend", "http", "status code*", "microservice*", "graphql", "web server"],
+        "de": ["schnittstelle*", "anfrage|anfragen", "statuscode*", "serverantwort*", "aufruf|aufrufe"],
+        "es": ["peticion|peticiones", "solicitud|solicitudes", "codigo de estado", "servicio|servicios web", "respuesta del servidor"],
+        "pt": ["requisicao|requisicoes", "chamada|chamadas api", "codigo de status", "servico|servicos web", "resposta do servidor"]
+      },
+      "strong": ["idempoten*", "rate limit*", "ratelimit*", "cors", "webhook*", "backoff", "openapi", "http 429", "429 too many", "too many requests", "status|code 429"],
+      "terms": [
+        {
+          "term": "idempotency key",
+          "means": "making a repeated request (a retry, a double click, a redelivered message) take effect only once; without it the same order or payment is created twice",
+          "code": ["idempotency_key", "idempotent", "request_id", "dedup", "unique"],
+          "said": {
+            "en": ["charged twice", "charged double", "order|orders|payment|payments|booking created|placed|booked twice", "created twice", "processed twice", "double click* two|duplicate orders|payments|entries", "same request processed|handled|sent twice", "duplicate order|orders|payment|payments|charge|charges|booking|bookings", "job|task|message|event|webhook runs|processed|executed|delivered twice", "gets|got|receive*|sends|sent two|duplicate emails|notifications|messages"],
+            "de": ["doppelt|zweimal abgebucht", "bestellung|zahlung|buchung doppelt|zweimal", "doppelt|zweimal angelegt|erstellt|verarbeitet|gebucht|ausgeführt", "doppelklick zwei bestellungen|buchungen|zahlungen", "doppelt|zweimal belastet|berechnet|abgerechnet"],
+            "es": ["cobra|cobro|cobrado|cobraron dos veces", "pedido|pago|reserva duplicado|duplicada", "crea|creado|creada dos veces", "procesa|procesado|procesada dos veces", "doble clic dos pedidos|pagos"],
+            "pt": ["cobrado|cobrou|cobra duas vezes", "pedido|pagamento|reserva duplicado|duplicada", "criado|criada|cria duas vezes", "processado|processada|processa duas vezes", "clique duplo dois pedidos|pagamentos"]
+          }
+        },
+        {
+          "term": "retry with exponential backoff",
+          "means": "trying a failed call again after waiting longer each time (with jitter) instead of giving up at once or retrying in a tight loop that floods the server",
+          "code": ["retry", "backoff", "max_retries", "jitter", "tenacity"],
+          "said": {
+            "en": ["try|retry again automatically", "retry* automatically", "if fails try again", "keeps retrying", "retries immediately|nonstop|endlessly", "hammer* server|api|endpoint", "wait before trying|retrying"],
+            "de": ["automatisch nochmal|erneut versuch*|probier*|senden", "automatisch wiederhol*", "fehlschlägt nochmal|erneut", "versucht ständig|endlos|sofort wieder|erneut", "warten bevor nochmal|erneut"],
+            "es": ["reintent* automaticamente", "volver a intentar automaticamente", "si falla intentar|intente|intentarlo otra|nuevo", "reintenta sin parar", "reintenta inmediatamente", "esperar antes de reintentar"],
+            "pt": ["tentar|tenta de novo automaticamente", "tentar|tenta novamente automaticamente", "se falhar tentar|tente|tenta de novo", "se falhar tentar|tente|tenta novamente", "tenta de novo sem parar", "esperar antes de tentar"]
+          }
+        },
+        {
+          "term": "rate limiting",
+          "means": "the server caps how many requests a client may send per time window and answers HTTP 429 Too Many Requests (with Retry-After) beyond it",
+          "code": ["rate_limit", "throttle", "429", "retry_after", "too_many_requests"],
+          "said": {
+            "en": ["too many requests", "blocked after requests|calls|tries", "requests|calls per minute|second|hour", "throttled|throttling", "spam* api|endpoint|server", "limit how often|many requests", "error|status|code|got|returns|returned 429"],
+            "de": ["zu viele anfragen|aufrufe|requests", "nach anfragen|aufrufen|requests blockiert|gesperrt", "blockiert|gesperrt nach anfragen|aufrufen|requests", "anfragen|aufrufe|requests pro minute|sekunde|stunde", "gedrosselt|drosseln|drosselung", "begrenzen wie viele|oft anfragen"],
+            "es": ["demasiadas peticiones|solicitudes|llamadas", "bloquea|bloquean|bloqueado despues de peticiones|solicitudes|llamadas|intentos", "peticiones|solicitudes|llamadas por minuto|segundo|hora", "limitar cuantas peticiones|solicitudes|llamadas"],
+            "pt": ["requisicoes|chamadas demais", "muitas requisicoes|solicitacoes|chamadas", "bloqueia|bloqueiam|bloqueado depois de requisicoes|chamadas|tentativas", "requisicoes|chamadas por minuto|segundo|hora", "limitar quantas requisicoes|chamadas"]
+          }
+        },
+        {
+          "term": "request timeout",
+          "means": "how long a client waits for an answer before it gives up; too short cuts off slow but valid calls, none at all leaves the caller hanging forever",
+          "code": ["timeout", "read_timeout", "connect_timeout", "deadline", "AbortSignal"],
+          "said": {
+            "en": ["loads|loading forever", "spinner forever", "spinner never stops", "never gets response|answer", "waits forever response|answer", "times|timed out after seconds", "gives up after seconds", "hangs forever waiting"],
+            "de": ["lädt ewig|endlos", "lädt und lädt", "bekomme|kommt keine antwort", "wartet ewig|endlos antwort", "bricht nach sekunden ab", "timeout nach sekunden"],
+            "es": ["carga|cargando para siempre", "se queda cargando", "nunca responde|contesta", "espera para siempre respuesta", "corta|cancela despues de segundos", "timeout despues de segundos"],
+            "pt": ["carregando para sempre", "fica carregando", "nunca responde", "espera para sempre resposta", "corta|cancela depois de segundos", "timeout depois de segundos"]
+          }
+        },
+        {
+          "term": "cursor pagination",
+          "means": "returning a long list in pages that continue from a stable cursor (the last item seen) instead of an offset, so items are not skipped or repeated while data changes",
+          "code": ["pagination", "cursor", "next_page", "page_token", "offset", "limit"],
+          "said": {
+            "en": ["only first 10|20|25|50|100|1000 results|items|entries|records", "next page same|duplicate|duplicated|missing", "next page shows items|entries again|twice", "load more duplicat*|repeat*|missing|skips", "items|entries repeated|duplicated|skipped next page", "not all results|records|items returned", "returns|loads|fetches all rows|records|items|results|entries once"],
+            "de": ["nur ersten 10|20|25|50|100|1000 einträge|ergebnisse|datensätze", "nächste seite doppelt|fehlen|fehlt|wiederholt", "mehr laden doppelt|fehlen|wiederholt", "nicht alle einträge|ergebnisse|datensätze zurück"],
+            "es": ["solo primeros 10|20|25|50|100|1000 resultados|registros|elementos", "siguiente pagina repet*|duplicad*|faltan", "cargar mas repet*|duplicad*|faltan", "no devuelve todos resultados|registros"],
+            "pt": ["so primeiros 10|20|25|50|100|1000 resultados|registros|itens", "proxima pagina repet*|duplicad*|faltam|faltando", "carregar mais repet*|duplicad*|faltam", "nao retorna todos resultados|registros"]
+          }
+        },
+        {
+          "term": "cache invalidation",
+          "means": "removing or refreshing cached copies when the underlying data changes; when it is missing, users keep seeing old values (stale data) until the cache expires",
+          "code": ["cache", "invalidate", "ttl", "cache_key", "etag", "max_age"],
+          "said": {
+            "en": ["still old value|values|data|version|price|prices", "still shows old value|values|data|version|price|prices", "shows outdated|stale data|values|prices", "changes only show|appear after minutes|while|restart", "see old data|value|values until", "takes minutes until change|changes visible|show"],
+            "de": ["zeigt noch alten|alte wert|werte|daten|stand|preis|preise", "veraltete daten|werte|preise", "änderung|änderungen erst nach minuten|weile|neustart", "alter stand bis", "noch alten|alte wert|werte|daten|stand|preis|preise", "erst nach minuten neue|neuen stand|daten|wert|werte|preise"],
+            "es": ["sigue mostrando dato|datos|valor|valores|precio|precios antiguo*|viejo*", "datos|precios desactualizados|viejos", "cambios aparecen|ven despues de minutos|rato|reiniciar"],
+            "pt": ["continua mostrando dado|dados|valor|valores|preco|precos antigo*|velho*", "dados|precos desatualizados|antigos", "mudancas|alteracoes aparecem depois de minutos|tempo|reiniciar"]
+          }
+        },
+        {
+          "term": "CORS policy",
+          "means": "the browser blocks a web page from calling an API on another origin unless the server answers, including the preflight OPTIONS request, with matching Access-Control-Allow-* headers",
+          "code": ["cors", "Access-Control-Allow-Origin", "allow_origins", "preflight", "OPTIONS"],
+          "said": {
+            "en": ["works in|with curl|terminal not browser", "browser block* request|requests|call|calls|it|fetch|response", "frontend cannot|can call|reach api|backend", "blocked other domain|origin|port", "access control allow origin"],
+            "de": ["browser blockiert anfrage|anfragen|aufruf|request", "browser anfrage|anfragen|request blockiert", "frontend kann api|backend nicht aufrufen|erreichen", "andere domain|port blockiert"],
+            "es": ["navegador bloquea peticion|peticiones|solicitud|solicitudes|llamada", "frontend no puede llamar|acceder api|backend", "bloquea|bloqueado otro dominio|puerto"],
+            "pt": ["navegador bloqueia requisicao|requisicoes|chamada", "frontend nao consegue chamar|acessar api|backend", "bloqueia|bloqueado outro dominio|porta"]
+          }
+        },
+        {
+          "term": "webhook signature verification",
+          "means": "the endpoint that receives a provider's webhook checks the HMAC signature over the raw body and answers 2xx quickly; otherwise events are rejected, retried or the provider disables the hook",
+          "code": ["webhook", "signature", "hmac", "verify_signature", "raw_body"],
+          "said": {
+            "en": ["signature invalid|mismatch|wrong|fails", "signature not|doesn match", "callback|notification|notifications from provider|payment never|not arrives|arriving|arrive", "events arrive multiple|several|many times"],
+            "de": ["signatur ungültig|falsch", "signatur stimmt nicht", "callback|rückruf kommt nicht an", "benachrichtigung zahlungsanbieter|anbieter kommt nicht an", "ereignisse|events kommen mehrfach|doppelt an"],
+            "es": ["firma invalida|incorrecta", "firma no coincide|valida", "notificacion|callback proveedor|pago no llega", "eventos llegan varias veces"],
+            "pt": ["assinatura invalida|incorreta", "assinatura nao confere|bate", "notificacao|callback provedor|pagamento nao chega", "eventos chegam varias vezes"]
+          }
+        },
+        {
+          "term": "breaking API change",
+          "means": "a change to an API's fields, paths or behavior that existing clients rely on; a version (/v2, a version header) or a deprecation period keeps old clients working",
+          "code": ["api_version", "v1", "v2", "deprecated", "breaking_change"],
+          "said": {
+            "en": ["old app|apps|clients stopped|stop working", "renamed field app|apps|clients broke*", "older version* app|apps broke|crash*", "without breaking old|existing clients|apps", "old clients|apps still need"],
+            "de": ["alte app|apps|clients funktioniert|funktionieren nicht mehr", "feld umbenannt app|apps|clients kaputt", "ältere version* app|apps kaputt", "alte|ältere app|apps geht|gehen nicht mehr", "ohne alten|bestehenden clients|apps kaputt"],
+            "es": ["app|apps antigua|antiguas dejo|dejaron de funcionar", "clientes antiguos dejaron de funcionar", "renombr* campo romp*", "sin romper clientes|apps antiguos|antiguas|existentes"],
+            "pt": ["app|apps antigo|antigos parou|pararam de funcionar", "clientes antigos pararam de funcionar", "renome* campo quebr*", "sem quebrar clientes|apps antigos|existentes"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "databases",
+      "title": "databases",
+      "cues": {
+        "en": ["database*", "sql", "query|queries", "postgres*", "mysql|mariadb|sqlite", "orm", "db", "save|saves|saving", "same time|simultaneously", "migration|migrations"],
+        "de": ["datenbank*", "abfrage|abfragen", "tabelle|tabellen", "spalte|spalten", "datensatz|datensätze|datensätzen", "speichern|speichert|abspeichern", "gleichzeitig"],
+        "es": ["base de datos", "consulta|consultas", "tabla|tablas", "columna|columnas", "registro|registros", "guardar|guardan", "mismo tiempo"],
+        "pt": ["banco de dados", "tabela|tabelas", "coluna|colunas", "salvar|salvam", "mesmo tempo"]
+      },
+      "strong": ["foreign key*", "isolation level*", "full table scan", "explain analyze", "unique constraint*", "optimistic lock*", "n+1 quer*|select*|problem", "fremdschlüssel*", "clave foranea", "chave estrangeira", "deadlock detected", "too many clients|connections", "duplicate key", "lock wait timeout"],
+      "terms": [
+        {
+          "term": "lost update",
+          "means": "two writers read the same row, each changes it and saves, and the later save silently overwrites the earlier one; prevented by optimistic locking (a version column) or SELECT ... FOR UPDATE",
+          "code": ["version", "optimistic_lock", "select_for_update", "row_version", "updated_at"],
+          "said": {
+            "en": ["two people|users save|edit same time", "two people|users save|edit at once", "one change|edit gone|lost|overwritten", "overwrit* other changes|edits", "last save wins", "edit same record|row|entry at once"],
+            "de": ["zwei leute|personen|nutzer|benutzer|user|kollegen|mitarbeiter gleichzeitig", "änderung|änderungen einfach|plötzlich|ist|sind weg|verloren", "änderung weg|verloren|überschrieben", "überschreib* änderung*", "überschreibt andere|anderen", "gleichzeitig selben|denselben datensatz|eintrag|kunden"],
+            "es": ["dos personas|usuarios guardan|editan mismo tiempo", "dos personas|usuarios guardan|editan a la vez", "cambio|cambios pierde|pierden|desaparece|desaparecen|sobrescrib*", "sobrescrib* cambios"],
+            "pt": ["duas|dois pessoas|usuarios salvam|editam mesmo tempo", "alteracao|alteracoes|mudanca|mudancas some|sumiu|perdid*|sobrescrit*", "sobrescrev* alterac*|mudanc*"]
+          }
+        },
+        {
+          "term": "missing unique constraint",
+          "means": "nothing in the schema forbids a second row with the same natural key (email, order number), so a double submit or a race creates duplicates; a UNIQUE constraint or index makes the database reject them",
+          "code": ["unique", "UniqueConstraint", "unique_together", "IntegrityError", "on_conflict", "upsert"],
+          "said": {
+            "en": ["duplicate entries|records|rows", "entry|entries|record|records|row|rows created|saved|inserted twice", "same email|username|name registered|exists|twice"],
+            "de": ["eintrag|einträge|datensatz|datensätze doppelt|zweimal", "doppelte einträge|datensätze", "gleiche|selbe email|mail|name zweimal|doppelt"],
+            "es": ["registros|entradas duplicad*", "registro|entrada duplicado|duplicada", "registro|entrada dos veces", "mismo email|correo|nombre dos veces"],
+            "pt": ["registros|entradas duplicad*", "registro|entrada duplicado|duplicada", "registro|entrada duas vezes", "mesmo email|nome duas vezes"]
+          }
+        },
+        {
+          "term": "database deadlock",
+          "means": "two transactions each hold a row lock the other one needs, so the database aborts one of them with a deadlock error; fixed by locking rows in one order and keeping transactions short",
+          "code": ["deadlock", "for_update", "lock_timeout", "transaction", "retry"],
+          "said": {
+            "en": ["deadlock detected|found", "deadlock transaction*|database|table|row*|query|queries", "transactions block each other", "lock wait timeout", "queries wait for each other"],
+            "de": ["transaktion* blockier* sich gegenseitig", "deadlock datenbank|transaktion*|tabelle|abfrage*", "abfragen|transaktionen warten aufeinander"],
+            "es": ["transaccion* bloquean|bloquea mutuamente", "transaccion* bloquean|bloquea entre si", "deadlock base|bd|transaccion*|tabla|consulta*"],
+            "pt": ["transac* travam|bloqueiam mutuamente", "transac* travam|bloqueiam entre si", "deadlock banco|transac*|tabela|consulta*"]
+          }
+        },
+        {
+          "term": "missing index (full table scan)",
+          "means": "a query filters or sorts on a column without an index, so the database reads the whole table and gets slower as the table grows; EXPLAIN shows the scan",
+          "code": ["index", "create_index", "explain", "seq_scan", "db_index"],
+          "said": {
+            "en": ["query slow* more data|rows|records|entries", "slower table grows|bigger", "gets slower more entries|records|rows|data", "fast few rows|records slow million*", "search takes seconds table|rows|records", "query|queries takes|take|needs seconds|forever"],
+            "de": ["abfrage langsam* mehr daten|einträge|datensätze|zeilen", "langsamer je mehr einträge|daten|datensätze|zeilen", "millionen einträge|zeilen|datensätze langsam", "suche dauert sekunden tabelle|einträge", "abfrage|query dauert sekunden|ewig"],
+            "es": ["consulta lenta mas datos|registros|filas", "mas lent* cuantos mas registros|datos|filas", "millones registros|filas lent*", "consulta|query tarda segundos"],
+            "pt": ["consulta lenta mais dados|registros|linhas", "mais lent* quanto mais registros|dados|linhas", "milhoes registros|linhas lent*", "consulta|query demora segundos"]
+          }
+        },
+        {
+          "term": "N+1 query problem",
+          "means": "code loads a list and then runs one more query per item, often through lazily loaded ORM relations, so one page makes hundreds of small queries",
+          "code": ["select_related", "prefetch_related", "joinedload", "selectinload", "eager_load", "includes"],
+          "said": {
+            "en": ["one query per row|item|entry|record", "hundreds of queries|selects", "query|queries inside loop", "loop runs query|queries|select", "same query over and over", "same query again and again"],
+            "de": ["eine abfrage|query pro eintrag|zeile|datensatz|element", "hunderte abfragen|queries", "abfrage|abfragen|query in schleife", "schleife abfrage|abfragen|query"],
+            "es": ["una consulta|query por fila|registro|elemento", "cientos de consultas|queries", "consulta|consultas|query dentro bucle|loop"],
+            "pt": ["uma consulta|query por linha|registro|item", "centenas de consultas|queries", "consulta|consultas|query dentro loop|laco"]
+          }
+        },
+        {
+          "term": "schema migration",
+          "means": "a versioned change to tables and columns that also brings existing rows along (a backfill, a default for NOT NULL) and runs the same way on every database",
+          "code": ["migration", "migrate", "alembic", "backfill", "add_column", "upgrade"],
+          "said": {
+            "en": ["new column empty|null", "column empty|null existing|old rows|records|entries", "column not|doesn exist", "no such column|table", "add column existing data|rows|records"],
+            "de": ["neue spalte leer|null", "spalte leer|null alten|bestehenden", "spalte existiert nicht", "spalte gibt es nicht", "spalte hinzufügen bestehende* daten|einträge", "neue spalte alle|alten|bestehenden einträge|datensätze|zeilen|daten"],
+            "es": ["nueva columna vacia|null", "columna nueva vacia|null", "columna no existe", "agregar|añadir columna datos|registros existentes"],
+            "pt": ["nova coluna vazia|nula", "coluna nova vazia|nula", "coluna nao existe", "adicionar coluna dados|registros existentes"]
+          }
+        },
+        {
+          "term": "atomic transaction",
+          "means": "steps that must succeed or fail together run in one transaction so an error rolls all of them back; without it a failure leaves half the data written",
+          "code": ["transaction", "atomic", "commit", "rollback", "begin", "savepoint"],
+          "said": {
+            "en": ["data|records|rows half saved|written|imported", "half written|imported", "partly|partially written|imported", "crash*|fail* halfway|midway", "first part saved rest|second not", "inconsistent after error|crash", "all or nothing"],
+            "de": ["daten|datensätze|einträge halb|teilweise gespeichert|importiert", "nur hälfte daten|datensätze|einträge", "mittendrin abbricht|abstürzt|fehlschlägt", "fehler|absturz mittendrin", "inkonsistent* nach fehler|absturz", "alles oder nichts"],
+            "es": ["datos|registros guardados|importados a medias", "solo parte datos|registros", "falla|falle a mitad", "todo o nada"],
+            "pt": ["dados|registros salvos|importados pela metade", "so parte dados|registros", "falha|falhar no meio", "tudo ou nada"]
+          }
+        },
+        {
+          "term": "transaction isolation level",
+          "means": "how much one transaction sees of others still running; a weak level lets a read see uncommitted (dirty) or changing rows, a stricter one (repeatable read, serializable) prevents it at the cost of waits and retries",
+          "code": ["isolation_level", "serializable", "repeatable_read", "read_committed", "transaction"],
+          "said": {
+            "en": ["reads data not committed|saved yet", "sees half finished changes|data", "sees unfinished changes|data", "reads uncommitted", "totals|sums not|don add up while", "value changes within same transaction"],
+            "de": ["liest daten noch nicht gespeichert|committed", "sieht halbfertige|unfertige änderungen|daten", "summen stimmen nicht während"],
+            "es": ["lee datos todavia no guardados|confirmados", "ve cambios a medias", "ve cambios sin confirmar", "sumas|totales no cuadran mientras"],
+            "pt": ["le dados ainda nao salvos|confirmados", "ve alteracoes pela metade", "ve alteracoes nao confirmadas", "somas|totais nao batem enquanto"]
+          }
+        },
+        {
+          "term": "connection pool exhaustion",
+          "means": "every pooled database connection is checked out (often leaked or held during slow work), so new requests wait and fail with too many connections or a pool timeout",
+          "code": ["pool_size", "max_overflow", "pool_timeout", "max_connections", "connection_pool"],
+          "said": {
+            "en": ["too many connections|clients", "pool full|exhausted", "no connections available|left", "runs out of connections", "after while database stops responding|hangs"],
+            "de": ["zu viele verbindungen", "keine verbindungen mehr|frei|verfügbar", "verbindungen gehen aus", "nach weile datenbank hängt|antwortet", "nach weile hängt datenbank"],
+            "es": ["demasiadas conexiones", "sin conexiones disponibles|libres", "queda|quedan sin conexiones", "despues rato base datos no responde", "despues rato base datos cuelga"],
+            "pt": ["conexoes demais", "muitas conexoes abertas", "sem conexoes disponiveis|livres", "fica sem conexoes", "depois tempo banco nao responde", "depois tempo banco trava|travou"]
+          }
+        },
+        {
+          "term": "orphaned rows",
+          "means": "child rows still point at a parent that was deleted because no foreign key constraint with ON DELETE CASCADE or SET NULL keeps the reference consistent",
+          "code": ["foreign_key", "on_delete", "cascade", "ondelete", "orphan"],
+          "said": {
+            "en": ["delet* user|customer|project|account orders|entries|records|comments|rows still", "delet* user|customer|project|account still orders|entries|records|comments|rows", "leftover entries|records|rows after delet*", "points|refers to deleted|missing|nonexistent", "orphan|orphaned entries|records|data|rows"],
+            "de": ["kunden|benutzer|nutzer|projekt|konto lösche|lösch*|gelöscht bleiben|bleibt", "verwaiste einträge|datensätze|daten|zeilen", "zeigt|verweist auf gelöscht*", "einträge|datensätze übrig nach löschen"],
+            "es": ["borro|elimino usuario|cliente|proyecto siguen registros|datos|pedidos", "registros|datos huerfanos", "apunta|apuntan borrado|eliminado|borrada|eliminada", "quedan registros despues de borrar|eliminar"],
+            "pt": ["apago|excluo usuario|cliente|projeto continuam registros|dados|pedidos", "registros|dados orfaos", "aponta|apontam apagado|excluido|apagada|excluida", "sobram registros depois de apagar|excluir"]
+          }
+        },
+        {
+          "term": "character encoding mismatch",
+          "means": "text is written in one encoding and read in another (UTF-8 against Latin-1, a utf8 column that is not utf8mb4), so umlauts, accents and emoji turn into garbage like Ã¼ or question marks",
+          "code": ["encoding", "utf8mb4", "charset", "collation", "utf-8", "decode"],
+          "said": {
+            "en": ["umlauts broken|garbled|weird|question", "special characters broken|garbled|question|weird", "accents broken|garbled|question", "emoji|emojis question|broken|lost", "weird|strange characters instead of"],
+            "de": ["umlaute kaputt|falsch|komisch|fragezeichen|zerschossen", "sonderzeichen kaputt|falsch|komisch|fragezeichen", "komische|seltsame zeichen statt", "emoji|emojis fragezeichen"],
+            "es": ["acentos|tildes rotos|raros|mal|interrogacion", "caracteres raros|extraños vez|lugar", "eñes salen mal|raras"],
+            "pt": ["acentos quebrados|estranhos|errados|interrogacao", "caracteres estranhos vez|lugar", "cedilha aparece errad*|estranh*"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "concurrency",
+      "title": "concurrency",
+      "cues": {
+        "en": ["thread|threads|threaded|threading|multithread*", "async|asynchronous|await|awaited", "concurren*", "parallel*", "coroutine*|goroutine*", "background job*|task*|worker*", "producer|producers|consumer|consumers"],
+        "de": ["nebenläufig*", "im hintergrund", "asynchron|asynchrone|asynchronen", "gleichzeitig laufen|ausgeführt"],
+        "es": ["hilo|hilos", "en segundo plano", "paralel*", "asincron*"],
+        "pt": ["em segundo plano", "assincron*", "concorrencia", "simultaneamente"]
+      },
+      "strong": ["mutex*", "semaphore*", "event loop", "asyncio", "goroutine*", "thread safe|safety", "threadsafe", "backpressure", "back pressure", "never awaited"],
+      "terms": [
+        {
+          "term": "race condition",
+          "means": "the result depends on which of two concurrent operations finishes first, so a bug shows only sometimes, under load, or with a different timing",
+          "code": ["lock", "mutex", "atomic", "race", "synchronized"],
+          "said": {
+            "en": ["works sometimes sometimes not", "sometimes works sometimes", "only sometimes fails|happens|wrong", "randomly fails|wrong|different", "depends on timing", "depends on which finishes|first|runs", "only under load", "different result every|each run|time", "threads|tasks|workers|processes|requests write|access|modify|change|update same|concurrent*|simultaneous*|parallel|once"],
+            "de": ["manchmal geht|klappt manchmal nicht", "manchmal funktioniert manchmal nicht", "nur manchmal falsch|fehler|kaputt", "zufällig falsch|anders|fehler", "hängt vom timing ab", "nur unter last", "jedes mal anderes ergebnis", "threads|tasks|worker|prozesse schreiben|ändern gleichzeitig|selbe|dieselbe"],
+            "es": ["a veces funciona a veces no", "solo a veces falla|mal", "depende de cual termine primero", "solo con|bajo carga", "cada vez resultado distinto|diferente"],
+            "pt": ["as vezes funciona as vezes nao", "so as vezes falha|errado", "depende de qual termina primeiro", "so com|sob carga", "cada vez resultado diferente"]
+          }
+        },
+        {
+          "term": "thread deadlock",
+          "means": "two threads or tasks each hold a lock and wait for the other one's, so both wait forever and the program freezes without an error; avoided by taking locks in one fixed order or with timeouts",
+          "code": ["lock", "mutex", "acquire", "RLock", "timeout", "deadlock"],
+          "said": {
+            "en": ["freezes|hangs no|without error|errors", "hangs forever no error|log", "stuck waiting for each other", "wait for each other forever", "freezes completely have to kill|restart", "deadlock thread|threads|lock|locks|mutex"],
+            "de": ["friert ein ohne fehler*", "hängt ewig|endlos ohne fehler*", "warten aufeinander", "hängt sich komplett auf", "bleibt hängen kein|keine fehler*"],
+            "es": ["se congela sin error*", "colgado sin error*", "colgado para siempre", "esperan uno otro", "se cuelga por completo"],
+            "pt": ["congela sem erro*", "travado sem erro*", "travado para sempre", "esperando um pelo outro", "trava sem erro*"]
+          }
+        },
+        {
+          "term": "blocking the event loop",
+          "means": "a slow synchronous call (file I/O, CPU-heavy work, a blocking HTTP call or sleep) inside async code stops every other task until it returns, so the whole service stalls",
+          "code": ["run_in_executor", "to_thread", "await", "asyncio.sleep", "worker_threads"],
+          "said": {
+            "en": ["other requests wait|hang|stuck until", "blocks everything else", "blocks all other requests", "one slow request blocks all|everything|others", "server not|doesn|stops respond* while", "nothing else responds while"],
+            "de": ["andere anfragen warten|hängen bis", "alles blockiert solange|bis", "server reagiert nicht während|solange", "eine langsame anfrage blockiert alles|alle"],
+            "es": ["otras peticiones|solicitudes esperan|quedan hasta", "bloquea todo demas", "bloquea todas demas", "servidor no responde mientras"],
+            "pt": ["outras requisicoes esperam|ficam ate", "bloqueia todo resto", "bloqueia todas outras", "servidor nao responde enquanto"]
+          }
+        },
+        {
+          "term": "shared mutable state",
+          "means": "data that several threads or tasks change without a lock or atomic operation, so counters miss increments, lists get corrupted or values leak between requests",
+          "code": ["lock", "threading.Lock", "atomic", "global", "thread_local", "ContextVar"],
+          "said": {
+            "en": ["sometimes|randomly|occasionally see* other|another user* data", "sometimes|randomly|occasionally returns|shows|gets other|another user* data", "counter|count lower|low|wrong|off", "lower|low|wrong|off threads|parallel|concurrent*", "global variable shared|overwritten|mixed", "values mixed up between requests|users|threads"],
+            "de": ["manchmal|zufällig daten anderen nutzer*|benutzer*|kunden", "zähler falsch|niedrig", "zähler stimmt nicht", "globale variable überschrieben|geteilt|vermischt", "werte vermischt|durcheinander zwischen anfragen|nutzern|threads"],
+            "es": ["a veces datos otro|otros usuario|usuarios", "contador mal|incorrecto", "contador no cuadra", "variable global sobrescrit*|compartida|mezcla*", "valores mezclad* entre peticiones|usuarios|hilos", "contador sale|da|queda mal|incorrecto|raro", "mal|incorrecto|falla varios|muchos|dos hilos"],
+            "pt": ["as vezes dados outro|outros usuario|usuarios", "contador errado", "contador nao bate", "variavel global sobrescrit*|compartilhada|misturad*", "valores misturad* entre requisicoes|usuarios|threads", "contador fica|da|sai errado", "errado varias|muitas|duas threads"]
+          }
+        },
+        {
+          "term": "thread pool starvation",
+          "means": "all worker threads or scheduler slots are taken by long or blocked jobs, so other work waits indefinitely although the machine is idle",
+          "code": ["max_workers", "ThreadPoolExecutor", "executor", "pool_size", "priority", "queue"],
+          "said": {
+            "en": ["some jobs|tasks never run|processed|start", "stuck behind long|slow|big job|task", "small jobs|tasks wait big|long", "never gets turn", "queue stuck one job|task"],
+            "de": ["manche jobs|aufgaben nie ausgeführt|bearbeitet|dran", "hängt|hängen hinter langen|großen job|aufgabe", "kleine aufgaben|jobs warten große|lange", "kommt nie dran"],
+            "es": ["algunas tareas nunca se ejecutan|procesan", "atascad* detras de tarea|job larga|largo|grande", "nunca le toca"],
+            "pt": ["algumas tarefas nunca executam|rodam|processad*", "presa|presas atras de tarefa|job longa|longo|grande", "nunca chega a vez"]
+          }
+        },
+        {
+          "term": "task cancellation",
+          "means": "when a request or the app stops, the work it started (background tasks, child processes, timers) must be cancelled and awaited; otherwise orphaned tasks keep running, hold resources or write results nobody wants",
+          "code": ["cancel", "CancelledError", "TaskGroup", "shutdown", "AbortController", "terminate"],
+          "said": {
+            "en": ["keeps running after cancel*|close*|stop*", "still running background after", "cancel button does nothing", "cancel button not|doesn stop", "stop not|doesn stop task|job|process", "processes left running|behind", "zombie process*"],
+            "de": ["läuft weiter nach abbrechen|schließen|stopp*", "abbrechen bringt nichts", "abbrechen stoppt nicht", "läuft im hintergrund weiter", "prozesse bleiben hängen|übrig"],
+            "es": ["sigue ejecutando|corriendo despues de cancelar|cerrar", "cancelar no hace nada", "cancelar no detiene", "sigue en segundo plano", "procesos quedan colgados|corriendo"],
+            "pt": ["continua rodando|executando depois de cancelar|fechar", "cancelar nao faz nada", "cancelar nao para", "continua em segundo plano", "processos ficam pendurados|rodando"]
+          }
+        },
+        {
+          "term": "back-pressure",
+          "means": "a fast producer is slowed to the pace of a slow consumer (a bounded queue, awaited writes) instead of buffering without limit until memory runs out",
+          "code": ["maxsize", "bounded_queue", "drain", "highWaterMark", "semaphore", "buffer"],
+          "said": {
+            "en": ["memory keeps growing queue|buffer", "queue grows forever|endlessly|unbounded", "queue grows without limit", "producer faster than consumer", "faster than can process|handle|consume", "pile* up queue|memory"],
+            "de": ["speicher wächst warteschlange|queue|puffer", "warteschlange|queue wächst immer|endlos|unbegrenzt", "schneller als verarbeit*", "stauen sich speicher|warteschlange|queue"],
+            "es": ["memoria crece cola|buffer", "cola crece sin parar|limite", "cola crece infinit*", "mas rapido de lo que procesa*", "se acumulan memoria|cola"],
+            "pt": ["memoria cresce fila|buffer", "fila cresce sem parar|limite", "fila cresce infinit*", "mais rapido do que processa*", "acumulam memoria|fila"]
+          }
+        },
+        {
+          "term": "missing await",
+          "means": "an async function is called without awaiting it, so the caller moves on before the work is done (or it never runs) and gets a promise or coroutine object instead of the result",
+          "code": ["await", "async", "Promise", "coroutine", "asyncio.gather", "Promise.all"],
+          "said": {
+            "en": ["not|doesn wait until|for finish*|complete|done", "returns before finished|done|saved|loaded", "returns before data saved|written|loaded", "coroutine never awaited", "promise pending|object instead", "undefined because not|doesn wait*"],
+            "de": ["wartet nicht bis fertig", "kommt|gibt zurück bevor fertig", "nicht abgewartet", "promise statt ergebnis|wert"],
+            "es": ["no espera a que termine", "devuelve antes de termin*", "promise vez|lugar resultado|valor"],
+            "pt": ["nao espera terminar", "retorna antes de terminar", "promise vez|lugar resultado|valor"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "security_auth",
+      "title": "security and authentication",
+      "cues": {
+        "en": ["login|logins|signin|signup", "logged in|out", "password*", "authenticat*", "authoriz*|authoris*", "access|refresh token*", "vulnerab*|exploit*|attacker*", "security", "2fa|mfa", "someone|anyone could"],
+        "de": ["anmelden|angemeldet|abgemeldet|anmeldung", "eingeloggt|ausgeloggt|einloggen|ausloggen", "passwort*|kennwort*", "berechtigung*|zugriffsrecht*", "sicherheitslücke*|angreifer*|sicherheitsproblem*", "jemand könnte"],
+        "es": ["contraseña*", "iniciar|inicio sesion", "permiso|permisos", "atacante*", "seguridad", "autenticacion|autorizacion", "alguien podria"],
+        "pt": ["senha*", "logado|deslogado|logar|deslogar", "permissao|permissoes", "invasor*", "seguranca", "autenticacao|autorizacao", "alguem poderia"]
+      },
+      "strong": ["csrf|xsrf", "xss", "cross site scripting", "sql injection", "command injection", "oauth*", "jwt", "privilege escalation", "bcrypt", "argon2", "redirect uri", "brute force", "idor", "owasp", "samesite"],
+      "terms": [
+        {
+          "term": "session expiry and token refresh",
+          "means": "the access token or session cookie expires after a set time and must be renewed with a refresh token (or a sliding session) before it does; when that fails the person is logged out mid-work",
+          "code": ["refresh_token", "expires_in", "session_timeout", "token_refresh", "max_age"],
+          "said": {
+            "en": ["after hour|while|minutes logged|kicked out", "suddenly logged out", "kicked out after|every", "have to log in again every|after", "logs me out randomly|every|after", "session expire*|expiring", "get|gets|keep|keeps|getting|randomly|automatically|constantly logged|kicked out", "token expires|expired|expiry"],
+            "de": ["nach stunde|weile|minuten ausgeloggt|abgemeldet|rausgeworfen", "plötzlich ausgeloggt|abgemeldet", "muss mich ständig|dauernd|wieder|neu anmelden|einloggen", "fliege raus", "werde rausgeworfen|rausgeschmissen", "werde|wird|werden ausgeloggt|abgemeldet|rausgeworfen", "automatisch|ständig|dauernd|immer ausgeloggt|abgemeldet", "token läuft ab|abgelaufen"],
+            "es": ["despues de hora|rato|minutos cierra sesion", "me saca|echa de la sesion|app", "de repente cierra sesion", "de repente me saca", "tengo que iniciar sesion otra|nuevo|cada", "token expira|caduca|caducado|expirado"],
+            "pt": ["depois de hora|tempo|minutos desloga|deslogado", "de repente deslog*", "tenho que logar|login novo|vez|hora", "me desloga", "deslogado|desloga depois de hora|tempo|minutos", "token expira|expirado|vence"]
+          }
+        },
+        {
+          "term": "missing authorization check",
+          "means": "the server checks who someone is (authentication) but not whether they may act on this resource (authorization), so a normal user reaches admin functions or other people's records by changing an ID (IDOR, privilege escalation)",
+          "code": ["permission", "authorize", "has_permission", "require_role", "owner_id", "is_admin"],
+          "said": {
+            "en": ["normal user|users can admin", "change|changing id url", "url id change|changing|changed", "anyone can see|open|access|delete other|others data|orders|invoices|accounts", "see other|others people orders|invoices|data|accounts", "see others orders|invoices|data|accounts", "without being admin", "can access things they should not"],
+            "de": ["normaler|normale nutzer|benutzer kann|können admin*", "id url ändern|ändert|ändere", "url id ändern|ändert|ändere", "jeder kann fremde daten|bestellungen|rechnungen", "fremde daten|bestellungen|rechnungen sehen|öffnen", "rechnungen|bestellungen|daten von anderen kunden|nutzern|benutzern", "ohne admin* darf|kann"],
+            "es": ["usuario normal puede admin*", "cambia|cambio id url", "cualquiera puede ver|abrir datos|pedidos|facturas de otros|ajenos", "facturas|pedidos|datos de otros clientes|usuarios", "sin ser admin*"],
+            "pt": ["usuario comum|normal consegue|pode admin*", "mud* id url", "qualquer um pode|consegue ver|abrir dados|pedidos|faturas de outros", "faturas|pedidos|dados de outros clientes|usuarios", "sem ser admin*"]
+          }
+        },
+        {
+          "term": "CSRF protection",
+          "means": "a forged request from another site rides on the person's logged-in cookies; a CSRF token or SameSite cookies let the server reject it",
+          "code": ["csrf_token", "csrf", "samesite", "csrf_exempt", "X-CSRF-Token"],
+          "said": {
+            "en": ["other|another|malicious|evil website|site|page can trigger|send|submit request*|action*|form*", "link in email deletes|changes|transfers without", "form submitted from another|other site", "forged request*"],
+            "de": ["andere|fremde|bösartige webseite|seite kann aktion*|anfrage*|formular* auslösen|abschicken|senden", "link in mail|email löscht|ändert ohne"],
+            "es": ["otra pagina|web|sitio puede enviar|ejecutar peticion*|solicitud*|accion*|formulario*", "enlace correo borra|cambia sin"],
+            "pt": ["outro|outra site|pagina pode|consegue enviar|executar requisic*|acao|acoes|formulario*", "link email apaga|muda|altera sem"]
+          }
+        },
+        {
+          "term": "cross-site scripting",
+          "means": "text a user typed is put into a page as HTML or script without escaping, so it runs in other people's browsers; output escaping or sanitizing and a Content-Security-Policy prevent it (XSS)",
+          "code": ["escape", "sanitize", "innerHTML", "dangerouslySetInnerHTML", "v-html", "Content-Security-Policy"],
+          "said": {
+            "en": ["script in comment|name|field|input runs|executes|pops", "alert pops up when open|view", "html in comment|name|input|field rendered|executed|shows|renders", "user can inject html|script|javascript", "typed script tag"],
+            "de": ["script im kommentar|namen|feld ausgeführt|läuft", "html im kommentar|namen|feld gerendert|ausgeführt|angezeigt", "alert poppt|erscheint", "alert geht auf", "kann html|javascript|script einschleusen"],
+            "es": ["script en comentario|nombre|campo se ejecuta", "html en comentario|nombre|campo se renderiza|ejecuta|muestra", "puede inyectar html|javascript|script"],
+            "pt": ["script no comentario|nome|campo executa|roda", "html no comentario|nome|campo renderiza|executa|aparece", "pode|consegue injetar html|javascript|script"]
+          }
+        },
+        {
+          "term": "SQL injection",
+          "means": "input is pasted into a SQL query or shell command as text instead of passed as a parameter, so a quote or semicolon changes what runs (also command injection); parameterized queries and argument lists prevent it",
+          "code": ["parameterized", "execute", "bind", "placeholder", "shell=True", "shlex.quote"],
+          "said": {
+            "en": ["apostrophe in name|search|input breaks|crash*|error*", "quote in search|name|input breaks|error*|crash*", "user input directly query|sql|command|shell", "query built string concat*|concatenation|format*", "concatenat* user input|text", "semicolon|quote deletes|drops|breaks"],
+            "de": ["apostroph im namen|suche|feld fehler|kaputt|bricht", "anführungszeichen in suche|namen|feld fehler|kaputt|bricht", "eingabe direkt in query|abfrage|sql|befehl|kommando", "query|abfrage zusammengebaut string|eingabe|text", "eingabe|text zusammengebaut|zusammengesetzt"],
+            "es": ["apostrofo|comilla en nombre|busqueda|campo error|rompe", "entrada del usuario directamente consulta|sql|comando", "concaten* consulta|sql entrada|texto"],
+            "pt": ["apostrofo|aspas no nome|busca|campo erro|quebra", "entrada do usuario direto|diretamente consulta|sql|comando", "concaten* consulta|sql entrada|texto"]
+          }
+        },
+        {
+          "term": "secret leakage",
+          "means": "passwords, API keys or tokens end up in log files, error messages, URLs or the repository, where anyone who can read them can use them; redact before logging and load secrets from a secret store",
+          "code": ["redact", "mask", "SecretStr", "logging", ".env", "gitignore"],
+          "said": {
+            "en": ["password|passwords|token|tokens|secret|secrets in log|logs|logfile|console", "logs contain|show|include password|passwords|token|tokens|key|keys|secret|secrets", "api key|keys in log|logs|repo|commit|url", "accidentally committed|pushed key|keys|password|secret|secrets|env|token", "key|keys|password|secret|secrets|token committed|pushed accident|accidentally", "token printed|logged log|console", "print*|log|logs|logged|logging whole|full|entire request|requests|headers|body|payload"],
+            "de": ["passwort|passwörter im log|logs|logfile|protokoll", "passwort|passwörter|token|schlüssel landet|landen|steht|stehen im log|logfile|logs|protokoll", "im log|logfile|logs passwort|passwörter|token|schlüssel", "api key|schlüssel im log|logs|repo|commit|url", "versehentlich committed|eingecheckt|gepusht|hochgeladen schlüssel|passwort|key|token", "key|schlüssel|passwort|token versehentlich committed|eingecheckt|gepusht|hochgeladen", "token wird geloggt|ausgegeben", "ganze|komplette|vollständige request|anfrage|header geloggt|ausgegeben"],
+            "es": ["contraseña|contraseñas|token|clave en log|logs", "clave|key api en log|logs|repo|commit|url", "api key en log|logs|repo|commit|url", "subi clave|contraseña|token error|querer", "token aparece log|logs|consola"],
+            "pt": ["senha|senhas|token|chave no log|logs", "chave|key api no log|logs|repo|commit|url", "api key no log|logs|repo|commit|url", "subi chave|senha|token querer|engano", "token aparece log|logs|console"]
+          }
+        },
+        {
+          "term": "OAuth redirect URI mismatch",
+          "means": "the callback URL the app sends in the OAuth sign-in must exactly match one registered with the provider (scheme, host, port, path, trailing slash), or the provider refuses with redirect_uri_mismatch",
+          "code": ["redirect_uri", "callback_url", "client_id", "authorize_url", "oauth"],
+          "said": {
+            "en": ["sign|log in with error|fails|broken", "login with error|fails|broken|doesn|not", "callback url wrong|mismatch|invalid|allowed|registered", "redirect not allowed|registered|invalid", "after login redirect* wrong|localhost|error"],
+            "de": ["anmeldung|login mit fehler|klappt|geht|funktioniert", "callback url falsch|erlaubt|stimmt|ungültig", "weiterleitung nach login|anmeldung fehler|falsch|localhost", "redirect nicht erlaubt|registriert"],
+            "es": ["sesion|login con error|falla|funciona", "url callback|retorno|redireccion coincide|incorrecta|permitida", "despues del login redirige mal|localhost|error"],
+            "pt": ["login|entrar com erro|falha|funciona", "url callback|retorno|redirecionamento bate|incorreta|permitida", "depois do login redireciona errado|localhost|erro"]
+          }
+        },
+        {
+          "term": "password hashing",
+          "means": "passwords are stored only as a slow salted hash (bcrypt, scrypt, Argon2), never in plain text or with a fast hash like MD5 or SHA-1, so a leaked database does not reveal them",
+          "code": ["bcrypt", "argon2", "hash_password", "check_password", "pbkdf2", "salt"],
+          "said": {
+            "en": ["password|passwords stored plain|plaintext|readable", "can see password|passwords database", "password|passwords md5|sha1", "store password|passwords safely|securely", "passwords readable database"],
+            "de": ["passwörter|passwort klartext datenbank|gespeichert", "passwort|passwörter im klartext gespeichert", "passwörter sicher speichern", "passwörter lesbar|sehen datenbank"],
+            "es": ["contraseñas guardan|guardadas|almacenadas texto plano", "contraseñas texto plano base|guardad*", "guardar contraseñas segura*", "se ven contraseñas base"],
+            "pt": ["senhas salvas|armazenadas|guardadas texto puro|plano", "senhas texto puro|plano banco", "salvar|guardar senhas segur*", "da pra ver senhas banco"]
+          }
+        },
+        {
+          "term": "brute-force protection",
+          "means": "limiting failed sign-in attempts per account and per IP (delays, lockout, CAPTCHA) so passwords cannot be guessed by trying many in a row",
+          "code": ["login_attempts", "lockout", "max_attempts", "captcha", "throttle", "rate_limit"],
+          "said": {
+            "en": ["try|tries|trying thousands|many|lots passwords", "unlimited login attempts|tries", "lock account after failed|wrong attempts|tries", "limit login attempts", "limit failed logins", "guess* passwords"],
+            "de": ["tausende passwörter ausprobier*", "unbegrenzt anmeldeversuche|versuche|loginversuche", "konto sperren nach fehlversuch*|falschen", "anmeldeversuche begrenzen", "beliebig oft passwort probieren|ausprobieren"],
+            "es": ["prueba* miles contraseñas", "intentos ilimitados", "intentos sin limite", "bloquear cuenta despues intentos fallidos", "limitar intentos de inicio|login"],
+            "pt": ["tenta* milhares senhas", "tentativas ilimitadas", "tentativas sem limite", "bloquear conta depois tentativas", "limitar tentativas de login"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "devops_ci",
+      "title": "devops and ci",
+      "cues": {
+        "en": ["pipeline*", "deploy|deploys|deployed|deploying|deployment*", "docker*", "container*", "kubernetes|k8s", "ci", "staging", "production|prod", "cron|cronjob*"],
+        "de": ["bereitstell*", "ausgerollt|ausrollen", "produktion|produktivsystem|produktivumgebung", "build server"],
+        "es": ["despliegue*|desplegar|desplegado", "produccion", "contenedor*", "integracion continua"],
+        "pt": ["implantacao|implantar", "producao", "conteiner*", "integracao continua", "esteira"]
+      },
+      "strong": ["dockerfile", "docker compose", "helm chart*", "readiness|liveness probe*", "lockfile", "crontab", "ci pipeline*|job*|build*", "kubectl", "no space left", "crashloopbackoff", "imagepullbackoff"],
+      "terms": [
+        {
+          "term": "flaky test",
+          "means": "a test or pipeline step that passes and fails on the same code, from timing, test order, shared state or network calls; fixed by removing the nondeterminism, not by rerunning",
+          "code": ["flaky", "rerun", "retry", "sleep", "fixture", "seed"],
+          "said": {
+            "en": ["pipeline|build fails sometimes|randomly|occasionally", "tests pass locally fail ci|pipeline", "rerun pipeline|build|job passes|green|works", "red then green without change*", "fails randomly ci|pipeline"],
+            "de": ["pipeline|build schlägt manchmal|zufällig fehl", "tests lokal grün|durch ci|pipeline rot|fehl*", "nochmal|neu starten grün|geht|läuft|durch", "mal rot mal grün"],
+            "es": ["pipeline|build falla veces|aleatoriamente", "tests|pruebas pasan local* fallan ci|pipeline", "vuelvo lanzar|lanzarlo pasa|funciona", "relanzo pasa|funciona"],
+            "pt": ["pipeline|build falha vezes|aleatoriamente", "testes passam local* falham ci|pipeline", "rodo|rodar de novo passa|funciona"]
+          }
+        },
+        {
+          "term": "stale build cache",
+          "means": "the CI or container layer cache reuses an old result because its cache key does not include what changed, so a build ships outdated code or dependencies, or rebuilds everything every time",
+          "code": ["cache", "cache_key", "--no-cache", "restore-keys", "COPY", "layer"],
+          "said": {
+            "en": ["build uses old code|version|dependencies", "changes not in build|image|deploy*", "only works after clear* cache", "rebuilds everything every|each time", "build takes forever every time", "old version deployed although"],
+            "de": ["build nimmt|verwendet alten code|stand|version", "änderungen nicht im build|image", "erst nach cache leeren|löschen", "baut jedes mal alles neu", "baut jedes mal von vorne", "build dauert ewig jedes mal"],
+            "es": ["build usa codigo|version antigu*|viej*", "cambios no en build|imagen", "solo funciona borr*|limpi* cache", "compila todo nuevo|cero cada vez"],
+            "pt": ["build usa codigo|versao antig*|velh*", "mudancas nao no build|imagem", "so funciona limp*|apag* cache", "compila tudo novo|zero toda|cada vez"]
+          }
+        },
+        {
+          "term": "lockfile drift",
+          "means": "dependency versions are not pinned or the lockfile is out of date, so a fresh install picks up a newer version than the one tested and the build breaks with no change of ours",
+          "code": ["lockfile", "package-lock.json", "uv.lock", "requirements.txt", "npm ci", "pin"],
+          "said": {
+            "en": ["broke without changing|change anything", "worked yesterday today not|broken|fails", "new version of package|library|dependency broke*", "different version|versions ci|server|colleague|locally"],
+            "de": ["kaputt ohne etwas|was geändert|zu ändern", "gestern ging heute nicht|kaputt", "neue version paket*|bibliothek*|library|abhängigkeit* kaputt", "andere version|versionen server|ci|kollege*"],
+            "es": ["se rompio sin cambiar nada", "ayer funcionaba hoy no", "nueva version paquete|libreria|dependencia rompi*"],
+            "pt": ["quebrou sem mudar|alterar nada", "ontem funcionava hoje nao", "nova versao pacote|biblioteca|dependencia quebr*"]
+          }
+        },
+        {
+          "term": "missing environment variable",
+          "means": "a setting the code reads from the environment (a service URL, a key, a feature flag) is not set where it runs (CI, container, production), so the app falls back to a default, crashes at start or calls the wrong service",
+          "code": ["os.environ", "getenv", "process.env", ".env", "env_file", "settings"],
+          "said": {
+            "en": ["works locally not production|server|ci|deploy*|container", "works on my machine not", "env var|variable missing|not", "env not set|loaded|found", "variable not set server|production|ci|container", "keyerror environ", "undefined process env"],
+            "de": ["lokal geht|funktioniert aber server|produktion|ci|container nicht", "bei mir geht|läuft aber nicht", "umgebungsvariable* fehlt|fehlen|nicht", "variable fehlt server|produktion|container", "env nicht geladen"],
+            "es": ["en local funciona en produccion|servidor|contenedor no", "variable de entorno no definida|configurada|encuentra", "falta variable entorno", "en mi maquina funciona pero"],
+            "pt": ["local funciona em producao|servidor no|nao", "variavel de ambiente nao definida|configurada|encontrada", "falta variavel ambiente", "na minha maquina funciona mas"]
+          }
+        },
+        {
+          "term": "container image layers",
+          "means": "each Dockerfile instruction makes a cached layer; copying the whole source before installing dependencies, or leaving build tools and caches in the final image, makes builds slow and images huge (multi-stage builds and .dockerignore help)",
+          "code": ["Dockerfile", "COPY", "RUN", "FROM", "multi-stage", ".dockerignore"],
+          "said": {
+            "en": ["docker|container image huge|big|gb|gigabyte*", "image several|multiple gb|gigabytes", "every build installs dependencies again|scratch", "npm|pip install every time docker|container", "docker build takes|slow|forever"],
+            "de": ["docker|container image riesig|groß|gigabyte*|gb", "image mehrere gigabyte|gb", "jedes mal abhängigkeiten neu installiert", "docker build dauert ewig"],
+            "es": ["imagen docker|contenedor enorme|grande|pesa|gigas|gb", "imagen pesa gigas|gb", "cada build instala dependencias otra|nuevo"],
+            "pt": ["imagem docker|container|conteiner enorme|grande|pesada|gigas|gb", "imagem pesa gigas|gb", "cada build instala dependencias de novo"]
+          }
+        },
+        {
+          "term": "readiness health check",
+          "means": "the orchestrator or load balancer asks an endpoint whether the service is alive and ready; a check that fails, is too strict or comes too early restarts the container in a loop or sends traffic before startup finished",
+          "code": ["healthcheck", "/health", "readinessProbe", "livenessProbe", "initialDelaySeconds", "HEALTHCHECK"],
+          "said": {
+            "en": ["container keeps restarting", "container restarts loop|every", "restart|crash loop", "crashloop*", "pod restarting|restarts", "marked unhealthy", "requests fail right after deploy*|start*", "unhealthy"],
+            "de": ["container startet ständig|dauernd|wieder neu", "neustartschleife", "neustart schleife", "direkt nach deploy*|start schlagen anfragen fehl", "als unhealthy markiert"],
+            "es": ["contenedor reinicia constantemente|rato|bucle", "justo despues despliegue fallan peticiones|solicitudes", "marcado unhealthy|saludable"],
+            "pt": ["container|conteiner reinicia hora|parar|loop", "logo depois deploy falham requisic*", "marcado unhealthy|saudavel"]
+          }
+        },
+        {
+          "term": "deployment rollback",
+          "means": "returning production to the last known good release (image tag, migration state, feature flag) quickly when a deploy breaks something; it needs versioned artifacts and backward-compatible migrations",
+          "code": ["rollback", "revert", "release", "image_tag", "previous_version", "canary"],
+          "said": {
+            "en": ["go back previous|last|old version|release", "undo deploy*|release|update", "revert deploy*|release", "switch back old version"],
+            "de": ["zurück auf vorherige|letzte|alte version", "deploy* rückgängig", "update rückgängig machen", "alte version wieder einspielen|herstellen|deployen"],
+            "es": ["volver a version anterior", "deshacer despliegue|deploy|actualizacion", "revertir despliegue|deploy|version"],
+            "pt": ["voltar para versao anterior", "desfazer deploy|implantacao|atualizacao", "reverter deploy|implantacao|versao"]
+          }
+        },
+        {
+          "term": "cron schedule and time zone",
+          "means": "a scheduled job's cron expression is read in the server's time zone (usually UTC), so it runs hours off, twice or not at all around daylight-saving changes",
+          "code": ["cron", "crontab", "schedule", "timezone", "tz", "CRON_TZ"],
+          "said": {
+            "en": ["job|task|backup|report runs hour|hours early|late|off", "runs at wrong time", "daylight saving job|task|cron|twice", "nightly job|backup|build wrong time", "cron wrong time", "dst change|switch", "after dst"],
+            "de": ["job|aufgabe|backup|bericht läuft stunde|stunden zu früh|spät", "läuft zur falschen zeit|uhrzeit", "zeitumstellung job|cron|aufgabe|zweimal|gar", "nächtliche* job|backup|build falschen zeit|uhrzeit"],
+            "es": ["tarea|job|backup|informe ejecuta|corre hora|horas antes|tarde|despues", "a la hora equivocada|incorrecta", "cambio de hora tarea|job|cron|dos"],
+            "pt": ["tarefa|job|backup|relatorio roda|executa hora|horas antes|depois|atrasad*", "na hora errada", "horario errado", "horario de verao tarefa|job|cron|duas"]
+          }
+        },
+        {
+          "term": "disk full",
+          "means": "the server's disk fills up with logs, old images, build artifacts or temp files until writes fail with No space left on device; fixed by log rotation, pruning and alerts",
+          "code": ["ENOSPC", "logrotate", "prune", "RotatingFileHandler", "disk_usage", "tmp"],
+          "said": {
+            "en": ["no space left", "storage full", "ran out of space|storage|disk", "logs fill disk|storage|server|up"],
+            "de": ["kein speicherplatz mehr", "festplatte|platte voll", "speicherplatz voll|aus", "logs füllen platte|festplatte|speicher"],
+            "es": ["sin espacio disco", "disco lleno", "logs llenan disco|servidor", "se quedo sin espacio"],
+            "pt": ["sem espaco disco", "disco cheio", "logs enchem|lotam disco|servidor", "ficou sem espaco"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "networking",
+      "title": "networking",
+      "cues": {
+        "en": ["network*", "firewall*", "port|ports", "proxy", "ip address*", "tcp|udp", "vpn", "latency|bandwidth", "socket|sockets", "hostname|hostnames"],
+        "de": ["netzwerk*", "zertifikat*", "verbindung|verbindungen"],
+        "es": ["la|de red", "certificado*", "conexion|conexiones", "puerto|puertos"],
+        "pt": ["rede|redes", "conexao|conexoes", "porta|portas"]
+      },
+      "strong": ["dns", "mtu", "ipv6", "nat", "websocket*", "tls handshake", "ssl handshake", "certificate chain", "traceroute", "subnet*", "cidr", "econnreset", "econnrefused", "reset by peer", "could not resolve host", "name or service not known", "getaddrinfo", "certificate verify failed", "connection refused"],
+      "terms": [
+        {
+          "term": "DNS resolution",
+          "means": "turning a host name into an IP address; a wrong, missing or cached old record, or a resolver a container cannot reach, makes the name fail while the IP address works",
+          "code": ["getaddrinfo", "resolve", "nameserver", "resolv.conf", "ENOTFOUND", "dns"],
+          "said": {
+            "en": ["works with ip not domain|hostname|name", "ip works not|doesn|but domain|hostname|name", "domain|hostname not|doesn found|resolve|resolving", "could not resolve host", "name or service not known", "getaddrinfo failed|error|enotfound", "new domain not|doesn working|reachable|work"],
+            "de": ["mit ip geht aber domain|hostname|namen nicht", "domain nicht gefunden|aufgelöst", "host nicht aufgelöst|auflösen", "neue domain noch nicht erreichbar"],
+            "es": ["con ip funciona pero dominio|nombre no", "dominio no resuelve|encontrado|encuentra", "no puede resolver host"],
+            "pt": ["com ip funciona mas dominio|nome nao", "dominio nao resolve|encontrado|acha", "nao consegue resolver host"]
+          }
+        },
+        {
+          "term": "TLS certificate expiry and chain",
+          "means": "the server's certificate has expired, does not match the host name or is sent without its intermediate certificates, so clients refuse the connection with a certificate error while some browsers still work",
+          "code": ["ssl", "verify", "CERTIFICATE_VERIFY_FAILED", "ca_bundle", "fullchain.pem", "certifi"],
+          "said": {
+            "en": ["certificate expired|invalid|untrusted|error", "certificate not trusted|valid", "not secure warning|browser", "ssl|tls error|fail*|verify", "handshake fail*|error", "certificate verify failed", "unable to get local issuer"],
+            "de": ["zertifikat abgelaufen|ungültig|fehler", "zertifikat nicht vertrauenswürdig|gültig", "nicht sicher warnung|browser", "ssl fehler", "ssl|tls handshake fehl*|fehler"],
+            "es": ["certificado caducado|expirado|invalido|error", "certificado no confiable|valido", "no seguro aviso|navegador", "error ssl|tls"],
+            "pt": ["certificado expirado|vencido|invalido|erro", "certificado nao confiavel|valido", "nao seguro aviso|navegador", "erro ssl|tls"]
+          }
+        },
+        {
+          "term": "proxy configuration",
+          "means": "in a corporate network outgoing connections must go through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY), often with its own root certificate; tools that ignore those settings time out or fail the certificate check",
+          "code": ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "proxies", "trust_env", "REQUESTS_CA_BUNDLE"],
+          "said": {
+            "en": ["company|corporate|office network not|fails|blocked|block*", "at work cannot|can connect|download|reach", "works at home not at work|office", "behind proxy|firewall"],
+            "de": ["firmennetz|firmennetzwerk geht|funktioniert|blockiert|verbindung", "zu hause geht aber firma|büro|arbeit", "im büro verbindung|geht", "hinter proxy|firmenproxy"],
+            "es": ["red de la empresa no funciona|conecta|bloquea", "red corporativa no funciona|conecta|bloquea", "en casa funciona en la oficina|trabajo no", "detras de proxy"],
+            "pt": ["rede da empresa nao funciona|conecta|bloqueia", "rede corporativa nao funciona|conecta|bloqueia", "em casa funciona no escritorio|trabalho nao", "atras de proxy"]
+          }
+        },
+        {
+          "term": "firewall and port forwarding",
+          "means": "a service listens only on localhost or sits behind a firewall or NAT router without a port forward, so other machines cannot reach it although it runs fine locally",
+          "code": ["0.0.0.0", "bind", "host", "listen", "ufw", "iptables"],
+          "said": {
+            "en": ["works on localhost not from other|another computer|machine|device|phone", "localhost other|another computer|computers|machine|machines|device|devices|phone|phones", "cannot|can reach from outside|other", "only reachable localhost|locally", "connection refused", "port blocked|closed|not open", "other devices cannot|can connect|reach", "econnrefused"],
+            "de": ["localhost geht aber nicht von anderen|anderem rechner|gerät|handy", "von außen nicht erreichbar", "nur lokal erreichbar", "verbindung abgelehnt|verweigert", "port blockiert|geschlossen|nicht offen"],
+            "es": ["en localhost funciona desde otro ordenador|equipo|dispositivo|movil", "no accesible desde fuera", "conexion rechazada", "puerto bloqueado|cerrado"],
+            "pt": ["no localhost funciona de outro computador|dispositivo|celular", "nao acessivel de fora", "conexao recusada", "porta bloqueada|fechada"]
+          }
+        },
+        {
+          "term": "WebSocket reconnect and heartbeat",
+          "means": "a long-lived WebSocket is silently closed by proxies or load balancers after idle time or by network changes; a ping/pong heartbeat detects that and the client reconnects with backoff and resumes",
+          "code": ["websocket", "onclose", "reconnect", "ping", "pong", "heartbeat"],
+          "said": {
+            "en": ["live updates stop after while|minutes|idle", "connection drops after minutes|idle|while", "stops receiving messages|updates after", "real time stop*", "realtime stop*", "not|doesn reconnect*", "keeps disconnecting|dropping", "disconnects every|after|randomly"],
+            "de": ["live updates hören auf", "liveupdates hören auf", "verbindung bricht nach minuten|weile ab", "keine nachrichten|updates mehr nach", "verbindet sich nicht neu|wieder"],
+            "es": ["actualizaciones vivo|real dejan", "conexion se cae|corta despues de minutos|rato", "no se reconecta", "deja de recibir mensajes"],
+            "pt": ["atualizacoes real|vivo param", "conexao cai depois de minutos|tempo", "nao reconecta", "para de receber mensagens"]
+          }
+        },
+        {
+          "term": "MTU mismatch",
+          "means": "a link (VPN, tunnel, PPPoE) carries smaller packets than the hosts assume, so small requests work but large responses or uploads hang because oversized packets are dropped",
+          "code": ["mtu", "mss", "fragment", "tun0", "mss_clamp"],
+          "said": {
+            "en": ["small requests|files|pages work large|big", "large|big uploads|downloads|files|responses hang|stall|freeze", "only over vpn large|big", "vpn large|big hang|stall"],
+            "de": ["kleine anfragen|dateien gehen große", "große uploads|downloads|antworten|dateien hängen", "nur über vpn große|hängt"],
+            "es": ["peticiones|archivos pequeños funcionan grandes", "grandes cuelgan|fallan vpn", "vpn archivos|respuestas grandes cuelgan"],
+            "pt": ["requisicoes|arquivos pequenos funcionam grandes", "grandes travam|falham vpn", "vpn arquivos|respostas grandes travam"]
+          }
+        },
+        {
+          "term": "round-trip latency",
+          "means": "latency is the delay of each round trip and bandwidth the amount per second; many small sequential requests are slow over a far or mobile link even on a fast connection, so batching or parallel requests help where more bandwidth does not",
+          "code": ["rtt", "latency", "batch", "keepalive", "http2", "prefetch"],
+          "said": {
+            "en": ["fast connection still slow", "slow from far|abroad", "slow from another|other country|continent", "many small requests slow", "fast locally slow remote|abroad|far", "server far away slow"],
+            "de": ["schnelle leitung|verbindung trotzdem langsam", "aus dem ausland langsam", "viele kleine anfragen langsam", "lokal schnell remote|ausland|entfernt langsam"],
+            "es": ["conexion rapida igual|sigue lenta|lento", "desde otro pais lent*", "desde extranjero lent*", "muchas peticiones pequeñas lent*"],
+            "pt": ["conexao rapida lent*", "outro pais lent*", "exterior lent*", "fora do pais lent*", "muitas requisicoes pequenas lent*"]
+          }
+        },
+        {
+          "term": "IPv6 connectivity",
+          "means": "a host name resolves to an IPv6 address first but the network or the service only works over IPv4 (or listens on IPv4 only), so connections hang or fail until the client falls back",
+          "code": ["AF_INET6", "ipv6", "::1", "family", "listen", "happy_eyeballs"],
+          "said": {
+            "en": ["localhost not|doesn|fails 127.0.0.1", "127.0.0.1 works localhost not|doesn", "only ipv4 works", "mobile network cannot|can connect"],
+            "de": ["localhost geht nicht 127.0.0.1", "127.0.0.1 geht localhost nicht", "nur über ipv4", "mobilfunk* keine verbindung"],
+            "es": ["localhost no funciona 127.0.0.1", "127.0.0.1 funciona localhost no", "solo ipv4", "datos moviles no conecta"],
+            "pt": ["localhost nao funciona 127.0.0.1", "127.0.0.1 funciona localhost nao", "so ipv4", "dados moveis nao conecta"]
+          }
+        },
+        {
+          "term": "idle connection reset",
+          "means": "a load balancer, NAT or the server closes connections that sat idle; a client reusing a pooled keep-alive connection then fails with connection reset by peer or broken pipe until it retries on a fresh one",
+          "code": ["keepalive", "ECONNRESET", "pool_recycle", "pool_pre_ping", "idle_timeout", "tcp_keepalive"],
+          "said": {
+            "en": ["connection reset by peer", "broken pipe", "first request after idle|while|night|weekend fails", "fails after idle|inactive|inactivity"],
+            "de": ["verbindung zurückgesetzt", "erste anfrage nach pause|weile|nacht schlägt fehl|fehler", "nach inaktivität fehler|bricht ab"],
+            "es": ["conexion restablecida|reiniciada por", "primera peticion|solicitud despues de rato|inactividad falla"],
+            "pt": ["conexao redefinida|resetada", "primeira requisicao depois de tempo|inatividade falha"]
+          }
+        }
+      ]
+    }
+  ]
+}

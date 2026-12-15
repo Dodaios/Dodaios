@@ -2794,6 +2794,9 @@ class BriefsConfig(BaseModel):
     acceptance: bool = True
     #: Keep every order and its outcome in ``briefs.db``.
     record: bool = True
+    #: Name the field of work of a request and give the agent that field's terms
+    #: for what the person described in everyday words (``briefs/field_terms.py``).
+    field_terms: bool = True
 
 
 class JarvisConfig(BaseModel):
