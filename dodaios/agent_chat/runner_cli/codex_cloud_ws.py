@@ -339,6 +339,26 @@ class _CodexCloudWsClient:
             context_model=str(getattr(handle.session, "model", "") or ""),
         )
 
+    def _foreign_turn(self, params: dict[str, Any]) -> bool:
+        turn = params.get("turn")
+        tid = params.get("turnId") or (turn.get("id") if isinstance(turn, dict) else "")
+        thread = params.get("threadId")
+        return bool((tid and tid != self.active_turn_id) or (thread and thread != self.thread_id))
+
+    def restore(self, thread_id: str, turn_id: str) -> None:
+        """Seed replay filters before the socket reader can emit a notification."""
+        self.restoring = True
+        self.thread_id = thread_id
+        self.active_turn_id = turn_id
+        for event in getattr(self.handle, "history", ()):
+            payload = event.get("payload") or {}
+            if payload.get("turn_id") != self.handle.turn_id:
+                continue
+            if event["kind"] == "tool_call":
+                self._emitted_tool_ids.add(str(payload.get("call_id")))
+            elif event["kind"] in ("assistant_text", "reasoning", "tool_result"):
+                self.completed_items.add(str(payload.get("message_id") or payload.get("call_id")))
+
     def _key(self, req_id: Any) -> str:
         return json.dumps(req_id, sort_keys=True)
 
@@ -446,13 +466,8 @@ class _CodexCloudWsClient:
         has_id = "id" in msg and msg["id"] is not None
         raw_params = msg.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-        if self.restoring and isinstance(method, str):
-            turn = params.get("turn")
-            tid = params.get("turnId") or (turn.get("id") if isinstance(turn, dict) else "")
-            if (tid and tid != self.active_turn_id) or (
-                params.get("threadId") and params["threadId"] != self.thread_id
-            ):
-                return
+        if self.restoring and isinstance(method, str) and self._foreign_turn(params):
+            return
         if isinstance(method, str) and has_id:
             self._spawn_server_request(msg["id"], method, params)
             return
@@ -972,17 +987,7 @@ async def run_codex_cloud_ws_turn(
 
     client = _CodexCloudWsClient(ws, handle, new_thread=not resume, ws_error_types=ws_errors)
     if existing_turn:
-        client.restoring = True
-        client.thread_id = resume or ""
-        client.active_turn_id = existing_turn
-        for event in getattr(handle, "history", ()):
-            payload = event.get("payload") or {}
-            if payload.get("turn_id") != handle.turn_id:
-                continue
-            if event["kind"] == "tool_call":
-                client._emitted_tool_ids.add(str(payload.get("call_id")))
-            elif event["kind"] in ("assistant_text", "reasoning", "tool_result"):
-                client.completed_items.add(str(payload.get("message_id") or payload.get("call_id")))
+        client.restore(resume or "", existing_turn)
     reader_task = asyncio.create_task(client.read_loop(), name="codex-cloud-ws-reader")
     try:
         admitted_or_fallback = await _admit_ws_turn(
