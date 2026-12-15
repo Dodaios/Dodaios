@@ -50,6 +50,30 @@
 - id: web-css-keyframes
   said: add a css keyframes animation to the loading spinner
   field: web_frontend
+- id: web-layout-shift-images-en
+  said: images load slowly and the whole layout jumps when they appear
+  field: web_frontend
+  terms: [cumulative layout shift]
+- id: web-stale-closure-en
+  said: in react my interval always logs the old value of the state
+  field: web_frontend
+  terms: [stale closure]
+- id: web-scroll-jank-de
+  said: beim scrollen ruckelt die seite total
+  field: web_frontend
+  terms: [scroll jank]
+- id: web-fouc-es
+  said: la página parpadea al cargar y se ve sin estilos un segundo
+  field: web_frontend
+  terms: [flash of unstyled content]
+- id: web-hydration-en
+  said: next js says text content does not match server rendered html
+  field: web_frontend
+  terms: [hydration mismatch]
+- id: web-cut-off-small-screens-en
+  said: the text in the button is cut off on small screens
+  field: web_frontend
+  terms: [text-overflow ellipsis, responsive breakpoints]
 
 # --- accessibility and UX ---
 - id: a11y-name-en
@@ -85,6 +109,14 @@
   said: o leitor de tela lê o nome do arquivo da imagem em vez de uma descrição
   field: ux_accessibility
   terms: [alt text]
+- id: a11y-live-en
+  said: with the screen reader the error message is never announced
+  field: ux_accessibility
+  terms: [live region]
+- id: a11y-focus-trap-es
+  said: el foco se sale del modal cuando presiono tab, accesibilidad
+  field: ux_accessibility
+  terms: [focus trap]
 
 # --- mobile apps ---
 - id: mobile-process-death-en
@@ -123,6 +155,18 @@
   said: on iOS the camera screen is just black, I think it never asks for permission
   field: mobile_apps
   terms: [runtime permissions]
+- id: mobile-keyboard-de
+  said: auf dem iphone verdeckt die tastatur das eingabefeld
+  field: mobile_apps
+  terms: [keyboard avoidance]
+- id: mobile-process-death-es
+  said: la app en android pierde todo en segundo plano
+  field: mobile_apps
+  terms: [process death]
+- id: mobile-push-en
+  said: push notifications stopped arriving on ios after the last update
+  field: mobile_apps
+  terms: [push notification token]
 
 # --- performance ---
 - id: perf-leak-en
@@ -161,6 +205,14 @@
   said: a lista faz centenas de requisições, uma requisição por cada item, o desempenho está péssimo
   field: performance
   terms: [request waterfall]
+- id: perf-bundle-en
+  said: the javascript bundle is 5 mb, the first load is slow
+  field: performance
+  terms: [code splitting]
+- id: perf-leak-es
+  said: la memoria crece sin parar hasta que la app se cae
+  field: performance
+  terms: [memory leak]
 
 # --- testing ---
 - id: test-flaky-en
@@ -199,6 +251,14 @@
   said: the tests pass alone but fail when I run the whole suite with pytest
   field: testing
   terms: [test isolation]
+- id: test-isolation-es
+  said: los tests pasan por separado pero juntos fallan
+  field: testing
+  terms: [test isolation]
+- id: test-flaky-pt
+  said: o teste às vezes falha e às vezes passa no ci
+  field: testing
+  terms: [test flakiness]
 
 # --- requests that belong to no field ---
 - id: client-none-rename-en

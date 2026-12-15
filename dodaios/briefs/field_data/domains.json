@@ -875,6 +875,96 @@
           }
         }
       ]
+    },
+    {
+      "key": "documents_ocr",
+      "title": "documents, pdf and ocr",
+      "cues": {
+        "en": ["pdf|pdfs", "scan|scans|scanned|scanner", "docx", "paper documents", "text recognition"],
+        "de": ["eingescannt*|gescannt*", "dokumentenscan*", "papierdokument*", "schriftart*"],
+        "es": ["escane*", "reconocimiento de texto", "fotocopia*"],
+        "pt": ["digitaliz*", "reconhecimento de texto"]
+      },
+      "strong": ["ocr", "deskew*", "tesseract", "text layer", "searchable pdf*", "durchsuchbar* pdf*", "texterkennung", "reconocimiento optico", "reconhecimento optico", "pdfminer|pdfplumber|pypdf|pymupdf|pdfjs", "reading order", "hocr", "font embedding|subsetting", "embedded fonts"],
+      "terms": [
+        {
+          "term": "PDF text extraction (text layer)",
+          "means": "a PDF stores positioned glyphs, not paragraphs; extracted text loses spaces or comes out as garbage when fonts lack a Unicode mapping, and scanned PDFs have no text layer at all",
+          "code": ["extract_text", "pdfminer", "pypdf", "text_layer", "ToUnicode", "get_text"],
+          "said": {
+            "en": ["copy* * text * pdf * gibberish|garbage|nothing|weird|symbols", "text * from|of * pdf * garbled|empty|weird|gibberish|garbage|nothing", "extract* * text * pdf* * empty|garbled|nothing|missing|weird", "pdf * spaces * missing|between"],
+            "de": ["text * aus * pdf* * kaputt|leer|wirr|komisch|zeichensalat|nichts", "pdf * text * kopier* * kaputt|komisch|leer|zeichensalat", "zeichensalat"],
+            "es": ["texto * pdf * raro|vacio|basura|ilegible|nada", "extraer * texto * pdf * vacio|mal|raro|basura"],
+            "pt": ["texto * pdf * estranh*|vazio|lixo|embaralhad*|nada", "extrair * texto * pdf * vazio|errad*|estranh*|lixo"]
+          }
+        },
+        {
+          "term": "OCR accuracy (recognition errors)",
+          "means": "optical character recognition guesses characters from pixels; poor scans, unusual fonts or the wrong language model confuse look-alikes such as 0/O and 1/l/I",
+          "code": ["ocr", "tesseract", "lang", "confidence", "psm", "preprocess"],
+          "said": {
+            "en": ["recogni* * wrong * letters|characters|numbers|digits", "confus* * 0 * o|1 * l", "scan* * text * wrong|garbage|mistakes|typos|errors", "letters|numbers|digits * mixed|confused * scan*"],
+            "de": ["erkennt * buchstaben|zahlen|zeichen|ziffern * falsch", "verwechselt * 0 * o|1 * l|buchstaben|ziffern", "gescannt* * text * fehler*|falsch|mull"],
+            "es": ["reconoce * letras|numeros|caracteres * mal", "confunde * 0 * o|1 * l|letras", "escanead* * texto * errores|mal|basura"],
+            "pt": ["reconhece * letras|numeros|caracteres * errad*", "confunde * 0 * o|1 * l|letras", "digitalizad*|escanead* * texto * erros|errad*|lixo"]
+          }
+        },
+        {
+          "term": "page skew and deskewing",
+          "means": "a page fed or photographed at an angle gives tilted text lines that OCR misreads; the angle is detected and the image rotated straight first",
+          "code": ["deskew", "rotate", "skew_angle", "osd", "orientation"],
+          "said": {
+            "en": ["scan*|page*|photo* * crooked|tilted|slanted|rotated|skewed|sideways", "scan*|page* * upside down", "straighten * scan*|page*|image*|document*"],
+            "de": ["scan*|seite*|foto* * schief|gedreht|verdreht|kopfuber", "scan*|seite* * gerade * ausricht*|rucken|stellen|drehen"],
+            "es": ["escane*|pagina*|foto* * torcid*|inclinad*|girad*", "escane*|pagina* * al reves", "escane*|pagina* * cabeza abajo", "enderezar * escane*|pagina*|imagen*|documento*"],
+            "pt": ["digitaliz*|pagina*|foto* * torta|torto|tortas|tortos|inclinad*|girad*", "pagina* * de cabeca para baixo", "endireitar * pagina*|digitaliz*|imagem*|documento*"]
+          }
+        },
+        {
+          "term": "table extraction from PDF",
+          "means": "a PDF has no table structure, only text at positions and lines; rows and columns are rebuilt from ruling lines or whitespace, which breaks on merged cells and wrapped text",
+          "code": ["extract_tables", "camelot", "pdfplumber", "cells", "bbox", "table_settings"],
+          "said": {
+            "en": ["table* * from|in * pdf* * columns|rows|broken|mess*|lost|shifted", "pdf* * table* * columns|rows|broken|mess*|lost|mixed|shifted"],
+            "de": ["tabelle* * aus|im * pdf* * spalten|zeilen|kaputt|durcheinander|verrutscht", "pdf* * tabelle* * spalten|zeilen|kaputt|durcheinander|verrutscht"],
+            "es": ["tabla* * pdf * columnas|filas * mezclad*|perdid*|desordenad*|rot*", "pdf * tabla* * columnas|filas|mezclad*|desordenad*"],
+            "pt": ["tabela* * pdf * colunas|linhas * misturad*|perdid*|bagun*|quebrad*", "pdf * tabela* * colunas|linhas|misturad*|bagun*"]
+          }
+        },
+        {
+          "term": "font embedding in PDF",
+          "means": "a PDF shows its text in the intended font only when the font (or the used subset) is embedded; otherwise the viewer substitutes another font or shows boxes for missing glyphs",
+          "code": ["embed_fonts", "font_subset", "ttf", "glyph", "register_font"],
+          "said": {
+            "en": ["pdf * font* * wrong|replaced|different|boxes|missing|squares", "characters|letters * show* * boxes|squares * pdf", "font * looks * different * other * computer|printer|machine"],
+            "de": ["pdf * schrift*|font* * falsch|anders|ersetzt|kastchen|fehlt", "schrift* * anders * anderen * rechner|drucker|computer", "kastchen * statt * buchstaben|zeichen"],
+            "es": ["pdf * fuente* * mal|diferente|cambiad*|cuadritos|falta", "fuente* * distinta|diferente * otro * ordenador|computador|impresora"],
+            "pt": ["pdf * fonte* * errad*|diferente|trocad*|quadradinhos|falta*", "fonte* * diferente * outro * computador|impressora"]
+          }
+        },
+        {
+          "term": "reading order and layout analysis",
+          "means": "the order text is drawn in a PDF or found on a scan is not the order it is read; multi-column pages, headers and footers need layout analysis to come out as running text",
+          "code": ["reading_order", "layout", "columns", "blocks", "sort_by_position", "LAParams"],
+          "said": {
+            "en": ["two|multiple|multi * column* * mixed|jumbled|merged|interleaved", "two|multiple|multi * column* * wrong order", "lines * from * both|two * columns * mixed|interleaved|merged", "header*|footer* * middle * text"],
+            "de": ["zweispaltig*|mehrspaltig* * durcheinander|vermischt|gemischt", "beide* spalten * durcheinander|vermischt|gemischt", "kopfzeile*|fusszeile* * mitten * text"],
+            "es": ["dos columnas * mezclad*|desordenad*", "encabezado* * medio * texto", "pie de pagina * medio * texto"],
+            "pt": ["duas colunas * misturad*|embaralhad*|bagun*", "cabecalho*|rodape* * meio * texto"]
+          }
+        },
+        {
+          "term": "scan resolution (DPI) for OCR",
+          "means": "text recognition needs about 300 DPI and clear contrast; low-resolution, blurry or heavily compressed scans and phone photos lose characters",
+          "code": ["dpi", "resolution", "binarize", "threshold", "upscale"],
+          "said": {
+            "en": ["scan*|photo* * blurry|pixelated|fuzzy", "scan*|photo* * low quality|resolution", "phone * photo* * document*|receipt*|invoice* * blurry|unreadable"],
+            "de": ["scan*|foto* * unscharf|verpixelt|verschwommen", "scan*|foto* * schlechte qualitat", "handyfoto* * unscharf|unleserlich|verschwommen"],
+            "es": ["escane*|foto* * borros*|pixelad*", "escane*|foto* * baja calidad|resolucion"],
+            "pt": ["digitaliz*|foto* * borrad*|pixelad*", "digitaliz*|foto* * baixa qualidade|resolucao"]
+          }
+        }
+      ]
     }
   ]
 }

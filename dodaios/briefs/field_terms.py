@@ -185,6 +185,15 @@ def _compile(source: str) -> _Phrase | None:
     return _Phrase(source=source, words=tuple(words)) if words else None
 
 
+def _name_phrase(name: str) -> _Phrase | None:
+    """A term or code name as a phrase: its words in order, each with any ending
+    ("flaky tests" names "flaky test"); words under four letters exactly."""
+    words = _TOKEN.findall(_norm(name))
+    if not words:
+        return None
+    return _Phrase(source=name, words=tuple(((word, len(word) >= 4),) for word in words))
+
+
 def _phrases(raw: Any) -> tuple[_Phrase, ...]:
     """Phrases from a list, or from a mapping of language to list."""
     if isinstance(raw, dict):
@@ -215,7 +224,7 @@ def _field(row: dict[str, Any]) -> Field | None:
                 means=" ".join(str(item.get("means") or "").split()),
                 said=_phrases(item.get("said")),
                 code=tuple(str(c).strip() for c in item.get("code") or [] if str(c).strip()),
-                named=_compile(name),
+                named=_name_phrase(name),
             )
         )
     return Field(
@@ -458,11 +467,8 @@ class Reading:
 
 def _named_in(index: _Index, name: str) -> bool:
     """Whether a text names ``name``: its words in order, with any ending."""
-    words = _TOKEN.findall(_norm(name))
-    if not words:
-        return False
-    steps = tuple(((word, len(word) >= 4),) for word in words)
-    return index.find(_Phrase(source=name, words=steps)) is not None
+    phrase = _name_phrase(name)
+    return phrase is not None and index.find(phrase) is not None
 
 
 def _telling(code: str) -> bool:

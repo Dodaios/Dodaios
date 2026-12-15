@@ -16,7 +16,7 @@
           "means": "content moves after the page first paints because images, fonts, ads or late data arrive without space reserved for them, so what the person was about to read or click jumps away",
           "code": ["layout shift", "CLS", "aspect-ratio", "min-height", "width", "height", "skeleton"],
           "said": {
-            "en": ["everything jump* down", "jump* when * load*", "jump* * page load*", "content * shift* * load*", "move* down when * load*", "page jump*"],
+            "en": ["everything jump* down", "layout * jump*|shift*|moves", "jump* when * appear*|arrive*", "jump* when * load*", "jump* * page load*", "content * shift* * load*", "move* down when * load*", "page jump*"],
             "de": ["spring* beim laden", "spring* * wenn * lad*", "alles rutscht * unten", "verrutscht beim laden", "seite springt", "inhalt * verschieb* * laden"],
             "es": ["salta* al cargar", "se mueve* al cargar", "todo * baja* al cargar", "pagina * salta*", "se desplaza* al cargar"],
             "pt": ["pula* quando carrega*", "pula* ao carregar", "tudo * desce* ao carregar", "pagina * pula*", "mexe* quando carrega*"]
@@ -126,7 +126,7 @@
           "means": "a callback, effect, timer or listener keeps the values from the render it was created in, so it reads old state or props (missing hook dependencies, a handler set up once)",
           "code": ["useEffect", "useCallback", "useRef", "exhaustive-deps", "dependency array"],
           "said": {
-            "en": ["old|previous|outdated|stale value*|state * callback*|handler*|timer|interval|effect|listener", "callback*|handler*|interval|timeout|listener * old|previous|outdated|stale|initial value*|state", "state * always * initial|old"],
+            "en": ["old|previous|outdated|stale value*|state * callback*|handler*|timer|interval|effect|listener", "callback*|handler*|interval|timeout|listener * old|previous|outdated|stale|initial value*|state", "state * always * initial|old", "old|stale|outdated|previous value* * state|props"],
             "de": ["alt* wert* * callback|handler|timer|interval|listener|effect", "callback|handler|interval|timer|listener * alt* wert*|state|zustand", "immer * anfangswert|startwert|initialwert"],
             "es": ["valor* * viejo*|antiguo*|anterior* * callback|handler|intervalo|temporizador|listener|efecto", "callback|handler|intervalo|listener * valor* * viejo*|antiguo*|anterior*", "siempre * valor inicial"],
             "pt": ["valor* * antigo*|velho*|anterior* * callback|handler|intervalo|timer|listener|efeito", "callback|handler|intervalo|timer|listener * valor* * antigo*|velho*|anterior*", "sempre * valor inicial"]
@@ -260,7 +260,7 @@
           "means": "an element marked aria-live or with role status or alert whose changes screen readers announce, needed for toasts, form errors and loading states that appear without focus moving to them",
           "code": ["aria-live", "role=status", "role=alert", "aria-atomic", "announce"],
           "said": {
-            "en": ["screen reader * announce* * error*|toast*|message*|notification*|update*|change*", "screen reader * read* * error*|toast*|notification*", "error* * not announced", "toast* * not * read|announced"],
+            "en": ["screen reader * announce* * error*|toast*|message*|notification*|update*|change*", "screen reader * read* * error*|toast*|notification*", "error*|message*|toast*|notification*|status * never|not * announced", "toast* * not * read|announced"],
             "de": ["screenreader|bildschirmleser * liest|sagt|kundigt * fehler*|meldung*|toast*|benachrichtigung*", "fehlermeldung * nicht vorgelesen", "wird nicht vorgelesen"],
             "es": ["lector de pantalla * no * anuncia|lee * error*|mensaje*|notificacion*|aviso*", "no se anuncia*"],
             "pt": ["leitor de tela * nao * anuncia|le|fala * erro*|mensage*|notificac*|aviso*", "nao e anunciad*"]
@@ -284,10 +284,10 @@
           "means": "the system kills an app in the background to free memory, so when the person returns it starts fresh and loses what was on screen unless that state was saved in the lifecycle callbacks",
           "code": ["onSaveInstanceState", "SavedStateHandle", "onPause", "AppState", "scenePhase", "applicationDidEnterBackground", "restorationIdentifier"],
           "said": {
-            "en": ["another|other app * come back", "in the background * killed|restart*|reset*|lost|gone|empty", "background * start* over|from scratch", "app * killed * background"],
+            "en": ["another|other app * come back", "in the background * killed|restart*|reset*|lost|gone|empty", "background * start* over|from scratch", "lose*|loses * in the background", "app * killed * background"],
             "de": ["im hintergrund * startet|neustart*|weg|verloren|zuruckgesetzt|beendet|geschlossen|leer", "andere app * zuruck", "hintergrund * von vorne"],
-            "es": ["segundo plano * pierde*|reinicia*|cierra*|perdid*|borra*|cero", "otra app|aplicacion * vuelvo"],
-            "pt": ["segundo plano * perde*|reinicia*|fecha*|perdid*|apaga*|zero", "outro app|aplicativo * volto"]
+            "es": ["segundo plano * pierde*|reinicia*|cierra*|perdid*|borra*|cero", "otra app|aplicacion * vuelvo", "pierde* * segundo plano"],
+            "pt": ["segundo plano * perde*|reinicia*|fecha*|perdid*|apaga*|zero", "outro app|aplicativo * volto", "perde* * segundo plano"]
           }
         },
         {
@@ -307,9 +307,9 @@
           "code": ["KeyboardAvoidingView", "windowSoftInputMode", "adjustResize", "WindowInsets.ime", "keyboardWillShow", "visualViewport"],
           "said": {
             "en": ["keyboard * cover*|hide*|block*|overlap* * input*|field*|text*|button*|form", "keyboard * on top of * input*|field*|form", "see * typing * keyboard"],
-            "de": ["tastatur * verdeckt|uberdeckt|versteckt * eingabe*|feld*|textfeld|button", "tastatur * uber * eingabe*|feld*|textfeld", "nicht * sehen * tipp* * tastatur"],
-            "es": ["teclado * tapa*|cubre*|oculta* * campo*|input|texto|boton", "no veo * escrib* * teclado"],
-            "pt": ["teclado * cobre|tampa|esconde * campo*|input|texto|botao", "nao vejo * digit* * teclado"]
+            "de": ["tastatur * verdeckt|uberdeckt|versteckt * eingabe*|feld*|textfeld|button", "verdeckt|uberdeckt * tastatur", "tastatur * uber * eingabe*|feld*|textfeld", "nicht * sehen * tipp* * tastatur"],
+            "es": ["teclado * tapa*|cubre*|oculta* * campo*|input|texto|boton", "tapa* * teclado", "no veo * escrib* * teclado"],
+            "pt": ["teclado * cobre|tampa|esconde * campo*|input|texto|botao", "teclado * fica * cima|frente", "nao vejo * digit* * teclado"]
           }
         },
         {
@@ -373,7 +373,7 @@
       "key": "performance",
       "title": "performance",
       "cues": {
-        "en": ["performance|perf", "profiler|profiling", "memory|ram", "cpu", "heap", "benchmark*", "bottleneck*", "faster", "speed up", "lighthouse"],
+        "en": ["performance|perf", "bundle|bundles", "load time*|loading time*", "profiler|profiling", "memory|ram", "cpu", "heap", "benchmark*", "bottleneck*", "faster", "speed up", "lighthouse"],
         "de": ["arbeitsspeicher|speicherverbrauch|speicher", "flaschenhals", "schneller", "auslastung"],
         "es": ["rendimiento", "memoria", "cuello de botella", "mas rapid*"],
         "pt": ["desempenho", "gargalo", "mais rapid*"]
@@ -490,7 +490,7 @@
         "es": ["prueba|pruebas", "testear|testeo"],
         "pt": ["teste|testes|testar"]
       },
-      "strong": ["flaky|flakey|flakiness", "unit test*", "integration test*", "conftest", "beforeeach|aftereach|beforeall|afterall", "monkeypatch", "test double*", "snapshot test*", "mutation test*", "end to end test*"],
+      "strong": ["flaky|flakey|flakiness", "conftest", "beforeeach|aftereach|beforeall|afterall", "monkeypatch", "test double*", "snapshot test*", "mutation test*", "end to end test*"],
       "terms": [
         {
           "term": "test flakiness",
@@ -509,9 +509,9 @@
           "code": ["setUp", "tearDown", "beforeEach", "afterEach", "fixture", "tmp_path", "monkeypatch", "random-order"],
           "said": {
             "en": ["pass* * alone|individually|itself * fail*", "pass* * own * fail*", "fail* * when * run * together|all|suite|parallel", "depend* * other test*", "test order"],
-            "de": ["einzeln * zusammen * fehl*|rot|nicht", "einzeln * durch * zusammen|gemeinsam", "hangen voneinander ab", "reihenfolge * tests"],
-            "es": ["separado * pasa* * falla*", "sola * pasa * falla*", "dependen * otras pruebas|otros tests", "orden * pruebas|tests"],
-            "pt": ["separado * passa* * falha*", "sozinho * passa * falha*", "dependem * outros testes", "ordem * testes"]
+            "de": ["einzeln * zusammen * fehl*|rot|nicht", "zusammen * fehl*|rot", "einzeln * durch * zusammen|gemeinsam", "hangen voneinander ab", "reihenfolge * tests"],
+            "es": ["separado * pasa* * falla*", "pasa* por separado", "junt* * falla*", "sola * pasa * falla*", "dependen * otras pruebas|otros tests", "orden * pruebas|tests"],
+            "pt": ["separado * passa* * falha*", "passa* * separado", "junt* * falha*", "sozinho * passa * falha*", "dependem * outros testes", "ordem * testes"]
           }
         },
         {
