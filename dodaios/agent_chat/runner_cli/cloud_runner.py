@@ -1086,8 +1086,12 @@ async def _try_codex_ws_first(
     model: str,
     effort: str,
     cancel: asyncio.Event | None,
-) -> tuple[str, str | None, str | None] | None:
-    """Attempt the experimental Codex Cloud WS path; return result tuple if terminal."""
+) -> tuple[tuple[str, str | None, str | None] | None, str]:
+    """Attempt the Codex Cloud WS path.
+
+    Returns ``(result, fallback_reason)``: the turn's result when the WebSocket
+    admitted it, else ``None`` and why it fell back to WHAM.
+    """
     ws_env_id, caas_cancelled = await _pick_caas_environment_id(
         handle,
         explicit_caas_env=explicit_caas_env,
@@ -1095,7 +1099,7 @@ async def _try_codex_ws_first(
         caas_envs=caas_envs,
     )
     if caas_cancelled:
-        return "cancelled", None, None
+        return ("cancelled", None, None), ""
     ws_res = await run_codex_cloud_ws_turn(
         handle,
         prompt=prompt,
@@ -1109,9 +1113,39 @@ async def _try_codex_ws_first(
         cancel=cancel,
     )
     if ws_res.admitted:
-        return ws_res.status, ws_res.error, ws_res.thread_id
+        return (ws_res.status, ws_res.error, ws_res.thread_id), ""
     log.info("codex cloud ws fell back to WHAM: %s", ws_res.fallback_reason)
-    return None
+    return None, ws_res.fallback_reason
+
+
+async def _note_codex_default_model(
+    handle: Any, *, model: str, effort: str, reason: str, language: str
+) -> None:
+    """Say in the thread that this turn runs on Codex Cloud's default model.
+
+    Only the App-Server WebSocket takes a model and an effort; a turn that goes
+    through WHAM runs whatever the cloud is set to. A thread that picked
+    neither has nothing to be told.
+    """
+    if not model and not effort:
+        return
+    picked = " · ".join(part for part in (model, effort) if part)
+    key = "clis.cloud.codex_default_model_reason" if reason else "clis.cloud.codex_default_model"
+    fields: dict[str, str] = {"model": picked}
+    if reason:
+        fields["reason"] = reason[:200]
+    await handle.emit(
+        make_event(
+            "notice",
+            {
+                "kind": "cloud_model_default",
+                "turn_id": handle.turn_id,
+                "text": t(key, language, **fields),
+                "model": model,
+                "effort": effort,
+            },
+        )
+    )
 
 
 async def _run_codex_wham_or_cli_turn(
@@ -1276,6 +1310,12 @@ async def _resume_codex_cloud_turn(
         if ws_res.admitted:
             return ws_res.status, ws_res.error, ws_res.thread_id or resume
         log.info("codex cloud ws follow-up fell back to WHAM: %s", ws_res.fallback_reason)
+        reason = ws_res.fallback_reason
+    else:
+        reason = ""
+    await _note_codex_default_model(
+        handle, model=model, effort=effort, reason=reason, language=language
+    )
     return await _continue_codex_task(handle, resume, prompt, env, language)
 
 
@@ -1327,8 +1367,9 @@ async def _run_codex_cloud_turn(
         else await asyncio.to_thread(resolve_codex_environment, repo, work, auto_provision=False)
     )
 
+    ws_reason = ""
     if not explicit_wham_env and access and codex_cloud_ws_enabled():
-        ws_done = await _try_codex_ws_first(
+        ws_done, ws_reason = await _try_codex_ws_first(
             handle,
             prompt=prompt,
             access=access,
@@ -1359,6 +1400,9 @@ async def _run_codex_cloud_turn(
         return "cancelled", None, None
     if env_err:
         return "error", env_err, None
+    await _note_codex_default_model(
+        handle, model=model, effort=effort, reason=ws_reason, language=language
+    )
     return await _run_codex_wham_or_cli_turn(
         handle,
         resolved_env=resolved_env,
