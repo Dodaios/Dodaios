@@ -2,7 +2,7 @@ import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnap
 export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
-import { chatHistory, fetchAgentChatPreload, reduceHistory, TimelineCache } from "./chatHistory";
+import { chatHistory, reduceHistory, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
@@ -337,9 +337,6 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   return picked && offered.includes(picked) ? picked : offered[0];
 }
 
-/** Threads read ahead at once (`preloadSession`). */
-const PRELOAD_LIMIT = 2;
-
 /**
  * What `running` should say for the session this timeline belongs to.
  *
@@ -483,8 +480,6 @@ export function createAgentChatStore(
    * paints immediately while the socket refreshes.
    */
   const timelineCache = new TimelineCache();
-  /** Transcripts being read ahead of an open (`preloadSession`); null when the read failed. */
-  const preloads = new Map<string, Promise<Timeline | null>>();
   /** When this window last sent into a session whose next turn has not started yet. */
   const sentAt = new Map<string, number>();
   /** Drops a socket that stopped delivering frames without closing. */
@@ -1193,8 +1188,7 @@ export function createAgentChatStore(
         // Only what happened since the cached transcript; the snapshot folds
         // it on, and reads everything when the cache cannot be resumed.
         connect(sessionId, timeline.lastSeq);
-        const loading = preloads.get(sessionId);
-        preloads.delete(sessionId); // Only this open can consume the pending read.
+        const loading = timelineCache.takePreload(sessionId);
         if (known || !loading) return;
         // A small complete read may beat the socket. Only that read can
         // seed a reconnect cursor. Larger threads stay on the original socket.
@@ -1209,39 +1203,7 @@ export function createAgentChatStore(
         });
       },
 
-      preloadSession: (sessionId) => {
-        if (get().activeSessionId === sessionId || preloads.has(sessionId)) return;
-        const cached = timelineCache.get(sessionId);
-        if (cached) {
-          const row = get().sessions.find((s) => s.session_id === sessionId);
-          if (cached.lastSeq >= (row?.cleared_seq ?? 0)) return;
-          timelineCache.delete(sessionId);
-        }
-        // A sweep down the list reads one or two threads, not every one it crosses.
-        if (preloads.size >= PRELOAD_LIMIT) return;
-        const loading = fetchAgentChatPreload(sessionId)
-          .then((result) => {
-            if (!result) return null;
-            const { session, events } = result;
-            const row = get().sessions.find((s) => s.session_id === sessionId);
-            const clearedSeq = Math.max(row?.cleared_seq ?? 0, session.cleared_seq ?? 0);
-            const history = reduceHistory(EMPTY_TIMELINE, events, clearedSeq);
-            if (history.lastSeq < clearedSeq) return null;
-            return reconcileParkedWaiting(
-              history,
-              session.parked_waiting,
-              session.running,
-            );
-          })
-          .catch(() => null);
-        preloads.set(sessionId, loading);
-        void loading.then((read) => {
-          if (preloads.get(sessionId) !== loading) return;
-          preloads.delete(sessionId);
-          // Opened meanwhile: the open takes it from here.
-          if (read && get().activeSessionId !== sessionId) timelineCache.remember(sessionId, read);
-        });
-      },
+      preloadSession: (sessionId) => timelineCache.preload(sessionId, get),
 
       removeSession: async (sessionId) => {
         try {
@@ -1249,7 +1211,7 @@ export function createAgentChatStore(
         } catch (err) {
           set({ lastError: errorText(err) });
         }
-        preloads.delete(sessionId);
+        timelineCache.takePreload(sessionId);
         timelineCache.delete(sessionId);
         patchQueues.delete(sessionId);
         patchRevisions.delete(sessionId);
@@ -1547,7 +1509,7 @@ export function createAgentChatStore(
 
       disconnect: () => {
         closeSocket();
-        preloads.clear();
+        timelineCache.cancelPreloads();
         // A side column's store goes away with its column; it rejoins on its
         // next connect or list read if it is used again.
         leavePeers(peer);

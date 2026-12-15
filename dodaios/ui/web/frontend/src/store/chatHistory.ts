@@ -1,3 +1,4 @@
+import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
 import { EMPTY_TIMELINE, reduceEvents, type Timeline, type TurnBlock } from "@/components/agentchat/reduce";
 import { agentChatSocketUrl, json, type AgentChatEvent, type AgentChatSession } from "@/lib/agentChatApi";
 
@@ -68,10 +69,13 @@ function outputLength(blocks: TurnBlock[]): number {
   return total;
 }
 
+const PRELOAD_LIMIT = 2;
+
 /** One transcript can carry 120 MiB of tool output. Limit retained strings as
  * well as entry count. Eviction only costs a fresh read on the next visit. */
 export class TimelineCache {
   private entries = new Map<string, { timeline: Timeline; length: number }>();
+  private preloads = new Map<string, Promise<Timeline | null>>();
   private length = 0;
   constructor(private budget = 128 * 1024 * 1024) {}
 
@@ -99,5 +103,49 @@ export class TimelineCache {
       if (oldest === undefined) break;
       this.delete(oldest);
     }
+  }
+
+  /** Only one open can consume a pending read. */
+  takePreload(id: string) {
+    const pending = this.preloads.get(id);
+    this.preloads.delete(id);
+    return pending;
+  }
+
+  cancelPreloads() { this.preloads.clear(); }
+
+  preload(sessionId: string, get: () => { activeSessionId: string | null; sessions: AgentChatSession[] }) {
+    if (get().activeSessionId === sessionId || this.preloads.has(sessionId)) return;
+    const cached = this.get(sessionId);
+    if (cached) {
+      const row = get().sessions.find((s) => s.session_id === sessionId);
+      if (cached.lastSeq >= (row?.cleared_seq ?? 0)) return;
+      this.delete(sessionId);
+    }
+    // A sweep down the list reads one or two threads, not every one it crosses.
+    if (this.preloads.size >= PRELOAD_LIMIT) return;
+    const loading = fetchAgentChatPreload(sessionId)
+      .then((result) => {
+        if (!result) return null;
+        const { session, events } = result;
+        const row = get().sessions.find((s) => s.session_id === sessionId);
+        const clearedSeq = Math.max(row?.cleared_seq ?? 0, session.cleared_seq ?? 0);
+        const history = reduceHistory(EMPTY_TIMELINE, events, clearedSeq);
+        if (history.lastSeq < clearedSeq) return null;
+        return reconcileParkedWaiting(
+          history,
+          session.parked_waiting,
+          session.running,
+        );
+      })
+      // Read-ahead is optional. The normal socket still reports any failure on open.
+      .catch(() => null);
+    this.preloads.set(sessionId, loading);
+    void loading.then((read) => {
+      if (this.preloads.get(sessionId) !== loading) return;
+      this.preloads.delete(sessionId);
+      // Opened meanwhile: the open takes it from here.
+      if (read && get().activeSessionId !== sessionId) this.remember(sessionId, read);
+    });
   }
 }
