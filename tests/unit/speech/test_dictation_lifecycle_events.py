@@ -437,6 +437,12 @@ async def test_an_early_start_taken_back_by_a_shortcut_leaves_no_trace(
     pipe._dictation_target = "auto"
     monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", _FakeMic)
 
+    if immediate:
+        async def unexpected_claim():
+            pytest.fail("A retracted shortcut must not take over the wake microphone")
+
+        monkeypatch.setattr(pipe, "_claim_wake_capture_for_dictation", unexpected_claim)
+
     pipe._dispatch_hotkey_event("dictate_early")
     if not immediate:
         await _drain_bus()

@@ -69,7 +69,10 @@ async def test_bar_receives_the_edge_before_a_blocked_owner_loop(
         assert seen == [mode]
         assert shortcut_feedback.frame(bar, mode, lambda: None)[0] == look
         assert bar._mode == mode
-        assert await asyncio.wait_for(anext(trigger.events()), timeout=1) == edge
+        delivered = await asyncio.wait_for(anext(trigger.events()), timeout=1)
+        assert delivered == edge
+        if edge.startswith("dictate"):
+            assert 0 < delivered.observed_ns <= time.time_ns()
 
 
 @pytest.mark.parametrize("bar_type", [JarvisBarOverlay, QtJarvisBarOverlay])
@@ -141,3 +144,60 @@ def test_release_before_start_is_acknowledged_without_claiming_capture():
     bar.note_shortcut("dictate_release", time.monotonic())
     assert shortcut_feedback.frame(bar, "idle", lambda: None) == ("think", "connect")
     assert bar._mode == "idle"
+
+
+@pytest.mark.parametrize("bar_type", [JarvisBarOverlay, QtJarvisBarOverlay, SubprocessBarOverlay])
+@pytest.mark.parametrize("persistent", [False, True])
+async def test_each_finished_recording_leaves_the_next_shortcut_ready(bar_type, persistent):
+    from dodaios.core.events import DictationCompleted, DictationStarted, DictationTranscribing
+    from ui.orb.bus_bridge import OrbBusBridge
+
+    kwargs = {"accent": "#abcdef"} if bar_type is SubprocessBarOverlay else {}
+    surface = bar_type(persistent=persistent, **kwargs)
+    messages = []
+    if bar_type is SubprocessBarOverlay:
+        surface._send = messages.append
+    bridge = OrbBusBridge(
+        bus=SimpleNamespace(), orb=surface, hide_on_idle=not persistent,
+        idle_animations_enabled=False,
+    )
+    for _ in range(3):
+        assert shortcut_feedback.hint(surface._mode, "dictate_press", time.monotonic())
+        await bridge._on_dictation_started(DictationStarted(target="insert"))
+        assert surface._mode == "dictate"
+        await bridge._on_dictation_transcribing(DictationTranscribing())
+        assert surface._mode == "dictate_transcribing"
+        surface.set_chat_expanded(True)
+        await bridge._on_dictation_completed(DictationCompleted(outcome="inserted", text="done"))
+        assert bridge._dictation_standdown_task is None
+        assert surface._mode == "idle"
+        surface.set_chat_expanded(False)
+        assert surface._mode == "idle"
+        if bar_type is SubprocessBarOverlay:
+            assert messages[-2] == {"op": "show", "mode": "idle"}
+            assert surface._visible is persistent
+        elif bar_type is QtJarvisBarOverlay:
+            assert surface._desired_visible is persistent
+    await asyncio.sleep(0)
+
+
+def test_shortcut_preempts_settled_idle_without_polling_it_faster(monkeypatch):
+    surface = JarvisBarOverlay()
+    surface._running = True
+    wakeups = []
+    scheduled = []
+    cancelled = []
+    surface._root = SimpleNamespace(
+        after=lambda delay, fn: scheduled.append((delay, fn)) or "armed",
+        after_cancel=cancelled.append,
+    )
+    surface._frame_timer = "idle-heartbeat"
+    surface._is_settled_idle = True
+    monkeypatch.setattr(surface, "_wake_tk_loop", lambda: wakeups.append(True))
+    monkeypatch.setattr(surface, "_do_show", lambda: None)
+    surface.note_shortcut("dictate_press", time.monotonic())
+    assert wakeups == [True]
+    assert not scheduled
+    surface._schedule_ui_queue()
+    assert cancelled == ["idle-heartbeat"]
+    assert scheduled[0] == (1, surface._schedule_frame)

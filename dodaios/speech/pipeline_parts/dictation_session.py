@@ -18,7 +18,9 @@ from dodaios.speech import pipeline as _pl
 if TYPE_CHECKING:
     from typing import Any
 
+    from dodaios.dictation.audio_preprocessing import AudioQualityAccumulator
     from dodaios.dictation.take import Take, TakeResult
+    from dodaios.speech.pipeline import _ChunkSource
 
 
 if TYPE_CHECKING:
@@ -46,13 +48,126 @@ async def _retire(*tasks: asyncio.Task[Any] | None) -> None:
 class DictationSessionMixin(_HostBase):
     """One dictation session, its finish step and insertion."""
 
+    def _publish_dictation_live_partial(self, committed: str, interim: str) -> None:
+        """Publish a live streaming dictation update onto the EventBus."""
+        combined = " ".join(p for p in (committed.strip(), interim.strip()) if p).strip()
+        if not combined:
+            return
+        self._publish_event_soon(
+            _pl.DictationTranscript(
+                source_layer="speech.dictation",
+                text=combined,
+                is_final=False,
+                target="chat",
+                committed_text=committed.strip(),
+                interim_text=interim.strip(),
+            )
+        )
+
+    def _dictation_partial_callback(self, target: str) -> Any:
+        return self._publish_dictation_live_partial if target in ("chat", "auto") else None
+
+    async def _prepare_dictation(self, take: Take) -> None:
+        """Resolve the language and provider alongside capture, without blocking it."""
+        from dodaios.dictation.recognition_io import run_recognizer_setup
+
+        recognizers: tuple[Any, ...] = ()
+        hint = ""
+        try:
+            # The first language hint can read the entire local history.
+            # It is needed for recognition, never for opening the microphone.
+            hint = await run_recognizer_setup(self._recent_dictation_language)
+            resolution = await run_recognizer_setup(self._dictation_resolution)
+            recognizers = tuple(resolution.recognizers)
+        except Exception as exc:  # noqa: BLE001 — reported as "nothing to read with"
+            _pl.log.warning("Dictation recognizers could not be resolved: %s", exc)
+        take.set_recognizers(
+            recognizers,
+            language_hint=hint,
+            recording=not self._dictation_stop_event.is_set()
+            and getattr(self, "_dictation_capture_phase", None) == "recording",
+        )
+        take.warm()
+
+    async def _drain_dictation(
+        self, source: _ChunkSource, take: Take, audio_quality: AudioQualityAccumulator
+    ) -> None:
+        """Feed one recording and its meter from the same microphone frames."""
+        # A quiet first syllable can be below the call meter's cold gate.
+        # Keep this envelope local so it cannot inherit a wake or call level.
+        meter = _pl.mic_level.LevelNormalizer(initial_floor=0.00055)
+        first_frame = True
+        async for chunk in source.stream():
+            pcm = chunk.pcm
+            stamp = getattr(chunk, "timestamp_ns", 0)
+            cutoff = 0
+            if self._dictation_stop_event.is_set():
+                # The input queue and the borrowed wake stream can contain
+                # speech captured before Stop. Only drain that prefix.
+                cutoff = getattr(self, "_dictation_stopped_ns", 0)
+                if stamp <= 0 or cutoff <= 0 or getattr(
+                    self, "_dictation_discard_requested", False
+                ):
+                    break
+                if stamp > cutoff:
+                    # Only the pre-release prefix of the last PCM block belongs
+                    # to this take. Round excluded samples up, never down.
+                    rate = int(getattr(chunk, "sample_rate", 0) or 0)
+                    if rate <= 0:
+                        # Without a sample clock the block cannot be safely split.
+                        break
+                    width = int(getattr(chunk, "channels", 1) or 1) * 2
+                    discard = ((stamp - cutoff) * rate + 999_999_999) // 1_000_000_000
+                    pcm = pcm[: max(0, len(pcm) - discard * width)]
+                    if not pcm:
+                        break
+                    stamp = cutoff
+            if not pcm:
+                continue
+            if first_frame:
+                first_frame = False
+                self._dictation_capture_phase = "recording"
+                self._publish_event_soon(
+                    _pl.DictationCaptureReady(source_layer="speech.dictation")
+                )
+            # Feed the live loudness meter first so the bar and
+            # composer waveform react immediately on frame 0.
+            if _pl.mic_level.has_subscribers():
+                samples = _pl.pcm_bytes_to_np(pcm)
+                if samples.size:
+                    rms = float(np.sqrt(np.mean(np.square(samples))))
+                    _pl.mic_level.publish_dictation(meter.push(rms))
+            audio_quality.add_chunk(
+                pcm,
+                sample_rate_hz=int(
+                    getattr(chunk, "sample_rate", 16_000) or 16_000
+                ),
+                timestamp_ns=int(stamp or 0),
+            )
+            take.feed(pcm)
+            if cutoff and stamp >= cutoff:
+                break
+
+    async def _flush_dictation_callbacks(
+        self, ended_by: str, reader: asyncio.Task[None]
+    ) -> None:
+        if ended_by != "stop" or reader.done():
+            return
+        if getattr(self, "_dictation_stopped_ns", 0):
+            # One 32 ms input block can straddle the release. Return as soon
+            # as its owned prefix is drained. Never wait for a stalled device.
+            await asyncio.wait({reader}, timeout=0.04)
+        else:
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
     async def _dictation_session(self) -> None:
         """Record one dictation, recognize it once, deliver the text.
 
         The microphone is taken over (or opened when nothing else holds it)
         and everything it hears goes into one take
-        (:mod:`dodaios.dictation.take`). No text exists while the person
-        speaks: the take cuts a long recording at the speaker's own pauses and
+        (:mod:`dodaios.dictation.take`). While publishing provisional text,
+        the take cuts a long recording at the speaker's own pauses and
         reads each piece once, in the background, so after the stop only the
         last piece is left to read. Then the text is formatted, delivered and
         recorded by ``_finish_dictation``.
@@ -81,24 +196,11 @@ class DictationSessionMixin(_HostBase):
         take = Take(
             None,
             language=pinned_language,
-            language_hint=self._recent_dictation_language(),
             allow_sync_speech_map=False,
+            on_partial=self._dictation_partial_callback(target),
         )
 
-        async def _find_recognizers() -> None:
-            recognizers: tuple[Any, ...] = ()
-            try:
-                resolution = await asyncio.to_thread(self._dictation_resolution)
-                recognizers = tuple(resolution.recognizers)
-            except Exception as exc:  # noqa: BLE001 — reported as "nothing to read with"
-                _pl.log.warning("Dictation recognizers could not be resolved: %s", exc)
-            take.set_recognizers(recognizers)
-            take.warm()
-            await warm_speech_model()
-
-        recognizers_task = asyncio.create_task(
-            _find_recognizers(), name="dictation-recognizers"
-        )
+        recognizers_task: asyncio.Task[None] | None = None
         handle = getattr(self, "_dictation_parakeet_rest", None)
         if handle is not None:
             handle.cancel()
@@ -122,35 +224,38 @@ class DictationSessionMixin(_HostBase):
         # delivers a second time.
         finished = False
         finalizer: asyncio.Task[TakeResult] | None = None
+        speech_map: asyncio.Task[bool] | None = None
         try:
-            # ONE microphone owner at a time: this takes the live wake stream
-            # over when there is one and opens its own capture otherwise
-            # (AP-24). The wake side gets its stream back on exit.
+            # A shortcut can retract a press before this task's first tick.
+            # Leave the wake microphone alone and let finally publish the
+            # cancellation. Starting delivery here races the queued cancel
+            # after it has claimed completion but before anyone hears it.
+            if getattr(self, "_dictation_discard_requested", False):
+                return
+            # ONE microphone owner at a time: takes the live wake stream over
+            # when present, else opens its own capture (AP-24).
             async with self._capture_dictation_input() as source:
+                if source is None:
+                    finished = True
+                    await self._finish_dictation(
+                        raw_text="", language="", duration_s=0.0, target=target,
+                        hung_up=getattr(self, "_dictation_discard_requested", False),
+                        no_speech=True,
+                    )
+                    return
                 # PortAudio's overflow counter is cumulative for the stream;
                 # what this dictation lost is the difference from here.
                 overflow_base = _pl._capture_counter(source, "overflow_count")
 
-                async def _drain() -> None:
-                    async for chunk in source.stream():
-                        # Feed the live loudness meter first so the bar and
-                        # composer waveform react immediately on frame 0.
-                        if _pl.mic_level.has_subscribers():
-                            samples = _pl.pcm_bytes_to_np(chunk.pcm)
-                            if samples.size:
-                                _pl.mic_level.feed(
-                                    float(np.sqrt(np.mean(np.square(samples))))
-                                )
-                        audio_quality.add_chunk(
-                            chunk.pcm,
-                            sample_rate_hz=int(
-                                getattr(chunk, "sample_rate", 16_000) or 16_000
-                            ),
-                            timestamp_ns=int(getattr(chunk, "timestamp_ns", 0) or 0),
-                        )
-                        take.feed(chunk.pcm)
-
-                drain_task = asyncio.create_task(_drain(), name="dictation-drain")
+                drain_task = asyncio.create_task(
+                    self._drain_dictation(source, take, audio_quality), name="dictation-drain"
+                )
+                recognizers_task = asyncio.create_task(
+                    self._prepare_dictation(take), name="dictation-recognizers"
+                )
+                # Optional voice activity detection is useful on the next frame,
+                # but must never delay the final transcript of a short press.
+                speech_map = asyncio.create_task(warm_speech_model(), name="dictation-vad")
                 stop_task = asyncio.create_task(self._dictation_stop_event.wait())
                 # Beside a live call the hangup event is the CALL's: hanging up
                 # the conversation must not throw away what is being dictated.
@@ -193,7 +298,8 @@ class DictationSessionMixin(_HostBase):
                     self._note_recording_end(
                         ended_by, time.monotonic() - started_at, discarded=hung_up
                     )
-                    if drain_task in done and not drain_task.cancelled():
+                    await self._flush_dictation_callbacks(ended_by, drain_task)
+                    if drain_task.done() and not drain_task.cancelled():
                         drain_exc = drain_task.exception()
                         if drain_exc is not None:
                             # The microphone went away. What was recorded is
@@ -218,6 +324,8 @@ class DictationSessionMixin(_HostBase):
                     )
                     capture_restart_count = int(getattr(source, "restart_count", 0) or 0)
                 finally:
+                    self._dictation_capture_phase = "transcribing"
+                    _pl.mic_level.end_dictation()
                     await _retire(drain_task, stop_task, hangup_task, hold_task)
 
                 # No more frames can arrive. Read the captured speech while
@@ -345,7 +453,8 @@ class DictationSessionMixin(_HostBase):
             # the Parakeet model is released once nobody has dictated for a
             # while.
             take.cancel()
-            await _retire(finalizer, recognizers_task)
+            self._dictation_capture_phase = "idle"
+            await _retire(finalizer, recognizers_task, speech_map)
             try:
                 self._rest_dictation_parakeet()
             except Exception:  # noqa: BLE001 — a release is tidying, never a gate
@@ -477,15 +586,18 @@ class DictationSessionMixin(_HostBase):
         delay a healthy recipient. The bounded await still joins cancellation;
         no publication task is left behind to reorder a later dictation.
         """
+        timeout = _pl._DICTATION_EVENT_TIMEOUT_S
+        # The working indicator is provisional. Give the final text priority
+        # over a slow observer without shortening the delivery deadline.
+        if isinstance(event, _pl.DictationTranscribing):
+            timeout = min(timeout, 0.1)
         try:
-            await asyncio.wait_for(
-                self._publish_event(event), timeout=_pl._DICTATION_EVENT_TIMEOUT_S
-            )
+            await asyncio.wait_for(self._publish_event(event), timeout=timeout)
         except TimeoutError:
             _pl.log.warning(
                 "Dictation event %s exceeded %.1fs; abandoning stalled observers.",
                 type(event).__name__,
-                _pl._DICTATION_EVENT_TIMEOUT_S,
+                timeout,
             )
             return False
         return True
@@ -858,9 +970,10 @@ class DictationSessionMixin(_HostBase):
 
         async def insert_external() -> None:
             nonlocal insert_result, insertion_ms
+            from dodaios.dictation.recognition_io import run_delivery_io
             started = time.perf_counter()
             try:
-                insert_result = await asyncio.to_thread(self._insert_dictation, cleaned)
+                insert_result = await run_delivery_io(self._insert_dictation, cleaned)
             except Exception:
                 _pl.log.warning("dictation insertion failed", exc_info=True)
             finally:
@@ -1012,9 +1125,8 @@ class DictationSessionMixin(_HostBase):
             f"final_notification:{final_notification_status}",
         )
 
-        # Mark the turn closed BEFORE the publish attempt: this flag answers
-        # "does the teardown still owe a terminal event", and a publish that
-        # raised is not a reason to fire a second, contradictory completion.
+        # Claim completion before publishing so teardown cannot emit a
+        # contradictory result when a subscriber fails.
         self._dictation_completion_published = True
         try:
             await self._publish_dictation_event(
@@ -1049,7 +1161,7 @@ class DictationSessionMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001
             _pl.log.debug("dictation completion publish failed: %s", exc)
 
-        await self._record_dictation(
+        await self._save_dictation(
             raw_text=raw_text,
             cleaned=cleaned,
             language=effective_language,
@@ -1077,6 +1189,34 @@ class DictationSessionMixin(_HostBase):
             audio_dropout_ms=max(0, int(audio_dropout_ms)),
         )
         return cleaned
+
+    async def _save_dictation(
+        self, *, outcome_name: str, audio: bytes | None, **fields: Any
+    ) -> None:
+        """Serialize history writes without holding the recording lane on success."""
+        cfg = getattr(self, "_dictation_cfg", None)
+        # A completed, delivered dictation owns no device. Its history write
+        # must not reject the next key press. Preserve write order, bound the
+        # backlog to one task and keep recovery audio on the awaited path.
+        previous = getattr(self, "_dictation_history_task", None)
+        if previous is not None and not previous.done():
+            await asyncio.wait({previous})
+        background = (
+            getattr(self, "_dictation_task", None) is asyncio.current_task()
+            and outcome_name in ("chat", "inserted", "paste_sent")
+            and bool(getattr(cfg, "history_enabled", True))
+        )
+        record = self._record_dictation(
+            outcome_name=outcome_name, audio=None if background else audio, **fields
+        )
+        if background:
+            from dodaios.dictation.recognition_io import observe_abandoned
+
+            task = asyncio.create_task(record, name="dictation-history")
+            task.add_done_callback(observe_abandoned)
+            self._dictation_history_task = task
+        else:
+            await record
 
     async def _record_dictation(
         self,
@@ -1120,6 +1260,7 @@ class DictationSessionMixin(_HostBase):
         row is worth more than the three fields describing how it was formatted.
         """
         from dodaios.dictation.outcomes import is_recoverable
+        from dodaios.dictation.recognition_io import run_delivery_io
 
         cfg = getattr(self, "_dictation_cfg", None)
         # A dictation that produced nothing is recorded too when its outcome
@@ -1153,7 +1294,7 @@ class DictationSessionMixin(_HostBase):
                 max_entries=int(getattr(cfg, "history_max_entries", 200)),
                 retention_days=int(getattr(cfg, "history_retention_days", 30)),
             )
-            extra = {
+            extra: dict[str, Any] = {
                 "polish_status": polish_status,
                 "polish_provider": polish_provider,
                 "polish_latency_ms": polish_latency_ms,
@@ -1171,7 +1312,7 @@ class DictationSessionMixin(_HostBase):
                 "audio_dropout_ms": max(0, int(audio_dropout_ms)),
             }
             try:
-                entry = await asyncio.to_thread(history.add, **fields, **extra)
+                entry = await run_delivery_io(history.add, **fields, **extra)
             except TypeError:
                 # The store predates these fields. Writing the row WITHOUT them
                 # is the right degradation: the user's words are the payload,
@@ -1183,7 +1324,7 @@ class DictationSessionMixin(_HostBase):
                     "dictation history does not carry the polish fields yet; "
                     "storing the row without them."
                 )
-                entry = await asyncio.to_thread(history.add, **fields)
+                entry = await run_delivery_io(history.add, **fields)
         except Exception:  # noqa: BLE001 — history is never worth a failure
             _pl.log.debug("dictation history write failed", exc_info=True)
             return
@@ -1204,16 +1345,16 @@ class DictationSessionMixin(_HostBase):
         try:
             from dodaios.dictation.audio import prune_audio, save_dictation_audio
 
-            path = await asyncio.to_thread(
+            path = await run_delivery_io(
                 save_dictation_audio, entry.id, audio, directory=history.audio_dir
             )
             if path is not None:
-                await asyncio.to_thread(
+                await run_delivery_io(
                     history.update, entry.id, audio_path=str(path)
                 )
             # Retention runs after the write, off the delivery path: the
             # transcript is already in front of the user by now.
-            await asyncio.to_thread(
+            await run_delivery_io(
                 prune_audio,
                 max_files=int(getattr(cfg, "audio_max_files", 20)),
                 retention_days=int(getattr(cfg, "audio_retention_days", 7)),

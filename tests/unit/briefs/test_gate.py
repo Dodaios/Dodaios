@@ -269,32 +269,49 @@ def test_a_composed_brief_is_checked_on_wording_and_carries_the_sentence(briefs_
 async def test_a_hand_off_does_not_wait_for_a_repository_that_cannot_be_read(
     briefs_on, project, monkeypatch
 ):
-    import time
+    import threading
 
     from dodaios.briefs import repo_facts
 
-    slow_calls = []
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    expired = threading.Event()
+    review = handoff.gate.review
+
+    def observed_review(*args, **kwargs):
+        try:
+            return review(*args, **kwargs)
+        finally:
+            if kwargs.get("read_repository"):
+                finished.set()
 
     def slow_lookup(folder, text, **kwargs):
         if folder:
-            slow_calls.append(folder)
-            time.sleep(1.0)
+            started.set()
+            if not release.wait(15):
+                expired.set()
         return repo_facts.RepoFacts(folder=str(folder or ""))
 
+    monkeypatch.setattr(handoff.gate, "review", observed_review)
     monkeypatch.setattr(repo_facts, "lookup", slow_lookup)
     monkeypatch.setattr(handoff, "PASS_DEADLINE_S", 0.2)
-    started = time.monotonic()
-    decision = await handoff.check(
-        {"prompt": WEAK.task, "_person_words": "fix the upload"},
-        [Recipient(cli="claude", folder=str(project))],
-    )
-    # Checked on its wording alone, well before the slow read would have ended.
-    assert slow_calls and time.monotonic() - started < 0.9
+    try:
+        decision = await handoff.check(
+            {"prompt": WEAK.task, "_person_words": "fix the upload"},
+            [Recipient(cli="claude", folder=str(project))],
+        )
+        # The decision must arrive while the read is still blocked, even on a
+        # loaded runner. The safety timeout must never be what released it.
+        assert await asyncio.to_thread(started.wait, 5)
+        assert not finished.is_set() and not expired.is_set()
+    finally:
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 10)
     assert decision.send is False
     assert {f.code for f in decision.to_fix()} >= {"conversation_pointer", "git_brake"}
     # The slow pass ends later and leaves nothing behind: one order on record,
     # one brief waiting for its revision.
-    await asyncio.sleep(1.2)
     assert len(brief_log.get_log().rows()) == 1
     revised = await handoff.check(
         {"prompt": REVISED.text(), "_person_words": "fix the upload"},

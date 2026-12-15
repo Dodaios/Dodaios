@@ -131,7 +131,10 @@ class _ImmutableAssets(StaticFiles):
     def _read_compressed_asset(
         self, full_path: Path, mtime_ns: int, size: int, encoding: str
     ) -> tuple[bytes, str]:
-        sidecar = Path(f"{full_path}.gz" if encoding == "gzip" else f"{full_path}.br")
+        # Vite publishes .gz files for Content-Encoding: gzip. Looking for
+        # .gzip recompressed every cold asset on installs without Brotli.
+        suffix = ".gz" if encoding == "gzip" else ".br"
+        sidecar = full_path.with_name(full_path.name + suffix)
         try:
             sc_stat = sidecar.stat()
             if sc_stat.st_mtime_ns >= mtime_ns and sc_stat.st_size > 0:

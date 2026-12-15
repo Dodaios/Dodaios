@@ -920,6 +920,7 @@ class _CloudStreamSession:
         return {"behavior": "deny", "message": feedback or "Declined by the person."}, False
 
     async def handle_session_update(self, data: dict[str, Any]) -> None:
+        await self.sync_cli_title(extract_claude_cloud_title(data))
         conn = str(data.get("connection_status") or "").lower()
         worker = str(data.get("worker_status") or "").lower()
         if conn == "connecting":

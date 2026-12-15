@@ -1398,7 +1398,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
     const text = typeof next === "function" ? next(fieldRef.current?.getDraft().text ?? value) : next;
     setValue(text);
     fieldRef.current?.setText(text);
-  }, () => void submit());
+  }, () => void submit(), { ref: fieldRef, value });
   const nothingToSend = !value.trim() && messageDraft.choices.length === 0 && attachments.attachments.length === 0 && !dictation.awaitingText;
   const timeline = useAgentChat((s) => s.timeline);
   // A card waiting on the person: the composer becomes a second way to answer it.

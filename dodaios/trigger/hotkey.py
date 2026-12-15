@@ -715,6 +715,17 @@ def _darwin_modifier_snapshot() -> frozenset[str] | None:
     return frozenset(tokens)
 
 
+class _TimedEdge(str):
+    """Preserve the public string event and carry the microphone clock with it."""
+
+    observed_ns: int
+
+    def __new__(cls, name: str, observed_ns: int) -> _TimedEdge:
+        edge = super().__new__(cls, name)
+        edge.observed_ns = observed_ns
+        return edge
+
+
 class HotkeyTrigger:
     """Manages several named hotkey bindings at once.
 
@@ -816,6 +827,11 @@ class HotkeyTrigger:
                 if loop is None or loop.is_closed():
                     return
                 observed = time.monotonic()
+                # Capture uses wall-clock nanoseconds. Do not mix this stamp
+                # with monotonic time, which is for latency measurements.
+                edge = _TimedEdge(event_name, time.time_ns()) if event_name.startswith(
+                    "dictate"
+                ) else event_name
                 # Only a non-blocking visual cue runs on the input thread. The
                 # normal queue still owns capture, permissions and cancellation.
                 if self.edge_feedback is not None:
@@ -823,7 +839,7 @@ class HotkeyTrigger:
                         self.edge_feedback(event_name, observed)
                     except Exception:  # noqa: BLE001  # broad-except: keep the OS poller alive
                         log.debug("Hotkey visual feedback unavailable", exc_info=True)
-                loop.call_soon_threadsafe(self._push_nowait, event_name, observed)
+                loop.call_soon_threadsafe(self._push_nowait, edge, observed)
             except RuntimeError:
                 # The loop closed between the check and the call — shutdown.
                 log.debug("Hotkey %r dropped: the event loop is closing.", event_name)

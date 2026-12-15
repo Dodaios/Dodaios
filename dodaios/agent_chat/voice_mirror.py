@@ -117,6 +117,10 @@ class VoiceChatMirror:
         if svc is None or not event.session_id or not event.markdown.strip():
             return
         chat_id = svc.voice_call_chat(event.session_id)
+        if chat_id:
+            pinned = svc.store.get_session(chat_id)
+            if pinned is None or getattr(pinned, "surface", "") != SURFACE:
+                chat_id = None
         if not chat_id and not getattr(svc, "voice_session_continued", None):
             session = self._target_session(svc, event.session_id, event)
             if session is not None:
@@ -126,7 +130,10 @@ class VoiceChatMirror:
                     pin(event.session_id, chat_id)
         if not chat_id:
             return
-        delivery = f"shown:{event.session_id}:{event.trace_id}:{event.timestamp_ns}"
+        delivery = (
+            str(getattr(event, "delivery_id", "") or "").strip()
+            or f"shown:{event.session_id}:{event.trace_id}:{event.timestamp_ns}"
+        )
         if svc.store.claim_voice_turn(delivery, chat_id):
             try:
                 await self._deliver_written_message(svc, chat_id, event)

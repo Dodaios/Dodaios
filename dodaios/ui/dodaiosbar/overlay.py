@@ -36,6 +36,7 @@ from collections.abc import Callable
 from typing import Any
 
 from dodaios.ui.dodaiosbar import interaction, pacing, renderer, shortcut_feedback, win_layered
+from dodaios.ui.dodaiosbar.modes import DICTATION_MODES
 
 log = logging.getLogger("dodaios.ui.dodaiosbar")
 
@@ -118,35 +119,15 @@ LOOP_WAKER_POLL_S = 0.5
 LOOP_ASLEEP_THRESHOLD_NS = 1_000_000_000  # 1 s without a tick ⇒ the Tk thread is asleep
 SHOW_WAKE_THRESHOLD_NS = 250_000_000  # a reveal after 250 ms of silence kicks at once
 
-# Frame pacing (BUG: "JarvisBar stutters" forensic, 2026-07-10). A 41s GIF
-# capture frame-diffed to only ~5 visual updates/second on average, in a
-# burst-then-freeze pattern (freezes up to 1.25s). Measured root causes, on
-# this machine:
-#
-# 1. The bar's window style itself (frameless + ``-topmost`` + a color-key
-#    ``-transparentcolor`` + a translucent ``-alpha``) is a Windows *layered*
-#    window; every ``ImageTk.PhotoImage``/``itemconfig`` swap makes DWM
-#    recomposite it. A benchmark that swaps a CONSTANT-COLOR image on an
-#    identically-styled window (zero render work) still only reached ~31
-#    updates/s against an ``after(16)`` (60fps) schedule — a ~15ms fixed
-#    per-tick compositing tax, independent of what gets drawn. So the 60fps
-#    target was already unreachable on this window style even at zero cost.
-#    The idle pill draws NOTHING beyond its at-rest background (see
-#    ``renderer.render``'s idle branch), so idle-at-rest frames are paying
-#    that compositing tax for a BYTE-IDENTICAL image every single tick — pure
-#    waste. ``_IDLE_SETTLE_TICKS`` below skips the render/PhotoImage/
-#    itemconfig work once the resting pill has visibly settled.
-# 2. Long interpreter stalls in the speech backend used to freeze this
-#    animation too. The Windows desktop now starts its bar in the companion
-#    process, with this same Tk path as the fallback.
-#
-# Static frames keep a heartbeat without repainting identical pixels.
-# Input preempts the idle timer, and motion always vetoes the skip.
+# Idle frames stop repainting once their pixels settle. The fallback Tk
+# canvas has a substantial per-frame compositing cost. The layered presenter
+# bypasses PhotoImage and can draw a faster transition at the same idle cost.
 _IDLE_SETTLE_TICKS = 30
 
 # Active pacing compensates for rendering time. Settled bars can sleep
 # longer until pointer input or a state change requests a fresh frame.
 TARGET_FRAME_MS = 40
+MOTION_FRAME_MS = 1000 / 60
 MIN_FRAME_DELAY_MS = 1
 
 # Once the close-X is accepted, suppress rapid follow-up clicks long enough for
@@ -545,7 +526,8 @@ class JarvisBarOverlay:
         # A reveal is the moment the user is looking: if the Tk thread has
         # gone quiet, wake it now rather than at the waker's next poll, so the
         # mode just set is drawn on the very next tick (BUG-202).
-        self._kick_if_asleep(threshold_ns=SHOW_WAKE_THRESHOLD_NS)
+        if not getattr(self, "_is_settled_idle", False):
+            self._kick_if_asleep(threshold_ns=SHOW_WAKE_THRESHOLD_NS)
         # Keep accepting state updates while boot is warming so release can show
         # the latest correct mode, but never map the native window before the
         # voice-usable signal. This guard closes the historical bypass where a
@@ -1358,11 +1340,16 @@ class JarvisBarOverlay:
             return
         if self._tk_thread_id == threading.get_ident():
             fn()
+            if self._running and self._root is not None:
+                self._wake_pointer_frame()
             return
         self._ui_queue.put(fn)
         if getattr(self, "_is_settled_idle", False):
             self._is_settled_idle = False
             self._static_tick_count = 0
+            # The input-thread shortcut goes straight to the queue. Unlike a
+            # normal show(), it cannot rely on a later voice event to wake Tk.
+            self._wake_tk_loop()
 
     def _schedule_ui_queue(self) -> None:
         if not self._running or self._root is None:
@@ -1386,9 +1373,22 @@ class JarvisBarOverlay:
         """Sleep only while no input or animation needs regular updates."""
         self._is_settled_idle = settled and not self._hovered
         if self._is_settled_idle:
+            self._motion_due = 0.0
             return pacing.IDLE_FRAME_MS
-        elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
-        return max(MIN_FRAME_DELAY_MS, round(TARGET_FRAME_MS - elapsed_ms))
+        fast = getattr(self, "_layered", None) is not None and (
+            self._shortcut is not None
+            or self._mode in DICTATION_MODES
+            or getattr(self._renderer, "easing", False)
+        )
+        if fast:
+            due = pacing.next_motion_frame(
+                tick_started, getattr(self, "_motion_due", 0.0), MOTION_FRAME_MS / 1000
+            )
+            self._motion_due = due
+        else:
+            self._motion_due = 0.0
+            due = tick_started + TARGET_FRAME_MS / 1000
+        return max(MIN_FRAME_DELAY_MS, round((due - time.perf_counter()) * 1000))
 
     def _schedule_frame(self) -> None:
         if not self._running or not self._root or not self._canvas or not self._renderer:

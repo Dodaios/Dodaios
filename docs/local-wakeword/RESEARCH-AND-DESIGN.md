@@ -3,17 +3,41 @@
 The application recognizes one word, **Dodaios**. The CPU detector accepts
 little-endian signed 16-bit mono audio at 16 kHz. It keeps 15,520 samples
 (970 ms), evaluates every 60 ms and requires two consecutive scores of at
-least 0.85. Each candidate window also needs 150 ms of signal above
+least 0.99. Each candidate window also needs 150 ms of signal above
 the activity floor and 90 ms with evidence of periodic voicing. This
 check runs only on candidate scores. The heartbeat counts rejected
 windows as `unvoiced_windows`. Adjacent windows overlap by 910 ms, so
 this counter does not measure individual false activations.
 The idle pipeline masks its own tracked playback and a 500 ms output
-tail on the detector input. External speakers playing the word can still
-activate it. It suppresses repeat triggers for two seconds. A missing or
-damaged asset leaves Call available. No recognition step sends audio to a
+tail on the detector input. A dictation owns the microphone until it
+finishes. Wake drops results from before a dictation took over and ignores
+late callbacks overlapping its release. The detector suppresses repeat
+triggers for two seconds. A missing or damaged asset leaves Call available.
+No recognition step sends audio to a
 service or downloads models. Speech after activation follows the configured
 conversation provider.
+
+## Computer playback
+
+With echo cancellation enabled, the Windows and Linux desktop listener
+uses the default output monitor when available. It keeps up to two seconds
+of stereo output in memory during wake listening. It never substitutes a
+microphone for the monitor, writes this buffer to disk or sends it to a
+service. Handing off the microphone ends the comparison.
+
+The detector compares voiced candidates with each output channel at
+different delays. It checks waveform correlation and compares the RMS
+contours of both the original and first-differenced signals to tolerate
+resampling. A match suppresses overlapping windows. On Windows the output
+peak meter also guards faint candidates and covers loud ones while the
+monitor is opening or unavailable. This fallback can suppress a real
+request during unrelated playback. The heartbeat counts rejected windows
+in `echo_windows` and `playback_windows`.
+
+The monitor cannot identify a separate device playing the word, output
+routed elsewhere or playback outside the retained interval. Without an
+output monitor or meter, including on macOS, the detector still masks
+tracked app playback and applies the same model and voicing checks.
 
 ## Model and data
 
@@ -90,27 +114,32 @@ python -I scripts/wake/evaluate.py wake-run/test.npz --minutes 60
 
 ## Held-out evaluation
 
-The installed wheel and source checkout produced identical reports on
-the reference host. Each condition contains 384 target utterances, 320
+Each condition contains 384 target utterances, 320
 similar-word negatives and 160 unrelated negatives.
 
 | Test voice | Clean detections | Detections with 10 dB noise |
 | --- | ---: | ---: |
-| m6 | 96/96 | 96/96 |
-| f5 | 96/96 | 96/96 |
+| m6 | 96/96 | 89/96 |
+| f5 | 96/96 | 95/96 |
 | croak | 96/96 | 95/96 |
-| whisper | 0/96 | 5/96 |
-| All | 288/384 (75.0%) | 292/384 (76.0%) |
+| whisper | 0/96 | 2/96 |
+| All | 288/384 (75.0%) | 281/384 (73.2%) |
 
 | Negative set | Clean false activations | False activations with 10 dB noise |
 | --- | ---: | ---: |
-| Similar words | 3/320 (0.94%) | 7/320 (2.19%) |
+| Similar words | 1/320 (0.31%) | 1/320 (0.31%) |
 | Unrelated speech | 0/160 | 0/160 |
+
+The original 0.85 cutoff produced 3 clean and 7 noisy similar-word
+activations, with 288 clean and 292 noisy target detections. On the
+development split, 0.99 removed all six false activations at the cost of
+one clean and eight noisy target detections. The tables report the
+subsequent source checkout replay of the test split at 0.99. This replay
+measures the detector in isolation. Separate tests simulate speaker echo.
 
 No false activations occurred in a separate hour of continuous generated
 background noise. The synthetic whisper variant failed almost entirely.
-The small difference between clean and noisy detections does not show
-that noise helps. No evaluation clips were used to fit the model or
+No test clips were used to fit the model or
 adjust its decision threshold.
 
 The same utterances were replayed clean and with additive noise at a

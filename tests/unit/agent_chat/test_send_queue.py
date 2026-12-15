@@ -775,6 +775,74 @@ async def test_deleted_session_drains_and_drops_even_when_paused():
     assert dropped == ["closed"]
 
 
+async def test_enqueue_delivery_persists_supports_edit_and_steer_and_survives_orphan_check():
+    import time
+
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    saved: dict[str, dict] = {}
+    chat.store.save_queued_message = lambda qid, _sid, payload: saved.__setitem__(
+        qid, {**payload, "queued_ms": int(time.time() * 1000)}
+    )
+    chat.store.delete_queued_message = lambda qid: saved.pop(qid, None)
+    chat.store.queued_message = lambda qid: saved.get(qid)
+    steered_texts: list[str] = []
+    edited_texts: list[str] = []
+    steered_callbacks: list[str] = []
+
+    async def fake_steer(sid: str, text: str, attachments=None) -> bool:
+        steered_texts.append(text)
+        return True
+
+    chat.steer = fake_steer  # type: ignore[attr-defined]
+
+    async def deliver() -> str:
+        return "turn-never"
+
+    queue_id = await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "Initial Dodaios follow-up",
+        deliver=deliver,
+        on_edit=edited_texts.append,
+        on_steer=lambda: steered_callbacks.append("steered"),
+    )
+    # Persisted by default so a reload/reconnect recovers it instead of marking it failed.
+    assert chat.store.queued_message(queue_id) is not None
+
+    # User can edit a Dodaios-queued prompt in the queue tray just like their own.
+    assert await send_queue.edit_waiting(chat, "thread-1", queue_id, "Edited Dodaios follow-up")
+    assert edited_texts == ["Edited Dodaios follow-up"]
+    assert chat.store.queued_message(queue_id)["text"] == "Edited Dodaios follow-up"
+
+    # User can click "Send now" on a Dodaios-queued prompt to steer it mid-turn.
+    assert await send_queue.steer_waiting(chat, "thread-1", queue_id) is True
+    assert steered_texts == ["Edited Dodaios follow-up"]
+    assert steered_callbacks == ["steered"]
+    assert chat.store.queued_message(queue_id) is None
+    assert chat.notices[-1][1] == {
+        "kind": "message_dequeued",
+        "queue_id": queue_id,
+        "status": "steered",
+    }
+
+    # A second persisted delivery survives detach_all + close_orphans without turning into failed.
+    queue_id_2 = await send_queue.enqueue_delivery(
+        chat,
+        "thread-1",
+        "Survives restart",
+        deliver=deliver,
+    )
+    assert await send_queue.detach_all(chat) == 1
+    closed, restored = await send_queue._close_orphans_locked(chat, "thread-1")
+    assert closed == 0
+    assert restored == 1
+    assert send_queue.queue_state(chat, "thread-1")["items"] == [
+        {"queue_id": queue_id_2, "text": "Survives restart"}
+    ]
+    await send_queue.clear(chat, "thread-1")
+
+
 async def test_shutdown_owns_the_queue_when_the_wake_wins(monkeypatch):
     chat = BusyChat()
     chat.busy.add("society:scout")

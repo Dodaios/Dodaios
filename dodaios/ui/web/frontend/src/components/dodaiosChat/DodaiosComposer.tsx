@@ -9,7 +9,7 @@ import {
   ComposerBrainPicker,
   type BrainSection,
 } from "@/components/agentchat/ComposerBrainPicker";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { effortLabel } from "@/components/agentchat/AgentComposer";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
@@ -158,10 +158,10 @@ export function DodaiosComposer({
     }
   }, [value, files, send, store, activeSessionId, replyTo, onClearReply, onRestoreReply]);
 
-  const dictation = useComposerDictation(setValue, () => void onSend());
+  const dictation = useComposerDictation(setValue, () => void onSend(), { ref: textareaRef, value });
 
-  // Preload local model while typing or dictating.
-  const shouldPreload = dictation.dictating || value.trim().length > 0;
+  // Keep chat model preparation off the microphone path.
+  const shouldPreload = !dictation.awaitingText && value.trim().length > 0;
   useEffect(() => {
     if (shouldPreload) preloadLocalModel(draft.provider, draft.model);
   }, [shouldPreload, draft.provider, draft.model]);
@@ -272,6 +272,11 @@ export function DodaiosComposer({
   const canSend = connected && files.analyzing === 0 && hasDraft;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape" && dictation.dictating) {
+      event.preventDefault();
+      dictation.cancel();
+      return;
+    }
     if (event.key === "Escape" && replyTo && onClearReply) {
       event.preventDefault();
       onClearReply();
@@ -382,111 +387,125 @@ export function DodaiosComposer({
       />
 
       <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1" data-testid="dodaios-composer-bar">
-        {/* Left controls: + attach, dictation mic, voice call */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!connected}
-            aria-label={t("agent_chat.attach_file") || "Attach files"}
-            title="Attach files"
-            data-testid="dodaios-composer-attach"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-50"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-
-          {!voiceMode.live && (
-            <DictationButton
-              dictating={dictation.dictating}
-              transcribing={dictation.finishing}
-              sendQueued={dictation.sendQueued}
-              onToggle={dictation.toggle}
-              disabled={!connected || dictation.micHeld}
-              startLabel={t("chats_view.dictation_start")}
-              stopLabel={t("chats_view.dictation_stop")}
-              shape="round"
-              idleClassName="h-8 w-8 [&>svg]:h-4 [&>svg]:w-4"
-            />
-          )}
-
-          {!voiceMode.live && (
-            <button
-              type="button"
-              onClick={voiceMode.enter}
-              onPointerEnter={() => warmVoiceCall()}
-              onFocus={() => warmVoiceCall()}
-              disabled={voiceMode.busy}
-              aria-label={t("assistant_chat.voice_enter") || "Start voice call"}
-              title="Start voice call"
-              data-testid="dodaios-composer-voice"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-50"
-            >
-              <AudioLines className="h-4 w-4" />
-            </button>
-          )}
-        </div>
-
-        {/* Right controls: model picker, reasoning effort, send */}
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ComposerBrainPicker
-            value={brainValue(draft.provider, draft.model)}
-            groups={brainGroups}
-            sections={brainSections}
-            currentSection={draft.provider}
-            onBrowse={handleBrowseModels}
-            onChange={handleBrainChange}
-            ariaLabel={t("agent_chat.pick_model")}
-            fallbackLabel={brainFallbackLabel}
-            searchPlaceholder={t("agent_chat.search_models")}
-            triggerPrefix={provider ? providerMark(provider) : undefined}
-            disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
-            title={locks?.model ?? locks?.provider}
-            chevron={!showEffort}
-            className="min-w-0 max-w-[210px]"
-            onLocalModelReady={handleLocalModelReady}
+        {dictation.dictating || dictation.finishing ? (
+          <DictationBar
+            dictating={dictation.dictating}
+            transcribing={dictation.finishing}
+            sendQueued={dictation.sendQueued}
+            onStop={dictation.stop}
+            onCancel={dictation.cancel}
+            stopLabel={t("chats_view.dictation_stop")}
           />
+        ) : (
+          <>
+            {/* Left controls: + attach, dictation mic, voice call */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={!connected}
+                aria-label={t("agent_chat.attach_file") || "Attach files"}
+                title="Attach files"
+                data-testid="dodaios-composer-attach"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
 
-          {showEffort && (
-            <span className="inline-flex shrink-0" title={locks?.effort}>
-              <Combobox
-                value={draft.effort}
-                groups={effortMenuGroups}
-                onChange={(v) => void setDraft({ effort: v })}
-                ariaLabel={t("agent_chat.pick_effort")}
-                fallbackLabel={effortLabel(draft.effort, t)}
-                disabled={Boolean(locks?.effort)}
-                testId="dodaios-composer-effort"
-                triggerHint={false}
-                panelMinWidth={200}
-                className={cn(COMPOSER_CONTROL_CLASS, "text-muted-foreground")}
+              {!voiceMode.live && (
+                <DictationButton
+                  dictating={dictation.dictating}
+                  transcribing={dictation.finishing}
+                  sendQueued={dictation.sendQueued}
+                  onToggle={dictation.toggle}
+                  onCancel={dictation.cancel}
+                  disabled={!connected || dictation.micHeld}
+                  startLabel={t("chats_view.dictation_start")}
+                  stopLabel={t("chats_view.dictation_stop")}
+                  shape="round"
+                  idleClassName="h-8 w-8 [&>svg]:h-4 [&>svg]:w-4"
+                />
+              )}
+
+              {!voiceMode.live && (
+                <button
+                  type="button"
+                  onClick={voiceMode.enter}
+                  onPointerEnter={() => warmVoiceCall()}
+                  onFocus={() => warmVoiceCall()}
+                  disabled={voiceMode.busy}
+                  aria-label={t("assistant_chat.voice_enter") || "Start voice call"}
+                  title="Start voice call"
+                  data-testid="dodaios-composer-voice"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-50"
+                >
+                  <AudioLines className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Right controls: model picker, reasoning effort */}
+            <div className="ml-auto flex min-w-0 items-center gap-1.5">
+              <ComposerBrainPicker
+                value={brainValue(draft.provider, draft.model)}
+                groups={brainGroups}
+                sections={brainSections}
+                currentSection={draft.provider}
+                onBrowse={handleBrowseModels}
+                onChange={handleBrainChange}
+                ariaLabel={t("agent_chat.pick_model")}
+                fallbackLabel={brainFallbackLabel}
+                searchPlaceholder={t("agent_chat.search_models")}
+                triggerPrefix={provider ? providerMark(provider) : undefined}
+                disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
+                title={locks?.model ?? locks?.provider}
+                chevron={!showEffort}
+                className="min-w-0 max-w-[210px]"
+                onLocalModelReady={handleLocalModelReady}
               />
-            </span>
-          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (dictation.awaitingText) dictation.stopAndSend();
-              else {
-                if (dictation.dictating) dictation.stop();
-                void onSend();
-              }
-            }}
-            disabled={!canSend}
-            aria-label={t("agent_chat.send") || "Send"}
-            title="Send"
-            data-testid="dodaios-composer-send"
-            className={cn(
-              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
-              canSend
-                ? "bg-foreground text-background hover:opacity-90"
-                : "bg-secondary text-muted-foreground/60",
-            )}
-          >
-            <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
-          </button>
-        </div>
+              {showEffort && (
+                <span className="inline-flex shrink-0" title={locks?.effort}>
+                  <Combobox
+                    value={draft.effort}
+                    groups={effortMenuGroups}
+                    onChange={(v) => void setDraft({ effort: v })}
+                    ariaLabel={t("agent_chat.pick_effort")}
+                    fallbackLabel={effortLabel(draft.effort, t)}
+                    disabled={Boolean(locks?.effort)}
+                    testId="dodaios-composer-effort"
+                    triggerHint={false}
+                    panelMinWidth={200}
+                    className={cn(COMPOSER_CONTROL_CLASS, "text-muted-foreground")}
+                  />
+                </span>
+              )}
+            </div>
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (dictation.awaitingText) dictation.stopAndSend();
+            else {
+              if (dictation.dictating) dictation.stop();
+              void onSend();
+            }
+          }}
+          disabled={!canSend}
+          aria-label={t("agent_chat.send") || "Send"}
+          title="Send"
+          data-testid="dodaios-composer-send"
+          className={cn(
+            "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
+            canSend
+              ? "bg-foreground text-background hover:opacity-90"
+              : "bg-secondary text-muted-foreground/60",
+          )}
+        >
+          <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+        </button>
       </div>
 
       {(attachError || lastError) && (
