@@ -12,7 +12,7 @@ import { SurfaceKbd, SurfaceLauncher, surfaceActionForKey, type SurfaceAction } 
 import { SIDE_PANEL_ID } from "./sidePanelIds";
 import { SidePanelOnScreen } from "./sidePanelOnScreen";
 import { DropPreview, PaneHeader, SplitDividers, paneBox, useDropLabel, useTabDrag, type DragTarget } from "./sidePanelSplit";
-import { scheduleIdeEditorWarmup } from "../editor/filePrefetch";
+import { scheduleExplorerWarmup, scheduleIdeEditorWarmup } from "../editor/filePrefetch";
 
 // Loaded only when the user actually spawns a shell tab inside the side panel,
 // keeping xterm.js out of the side panel's chunk.
@@ -129,6 +129,11 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
     if (!onScreen) return;
     return scheduleIdeEditorWarmup();
   }, [onScreen]);
+
+  const exploring = !!workspace && onScreen && open && (shown("files") || shown("changes"));
+  useEffect(() => {
+    if (exploring) return scheduleExplorerWarmup();
+  }, [exploring]);
 
   useEffect(() => {
     if (!menuOpen) return;

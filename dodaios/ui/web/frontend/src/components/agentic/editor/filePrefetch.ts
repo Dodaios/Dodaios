@@ -330,6 +330,45 @@ export function scheduleIdeEditorWarmup(): () => void {
   };
 }
 
+/**
+ * A visible file tree is an explicit editing context. Use the first quiet
+ * interval to initialize its editor, and cancel the job if the panel closes.
+ * Rapid chat switches, wheel gestures and typing keep the interval moving.
+ */
+export function scheduleExplorerWarmup(prepare = warmCodeEditor): () => void {
+  if (codeEditorWarmed || typeof window === "undefined") return () => {};
+  const signals = ["pointerdown", "click", "keydown", "wheel", "input"] as const;
+  let timer: number | undefined;
+  let idle: number | undefined;
+  const cancel = () => {
+    window.clearTimeout(timer);
+    if (idle !== undefined) window.cancelIdleCallback?.(idle);
+    idle = undefined;
+  };
+  const dispose = () => {
+    cancel();
+    for (const signal of signals) window.removeEventListener(signal, arm, true);
+    document.removeEventListener("visibilitychange", arm);
+  };
+  const run = () => {
+    if (document.hidden) return;
+    dispose();
+    prepare();
+  };
+  function arm() {
+    cancel();
+    if (document.hidden) return;
+    timer = window.setTimeout(() => {
+      if (window.requestIdleCallback) idle = window.requestIdleCallback(run);
+      else run();
+    }, 500);
+  }
+  for (const signal of signals) window.addEventListener(signal, arm, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", arm);
+  arm();
+  return dispose;
+}
+
 /** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */
 export function prefetchWorkspaceFile(
   workspaceId: string | null | undefined,

@@ -5,6 +5,7 @@ import {
   loadTextFileCached,
   peekCachedTextFile,
   seedCachedTextFile,
+  scheduleExplorerWarmup,
   scheduleIdeEditorWarmup,
   workspaceRelativePath,
 } from "./filePrefetch";
@@ -103,6 +104,31 @@ describe("background editor preparation", () => {
       expect(link.getAttribute("fetchpriority")).toBe("low");
     }
     expect(document.querySelectorAll('script[src$="-test.js"]')).toHaveLength(0);
+  });
+
+  it("does not execute editor setup during typing, scrolling or repeated switches", () => {
+    const prepare = vi.fn();
+    const dispose = scheduleExplorerWarmup(prepare);
+    for (const signal of ["keydown", "click", "wheel", "pointerdown", "input"]) {
+      vi.advanceTimersByTime(450);
+      window.dispatchEvent(new Event(signal));
+      expect(prepare).not.toHaveBeenCalled();
+    }
+    vi.advanceTimersByTime(501);
+    expect(prepare).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event("click"));
+    vi.advanceTimersByTime(501);
+    expect(prepare).toHaveBeenCalledOnce();
+    dispose();
+  });
+
+  it("drops pending editor setup when the file tree disappears", () => {
+    const prepare = vi.fn();
+    const dispose = scheduleExplorerWarmup(prepare);
+    dispose();
+    window.dispatchEvent(new Event("click"));
+    vi.advanceTimersByTime(1000);
+    expect(prepare).not.toHaveBeenCalled();
   });
 
   it("supports cancelling before idle and preparing the next workspace later", () => {
