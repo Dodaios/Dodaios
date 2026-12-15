@@ -213,6 +213,8 @@ async def test_the_snapshot_of_a_full_house_stays_a_sane_size(
 ) -> None:
     """It is read on the first screen of the IDE, so it must stay small."""
     await registry.start(str(tmp_path), [{"agent": "claude"} for _ in range(LARGE)])
+    # The save happens a moment after the change; this reads the raw file.
+    await registry.flush_saves()
     raw = resume_store._store_path().read_text(encoding="utf-8")
     # Eight panes of metadata, not a transcript: comfortably under 100 KB.
     assert len(raw) < 100_000

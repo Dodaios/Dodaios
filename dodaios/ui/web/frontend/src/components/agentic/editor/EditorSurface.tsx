@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useCodeEditorStore, type EditorTab } from "@/store/codeEditor";
+import { useDebugGutter } from "./debugGutter";
 import { hydrateFileSync, languageFor, loadFile, loadHead, loadHeadText, modelOf, rememberViewState, viewStateOf } from "./editorModels";
 import { gutterChanges } from "./lineDiff";
 import { EDITOR_OPTIONS, applyTheme, forceTokenizeVisible, monaco } from "./monacoRuntime";
@@ -176,6 +177,8 @@ export default function EditorSurface({
     if (held && held !== document.body) return;
     (tab.mode === "diff" ? diffRef.current?.getModifiedEditor() : editorRef.current)?.focus();
   }, [focused, ready, tab.mode]);
+
+  useDebugGutter(editorRef, tab, ready);
 
   // Follow mode: as many columns as the width fits, re-counted as it changes.
   useEffect(() => {

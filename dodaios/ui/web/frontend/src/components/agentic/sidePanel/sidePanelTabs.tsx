@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { Activity, Bot, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
 import { useT } from "@/i18n";
 import { leaves } from "@/store/sidePanelLayout";
@@ -62,6 +62,9 @@ const SubscriptionsTab = panelModule(async () => ({
 }));
 const ResourcesTab = panelModule(async () => ({
   default: (await import("./resources/ResourcesTab")).ResourcesTab,
+}));
+const DebugTab = panelModule(async () => ({
+  default: (await import("./debug/DebugTab")).DebugTab,
 }));
 const FileTab = panelModule(async () => ({
   default: (await import("./file/FileTab")).FileTab,
@@ -217,6 +220,20 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
         <ResourcesTab />
       </Suspense>
     ),
+  },
+  {
+    id: "debug",
+    labelKey: "ide_side_panel.tabs.debug",
+    shortcut: "D",
+    icon: Bug,
+    preload: DebugTab.preload,
+    render: () => (
+      <Suspense fallback={<PanelLoading />}>
+        <DebugTab />
+      </Suspense>
+    ),
+    // A program under the debugger keeps its place (frame, typed expression) across a tab switch.
+    keepAlive: true,
   },
   {
     id: "file",
