@@ -162,6 +162,9 @@ class FastBootstrap:
         # a blank native window while the browser main thread is still cold.
         self._shell_painted = asyncio.Event()
         self._shell_active = asyncio.Event()
+        # HTTP requests the real app is answering right now. Background start-up
+        # work asks through ``wait_quiet`` and lets them go first.
+        self._http_in_flight = 0
 
     # ---- the ASGI callable -------------------------------------------------
 
@@ -191,7 +194,7 @@ class FastBootstrap:
     async def _entry_app(self, scope: dict, receive: Any, send: Any) -> None:
         """Guard warm-up, then delegate directly to the secured full app."""
         if self._ready.is_set() and self._full["app"] is not None:
-            await self._full["app"](scope, receive, send)
+            await self._delegate(self._full["app"], scope, receive, send)
             return
         if scope["type"] == "websocket":
             # Answer a warming websocket BEFORE the security boundary: WebKit
@@ -219,7 +222,7 @@ class FastBootstrap:
             if app is None:
                 await self._warming(scope, send, unavailable=True)
                 return
-            await app(scope, receive, send)
+            await self._delegate(app, scope, receive, send)
             return
 
         if kind == "http" and await self._try_warming_fastpath(scope, receive, send):
@@ -295,7 +298,18 @@ class FastBootstrap:
         if app is None:
             await self._warming(scope, send, unavailable=True)
             return
-        await app(scope, receive, send)
+        await self._delegate(app, scope, receive, send)
+
+    async def _delegate(self, app: Any, scope: dict, receive: Any, send: Any) -> None:
+        """Hand a request to the real app, counted while it is being answered."""
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        self._http_in_flight += 1
+        try:
+            await app(scope, receive, send)
+        finally:
+            self._http_in_flight -= 1
 
     async def _try_warming_fastpath(self, scope: dict, receive: Any, send: Any) -> bool:
         """Answer safe dependency-free endpoints while the real app is still warming."""
@@ -613,6 +627,21 @@ class FastBootstrap:
                 return True
         except TimeoutError:  # Desktop boot reports the fallback to its log.
             return False
+
+    async def wait_quiet(self, max_wait_s: float = 0.5) -> None:
+        """Return once no HTTP request is being answered, or after ``max_wait_s``.
+
+        For start-up work that can wait a moment: importing ahead what the
+        window will ask for is only a gain while the window is not asking.
+        Run back to back under a page load, those imports held the lock the
+        answers need, and the first paint and the input box came half a second
+        later than without them (measured 2026-12-15). The wait is bounded, so
+        a request that stays open (a stream, a long poll) slows the work down
+        and never stops it.
+        """
+        deadline = time.monotonic() + max_wait_s
+        while self._http_in_flight > 0 and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
 
     def _resolve_static_file(self, path: str) -> Path | None:
         """Map a request path to a real file under dist, or the SPA index.html

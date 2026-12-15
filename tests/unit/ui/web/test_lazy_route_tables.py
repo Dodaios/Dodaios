@@ -364,3 +364,34 @@ def test_the_eagerly_mounted_routers_have_their_tables_before_the_app_is_publish
     assert entry._effective_candidates_version == eager._get_routes_version(), (
         "the eager router's table is left for the first request to build"
     )
+
+
+async def test_each_group_imported_ahead_waits_for_the_requests_in_flight(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    route_usage.save(tmp_path, route_usage.Usage(first_screen=("chat", "threads", "files")))
+    app, manager = _app_with_groups(
+        monkeypatch, [("chat", 0), ("threads", 10), ("files", 10)], usage_dir=tmp_path
+    )
+    order: list[str] = []
+
+    async def requests_first() -> None:
+        order.append("waited")
+        if len(order) == 1:
+            # A request asked for this group while the pre-warm waited its turn.
+            assert (await _get(app, "/api/chat/items")).status_code == 200
+
+    real = LazyRouterGroup._import_once
+
+    def importing(self: LazyRouterGroup) -> Any:
+        order.append(self.spec.name)
+        return real(self)
+
+    monkeypatch.setattr(LazyRouterGroup, "_import_once", importing)
+    manager.requests_first = requests_first
+
+    await manager.prewarm_first_screen()
+
+    # The request imported "chat" itself; the pre-warm did not import it a second time.
+    assert order == ["waited", "chat", "waited", "threads", "waited", "files"]
+    assert all(group.materialized for group in manager.groups)

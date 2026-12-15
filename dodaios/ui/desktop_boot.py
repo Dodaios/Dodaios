@@ -1207,6 +1207,11 @@ class BackendBoot:
         from dodaios.agentic_ide import host_mode
 
         host_mode.enable()
+        # The routes imported ahead for the first screen give way to the
+        # requests the window is already making.
+        lazy_routes = getattr(server, "_lazy_route_manager", None)
+        if lazy_routes is not None:
+            lazy_routes.requests_first = bootstrap.wait_quiet
         bootstrap.set_app(server.app)
         _db_mark("app_interactive")
         from dodaios.core import startup_log

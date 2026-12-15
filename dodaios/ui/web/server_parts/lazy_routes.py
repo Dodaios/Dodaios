@@ -31,7 +31,7 @@ import asyncio
 import importlib
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -682,6 +682,9 @@ class LazyRouteManager:
         self._usage_loaded = False
         self._usage_save: asyncio.TimerHandle | None = None
         self._usage_writes: set[asyncio.Task[None]] = set()
+        #: Awaited before each group a pre-warm imports; returns when the app
+        #: is not answering a request, or after a bounded wait. ``None``: no wait.
+        self.requests_first: Callable[[], Awaitable[None]] | None = None
 
     def note_used(self, name: str) -> None:
         """A request reached the lazy shim of ``name``. Called on the serving loop."""
@@ -749,6 +752,11 @@ class LazyRouteManager:
 
     async def _materialize(self, groups: Sequence[LazyRouterGroup], *, pause_s: float) -> None:
         for group in groups:
+            if group.materialized:
+                continue
+            if self.requests_first is not None:
+                # An import holds the lock an answer needs: the window goes first.
+                await self.requests_first()
             if group.materialized:
                 continue
             try:
