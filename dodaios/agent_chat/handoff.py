@@ -39,9 +39,7 @@ def destinations(session: Any) -> list[dict[str, Any]]:
         account = (
             pinned
             if pinned and pinned.platform == binary
-            else agent_accounts.active_account(
-                binary  # type: ignore[arg-type]
-            )
+            else agent_accounts.active_account(binary)
         )
         rows.append(
             {

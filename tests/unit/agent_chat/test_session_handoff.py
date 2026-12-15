@@ -227,6 +227,23 @@ def test_sleep_before_ack_never_resubmits(api: Any, monkeypatch: pytest.MonkeyPa
     assert len(calls) == 1
 
 
+def test_missing_environment_does_not_submit_or_keep_lease(
+    api: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, svc, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    body = _start(client, sid, "codex-cli")
+    monkeypatch.setattr(handoff_cloud.cli, "_account_env", lambda _: {})
+    monkeypatch.setattr(cloud, "_codex_auth_tokens", lambda _: ("fixture", "fixture"))
+    monkeypatch.setattr(
+        cloud, "resolve_codex_environment", lambda *a, **k: cloud.CodexEnvResolution()
+    )
+    assert client.post(path, json=body).json()["detail"] == "environment"
+    assert svc.store.handoffs.get(sid) == {}
+    assert client.post(path, json=body).status_code == 409
+
+
 @pytest.mark.parametrize("runner", ["codex-cli", "claude-cli"])
 def test_cloud_requires_independent_marker(
     api: Any, monkeypatch: pytest.MonkeyPatch, runner: str
@@ -249,6 +266,7 @@ def test_cloud_requires_independent_marker(
 
     async def ws(*args: Any, **kwargs: Any) -> Any:
         assert kwargs["submit_only"] and "working" in kwargs["prompt"]
+        assert kwargs["checkout"] == {"repositoryId": "github-42", "ref": "main"}
         calls.append(kwargs["prompt"])
         return codex_cloud_ws.CodexWsOutcome(True, True, thread_id="thread_fixture")
 
@@ -257,10 +275,13 @@ def test_cloud_requires_independent_marker(
     monkeypatch.setattr(handoff_cloud.cli, "claude_argv_prefix", lambda: ["test"])
     monkeypatch.setattr(cloud_runner, "run_pty_for_url", pty)
     monkeypatch.setattr(cloud, "_codex_auth_tokens", lambda _: ("fixture", "fixture"))
+    monkeypatch.setattr(cloud, "_github_numeric_repo_id", lambda _: 42)
     monkeypatch.setattr(
         cloud,
         "resolve_codex_environment",
-        lambda *a, **k: cloud.CodexEnvResolution(caas_environments=({"id": "env1"},)),
+        lambda *a, **k: cloud.CodexEnvResolution(
+            caas_environments=({"id": "env1", "repository_ids": "github-42"},)
+        ),
     )
     monkeypatch.setattr(codex_cloud_ws, "run_codex_cloud_ws_turn", ws)
     response = client.post(path, json=body)

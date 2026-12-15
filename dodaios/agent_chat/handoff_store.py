@@ -6,6 +6,16 @@ import threading
 from typing import Any
 
 SCHEMA = """
+-- Provider-cloud and detached SSH turns. Removed on a real terminal outcome.
+CREATE TABLE IF NOT EXISTS agent_chat_remote_turns (
+    session_id  TEXT NOT NULL,
+    turn_id     TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    state_json  TEXT NOT NULL DEFAULT '{}',
+    started_ms  INTEGER NOT NULL,
+    updated_ms  INTEGER NOT NULL,
+    PRIMARY KEY (session_id, turn_id)
+);
 -- One local owner per thread until the person has checked the remote result.
 CREATE TABLE IF NOT EXISTS agent_chat_handoffs (
     id TEXT PRIMARY KEY,

@@ -115,7 +115,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     reset();
     const receipt = await request<Receipt>(sid);
     if (receipt.id) {
-      setJob(receipt);
+      setJob({ ...receipt, phase: "unknown" });
       await check(receipt.id);
       return;
     }
@@ -170,7 +170,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
             <Dialog.Title className="text-base font-semibold">{word("title")}</Dialog.Title>
             <Dialog.Close aria-label={word("close")} className="rounded p-1 hover:bg-secondary"><X size={17} /></Dialog.Close>
           </div>
-          <Dialog.Description className="text-muted-foreground">{word(job ? "locked" : "about")}</Dialog.Description>
+          <Dialog.Description className="text-muted-foreground">{word(job ? (safe ? "accepted" : "locked") : reader ? "reader" : "about")}</Dialog.Description>
           {!job && !preview && <>
             <div className="flex flex-wrap gap-2">
               {[false, true].map((read) => <button key={String(read)} disabled={busy} className={cn(button, reader === read && "bg-secondary")}
@@ -190,7 +190,6 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
                 </button>)}
             </div>
             {reader ? <>
-              <p>{word("reader")}</p>
               <input className={field} aria-label={word("code")} placeholder={word("code")} value={search}
                 onChange={(e) => { reset(); setSearch(e.target.value.trim()); }} />
               <button className={button} disabled={busy || !dest || !/^[0-9a-f]{32}$/.test(search)}

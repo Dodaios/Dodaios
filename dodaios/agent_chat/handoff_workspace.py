@@ -64,6 +64,18 @@ def safe_name(name: str) -> bool:
                 ".",
                 "..",
                 ".git",
+                ".gitconfig",
+                ".config",
+                ".azure",
+                ".pki",
+                ".vault-token",
+                ".bash_history",
+                ".zsh_history",
+                ".local",
+                ".secrets",
+                "secrets.json",
+                "secrets.yaml",
+                "secrets.yml",
                 ".ssh",
                 ".aws",
                 ".gnupg",
@@ -162,7 +174,11 @@ def _cloud_delta(root: Path, head: str) -> Workspace:
     branch = git(root, "branch", "--show-current").decode().strip()
     if not match or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./-]*", branch):
         raise Refused("publish")
-    if git(root, "rev-parse", "--verify", "refs/remotes/origin/" + branch).decode().strip() != head:
+    try:
+        published = git(root, "rev-parse", "--verify", "refs/remotes/origin/" + branch)
+    except Refused as exc:
+        raise Refused("publish") from exc
+    if published.decode().strip() != head:
         raise Refused("publish")
     flags = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
     names = _names(git(root, "diff", *flags, "--name-only", "-z", head, "--"))
@@ -224,7 +240,7 @@ def collect(folder: str, *, delta: bool) -> Workspace:
         data = path.read_bytes()
         try:
             content = data.decode("utf-8")
-        except UnicodeDecodeError:
+        except UnicodeDecodeError:  # Binary files are explicitly listed in the review as omitted.
             result.omitted.append(name)
             continue
         if "\x00" in content or sensitive(content):

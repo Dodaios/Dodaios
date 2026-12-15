@@ -11146,6 +11146,7 @@
   },
   "ide_threads": {
     "transfer": {
+      "accepted": "Der Arbeitsstand ist am Ziel. Sichere den Abrufcode, bevor du gehst.",
       "title": "Woanders weiterarbeiten",
       "close": "Schließen",
       "locked": "Der lokale Chat pausiert. Lass diesen Rechner bis zur Bestätigung wach.",

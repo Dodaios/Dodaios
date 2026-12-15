@@ -46,6 +46,11 @@ Review the omitted files, especially binary assets, symlinks and potential secre
 A missing dependency can prevent the remote build. For the patch path, local
 commits must already be published. No automatic push or environment creation occurs.
 
+For current task environments the adapter resolves the repository ID with
+GitHub after consent, checks membership and requests a branch override.
+Legacy environments must identify the exact repository slug. When the adapter
+cannot establish that match, select a different environment or destination.
+
 The destination registry accepts the session and task adapters and their
 noninteractive computer commands. Other CLI and ACP runners can export context
 but have no verified unattended command and receipt contract here. A remote

@@ -11146,6 +11146,7 @@
   },
   "ide_threads": {
     "transfer": {
+      "accepted": "O destino recebeu o estado. Guarde o código de recuperação antes de sair.",
       "title": "Continuar em outro dispositivo",
       "close": "Fechar",
       "locked": "A conversa local está pausada. Mantenha este computador ligado até a confirmação.",

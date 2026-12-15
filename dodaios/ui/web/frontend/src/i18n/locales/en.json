@@ -11146,6 +11146,7 @@
   },
   "ide_threads": {
     "transfer": {
+      "accepted": "The destination has the checkpoint. Save the recovery code before leaving.",
       "title": "Continue elsewhere",
       "close": "Close",
       "locked": "The local thread is paused. Keep this computer awake until takeover is confirmed.",

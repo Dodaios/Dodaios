@@ -11146,6 +11146,7 @@
   },
   "ide_threads": {
     "transfer": {
+      "accepted": "El destino recibió el estado. Guarda el código de recuperación antes de salir.",
       "title": "Continuar en otro dispositivo",
       "close": "Cerrar",
       "locked": "El chat local está en pausa. Mantén este equipo activo hasta la confirmación.",

@@ -22,7 +22,7 @@ class Action(BaseModel):
     ]
     target: str = Field("", max_length=200)
     text: str = Field("", max_length=8000)
-    environment: str = Field("", pattern=r"^[a-zA-Z0-9._-]{0,160}$")
+    environment: str = Field("", pattern=r"^[a-zA-Z0-9._~-]{0,160}$")
     id: str = Field("", pattern=r"^(?:[0-9a-f]{32})?$")
     digest: str = Field("", pattern=r"^(?:[0-9a-f]{64})?$")
     confirm: bool = Field(False, strict=True)

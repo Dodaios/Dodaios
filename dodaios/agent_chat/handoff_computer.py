@@ -13,7 +13,7 @@ from typing import Any
 from dodaios.agent_chat.handoff_workspace import Refused, Workspace, git, safe_name, sensitive
 from dodaios.agent_chat.remote_cli_detached import start_detached_script, worker_script
 from dodaios.computers import remote_os, ssh
-from dodaios.computers.service import get_service
+from dodaios.computers.service import ComputerError, get_service
 from dodaios.core.redact import redact_secrets
 
 ROOT = "jarvis-agents/.handoffs"
@@ -61,7 +61,10 @@ async def launch(
     """Transmit only a new root commit, the reviewed instruction and a fixed launcher."""
     path = directory(job_id)
     bundle = await asyncio.to_thread(_bundle, workspace)
-    session = await get_service().connect(computer)
+    try:
+        session = await get_service().connect(computer)
+    except (ComputerError, ssh.SshError, OSError) as exc:
+        raise Refused("offline") from exc
     try:
         host = await remote_os.remote_host(computer, session)
         if not host.home or (host.windows and not host.bash):

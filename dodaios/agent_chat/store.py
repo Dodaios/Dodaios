@@ -193,16 +193,6 @@ CREATE TABLE IF NOT EXISTS agent_chat_thread_prs (
     updated_ms  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, repo, number)
 );
--- Provider-cloud and detached SSH turns. Removed on a real terminal outcome.
-CREATE TABLE IF NOT EXISTS agent_chat_remote_turns (
-    session_id  TEXT NOT NULL,
-    turn_id     TEXT NOT NULL,
-    kind        TEXT NOT NULL,
-    state_json  TEXT NOT NULL DEFAULT '{}',
-    started_ms  INTEGER NOT NULL,
-    updated_ms  INTEGER NOT NULL,
-    PRIMARY KEY (session_id, turn_id)
-);
 """
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000

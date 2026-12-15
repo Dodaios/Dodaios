@@ -82,12 +82,18 @@ async def _environment_task(
     if current:
         if not codex_cloud_ws.codex_cloud_ws_enabled():
             raise Refused("environment")
+        numeric = await asyncio.to_thread(cloud._github_numeric_repo_id, work.repo)
+        if not numeric or f"github-{numeric}" not in current[0].get("repository_ids", "").split(
+            ","
+        ):
+            raise Refused("environment")
         outcome = await codex_cloud_ws.run_codex_cloud_ws_turn(
             _Submission(job_id, session),
             prompt=prompt,
             access_token=token,
             account_id=account,
             environment_id=environment,
+            checkout={"repositoryId": f"github-{numeric}", "ref": work.branch},
             permission_mode="auto",
             submit_only=True,
         )
@@ -95,7 +101,10 @@ async def _environment_task(
             raise RuntimeError("Unconfirmed cloud turn")
         return outcome.thread_id
 
-    if not any(e["id"] == environment for e in found.environments):
+    if not any(
+        e["id"] == environment and work.repo.lower() in e.get("detail", "").lower().split(", ")
+        for e in found.environments
+    ):
         raise Refused("environment")
     receipt = await asyncio.to_thread(
         codex_cloud_wham.submit_wham_turn,
