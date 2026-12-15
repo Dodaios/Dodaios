@@ -55,7 +55,7 @@ def _serve(source: Any, control: BinaryIO, output: BinaryIO) -> None:
         try:
             pending.put_nowait(_HEADER.pack(stamp, lost, len(pcm)) + pcm)
             lost = 0
-        except queue.Full:
+        except queue.Full:  # The next packet reports the loss. Logging here stalls the device.
             lost += 1
 
     def forward() -> None:
@@ -63,8 +63,8 @@ def _serve(source: Any, control: BinaryIO, output: BinaryIO) -> None:
             while True:
                 output.write(pending.get())
                 output.flush()
-        except (BrokenPipeError, OSError, ValueError):
-            # The control pipe independently observes parent shutdown.
+        except (OSError, ValueError):
+            _log.debug("Microphone output pipe closed", exc_info=True)
             return
 
     with source.RawInputStream(
@@ -171,6 +171,7 @@ class CaptureHost:
         try:
             proc.wait(timeout=0.6)
         except subprocess.TimeoutExpired:
+            _log.warning("Isolated microphone did not release in time, terminating it")
             proc.kill()
             proc.wait(timeout=1)
         if self._reader is not None and self._reader.ident is not None:
