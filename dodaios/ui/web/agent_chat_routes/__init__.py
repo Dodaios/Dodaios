@@ -55,6 +55,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     factory,
     factory_stream,
     files,
+    handoff,
     lead,
     prompts,
     queue,
@@ -259,3 +260,4 @@ router.include_router(files.router)
 router.include_router(factory.router)
 router.include_router(factory_stream.router)
 router.include_router(cloud.router)
+router.include_router(handoff.router)

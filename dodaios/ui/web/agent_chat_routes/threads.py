@@ -632,6 +632,8 @@ async def _announce_move(
 
 
 def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
+    if existing.surface == "agent" and svc.store.handoffs.get(session_id):
+        raise HTTPException(status_code=409, detail="handoff_active")
     if existing.surface == "society" and ":routine:" in session_id:
         raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
     if existing.surface == "society" and svc.is_running(session_id):
@@ -770,6 +772,8 @@ async def patch_session(
 @router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
+    if svc.store.handoffs.get(session_id):
+        raise HTTPException(status_code=409, detail="handoff_active")
     if svc.store.get_session(session_id) is None:
         raise HTTPException(status_code=404, detail="session not found")
     from dodaios.agent_chat.lead import is_lead

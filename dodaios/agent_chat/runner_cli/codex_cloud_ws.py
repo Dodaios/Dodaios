@@ -987,6 +987,7 @@ async def run_codex_cloud_ws_turn(
     model: str = "",
     effort: str = "",
     cancel: asyncio.Event | None = None,
+    submit_only: bool = False,
 ) -> CodexWsOutcome:
     """Attempt one interactive Codex Cloud turn over the App-Server WebSocket.
 
@@ -1038,6 +1039,12 @@ async def run_codex_cloud_ws_turn(
         )
         if admitted_or_fallback is not None:
             return admitted_or_fallback
+
+        if submit_only:
+            # Handoffs verify the submitted prompt via a separate read connection.
+            return CodexWsOutcome(
+                attempted=True, admitted=bool(client.active_turn_id), thread_id=client.thread_id
+            )
 
         if not resume:
             await handle.emit(

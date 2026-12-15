@@ -1,0 +1,330 @@
+"""Real stores, HTTP and Git. No provider traffic, user checkouts or provider credentials."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from dodaios.agent_chat import handoff, handoff_cloud, handoff_computer
+from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.handoff_workspace import Refused, collect, git
+from dodaios.agent_chat.remote_cli_detached import start_detached_script, worker_script
+from dodaios.agent_chat.runner_cli import cloud, cloud_history, cloud_runner, codex_cloud_ws
+from dodaios.agent_chat.service import AgentChatService
+from dodaios.agent_chat.store import AgentChatStore
+from dodaios.computers.remote_os import RemoteHost
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.ui.web import agent_chat_routes as routes
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "source"
+    root.mkdir()
+    git(root, "init", "-b", "main", "--template=", isolated=True)
+    (root / "app.txt").write_text("initial\n", encoding="utf-8")
+    (root / "old.txt").write_text("obsolete\n", encoding="utf-8")
+    git(root, "add", ".", isolated=True)
+    git(
+        root,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "-qm",
+        "base",
+        isolated=True,
+    )
+    git(root, "remote", "add", "origin", "https://github.com/example/checkpoint.git")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (root / "old.txt").unlink()
+    (root / "app.txt").write_text("staged\n", encoding="utf-8")
+    git(root, "add", "app.txt")
+    (root / "app.txt").write_text("working\n", encoding="utf-8")
+    (root / "extra.txt").write_text("untracked\n", encoding="utf-8")
+    return root
+
+
+def test_snapshot_is_private_and_index_untouched(repo: Path, tmp_path: Path) -> None:
+    (repo / ".env").write_text("private", encoding="utf-8")
+    (repo / "notes").write_text("token = 'long-value'", encoding="utf-8")
+    (repo / ".gitignore").write_text("ignore\n", encoding="utf-8")
+    (repo / "ignore").write_text("private", encoding="utf-8")
+    before = (repo / ".git" / "index").read_bytes()
+    snap = collect(str(repo), delta=False)
+    assert sorted(snap.omitted) == [".env", "notes"]
+    target = tmp_path / "copy"
+    target.mkdir()
+    snap.materialize(target)
+    assert git(target, "ls-files").splitlines() == [b".gitignore", b"app.txt", b"extra.txt"]
+    assert git(target, "remote") == b""
+    assert git(target, "rev-list", "--count", "HEAD").strip() == b"1"
+    assert (target / "app.txt").read_text() == "working\n"
+    assert (repo / ".git" / "index").read_bytes() == before
+    assert git(repo, "show", ":app.txt").strip() == b"staged"
+    with pytest.raises(Refused, match="unsafe"):
+        collect(str(repo), delta=True)
+
+
+def test_published_delta_round_trip(repo: Path, tmp_path: Path) -> None:
+    work = collect(str(repo), delta=True)
+    assert work.repo == "example/checkpoint"
+    assert work.branch == "main"
+    dest = tmp_path / "clone"
+    git(repo, "clone", "--no-local", "--template=", str(repo), str(dest), isolated=True)
+    (dest / "changes.patch").write_bytes(work.patch.encode())
+    git(dest, "apply", "changes.patch", isolated=True)
+    assert not (dest / "old.txt").exists()
+    assert (dest / "extra.txt").read_text() == "untracked\n"
+    assert (dest / "app.txt").read_text() == "working\n"
+    (repo / "app.txt").write_text("password=hidden-value", encoding="utf-8")
+    with pytest.raises(Refused, match="unsafe"):
+        collect(str(repo), delta=True)
+
+
+@pytest.fixture
+def api(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    service = AgentChatService(AgentChatStore(tmp_path / "db"))
+    session = service.store.create_session(
+        provider="openai-codex", model="", effort="", cwd=str(repo), permission_mode="auto"
+    )
+    sid = session.session_id
+    service.store.append_event(sid, make_event("user_message", {"text": "Finish the report"}))
+    service.store.append_event(sid, make_event("assistant_text", {"text": "I saved the draft"}))
+    service.store.append_event(sid, make_event("tool_result", {"output": "private trace"}))
+    service.store.append_event(sid, make_event("turn_finished", {"status": "done"}))
+    machine = SimpleNamespace(
+        enabled=True,
+        id="pc",
+        host_key="test",
+        host_fingerprint="fixture",
+        name="Desktop",
+        username="tester",
+        health=SimpleNamespace(status="online"),
+    )
+    monkeypatch.setattr(handoff, "get_service", lambda: SimpleNamespace(all=lambda: [machine]))
+    monkeypatch.setattr(
+        handoff.agent_accounts,
+        "active_account",
+        lambda platform: SimpleNamespace(id="fixture", label="Test"),
+    )
+    monkeypatch.setattr(routes, "chat_working_folder", lambda *args: str(repo))
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.state.agent_chat = service
+    with TestClient(app) as client:
+        yield client, service, sid, machine
+
+
+def _start(client: TestClient, sid: str, target: str) -> dict[str, Any]:
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    context = client.post(path, json={"action": "options"}).json()["text"]
+    assert "Finish the report" in context and "I saved the draft" in context
+    assert "private trace" not in context
+    body = {"action": "preview", "target": target, "text": context, "environment": "env1"}
+    response = client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    return {
+        **body,
+        "action": "start",
+        "id": preview["id"],
+        "digest": preview["digest"],
+        "confirm": True,
+    }
+
+
+def test_lease_survives_restart_and_duplicate_post(
+    api: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client, svc, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    calls = []
+
+    async def launch(*args: Any) -> None:
+        calls.append(args)
+
+    async def inspect(*args: Any, **kw: Any) -> dict[str, Any]:
+        return {"phase": "running"}
+
+    monkeypatch.setattr(handoff_computer, "launch", launch)
+    monkeypatch.setattr(handoff_computer, "inspect", inspect)
+    body = _start(client, sid, "codex-cli@pc")
+    assert client.post(path, json={**body, "confirm": False}).status_code == 409
+    assert client.post(path, json=body).json()["phase"] == "running"
+    assert client.post(path, json=body).json()["phase"] == "running"
+    assert len(calls) == 1
+    change = client.patch(f"/api/agent-chat/sessions/{sid}", json={"computer_id": "cloud"})
+    assert change.status_code == 409
+    assert client.delete(f"/api/agent-chat/sessions/{sid}").status_code == 409
+    assert not svc.store.delete_session(sid)
+    recovered = AgentChatStore(tmp_path / "db")
+    assert recovered.handoffs.get(sid)["id"] == body["id"]
+    assert "Finish the report" not in str(recovered.handoffs.get(sid))
+    with pytest.raises(ValueError, match="remote handoff"):
+        asyncio.run(svc.send(sid, "do not run"))
+    assert client.post(path, json={"action": "release", "id": body["id"]}).status_code == 409
+    release = {"action": "release", "id": body["id"], "confirm": True}
+    assert client.post(path, json=release).status_code == 409
+
+    async def finished(*args: Any) -> dict[str, Any]:
+        return {"phase": "done"}
+
+    monkeypatch.setattr(handoff_computer, "inspect", finished)
+    assert client.post(path, json={"action": "check", "id": body["id"]}).json()["phase"] == "done"
+    assert (
+        client.post(path, json={"action": "release", "id": body["id"], "confirm": True}).json()
+        == {}
+    )
+    assert client.post(path, json=body).status_code == 409
+    assert len(calls) == 1
+
+
+def test_revalidate_worktree_destination_and_busy_state(api: Any, repo: Path) -> None:
+    client, svc, sid, machine = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    body = _start(client, sid, "codex-cli@pc")
+    (repo / "extra.txt").write_text("changed", encoding="utf-8")
+    assert client.post(path, json=body).json()["detail"] == "changed"
+    machine.health.status = "offline"
+    assert client.post(path, json=body).json()["detail"] == "offline"
+    svc.store.update_session(sid, permission_mode="plan")
+    assert client.post(path, json=body).json()["detail"] == "permissions"
+    svc.store.append_event(sid, make_event("turn_started", {"turn_id": "abc"}))
+    assert client.post(path, json=body).json()["detail"] == "busy"
+    assert not svc.store.handoffs.get(sid)
+
+
+def test_sleep_before_ack_never_resubmits(api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    calls = []
+
+    async def dropped(*args: Any) -> None:
+        calls.append(args)
+        raise TimeoutError("network disconnected after admission")
+
+    async def inspect(*args: Any, **kw: Any) -> dict[str, Any]:
+        return {"phase": "done", "answer": "finished offline"}
+
+    monkeypatch.setattr(handoff_computer, "launch", dropped)
+    monkeypatch.setattr(handoff_computer, "inspect", inspect)
+    body = _start(client, sid, "claude-cli@pc")
+    assert client.post(path, json=body).json()["phase"] == "unknown"
+    assert client.post(path, json=body).json()["phase"] == "unknown"
+    check = client.post(path, json={"id": body["id"], "action": "check"})
+    assert check.json()["answer"] == "finished offline"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("runner", ["codex-cli", "claude-cli"])
+def test_cloud_requires_independent_marker(
+    api: Any, monkeypatch: pytest.MonkeyPatch, runner: str
+) -> None:
+    client, _, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    body = _start(client, sid, runner)
+    calls = []
+    history: list[Any] = []
+
+    async def read(*args: Any) -> Any:
+        return history, 0
+
+    async def pty(argv: list[str], **kwargs: Any) -> Any:
+        assert kwargs["env"]["CCR_FORCE_BUNDLE"] == "1"
+        assert not git(kwargs["cwd"], "remote")
+        assert "working" in (kwargs["cwd"] / "app.txt").read_text()
+        calls.append(argv[-1])
+        return 0, "https://claude.ai/code/session_fixture123\n", "", False
+
+    async def ws(*args: Any, **kwargs: Any) -> Any:
+        assert kwargs["submit_only"] and "working" in kwargs["prompt"]
+        calls.append(kwargs["prompt"])
+        return codex_cloud_ws.CodexWsOutcome(True, True, thread_id="thread_fixture")
+
+    monkeypatch.setattr(cloud_history, "read_prompts", read)
+    monkeypatch.setattr(handoff_cloud.cli, "_account_env", lambda _: {})
+    monkeypatch.setattr(handoff_cloud.cli, "claude_argv_prefix", lambda: ["test"])
+    monkeypatch.setattr(cloud_runner, "run_pty_for_url", pty)
+    monkeypatch.setattr(cloud, "_codex_auth_tokens", lambda _: ("fixture", "fixture"))
+    monkeypatch.setattr(
+        cloud,
+        "resolve_codex_environment",
+        lambda *a, **k: cloud.CodexEnvResolution(caas_environments=({"id": "env1"},)),
+    )
+    monkeypatch.setattr(codex_cloud_ws, "run_codex_cloud_ws_turn", ws)
+    response = client.post(path, json=body)
+    assert response.json()["phase"] == "unknown", response.text
+    history.append(cloud_history.RemotePrompt("id", "some other task"))
+    check = {"action": "check", "id": body["id"]}
+    assert client.post(path, json=check).json()["phase"] == "unknown"
+    history.append(cloud_history.RemotePrompt("id", calls[0]))
+    assert client.post(path, json=check).json()["phase"] == "running"
+    history[-1].status = "done"
+    assert client.post(path, json=check).json()["phase"] == "done"
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(not Path("/bin/sh").is_file(), reason="POSIX detached process")
+def test_real_detach_after_source_disappears(repo: Path, tmp_path: Path) -> None:
+    """A fake coding CLI waits until its submitting process and source folder are gone."""
+    target = tmp_path / "target"
+    target.mkdir()
+    key = "a" * 32
+    path = handoff_computer.directory(key)
+
+    def shell(script: str) -> str:
+        return subprocess.run(
+            ["/bin/sh", "-s"],
+            cwd=target,
+            input=script,
+            capture_output=True,
+            check=True,
+            env={"HOME": str(target), "PATH": "/usr/bin:/bin:/usr/local/bin"},
+            encoding="utf-8",
+            timeout=15,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        ).stdout
+
+    shell(handoff_computer.prepare_script(path, "sh"))
+    folder = target / path
+    bundle = handoff_computer._bundle(collect(str(repo), delta=False))
+    (folder / "work.b64").write_text(bundle, encoding="utf-8")
+    shell(handoff_computer.unpack_script(path))
+    (folder / "stdin.init").write_text("Finish the report\n", encoding="utf-8")
+    script = worker_script(
+        RemoteHost(home=str(target)),
+        turn_dir=path,
+        remote_cwd=str(folder / "project"),
+        argv=[
+            "sh",
+            "-c",
+            'read task; i=0; while [ ! -f ../go ] && [ "$i" -lt 200 ]; '
+            "do sleep 0.1; i=$((i+1)); done; test -f ../go || exit 3; "
+            'cat app.txt extra.txt > result.txt; echo "$task done"',
+        ],
+        env={},
+        has_initial_stdin=True,
+        keep_stdin=False,
+    )
+    (folder / "worker.sh").write_text(script, encoding="utf-8")
+    shell(start_detached_script(path))
+    shutil.rmtree(repo)
+    (folder / "go").touch()
+    for _ in range(100):
+        if (folder / "exit.code").exists():
+            break
+        time.sleep(0.05)
+    assert "exit 0\nFinish the report done" in shell(handoff_computer.read_script(key, patch=False))
+    patch = shell(handoff_computer.read_script(key, patch=True))
+    assert "+working" in patch and "+untracked" in patch

@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import session_reader
+from dodaios.agent_chat import handoff_store, session_reader
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 from dodaios.agent_chat.store_search import (
@@ -193,8 +193,7 @@ CREATE TABLE IF NOT EXISTS agent_chat_thread_prs (
     updated_ms  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (session_id, repo, number)
 );
--- Provider-cloud and detached SSH turns that outlive app shutdown and PC reboot.
--- Removed once the turn reaches a real terminal outcome (turn_finished).
+-- Provider-cloud and detached SSH turns. Removed on a real terminal outcome.
 CREATE TABLE IF NOT EXISTS agent_chat_remote_turns (
     session_id  TEXT NOT NULL,
     turn_id     TEXT NOT NULL,
@@ -348,7 +347,8 @@ class AgentChatStore:
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.executescript(_SCHEMA)
+            self._conn.executescript(_SCHEMA + handoff_store.SCHEMA)
+            self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             self._migrate()
             # A voice turn id only has to outlive a redelivery, not the chat.
             self._conn.execute(
@@ -896,6 +896,11 @@ class AgentChatStore:
 
     def delete_session(self, session_id: str) -> bool:
         with self._lock:
+            if self._conn.execute(
+                "SELECT 1 FROM agent_chat_handoffs WHERE session_id=? AND released=0",
+                (session_id,),
+            ).fetchone():
+                return False
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
@@ -904,6 +909,7 @@ class AgentChatStore:
                 "agent_chat_thread_owners", "agent_chat_approval_memory",
                 "agent_chat_parked_work", "agent_chat_queued_messages",
                 "agent_chat_side_threads", "agent_chat_thread_prs", "agent_chat_remote_turns",
+                "agent_chat_handoffs",
             ):
                 self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))  # noqa: S608
             self._conn.commit()
