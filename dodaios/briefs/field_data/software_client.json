@@ -317,10 +317,10 @@
           "means": "a URL (custom scheme, universal link or app link) that opens a specific screen in the app; it falls back to the browser or the start screen when the route is not registered, the domain is not verified or the app was cold-started",
           "code": ["universal link", "app link", "intent-filter", "apple-app-site-association", "assetlinks.json", "Linking", "onOpenURL"],
           "said": {
-            "en": ["link* * opens * browser * instead", "link* * open* * app * home|start|main|first", "link* * not open* * app", "link* * notification|email|sms * wrong screen"],
-            "de": ["link* * offnet * browser * statt|anstatt", "link* * offnet * app * startseite|startbildschirm|anfang|home", "link* * nicht * in der app", "link* * offnet * falsch* screen|seite|bildschirm"],
-            "es": ["enlace|link * abre * navegador * vez|lugar", "enlace|link * abre * app|aplicacion * inicio|principal", "enlace|link * no abre * app|aplicacion"],
-            "pt": ["link * abre * navegador * vez|lugar", "link * abre * app|aplicativo * inicio|inicial|principal", "link * nao abre * app|aplicativo"]
+            "en": ["open* * browser * instead * app", "link* * opens * browser * instead", "link* * open* * app * home|start|main|first", "link* * not open* * app", "link* * notification|email|sms * wrong screen"],
+            "de": ["offnet * browser * statt|anstatt * app", "link* * offnet * browser * statt|anstatt", "link* * offnet * app * startseite|startbildschirm|anfang|home", "link* * nicht * in der app", "link* * offnet * falsch* screen|seite|bildschirm"],
+            "es": ["abre * navegador * vez|lugar * app|aplicacion", "enlace|link * abre * navegador * vez|lugar", "enlace|link * abre * app|aplicacion * inicio|principal", "enlace|link * no abre * app|aplicacion"],
+            "pt": ["abre * navegador * vez|lugar * app|aplicativo", "link * abre * navegador * vez|lugar", "link * abre * app|aplicativo * inicio|inicial|principal", "link * nao abre * app|aplicativo"]
           }
         },
         {
