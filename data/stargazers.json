@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 489,
-  "forks": 200,
-  "placed": 103,
-  "stated": 123,
-  "generatedAt": "2026-12-14T14:36:16.079Z",
+  "count": 490,
+  "forks": 201,
+  "placed": 104,
+  "stated": 125,
+  "generatedAt": "2026-12-15T04:54:34.013Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -67,6 +67,13 @@
       "lon": -81.382,
       "label": "Orlando",
       "country": "United States",
+      "count": 2
+    },
+    {
+      "lat": 29.328,
+      "lon": 68.546,
+      "label": "Pakistan",
+      "country": "Pakistan",
       "count": 2
     },
     {
@@ -389,13 +396,6 @@
       "lon": 63.628,
       "label": "Oostanay",
       "country": "Kazakhstan",
-      "count": 1
-    },
-    {
-      "lat": 29.328,
-      "lon": 68.546,
-      "label": "Pakistan",
-      "country": "Pakistan",
       "count": 1
     },
     {
