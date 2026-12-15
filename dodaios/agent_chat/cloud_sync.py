@@ -152,6 +152,7 @@ async def _watch(service: Any, sid: str, wake: asyncio.Event) -> None:
         try:
             await asyncio.wait_for(wake.wait(), _POLL_SECONDS)
         except TimeoutError:
+            log.debug("Cloud transcript poll interval elapsed for %s", sid)
             if not service._subscribers.get(sid):
                 return
 
