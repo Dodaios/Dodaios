@@ -29,12 +29,18 @@ from typing import Any
 from dodaios.ui import desktop_app as _da
 
 
-def _import_modules(*names: str) -> None:
-    """Import ``names`` on the calling thread, so a later ``import`` on the loop is a lookup."""
+def _import_modules(*names: str, lock: Any = None) -> None:
+    """Import ``names`` on the calling thread, so a later ``import`` on the loop is a lookup.
+
+    ``lock``: the route groups' import lock. Imports on two threads whose
+    modules reach each other can end one of them with an error; in turn they cannot.
+    """
+    import contextlib
     import importlib
 
-    for name in names:
-        importlib.import_module(name)
+    with lock if lock is not None else contextlib.nullcontext():
+        for name in names:
+            importlib.import_module(name)
 
 
 class BackendBoot:
@@ -1229,7 +1235,10 @@ class BackendBoot:
         # runner modules (129 ms and 335 ms of loop standstill measured on a
         # fast machine, 2026-12-15). After set_app, so the app answers first.
         await asyncio.to_thread(
-            _import_modules, "dodaios.agentic_ide.session", "dodaios.ui.web.agent_chat_routes"
+            _import_modules,
+            "dodaios.agentic_ide.session",
+            "dodaios.ui.web.agent_chat_routes",
+            lock=getattr(lazy_routes, "import_lock", None),
         )
         # Reattach to coding agents that kept running while the app was
         # closed, and reopen the workspaces in their layout. Scheduled here,

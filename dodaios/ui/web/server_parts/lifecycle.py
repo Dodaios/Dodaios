@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import sys
 import time
@@ -466,19 +467,24 @@ class LifecycleMixin(_HostBase):
 
     def _prewarm_mission_imports(self) -> None:
         """Import mission, session, and task stack modules off the event loop."""
-        try:
-            if getattr(self.app.state, "missions_ws_manager", None) is None:
-                from dodaios.ui.web.missions_ws_routes import ConnectionManager
+        # In turn with the route groups (``lazy_routes``): both import on worker
+        # threads right after the app answers, their modules reach each other,
+        # and an import met halfway by the other thread is ended with an error.
+        lazy_routes = getattr(self, "_lazy_route_manager", None)
+        with lazy_routes.import_lock if lazy_routes is not None else contextlib.nullcontext():
+            try:
+                if getattr(self.app.state, "missions_ws_manager", None) is None:
+                    from dodaios.ui.web.missions_ws_routes import ConnectionManager
 
-                self.app.state.missions_ws_manager = ConnectionManager()
-            import dodaios.missions.init  # noqa: F401
-            import dodaios.sessions.init  # noqa: F401
-            import dodaios.tasks.runner  # noqa: F401
-            import dodaios.tasks.scheduler  # noqa: F401
-            import dodaios.tasks.source_runtime  # noqa: F401 — the scheduler imports it when built
-            import dodaios.tasks.store  # noqa: F401
-        except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
-            logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)
+                    self.app.state.missions_ws_manager = ConnectionManager()
+                import dodaios.missions.init  # noqa: F401
+                import dodaios.sessions.init  # noqa: F401
+                import dodaios.tasks.runner  # noqa: F401
+                import dodaios.tasks.scheduler  # noqa: F401
+                import dodaios.tasks.source_runtime  # noqa: F401 — the scheduler imports it
+                import dodaios.tasks.store  # noqa: F401
+            except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
+                logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)
 
     def _install_self_change_sync(self, boot_loop: asyncio.AbstractEventLoop) -> tuple[Any, Any]:
         from dodaios.self_change import wiring as sc_wiring
