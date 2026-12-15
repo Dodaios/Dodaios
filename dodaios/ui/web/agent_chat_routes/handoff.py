@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -14,6 +15,28 @@ from dodaios.ui.web import agent_chat_routes as routes
 
 router = APIRouter()
 log = logging.getLogger(__name__)
+#: The refusal keys the panel explains; anything else answers "unavailable".
+_REASONS = {
+    key: key
+    for key in (
+        "missing",
+        "environment",
+        "offline",
+        "busy",
+        "permissions",
+        "changed",
+        "unsafe",
+        "size",
+        "repository",
+        "publish",
+        "login",
+        "setup",
+        "untracked",
+        "unavailable",
+    )
+}
+#: Control characters never belong in a file name shown to the person.
+_FILE_NAME = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class Action(BaseModel):
@@ -170,8 +193,11 @@ async def post_handoff(request: Request, session_id: str, body: Action) -> Any:
             return await handoff.refresh(store, sid, job)
         return await _transfer(request, svc, session, body, job)
     except Refused as exc:
-        # ``files`` names what the person has to change; ``detail`` stays the stable key.
-        return JSONResponse({"detail": str(exc), "files": exc.files}, status_code=409)
+        # Only a known, fixed reason key leaves; ``files`` are the project's own
+        # relative names the person has to change, never exception text.
+        reason = _REASONS.get(str(exc), "unavailable")
+        files = [_FILE_NAME.sub("", name)[:300] for name in exc.files if isinstance(name, str)]
+        return JSONResponse({"detail": reason, "files": files}, status_code=409)
     except HTTPException:
         raise
     except Exception as exc:  # broad-except: sanitize provider and SSH errors at the HTTP boundary
