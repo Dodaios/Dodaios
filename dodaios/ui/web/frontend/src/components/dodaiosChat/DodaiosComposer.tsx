@@ -445,7 +445,10 @@ export function DodaiosComposer({
             </div>
 
             {/* Right controls: model picker, reasoning effort */}
-            <div className="ml-auto flex min-w-0 items-center gap-1.5">
+            <div
+              data-testid="dodaios-composer-controls"
+              className="dodaios-composer-controls ml-auto flex min-w-0 items-center gap-1.5"
+            >
               <ComposerBrainPicker
                 value={brainValue(draft.provider, draft.model)}
                 groups={brainGroups}
@@ -465,7 +468,7 @@ export function DodaiosComposer({
               />
 
               {showEffort && (
-                <span className="inline-flex shrink-0" title={locks?.effort}>
+                <span className="inline-flex min-w-0 shrink-0" title={locks?.effort}>
                   <Combobox
                     value={draft.effort}
                     groups={effortMenuGroups}
