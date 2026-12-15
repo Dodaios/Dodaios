@@ -78,7 +78,8 @@ same on every system, the durations are not.
 4. About ninety route groups are imported at the first request for each. A
    start asks for nineteen of them at once: nineteen imports on nineteen
    threads under one interpreter lock, and the first answers took 1.2 to 2.5 s
-   on an empty profile. FastAPI then built each router's route table on the
+   on an empty profile. Two of those threads could also end up holding a module
+   the other needed, and one import then failed. FastAPI then built each router's route table on the
    serving loop, 0.9 s over all of them.
 5. The sidebar asks for the GitHub status of every coding thread on its own.
    Each answer launched git: 460 to 484 processes in a start with 259 threads
@@ -99,7 +100,7 @@ same on every system, the durations are not.
 | Area | Change |
 |---|---|
 | Start order | With the Electron window (its own process) the backend build starts at once; an in-process window still paints first. Missions, sessions and tasks come up before the wake-model wait; ambient loops, brain, MCP and workflows still follow it. |
-| Routes | The groups the first screen asked for in earlier starts are imported one by one as soon as the app answers, and give way to requests in flight. Groups asked for by a later click are imported in the background. Route tables are built on the worker that imported the group. |
+| Routes | Groups are imported one at a time. The groups the first screen asked for in earlier starts are imported as soon as the app answers, and give way to requests in flight. Groups asked for by a later click are imported in the background. Route tables are built on the worker that imported the group. |
 | Serving loop | Session store, file watchers, the job ledger and the attention read no longer open, walk or import on the loop. |
 | Git | One `for-each-ref` and one config read answer for every branch of a checkout for five seconds; the checked-out branch is kept per folder; a missing remote is an answer that is kept. |
 | Skill watcher | An event counts only when the file's modification time or size changed. |
@@ -115,19 +116,19 @@ Seeded profile, warm restart, window 1.5 s after the process, median of three:
 
 | Mark | Before | After | Before, CPU ×4 | After, CPU ×4 |
 |---|---:|---:|---:|---:|
-| `interactive` | 2,169 | 797 | 2,286 | 849 |
-| `firstPaint` | 1,883 | 2,155 | 2,086 | 2,346 |
-| `appMounted` | 2,636 | 2,459 | 3,034 | 3,210 |
-| `composer` | 5,499 | 5,227 | 6,536 | 6,642 |
-| `burstEnd` | 7,514 | 6,308 | 9,558 | 8,142 |
-| `apiP50` | 886 | 503 | 1,202 | 877 |
-| `apiP90` | 1,878 | 1,349 | 2,305 | 1,441 |
-| `apiMax` | 3,632 | 1,959 | 3,825 | 2,692 |
-| `longTasks` | 1,032 | 239 | 6,775 | 1,704 |
-| `domNodes` | 39,969 | 3,324 | 39,969 | 3,324 |
+| `interactive` | 2,086 | 735 | 2,278 | 690 |
+| `firstPaint` | 1,859 | 2,038 | 2,030 | 2,172 |
+| `appMounted` | 2,581 | 2,324 | 2,850 | 2,640 |
+| `composer` | 5,459 | 5,173 | 6,471 | 6,288 |
+| `burstEnd` | 8,128 | 6,325 | 9,169 | 7,511 |
+| `apiP50` | 630 | 401 | 914 | 601 |
+| `apiP90` | 1,795 | 1,633 | 1,807 | 1,520 |
+| `apiMax` | 2,679 | 2,332 | 3,188 | 2,007 |
+| `longTasks` | 1,264 | 220 | 6,300 | 1,235 |
+| `domNodes` | 41,814 | 5,169 | 41,814 | 5,169 |
 
-`firstPaint` is about 0.27 s later in this set-up, and `composer` is unchanged
-within the spread between runs. The backend now builds while the window
+`firstPaint` is 0.14 to 0.18 s later in this set-up; every other mark is
+earlier or lower. The backend now builds while the window
 starts, and here the page is loaded 1.5 s after the process, in the middle of
 that work: the document is answered by an interpreter that is busy. Before,
 the backend did nothing until the window had painted, which made the paint
