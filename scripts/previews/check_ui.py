@@ -65,8 +65,13 @@ def check(output: Path, head: str, language: str) -> None:
                 assert calls[-1] == {"action": "test", "keys": [key], "mode": mode}
                 page.reload()
                 page.locator("article.focus").wait_for()
-            assert len(calls) == 2
-            print("PASS: no implicit preview, feedback cancellation and explicit mode selection")
+            with page.expect_response(URL + "/user"):
+                page.get_by_role("button", name=labels["merge"], exact=True).click()
+            assert calls[2:] == [{"action": "merge", "key": key, "body": head}]
+            print(
+                "PASS: no implicit preview, feedback cancellation, explicit mode selection "
+                "and one merge request for the shown commit"
+            )
         finally:
             browser.close()
 

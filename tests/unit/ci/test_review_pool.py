@@ -130,6 +130,46 @@ def test_open_and_personal_acceptance_are_required_for_the_exact_revision(pool, 
     assert grant and grant.source == "review"
 
 
+def test_merge_click_approves_only_the_ready_revision_it_names(pool, monkeypatch):
+    commands = []
+    monkeypatch.setattr("scripts.previews.pool.command", lambda path, *args: commands.append(args))
+    waiting = pool.register(2, HEAD, "Waiting", "chats")
+    with pytest.raises(ValueError, match="changed"):
+        center.user_call(pool, dict(action="merge", key=waiting, body=HEAD))
+    key = ready(pool, 1)
+    with pytest.raises(ValueError, match="changed"):
+        center.user_call(pool, dict(action="merge", key=key, body="b" * 40))
+    with pytest.raises(ValueError, match="changed"):
+        center.user_call(pool, dict(action="merge", key=key))
+    pool.repo.head = "b" * 40
+    with pytest.raises(ValueError, match="changed"):
+        center.user_call(pool, dict(action="merge", key=key, body=HEAD))
+    assert commands == [] and pool.rows[key]["stage"] == "ready"
+    assert not merge_consent.lookup(pool.root / ".git", pool.repo.slug, 1, "agent/1", HEAD)
+    pool.repo.head = HEAD
+    assert pool.jobs.get("personal") is None
+    center.user_call(pool, dict(action="merge", key=key, body=HEAD))
+    assert commands[-1][:3] == ("gh", "pr", "merge")
+    assert commands[-1][-2:] == ("--match-head-commit", HEAD)
+    assert pool.rows[key]["stage"] == "approved"
+    grant = merge_consent.lookup(pool.root / ".git", pool.repo.slug, 1, "agent/1", HEAD)
+    assert grant and grant.source == "review"
+    with pytest.raises(ValueError, match="changed"):
+        center.user_call(pool, dict(action="merge", key=key, body=HEAD))
+    with pytest.raises(ValueError, match="invalid"):
+        center.agent_call(pool, dict(action="merge", key=key, body=HEAD))
+
+
+def test_merge_click_needs_the_agents_evidence_for_a_ui_change(pool, monkeypatch):
+    commands = []
+    monkeypatch.setattr("scripts.previews.pool.command", lambda path, *args: commands.append(args))
+    key = ready(pool, 3)
+    pool.rows[key]["ui"] = True
+    with pytest.raises(ValueError, match="PNGs for a UI change"):
+        center.user_call(pool, dict(action="merge", key=key, body=HEAD))
+    assert commands == [] and pool.rows[key]["stage"] == "ready"
+
+
 def test_feedback_and_new_commit_revoke_approval(pool):
     key = ready(pool, 1)
     session = pool.launch([key], True, mode="browser")

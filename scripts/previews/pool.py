@@ -229,6 +229,11 @@ class Pool:
                 job = self.personal(key, session)
                 if not job["opened"] or body != row["head"] or not row.get("accepted"):
                     raise ValueError("missing")
+            elif action == "merge":
+                # The person's own click approves exactly this commit. submit() still
+                # demands green checks and the agent's evidence for the same head.
+                if row["stage"] != "ready" or body != row["head"]:
+                    raise ValueError("changed")
             elif action == "feedback":
                 if row["stage"] not in {"ready", "verified", "feedback"}:
                     raise ValueError("changed")
@@ -252,7 +257,7 @@ class Pool:
                     row["stage"] = previous
             raise
         with self.lock:
-            row["stage"] = "approved" if action == "approve" else "closed"
+            row["stage"] = "closed" if action == "discard" else "approved"
             save(self.file, self.rows)
             for job in self.jobs.values():
                 if key in job["keys"]:

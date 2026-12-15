@@ -41,10 +41,13 @@ walkthrough notes free of private information. The notes go to the GitHub PR.
 
 For the person, send the local review link ending in `#<number>-<full SHA>`.
 The link identifies the revision. The local Code Review view opens the
-center inside the desktop app when the service is available. The reviewer
-chooses a browser or desktop test, tries the change and then confirms
-testing and separately approves
-the merge. Alternatively, the person can tell the agent to merge in chat.
+center inside the desktop app when the service is available. The list has
+three groups: Ready, In progress and Finished. A ready row has one **Merge**
+button. One click sends exactly the shown commit to the merge queue. The
+service first checks that the head is unchanged, the required checks are
+green and, for a UI change, that the agent's evidence exists. A personal test
+is optional: the reviewer can first open a browser or desktop test from the
+same row. Alternatively, the person can tell the agent to merge in chat.
 That instruction does not require opening the review center or recording a
 personal test. It carries across same-scope repairs as described in
 [the pipeline guide](ci-pipeline.md). The reserved fourth slot remains theirs until they end the test.
