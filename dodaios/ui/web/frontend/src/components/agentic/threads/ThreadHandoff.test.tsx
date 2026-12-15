@@ -27,6 +27,17 @@ afterEach(() => {
 });
 
 describe("Continue elsewhere", () => {
+  it("keeps the existing composer and its unsent draft when placement arrives", () => {
+    fixture();
+    const composer = <textarea aria-label="Draft" />;
+    const { rerender } = render(<ThreadHandoff sid="" running={false}>{composer}</ThreadHandoff>);
+    const input = screen.getByLabelText("Draft");
+    fireEvent.change(input, { target: { value: "Not sent" } });
+    rerender(<ThreadHandoff sid="sample" running={false}>{composer}</ThreadHandoff>);
+    expect(screen.getByLabelText("Draft")).toBe(input);
+    expect(screen.getByDisplayValue("Not sent")).toBe(input);
+  });
+
   it("requires review and waits for a verified acknowledgement", async () => {
     const calls = fixture();
     render(<ThreadHandoff sid="sample" running={false}>Local composer</ThreadHandoff>);

@@ -550,7 +550,7 @@ export function ThreadView({ onScreen, column }: {
               <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running}
                 onContinueHere={() => void chatStore.getState().setDraft({ computerId: "" })} />
             )}
-            <ThreadHandoff key={session?.session_id} sid={session && !session.computer_id ? session.session_id : ""} running={running}>
+            <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
               handover={session && project ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}

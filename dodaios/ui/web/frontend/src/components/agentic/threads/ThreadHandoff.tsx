@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUpRight, CheckCircle2, Cloud, Laptop, Loader2, RefreshCw, Server, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { BrandedSelect } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import type { CloudEnvironmentOption } from "@/lib/agentCloudApi";
 import { openExternalUrl } from "@/lib/openExternal";
@@ -154,9 +155,8 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     {word(label)}
   </label>;
 
-  if (!sid) return <>{children}</>;
   return <>
-    <Dialog.Root open={open} onOpenChange={(value) => { setOpen(value); if (value) void run(load); }}>
+    {sid && <Dialog.Root open={open} onOpenChange={(value) => { setOpen(value); if (value) void run(load); }}>
       <div className="mb-1 flex flex-wrap items-center justify-end gap-2">
         {job && status(job.phase)}
         <Dialog.Trigger className={cn(button, "min-h-7 border-transparent py-1 text-xs text-muted-foreground")} data-testid="thread-handoff">
@@ -164,7 +164,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
         </Dialog.Trigger>
       </div>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[140] bg-black/40" />
+        <Dialog.Overlay className="fixed inset-0 z-[140] bg-scrim/40" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-[141] max-h-[88vh] w-[min(34rem,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
           <div className="flex items-center justify-between gap-2">
             <Dialog.Title className="text-base font-semibold">{word("title")}</Dialog.Title>
@@ -195,10 +195,10 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
               <button className={button} disabled={busy || !dest || !/^[0-9a-f]{32}$/.test(search)}
                 onClick={() => void run(async () => { setFound(await request<Result>(sid, { action: "read", target, id: search })); })}>{word("check")}</button>
             </> : <>
-              {dest?.mode === "environment" && <select className={field} value={environment} aria-label={word("env")} onChange={(e) => setEnvironment(e.target.value)}>
-                <option value="">{word("env")}</option>
-                {environments.map((e) => <option key={e.id} value={e.id}>{e.label} · {e.detail}</option>)}
-              </select>}
+              {dest?.mode === "environment" && <BrandedSelect className={field} value={environment}
+                ariaLabel={word("env")} placeholder={word("env")} onValueChange={setEnvironment}
+                disabled={busy || !environments.length}
+                options={environments.map((e) => ({ value: e.id, label: e.label, hint: e.detail }))} />}
               {running ? <p>{word("busy")}</p> : <>
                 <label className="block space-y-1"><span>{word("context")}</span>
                   <textarea rows={5} className={field} value={text} maxLength={8000} disabled={busy} onChange={(e) => setText(e.target.value)} />
@@ -253,7 +253,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
           {error && <p role="alert" className="text-destructive">{word(error)}</p>}
         </Dialog.Content>
       </Dialog.Portal>
-    </Dialog.Root>
-    {!job && children}
+    </Dialog.Root>}
+    {(!sid || !job) && children}
   </>;
 }
