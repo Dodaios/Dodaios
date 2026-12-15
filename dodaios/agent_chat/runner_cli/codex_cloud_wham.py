@@ -574,11 +574,8 @@ def apply_diff_with_git(diff_text: str, cwd: Path) -> tuple[bool, str]:
         proc = subprocess.run(  # noqa: S603 — fixed git argv, no shell
             ["git", "apply", "--whitespace=nowarn", "-"],
             cwd=str(cwd),
-            input=diff_text,
+            input=diff_text.encode("utf-8"),
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=_GIT_APPLY_TIMEOUT_S,
             creationflags=NO_WINDOW_CREATIONFLAGS,
             check=False,
@@ -586,5 +583,5 @@ def apply_diff_with_git(diff_text: str, cwd: Path) -> tuple[bool, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         log.debug("git apply failed for %s: %s", cwd, exc)
         return False, str(exc)
-    out = (proc.stdout or proc.stderr or "").strip()
+    out = (proc.stdout or proc.stderr or b"").decode("utf-8", errors="replace").strip()
     return proc.returncode == 0, out
