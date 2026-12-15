@@ -51,7 +51,7 @@ def wait(fn):
 
 @pytest.fixture
 def pool(tmp_path, monkeypatch):
-    def boot(repo, items, profile, slot, cancel):
+    def boot(repo, items, profile, slot, cancel, *, mode):
         return Process(), f"http://127.0.0.1:{15000 + slot}/"
 
     monkeypatch.setattr(runtime, "boot", boot)
@@ -66,7 +66,7 @@ def pool(tmp_path, monkeypatch):
 
 def ready(pool, n):
     key = pool.register(n, HEAD, "Agent " + str(n), "settings")
-    pool.launch([key], False)
+    pool.launch([key], False, mode="browser")
     wait(lambda: pool.jobs[key]["state"] == "running")
     pool.complete(key, "Tried the button")
     pool.checked(key)
@@ -78,10 +78,10 @@ def test_three_agents_queue_a_fourth_while_owner_has_an_independent_slot(pool):
     review = ready(pool, 10)
     keys = [pool.register(i, HEAD, str(i), "chats") for i in range(1, 5)]
     for key in keys:
-        pool.launch([key], False)
+        pool.launch([key], False, mode="browser")
     wait(lambda: len(pool.taken) == 3)
     assert pool.jobs[keys[3]]["state"] == "queued"
-    session = pool.launch([review], True)
+    session = pool.launch([review], True, mode="browser")
     wait(lambda: pool.jobs["personal"]["state"] == "running")
     assert pool.taken == {0, 1, 2, 3}
     with pytest.raises(ValueError, match="invalid"):
@@ -94,10 +94,11 @@ def test_three_agents_queue_a_fourth_while_owner_has_an_independent_slot(pool):
 
 def test_no_agent_evidence_no_personal_test(pool):
     key = pool.register(1, HEAD, "a", "chats")
+    pool.rows[key]["ui"] = True
     pool.checked(key)
     assert pool.rows[key]["stage"] == "verified"
     with pytest.raises(ValueError, match="checks"):
-        pool.launch([key], True)
+        pool.launch([key], True, mode="browser")
 
 
 def test_open_and_personal_acceptance_are_required_for_the_exact_revision(pool, monkeypatch):
@@ -105,7 +106,7 @@ def test_open_and_personal_acceptance_are_required_for_the_exact_revision(pool, 
     monkeypatch.setattr("scripts.previews.pool.command", lambda path, *args: commands.append(args))
     pool.repo.path = pool.root
     key = ready(pool, 1)
-    session = pool.launch([key], True)
+    session = pool.launch([key], True, mode="browser")
     wait(lambda: pool.jobs["personal"]["state"] == "running")
     with pytest.raises(ValueError):
         pool.action("accept", key, session, HEAD)
@@ -127,7 +128,7 @@ def test_open_and_personal_acceptance_are_required_for_the_exact_revision(pool, 
 
 def test_feedback_and_new_commit_revoke_approval(pool):
     key = ready(pool, 1)
-    session = pool.launch([key], True)
+    session = pool.launch([key], True, mode="browser")
     wait(lambda: pool.jobs["personal"]["state"] == "running")
     pool.action("open", key, session)
     pool.action("accept", key, session, HEAD)
@@ -144,10 +145,10 @@ def test_feedback_and_new_commit_revoke_approval(pool):
 
 def test_combined_test_never_approves_or_replaces_personal_session(pool):
     keys = [ready(pool, 1), ready(pool, 2)]
-    session = pool.launch(keys, True)
+    session = pool.launch(keys, True, mode="browser")
     wait(lambda: pool.jobs["personal"]["state"] == "running")
     with pytest.raises(ValueError, match="busy"):
-        pool.launch([keys[1]], True)
+        pool.launch([keys[1]], True, mode="browser")
     with pytest.raises(ValueError):
         pool.action("accept", keys[0], session, HEAD)
 
@@ -202,7 +203,7 @@ def test_ui_photos_are_required_deduplicated_and_bound_to_the_revision(pool, tmp
     key = pool.register(5, HEAD, "Gallery", "settings")
     pool.rows[key]["ui"] = True
     pool.checked(key)
-    pool.launch([key], False)
+    pool.launch([key], False, mode="browser")
     wait(lambda: pool.jobs[key]["state"] == "running")
     with pytest.raises(ValueError):
         pool.complete(key, "checked", [])
@@ -296,3 +297,69 @@ def test_desktop_slot_uses_dev_launcher_and_pinned_window_title(monkeypatch, tmp
     assert "#123" not in current_instance().display_name
     monkeypatch.setattr(runtime, "desktop_available", lambda: False)
     assert runtime.native_launch(tmp_path, items, 2, env) == ["--headless"]
+
+
+def test_previous_agents_cannot_start_a_preview_implicitly(pool):
+    key = pool.register(7, HEAD, "No launch", "chats")
+    pool.checked(key)
+    assert pool.rows[key]["stage"] == "ready"
+    assert pool.jobs == {}
+    with pytest.raises(ValueError, match="explicit"):
+        center.agent_call(pool, dict(action="start", key=key))
+    with pytest.raises(ValueError, match="explicit"):
+        center.user_call(pool, dict(action="test", keys=[key]))
+    assert pool.jobs == {}
+
+
+def test_browser_proof_works_without_a_preview_process(pool):
+    from PIL import Image
+
+    from scripts.previews import screens
+
+    key = pool.register(8, HEAD, "Browser", "settings")
+    pool.rows[key]["ui"] = True
+    pool.checked(key)
+    directory = screens.folder(pool.root, key)
+    directory.mkdir(parents=True)
+    photos = []
+    for color in ("red", "blue"):
+        import io
+
+        stream = io.BytesIO()
+        Image.new("RGB", (12, 12), color).save(stream, format="PNG")
+        raw = stream.getvalue()
+        digest = screens.check_png(raw)
+        (directory / (digest + ".png")).write_bytes(raw)
+        photos.append(dict(caption=color, digest=digest))
+    pool.complete(key, "Browser check", photos, browser_proof=True)
+    assert pool.jobs == {}
+    assert pool.rows[key]["stage"] == "ready"
+
+
+def test_publish_and_resume_are_passive_even_before_evidence(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts import agent_land
+    from scripts.previews import client
+
+    actions = []
+    monkeypatch.setattr(client, "register", lambda *args: "7-" + HEAD)
+    monkeypatch.setattr(client, "start", lambda *a, **kw: pytest.fail("Unexpected app launch"))
+    monkeypatch.setattr(
+        agent_land, "_open_pr_info", lambda branch: {"headRefOid": HEAD, "number": 7}
+    )
+    monkeypatch.setattr(agent_land, "run", lambda cmd, **kw: SimpleNamespace(stdout=HEAD))
+    monkeypatch.setattr(
+        agent_land.agent_done_gate.Ctx, "git_out", lambda *a: "https://github.com/org/project"
+    )
+    monkeypatch.setattr(
+        agent_land.pr_checks, "wait_for_checks", lambda f: SimpleNamespace(state="green")
+    )
+
+    def report(request):
+        actions.append(request["action"])
+        return dict(row={"ui": True, "evidence": ""})
+
+    monkeypatch.setattr(center, "request", report)
+    assert agent_land._wait_for_head("agent/task") == 7
+    assert actions == ["verified"]

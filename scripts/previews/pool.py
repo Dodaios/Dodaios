@@ -76,26 +76,35 @@ class Pool:
         self.repo.verify(row["number"], row["head"])
         with self.lock:
             if row["stage"] in {"checking", "failed", "verified"}:
-                row["stage"] = "ready" if row["evidence"] else "verified"
+                row["stage"] = "ready" if row["evidence"] or not row["ui"] else "verified"
             save(self.file, self.rows)
 
-    def complete(self, key: str, notes: str, photos: list[dict] | None = None) -> None:
+    def complete(
+        self, key: str, notes: str, photos: list[dict] | None = None, *, browser_proof: bool = False
+    ) -> None:
         with self.lock:
             job = self.jobs.get(key)
-            if not job or job["state"] != "running" or len(notes.strip()) < 4:
+            if len(notes.strip()) < 4 or (
+                not browser_proof and (not job or job["state"] != "running")
+            ):
                 raise ValueError("missing")
             row = self.rows[key]
             if row["stage"] in {"stale", "closed", "approved"}:
                 raise ValueError("changed")
-            screens.validate(self.root, key, photos or [], row["ui"])
+            screens.validate(self.root, key, photos or [], row["ui"] or browser_proof)
             row.update(photos=photos or [], accepted=False)
             row["evidence"] = notes.strip()[:900]
             if row["stage"] == "verified":
                 row["stage"] = "ready"
             save(self.file, self.rows)
-            job["cancel"].set()
+            if job and not browser_proof:
+                job["cancel"].set()
 
-    def launch(self, keys: list[str], personal: bool) -> str:
+    def launch(self, keys: list[str], personal: bool, *, mode: str) -> str:
+        if mode not in ("browser", "desktop"):
+            raise ValueError("explicit")
+        if mode == "desktop" and not runtime.desktop_available():
+            raise ValueError("display")
         if (
             not keys
             or len(keys) > 5
@@ -112,12 +121,13 @@ class Pool:
             name = "personal" if personal else keys[0]
             old = self.jobs.get(name)
             if old and old["state"] not in {"error", "stopped"}:
-                if old["keys"] != keys:
+                if old["keys"] != keys or old["mode"] != mode:
                     raise ValueError("busy")
                 return old["id"]
             job = dict(
                 id=uuid.uuid4().hex,
                 keys=list(keys),
+                mode=mode,
                 state="queued",
                 url="",
                 slot=None,
@@ -142,7 +152,9 @@ class Pool:
                 for row in items:
                     self.repo.verify(row["number"], row["head"])
             profile = self.root / "profiles" / job["id"]
-            proc, url = runtime.boot(self.repo, items, profile, slot, job["cancel"])
+            proc, url = runtime.boot(
+                self.repo, items, profile, slot, job["cancel"], mode=job["mode"]
+            )
             with self.lock:
                 desktop = "--instance" in getattr(proc, "args", [])
                 job.update(
@@ -303,7 +315,9 @@ class Pool:
 
         if {v["name"] for v in facts.get("labels", [])} & OPT_OUT_LABELS:
             raise ValueError("checks")
-        if not row["evidence"] or f"Dev-UI: {head} " not in (facts.get("body") or ""):
+        if row.get("ui", True) and (
+            not row["evidence"] or f"Dev-UI: {head} " not in (facts.get("body") or "")
+        ):
             raise ValueError("missing")
         if facts["draft"]:
             command(self.repo.path, "gh", "pr", "ready", str(number))

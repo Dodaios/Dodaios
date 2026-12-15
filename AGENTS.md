@@ -28,9 +28,9 @@ until GitHub is restored. Otherwise use the normal landing flow below.
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # push draft, start CI and an isolated agent preview
+python scripts/agent_land.py                                                  # push a draft and start CI only
 python scripts/agent_land.py --approve                                        # mark ready and request merge queue
-python scripts/dev_preview.py <PR number>                                     # show this PR agent slot and link
+python scripts/dev_preview.py <PR number>                                     # register the PR and show its link only
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
 ```
@@ -47,7 +47,7 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 - **Never `pip install -e` from a worktree.** That pin is the person's desktop app and
   its next restart would boot your branch with an empty `data/`.
 - **The person's own Dodaios app always runs `main`.** Never run a branch in it. Try a
-  pull request in the Dodaios Dev app with `python scripts/dev_preview.py <PR number>`
+  browser checks by default. Launch a Dev window only at the user’s explicit request
   (docs/dev-preview.md, docs/dev-instance.md).
 - **A pull request from outside the repository is read, never run.** Its code would
   run with the person's accounts. `dev_preview.py` refuses one; never pass
@@ -85,11 +85,11 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 ## Frontend
 
 Name your agent and section via `agent_land.py --agent "task" --view chats`.
-Run `python scripts/dev_preview.py <PR>` for your isolated URL. Check the build,
+Never spawn the Dev app without an explicit request. Check the browser build,
 layout, interactions and error states. For UI work attach 2–5 distinct local
 PNGs showing steps and results. Check for private data and embed the pictures
 in your reply. Never post screenshots or local paths on GitHub.
-Use `--tested "English steps and result"` with repeated `--screenshot PNG "caption"`
+Use `--tested "English steps and result" --browser-proof` and repeated `--screenshot PNG "caption"`
 to record evidence and release your slot. See docs/dev-preview.md. Never use
 the person's app or acceptance controls. Report concrete blockers.
 

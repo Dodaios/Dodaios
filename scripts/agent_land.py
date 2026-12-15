@@ -634,10 +634,6 @@ def _wait_for_head(branch: str) -> int:
         os.environ.get("JARVIS_PREVIEW_AGENT", ""),
         os.environ.get("JARVIS_PREVIEW_VIEW", "chats"),
     )
-    current = center.request(dict(action="status", key=key))
-    if not current["row"]["evidence"]:
-        client.start(key, wait=False)
-        print(f"Inspect: python scripts/dev_preview.py {pr['number']}", flush=True)
     ctx = agent_done_gate.Ctx(cwd=REPO_ROOT)
     repo = agent_done_gate.repo_from_url(ctx.git_out("remote", "get-url", "origin") or "")
     proof = pr_checks.wait_for_checks(
@@ -651,11 +647,10 @@ def _wait_for_head(branch: str) -> int:
             center.request(dict(action="failed", key=key))
         return 7
     status = center.request(dict(action="verified", key=key))
-    if not status["row"]["evidence"]:
-        client.start(key)
+    if status["row"]["ui"] and not status["row"]["evidence"]:
         print(
-            f"After the walkthrough: python scripts/dev_preview.py {pr['number']} --tested "
-            '"steps and observed result"'
+            f"After browser testing: python scripts/dev_preview.py {pr['number']} --tested "
+            '"steps and observed result" --browser-proof'
         )
         if status["row"].get("ui"):
             print('Provide 2-5 local PNGs using repeated --screenshot PATH "caption".')

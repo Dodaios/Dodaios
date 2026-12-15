@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Load a pull request or a branch into the Dodaios Dev app.
 
-A numeric PR starts or reuses its isolated agent slot. --center prints the
+A numeric PR prints the link. Launch requires --browser or --desktop. --center prints the
 personal review link. --tested records the walkthrough and releases the
 agent slot. Only --legacy-desktop can replace the shared desktop preview.
 
@@ -495,6 +495,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("target", nargs="?", help="pull request number, branch name, or main")
     parser.add_argument("--stop", action="store_true", help="release this PR agent slot")
     parser.add_argument("--center", action="store_true", help="start the local review center")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--browser",action="store_true",help="start a browser-only test backend")
+    mode.add_argument("--desktop",action="store_true",help="explicitly open the native Dev app")
+    parser.add_argument("--browser-proof",action="store_true",help="attach browser evidence")
     parser.add_argument("--agent", default="", help="name visible to the reviewer")
     parser.add_argument("--head", default="", help="exact PR commit")
     parser.add_argument("--view", default="chats", help="initial app section")
@@ -513,6 +517,10 @@ def main(argv: list[str] | None = None) -> int:
         "an agent never passes it.",
     )
     args = parser.parse_args(argv)
+    if args.browser_proof and not args.tested:
+        parser.error("--browser-proof requires --tested and reviewed screenshots")
+    if args.legacy_desktop and not (args.stop or args.desktop):
+        parser.error("The legacy app requires explicit --desktop")
     number = pull_request_number(args.target) if args.target else None
     if args.center or (not args.legacy_desktop and number):
         if args.run_untrusted_code or args.no_build:

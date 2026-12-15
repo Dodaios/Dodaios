@@ -47,9 +47,14 @@ def agent_call(pool: Pool, payload: dict) -> dict:
         key = pool.register(int(raw), payload["head"], payload["agent"], payload["view"])
         return dict(key=key)
     if action == "start":
-        return dict(id=pool.launch([key], False))
+        return dict(id=pool.launch([key], False, mode=payload.get("mode")))
     if action == "tested":
-        pool.complete(key, payload["notes"], payload.get("photos"))
+        pool.complete(
+            key,
+            payload["notes"],
+            payload.get("photos"),
+            browser_proof=payload.get("browser_proof") is True,
+        )
     elif action == "verified":
         pool.checked(key)
     elif action == "failed":
@@ -67,7 +72,7 @@ def agent_call(pool: Pool, payload: dict) -> dict:
 def user_call(pool: Pool, payload: dict) -> dict:
     action = payload["action"]
     if action == "test":
-        return dict(id=pool.launch(payload["keys"], True))
+        return dict(id=pool.launch(payload["keys"], True, mode=payload.get("mode")))
     if action == "stop" and payload["key"] != "personal":
         raise ValueError("invalid")
     return pool.action(action, payload["key"], payload.get("id", ""), payload.get("body", ""))

@@ -23,10 +23,8 @@ def register(number: int, head: str, agent: str = "", view: str = "chats") -> st
     return key
 
 
-def start(key: str, wait: bool = True) -> None:
-    result = center.request(dict(action="start", key=key))
-    if not wait:
-        return
+def start(key: str, mode: str) -> None:
+    result = center.request(dict(action="start", key=key, mode=mode))
     last = None
     while True:
         job = center.request(dict(action="status", key=key))["job"]
@@ -41,14 +39,24 @@ def start(key: str, wait: bool = True) -> None:
         time.sleep(3)
 
 
-def tested(repo: Repository, number: int, head: str, notes: str, files: list[list[str]]) -> None:
+def tested(
+    repo: Repository,
+    number: int,
+    head: str,
+    notes: str,
+    files: list[list[str]],
+    *,
+    browser_proof: bool = False,
+) -> None:
     notes = " ".join(notes.split())[:900]
     key = identity(number, head)
-    if (
-        len(notes) < 4
-        or (center.request(dict(action="status", key=key))["job"] or {}).get("state") != "running"
-    ):
-        raise ValueError("A running agent preview and walkthrough evidence are required.")
+    job = center.request(dict(action="status", key=key))["job"]
+    if len(notes) < 4 or (not browser_proof and (job or {}).get("state") != "running"):
+        raise ValueError("Record a running preview or use --browser-proof for your browser test.")
+    if browser_proof:
+        if len(files) < 2:
+            raise ValueError("Review at least two screenshots of this browser test.")
+        notes = "Browser: " + notes
     facts = repo.facts(number, head)
     photos = screens.attach(repo.path, key, files)
     root = runtime.cache_root(repo.path)
@@ -59,7 +67,9 @@ def tested(repo: Repository, number: int, head: str, notes: str, files: list[lis
         command(
             repo.path, "gh", "pr", "edit", str(number), "--body", body.rstrip() + "\n\n" + evidence
         )
-    data = center.request(dict(action="tested", key=key, notes=notes, photos=photos))
+    data = center.request(
+        dict(action="tested", key=key, notes=notes, photos=photos, browser_proof=browser_proof)
+    )
     print(f"{data['row']['stage']} · {center.URL}/#{key}")
 
 
@@ -75,11 +85,11 @@ def cli(args: argparse.Namespace) -> int:
     key = identity(number, head)
     if args.capture:
         job = center.request(dict(action="status", key=key))["job"]
-        if not job:
+        if not job and args.capture != "review-center":
             raise ValueError("No current preview")
-        screens.capture(repo.path, key, job, args.capture)
+        screens.capture(repo.path, key, job or {}, args.capture)
     elif args.tested:
-        tested(repo, number, head, args.tested, args.screenshot)
+        tested(repo, number, head, args.tested, args.screenshot, browser_proof=args.browser_proof)
     elif args.stop:
         job = center.request(dict(action="status", key=key))["job"]
         if job:
@@ -91,5 +101,6 @@ def cli(args: argparse.Namespace) -> int:
         if command(Path.cwd(), "git", "rev-parse", "HEAD") != head:
             raise ValueError("Start an agent preview from the matching worktree.")
         register(number, head, args.agent or os.environ.get("JARVIS_PREVIEW_AGENT", ""), args.view)
-        start(key)
+        if args.browser or args.desktop:
+            start(key, "desktop" if args.desktop else "browser")
     return 0

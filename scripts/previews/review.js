@@ -25,8 +25,9 @@ async function act(action,extra){
   }catch{$("error").textContent=t("failed")}
   finally{busy=false;previous="";await update()}
 }
-function test(keys){void act("test",{keys})}
-$("combine").onclick=()=>test([...selected]);
+function test(keys,mode){void act("test",{keys,mode})}
+$("combine").onclick=()=>test([...selected],"browser");
+$("combineDesktop").onclick=()=>test([...selected],"desktop");
 function personal(j){
   const panel=$("personal");panel.replaceChildren();
   if(!j||j.state==="stopped")return;
@@ -92,7 +93,10 @@ function rowView([key,r]){
     if(["ready","verified","feedback"].includes(r.stage))actions.append(button(t("feedback"),()=>dialog("feedback",r,body=>act("feedback",{key,body}))));
     actions.append(
       button(t("discard"),()=>dialog("discard",r,()=>act("discard",{key})),"danger"));
-    if(r.stage==="ready")actions.append(button(t("test"),()=>test([key]),"primary"));
+    if(r.stage==="ready")actions.append(
+      button(t("test"),()=>test([key],"browser"),"primary"),
+      button(t("launchDesktop"),()=>test([key],"desktop"))
+    );
   }
   el.append(box,info,actions);
   if(r.photos?.length&&r.stage!=="stale")el.append(pictures(key,r.photos));
@@ -101,6 +105,9 @@ function rowView([key,r]){
 function controls(){
   $("combine").disabled=selected.size<2||selected.size>5;
   $("combine").textContent=t("combine")+" ("+selected.size+")";
+  $("combineDesktop").hidden=selected.size<2;
+  $("combineDesktop").disabled=$("combine").disabled;
+  $("combineDesktop").textContent=t("launchDesktop")+" ("+selected.size+")";
 }
 function draw(){
   $("title").textContent=t("title");$("subtitle").textContent=t("subtitle");document.title=t("title")+" · Dodaios";

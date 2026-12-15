@@ -14,7 +14,8 @@ the service available while it runs.
 
 ```bash
 python scripts/agent_land.py --agent "Settings layout" --view settings
-python scripts/dev_preview.py 1423
+python scripts/dev_preview.py 1423  # register only
+python scripts/dev_preview.py 1423 --browser  # optional browser test backend
 python scripts/dev_preview.py 1423 --capture settings
 python scripts/dev_preview.py 1423 --tested "Opened Settings and verified the compact layout" --screenshot start.png "Open Settings" --screenshot result.png "Compact layout"
 python scripts/agent_land.py --resume
@@ -22,8 +23,12 @@ python scripts/dev_preview.py 1423 --status
 python scripts/dev_preview.py 1423 --stop
 ```
 
-The numeric command launches the installed desktop shell with the Dev identity
-and reports a local URL for test tools. On a headless Linux machine without a
+A number alone registers the revision and prints a test link. Push, resume,
+status and CI never spawn a Dev app. Only an explicit user request permits
+`python scripts/dev_preview.py 1423 --desktop`. The browser mode returns a
+loopback URL without a desktop window. An existing browser test can submit
+`--tested "steps" --browser-proof` with screenshots without creating any slot.
+The personal reviewer explicitly chooses browser or desktop for each launch. On a headless Linux machine without a
 display it serves the same build over loopback. On desktop systems the window
 title starts with the PR number and agent label, followed by Agent 1–3 or Review.
 The personal slot is separate from the three agent slots. Three agent processes can run in
@@ -37,7 +42,7 @@ walkthrough notes free of private information. The notes go to the GitHub PR.
 For the person, send the local review link ending in `#<number>-<full SHA>`.
 The link identifies the revision. The local Code Review view opens the
 center inside the desktop app when the service is available. The reviewer
-selects Test now, tries the change in the Dodaios Dev window, then confirms
+chooses a browser or desktop test, tries the change and then confirms
 testing and separately approves
 the merge. The reserved fourth slot remains theirs until they end the test.
 Closing a PR requires confirmation and leaves its branch intact. Feedback
@@ -66,7 +71,7 @@ A new push requires new evidence. Old images are not attached to new revisions.
 
 ## Legacy desktop mode
 
-Use `python scripts/dev_preview.py --legacy-desktop main` only for explicit
+Use `python scripts/dev_preview.py --legacy-desktop --desktop main` only for explicit
 desktop diagnostics, never for parallel PR reviews. It uses one shared Dev
 checkout and the user's accounts. Only this mode supports branch names and
 the legacy desktop stop command.

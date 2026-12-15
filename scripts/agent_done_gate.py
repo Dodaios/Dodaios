@@ -720,7 +720,7 @@ def _dev_evidence_error(ctx: Ctx, head: str, body: str) -> str:
         return "Cannot identify UI changes. Fetch the base branch and retry."
     if paths and not re.search(rf"^Dev-UI: {re.escape(head)} \S.*$", body, re.MULTILINE):
         return (
-            f"Test the affected flow in Dodaios Dev and add a PR body line "
+            f"Test in a browser or requested Dev app and record "
             f"'Dev-UI: {head} <steps and observed result>'."
         )
     return ""
@@ -956,7 +956,7 @@ def evaluate_branch(
                     row = center.request(dict(action="status", key=key))["row"]
                 except (OSError, RuntimeError, ValueError, KeyError):
                     row = {}  # Missing proof is never an approval.
-                if row.get("stage") != "ready" or not row.get("evidence"):
+                if row.get("stage") != "ready" or (row.get("ui") and not row.get("evidence")):
                     verdict.verdict = "FIX"
                     verdict.reason = f"PR #{number} needs the agent walkthrough or feedback review"
                     verdict.next = (

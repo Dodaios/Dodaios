@@ -216,7 +216,13 @@ def native_launch(repo: Path, items: list[dict], slot: int, env: dict[str, str])
 
 
 def boot(
-    repo: Repository, items: list[dict], profile: Path, slot: int, cancel: threading.Event
+    repo: Repository,
+    items: list[dict],
+    profile: Path,
+    slot: int,
+    cancel: threading.Event,
+    *,
+    mode: str,
 ) -> tuple[subprocess.Popen, str]:
     wt = prepare(repo, items, cache_root(repo.path))
     if cancel.is_set():
@@ -234,7 +240,11 @@ def boot(
                 str(exe) if exe.is_file() else sys.executable,
                 "-m",
                 "dodaios.ui.web.launcher",
-                *native_launch(repo.path, items, slot, env),
+                *(
+                    native_launch(repo.path, items, slot, env)
+                    if mode == "desktop"
+                    else ["--headless"]
+                ),
                 "--port",
                 str(port),
                 "--no-lock",
