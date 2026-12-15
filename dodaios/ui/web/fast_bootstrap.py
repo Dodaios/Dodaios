@@ -165,6 +165,8 @@ class FastBootstrap:
         # HTTP requests the real app is answering right now. Background start-up
         # work asks through ``wait_quiet`` and lets them go first.
         self._http_in_flight = 0
+        self._quiet = asyncio.Event()
+        self._quiet.set()
 
     # ---- the ASGI callable -------------------------------------------------
 
@@ -306,10 +308,13 @@ class FastBootstrap:
             await app(scope, receive, send)
             return
         self._http_in_flight += 1
+        self._quiet.clear()
         try:
             await app(scope, receive, send)
         finally:
             self._http_in_flight -= 1
+            if self._http_in_flight == 0:
+                self._quiet.set()
 
     async def _try_warming_fastpath(self, scope: dict, receive: Any, send: Any) -> bool:
         """Answer safe dependency-free endpoints while the real app is still warming."""
@@ -639,9 +644,10 @@ class FastBootstrap:
         a request that stays open (a stream, a long poll) slows the work down
         and never stops it.
         """
-        deadline = time.monotonic() + max_wait_s
-        while self._http_in_flight > 0 and time.monotonic() < deadline:
-            await asyncio.sleep(0.02)
+        try:
+            await asyncio.wait_for(self._quiet.wait(), timeout=max_wait_s)
+        except TimeoutError:  # a request stays open: go on, more slowly
+            return
 
     def _resolve_static_file(self, path: str) -> Path | None:
         """Map a request path to a real file under dist, or the SPA index.html
