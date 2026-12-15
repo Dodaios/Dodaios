@@ -623,10 +623,14 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const createWorkspace = () => void run(async () => {
     if (!workspaceProject || workspaceAgents.length === 0 || workspaceAgents.some((agent) => !agent)) throw new Error(t("ide_view.choose_agent_every"));
     storeRunOn(workspaceProject.id, workspaceComputer);
-    // "Automatic" settles on one machine now, by the shares set under Settings, Computers.
-    const runsOn = workspaceComputer === RUN_ON_AUTO ? await computersApi.pickPlacement({ agents: workspaceAgents }) : workspaceComputer;
-    // Git first: a new branch or worktree decides WHICH folder the agents start in.
-    const prepared = workspaceGit.mode === "current" ? null : await prepareGit(workspaceProject.path, workspaceGit);
+    // Both before the workspace opens, and side by side: neither answer depends
+    // on the other. "Automatic" settles on one machine now, by the shares set
+    // under Settings, Computers; a new branch or worktree decides WHICH folder
+    // the agents start in (the worktree is made here, also for another computer).
+    const [runsOn, prepared] = await Promise.all([
+      workspaceComputer === RUN_ON_AUTO ? computersApi.pickPlacement({ agents: workspaceAgents }) : workspaceComputer,
+      workspaceGit.mode === "current" ? null : prepareGit(workspaceProject.path, workspaceGit),
+    ]);
     const ownCheckout = workspaceGit.mode === "new_worktree" || workspaceGit.mode === "open_worktree";
     const next = await startIdeSession(prepared?.folder ?? workspaceProject.path, workspaceAgents.map((agent) => ({ agent })), {
       projectId: workspaceProject.id, name: workspaceName.trim() || (ownCheckout && prepared?.branch ? prepared.branch : undefined),
