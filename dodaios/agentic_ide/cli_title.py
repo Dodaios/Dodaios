@@ -191,7 +191,13 @@ def _recorded(term: Any) -> str:
         return ""
     # Lifetime id, like the recap cache: two workspaces can each hold a "t5".
     pane = str(getattr(term, "history_id", "") or getattr(term, "key", "") or "")
-    return _cached_title(_records, MAX_ENTRIES, (pane, session_id), agent, session_id, _home(term))
+    # The account folder is looked up only when a read is due, and then on the
+    # reader's thread: finding it reads the account store, and asking for it on
+    # every state read put a file read per pane on the event loop to answer
+    # from a cache that almost never needed it.
+    return _cached_title(
+        _records, MAX_ENTRIES, (pane, session_id), agent, session_id, lambda: _home(term)
+    )
 
 
 def session_title(agent: str, session_id: str, account_id: str = "") -> str:
@@ -274,11 +280,14 @@ def _cached_title(
     key: tuple[str, str],
     agent: str,
     session_id: str,
-    home: Path | None,
+    home: Path | None | Callable[[], Path | None],
     *,
     background: bool = False,
 ) -> str:
-    """The title cached under ``key``, refreshed from the CLI's record on a slow clock."""
+    """The title cached under ``key``, refreshed from the CLI's record on a slow clock.
+
+    ``home`` may be a callable, resolved only by the read itself.
+    """
     entry = records.get(key)
     if entry is None:
         if len(records) >= limit:
@@ -291,7 +300,7 @@ def _cached_title(
 
     def _read() -> None:
         try:
-            _read_into(entry, agent, session_id, home)
+            _read_into(entry, agent, session_id, home() if callable(home) else home)
             if background:
                 resolved = clean_native_title(entry.title)
                 if resolved:

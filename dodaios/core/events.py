@@ -567,6 +567,9 @@ class AgenticIdeWorkspaceChanged(Event):
     folder: str = ""
     name: str = ""
     open_workspaces: int = 0
+    #: A sentence for the person, when there is one: why panes set up on a
+    #: computer will not start (``place_failed``), or what stayed here (``placed``).
+    message: str = ""
 
 
 @dataclass(frozen=True, slots=True)

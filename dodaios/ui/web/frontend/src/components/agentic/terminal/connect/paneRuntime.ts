@@ -84,6 +84,8 @@ export interface PaneState {
   troubleText: string;
   /** Writes handed to xterm that have not finished parsing. */
   parsing: number;
+  /** Of those, the ones handed over in slices (see `WRITE_SLICE_CHARS`). */
+  slicedWrites: number;
   resumeResize: Callback;
   settleReveal: Callback;
   settlingFor: number;
