@@ -2017,6 +2017,79 @@ def _serve_bootstrap_with_retry(
     return None
 
 
+def _port_answers(host: str, port: int) -> bool:
+    """Whether something accepts connections on ``host:port`` right now."""
+    import socket
+
+    try:
+        with socket.create_connection((host, port), timeout=0.25):
+            return True
+    except OSError:  # refused or unreachable: nobody listens there
+        return False
+
+
+def _ask_background_service_for_port(
+    host: str,
+    port: int,
+    *,
+    wait_s: float = 20.0,
+    poll_s: float = 0.1,
+    _find_pid=None,
+    _request=None,
+    _port_held=_port_answers,
+    _sleep=time.sleep,
+    _now=time.monotonic,
+) -> bool:
+    """Ask a running background service to hand back, then wait for the port.
+
+    The service keeps routines and channels alive after a quit and holds the
+    lock and this port. A launch used to find out by failing five binds, 1.7 s
+    measured, read that as "already running", looked for a window that does
+    not exist and left the fast start for the classic one, which only then
+    asked the service to hand back. Asked here first, the service shuts down
+    while this process is still starting, and the fast start continues.
+
+    Returns ``True`` when a service was asked. The caller removes the request
+    once it holds the lock: a request left behind keeps the next service from
+    starting for two minutes. A service that does not let go within ``wait_s``
+    leaves the port held; the bind then fails as before and the classic start
+    stops the service.
+    """
+    try:
+        from dodaios.core import background_service as bg
+
+        if (bg.read_marker() or {}).get("persistent"):
+            return False
+        find_pid = bg.service_pid if _find_pid is None else _find_pid
+        if find_pid() is None:
+            return False
+        (bg.request_handover if _request is None else _request)()
+    except (ImportError, OSError):  # an unreadable service state must not stop a start
+        import logging as _logging
+
+        _logging.getLogger(__name__).warning(
+            "asking the background service to hand back failed", exc_info=True
+        )
+        return False
+    deadline = _now() + wait_s
+    while _now() < deadline and _port_held(host, port):
+        _sleep(poll_s)
+    return True
+
+
+def _clear_background_handover_request() -> None:
+    try:
+        from dodaios.core.background_service import clear_handover_request
+    except ImportError:  # a leftover request ages out after two minutes
+        import logging as _logging
+
+        _logging.getLogger(__name__).warning(
+            "the hand-back request to the background service was not removed", exc_info=True
+        )
+        return
+    clear_handover_request()
+
+
 def _ensure_control_key_bg() -> None:
     """Bootstrap the per-user Control API key off the boot critical path."""
     try:
@@ -2037,12 +2110,17 @@ def _desktop_backend_main(
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     bootstrap = None
+    # A dev instance started with --no-lock runs beside the app and its service.
+    handover_asked = not args.no_lock and _ask_background_service_for_port("127.0.0.1", port)
     try:
         bootstrap = _serve_bootstrap_with_retry(
             loop, "127.0.0.1", port, session_token=token,
             vite_dev_url=_fast_vite_dev_url(bool(args.dev)), desktop_chrome=True,
         )
         if bootstrap is None:
+            # The classic start takes over from here and asks again itself.
+            if handover_asked:
+                _clear_background_handover_request()
             holder["already_running"] = True
             app_ready.set()
             return
@@ -2085,6 +2163,9 @@ def _desktop_backend_main(
                     os.environ["JARVIS_PRIMARY_INSTANCE"] = "1"
                 except SingleInstanceError:
                     return None
+                finally:
+                    if handover_asked:
+                        _clear_background_handover_request()
             else:
                 os.environ["JARVIS_PRIMARY_INSTANCE"] = "0"
 

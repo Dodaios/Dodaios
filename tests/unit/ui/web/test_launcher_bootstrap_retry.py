@@ -146,3 +146,124 @@ def test_real_bootstrap_on_a_held_port_returns_none_instead_of_killing_the_threa
     finally:
         loop.close()
         held.close()
+
+
+# ---------------------------------------------------------------------------
+# A background service holds the port: ask it to hand back before binding
+# ---------------------------------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.t = 0.0
+        self.slept: list[float] = []
+
+    def now(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.t += seconds
+
+
+def test_no_background_service_costs_no_wait() -> None:
+    from dodaios.ui.web.launcher import _ask_background_service_for_port
+
+    clock = _Clock()
+    asked: list[str] = []
+    result = _ask_background_service_for_port(
+        "127.0.0.1", 47821,
+        _find_pid=lambda: None,
+        _request=lambda: asked.append("request"),
+        _port_held=lambda _h, _p: True,
+        _sleep=clock.sleep, _now=clock.now,
+    )
+    assert result is False
+    assert asked == []
+    assert clock.slept == []
+
+
+def test_a_running_service_is_asked_first_and_the_port_is_waited_for() -> None:
+    from dodaios.ui.web.launcher import _ask_background_service_for_port
+
+    clock = _Clock()
+    asked: list[float] = []
+    # The service lets go of the port 0.7 s after it was asked.
+    result = _ask_background_service_for_port(
+        "127.0.0.1", 47821,
+        _find_pid=lambda: 4242,
+        _request=lambda: asked.append(clock.now()),
+        _port_held=lambda _h, _p: clock.now() < 0.7,
+        _sleep=clock.sleep, _now=clock.now,
+    )
+    assert result is True
+    assert asked == [0.0], "the hand-back must be requested before any waiting"
+    assert 0.7 <= clock.t < 0.9
+
+
+def test_a_service_that_keeps_the_port_is_not_waited_for_forever() -> None:
+    from dodaios.ui.web.launcher import _ask_background_service_for_port
+
+    clock = _Clock()
+    result = _ask_background_service_for_port(
+        "127.0.0.1", 47821, wait_s=3.0,
+        _find_pid=lambda: 4242,
+        _request=lambda: None,
+        _port_held=lambda _h, _p: True,
+        _sleep=clock.sleep, _now=clock.now,
+    )
+    # Asked, so the caller still removes the request; the bind then fails as before.
+    assert result is True
+    assert 3.0 <= clock.t < 3.2
+
+
+def test_a_persistent_server_is_never_asked_to_hand_back(monkeypatch) -> None:
+    from dodaios.core import background_service as bg
+    from dodaios.ui.web.launcher import _ask_background_service_for_port
+
+    monkeypatch.setattr(bg, "read_marker", lambda: {"pid": 4242, "persistent": True})
+    asked: list[str] = []
+    result = _ask_background_service_for_port(
+        "127.0.0.1", 47821,
+        _find_pid=lambda: 4242,
+        _request=lambda: asked.append("request"),
+        _port_held=lambda _h, _p: True,
+    )
+    assert result is False
+    assert asked == []
+
+
+def test_a_request_that_cannot_be_written_does_not_stop_the_start(monkeypatch) -> None:
+    from dodaios.core import background_service as bg
+    from dodaios.ui.web.launcher import _ask_background_service_for_port
+
+    monkeypatch.setattr(bg, "read_marker", lambda: {"pid": 4242})
+
+    def unwritable() -> None:
+        raise OSError("state folder is read-only")
+
+    clock = _Clock()
+    result = _ask_background_service_for_port(
+        "127.0.0.1", 47821,
+        _find_pid=lambda: 4242, _request=unwritable,
+        _port_held=lambda _h, _p: True,
+        _sleep=clock.sleep, _now=clock.now,
+    )
+    assert result is False
+    assert clock.slept == []
+
+
+def test_port_answers_tells_a_listener_from_a_free_port() -> None:
+    import socket
+
+    from dodaios.ui.web.launcher import _port_answers
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        assert _port_answers("127.0.0.1", port) is True
+    finally:
+        listener.close()
+    assert _port_answers("127.0.0.1", port) is False
