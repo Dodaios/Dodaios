@@ -1181,10 +1181,7 @@ class BackendBoot:
         try:
             await server.start(start_serving=False)
             _db_mark("server_start")
-            startup_log.mark("services")
-            from dodaios.core.config import DATA_DIR as _data_dir
-
-            startup_log.finish_in_background(_data_dir / "state", kind="desktop")
+            startup_log.services_up("desktop")
             # Carry on the IDE thread turns the turn host kept running.
             from dodaios.ui.web.agent_chat_routes import schedule_turn_reattach
 

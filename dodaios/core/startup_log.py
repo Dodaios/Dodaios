@@ -25,6 +25,7 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 FILE_NAME = "startup_times.jsonl"
@@ -101,6 +102,16 @@ def finish_in_background(folder: Path, *, kind: str) -> None:
     threading.Thread(
         target=finish, args=(folder,), kwargs={"kind": kind}, name="startup-times", daemon=True
     ).start()
+
+
+def services_up(kind: str, profile_mark: Callable[[str], None] | None = None) -> None:
+    """The background services are up: mark it and write this start's row."""
+    if profile_mark is not None:
+        profile_mark("server_start_total")
+    from dodaios.core.config import DATA_DIR
+
+    mark("services")
+    finish_in_background(DATA_DIR / "state", kind=kind)
 
 
 def _reset_for_tests() -> None:

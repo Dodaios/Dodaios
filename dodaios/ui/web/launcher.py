@@ -24,8 +24,8 @@ import signal
 import sys
 import threading
 import time
-from typing import Any
 
+from dodaios.core import startup_log
 from dodaios.core.branding import PRODUCT_NAME as APP_DISPLAY_NAME
 from dodaios.core.process_utils import (
     drop_inherited_electron_node_mode,
@@ -395,16 +395,6 @@ def _fast_vite_dev_url(force_dev: bool) -> str | None:
             if isinstance(value, str) and value:
                 vite_url = value
     return vite_url if force_dev or configured_dev else None
-
-
-def _services_up(profile_mark: Any) -> None:
-    """The background services are up: write down how long this start took."""
-    profile_mark("server_start_total")
-    from dodaios.core import startup_log
-    from dodaios.core.config import DATA_DIR
-
-    startup_log.mark("services")
-    startup_log.finish_in_background(DATA_DIR / "state", kind="headless")
 
 
 async def _run_headless(args) -> int:
@@ -882,7 +872,7 @@ async def _run_headless(args) -> int:
     _lx_mark("mcp_registry_and_wiring")
 
     await server.start(start_serving=False)
-    _services_up(_lx_mark)
+    startup_log.services_up("headless", _lx_mark)
     # Reattach to coding agents that kept running while the app was closed,
     # and reopen the Agentic IDE workspaces in their layout.
     from dodaios.agentic_ide.session import schedule_boot_restore
@@ -2058,8 +2048,6 @@ def _desktop_backend_main(
             return
         if bootstrap_bound is not None:
             bootstrap_bound.set()
-        from dodaios.core import startup_log
-
         startup_log.mark("serving")
         if os.environ.get("JARVIS_BOOT_PROFILE") == "1" and _BOOT_PROFILE_T0 is not None:
             ms = (time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0
@@ -2264,8 +2252,6 @@ def _main(argv: list[str] | None = None) -> int:
         global _BOOT_PROFILE_T0
         _BOOT_PROFILE_T0 = time.perf_counter()
     # Every start writes down how long it took (startup_log): a clock read here.
-    from dodaios.core import startup_log
-
     startup_log.begin()
 
     _m_last = time.perf_counter()
