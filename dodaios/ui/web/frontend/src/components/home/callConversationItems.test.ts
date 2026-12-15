@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { THINKING_ITEM_ID, selectCallConversation, visibleCallSteps, type CallItem } from "@/components/home/callConversation";
+import { THINKING_ITEM_ID, selectCallConversation, visibleCallSteps, type CallItem } from "@/components/home/callConversationItems";
 import type { TranscriptLine } from "@/lib/homeTranscript";
 import type { ThinkingStep } from "@/lib/thinkingSteps";
 
