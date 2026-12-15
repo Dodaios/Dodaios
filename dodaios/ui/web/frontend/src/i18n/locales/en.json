@@ -13113,6 +13113,14 @@
     "err_store_failed": "The keys could not be stored on this computer."
   },
   "draft_card": {
+    "copy": {
+      "preview": "Draft",
+      "title": "Copy title",
+      "subject": "Copy subject",
+      "text": "Copy text",
+      "details": "Copy details",
+      "copied": "Copied"
+    },
     "kind": {
       "mail": "Email",
       "message": "Message",

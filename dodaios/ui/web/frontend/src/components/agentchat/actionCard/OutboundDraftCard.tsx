@@ -24,6 +24,7 @@ import type { ApprovalState, DraftState, ToolBlock } from "../reduce";
 import type { ApprovalCardInfo, ApprovalEdits, ApprovalPreview, OutboundCheck, PreviewClass, PreviewField } from "./approvalInfo";
 import type { ApprovalDecide } from "./ApprovalActionCard";
 import { ApprovalPreviewView, EditedSummary } from "./ApprovalPreviewView";
+import { DraftCopyActions } from "./DraftCopyActions";
 import { claimKeyboardTarget, TARGET_PRIORITY } from "./keyboardTarget";
 import "./OutboundDraftCard.css";
 
@@ -45,10 +46,8 @@ interface DraftCardData {
 
 /**
  * Inline editable outbound draft card for both live tool approvals and
- * standalone `jarvis-draft` cards. Every communication field (sender, To, Cc,
- * Bcc, subject, reply quote, body) is directly editable in place; Discard
- * cancels without sending, Send executes with the edited values, and Mail
- * drafts offer "Save as draft" in the split button dropdown.
+ * standalone `jarvis-draft` cards. Local drafts share the editor but never
+ * receive a submit handler or register approval shortcuts.
  */
 export const OutboundDraftCard = memo(function OutboundDraftCard({
   approval,
@@ -56,6 +55,7 @@ export const OutboundDraftCard = memo(function OutboundDraftCard({
   block,
   onDecide,
   standalone,
+  copyOnly,
   onResolveDraft,
 }: {
   approval?: ApprovalState;
@@ -63,9 +63,15 @@ export const OutboundDraftCard = memo(function OutboundDraftCard({
   block?: ToolBlock;
   onDecide?: ApprovalDecide;
   standalone?: DraftState;
+  /** IDE timelines can also display historical drafts without a capability flag. */
+  copyOnly?: boolean;
   onResolveDraft?: (draftId: string, action: DraftAction, edits?: Record<string, string>) => Promise<DraftResolveResponse>;
 }) {
-  const activeSessionId = useAgentChat((s) => s.activeSessionId);
+  const surface = useAgentChat((s) => s.surface);
+  const local = Boolean(standalone && (
+    copyOnly || standalone.copyOnly || surface === "agent" || surface === "side"
+  ));
+  const activeSessionId = useAgentChat((s) => local ? null : s.activeSessionId);
   const ingest = useAgentChat((s) => s.ingest);
   const data: DraftCardData | null = useMemo(() => {
     if (standalone) {
@@ -138,7 +144,7 @@ export const OutboundDraftCard = memo(function OutboundDraftCard({
     }
   };
 
-  return <OpenDraftCard key={data.id} data={data} canAct={canAct} onSubmit={submit} />;
+  return <OpenDraftCard key={data.id} data={data} canAct={canAct} onSubmit={local ? undefined : submit} />;
 });
 
 function extractOutputUrl(output: string | null | undefined): string | undefined {
@@ -267,7 +273,7 @@ function OpenDraftCard({
 }: {
   data: DraftCardData;
   canAct: boolean;
-  onSubmit: (action: DraftAction, edits: Record<string, string>) => Promise<void>;
+  onSubmit?: (action: DraftAction, edits: Record<string, string>) => Promise<void>;
 }) {
   const t = useT();
   const { preview } = data;
@@ -307,7 +313,7 @@ function OpenDraftCard({
   };
 
   const run = async (action: DraftAction) => {
-    if (!canAct || pending) return;
+    if (!onSubmit || !canAct || pending) return;
     setMenuOpen(false);
     setPending(action);
     setError(null);
@@ -322,19 +328,20 @@ function OpenDraftCard({
     }
   };
 
+  const canSubmit = Boolean(onSubmit) && canAct;
   const escapeRef = useRef<() => void>(() => {});
   escapeRef.current = () => {
     if (menuOpen) setMenuOpen(false);
     else void run("discard");
   };
   useEffect(() => {
-    if (!canAct) return;
+    if (!canSubmit) return;
     return claimKeyboardTarget({
       priority: TARGET_PRIORITY.approval,
       element: () => rootRef.current,
       onEscape: () => escapeRef.current(),
     });
-  }, [canAct]);
+  }, [canSubmit]);
 
   const onBodyKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -343,8 +350,8 @@ function OpenDraftCard({
     }
   };
 
-  const disabled = !canAct || pending !== null;
-  const senders = draft?.senders ?? [];
+  const disabled = Boolean(onSubmit) && (!canAct || pending !== null);
+  const senders = onSubmit ? draft?.senders ?? [] : [];
   const hasFrom = Boolean(fieldByKey(preview, "from") || senders.length > 0);
   const toField = fieldByKey(preview, "to") ?? fieldByKey(preview, "attendees");
   const ccField = fieldByKey(preview, "cc");
@@ -370,42 +377,35 @@ function OpenDraftCard({
   );
 
   const label = headerLabel(preview, t);
+  const headingKey = preview.cls === "mail" ? "subject"
+    : preview.cls === "calendar" || (preview.cls === "social" && fieldByKey(preview, "title")) ? "title" : null;
+  const Heading = onSubmit ? "input" : "textarea";
   const canSaveDraft = Boolean(draft?.canSaveDraft);
   const sendLabel = primaryActionLabel(preview.cls, t);
 
   return <div className="draft-card-wrap" data-testid={data.testIdOpen} data-card-ref={data.id} data-draft-class={preview.cls}>
-    <div ref={rootRef} role="group" aria-label={label} aria-busy={pending !== null || undefined} className="draft-card" data-testid="outbound-draft">
+    <div ref={rootRef} role="group" aria-label={label} aria-busy={pending !== null || undefined} className="draft-card" data-copy-only={!onSubmit || undefined} data-testid="outbound-draft">
       {/* Header */}
       <div className="draft-card-head">
         <span className="draft-card-head-icon">{kindIcon(preview.cls)}</span>
         <span className="draft-card-head-label">{label}</span>
+        {!onSubmit && <span className="draft-card-head-badge">{t("draft_card.copy.preview")}</span>}
         {data.deferred ? <span className="draft-card-head-badge">{t("action_card.preview.deferred")}</span> : null}
       </div>
 
       {/* Subject / Title headline */}
-      {preview.cls === "mail" ? (
-        <input
-          type="text"
+      {headingKey && (
+        <Heading
+          rows={onSubmit ? undefined : 2}
           className="draft-card-subject"
-          aria-label={t("action_card.preview.field.subject")}
-          placeholder={t("draft_card.placeholder.subject")}
-          value={values.subject ?? ""}
+          aria-label={t(`action_card.preview.field.${headingKey}`)}
+          placeholder={t(`draft_card.placeholder.${headingKey}`)}
+          value={values[headingKey] ?? ""}
           disabled={disabled}
-          onChange={(e) => setField("subject", e.target.value)}
-          data-testid="draft-field-subject"
+          onChange={(e) => setField(headingKey, e.target.value)}
+          data-testid={`draft-field-${headingKey}`}
         />
-      ) : preview.cls === "calendar" || (preview.cls === "social" && fieldByKey(preview, "title")) ? (
-        <input
-          type="text"
-          className="draft-card-subject"
-          aria-label={t("action_card.preview.field.title")}
-          placeholder={t("draft_card.placeholder.title")}
-          value={values.title ?? ""}
-          disabled={disabled}
-          onChange={(e) => setField("title", e.target.value)}
-          data-testid="draft-field-title"
-        />
-      ) : null}
+      )}
 
       {/* Metadata rows */}
       <div className="draft-card-meta">
@@ -627,7 +627,7 @@ function OpenDraftCard({
             value={bodyText}
             disabled={disabled}
             onChange={(e) => setField(bodyKey, e.target.value)}
-            onKeyDown={onBodyKeyDown}
+            onKeyDown={onSubmit ? onBodyKeyDown : undefined}
             data-testid={`draft-field-${bodyKey}`}
           />
         </div>
@@ -678,7 +678,7 @@ function OpenDraftCard({
               type="button"
               className="draft-card-reset"
               disabled={disabled}
-              onClick={() => setValues(initial)}
+              onClick={() => { setError(null); setValues(initial); }}
               title={t("action_card.preview.reset_field")}
               data-testid="draft-reset"
             >
@@ -688,7 +688,9 @@ function OpenDraftCard({
           ) : null}
         </div>
 
-        <div className="draft-card-actions">
+        {!onSubmit ? (
+          <DraftCopyActions kind={preview.cls} values={values} body={bodyText} onError={setError} />
+        ) : <div className="draft-card-actions">
           <button
             type="button"
             className="draft-card-discard"
@@ -751,7 +753,7 @@ function OpenDraftCard({
               </div>
             ) : null}
           </div>
-        </div>
+        </div>}
       </div>
     </div>
   </div>;

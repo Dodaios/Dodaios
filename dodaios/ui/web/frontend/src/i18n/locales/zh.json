@@ -13113,6 +13113,14 @@
     "err_store_failed": "无法在这台电脑上保存密钥。"
   },
   "draft_card": {
+    "copy": {
+      "preview": "草稿",
+      "title": "复制标题",
+      "subject": "复制主题",
+      "text": "复制正文",
+      "details": "复制详情",
+      "copied": "已复制"
+    },
     "kind": {
       "mail": "邮件",
       "message": "消息",
