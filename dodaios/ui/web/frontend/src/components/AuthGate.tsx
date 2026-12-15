@@ -28,6 +28,8 @@ interface AuthGateProps {
   children: ReactNode;
   /** No boot splash while checking (the appshot editor window). */
   quiet?: boolean;
+  /** Fetch visible static assets while waiting for a cold server. */
+  onSlowCheck?: () => void;
 }
 
 async function createSession(body: { control_key: string } | { session_token: string }) {
@@ -60,7 +62,7 @@ function waitForInjectedToken(): Promise<string> {
   });
 }
 
-export function AuthGate({ children, quiet = false }: AuthGateProps) {
+export function AuthGate({ children, quiet = false, onSlowCheck }: AuthGateProps) {
   const t = useT();
   const started = useRef(false);
   // The HTML splash starts the reveal before React loads. Continue that same
@@ -199,6 +201,14 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
       setState("locked");
     })();
   }, []);
+
+  // Give /api/config the first connection. On a warm server the views load
+  // their own chunks before this timer fires, with no speculative traffic.
+  useEffect(() => {
+    if (state !== "checking" || !onSlowCheck) return;
+    const timer = window.setTimeout(onSlowCheck, 80);
+    return () => window.clearTimeout(timer);
+  }, [state, onSlowCheck]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

@@ -1248,6 +1248,7 @@
     "delivery_failed": "Failed",
     "placeholder": "Ask anything…",
     "placeholder_jarvis": "Ask anything, @ to mention, / for actions",
+    "suggestion_hint": "Press →",
     "memories_used_one": "1 memory used",
     "memories_used_many": "{n} memories used",
     "memories_used_none": "No memories used",
