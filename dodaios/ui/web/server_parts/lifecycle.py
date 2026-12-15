@@ -269,6 +269,11 @@ class LifecycleMixin(_HostBase):
                     "DocRegistry watcher start failed — no hot-reload"
                 )
 
+        # Where the provider-health sweep is kept across a restart (health_seed).
+        from dodaios.core.config import DATA_DIR
+
+        self.app.state.provider_health_seed_dir = DATA_DIR / "cache"
+
         # These owners must settle before shutdown closes their registries.
         self._schedule_registry_bootstraps()
         lazy_mgr = getattr(self, "_lazy_route_manager", None)

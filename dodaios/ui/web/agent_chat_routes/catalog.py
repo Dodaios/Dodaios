@@ -27,6 +27,7 @@ from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
 from dodaios.core.swr_cache import SwrCache
 from dodaios.ui.web import agent_chat_routes as _r
+from dodaios.ui.web.agent_chat_routes import health_seed
 from dodaios.ui.web.agent_chat_routes.models import (
     ProviderHealthResponse,
     ProviderHealthRow,
@@ -535,6 +536,51 @@ async def _one_provider_health(cfg: Any, provider_id: str, *, surface: str) -> P
     )
 
 
+#: This run's own sweeps that follow a seeded answer; held so they are not collected.
+_RESWEEPS: set[asyncio.Task[None]] = set()
+
+
+async def _sweep_provider_health(cfg: Any, surface: str) -> list[ProviderHealthRow]:
+    """One row per provider of ``surface``; a check past the ceiling is ``unknown``."""
+    ids = [row.id for row in rows_for(surface)]
+    tasks = {
+        pid: asyncio.create_task(_r._one_provider_health(cfg, pid, surface=surface)) for pid in ids
+    }
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*tasks.values(), return_exceptions=True), timeout=_r._HEALTH_SWEEP_S
+        )
+    except TimeoutError:
+        _r.log.info("agent chat: provider health sweep hit its %.0fs ceiling", _r._HEALTH_SWEEP_S)
+    rows: list[ProviderHealthRow] = []
+    for pid, task in tasks.items():
+        if task.done() and not task.cancelled():
+            exc = task.exception()
+            if exc is None:
+                rows.append(task.result())
+                continue
+        task.cancel()
+        rows.append(
+            ProviderHealthRow(
+                provider=pid, status="unknown", reason="timeout", detail="No answer in time"
+            )
+        )
+    return rows
+
+
+async def _sweep_after_start(cfg: Any, surface: str, seed_dir: Path) -> None:
+    """Replace a seeded answer with this run's own, once the start is over."""
+    await asyncio.sleep(health_seed.RESWEEP_AFTER_S)
+    from dodaios.brain.provider_health_ledger import ledger_version
+    from dodaios.core.config import secret_generation
+
+    rows = await _sweep_provider_health(cfg, surface)
+    _r._health_cache[surface] = (time.monotonic(), (ledger_version(), secret_generation()), rows)
+    await asyncio.to_thread(
+        health_seed.save, seed_dir, surface, [row.model_dump() for row in rows]
+    )
+
+
 @router.get("/provider-health")
 async def get_provider_health(
     request: Request, surface: SurfaceName = "agent", refresh: bool = False
@@ -574,28 +620,24 @@ async def get_provider_health(
     from dodaios.ui.web.provider_routes import _resolve_cfg
 
     cfg = _resolve_cfg(request)
-    ids = [row.id for row in rows_for(surface)]
-    tasks = {
-        pid: asyncio.create_task(_r._one_provider_health(cfg, pid, surface=surface)) for pid in ids
-    }
-    try:
-        await asyncio.wait_for(
-            asyncio.gather(*tasks.values(), return_exceptions=True), timeout=_r._HEALTH_SWEEP_S
-        )
-    except TimeoutError:
-        _r.log.info("agent chat: provider health sweep hit its %.0fs ceiling", _r._HEALTH_SWEEP_S)
-    rows: list[ProviderHealthRow] = []
-    for pid, task in tasks.items():
-        if task.done() and not task.cancelled():
-            exc = task.exception()
-            if exc is None:
-                rows.append(task.result())
-                continue
-        task.cancel()
-        rows.append(
-            ProviderHealthRow(
-                provider=pid, status="unknown", reason="timeout", detail="No answer in time"
+    seed_dir = getattr(request.app.state, "provider_health_seed_dir", None)
+    if seed_dir is not None and not refresh and surface not in _r._health_seeded:
+        # The first read after a start: last run's rows now, this run's sweep later.
+        _r._health_seeded.add(surface)
+        saved = health_seed.load(Path(seed_dir), surface, [row.id for row in rows_for(surface)])
+        if saved is not None:
+            seeded = [ProviderHealthRow(**row) for row in saved]
+            _r._health_cache[surface] = (now, version, seeded)
+            task = asyncio.get_running_loop().create_task(
+                _sweep_after_start(cfg, surface, Path(seed_dir)), name="provider-health-resweep"
             )
-        )
+            _RESWEEPS.add(task)
+            task.add_done_callback(_RESWEEPS.discard)
+            return ProviderHealthResponse(providers=seeded, checked_at=now, cached=True)
+    rows = await _sweep_provider_health(cfg, surface)
     _r._health_cache[surface] = (now, version, rows)
+    if seed_dir is not None:
+        await asyncio.to_thread(
+            health_seed.save, Path(seed_dir), surface, [row.model_dump() for row in rows]
+        )
     return ProviderHealthResponse(providers=rows, checked_at=now, cached=False)

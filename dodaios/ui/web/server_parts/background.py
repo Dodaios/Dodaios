@@ -31,6 +31,13 @@ def _follow_main_saved() -> bool:
         return False
 
 
+def _follow_main_restart_gap_s() -> float:
+    """``[agentic_ide] follow_main_restart_gap_minutes`` as saved now, in seconds."""
+    from dodaios.core.config import load_config
+
+    return float(getattr(load_config().agentic_ide, "follow_main_restart_gap_minutes", 0.0)) * 60.0
+
+
 if TYPE_CHECKING:
     from dodaios.ui.web.server_parts._host_state import WebServerHostState as _HostBase
 else:
@@ -152,6 +159,7 @@ class BackgroundServicesMixin(_HostBase):
                     enabled=enabled,
                     idle=self._nothing_a_restart_would_end,
                     restart=self._restart_app,
+                    restart_gap_s=_follow_main_restart_gap_s,
                 )
             except Exception as exc:  # noqa: BLE001 -- following main is a convenience, never a boot blocker
                 logger.opt(exception=exc).warning("Follow main did not start.")

@@ -2606,6 +2606,18 @@ class AgenticIdeConfig(BaseModel):
         ),
     )
 
+    follow_main_restart_gap_minutes: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=1440.0,
+        description=(
+            "With follow_main on: how long the app runs at least before it restarts "
+            "itself for new Python code. Merges that land meanwhile are fetched and "
+            "their frontend is built as always; one restart then loads them all. "
+            "0 restarts as soon as nothing would be lost."
+        ),
+    )
+
     pane_notifications: bool = Field(
         default=True,
         description=(
