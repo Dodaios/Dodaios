@@ -635,6 +635,12 @@ class Take:
                 from dodaios.dictation.recognition_io import run_recognizer_setup
 
                 await run_recognizer_setup(loader)
+                # Another press may own the one cold spawn. Its warm_up()
+                # returns immediately for later callers and exposes only a
+                # loading flag. Do not occupy a worker while it finishes.
+                if self._only_local():
+                    while getattr(provider, "is_loading", False) is True:  # noqa: ASYNC110
+                        await asyncio.sleep(0.05)
             except Exception as exc:  # noqa: BLE001 - the first piece reports it properly
                 log.debug("dictation recognizer warm-up failed: %s", exc)
 
@@ -643,8 +649,33 @@ class Take:
         except RuntimeError:  # no running loop: the first piece loads the model
             return
         self._warm_task = task
+        if self._only_local() and self._on_partial is not None:
+            task.add_done_callback(self._preview_after_warmup)
 
     _warm_task: asyncio.Task[None] | None = None
+
+    def _only_local(self) -> bool:
+        return len(self._recognizers) == 1 and self._recognizers[0].on_device
+
+    def _preview_after_warmup(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and not self._closed and self._audio:
+            self._update_preview()
+
+    def _waiting_for_local(self) -> bool:
+        return self._only_local() and self._warm_task is not None and not self._warm_task.done()
+
+    def _timeout_reason(self) -> str:
+        return "engine_busy" if self._waiting_for_local() else "unavailable"
+
+    async def _read_when_ready(
+        self, recognizer: Recognizer, clip: bytes, language: str
+    ) -> Any:
+        # A cold start can outlast the entire recording. The normal call
+        # timeout covers both waiting and decoding. Keep fast failover when
+        # another recognizer can take this piece.
+        if self._waiting_for_local() and self._warm_task is not None:
+            await asyncio.shield(self._warm_task)
+        return await _transcribe(recognizer.provider, clip, language)
 
     def feed(self, pcm: bytes) -> None:
         """Add 16 kHz mono int16 audio from the microphone."""
@@ -666,6 +697,8 @@ class Take:
         self._update_preview()
 
     def _update_preview(self) -> None:
+        if self._waiting_for_local():
+            return
         try:
             self._maybe_read_ahead()
         except Exception:  # noqa: BLE001 - reading ahead is a help, never a gate
@@ -1235,7 +1268,7 @@ class Take:
             self._reading = recognizer
             try:
                 transcript = await asyncio.wait_for(
-                    _transcribe(recognizer.provider, clip, language), timeout=limit
+                    self._read_when_ready(recognizer, clip, language), timeout=limit
                 )
             except asyncio.CancelledError:
                 raise
@@ -1248,7 +1281,7 @@ class Take:
                     return
                 timed_out = True
                 self._timed_out.add(recognizer.id)
-                reason = "unavailable"
+                reason = self._timeout_reason()
                 detail = (
                     f"{recognizer.id} did not answer within {limit:.0f}s "
                     f"for {clip_s:.1f}s of audio"
