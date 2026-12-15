@@ -42,6 +42,9 @@ const BrowserTab = panelModule(async () => ({
 const AgentsOverview = panelModule(async () => ({
   default: (await import("./AgentsOverview")).AgentsOverview,
 }));
+const ChangesPanel = panelModule(async () => ({
+  default: (await import("./explorer/ChangesPanel")).ChangesPanel,
+}));
 const ExplorerPanel = panelModule<{ view: ExplorerView }>(async () => ({
   default: (await import("./explorer/ExplorerPanel")).ExplorerPanel,
 }));
@@ -128,10 +131,10 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.changes",
     shortcut: "C",
     icon: FileDiff,
-    preload: ExplorerPanel.preload,
+    preload: ChangesPanel.preload,
     render: () => (
       <Suspense fallback={<PanelLoading />}>
-        <ExplorerPanel view="changes" />
+        <ChangesPanel />
       </Suspense>
     ),
   },

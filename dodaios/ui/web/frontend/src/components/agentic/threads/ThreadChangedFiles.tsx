@@ -1,7 +1,8 @@
 import { createContext, useContext, useMemo, useState } from "react";
-import { PanelRight } from "lucide-react";
+import { FileDiff, PanelRight } from "lucide-react";
 import type { TurnItem } from "@/components/agentchat/reduce";
-import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
+import { editedFiles } from "./threadOverviewModel";
+import { openTurnReview } from "./turnReview";
 import { plural } from "@/components/agentchat/traceEntries";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -13,23 +14,6 @@ import { prefetchSideFile } from "@/components/agentic/editor/filePrefetch";
 import { DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { projectPath, splitPath } from "./threadPaths";
-
-/** Every file the turn's edits touched, with the size of the change. */
-function changedFiles(turn: TurnItem): { path: string; added: number; removed: number; files: DiffFile[] }[] {
-  const byPath = new Map<string, { path: string; added: number; removed: number; files: DiffFile[] }>();
-  for (const block of turn.blocks) {
-    if (block.kind !== "tool" || block.isError || block.output === null) continue;
-    for (const file of toolDiff(block.name, block.input, block.output) ?? []) {
-      if (!file.path) continue;
-      const row = byPath.get(file.path) ?? { path: file.path, added: 0, removed: 0, files: [] };
-      row.added += file.added;
-      row.removed += file.removed;
-      row.files.push(file);
-      byPath.set(file.path, row);
-    }
-  }
-  return [...byPath.values()];
-}
 
 /** The thread's project folder, so changed files read relative to it. */
 export const ThreadFolder = createContext("");
@@ -53,7 +37,7 @@ function ChangeCount({ added, removed, className }: { added: number; removed: nu
  * open, and "Show less" folds them again. A row opens to its own diff, and
  * the button beside its counts opens the file in the side panel.
  */
-export function ChangedFiles({ turn }: { turn: TurnItem }) {
+export function ChangedFiles({ turn, sessionId }: { turn: TurnItem; sessionId?: string | null }) {
   const t = useT();
   const lang = t("trace_report.locale");
   const root = useContext(ThreadFolder);
@@ -61,7 +45,7 @@ export function ChangedFiles({ turn }: { turn: TurnItem }) {
   const activeWorkspace = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const workspaceId = panelWorkspace?.id ?? activeWorkspace;
   const workspacePath = panelWorkspace?.path ?? null;
-  const rows = useMemo(() => changedFiles(turn), [turn]);
+  const rows = useMemo(() => editedFiles([turn]), [turn]);
   const [openPaths, setOpenPaths] = useState<ReadonlySet<string>>(() => new Set());
   const [expanded, setExpanded] = useState(false);
   if (rows.length === 0) return null;
@@ -85,7 +69,13 @@ export function ChangedFiles({ turn }: { turn: TurnItem }) {
   };
   const title = fill(t(`thread_turn.files_changed_${plural(lang, rows.length)}`), { count: rows.length });
   return <section aria-label={t("thread_turn.changed_files")} data-testid="thread-changed-files" className="overflow-hidden rounded-xl border border-border bg-card text-sm">
-    <div className="border-b border-border px-4 py-3 text-foreground">{title}</div>
+    <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2 text-foreground">
+      <span>{title}</span>
+      <button type="button" data-testid="thread-review-turn" onClick={() => openTurnReview(turn, root, sessionId)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2 py-1 text-xs font-medium hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring">
+        <FileDiff className="h-3.5 w-3.5" aria-hidden />{t("ide_threads.header.review_changes")}
+      </button>
+    </div>
     <ul className="pt-1">
       {shown.map((row, index) => {
         const { folder, name } = named[index];

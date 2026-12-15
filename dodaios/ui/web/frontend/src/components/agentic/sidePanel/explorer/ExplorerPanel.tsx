@@ -122,7 +122,7 @@ function topLevel(paths: string[]): string[] {
   return paths.filter((path) => !paths.some((other) => other !== path && isUnder(path, other)));
 }
 
-function useWorkspaceChanges(workspaceId: string | null, root: string) {
+export function useWorkspaceChanges(workspaceId: string | null, root: string) {
   const [changes, setChanges] = useState<WorkspaceChanges | null>(() =>
     workspaceId ? changeReads.peek(workspaceId, root) ?? null : null,
   );
