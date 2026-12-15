@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from dodaios.agent_chat.handoff_workspace import Refused, Workspace, git, safe_name, sensitive
+from dodaios.agent_chat.handoff_workspace import Refused, Workspace, git, reviewed_patch
 from dodaios.agent_chat.remote_cli_detached import start_detached_script, worker_script
 from dodaios.computers import remote_os, ssh
 from dodaios.computers.service import ComputerError, get_service
@@ -134,14 +134,9 @@ async def inspect(computer: str, job_id: str, *, patch: bool = False) -> dict[st
     if result.exit_status != 0:
         raise Refused("missing")
     if patch:
-        if result.truncated or len(result.stdout.encode()) > 524288:
+        if result.truncated:
             raise Refused("size")
-        if sensitive(result.stdout) or any(
-            not safe_name(name)
-            for name in re.findall(r"^\+\+\+ b/(.+)$", result.stdout, re.MULTILINE)
-        ):
-            raise Refused("unsafe")
-        return {"patch": result.stdout}
+        return reviewed_patch(result.stdout)
     first, _, output = result.stdout.partition("\n")
     status = first.strip()
     if status == "running":

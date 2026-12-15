@@ -103,6 +103,17 @@ def safe_name(name: str) -> bool:
     )
 
 
+def reviewed_patch(text: str) -> dict[str, str]:
+    if len(text.encode()) > 524288:
+        raise Refused("size")
+    if sensitive(text) or any(
+        not safe_name(name)
+        for name in re.findall(r"^(?:\+\+\+ b/|--- a/)(.+)$", text, re.MULTILINE)
+    ):
+        raise Refused("unsafe")
+    return {"patch": text}
+
+
 @dataclass
 class Workspace:
     head: str

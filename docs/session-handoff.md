@@ -68,7 +68,9 @@ the result and can display a text patch after exit. Large or sensitive results
 stay on the destination. The read path cannot launch another worker. Cloud jobs
 remain accessible through the provider account even while the source is offline.
 
-Save the result before resuming here. No remote patch is automatically applied.
+Save the result before resuming here. For a finished cloud task, use **Review
+changes** when the provider exposes a patch, or review the result in the portal.
+No remote patch is automatically applied.
 Review changes against the original snapshot, especially if local files have
 changed. The destination keeps its own files until you remove them. If a target
 is unreachable or an agent fails, check sign-in, permissions and the actual

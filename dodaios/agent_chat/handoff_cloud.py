@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from dodaios.agent_chat import runner_cli as cli
-from dodaios.agent_chat.handoff_workspace import Refused, Workspace
+from dodaios.agent_chat.handoff_workspace import Refused, Workspace, reviewed_patch
 from dodaios.agent_chat.runner_cli import cloud, cloud_history
 from dodaios.core.redact import redact_secrets
 
@@ -174,3 +174,15 @@ async def inspect(job: dict[str, Any], account_id: str) -> dict[str, Any]:
         )
         return {"phase": phase, "answer": redact_secrets(answer[-16000:])}
     return {"phase": "unknown"}
+
+
+async def result_patch(job: dict[str, Any]) -> dict[str, str]:
+    """Keep cloud edits in the review surface, never apply them to the live checkout."""
+    from dodaios.agent_chat.runner_cli import cloud_runner
+
+    with cli.cli_catalog_scope(account_id=job["account"], exact_account=True):
+        env = await asyncio.to_thread(cli._account_env, "codex")
+        details = await asyncio.to_thread(cloud_runner._cloud_details, job["remote"], env)
+    if not details or details.state != "ready" or not details.diff:
+        raise Refused("unavailable")
+    return reviewed_patch(details.diff)

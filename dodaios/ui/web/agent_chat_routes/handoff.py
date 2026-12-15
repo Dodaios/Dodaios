@@ -45,8 +45,8 @@ async def get_handoff(request: Request, session_id: str) -> dict[str, Any]:
     return current(svc.store, session_id)
 
 
-async def _read_target(session: Any, body: Action) -> dict[str, Any]:
-    from dodaios.agent_chat import handoff, handoff_computer
+async def _read_target(session: Any, body: Action, job: dict[str, Any]) -> dict[str, Any]:
+    from dodaios.agent_chat import handoff, handoff_cloud, handoff_computer
     from dodaios.agent_chat.handoff_workspace import Refused
 
     choices = await asyncio.to_thread(handoff.destinations, session)
@@ -62,6 +62,15 @@ async def _read_target(session: Any, body: Action) -> dict[str, Any]:
         with runner_cli.cli_catalog_scope(account_id=target["account"], exact_account=True):
             result = await asyncio.to_thread(list_cloud_environments, target["runner"])
         return {"environments": result["environments"]}
+    if body.action == "patch" and target["mode"] == "environment":
+        if (
+            job.get("id") != body.id
+            or job["target"] != body.target
+            or job["phase"] != "done"
+            or not job.get("remote")
+        ):
+            raise Refused("missing")
+        return await handoff_cloud.result_patch(job)
     if not target.get("available", True) or target["mode"] != "computer":
         raise Refused("offline")
     return await handoff_computer.inspect(target["computer"], body.id, patch=body.action == "patch")
@@ -114,7 +123,7 @@ async def post_handoff(request: Request, session_id: str, body: Action) -> dict[
                 "text": await asyncio.to_thread(handoff.context, store, sid),
             }
         if body.action in {"read", "patch", "environments"}:
-            return await _read_target(session, body)
+            return await _read_target(session, body, job)
         if body.action == "release":
             if not body.confirm:
                 raise Refused("permissions")

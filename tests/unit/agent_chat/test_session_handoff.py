@@ -293,6 +293,14 @@ def test_cloud_requires_independent_marker(
     assert client.post(path, json=check).json()["phase"] == "running"
     history[-1].status = "done"
     assert client.post(path, json=check).json()["phase"] == "done"
+    if runner == "codex-cli":
+        query = {"action": "patch", "id": body["id"], "target": runner}
+        details = SimpleNamespace(state="ready", diff="+++ b/file.txt\n+reviewed")
+        monkeypatch.setattr(cloud_runner, "_cloud_details", lambda *args: details)
+        assert client.post(path, json=query).json() == {"patch": details.diff}
+        details.diff = "+++ b/.env\n+private"
+        assert client.post(path, json=query).json()["detail"] == "unsafe"
+        assert client.post(path, json={**query, "id": "f" * 32}).status_code == 409
     assert len(calls) == 1
 
 

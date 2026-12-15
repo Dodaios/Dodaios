@@ -234,7 +234,8 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
               </div>
             </>}
             {result.answer && <pre className={details}>{result.answer}</pre>}
-            {(job?.mode ?? dest?.mode) === "computer" && ["done", "failed"].includes(result.phase) &&
+            {((job?.mode ?? dest?.mode) === "computer" && ["done", "failed"].includes(result.phase)
+              || (job?.mode === "environment" && result.phase === "done")) &&
               <button className={button} disabled={busy} onClick={() => void run(async () => {
                 const data = await request<{ patch: string }>(sid, { action: "patch", target: job?.target ?? target, id: job?.id ?? search });
                 setPatch(data.patch || word("empty"));
