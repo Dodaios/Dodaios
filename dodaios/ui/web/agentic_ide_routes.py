@@ -77,7 +77,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.agentic_ide import (
@@ -3056,9 +3056,9 @@ def _unwrap_file_uri(value: str) -> str:
 
 
 @router.get("/projects", summary="Projects with open and saved coding workspaces")
-def get_project_workspaces() -> dict:
-    """Return the sidebar hierarchy without starting any coding session."""
-    return workspace_catalog.project_graph(get_registry())
+def get_project_workspaces() -> JSONResponse:
+    """The sidebar tree, starting nothing; ready-made, as FastAPI's encoder cost more."""
+    return JSONResponse(workspace_catalog.project_graph(get_registry()))
 
 
 @router.put("/workspaces/order", summary="Reorder workspace tabs")
