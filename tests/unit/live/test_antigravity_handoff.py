@@ -436,6 +436,23 @@ async def test_the_opening_message_goes_in_as_one_paste_before_voice_starts():
     assert harness.events == ["configure", "admit", "revoke"]
 
 
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_opening_requires_new_activity_even_with_a_coarse_clock(monkeypatch, fresh):
+    from types import SimpleNamespace
+
+    now = 100.0
+    monkeypatch.setattr(handoff, "time", SimpleNamespace(monotonic=lambda: now))
+    screen = handoff._Screen()
+    await screen.output(TID, "\u28fe")
+    waiting = asyncio.create_task(handoff._answered(screen))
+    await asyncio.sleep(0)
+    if fresh:
+        # A reply can arrive in the same Windows clock tick as the opening.
+        await screen.output(TID, "\u28ff")
+    now += handoff._LINE_TIMEOUT + 1
+    assert await asyncio.wait_for(waiting, timeout=2) is fresh
+
+
 async def _prepared(monkeypatch, fake, harness):
     """A client started and told who it is, before anybody calls."""
     monkeypatch.setattr(handoff, "_ANSWERED_QUIET", 0.1)
