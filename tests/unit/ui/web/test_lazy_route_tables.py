@@ -395,3 +395,106 @@ async def test_each_group_imported_ahead_waits_for_the_requests_in_flight(
     # The request imported "chat" itself; the pre-warm did not import it a second time.
     assert order == ["waited", "chat", "waited", "threads", "waited", "files"]
     assert all(group.materialized for group in manager.groups)
+
+
+class _DeadlockError(RuntimeError):
+    """Stands in for importlib's private error of the same name."""
+
+
+def test_route_groups_are_imported_one_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time as _time
+
+    _app, manager = _app_with_groups(monkeypatch, [("nodes", 10), ("outputs", 10), ("society", 10)])
+    importing = 0
+    most_at_once = 0
+    counter = threading.Lock()
+    real = LazyRouterGroup._import_modules
+
+    def slow_import(self: LazyRouterGroup) -> Any:
+        nonlocal importing, most_at_once
+        with counter:
+            importing += 1
+            most_at_once = max(most_at_once, importing)
+        _time.sleep(0.05)
+        try:
+            return real(self)
+        finally:
+            with counter:
+                importing -= 1
+
+    monkeypatch.setattr(LazyRouterGroup, "_import_modules", slow_import)
+    threads = [threading.Thread(target=group._import_once) for group in manager.groups]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert most_at_once == 1, "two route groups were imported at the same time"
+    assert all(group._imported is not None for group in manager.groups)
+
+
+def test_an_import_ended_by_a_lock_cycle_is_run_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lazy_routes.time, "sleep", lambda _seconds: None)
+    _app, manager = _app_with_groups(monkeypatch, [("nodes", 10)])
+    group = manager.groups[0]
+    real = LazyRouterGroup._import_modules
+    attempts: list[str] = []
+
+    def cycle_once(self: LazyRouterGroup) -> Any:
+        attempts.append("import")
+        if len(attempts) == 1:
+            raise _DeadlockError("deadlock detected by _ModuleLock('dodaios.nodes.model')")
+        return real(self)
+
+    monkeypatch.setattr(LazyRouterGroup, "_import_modules", cycle_once)
+
+    loaded = group._import_once()
+
+    assert attempts == ["import", "import"]
+    assert len(loaded) == 1
+    assert not manager.import_lock.locked()
+
+
+def test_a_lock_cycle_that_does_not_end_and_any_other_failure_are_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lazy_routes.time, "sleep", lambda _seconds: None)
+    _app, manager = _app_with_groups(monkeypatch, [("nodes", 10), ("files", 10)])
+    attempts: list[str] = []
+
+    def always_cycle(self: LazyRouterGroup) -> Any:
+        attempts.append(self.spec.name)
+        if self.spec.name == "nodes":
+            raise _DeadlockError("deadlock detected")
+        raise RuntimeError("the module itself is broken")
+
+    monkeypatch.setattr(LazyRouterGroup, "_import_modules", always_cycle)
+
+    with pytest.raises(_DeadlockError):
+        manager.groups[0]._import_once()
+    with pytest.raises(RuntimeError, match="itself is broken"):
+        manager.groups[1]._import_once()
+
+    assert attempts == ["nodes", "nodes", "nodes", "files"]
+    assert not manager.import_lock.locked()
+
+
+def test_a_hook_that_failed_runs_again_with_the_next_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _app, manager = _app_with_groups(monkeypatch, [("nodes", 10)])
+    calls: list[str] = []
+
+    def hook(name: str, server: Any, app: Any) -> None:
+        calls.append(name)
+        if len(calls) == 1:
+            raise _DeadlockError("deadlock detected")
+
+    monkeypatch.setattr(lazy_routes, "_run_group_hook", hook)
+
+    with pytest.raises(_DeadlockError):
+        manager.run_hook("nodes", None, None)
+    manager.run_hook("nodes", None, None)
+    manager.run_hook("nodes", None, None)
+
+    assert calls == ["nodes", "nodes"]

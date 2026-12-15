@@ -56,6 +56,9 @@ def _is_local_models_path(path: str) -> bool:
     return path.startswith("/api/providers/") and "/local-models" in path
 
 
+#: How often a group's import is run when a lock cycle with another thread ended it.
+_IMPORT_ATTEMPTS = 3
+
 #: A request this long after the manager was built still belongs to the first
 #: screen: the window's own start comes between the two.
 _FIRST_SCREEN_WINDOW_S = 20.0
@@ -162,26 +165,49 @@ class LazyRouterGroup(BaseRoute):
         with self._import_lock:
             if self._imported is not None:
                 return self._imported
-            loaded: list[Any] = []
-            if self.spec.on_load is not None:
-                self._manager.run_hook(self.spec.on_load, self._server, self._app)
-            if self.spec.is_mcp_mount:
-                mod = importlib.import_module("dodaios.ui.web.mcp_server_routes")
-                loaded.append(Mount("/api/control/mcp", app=mod.build_mcp_asgi_app()))
-            else:
-                for mod_name, attr in self.spec.modules:
-                    try:
-                        mod = importlib.import_module(mod_name)
-                    except ImportError as exc:
-                        if self.spec.optional:
-                            logger.warning(
-                                "Optional route module {} not available: {}", mod_name, exc
-                            )
-                            continue
-                        raise
-                    loaded.append(getattr(mod, attr))
+            # One group at a time. Two threads importing route modules that
+            # reach each other's packages can each hold a module the other
+            # needs; Python then ends one of the imports with an error, which
+            # reached a window as a failed first-screen read (seen 2026-12-15).
+            with self._manager.import_lock:
+                loaded = self._import_with_retry()
             self._imported = loaded
             return loaded
+
+    def _import_with_retry(self) -> list[Any]:
+        """Import the group; an import ended by a lock cycle with another thread is run again."""
+        for attempt in range(_IMPORT_ATTEMPTS):
+            try:
+                return self._import_modules()
+            except RuntimeError as exc:
+                # Threads outside this manager import too (boot stacks, ambient loops).
+                if type(exc).__name__ != "_DeadlockError" or attempt == _IMPORT_ATTEMPTS - 1:
+                    raise
+                logger.warning(
+                    "Route group {} met another thread's import; importing it again.",
+                    self.spec.name,
+                )
+                time.sleep(0.05 * (attempt + 1))
+        raise AssertionError("unreachable: the loop returns or raises")
+
+    def _import_modules(self) -> list[Any]:
+        loaded: list[Any] = []
+        if self.spec.on_load is not None:
+            self._manager.run_hook(self.spec.on_load, self._server, self._app)
+        if self.spec.is_mcp_mount:
+            mod = importlib.import_module("dodaios.ui.web.mcp_server_routes")
+            loaded.append(Mount("/api/control/mcp", app=mod.build_mcp_asgi_app()))
+        else:
+            for mod_name, attr in self.spec.modules:
+                try:
+                    mod = importlib.import_module(mod_name)
+                except ImportError as exc:
+                    if self.spec.optional:
+                        logger.warning("Optional route module {} not available: {}", mod_name, exc)
+                        continue
+                    raise
+                loaded.append(getattr(mod, attr))
+        return loaded
 
     def _include_loaded(self, loaded: Sequence[Any]) -> list[BaseRoute]:
         """The route entries of this group, included once and not yet published."""
@@ -671,6 +697,8 @@ class LazyRouteManager:
         self._server = server
         self._app = app
         self.attach_lock = threading.Lock()
+        #: Held while a group's modules are imported: one group at a time.
+        self.import_lock = threading.Lock()
         self._hook_lock = threading.Lock()
         self._hooks_done: set[str] = set()
         self.groups: list[LazyRouterGroup] = []
@@ -785,7 +813,15 @@ class LazyRouteManager:
             if name in self._hooks_done:
                 return
             self._hooks_done.add(name)
-        _run_group_hook(name, server, app)
+        ran = False
+        try:
+            _run_group_hook(name, server, app)
+            ran = True
+        finally:
+            if not ran:
+                # Not done after all: the import that runs again must run the hook again.
+                with self._hook_lock:
+                    self._hooks_done.discard(name)
 
     def materialize_all_sync(self) -> None:
         for group in self.groups:

@@ -23,6 +23,7 @@
 // that is a restart of the installed app. `cold` is a first start after an
 // update (empty browser cache). `--profile` copies a seeded root for each run
 // (scripts/bench/seed_desktop_profile.py); without it the profile is empty.
+// Keep the seeded root in place: its project folders are used where they are.
 //
 // Nothing here touches a running app: its own data folder, its own port, its
 // own HOME, voice off. Headless Chromium on this machine is not the desktop
@@ -126,12 +127,17 @@ async function stopBackend(child) {
   if (child.exitCode === null) child.kill("SIGKILL");
 }
 
-function post(port, route) {
+function post(port, route, body = {}) {
+  const payload = Buffer.from(JSON.stringify(body));
   return new Promise((resolve) => {
     const request = http.request(
       {
         host: "127.0.0.1", port, path: route, method: "POST", timeout: 30000,
-        headers: { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json", "Content-Length": 2 },
+        headers: {
+          Origin: `http://127.0.0.1:${port}`,
+          "Content-Type": "application/json",
+          "Content-Length": payload.length,
+        },
       },
       (response) => {
         response.resume();
@@ -143,12 +149,14 @@ function post(port, route) {
       request.destroy();
       resolve(0);
     });
-    request.end("{}");
+    request.end(payload);
   });
 }
 
-// A profile that was never opened shows the set-up dialog over the app. Finish
-// the set-up once per profile, so a start is measured as a person's start is.
+// A profile that was never opened shows the set-up dialog over the app, and a
+// seeded one has project folders nobody connected yet, so the sidebar would
+// list none of its coding threads. Finish the set-up and connect the folders
+// once per profile, so a start is measured as a person's start is.
 async function finishSetUp(root, opts) {
   const port = await freePort();
   const backend = startBackend(root, port, opts.python);
@@ -160,6 +168,15 @@ async function finishSetUp(root, opts) {
     for (const step of ["accept-terms", "acknowledge-wake-word", "complete", "tour-complete"]) {
       const status = await post(port, `/api/onboarding/${step}`);
       if (status !== 200) throw new Error(`Set-up step ${step} answered ${status}`);
+    }
+    // The seeded threads work in the folders they were seeded with, so those
+    // are the ones to connect, not their copies in this run's profile.
+    const seed = path.join(root, "seed.json");
+    const folders = fs.existsSync(seed) ? JSON.parse(fs.readFileSync(seed, "utf8")).projects || [] : [];
+    for (const folder of folders.filter((entry) => fs.existsSync(entry))) {
+      const name = path.basename(folder);
+      const status = await post(port, "/api/chat-library/projects", { path: folder, name });
+      if (status < 200 || status >= 300) throw new Error(`Connecting ${name} answered ${status}`);
     }
   } finally {
     await stopBackend(backend);
