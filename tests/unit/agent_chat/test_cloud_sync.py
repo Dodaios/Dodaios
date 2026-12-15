@@ -43,6 +43,7 @@ def _chat(tmp_path: Path) -> tuple[AgentChatService, str]:
 async def test_open_finished_chat_follows_mobile_and_reopens_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("dodaios.agent_chat.service._claude_cli_installed", lambda: True)
     service, sid = _chat(tmp_path)
     items = [
         _user("a", "start"),
@@ -191,7 +192,8 @@ async def test_durable_thread_read_only(monkeypatch: pytest.MonkeyPatch) -> None
 
     async with serve(server, "127.0.0.1", 0) as listener:
         port = listener.sockets[0].getsockname()[1]
-        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS_URL", f"ws://127.0.0.1:{port}")
+        monkeypatch.delenv("DODAIOS_CODEX_CLOUD_WS_URL", raising=False)
+        monkeypatch.setenv("JARVIS_CODEX_CLOUD_WS_URL", f"ws://127.0.0.1:{port}")
         (prompt,) = await history._read_thread("thread", "test", "")
     assert methods == ["initialize", "initialized", "thread/read"]
     assert prompt.text == "ask" and prompt.status == "done"
