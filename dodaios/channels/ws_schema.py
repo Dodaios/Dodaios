@@ -19,7 +19,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from dodaios.core.events import ActionProposed, Event, VoiceBootStatus
+from dodaios.core.events import (
+    ActionDenied,
+    ActionExecuted,
+    ActionProposed,
+    Event,
+    TerminalCommandExecuted,
+    ToolCallCompleted,
+    ToolCallStarted,
+    VoiceBootStatus,
+)
+from dodaios.core.redact import redact_secrets, redact_value
 from dodaios.safety.command_impact import classify_command
 
 try:
@@ -208,6 +218,34 @@ def _enrich_shell_impact(event: Event, payload: dict[str, Any]) -> None:
         return
 
 
+def _redact_ws_payload(event: Event, payload: dict[str, Any]) -> None:
+    """Mask secrets in tool/command telemetry before it leaves the server."""
+    if isinstance(event, ActionProposed):
+        if "args" in payload:
+            payload["args"] = redact_value(payload["args"], max_str_chars=1024)
+        if isinstance(payload.get("rationale"), str):
+            payload["rationale"] = redact_secrets(payload["rationale"])
+    elif isinstance(event, ActionExecuted):
+        if isinstance(payload.get("error"), str):
+            payload["error"] = redact_secrets(payload["error"])
+        if isinstance(payload.get("output_preview"), str):
+            payload["output_preview"] = redact_secrets(payload["output_preview"])
+    elif isinstance(event, ActionDenied):
+        if isinstance(payload.get("reason"), str):
+            payload["reason"] = redact_secrets(payload["reason"])
+    elif isinstance(event, ToolCallStarted):
+        if isinstance(payload.get("args_preview"), str):
+            payload["args_preview"] = redact_secrets(payload["args_preview"])
+    elif isinstance(event, ToolCallCompleted):
+        if isinstance(payload.get("error"), str):
+            payload["error"] = redact_secrets(payload["error"])
+        if isinstance(payload.get("output_preview"), str):
+            payload["output_preview"] = redact_secrets(payload["output_preview"])
+    elif isinstance(event, TerminalCommandExecuted):
+        if isinstance(payload.get("command"), str):
+            payload["command"] = redact_secrets(payload["command"])
+
+
 def event_to_ws_envelope(event: Event) -> dict[str, Any]:
     """Serializes a bus event into a JSON-able `WSEventEnvelope` dict.
 
@@ -226,6 +264,7 @@ def event_to_ws_envelope(event: Event) -> dict[str, Any]:
     }
 
     _enrich_shell_impact(event, payload)
+    _redact_ws_payload(event, payload)
 
     # The bus also uses ready=True to release boot waiters in degraded mode.
     # A browser's ready flag promises speech is usable, so transport the same

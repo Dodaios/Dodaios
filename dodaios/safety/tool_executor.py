@@ -35,7 +35,7 @@ from dodaios.core.protocols import (
     ToolResult,
     Transcript,
 )
-from dodaios.core.redact import safe_preview
+from dodaios.core.redact import redact_secrets, safe_preview
 from dodaios.trust.expectations import compare as compare_expectation
 from dodaios.trust.expectations import (
     dry_run_args,
@@ -729,6 +729,33 @@ class ToolExecutor:
             return await asyncio.to_thread(self._evaluator.evaluate, tool, args)
         return self._evaluator.evaluate(tool, args)
 
+    async def _publish_cancelled(
+        self,
+        tool_name: str,
+        trace_id: UUID,
+        call_id: str,
+        cancel_token: CancelToken | None = None,
+    ) -> None:
+        """Emit best-effort ActionDenied when an in-flight tool is cancelled."""
+        reason = (
+            f"cancelled: {cancel_token.reason or 'requested'}"
+            if cancel_token is not None and cancel_token.is_cancelled()
+            else "cancelled: task cancelled"
+        )
+        try:
+            await asyncio.shield(
+                self._bus.publish(
+                    ActionDenied(
+                        trace_id=trace_id,
+                        call_id=call_id,
+                        tool_name=tool_name,
+                        reason=redact_secrets(reason),
+                    )
+                )
+            )
+        except BaseException:  # noqa: BLE001 # broad-except: telemetry must not mask cancellation
+            log.debug("Could not publish cancellation event for %s", tool_name, exc_info=True)
+
     async def _execute_gated(
         self,
         tool: Tool,
@@ -1123,6 +1150,9 @@ class ToolExecutor:
             from dodaios.orchestrator.async_tools import run_tool
 
             result = await run_tool(tool, args, ctx)
+        except asyncio.CancelledError:
+            await self._publish_cancelled(tool.name, tid, trail["id"], cancel_token)
+            raise
         except Exception as exc:  # noqa: BLE001
             duration_ms = int((time.perf_counter() - t_start) * 1000)
             await self._bus.publish(ActionExecuted(
@@ -1130,7 +1160,7 @@ class ToolExecutor:
                 tool_name=tool.name,
                 success=False,
                 duration_ms=duration_ms,
-                error=str(exc),
+                error=redact_secrets(str(exc)),
             ))
             return ToolResult(success=False, output=None, error=str(exc))
 
@@ -1147,7 +1177,7 @@ class ToolExecutor:
             tool_name=tool.name,
             success=result.success,
             duration_ms=duration_ms,
-            error=result.error,
+            error=redact_secrets(result.error) if result.error else None,
             output_preview=safe_preview(result.output),
             **self._receipt_fields(result),  # type: ignore[arg-type]
         ))
@@ -1238,14 +1268,18 @@ class ToolExecutor:
         t_start = time.perf_counter()
         try:
             result = await tool.execute(args, ctx)
+        except asyncio.CancelledError:
+            await self._publish_cancelled(tool.name, trace_id, trail["id"])
+            raise
         except Exception as exc:  # noqa: BLE001
             duration_ms = int((time.perf_counter() - t_start) * 1000)
             await self._bus.publish(ActionExecuted(
                 trace_id=trace_id,
+                call_id=trail["id"],
                 tool_name=tool.name,
                 success=False,
                 duration_ms=duration_ms,
-                error=str(exc),
+                error=redact_secrets(str(exc)),
             ))
             failed = ToolResult(success=False, output=None, error=str(exc))
             self._audit(tool, args, trace_id, config_snapshot, failed, trail, t_start)
@@ -1256,10 +1290,11 @@ class ToolExecutor:
         duration_ms = int((time.perf_counter() - t_start) * 1000)
         await self._bus.publish(ActionExecuted(
             trace_id=trace_id,
+            call_id=trail["id"],
             tool_name=tool.name,
             success=result.success,
             duration_ms=duration_ms,
-            error=result.error,
+            error=redact_secrets(result.error) if result.error else None,
             output_preview=safe_preview(result.output),
             **self._receipt_fields(result),  # type: ignore[arg-type]
         ))

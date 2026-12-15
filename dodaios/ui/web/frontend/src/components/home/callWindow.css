@@ -41,6 +41,28 @@
   max-height: min(300px, calc(100vh - 20rem));
 }
 
+/* When the user expands executed command/activity details, grant bounded room
+   so both the redacted detail drawer and the live transcript stay readable
+   without encroaching on the conversation or composer. */
+.call-window[data-activity-expanded="true"] {
+  height: auto;
+  min-height: 240px;
+  max-height: min(440px, 52vh);
+}
+
+.call-status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: currentColor;
+}
+
+.call-status-dot-pulse {
+  animation: call-dot-pulse 1.3s ease-in-out infinite;
+}
+
 .call-accent-ink {
   color: hsl(var(--accent));
 }
@@ -131,9 +153,22 @@
   }
 }
 
+@keyframes call-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .call-window,
-  .call-speaker-bars[data-active="true"] > span {
+  .call-speaker-bars[data-active="true"] > span,
+  .call-status-dot-pulse {
     animation: none;
   }
 }
