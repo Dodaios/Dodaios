@@ -1133,6 +1133,51 @@ describe("DodaiosMessageRow", () => {
     const prose = screen.getByTestId("dodaios-assistant-prose");
     expect(prose.querySelector("strong")?.textContent).toBe("all systems green");
   });
+
+  it("renders a voice call_message coding-agent link as a clickable CodingAgentLink in Dodaios Chat", async () => {
+    const threadId = "0930e642c3744c55bd02a1c3d41c6460";
+    const threadTitle = "Wo kann ich es sehen"; // i18n-allow: concrete desktop repro title
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          found: true,
+          session_id: threadId,
+          code: "0930e6",
+          title: threadTitle,
+          agent: "codex",
+          agent_label: "Codex",
+          provider: "openai-codex",
+          running: true,
+        }),
+      }),
+    );
+
+    const callMessageNotice: NoticeItem = {
+      type: "notice",
+      id: "n-call-link-1",
+      kind: "call_message",
+      text: `Direct link to [${threadTitle}](thread:${threadId}).`,
+      agentName: "Dodaios",
+      agentId: "",
+      status: "",
+      tsMs: 8_000,
+      data: { kind: "call_message" },
+      resolved: "",
+    };
+
+    expect(isSuppressedDodaiosNotice(callMessageNotice)).toBe(false);
+    expect(withoutSuppressedDodaiosNotices([callMessageNotice])).toEqual([callMessageNotice]);
+
+    render(<DodaiosMessageRow item={callMessageNotice} onDecide={vi.fn()} />);
+    const linkBtn = await screen.findByTestId("coding-agent-link");
+    expect(linkBtn.tagName).toBe("BUTTON");
+    expect(linkBtn.textContent).toContain(threadTitle);
+    await waitFor(() => {
+      expect(linkBtn.getAttribute("title")).toContain(threadTitle);
+    });
+  });
 });
 
 describe("SidebarHead Dodaios placement", () => {

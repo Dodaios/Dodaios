@@ -6,7 +6,6 @@ import { RUN_ON_AUTO, storeRunOn, storedRunOn } from "@/components/agentic/runOn
 import { FONT_DEFAULT } from "@/components/agentic/paneFont";
 import { storePaneStyle, storedPaneStyle, type PaneStyle } from "@/components/agentic/terminalThemes";
 import { IdeSidePanelFrame } from "@/components/agentic/sidePanel/IdeSidePanel";
-import { preloadVisibleTabs } from "@/components/agentic/sidePanel/sidePanelTabs";
 import { isBalancedWorkspace } from "@/components/agentic/workspaceDocking";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import type { CloseTarget } from "@/components/agentic/CloseAgentDialog";
@@ -26,6 +25,7 @@ import { useIdeSkillsStore } from "@/store/ideSkills";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { ThreadColumns } from "@/components/agentic/threads/ThreadColumns";
+import { readProjectFeed } from "@/components/agentic/threads/useIdeProjectsFeed";
 import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { openProject } from "@/lib/chatLibraryApi";
@@ -243,34 +243,58 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const lastStateSnapshot = useRef("");
   const lastProjectsSnapshot = useRef("");
 
-  const refresh = useCallback(async (allowDuringActivation = false) => {
-    if (((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation)) return;
+  const pendingRead = useRef<number | null>(null);
+  const refresh = useCallback(async (mode: "poll" | "requested" | "recovery" = "requested") => {
+    const blocked = () => mode !== "recovery" && (activationRunning.current || gridMutations.current > 0);
+    // A slow read must still get to publish when a poll or focus event fires.
+    // Mutations and explicit refreshes keep their own newer epoch.
+    if (blocked() || (mode === "poll" && pendingRead.current === refreshEpoch.current)) return;
     const epoch = ++refreshEpoch.current;
-    let [nextState, listing] = await Promise.all([fetchIdeState(), fetchIdeProjects()]);
-    // A workspace switch can fall between the two reads. Never publish a tree
-    // whose active row disagrees with the grid it is paired with.
-    if (nextState.active_id !== listing.active_workspace_id) {
-      [nextState, listing] = await Promise.all([fetchIdeState(), fetchIdeProjects()]);
-    }
-    if (epoch !== refreshEpoch.current || pendingActivation.current || ((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation) || nextState.active_id !== listing.active_workspace_id) return;
-    const nextStateKey = JSON.stringify(nextState);
-    if (nextStateKey !== lastStateSnapshot.current) {
-      lastStateSnapshot.current = nextStateKey;
-      setState(nextState);
-    }
-    const nextProjectsKey = JSON.stringify({
-      projects: listing.projects,
-      active: listing.active_workspace_id,
-    });
-    if (nextProjectsKey !== lastProjectsSnapshot.current) {
-      lastProjectsSnapshot.current = nextProjectsKey;
-      setProjects(listing.projects);
-      publishProjects(listing.projects, listing.active_workspace_id);
+    pendingRead.current = epoch;
+    const superseded = () => epoch !== refreshEpoch.current || pendingActivation.current || blocked();
+    const readListing = async () => {
+      const listing = await (mode === "poll" ? readProjectFeed() : fetchIdeProjects());
+      // On a cold start no grid exists to pair yet. Let Chat use the same
+      // project tree as the sidebar while the terminal registry catches up.
+      if (!superseded() && !useIdeProjectsStore.getState().loaded
+        && useIdeThreadsStore.getState().layout === "threads") {
+        publishProjects(listing.projects, listing.active_workspace_id);
+      }
+      return listing;
+    };
+    try {
+      let [nextState, listing] = await Promise.all([fetchIdeState(), readListing()]);
+      if (superseded()) return;
+      // A workspace switch can fall between the two reads. Never publish a tree
+      // whose active row disagrees with the grid it is paired with.
+      if (nextState.active_id !== listing.active_workspace_id) {
+        [nextState, listing] = await Promise.all([fetchIdeState(), fetchIdeProjects()]);
+        if (superseded() || nextState.active_id !== listing.active_workspace_id) return;
+      }
+      const nextStateKey = JSON.stringify(nextState);
+      if (nextStateKey !== lastStateSnapshot.current) {
+        lastStateSnapshot.current = nextStateKey;
+        setState(nextState);
+      }
+      const nextProjectsKey = JSON.stringify({
+        projects: listing.projects,
+        active: listing.active_workspace_id,
+      });
+      if (nextProjectsKey !== lastProjectsSnapshot.current) {
+        lastProjectsSnapshot.current = nextProjectsKey;
+        setProjects(listing.projects);
+        const published = useIdeProjectsStore.getState();
+        if (published.projects !== listing.projects || published.activeWorkspaceId !== listing.active_workspace_id) {
+          publishProjects(listing.projects, listing.active_workspace_id);
+        }
+      }
+    } finally {
+      if (pendingRead.current === epoch) pendingRead.current = null;
     }
   }, [publishProjects]);
 
   useEffect(() => {
-    if (refreshRequest) void refresh().catch((error) => pushToast("error", (error as Error).message));
+    void refresh(refreshRequest ? "requested" : "poll").catch((error) => pushToast("error", (error as Error).message));
   }, [refreshRequest, refresh, pushToast]);
 
   const beginGridMutation = useCallback(() => {
@@ -284,9 +308,8 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   }, [refresh, pushToast]);
 
   useEffect(() => {
-    void refresh().catch((error) => pushToast("error", (error as Error).message));
     void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message));
-  }, [refresh, pushToast]);
+  }, [pushToast]);
 
   // While this view is on screen it reads the project list itself; the sidebar reads it otherwise.
   useEffect(() => {
@@ -296,18 +319,13 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
 
   useEffect(() => {
     if (!onScreen) return;
-    void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    // A restored tool can load in parallel with the initial workspace reads.
-    if (useIdeSidePanelStore.getState().open) preloadVisibleTabs();
-    const timer = window.setInterval(() => {
+    const poll = () => {
       if (isWindowPaused() || document.hidden) return;
-      void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    }, 4000);
-    const unsub = subscribeWindowActivity(() => {
-      if (!isWindowPaused() && !document.hidden) {
-        void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-      }
-    });
+      void refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
+    };
+    poll();
+    const timer = window.setInterval(poll, 4000);
+    const unsub = subscribeWindowActivity(poll);
     return () => {
       window.clearInterval(timer);
       unsub();
@@ -390,7 +408,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
           // Reconcile before clearing the pending marker; refresh's guards
           // discard this snapshot if another workspace click arrives meanwhile.
           if (!pendingActivation.current) {
-            try { await refresh(true); }
+            try { await refresh("recovery"); }
             catch (refreshError) { pushToast("error", (refreshError as Error).message); }
           }
         }
@@ -676,8 +694,6 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       : { kind: "workspace", name: session?.name ?? session?.project.name ?? t("ide_view.workspace_fallback"),
         agents: (session?.terminals ?? []).map((terminal) => ({ agent: terminal.agent, displayName: terminal.display_name })) };
 
-  if (state === null) return <div data-testid="agentic-ide-loading" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}</div>;
-
   return <div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="igentic-ide">
     {optionsOpen && !!session && (
       <Suspense fallback={null}>
@@ -718,7 +734,9 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       {/* The grid stays mounted behind the threads once visited: its terminals
           keep running and come back exactly as they were when the layout switches back. */}
       <div hidden={threads} className="h-full min-h-0">
-      {gridMounted && (session ? (
+      {gridMounted && (state === null ? (
+        <div data-testid="agentic-ide-loading" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}</div>
+      ) : session ? (
         <Suspense fallback={null}>
           <RetainedWorkspaceGrid session={session} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid} workspaceIds={workspaceIds} onChanged={handleGridChanged}
             onAdd={openAgentPicker} onClose={closeAgent} onSelect={setSelected} selected={selected} fontSize={fontSize} appearance={appearance} disabled={busy}

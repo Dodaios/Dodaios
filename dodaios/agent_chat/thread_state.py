@@ -258,6 +258,13 @@ _STEPS: Final[dict[str, Callable[[_Fold, dict[str, Any], int], None]]] = {
 #: The events the state is read from.
 STATE_KINDS: Final[tuple[str, ...]] = tuple(_STEPS)
 
+# A resting thread reports only outcome, deferred cards and a final question.
+# Exclude tool bodies at the SQL predicate, before SQLite parses any JSON.
+_REST_KINDS: Final = (
+    "turn_started", CLEARED_KIND, "turn_finished", "assistant_text",
+    "question_required", "question_resolved", "plan_ready", "plan_resolved",
+)
+
 
 @dataclass(slots=True)
 class _Entry:
@@ -292,7 +299,12 @@ class ThreadStates:
             entry = None
         if entry is None:
             entry = self._opened(session, max(0, last - _REST_TAIL))
-        self._feed(store, session_id, entry.fold, last)
+        if running:
+            self._feed(store, session_id, entry.fold, last)
+        elif last > entry.fold.seq:
+            self._feed(store, session_id, entry.fold, last, _REST_KINDS)
+            # A reattached turn needs the commands and credentials we skipped.
+            entry.fold.whole = False
         if running and not entry.fold.whole:
             # A turn longer than the tail: its open calls and its wait can
             # lie anywhere in it.
@@ -353,10 +365,13 @@ class ThreadStates:
         return _Entry(_Fold(floor), session.created_ms, session.cleared_seq)
 
     @staticmethod
-    def _feed(store: AgentChatStore, session_id: str, fold: _Fold, last: int) -> None:
+    def _feed(
+        store: AgentChatStore, session_id: str, fold: _Fold, last: int,
+        kinds: tuple[str, ...] = STATE_KINDS,
+    ) -> None:
         if last <= fold.seq:
             return
-        for event in store.list_events_of(session_id, STATE_KINDS, after_seq=fold.seq):
+        for event in store.list_events_of(session_id, kinds, after_seq=fold.seq):
             fold.feed(event)
         # Events of other kinds are read past, so they are not scanned again.
         fold.seq = max(fold.seq, last)

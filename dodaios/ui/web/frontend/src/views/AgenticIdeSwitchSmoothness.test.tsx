@@ -99,6 +99,7 @@ beforeEach(() => {
   useIdeThreadsStore.setState({ layout: "threads" });
   useIdeProjectsStore.setState({
     projects: [],
+    loaded: false,
     activeWorkspaceId: null,
     pendingWorkspaceId: null,
     refreshRequest: null,
@@ -117,6 +118,40 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AgenticIdeView switch smoothness", () => {
+  it("opens Chat during a slow grid read and lets that same read finish across polls", async () => {
+    let finish!: (value: ReturnType<typeof stateFor>) => void;
+    api.fetchIdeState.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    vi.useFakeTimers();
+    try {
+      render(<AgenticIdeView />);
+      await act(() => vi.advanceTimersByTimeAsync(8500));
+      const columns = screen.getByTestId("mock-thread-columns");
+      expect(useIdeProjectsStore.getState().projects).toEqual([project]);
+      expect(api.fetchIdeState).toHaveBeenCalledTimes(1);
+      expect(api.fetchIdeProjects).toHaveBeenCalledTimes(1);
+      act(() => useIdeThreadsStore.getState().setLayout("grid"));
+      expect(screen.getByTestId("agentic-ide-loading")).toBeTruthy();
+      await act(async () => finish(stateFor("A")));
+      expect(screen.queryByTestId("agentic-ide-loading")).toBeNull();
+      expect(screen.getByTestId("mock-thread-columns")).toBe(columns);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await screen.findByTestId("live-grid-A")).toBeTruthy();
+  });
+
+  it("retries a failed first read and never publishes an inconsistent grid pair", async () => {
+    useIdeThreadsStore.setState({ layout: "grid" });
+    api.fetchIdeState.mockRejectedValueOnce(new Error("still warming")).mockResolvedValueOnce(stateFor("B"));
+    render(<AgenticIdeView />);
+    await waitFor(() => expect(api.pushToast).toHaveBeenCalledWith("error", "still warming"));
+    expect(useIdeProjectsStore.getState().loaded).toBe(false);
+    act(() => useIdeProjectsStore.getState().requestRefresh());
+    expect(await screen.findByTestId("live-grid-A")).toBeTruthy();
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(3);
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("A");
+  });
+
   it("keeps ThreadColumns mounted across Chat <-> Grid switches and toggles onScreen", async () => {
     render(<AgenticIdeView onScreen />);
     const columns = await screen.findByTestId("mock-thread-columns");
