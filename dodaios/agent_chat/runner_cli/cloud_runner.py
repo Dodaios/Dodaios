@@ -45,6 +45,7 @@ from dodaios.agent_chat.runner_cli.cloud import (
     provision_codex_wham_environment,
     resolve_codex_environment,
 )
+from dodaios.agent_chat.runner_cli.cloud_patch import saved_turn_patch
 from dodaios.agent_chat.runner_cli.cloud_prompts import (
     answer_pty_prompt,
     choose_cloud_environment,
@@ -67,6 +68,7 @@ from dodaios.agent_chat.runner_cli.codex_cloud_ws import (
     codex_cloud_ws_enabled,
     is_cloud_environment_config,
     is_durable_codex_thread_id,
+    read_ws_turn,
     run_codex_cloud_ws_turn,
 )
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -1608,9 +1610,34 @@ def _run_sync(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Com
     )
 
 
+def _cloud_details(sid: str, env: dict[str, str]) -> CodexTaskDetails | None:
+    if not is_durable_codex_thread_id(sid):
+        return get_wham_task_details(sid, env=env)
+    turn = read_ws_turn(sid, *codex_cloud_wham._codex_auth_tokens(env))
+    status = str(turn.get("status") or "")
+    state = {"completed": "ready", "failed": "failed", "interrupted": "cancelled"}.get(
+        status, "pending"
+    )
+    messages = tuple(
+        str(item["text"])
+        for item in turn.get("items") or []
+        if isinstance(item, dict) and item.get("type") == "agentMessage" and item.get("text")
+    )
+    return CodexTaskDetails(
+        task_id=sid,
+        state=state,
+        turn_status=status,
+        title="",
+        assistant_messages=messages,
+        worklog_steps=(),
+        diff=saved_turn_patch(turn),
+        error="",
+    )
+
+
 def _read_codex_status(sid: str, cwd: Path, cap: Any, url: str) -> dict[str, Any]:
     env = _rc._account_env("codex")
-    details = get_wham_task_details(sid, env=env)
+    details = _cloud_details(sid, env)
     if details is not None:
         summary = (
             details.assistant_messages[-1] if details.assistant_messages else details.title
@@ -1689,7 +1716,7 @@ def read_cloud_diff(runner: str, vendor_session: str, cwd: Path) -> dict[str, An
     if cap is None or not cap.supports_diff or not sid:
         raise ValueError("Cloud diff is not available for this thread.")
     env = _rc._account_env("codex")
-    details = get_wham_task_details(sid, env=env)
+    details = _cloud_details(sid, env)
     if details is not None:
         return {"task_id": sid, "diff": details.diff}
     proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "diff", sid], cwd, env)
@@ -1700,6 +1727,25 @@ def read_cloud_diff(runner: str, vendor_session: str, cwd: Path) -> dict[str, An
     return {"task_id": sid, "diff": proc.stdout}
 
 
+def _apply_live_patch(sid: str, env: dict[str, str], cwd: Path) -> dict[str, Any]:
+    details = _cloud_details(sid, env)
+    if not details or details.state != "ready" or not details.diff:
+        raise ValueError("No completed cloud patch is available.")
+    if not cwd.is_dir():
+        raise ValueError("The target directory is unavailable.")
+    ok, output = apply_diff_with_git(details.diff, cwd)
+    if not ok:
+        raise RuntimeError(output or "Could not apply cloud patch.")
+    return {
+        "ok": True,
+        "applied": True,
+        "task_id": sid,
+        "output": output,
+        "command": "git apply",
+        "url": cloud_session_url("codex-cli", sid),
+    }
+
+
 def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str, Any]:
     """Apply a finished cloud task locally or return its teleport command."""
     cap = cloud_capability(runner)
@@ -1708,6 +1754,8 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
         raise ValueError("Applying cloud changes is not supported for this thread.")
     if runner == "codex-cli":
         env = _rc._account_env("codex")
+        if is_durable_codex_thread_id(sid):
+            return _apply_live_patch(sid, env, cwd)
         output = ""
         try:
             proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "apply", sid], cwd, env)
@@ -1723,7 +1771,7 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
                 }
         except CliUnavailable as exc:
             log.debug("codex CLI apply unavailable, trying WHAM git apply: %s", exc)
-        details = get_wham_task_details(sid, env=env)
+        details = _cloud_details(sid, env)
         if details is not None and details.diff:
             ok, git_out = apply_diff_with_git(details.diff, _safe_cwd(cwd))
             if ok:

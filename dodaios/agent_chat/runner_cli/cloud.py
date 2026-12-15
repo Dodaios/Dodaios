@@ -543,6 +543,17 @@ def _codex_cloud_environments(cwd: Path | None) -> list[dict[str, str]]:
     return _parse_codex_environments(payload)
 
 
+def _configuration_repo_ids(row: dict[str, Any]) -> str:
+    repositories = row.get("repositories")
+    if not isinstance(repositories, list):
+        return ""
+    return ",".join(
+        str(r["repositoryId"])
+        for r in repositories
+        if isinstance(r, dict) and r.get("repositoryId")
+    )
+
+
 def _parse_caas_environments(payload: Any, *, scope: str = "") -> list[dict[str, str]]:
     """Normalize Codex Cloud CaaS ``/environment-configs`` responses."""
     rows: list[Any]
@@ -571,15 +582,9 @@ def _parse_caas_environments(payload: Any, *, scope: str = "") -> list[dict[str,
             ", ".join(hints) if hints else ("workspace" if scope == "workspace" else "Codex Cloud")
         )
         entry = {"id": env_id, "label": label, "detail": detail, "provider": "caas"}
-        repositories = row.get("repositories")
-        if isinstance(repositories, list):
-            ids = [
-                str(r["repositoryId"])
-                for r in repositories
-                if isinstance(r, dict) and r.get("repositoryId")
-            ]
-            if ids:
-                entry["repository_ids"] = ",".join(ids)
+        ids = _configuration_repo_ids(row)
+        if ids:
+            entry["repository_ids"] = ids
         out.append(entry)
     return out
 

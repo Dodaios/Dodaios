@@ -1559,12 +1559,20 @@ def _model_recording_server(rpc_log: list[tuple[str, dict[str, Any]]]) -> Any:
                 result = {"thread": {"id": "thr-model-1"}}
             elif method == "thread/resume":
                 result = {"thread": {"id": params["threadId"]}}
+            elif method == "thread/turns/list":
+                assert params["itemsView"] == "full"
+                result = {
+                    "data": [
+                        {"id": "other", "items": [{"type": "agentMessage", "text": "Stale"}]},
+                        {"id": "turn-m", "items": [{"type": "agentMessage", "text": "Recovered"}]},
+                    ]
+                }
             elif method == "turn/start":
                 result = {"turn": {"id": "turn-m"}}
             else:
                 continue
             await ws.send(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}))
-            if method == "turn/start":
+            if method == "turn/start" and not any(m == "thread/resume" for m, _ in rpc_log):
                 await ws.send(
                     json.dumps(
                         {
@@ -1574,6 +1582,7 @@ def _model_recording_server(rpc_log: list[tuple[str, dict[str, Any]]]) -> Any:
                         }
                     )
                 )
+            if method == "turn/start":
                 await ws.send(
                     json.dumps(
                         {
@@ -1664,6 +1673,10 @@ async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
             cloud_env="",
         )
         assert (st2, err2, sid2) == ("done", None, "thr-model-1")
+        assert [e["payload"]["text"] for e in follow.events if e["kind"] == "assistant_text"] == [
+            "Recovered"
+        ]
+        assert sum(m == "turn/start" for m, _ in rpc_log) == 1
         turn = next(p for m, p in rpc_log if m == "turn/start")
         assert (turn["model"], turn["effort"]) == ("gpt-6.3-astra-mini", "low")
 

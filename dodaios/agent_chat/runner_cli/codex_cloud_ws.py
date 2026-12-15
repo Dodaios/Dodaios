@@ -801,6 +801,41 @@ class _CodexCloudWsClient:
         if ev is not None:
             await self.handle.emit(ev)
 
+    async def recover_missing_answer(self) -> None:
+        """Read only this turn when the live stream delivered completion without text."""
+        if self._emitted_answer or self._streamed_text or not self.active_turn_id:
+            return
+        errors = (*self._ws_error_types, _RpcError, ConnectionError)
+        for delay in (0.0, 0.6, 1.5):
+            if delay:
+                await asyncio.sleep(delay)
+            if self._emitted_answer or self._streamed_text:
+                return
+            try:
+                result = await self.call(
+                    "thread/turns/list",
+                    {
+                        "threadId": self.thread_id,
+                        "itemsView": "full",
+                        "limit": 3,
+                        "sortDirection": "desc",
+                    },
+                    timeout_s=5.0,
+                )
+            except errors as exc:
+                log.info("Could not read completed cloud turn: %s", exc)
+                return
+            if self._emitted_answer or self._streamed_text:
+                return
+            for turn in result.get("data") or []:
+                if not isinstance(turn, dict) or turn.get("id") != self.active_turn_id:
+                    continue
+                for item in turn.get("items") or []:
+                    if isinstance(item, dict) and item.get("type") == "agentMessage":
+                        await self._handle_item_completed(item)
+                if self._emitted_answer:
+                    return
+
     async def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
         raw_turn = params.get("turn")
         turn: dict[str, Any] = raw_turn if isinstance(raw_turn, dict) else params
@@ -1027,6 +1062,8 @@ async def run_codex_cloud_ws_turn(
                 error=None,
                 thread_id=client.thread_id or resume,
             )
+        if client.turn_status == "done":
+            await client.recover_missing_answer()
         return CodexWsOutcome(
             attempted=True,
             admitted=True,
@@ -1111,3 +1148,62 @@ async def _admit_ws_turn(
             admitted=False,
             fallback_reason=f"pre_admission_failed: {exc}",
         )
+
+
+def _read_rpc(ws: Any, request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    ws.send(json.dumps({"id": request_id, "method": method, "params": params}))
+    deadline = time.monotonic() + _RPC_TIMEOUT_S
+    while time.monotonic() < deadline:
+        frame = json.loads(ws.recv(timeout=max(0.01, deadline - time.monotonic())))
+        if not isinstance(frame, dict) or frame.get("id") != request_id or "method" in frame:
+            continue
+        result = frame.get("result")
+        if not isinstance(result, dict):
+            raise OSError(f"Cloud read failed for {method}")
+        return result
+    raise TimeoutError(method)
+
+
+def read_ws_turn(thread_id: str, access: str, account_id: str) -> dict[str, Any]:
+    """Read the latest durable turn without resuming or submitting work."""
+    if not access:
+        raise OSError("Cloud credentials unavailable")
+    try:
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect
+    except ImportError as exc:
+        raise OSError("Cloud transport unavailable") from exc
+    try:
+        with connect(
+            codex_cloud_ws_url(),
+            additional_headers=_ws_headers(access, account_id),
+            open_timeout=_WS_OPEN_TIMEOUT_S,
+            max_size=_WS_MAX_SIZE,
+        ) as ws:
+            _read_rpc(
+                ws,
+                1,
+                "initialize",
+                {
+                    "clientInfo": {"name": "dodaios", "version": "1.0.0"},
+                    "capabilities": {"experimentalApi": True},
+                },
+            )
+            ws.send(json.dumps({"method": "initialized"}))
+            result = _read_rpc(
+                ws,
+                2,
+                "thread/turns/list",
+                {
+                    "threadId": thread_id,
+                    "itemsView": "full",
+                    "limit": 1,
+                    "sortDirection": "desc",
+                },
+            )
+    except (WebSocketException, ValueError) as exc:
+        raise OSError("Cloud thread unavailable") from exc
+    rows = result.get("data")
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        raise OSError("Cloud turn unavailable")
+    return rows[0]
