@@ -397,9 +397,9 @@ def _fast_vite_dev_url(force_dev: bool) -> str | None:
     return vite_url if force_dev or configured_dev else None
 
 
-async def _start_services(server: Any) -> None:
-    """Start the background services and write down how long this start took."""
-    await server.start(start_serving=False)
+def _services_up(profile_mark: Any) -> None:
+    """The background services are up: write down how long this start took."""
+    profile_mark("server_start_total")
     from dodaios.core import startup_log
     from dodaios.core.config import DATA_DIR
 
@@ -881,8 +881,8 @@ async def _run_headless(args) -> int:
 
     _lx_mark("mcp_registry_and_wiring")
 
-    await _start_services(server)
-    _lx_mark("server_start_total")
+    await server.start(start_serving=False)
+    _services_up(_lx_mark)
     # Reattach to coding agents that kept running while the app was closed,
     # and reopen the Agentic IDE workspaces in their layout.
     from dodaios.agentic_ide.session import schedule_boot_restore
