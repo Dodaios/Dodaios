@@ -1,6 +1,9 @@
 # Continue a coding task on another device
 
-In an existing local coding thread, choose **Continue elsewhere** above the composer.
+In an existing local coding thread, choose **Continue in Cloud** beside the
+composer actions or from the **This computer** menu. On narrow screens the
+button shows a cloud with an up arrow. Choose **Cloud** for a provider or
+**Computers** for a paired host. Opening this picker does not change placement.
 Wait for the active turn and its queue to finish, or stop them and review the last
 completed work. Plan and read-only sessions cannot dispatch. Use a connected project
 at the root of a Git repository with a commit and no unresolved conflicts.
@@ -62,7 +65,7 @@ against the destination plan, and a computer's own CLI may bill its configured A
 ## Recovery and review
 
 Save the recovery code. On a second device, connect the same computer and remote
-user. In a local coding thread choose **Continue elsewhere → Reconnect to computer**,
+user. In a local coding thread choose **Continue in Cloud → Reconnect to computer**,
 select the machine and enter the code. This reads the last 16,000 characters of
 the result and can display a text patch after exit. Large or sensitive results
 stay on the destination. The read path cannot launch another worker. Cloud jobs

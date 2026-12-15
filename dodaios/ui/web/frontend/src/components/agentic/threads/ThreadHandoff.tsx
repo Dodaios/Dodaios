@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowUpRight, CheckCircle2, Cloud, Laptop, Loader2, RefreshCw, Server, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, CheckCircle2, Cloud, CloudUpload, Laptop, Loader2, RefreshCw, Server, X } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { BrandedSelect } from "@/components/ui/select";
 import { useT } from "@/i18n";
 import type { CloudEnvironmentOption } from "@/lib/agentCloudApi";
@@ -52,6 +52,26 @@ async function request<T>(sid: string, data?: Record<string, unknown>): Promise<
   return result;
 }
 
+/** Both entry points belong to this composer, even in a split view. */
+const OpenCloud = createContext<((anchor: HTMLButtonElement | null) => void) | null>(null);
+
+export function useCloudHandoff() {
+  return useContext(OpenCloud);
+}
+
+export function ThreadCloudShortcut() {
+  const open = useCloudHandoff();
+  const t = useT();
+  if (!open) return null;
+  const label = t("ide_threads.transfer.cloud_action");
+  return <button type="button" aria-label={label} title={label} aria-haspopup="dialog"
+    data-testid="thread-handoff" onClick={(event) => open(event.currentTarget)}
+    className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <CloudUpload size={16} aria-hidden />
+    <span className="hidden [@container_(min-width:640px)]:inline">{label}</span>
+  </button>;
+}
+
 export function ThreadHandoff({ sid, running, children }: { sid: string; running: boolean; children: ReactNode }) {
   const t = useT();
   const word = (key: string) => t("ide_threads.transfer." + key);
@@ -64,7 +84,9 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   const [environments, setEnvironments] = useState<CloudEnvironmentOption[]>([]);
   const [preview, setPreview] = useState<Preview>();
   const [consent, setConsent] = useState(false);
-  const [reader, setReader] = useState(false);
+  const [tab, setTab] = useState<"cloud" | "computer" | "recover">("cloud");
+  const reader = tab === "recover";
+  const opener = useRef<HTMLButtonElement | null>(null);
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<Result>();
   const [patch, setPatch] = useState("");
@@ -114,6 +136,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   }
   async function load() {
     reset();
+    setTab("cloud"); setTarget(""); setChoices([]); setText("");
     const receipt = await request<Receipt>(sid);
     if (receipt.id) {
       setJob({ ...receipt, phase: "unknown" });
@@ -122,7 +145,13 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     }
     setJob(undefined);
     const options = await request<{ choices: Destination[]; text: string }>(sid, { action: "options" });
-    setChoices(options.choices); setText(options.text); setTarget(""); setReader(false);
+    setChoices(options.choices); setText(options.text);
+    if (!options.choices.some((c) => c.mode !== "computer")) setTab("computer");
+  }
+  function openCloud(anchor: HTMLButtonElement | null) {
+    opener.current = anchor;
+    setOpen(true);
+    void run(load);
   }
   async function pick(value: Destination) {
     reset(); setTarget(value.target); setEnvironment(""); setEnvironments([]);
@@ -157,29 +186,33 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
 
   return <>
     {sid && <Dialog.Root open={open} onOpenChange={(value) => { setOpen(value); if (value) void run(load); }}>
-      <div className="mb-1 flex flex-wrap items-center justify-end gap-2">
-        {job && status(job.phase)}
-        <Dialog.Trigger className={cn(button, "min-h-7 border-transparent py-1 text-xs text-muted-foreground")} data-testid="thread-handoff">
-          <ArrowUpRight size={14} />{job ? job.label : word("title")}
+      {job && <div className="mb-1 flex flex-wrap items-center justify-end gap-2">
+        {status(job.phase)}
+        <Dialog.Trigger className={cn(button, "min-h-7 border-transparent py-1 text-xs text-muted-foreground")} data-testid="thread-handoff-status">
+          <ArrowUpRight size={14} />{job.label}
         </Dialog.Trigger>
-      </div>
+      </div>}
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[140] bg-scrim/40" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-[141] max-h-[88vh] w-[min(34rem,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
+        <Dialog.Content onCloseAutoFocus={(event) => {
+          if (opener.current?.isConnected) { event.preventDefault(); opener.current.focus(); }
+          opener.current = null;
+        }} className="fixed left-1/2 top-1/2 z-[141] max-h-[88vh] w-[min(34rem,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
           <div className="flex items-center justify-between gap-2">
-            <Dialog.Title className="text-base font-semibold">{word("title")}</Dialog.Title>
+            <Dialog.Title className="text-base font-semibold">{word(!job && tab === "cloud" ? "cloud_action" : "title")}</Dialog.Title>
             <Dialog.Close aria-label={word("close")} className="rounded p-1 hover:bg-secondary"><X size={17} /></Dialog.Close>
           </div>
           <Dialog.Description className="text-muted-foreground">{word(job ? (safe ? "accepted" : "locked") : reader ? "reader" : "about")}</Dialog.Description>
           {!job && !preview && <>
             <div className="flex flex-wrap gap-2">
-              {[false, true].map((read) => <button key={String(read)} disabled={busy} className={cn(button, reader === read && "bg-secondary")}
-                aria-pressed={reader === read} onClick={() => { reset(); setTarget(""); setReader(read); }}>
-                {word(read ? "recover" : "new")}
+              {(["cloud", "computer", "recover"] as const).map((next) => <button key={next} disabled={busy}
+                className={cn(button, tab === next && "bg-secondary")}
+                aria-pressed={tab === next} onClick={() => { reset(); setTarget(""); setTab(next); }}>
+                {next === "recover" ? word("recover") : t(next === "cloud" ? "ide_threads.machine_cloud" : "ide_threads.machine_computers")}
               </button>)}
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {choices.filter((c) => !reader || c.mode === "computer").map((c) =>
+              {choices.filter((c) => tab === "cloud" ? c.mode !== "computer" : c.mode === "computer").map((c) =>
                 <button key={c.target} disabled={busy || c.available === false} aria-pressed={target === c.target}
                   onClick={() => void run(() => pick(c))}
                   className={cn("flex min-w-0 items-center gap-2 rounded-xl border border-border p-3 text-left hover:bg-secondary disabled:opacity-50",
@@ -189,6 +222,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
                     <span className="block truncate text-xs text-muted-foreground">{c.available === false ? word("offline") : c.user ?? c.seat}</span></span>
                 </button>)}
             </div>
+            {!busy && !error && tab !== "cloud" && !choices.some((c) => c.mode === "computer") && <p>{word("offline")}</p>}
             {reader ? <>
               <input className={field} aria-label={word("code")} placeholder={word("code")} value={search}
                 onChange={(e) => { reset(); setSearch(e.target.value.trim()); }} />
@@ -254,6 +288,8 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>}
-    {(!sid || !job) && children}
+    <OpenCloud.Provider value={sid && !job ? openCloud : null}>
+      {(!sid || !job) && children}
+    </OpenCloud.Provider>
   </>;
 }
