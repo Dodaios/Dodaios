@@ -51,16 +51,46 @@ def unpack_script(path: str) -> str:
     )
 
 
+def github_unpack_script(path: str, workspace: Workspace) -> str:
+    """Start from the published commit and apply the reviewed patch there.
+
+    For a project too large to copy. The computer fetches the commit from
+    GitHub with its own Git (and its own login for a private repository); only
+    the patch travels from here. The checkpoint commit is the review base, and
+    the remote is removed so the agent cannot push.
+    """
+    url = shlex.quote(f"https://github.com/{workspace.repo}.git")
+    git_ = "GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null"
+    return (
+        f'set -eu\numask 077\ncd "$HOME/{path}"\n'
+        f"{git_} clone -q --filter=blob:none --no-checkout --template= {url} project\n"
+        f"cd project\n{git_} checkout -q --detach {shlex.quote(workspace.head)}\n"
+        "if [ -s ../changes.patch ]; then git apply --whitespace=nowarn ../changes.patch; fi\n"
+        "git remote remove origin\n"
+        f"{git_} add -A -- .\n"
+        f"{git_} -c user.name=Dodaios -c user.email=checkpoint@localhost "
+        "commit -q --allow-empty -m 'Reviewed workspace checkpoint'\n"
+        "git rev-parse HEAD > ../base\n"
+    )
+
+
 async def launch(
     computer: str,
     job_id: str,
     workspace: Workspace,
     argv: list[str],
     prompt: str,
+    *,
+    from_github: bool = False,
 ) -> None:
-    """Transmit only a new root commit, the reviewed instruction and a fixed launcher."""
+    """Transmit only a new root commit (or the reviewed patch), the instruction and a launcher."""
     path = directory(job_id)
-    bundle = await asyncio.to_thread(_bundle, workspace)
+    if from_github:
+        files = [("changes.patch", workspace.patch)]
+        unpack, unpack_s = github_unpack_script(path, workspace), 900
+    else:
+        files = [("work.b64", await asyncio.to_thread(_bundle, workspace))]
+        unpack, unpack_s = unpack_script(path), 90
     try:
         session = await get_service().connect(computer)
     except (ComputerError, ssh.SshError, OSError) as exc:
@@ -83,9 +113,9 @@ async def launch(
             has_initial_stdin=True,
             keep_stdin=False,
         )
-        for name, data in [("work.b64", bundle), ("stdin.init", prompt), ("worker.sh", script)]:
+        for name, data in [*files, ("stdin.init", prompt), ("worker.sh", script)]:
             await remote_os.upload_text(session, host, f"{path}/{name}", data, private=True)
-        setup = await remote_os.run_script(session, host, unpack_script(path), timeout_s=90)
+        setup = await remote_os.run_script(session, host, unpack, timeout_s=unpack_s)
         if setup.exit_status != 0:
             raise Refused("setup")
         started = await remote_os.run_script(

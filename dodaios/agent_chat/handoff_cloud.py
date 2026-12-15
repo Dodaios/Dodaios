@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from dodaios.agent_chat import runner_cli as cli
-from dodaios.agent_chat.handoff_workspace import Refused, Workspace, reviewed_patch
+from dodaios.agent_chat.handoff_workspace import (
+    Refused,
+    Workspace,
+    published_checkout,
+    reviewed_patch,
+)
 from dodaios.agent_chat.runner_cli import cloud, cloud_history
 from dodaios.core.redact import redact_secrets
 
@@ -18,7 +23,14 @@ def marker(job_id: str) -> str:
     return f"[Dodaios checkpoint {job_id}]"
 
 
-async def _bundle_session(work: Workspace, prompt: str) -> str:
+async def _bundle_session(work: Workspace, prompt: str, source: str = "") -> str:
+    """Start one cloud session and return its receipt.
+
+    With ``source`` (the project folder) the session starts from the published
+    GitHub commit, through a clean checkout that holds no local file; local
+    edits travel only as the reviewed patch inside ``prompt``. Without it the
+    reviewed files are uploaded as one synthetic commit.
+    """
     from dodaios.agent_chat.runner_cli import cloud_runner as adapter
 
     prefix = cli.claude_argv_prefix()
@@ -33,14 +45,23 @@ async def _bundle_session(work: Workspace, prompt: str) -> str:
     if err:
         raise Refused("size")
     env = await asyncio.to_thread(cli._account_env, "claude")
-    env = {k: v for k, v in env.items() if not k.startswith(("GIT_", "ANTHROPIC_"))}
-    with tempfile.TemporaryDirectory() as folder:
+    env = {
+        k: v
+        for k, v in env.items()
+        if not k.startswith(("GIT_", "ANTHROPIC_")) and k != "CCR_FORCE_BUNDLE"
+    }
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         root = Path(folder)
-        await asyncio.to_thread(work.materialize, root)
+        if source:
+            cwd = await asyncio.to_thread(published_checkout, source, work, root)
+        else:
+            cwd = root
+            await asyncio.to_thread(work.materialize, root)
+            env["CCR_FORCE_BUNDLE"] = "1"
         code, stdout, stderr, cancelled = await adapter.run_pty_for_url(
             argv,
-            cwd=root,
-            env={**env, "CCR_FORCE_BUNDLE": "1"},
+            cwd=cwd,
+            env=env,
             url_pattern=adapter._CLAUDE_URL_RE,
             timeout_s=90,
         )
@@ -123,9 +144,16 @@ async def _environment_task(
     return receipt.task_id
 
 
-def instruction(work: Workspace, job_id: str, text: str) -> str:
+def instruction(work: Workspace, job_id: str, text: str, *, applied: bool = False) -> str:
+    """The reviewed prompt. ``applied``: the destination already applied the patch itself."""
     prompt = f"{marker(job_id)}\nContinue the existing work from this checkpoint.\n{text}"
-    if work.repo:
+    if work.repo and applied:
+        prompt += (
+            f"\n\nThis checkout is {work.repo} at {work.head} (branch {work.branch}) with the "
+            "local edits already applied and committed as 'Reviewed workspace checkpoint'. "
+            "Do not push."
+        )
+    elif work.repo:
         prompt += (
             f"\n\nFirst verify the repository is {work.repo} on {work.branch} at {work.head}. "
             "Stop and report any mismatch. Do not push. "
@@ -147,7 +175,8 @@ async def submit(
 ) -> str:
     with cli.cli_catalog_scope(account_id=account_id, exact_account=True):
         if job["mode"] == "bundle":
-            sid = await _bundle_session(work, prompt)
+            source = job["folder"] if job.get("source") == "github" else ""
+            sid = await _bundle_session(work, prompt, source)
         else:
             sid = await _environment_task(work, prompt, job["environment"], job["id"], session)
     if not re.fullmatch("[a-zA-Z0-9_-]{6,180}", sid):

@@ -26,6 +26,11 @@ interface Preview extends Destination {
   bytes: number;
   head: string;
   environment: string;
+  /** "github": starts from the published commit plus the patch; "upload": a copy of the files. */
+  source?: "github" | "upload";
+  folder?: string;
+  repo?: string;
+  branch?: string;
 }
 interface Result {
   phase: "sending" | "verifying" | "unknown" | "running" | "failed" | "done";
@@ -41,14 +46,23 @@ const button = "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-
 const primary = cn(button, "bg-foreground text-background hover:bg-foreground/90");
 const field = "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus-visible:outline-ring";
 const details = "max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-secondary/60 p-3 font-mono text-xs leading-relaxed select-text";
-const errors = new Set(["missing", "environment", "offline", "busy", "permissions", "changed", "unsafe", "size", "repository", "publish", "login", "setup"]);
+const errors = new Set(["missing", "environment", "offline", "busy", "permissions", "changed", "unsafe", "size", "repository", "publish", "login", "setup", "untracked", "restart"]);
+
+/** A refusal: a stable reason plus the files the person has to change. */
+class Refusal extends Error {
+  readonly files: string[];
+  constructor(reason: string, files: string[] = []) { super(reason); this.files = files; }
+}
 
 async function request<T>(sid: string, data?: Record<string, unknown>): Promise<T> {
   const res = await fetch("/api/agent-chat/sessions/" + encodeURIComponent(sid) + "/handoff", data
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }
     : { cache: "no-store" });
-  const result = await res.json();
-  if (!res.ok) throw new Error(result.detail);
+  const result = await res.json().catch(() => ({}));
+  // No route at all: the app updated its window but still runs the previous
+  // backend until it restarts. Retrying cannot help; a restart does.
+  if (res.status === 404 && result?.detail === "Not Found") throw new Refusal("restart");
+  if (!res.ok) throw new Refusal(String(result?.detail ?? ""), Array.isArray(result?.files) ? result.files.map(String) : []);
   return result;
 }
 
@@ -91,6 +105,8 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   const [found, setFound] = useState<Result>();
   const [patch, setPatch] = useState("");
   const [error, setError] = useState("");
+  const [errorFiles, setErrorFiles] = useState<string[]>([]);
+  const [restarting, setRestarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const dest = choices.find((v) => v.target === target);
@@ -109,10 +125,12 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
-    setError("");
+    setError(""); setErrorFiles([]);
     try { await fn(); }
     catch (e) {
-      setError(e instanceof Error && errors.has(e.message) ? e.message : "unavailable");
+      const known = e instanceof Error && errors.has(e.message);
+      setError(known ? e.message : "unavailable");
+      setErrorFiles(known && e instanceof Refusal ? e.files : []);
     } finally { pending.current = false; setBusy(false); }
   }
 
@@ -132,7 +150,17 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   }, [job, open, sid]);
 
   function reset() {
-    setPatch(""); setConsent(false); setPreview(undefined); setFound(undefined); setError("");
+    setPatch(""); setConsent(false); setPreview(undefined); setFound(undefined); setError(""); setErrorFiles([]);
+  }
+  async function restart() {
+    setRestarting(true);
+    try {
+      const res = await fetch("/api/settings/restart-app", { method: "POST" });
+      // 409: a running mission would stop. The window goes away on success.
+      if (!res.ok) { setError(res.status === 409 ? "restart_blocked" : "restart_failed"); setRestarting(false); }
+    } catch {
+      setError("restart_failed"); setRestarting(false);
+    }
   }
   async function load() {
     reset();
@@ -244,7 +272,11 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
           </>}
           {preview && !job && <>
             <h3 className="break-all font-medium">{preview.label} · {preview.user ?? preview.seat} {preview.environment}</h3>
-            <p>{word(preview.mode)}</p>
+            {preview.folder && <p className="break-all text-xs text-muted-foreground" data-testid="thread-handoff-source">
+              {word("project")} <span className="font-mono">{preview.folder}</span>
+              {preview.branch && <> · <span className="font-mono">{preview.repo ? preview.repo + " " : ""}{preview.branch}</span></>}
+            </p>}
+            <p>{word(preview.mode === "bundle" && preview.source === "github" ? "github" : preview.mode)}</p>
             <pre className={details}>{preview.prompt}</pre>
             {preview.files.length > 0 && <details><summary className="cursor-pointer">{word("files")} ({preview.files.length} · {Math.ceil(preview.bytes / 1024)} KiB)</summary>
               <pre className={details}>{preview.files.join("\n")}</pre></details>}
@@ -284,7 +316,14 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
             </>}
           </>}
           {busy && <Loader2 className="animate-spin" size={18} />}
-          {error && <p role="alert" className="text-destructive">{word(error)}</p>}
+          {error && <div role="alert" className="space-y-2 text-destructive">
+            <p>{word(error)}</p>
+            {errorFiles.length > 0 && <pre className={details} data-testid="thread-handoff-files">{errorFiles.join("\n")}</pre>}
+            {(error === "restart" || error === "restart_failed") && <button type="button" className={button}
+              disabled={restarting} onClick={() => void restart()}>
+              {restarting ? <Loader2 className="animate-spin" size={14} /> : <RefreshCw size={14} />}{word("restart_now")}
+            </button>}
+          </div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>}

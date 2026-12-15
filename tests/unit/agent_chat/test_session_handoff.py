@@ -151,7 +151,7 @@ def test_lease_survives_restart_and_duplicate_post(
     path = f"/api/agent-chat/sessions/{sid}/handoff"
     calls = []
 
-    async def launch(*args: Any) -> None:
+    async def launch(*args: Any, **kw: Any) -> None:
         calls.append(args)
 
     async def inspect(*args: Any, **kw: Any) -> dict[str, Any]:
@@ -210,7 +210,7 @@ def test_sleep_before_ack_never_resubmits(api: Any, monkeypatch: pytest.MonkeyPa
     path = f"/api/agent-chat/sessions/{sid}/handoff"
     calls = []
 
-    async def dropped(*args: Any) -> None:
+    async def dropped(*args: Any, **kw: Any) -> None:
         calls.append(args)
         raise TimeoutError("network disconnected after admission")
 
@@ -244,12 +244,17 @@ def test_missing_environment_does_not_submit_or_keep_lease(
     assert client.post(path, json=body).status_code == 409
 
 
-@pytest.mark.parametrize("runner", ["codex-cli", "claude-cli"])
+@pytest.mark.parametrize("runner", ["codex-cli", "claude-cli", "claude-cli-upload"])
 def test_cloud_requires_independent_marker(
-    api: Any, monkeypatch: pytest.MonkeyPatch, runner: str
+    api: Any, monkeypatch: pytest.MonkeyPatch, runner: str, repo: Path
 ) -> None:
     client, _, sid, _ = api
     path = f"/api/agent-chat/sessions/{sid}/handoff"
+    upload = runner == "claude-cli-upload"
+    runner = runner.removesuffix("-upload")
+    if upload:
+        # Nothing published: the session gets an uploaded copy instead.
+        git(repo, "update-ref", "-d", "refs/remotes/origin/main")
     body = _start(client, sid, runner)
     calls = []
     history: list[Any] = []
@@ -258,9 +263,22 @@ def test_cloud_requires_independent_marker(
         return history, 0
 
     async def pty(argv: list[str], **kwargs: Any) -> Any:
-        assert kwargs["env"]["CCR_FORCE_BUNDLE"] == "1"
-        assert not git(kwargs["cwd"], "remote")
-        assert "working" in (kwargs["cwd"] / "app.txt").read_text()
+        cwd = kwargs["cwd"]
+        if upload:
+            assert kwargs["env"]["CCR_FORCE_BUNDLE"] == "1"
+            assert not git(cwd, "remote")
+            assert "working" in (cwd / "app.txt").read_text()
+        else:
+            # Starts from the published commit: a clean checkout holding no
+            # local file, and the local edits only as the reviewed patch.
+            assert "CCR_FORCE_BUNDLE" not in kwargs["env"]
+            url = git(cwd, "remote", "get-url", "origin").decode().strip()
+            assert url == "https://github.com/example/checkpoint.git"
+            assert git(cwd, "branch", "--show-current").strip() == b"main"
+            assert git(cwd, "rev-parse", "HEAD") == git(repo, "rev-parse", "HEAD")
+            assert git(cwd, "status", "--porcelain") == b""
+            assert not (cwd / "app.txt").exists()
+            assert "+working" in argv[-1] and "+untracked" in argv[-1]
         calls.append(argv[-1])
         return 0, "https://claude.ai/code/session_fixture123\n", "", False
 
@@ -357,3 +375,125 @@ def test_real_detach_after_source_disappears(repo: Path, tmp_path: Path) -> None
     assert "exit 0\nFinish the report done" in shell(handoff_computer.read_script(key, patch=False))
     patch = shell(handoff_computer.read_script(key, patch=True))
     assert "+working" in patch and "+untracked" in patch
+
+
+def test_refusal_names_the_files_to_fix(api: Any, repo: Path) -> None:
+    client, _, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    (repo / ".env.local").write_text("private", encoding="utf-8")
+    body = {"action": "preview", "target": "codex-cli", "text": "Go on", "environment": "env1"}
+    response = client.post(path, json=body)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "unsafe", "files": [".env.local"]}
+    (repo / ".env.local").unlink()
+    for index in range(81):
+        (repo / f"scratch{index:02}.txt").write_text("x", encoding="utf-8")
+    (repo / "cache").mkdir()
+    (repo / "cache" / "one.bin").write_text("x", encoding="utf-8")
+    refused = client.post(path, json=body).json()
+    assert refused["detail"] == "untracked"
+    assert len(refused["files"]) == 20
+    assert refused["files"][:2] == ["cache/ (1 files)", "extra.txt"]
+
+
+def test_oversized_snapshot_is_refused_before_reading(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.agent_chat import handoff_workspace
+
+    monkeypatch.setattr(handoff_workspace, "MAX_BYTES", 8)
+    (repo / "logo.png").write_bytes(b"\x89PNG" * 10)
+    opened: list[Path] = []
+
+    def read_bytes(self: Path) -> bytes:
+        opened.append(self)
+        return b""
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    with pytest.raises(Refused, match="size") as refused:
+        collect(str(repo), delta=False)
+    assert refused.value.files == ["extra.txt (1 KiB)", "app.txt (1 KiB)"]
+    assert opened == []
+
+
+def test_export_follows_the_threads_own_worktree(
+    api: Any, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.agentic_ide import session_branches
+    from dodaios.ui.web import agentic_ide_git_routes
+
+    client, _, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    worktree = tmp_path / "feature"
+    git(repo, "worktree", "add", "-q", "-b", "feature", str(worktree), "HEAD")
+    (worktree / "feature.txt").write_text("only in the worktree\n", encoding="utf-8")
+    stranger = tmp_path / "stranger"
+    stranger.mkdir()
+    git(stranger, "init", "-q", "--template=", isolated=True)
+    found: list[Any] = [session_branches.PaneBranch("feature", str(worktree))]
+    monkeypatch.setattr(agentic_ide_git_routes, "thread_branch_record", lambda *a: None)
+    monkeypatch.setattr(session_branches, "pane_branch", lambda record: found[0])
+    body = {"action": "preview", "target": "codex-cli@pc", "text": "Go on"}
+    preview = client.post(path, json=body).json()
+    assert Path(preview["folder"]) == worktree.resolve()
+    assert "feature.txt" in preview["files"] and "extra.txt" not in preview["files"]
+    # A branch in a different repository never replaces the thread's own folder.
+    found[0] = session_branches.PaneBranch("main", str(stranger))
+    assert Path(client.post(path, json=body).json()["folder"]) == repo
+
+
+@pytest.mark.skipif(not Path("/bin/sh").is_file(), reason="POSIX shell on the destination")
+def test_large_project_starts_from_github_on_a_computer(repo: Path, tmp_path: Path) -> None:
+    """The computer clones the published commit and applies the reviewed patch itself."""
+    work = collect(str(repo), delta=True)
+    published = tmp_path / "published.git"
+    git(repo, "clone", "-q", "--bare", "--template=", str(repo), str(published), isolated=True)
+    home = tmp_path / "home"
+    key = "b" * 32
+    folder = home / handoff_computer.directory(key)
+    folder.mkdir(parents=True)
+    (folder / "changes.patch").write_text(work.patch, encoding="utf-8")
+    (home / ".gitconfig").write_text(
+        f'[url "{published.as_posix()}"]\n\tinsteadOf = https://github.com/example/checkpoint.git\n'
+        "[uploadpack]\n\tallowFilter = true\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["/bin/sh", "-s"],
+        input=handoff_computer.github_unpack_script(handoff_computer.directory(key), work),
+        capture_output=True,
+        check=True,
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/local/bin"},
+        encoding="utf-8",
+        timeout=60,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    project = folder / "project"
+    assert (project / "app.txt").read_text() == "working\n"
+    assert (project / "extra.txt").read_text() == "untracked\n"
+    assert not (project / "old.txt").exists()
+    assert git(project, "remote") == b""
+    assert git(project, "status", "--porcelain") == b""
+    base = (folder / "base").read_text().strip()
+    assert git(project, "rev-parse", "HEAD").decode().strip() == base
+    assert git(project, "rev-parse", "HEAD~1").strip() == work.head.encode()
+
+
+def test_computer_prompt_says_the_patch_is_applied(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    body = {"action": "preview", "target": "codex-cli@pc", "text": "Go on"}
+    assert client.post(path, json=body).json()["source"] == "upload"
+    copy = handoff.collect
+
+    def too_large(folder: str, *, delta: bool) -> Any:
+        if not delta:
+            raise Refused("size", ["src/ (40 MiB)"])
+        return copy(folder, delta=delta)
+
+    monkeypatch.setattr(handoff, "collect", too_large)
+    preview = client.post(path, json=body).json()
+    assert preview["source"] == "github" and preview["files"] == []
+    assert "already applied" in preview["prompt"] and "git apply" not in preview["prompt"]

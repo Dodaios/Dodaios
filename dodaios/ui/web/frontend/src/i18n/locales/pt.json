@@ -11203,7 +11203,14 @@
       "publish": "É preciso um branch publicado no GitHub com o commit atual.",
       "login": "Entre na conta de nuvem escolhida.",
       "setup": "Verifique Git, CLI e acesso de escrita no destino.",
-      "unavailable": "Confira a conexão e reabra o painel antes de tentar novamente."
+      "unavailable": "Confira a conexão e reabra o painel antes de tentar novamente.",
+      "project": "Projeto:",
+      "github": "Começa pelo commit já publicado no GitHub. As alterações locais vão apenas como o patch mostrado no prompt. Nenhum outro arquivo é enviado. Revise o resultado na nuvem.",
+      "untracked": "Há muitos arquivos novos sem commit. Faça commit, adicione-os ao .gitignore ou apague-os e revise de novo.",
+      "restart": "O Dodaios foi atualizado, mas esta janela ainda fala com a versão anterior. Reinicie o Dodaios para usar Continuar na nuvem.",
+      "restart_now": "Reiniciar o Dodaios",
+      "restart_blocked": "Uma missão em andamento seria interrompida. Reinicie o Dodaios quando ela terminar.",
+      "restart_failed": "O Dodaios não conseguiu reiniciar sozinho. Feche-o e abra-o novamente."
     },
     "toolbar": {
       "review": "Fazer commit das alterações",

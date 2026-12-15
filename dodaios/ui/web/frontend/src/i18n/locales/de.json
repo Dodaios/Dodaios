@@ -11203,7 +11203,14 @@
       "publish": "Das Ziel braucht einen bereits auf GitHub veröffentlichten Branch mit dem aktuellen Commit.",
       "login": "Melde dich zuerst beim gewählten Cloud-Konto an.",
       "setup": "Prüfe Git, CLI und Schreibrechte am Ziel.",
-      "unavailable": "Prüfe die Verbindung und öffne diesen Dialog vor einem neuen Versuch erneut."
+      "unavailable": "Prüfe die Verbindung und öffne diesen Dialog vor einem neuen Versuch erneut.",
+      "project": "Projekt:",
+      "github": "Startet vom Commit, der bereits auf GitHub veröffentlicht ist. Lokale Änderungen gehen nur als der im Prompt gezeigte Patch mit. Sonst werden keine Dateien hochgeladen. Prüfe das Ergebnis in der Cloud.",
+      "untracked": "Zu viele neue Dateien sind nicht committet. Committe sie, trage sie in .gitignore ein oder lösche sie und prüfe dann erneut.",
+      "restart": "Dodaios wurde aktualisiert, aber dieses Fenster spricht noch mit der vorherigen Version. Starte Dodaios neu, um „In der Cloud fortsetzen“ zu nutzen.",
+      "restart_now": "Dodaios neu starten",
+      "restart_blocked": "Eine laufende Mission würde abbrechen. Starte Dodaios neu, wenn sie fertig ist.",
+      "restart_failed": "Dodaios konnte sich nicht selbst neu starten. Schließe es und öffne es erneut."
     },
     "toolbar": {
       "review": "Änderungen committen",
