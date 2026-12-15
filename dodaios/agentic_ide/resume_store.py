@@ -558,7 +558,7 @@ def _flush_locked(only: Path | None) -> None:
                 merged = _merged_with_stored(snapshot, merged)
             if merged is not None:
                 _write_locked(merged, path)
-        except Exception as exc:  # noqa: BLE001 - a reader calling `load` must still get an answer
+        except Exception as exc:  # broad-except: a reader calling `load` must still get an answer
             # Not re-queued: a save that cannot be merged now would fail the
             # same way on every retry. The next one carries every open
             # workspace again, which is what a failed write always cost.
@@ -682,7 +682,7 @@ def _stored_for_merge(path: Path) -> Snapshot | None:
     """What ``path`` holds now, as the base a save merges into."""
     try:
         return _read(path)
-    except Exception as exc:  # noqa: BLE001 - a broken file must not block the write
+    except Exception as exc:  # broad-except: a broken file must not block the write
         logger.warning("Agentic IDE: previous workspace snapshot could not be merged: {}", exc)
         return None
 

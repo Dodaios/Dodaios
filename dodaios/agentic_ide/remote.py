@@ -121,7 +121,7 @@ async def _together(first: Awaitable[_A], second: Awaitable[_B]) -> tuple[_A, _B
     one, two = asyncio.ensure_future(first), asyncio.ensure_future(second)
     try:
         await asyncio.wait((one, two), return_when=asyncio.FIRST_EXCEPTION)
-    except BaseException:  # cancelled from outside: neither may outlive the copy
+    except BaseException:  # broad-except: cancelled from outside: neither may outlive the copy
         one.cancel()
         two.cancel()
         raise

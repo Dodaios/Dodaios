@@ -148,7 +148,7 @@ async def offload_before_quit(registry: Any, *, timeout_s: float = 170.0) -> lis
         # the quit is guaranteed to wait for.
         try:
             await registry.flush_saves()
-        except Exception as exc:  # noqa: BLE001 - the outcome below must still be recorded
+        except Exception as exc:  # broad-except: the outcome below must still be recorded
             logger.warning("Agentic IDE: restore point not written before quit: {}", exc)
         try:
             await asyncio.to_thread(
