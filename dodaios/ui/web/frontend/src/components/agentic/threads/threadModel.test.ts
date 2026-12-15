@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { createAgentChatStore } from "@/store/agentChat";
-import { comparablePath, compactTitle, isInside, projectIdFor, shortAge, threadDayBreak, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
+import { THREAD_ASKS, asksPerson, comparablePath, compactTitle, isInside, projectIdFor, shortAge, threadActivity, threadDayBreak, threadRowState, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 function project(id: string, path: string): IdeProject {
   return {
@@ -108,6 +108,59 @@ describe("threadStatus", () => {
     expect(threadStatus(base, { s: 5 }, "s")).toBe("idle");
     // Never looked at in this browser: not news.
     expect(threadStatus(base, {}, null)).toBe("idle");
+  });
+});
+
+describe("threadActivity", () => {
+  const base = session("s", "/code", { updated_ms: 10 });
+
+  it("tells a running thread that waits from one that works, and names what it waits for", () => {
+    expect(threadActivity({ ...base, running: true }, {}, null)).toBe("running");
+    expect(threadActivity({ ...base, running: true, waiting_on: [] }, {}, null)).toBe("running");
+    expect(threadActivity({ ...base, running: true, waiting_on: ["npm test"] }, {}, null)).toBe("waiting");
+    expect(threadActivity({ ...base, running: true, waiting_on: ["npm test"], needs: "credential" }, {}, null)).toBe("access");
+    // A card the turn holds comes before anything the thread list adds.
+    expect(threadActivity({ ...base, running: true, waiting_on: ["npm test"], pending_approvals: ["a"] }, {}, null)).toBe("approval");
+    expect(threadActivity({ ...base, running: true, needs: "credential", pending_questions: ["q"] }, {}, null)).toBe("question");
+  });
+
+  it("names what a finished turn left open, before news", () => {
+    expect(threadActivity({ ...base, needs: "plan" }, { s: 5 }, null)).toBe("plan");
+    expect(threadActivity({ ...base, needs: "failed" }, { s: 5 }, null)).toBe("failed");
+    expect(threadActivity({ ...base, needs: "reply" }, { s: 5 }, null)).toBe("reply");
+    expect(threadActivity({ ...base, needs: "question" }, { s: 5 }, null)).toBe("question");
+    expect(threadActivity(base, { s: 5 }, null)).toBe("unseen");
+    expect(threadActivity(base, {}, null)).toBe("idle");
+  });
+});
+
+describe("threadRowState", () => {
+  const base = session("s", "/code", { updated_ms: 10 });
+
+  it("names only what waits for the person", () => {
+    expect(threadRowState({ ...base, running: true, pending_questions: ["q"] }, {}, null)).toBe("question");
+    expect(threadRowState({ ...base, running: true, pending_approvals: ["a"] }, {}, null)).toBe("approval");
+    expect(threadRowState({ ...base, needs: "plan" }, {}, null)).toBe("plan");
+    expect(threadRowState({ ...base, running: true, needs: "credential" }, {}, null)).toBe("access");
+  });
+
+  it("reads an agent that waits for its own background tasks or a long command as an agent at work", () => {
+    expect(threadRowState({ ...base, running: true, waiting_on: ["npm test"] }, {}, null)).toBe("running");
+    expect(threadRowState({ ...base, running: true }, {}, null)).toBe("running");
+  });
+
+  it("reads a failed turn and a message that only ends in a question mark as a thread at rest", () => {
+    for (const needs of ["failed", "reply"] as const) {
+      expect(threadRowState({ ...base, needs }, {}, null)).toBe("idle");
+      // Not looked at since: news, as for any finished turn.
+      expect(threadRowState({ ...base, needs }, { s: 5 }, null)).toBe("unseen");
+    }
+    expect(threadRowState(base, { s: 5 }, null)).toBe("unseen");
+  });
+
+  it("lists the states that need the person, the most pressing first", () => {
+    expect(THREAD_ASKS).toEqual(["question", "approval", "plan", "access"]);
+    expect((["question", "approval", "plan", "access", "running", "unseen", "idle"] as const).filter(asksPerson)).toEqual(THREAD_ASKS);
   });
 });
 

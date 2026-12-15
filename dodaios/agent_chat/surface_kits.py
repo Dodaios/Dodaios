@@ -120,6 +120,8 @@ class SurfaceKit:
     #: block becomes a question card and a finished plan-mode turn a plan card,
     #: so every CLI can ask and have its plan approved, not only Claude Code.
     turn_prompts: bool = False
+    #: Standalone drafts are editable text here. Live tool approvals are separate.
+    copy_only_drafts: bool = False
     #: A plain conversation: no tool on any seat. The builder writes the whole
     #: system prompt; an API seat gets it as its system prompt, a CLI seat at
     #: the head of every conversation it starts. The picker lists only the seats that can
@@ -358,7 +360,12 @@ def _only_local_models(tools: dict[str, Tool]) -> dict[str, Tool]:
 # ── the table ─────────────────────────────────────────────────────────────
 
 _KITS: Final[dict[str, SurfaceKit]] = {
-    "agent": SurfaceKit(surface="agent", turn_prompts=True, turn_completed=_person_chat_completed),
+    "agent": SurfaceKit(
+        surface="agent",
+        turn_prompts=True,
+        copy_only_drafts=True,
+        turn_completed=_person_chat_completed,
+    ),
     "jarvis": SurfaceKit(
         surface="jarvis",
         brain_runner=True,
@@ -436,6 +443,7 @@ _KITS: Final[dict[str, SurfaceKit]] = {
     # person without an API key still has a chat.
     "side": SurfaceKit(
         surface="side",
+        copy_only_drafts=True,
         cli_seats=True,
         plain_chat=_side_chat,
         workspace_dir=_chat_workspace,

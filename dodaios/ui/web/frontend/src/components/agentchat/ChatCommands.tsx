@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Loader2, Pause, Play, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { revealChatMessage } from "@/lib/revealChatMessage";
 import { createAgentChatSession, freshStartLead, type ChatAttachment } from "@/lib/agentChatApi";
 import { CHAT_COMMAND_NAMES, fetchChatCommands, isStopWord, parseChatCommand, runChatCommand,
   type ChatCommand, type ChatCommandName, type ChatCommandResult, type ChatControlState, type ChatSearchHit } from "@/lib/chatControlApi";
@@ -177,7 +178,11 @@ export function useChatCommands({ value, setValue, onModel, onClear, agentId = "
   function reveal(hit: ChatSearchHit) {
     restoreTranscriptView(hit.session_id);
     setPanel(null);
-    requestAnimationFrame(() => document.querySelector(`[data-chat-item="${CSS.escape(hit.item_id)}"], [data-message-id="${CSS.escape(hit.item_id)}"], [data-turn-id="${CSS.escape(hit.item_id)}"]`)?.scrollIntoView({ block: "center" }));
+    requestAnimationFrame(() => {
+      const id = CSS.escape(hit.item_id);
+      const row = document.querySelector(`[data-chat-item="${id}"], [data-message-id="${id}"], [data-turn-id="${id}"]`);
+      if (row) revealChatMessage(row, "auto");
+    });
   }
   return { enabled, open, matches, activeIndex, setActiveIndex, select, execute, onKeyDown,
     // The stop word counts as a command, so it can be sent whatever state

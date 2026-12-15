@@ -20,6 +20,10 @@ import { useEventStore, type SectionId } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import "./quickChat.css";
 
+// Start fetching the chat view chunk in parallel with QuickChatWindow mount so
+// the overlay skips the sequential lazy-chunk waterfall without bloating index.js.
+void import("@/components/dodaiosChat/DodaiosChatView");
+
 /** The native bar owns the collapsed state. Hide this window through its
  * shell, without a network round trip. Other desktop hosts use the API. */
 async function hideChatWindow(): Promise<void> {
@@ -48,6 +52,11 @@ export default function QuickChatWindow() {
   const [phase, setPhase] = useState<"opening" | "open" | "closing" | "closed">("opening");
   const connected = useEventStore((s) => s.connected);
   const sessionId = useAgentChatStore((s) => s.activeSessionId);
+  const opening = useAgentChatStore((s) => s.opening === true);
+  const hasVisibleHistory = useAgentChatStore(
+    (s) => (s.recent !== undefined && s.recent.length > 0) || s.timeline.items.length > 0,
+  );
+  const [readySent, setReadySent] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   useWebSocket();
@@ -92,13 +101,30 @@ export default function QuickChatWindow() {
     document.addEventListener("visibilitychange", restore);
     window.addEventListener("focus", restore);
     window.addEventListener("dodaios:bar-expand", reveal);
-    window.dispatchEvent(new Event("dodaios:bar-ready"));
     return () => {
       document.removeEventListener("visibilitychange", restore);
       window.removeEventListener("focus", restore);
       window.removeEventListener("dodaios:bar-expand", reveal);
     };
   }, [reveal]);
+
+  // Signal native readiness only after the initial lead transcript is painted
+  // (or after a short ceiling when offline / genuinely empty), so the overlay
+  // never flashes an unhydrated frame.
+  const chatHydrated = hasVisibleHistory || !opening;
+  useLayoutEffect(() => {
+    if (readySent || !chatHydrated) return;
+    setReadySent(true);
+    window.dispatchEvent(new Event("dodaios:bar-ready"));
+  }, [chatHydrated, readySent]);
+  useEffect(() => {
+    if (readySent) return;
+    const ceiling = window.setTimeout(() => {
+      setReadySent(true);
+      window.dispatchEvent(new Event("dodaios:bar-ready"));
+    }, 1200);
+    return () => window.clearTimeout(ceiling);
+  }, [readySent]);
   useEffect(() => {
     if (phase !== "closing") return;
     const finish = async () => {
@@ -199,7 +225,7 @@ export default function QuickChatWindow() {
           </button>
         </header>
         {failed && <p role="alert" className="px-3 py-2 text-sm text-destructive">{t("topbar.main_chat_failed")}</p>}
-        <AssistantChat />
+        <AssistantChat compact />
         <NodePeekHost />
         <ToastLayer />
         <EditContextMenu />

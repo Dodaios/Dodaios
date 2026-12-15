@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_TIMELINE, type Timeline } from "@/components/agentchat/reduce";
-import { clearSentPreviews, sentPreviewFor } from "@/components/agentchat/sentPreviews";
+import { clearSentPreviews, pendingPreviewFor } from "@/components/agentchat/sentPreviews";
 import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -44,6 +44,17 @@ const RUNNING_TIMELINE: Timeline = {
 };
 
 const originalSend = useAgentChatStore.getState().send;
+
+it("types without a layout read per edit when native field sizing is available", () => {
+  vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => true });
+  renderComposer();
+  const field = screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement;
+  const height = vi.fn(() => 64);
+  Object.defineProperty(field, "scrollHeight", { get: height });
+  for (let n = 1; n <= 10; n++) fireEvent.change(field, { target: { value: "b".repeat(n) } });
+  expect(field.value).toBe("bbbbbbbbbb");
+  expect(height).not.toHaveBeenCalled();
+});
 const originalLoadCatalog = useAgentChatStore.getState().loadCatalog;
 
 function renderComposer() {
@@ -221,7 +232,8 @@ describe("DodaiosComposer", () => {
     await act(async () => {
       fireEvent.click(sendBtn);
     });
-    expect(sentPreviewFor("20261211-182300-screenshot.png")).toBe("blob:instant-shot");
+    const sent = vi.mocked(useAgentChatStore.getState().send).mock.calls[0]?.[1]?.[0];
+    expect(sent && pendingPreviewFor(sent)).toBe("blob:instant-shot");
   });
 
   it("cancels an in-flight screenshot drop when the user removes its pending preview", async () => {
@@ -290,5 +302,79 @@ describe("DodaiosComposer", () => {
     await waitFor(() => expect(screen.queryByTestId("chat-attachment-pending-clip.png")).toBeNull());
     expect(revokeUrl).toHaveBeenCalledWith("blob:pasted-shot");
     expect(screen.getByTestId("dodaios-composer-attach-error").textContent).toContain("upload failed");
+  });
+
+  it("keeps model, speed and effort controls shrink-safe inside dodaios-composer-controls", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/agent-chat/speeds")) {
+          return new Response(JSON.stringify([{ id: "fast.scope", label: "Fast", cost: "extra" }]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+      }),
+    );
+
+    useAgentChatStore.setState({
+      catalog: {
+        providers: [
+          {
+            id: "openai",
+            label: "OpenAI",
+            family: "openai",
+            runner: "api",
+            connected: true,
+            keyless: false,
+            models_source: "curated",
+            speed_picker: true,
+            default_model: "gpt-6.3-astra",
+            curated_models: [
+              {
+                id: "gpt-6.3-astra",
+                label: "GPT-6.3-Astra",
+                efforts: ["low", "medium", "high"],
+                default_effort: "medium",
+              },
+            ],
+          },
+        ],
+        default_provider: "openai",
+        default_model: "gpt-6.3-astra",
+        default_effort: "medium",
+        default_permission_mode: "ask",
+      } as never,
+      draft: {
+        ...useAgentChatStore.getState().draft,
+        provider: "openai",
+        model: "gpt-6.3-astra",
+        effort: "medium",
+        speed: "fast.scope",
+        permissionMode: "ask",
+        cwd: "",
+      },
+    });
+
+    renderComposer();
+
+    const controls = screen.getByTestId("dodaios-composer-controls");
+    expect(controls.className).toContain("min-w-0");
+    expect(controls.className).toContain("dodaios-composer-controls");
+
+    const modelBtn = screen.getByTestId("composer-model");
+    expect(controls.contains(modelBtn)).toBe(true);
+    expect(modelBtn.className).toContain("min-w-0");
+    expect(modelBtn.className).toContain("max-w-full");
+
+    const speedBtn = await screen.findByTestId("composer-speed");
+    expect(controls.contains(speedBtn)).toBe(true);
+    expect(speedBtn.textContent).toContain("Fast");
+
+    const effortBtn = screen.getByTestId("dodaios-composer-effort");
+    expect(controls.contains(effortBtn)).toBe(true);
+    expect(effortBtn.parentElement?.className).toContain("min-w-0");
   });
 });

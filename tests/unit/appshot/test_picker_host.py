@@ -39,6 +39,7 @@ class Process:
         self.finish = finish
         self.closed = False
         self.started = threading.Event()
+        self.layout = threading.Event()
         if standby:
             self.stdout.emit({"event": wire.EVENT_STANDBY})
 
@@ -48,6 +49,8 @@ class Process:
         if command["cmd"] == wire.CMD_START:
             self.started.set()
             self.stdout.emit({"event": wire.EVENT_READY})
+        elif command["cmd"] == wire.CMD_LAYOUT:
+            self.layout.set()
             if self.finish:
                 self.stdout.emit({"event": wire.EVENT_SELECTION, "cancelled": True})
         elif command["cmd"] == wire.CMD_QUIT:
@@ -107,7 +110,7 @@ async def test_the_area_switch_goes_out_with_start_and_comes_back_saved(host, mo
     try:
         task = asyncio.create_task(owner.pick(5, "en", keep_area=True))
         await asyncio.to_thread(proc.started.wait, 2)
-        assert proc.commands[-1]["keep_area"] is True
+        assert proc.commands[0]["keep_area"] is True
         proc.stdout.emit({"event": wire.EVENT_OPTION, "keep_area": False})
         proc.stdout.emit({"event": wire.EVENT_SELECTION, "cancelled": True})
         payload, _code, _timed_out = await task
@@ -129,7 +132,7 @@ async def test_standby_never_requests_pixels_and_repeated_picks_reuse_process(ho
         for language in ("en", "de", "es"):
             payload, code, timed_out = await owner.pick(1, language)
             assert payload["cancelled"] and code is None and not timed_out
-            assert children[0].commands[-1]["language"] == language
+            assert children[0].commands[-2]["language"] == language
         assert len(children) == 1
     finally:
         await owner.close()
@@ -140,11 +143,13 @@ async def test_standby_never_requests_pixels_and_repeated_picks_reuse_process(ho
 async def test_each_pick_refreshes_window_layout(host, monkeypatch):
     owner, children = host
     layouts = iter(([1], [2]))
-    monkeypatch.setattr(region, "snap_layout", lambda: {"windows": next(layouts)})
+    monkeypatch.setattr(region, "snap_layout", lambda **_kw: {"windows": next(layouts)})
     try:
         await owner.pick(1, "en")
         await owner.pick(1, "en")
-        assert [c["windows"] for c in children[0].commands] == [[1], [2]]
+        commands = children[0].commands
+        assert [c["cmd"] for c in commands] == [wire.CMD_START, wire.CMD_LAYOUT] * 2
+        assert [c["windows"] for c in commands if c["cmd"] == wire.CMD_LAYOUT] == [[1], [2]]
     finally:
         await owner.close()
 
@@ -221,6 +226,68 @@ async def test_no_display_never_spawns(host, monkeypatch):
     assert children == []
 
 
+async def test_an_armed_shortcut_survives_repeated_idle_cycles_without_sampling(host, fast):
+    owner, children = host
+    try:
+        await owner.prewarm()
+        assert owner._idle_timer is not None
+        await owner.prewarm(keep_ready=True)
+        assert children[0].commands == []
+        for _ in range(25):
+            assert owner._idle_timer is None
+            await owner._dispose_if_idle()  # A queued timeout from before arming.
+            assert owner.open_now()
+            payload, _, timed_out = await owner.pick(1, "de")
+            assert payload["cancelled"] and not timed_out
+        assert len(children) == 1
+        assert [c["cmd"] for c in children[0].commands] == [
+            wire.CMD_START, wire.CMD_UNSHIELD, wire.CMD_LAYOUT,
+        ] * 25
+        await owner.prewarm(keep_ready=False)
+        assert owner._idle_timer is not None
+        await owner._dispose_if_idle()
+        assert children[0].closed and not owner.open_now()
+    finally:
+        await owner.close()
+
+
+async def test_a_blocked_window_list_does_not_delay_open_or_selection_or_leak(host, monkeypatch):
+    owner, children = host
+    entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+
+    def blocked(*, skip_pid):
+        assert skip_pid == children[0].pid
+        entered.set()
+        assert release.wait(5)
+        returned.set()
+        return {"windows": [[1, 2, 3, 4]]}
+
+    monkeypatch.setattr(region, "snap_layout", blocked)
+    try:
+        await owner.prewarm()
+        proc = children[0]
+        first = asyncio.create_task(owner.pick(3, "en"))
+        assert await asyncio.to_thread(entered.wait, 1)
+        assert proc.started.is_set()
+        proc.stdout.emit({"event": wire.EVENT_SELECTION, "cancelled": True})
+        assert (await asyncio.wait_for(first, 1))[0]["cancelled"]
+        monkeypatch.setattr(region, "snap_layout", lambda **_kw: {"windows": []})
+        proc.finish = False
+        second = asyncio.create_task(owner.pick(3, "de"))
+        assert await asyncio.to_thread(proc.layout.wait, 1)
+        release.set()
+        assert await asyncio.to_thread(returned.wait, 1)
+        proc.stdout.emit({"event": wire.EVENT_SELECTION, "cancelled": True})
+        assert (await second)[0]["cancelled"]
+        assert [c["cmd"] for c in proc.commands] == [
+            wire.CMD_START, wire.CMD_START, wire.CMD_LAYOUT,
+        ]
+        assert proc.commands[-1]["windows"] == []
+    finally:
+        release.set()
+        await owner.close()
+
+
 # -- a shortcut press opens the warm picker before the take reaches it --------
 
 
@@ -261,9 +328,67 @@ async def test_press_opens_shielded_and_the_take_adopts_it(host, monkeypatch, fa
         assert seen == [4242]
         # The next pick without a press opens the usual way.
         await owner.pick(1, "de")
-        assert proc.commands[-1]["cmd"] == wire.CMD_START
-        assert "shield" not in proc.commands[-1]
+        assert proc.commands[-2]["cmd"] == wire.CMD_START
+        assert "shield" not in proc.commands[-2]
         assert len(children) == 1
+    finally:
+        await owner.close()
+
+
+async def test_a_preopened_picker_gets_one_layout_before_the_freeze_finishes(
+    host, monkeypatch, fast
+):
+    owner, children = host
+    grants = []
+    monkeypatch.setattr(region, "preview_capture_allowed", lambda: grants.append(True) or True)
+    try:
+        await owner.prewarm(keep_ready=True)
+        proc = children[0]
+        owner.prepare_layout()  # No shortcut yet.
+        assert owner.open_now()
+        owner.prepare_layout()
+        owner.prepare_layout()
+        assert await asyncio.to_thread(proc.layout.wait, 1)
+        assert [c["cmd"] for c in proc.commands] == [wire.CMD_START, wire.CMD_LAYOUT]
+        assert (await owner.pick(1, "en"))[0]["cancelled"]
+        assert [c["cmd"] for c in proc.commands] == [
+            wire.CMD_START, wire.CMD_LAYOUT, wire.CMD_UNSHIELD,
+        ]
+        assert grants == [True]
+    finally:
+        await owner.close()
+
+
+async def test_a_denied_early_layout_never_lists_windows(host, monkeypatch, fast):
+    owner, children = host
+    seen = []
+    monkeypatch.setattr(region, "preview_capture_allowed", lambda: False)
+    monkeypatch.setattr(region, "snap_layout", lambda **kw: seen.append(kw) or {})
+    try:
+        await owner.prewarm(keep_ready=True)
+        assert owner.open_now()
+        owner.prepare_layout()
+        await owner._layout
+        assert seen == []
+        assert [c["cmd"] for c in children[0].commands] == [wire.CMD_START]
+        await owner.discard_opened()
+        assert children[0].closed and owner._layout is None
+    finally:
+        await owner.close()
+
+
+async def test_cleanup_of_a_previous_capture_cannot_discard_the_next_press(host, fast):
+    owner, children = host
+    try:
+        await owner.prewarm(keep_ready=True)
+        assert owner.open_now()
+        cutoff = owner._opened_at
+        await owner.pick(1, "en")
+        assert owner.open_now()
+        await owner.discard_opened(before=cutoff)
+        assert len(children) == 1 and not children[0].closed
+        assert (await owner.pick(1, "en"))[0]["cancelled"]
+        assert sum(c["cmd"] == wire.CMD_START for c in children[0].commands) == 2
     finally:
         await owner.close()
 
@@ -277,7 +402,7 @@ async def test_press_without_warm_picker_or_during_a_pick_does_nothing(host, fas
         task = asyncio.create_task(owner.pick(30, "en"))
         assert await asyncio.to_thread(children[0].started.wait, 1)
         assert owner.open_now() is False
-        assert [c["cmd"] for c in children[0].commands] == [wire.CMD_START]
+        assert sum(c["cmd"] == wire.CMD_START for c in children[0].commands) == 1
         children[0].stdout.emit({"event": wire.EVENT_SELECTION, "cancelled": True})
         await task
     finally:

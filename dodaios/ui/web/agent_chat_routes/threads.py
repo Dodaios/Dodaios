@@ -298,6 +298,27 @@ async def handover_session(
     return d
 
 
+@router.get(
+    "/sessions/{session_id}/preload",
+    summary="Read a small coding thread ahead of opening it",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def preload_session(session_id: str, request: Request) -> dict[str, Any] | None:
+    """A hover must not reattach a runner or start loading a large conversation."""
+    svc = await _r._async_service(request)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
+    if session is None or session.surface != "agent":
+        return None
+    events = await asyncio.to_thread(svc.store.preload_events, session_id)
+    if not events:
+        return None
+    d = session.to_dict()
+    d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    return {"session": d, "events": events}
+
+
 @router.get("/sessions/{session_id}")
 async def get_session(
     session_id: str,
@@ -330,7 +351,9 @@ async def get_session(
     return {"session": d, "events": events}
 
 
-_SUBAGENT_DISCOVERY_INFLIGHT: dict[tuple[str, str, str], asyncio.Task[list[dict[str, Any]]]] = {}
+_SUBAGENT_DISCOVERY_INFLIGHT: dict[
+    tuple[str, str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+] = {}
 
 
 @router.get(
@@ -338,13 +361,16 @@ _SUBAGENT_DISCOVERY_INFLIGHT: dict[tuple[str, str, str], asyncio.Task[list[dict[
     summary="The sub-agents a coding agent spawned, read from the CLI's own session files",
     openapi_extra={"x-jarvis-readonly": True},
 )
-async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
+async def list_subagents(
+    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None
+) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
     CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
     every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
     sub-agent transcripts off the event loop. Concurrent polls for the same
-    session share one in-flight read so slow rollouts never stampede the pool.
+    session and projection share one in-flight read. The summary carries no
+    step payloads. A detail request may only name a descendant of this session.
     """
     from dodaios.agent_chat.subagent_transcripts import (
         discover_subagents,
@@ -359,20 +385,19 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
-    key = (runner, parent, account)
+    target = (thread_id or "").strip()
+    key = (session_id, runner, parent, account, summary, target)
     task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
     if task is None or task.done():
 
-        async def _run_discovery() -> list[dict[str, Any]]:
-            # Reading session transcripts is file / SQLite work: off the event loop.
-            discovered = await asyncio.to_thread(
-                lambda: discover_subagents(
-                    runner, parent, since_ms=since, account_id=account or None
-                )
+        def _run_discovery() -> list[dict[str, Any]]:
+            discovered = discover_subagents(
+                runner, parent, since_ms=since, account_id=account or None,
+                include_events=not summary, thread_id=target or None,
             )
             return [agent.to_dict() for agent in discovered]
 
-        task = asyncio.create_task(_run_discovery())
+        task = asyncio.create_task(asyncio.to_thread(_run_discovery))
         _SUBAGENT_DISCOVERY_INFLIGHT[key] = task
 
         def _cleanup(done_task: asyncio.Task[list[dict[str, Any]]]) -> None:
@@ -607,6 +632,8 @@ async def _announce_move(
 
 
 def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
+    if existing.surface == "agent" and svc.store.handoffs.get(session_id):
+        raise HTTPException(status_code=409, detail="handoff_active")
     if existing.surface == "society" and ":routine:" in session_id:
         raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
     if existing.surface == "society" and svc.is_running(session_id):
@@ -717,7 +744,7 @@ async def patch_session(
     if session.surface == "jarvis" and {"provider", "model", "effort"}.intersection(fields):
         from dodaios.agent_chat.store import ChatSelection
 
-        svc.store.save_chat_selection(
+        await svc.store.save_chat_selection_async(
             ChatSelection(session.provider, session.model, session.effort, session.account_id)
         )
     if current.surface == "society" and body.permission_mode is not None:
@@ -745,6 +772,8 @@ async def patch_session(
 @router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     svc = await _r._async_service(request)
+    if svc.store.handoffs.get(session_id):
+        raise HTTPException(status_code=409, detail="handoff_active")
     if svc.store.get_session(session_id) is None:
         raise HTTPException(status_code=404, detail="session not found")
     from dodaios.agent_chat.lead import is_lead
@@ -833,16 +862,12 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         # The lead's conversation answers a message beside a turn that is
         # still working, in a side thread. A turn that only waits hands its
         # seat over instead, and the message is answered in the main thread.
-        if (
-            body.delivery != "after"
-            and side_threads.takes(svc, session_id)
-            and not await svc.release_waiting_turn(session_id)
-            and svc.is_running(session_id)
-        ):
+        if body.delivery != "after":
             side_id = await side_threads.start(
-                svc, session_id, body.text, body.attachments, **dispatch_kwargs
+                svc, session_id, body.text, body.attachments, check_running=True, **dispatch_kwargs
             )
-            return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
+            if side_id:
+                return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
         # A created agent's chat queues a message behind its running turn
         # instead of refusing it; every other chat answers 409 as before.
         turn_id, queue_id = await send_or_queue(

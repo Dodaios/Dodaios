@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 
+from dodaios.core import startup_log
 from dodaios.core.branding import PRODUCT_NAME as APP_DISPLAY_NAME
 from dodaios.core.process_utils import (
     drop_inherited_electron_node_mode,
@@ -871,7 +872,7 @@ async def _run_headless(args) -> int:
     _lx_mark("mcp_registry_and_wiring")
 
     await server.start(start_serving=False)
-    _lx_mark("server_start_total")
+    startup_log.services_up("headless", _lx_mark)
     # Reattach to coding agents that kept running while the app was closed,
     # and reopen the Agentic IDE workspaces in their layout.
     from dodaios.agentic_ide.session import schedule_boot_restore
@@ -2047,6 +2048,7 @@ def _desktop_backend_main(
             return
         if bootstrap_bound is not None:
             bootstrap_bound.set()
+        startup_log.mark("serving")
         if os.environ.get("JARVIS_BOOT_PROFILE") == "1" and _BOOT_PROFILE_T0 is not None:
             ms = (time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0
             print(f"BOOT_READY_MS={ms:.1f}", flush=True)
@@ -2171,7 +2173,11 @@ def _run_desktop_fast(args) -> int | None:
             name="jarvis-backend", daemon=True,
         )
         backend.start()
-        app_url = _fast_vite_dev_url(bool(args.dev)) or f"http://127.0.0.1:{port}"
+        from dodaios.core.instance import current_instance
+
+        app_url = _fast_vite_dev_url(bool(args.dev)) or current_instance().preview_url(
+            f"http://127.0.0.1:{port}"
+        )
         prestarted = _eh.prestart_electron_after_bootstrap(
             bootstrap_bound, app_ready, app_url, token, broker_token
         )
@@ -2249,6 +2255,8 @@ def _main(argv: list[str] | None = None) -> int:
     if _bp_main:
         global _BOOT_PROFILE_T0
         _BOOT_PROFILE_T0 = time.perf_counter()
+    # Every start writes down how long it took (startup_log): a clock read here.
+    startup_log.begin()
 
     _m_last = time.perf_counter()
 

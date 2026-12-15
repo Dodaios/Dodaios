@@ -51,6 +51,7 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
     format_question_answer_text,
     leave_cloud_plan_mode,
 )
+from dodaios.agent_chat.runner_cli.title_writes import persist_title
 from dodaios.core.native_title import clean_native_title
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.claude_cloud_stream")
@@ -476,7 +477,7 @@ class _CloudStreamSession:
         svc = getattr(self.handle, "control_service", None)
         store = getattr(svc, "store", None)
         set_cli = getattr(store, "set_cli_title", None)
-        if callable(set_cli) and not set_cli(session.session_id, named):
+        if callable(set_cli) and not await persist_title(set_cli, session.session_id, named):
             return
         self.kept_title[0] = named
         await self.handle.emit(
@@ -920,6 +921,7 @@ class _CloudStreamSession:
         return {"behavior": "deny", "message": feedback or "Declined by the person."}, False
 
     async def handle_session_update(self, data: dict[str, Any]) -> None:
+        await self.sync_cli_title(extract_claude_cloud_title(data))
         conn = str(data.get("connection_status") or "").lower()
         worker = str(data.get("worker_status") or "").lower()
         if conn == "connecting":

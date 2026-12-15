@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { visibleChatItems } from "@/store/chatHistory";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { PictureLayoutContext } from "@/components/agentchat/MediaPreview";
@@ -22,8 +23,11 @@ import { useTranscriptView } from "@/components/society/chat/useTranscriptView";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useChatScrollFollow } from "@/hooks/useChatScrollFollow";
+import { useHistoryRows } from "@/hooks/useHistoryRows";
 import { useHistoryPolling } from "@/hooks/useHistoryPolling";
+import { revealChatMessage } from "@/lib/revealChatMessage";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
+import { readLeadSessionId } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
@@ -228,18 +232,18 @@ export function resolveBottomWorkingStatus(
  * same real `useAgentChatStore` / `useEventStore` data flow (message sending,
  * streaming, live reasoning & tool steps, voice call overlay, history loading).
  */
-export function DodaiosChatView() {
+export function DodaiosChatView({ compact = false }: { compact?: boolean } = {}) {
   const sessionId = useAgentChat((s) => s.activeSessionId);
   return (
     <PairConversationBoundary key={sessionId} recipient={{ id: "jarvis", name: "Dodaios" }}>
-      <DodaiosChatContent />
+      <DodaiosChatContent compact={compact} />
     </PairConversationBoundary>
   );
 }
 
-function DodaiosChatContent() {
+function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   const surface = useAgentChat((s) => s.surface);
-  const allItems = useAgentChat((s) => s.timeline.items);
+  const allItems = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const outbox = useAgentChat((s) => s.outbox);
   const catalog = useAgentChat((s) => s.catalog);
@@ -285,7 +289,7 @@ function DodaiosChatContent() {
   useEffect(() => {
     if (!catalog || catalogStale) void loadCatalog();
   }, [catalog, catalogStale, loadCatalog]);
-  useHistoryPolling(loadSessions);
+  useHistoryPolling(loadSessions, !compact);
 
   const onDecide = useCallback(
     (
@@ -303,6 +307,7 @@ function DodaiosChatContent() {
   );
 
   const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
+  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd, !compact);
   const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
   const [focusSignal, setFocusSignal] = useState(0);
   const [reactions, setReactions] = useState<ReactionMap>(() => loadStoredReactions(activeSessionId));
@@ -345,10 +350,12 @@ function DodaiosChatContent() {
     [activeSessionId],
   );
 
+  const pendingJump = useRef<string | null>(null);
   const handleJumpToMessage = useCallback(
     (messageId: string) => {
       const container = columnRef.current;
       if (!container || !messageId) return;
+      showAll();
       const nodes = container.querySelectorAll<HTMLElement>("[data-message-id]");
       let target: HTMLElement | null = null;
       for (const node of nodes) {
@@ -357,17 +364,30 @@ function DodaiosChatContent() {
           break;
         }
       }
+      pendingJump.current = !target && opening ? messageId : null;
       if (!target) return;
-      if (typeof target.scrollIntoView === "function") {
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      revealChatMessage(target);
+      // Restart an existing highlight only on repeated navigation, without
+      // forcing layout across the entire conversation on every jump.
+      if (target.classList.contains("dodaios-reply-target-flash")) {
+        target.getAnimations?.({ subtree: true }).forEach((animation) => {
+          if ("animationName" in animation && animation.animationName === "dodaios-reply-flash") {
+            animation.currentTime = 0;
+          }
+        });
       }
-      target.classList.remove("dodaios-reply-target-flash");
-      void target.offsetWidth;
       target.classList.add("dodaios-reply-target-flash");
       window.setTimeout(() => target?.classList.remove("dodaios-reply-target-flash"), 1400);
     },
-    [columnRef],
+    [columnRef, opening, showAll],
   );
+
+  useEffect(() => {
+    const message = pendingJump.current;
+    if (opening || !message) return;
+    const frame = requestAnimationFrame(() => handleJumpToMessage(message));
+    return () => cancelAnimationFrame(frame);
+  }, [opening, handleJumpToMessage]);
 
   const actionsContext = useMemo(
     () => ({
@@ -404,7 +424,10 @@ function DodaiosChatContent() {
     );
   }
 
-  if (!hasContent) {
+  const hydratingLead =
+    surface === "jarvis" && (opening || (activeSessionId === null && Boolean(readLeadSessionId())));
+
+  if (!hasContent && !hydratingLead) {
     return (
       <div
         className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-x-clip px-6 pb-16"
@@ -413,7 +436,7 @@ function DodaiosChatContent() {
         data-opening={opening ? "true" : undefined}
       >
         <div className="dodaios-chat-column flex flex-col items-center gap-7">
-          {!opening && <Greeting suggestions />}
+          <Greeting suggestions />
           <div className="w-full">
             <CallSlot />
             <DodaiosComposer autoFocus />
@@ -428,6 +451,7 @@ function DodaiosChatContent() {
       className="dodaios-chat-root flex min-h-0 flex-1 flex-col items-center overflow-x-clip"
       data-testid="dodaios-chat-view"
       data-empty="false"
+      data-opening={opening || hydratingLead ? "true" : undefined}
     >
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
         <PictureLayoutContext.Provider value="compact">
@@ -435,9 +459,11 @@ function DodaiosChatContent() {
         <div
           ref={columnRef}
           data-select-all
+          data-history-pending={pending || undefined}
+          aria-busy={opening || pending || undefined}
           className="dodaios-chat-column flex flex-col gap-4 px-6 pb-8 pt-8"
         >
-          {ordered.map((row) => {
+          {shown.map((row) => {
             if (row.kind === "turn_part") {
               return <DodaiosTurnPartRow key={row.id} part={row.part} />;
             }

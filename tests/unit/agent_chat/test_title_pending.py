@@ -32,6 +32,14 @@ def _make_session(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**base)
 
 
+@pytest.mark.parametrize("target", ["cloud", "cloud:env-1"])
+def test_cloud_threads_keep_their_title_while_waiting_for_remote_metadata(target: str) -> None:
+    session = _make_session(computer_id=target)
+    svc = _make_svc()
+    assert not _title_pending(svc, session, cli_title="", running=True)
+    assert not _title_pending(svc, session, cli_title="Remote title", running=True)
+
+
 def test_title_pending_true_while_running_and_unnamed() -> None:
     svc = _make_svc(auto=True)
     session = _make_session()

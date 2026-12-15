@@ -55,6 +55,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     factory,
     factory_stream,
     files,
+    handoff,
     lead,
     prompts,
     queue,
@@ -86,6 +87,7 @@ from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
     HIDDEN_SURFACES,
     SURFACE_NAMES,
     _health_cache,
+    _health_seeded,
     _service_from_state,
     log,
 )
@@ -259,3 +261,4 @@ router.include_router(files.router)
 router.include_router(factory.router)
 router.include_router(factory_stream.router)
 router.include_router(cloud.router)
+router.include_router(handoff.router)

@@ -607,6 +607,14 @@ export function useWebSocket(): void {
           window.dispatchEvent(
             new CustomEvent("jarvis:agentic-ide-changed", { detail: env.payload }),
           );
+          // Panes set up on another computer are copied there AFTER the
+          // workspace opened, so nobody is waiting on a request to hear how
+          // it went: the sentence comes with the event instead.
+          const placed = env.payload as { reason?: unknown; message?: unknown };
+          if (env.event_name === "AgenticIdeWorkspaceChanged" && typeof placed.message === "string" && placed.message) {
+            if (placed.reason === "place_failed") pushToast("error", placed.message);
+            else if (placed.reason === "placed") pushToast("info", placed.message);
+          }
         }
 
         if (env.event_name === "AgenticIdePromptSent") {

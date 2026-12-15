@@ -5,6 +5,14 @@ Hooks enforce this, not instructions: every coding CLI's Stop event runs
 `scripts/agent_done_gate.py`, and while the answer is WAIT or FIX the agent is
 sent back to work with one imperative next step.
 
+## Merge consent
+
+A clear chat instruction to merge the current PR or a confirmed merge in
+Feature reviews authorizes the reviewed scope. A failed check still yields FIX.
+Use `--repair "reason"` for a correction that preserves that scope. If consent
+exists but the head is not queued yet, the gate directs the agent to
+`--resume`, without a new approval prompt. Use `--new-review` for material changes.
+
 ## Two phases of a pull request
 
 1. **Awaiting approval**. A labelled draft or unapproved ready PR needs a clean,

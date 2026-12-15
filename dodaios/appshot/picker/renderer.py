@@ -32,6 +32,7 @@ back to capture pixels exactly (see :mod:`dodaios.appshot.region`).
 
 from __future__ import annotations
 
+import importlib
 import sys
 import threading
 import time
@@ -208,6 +209,10 @@ class _SelectWindow(QWidget):
         )
         if frozen is None:
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        elif not frozen.hasAlphaChannel():
+            # The frozen frame fills every dirty pixel. Avoid clearing the
+            # whole backing store before copying it, especially on 4K screens.
+            self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         if sys.platform == "darwin":
             # Qt::Tool is an NSPanel on macOS; without this it stays invisible
             # while this never-activated process is in the background.
@@ -216,7 +221,8 @@ class _SelectWindow(QWidget):
                 self.setAttribute(always_show)
         self.setScreen(screen)
         self.setGeometry(screen.geometry())
-        self.setCursor(crosshair_cursor(screen.devicePixelRatio() or 1.0))
+        self._cross = crosshair_cursor(screen.devicePixelRatio() or 1.0)
+        self.setCursor(self._cross)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.screen_ref = screen
@@ -236,7 +242,6 @@ class _SelectWindow(QWidget):
         #: What was painted last, so the next move repaints only what changed.
         self._painted_numbers: QRectF | None = None
         self._painted_hole: QRectF | None = None
-        self._cross = crosshair_cursor(screen.devicePixelRatio() or 1.0)
 
     def release_capture(self) -> None:
         """Drop the frozen frame's pixels explicitly."""
@@ -448,13 +453,14 @@ class _SelectWindow(QWidget):
             # Dragging: the surroundings stay clear, the selection turns grey.
             painter.fillRect(hole, SELECTION_TINT)
             return
+        if hole is None:
+            painter.fillRect(full, DIM_IDLE)
+            return
         dim = QPainterPath()
         dim.addRect(full)
-        if hole is not None:
-            cut = QPainterPath()
-            cut.addRect(hole)
-            dim = dim.subtracted(cut)
-        painter.fillPath(dim, DIM_IDLE)
+        cut = QPainterPath()
+        cut.addRect(hole)
+        painter.fillPath(dim.subtracted(cut), DIM_IDLE)
 
     def _paint_border(self, painter: QPainter, rect: QRectF) -> None:
         # Drawn without antialiasing so both hairlines land on whole pixels.
@@ -544,8 +550,13 @@ class Picker(QObject):
             self._focused.setFocus()
             _claim_keyboard(self._focused)
         self._app.processEvents()
-        # ``at`` (wall clock) lets the parent log press-to-visible across processes.
-        _emit({"event": wire.EVENT_READY, "at": time.time()})
+        if not self._started:
+            # A very quick cancel or selection can finish inside processEvents.
+            # A ready event after its result would belong to the next reader.
+            return
+        # Cross-process monotonic time includes drawing, independent of when
+        # the parent finishes its screen freeze and reads the event.
+        _emit({"event": wire.EVENT_READY, "shown": time.perf_counter(), "at": time.time()})
 
     def unshield(self) -> None:
         if not self._shielded:
@@ -568,6 +579,11 @@ class Picker(QObject):
             # Reads the grant only (its first import is ~200 ms); takes no pixels.
             preview_capture_allowed()
         try:
+            if sys.platform == "win32":
+                # Import the shield and keyboard helpers without invoking
+                # either native operation or changing keyboard focus.
+                importlib.import_module("dodaios.platform.capture_exclusion")
+                importlib.import_module("dodaios.platform.window_state")
             win = self.make_window(screen, None)
             win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
             win.arm()
@@ -680,6 +696,7 @@ class Picker(QObject):
             win.hide()
         # The overlay must be off the glass before the parent grabs.
         self._app.processEvents()
+        hidden = time.perf_counter()
         # Keep only the GUI runtime warm. Bound Qt callbacks can outlive the
         # native widget until GC, so explicitly release its pixels first.
         for win in self._windows:
@@ -697,6 +714,7 @@ class Picker(QObject):
         else:
             payload: dict = {
                 "event": wire.EVENT_SELECTION,
+                "hidden": hidden,
                 "screen": info,
                 "rect": list(frac),
                 "action": action,
@@ -717,9 +735,10 @@ class Picker(QObject):
             self.language = str(payload.get("language") or "en")
             self.keep_area = payload.get("keep_area") is True
             self.start(shield=payload.get("shield") is True)
-            self.set_layout(
-                payload.get("monitors", []), payload.get("windows", []), payload.get("handles")
-            )
+            if "monitors" in payload:
+                self.set_layout(
+                    payload["monitors"], payload.get("windows", []), payload.get("handles")
+                )
         elif cmd == wire.CMD_UNSHIELD:
             self.unshield()
         elif cmd == wire.CMD_QUIT:

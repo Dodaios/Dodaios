@@ -63,6 +63,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/from-terminal"),
     ("POST", "/api/agent-chat/sessions/{session_id}/fork"),
     ("POST", "/api/agent-chat/sessions/{session_id}/handover"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/preload"),
     ("GET", "/api/agent-chat/sessions/{session_id}"),
     ("GET", "/api/agent-chat/sessions/{session_id}/subagents"),
     ("GET", "/api/agent-chat/sessions/{session_id}/context"),
@@ -105,6 +106,8 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("GET", "/api/agent-chat/sessions/{session_id}/cloud/diff"),
     ("POST", "/api/agent-chat/sessions/{session_id}/cloud/apply"),
     ("POST", "/api/agent-chat/sessions/{session_id}/cloud/sync"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/handoff"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/handoff"),
 ]
 
 EXPECTED_WEBSOCKETS: list[str] = [

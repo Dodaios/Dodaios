@@ -1199,3 +1199,41 @@ describe("SidebarHead Dodaios placement", () => {
     ).toBe(true);
   });
 });
+
+describe("DodaiosChatView opening layout", () => {
+  it("keeps the composer anchored at the bottom without the centered greeting while opening", async () => {
+    const { DodaiosChatView } = await import("./DodaiosChatView");
+    const { useAgentChatStore } = await import("@/store/agentChat");
+    const prev = useAgentChatStore.getState();
+    useAgentChatStore.setState({
+      activeSessionId: "s-lead",
+      opening: true,
+      timeline: { ...prev.timeline, items: [] },
+      recent: undefined,
+      loadCatalog: vi.fn().mockResolvedValue(undefined),
+      loadSessions: vi.fn().mockResolvedValue(undefined),
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(
+        <QueryClientProvider client={qc}>
+          <DodaiosChatView compact />
+        </QueryClientProvider>,
+      );
+      const root = screen.getByTestId("dodaios-chat-view");
+      expect(root.dataset.empty).toBe("false");
+      expect(root.dataset.opening).toBe("true");
+      expect(screen.queryByTestId("home-greeting")).toBeNull();
+      expect(screen.getByTestId("dodaios-composer")).toBeTruthy();
+    } finally {
+      useAgentChatStore.setState({
+        activeSessionId: prev.activeSessionId,
+        opening: prev.opening,
+        timeline: prev.timeline,
+        recent: prev.recent,
+        loadCatalog: prev.loadCatalog,
+        loadSessions: prev.loadSessions,
+      });
+    }
+  });
+});

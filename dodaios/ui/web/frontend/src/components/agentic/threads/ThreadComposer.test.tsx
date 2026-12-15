@@ -7,6 +7,7 @@ import { useRecalledMessages } from "./recalledMessages";
 import { ThreadChatContext } from "./threadModel";
 import { useComposerQuotesStore } from "./threadQuotes";
 import { LIVE_ANNOTATION_SCREENSHOT_NAME, useBrowserAnnotationsStore } from "../sidePanel/browser/browserAnnotations";
+import { useDebugContextStore } from "../sidePanel/debug/debugContext";
 import { restoreHeldFiles } from "@/components/agentchat/useChatAttachments";
 
 const provider: AgentChatProvider = {
@@ -69,6 +70,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   useRecalledMessages.setState(useRecalledMessages.getInitialState());
   useComposerQuotesStore.setState({ byTarget: {}, focusNonce: {} });
+  useDebugContextStore.setState({ byTarget: {}, focusNonce: {} });
   useBrowserAnnotationsStore.setState({
     byTarget: {},
     pendingScreenshots: {},
@@ -79,6 +81,20 @@ afterEach(() => {
 });
 
 describe("ThreadComposer", () => {
+  it("types without forcing layout when the browser sizes text fields", () => {
+    vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => true });
+    try {
+      const { box, write } = mount();
+      const height = vi.fn(() => 80);
+      Object.defineProperty(box, "scrollHeight", { get: height });
+      for (let n = 1; n <= 10; n++) write("a".repeat(n));
+      expect(box.value).toBe("aaaaaaaaaa");
+      expect(height).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends trimmed text on Enter and leaves Shift+Enter and IME confirmation to the textarea", () => {
     const { box, write, send } = mount();
     write("   ");
@@ -248,6 +264,33 @@ describe("ThreadComposer", () => {
     expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
     expect(box.value).toBe("Why?");
     expect(screen.getByTestId("composer-quote").textContent).toContain("hook blocked turn");
+  });
+
+  it("sends staged debug data ahead of the typed text and restores it on Escape recall", () => {
+    const { store, threadKey, box, send, write, clickSend } = mount();
+    const block = "[Debug Session]\nProgram: blog.py, paused at a breakpoint.";
+    expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(true);
+    act(() => {
+      useDebugContextStore.getState().add(threadKey, {
+        sessionId: "s1", text: block, label: { program: "blog.py", kind: "session", reason: "breakpoint" },
+      });
+    });
+    expect(screen.getByTestId("composer-debug-item").textContent).toBe("blog.py · Paused at a breakpoint");
+    // The attachment alone is enough to send.
+    expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(false);
+    write("Why does this fail?");
+    clickSend();
+
+    expect(send).toHaveBeenCalledExactlyOnceWith(`${block}\n\nWhy does this fail?`, [], [], expect.any(Function), undefined);
+    expect(screen.queryByTestId("composer-debug-context")).toBeNull();
+
+    act(() => store.getState().ingest({
+      seq: 1, ts_ms: 1, kind: "user_message", payload: { text: `${block}\n\nWhy does this fail?` },
+    } as AgentChatEvent));
+
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+    expect(box.value).toBe("Why does this fail?");
+    expect(screen.getByTestId("composer-debug-item").textContent).toBe("blog.py · Paused at a breakpoint");
   });
 
   it("hides browser-annotation screenshots from the separate thumbnail strip while still sending them to the runner", async () => {

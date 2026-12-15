@@ -88,6 +88,11 @@ class DictationSessionMixin(_HostBase):
             and getattr(self, "_dictation_capture_phase", None) == "recording",
         )
         take.warm()
+        # Kept for the next start (recent_use). Not awaited: the write is the
+        # worker's business and ``note`` reports its own failure.
+        from dodaios.dictation import recent_use
+
+        asyncio.get_running_loop().run_in_executor(None, recent_use.note, self._dictation_use_dir())
 
     async def _drain_dictation(
         self, source: _ChunkSource, take: Take, audio_quality: AudioQualityAccumulator
@@ -226,6 +231,12 @@ class DictationSessionMixin(_HostBase):
         finalizer: asyncio.Task[TakeResult] | None = None
         speech_map: asyncio.Task[bool] | None = None
         try:
+            # A shortcut can retract a press before this task's first tick.
+            # Leave the wake microphone alone and let finally publish the
+            # cancellation. Starting delivery here races the queued cancel
+            # after it has claimed completion but before anyone hears it.
+            if getattr(self, "_dictation_discard_requested", False):
+                return
             # ONE microphone owner at a time: takes the live wake stream over
             # when present, else opens its own capture (AP-24).
             async with self._capture_dictation_input() as source:

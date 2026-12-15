@@ -337,7 +337,18 @@ def test_claude_cloud_extracts_and_syncs_native_session_title(tmp_path: Path) ->
             async def get(self, url: str, headers: dict[str, str]) -> _FakeResp:
                 return _FakeResp()
 
-        info = await claude_cloud_stream._fetch_session_status(_FakeClient(), ctx)  # type: ignore[arg-type]
+        client: Any = _FakeClient()
+        for title in ("New Session", "Prepare Release", "Prepare Release"):
+            await claude_cloud_stream._dispatch_sse_frame(
+                client, ctx, "session_update", json.dumps({"title": title})
+            )
+        assert [e["payload"] for e in events if e["kind"] == "session_updated"] == [
+            {"cli_title": "Prepare Release", "title_pending": False}
+        ]
+        saved = store.get_session(session.session_id)
+        assert saved is not None and saved.cli_title == "Prepare Release"
+
+        info = await claude_cloud_stream._fetch_session_status(client, ctx)
         assert info == ("idle", "")
 
     asyncio.run(_run())

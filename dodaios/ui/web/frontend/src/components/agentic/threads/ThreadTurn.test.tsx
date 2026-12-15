@@ -1,6 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
+import { draftBlockFrom } from "@/components/agentchat/reduceDraft";
+import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
+import { createAgentChatStore } from "@/store/agentChat";
+import * as clipboard from "@/lib/clipboard";
+import * as draftApi from "@/lib/agentChatDraftApi";
 import { stopReadAloud } from "@/lib/readAloud";
 import { ThreadTurn } from "./ThreadTimeline";
 
@@ -20,6 +25,59 @@ function turn(blocks: TurnBlock[], status: TurnStatus = "done"): TurnItem {
 afterEach(() => {
   stopReadAloud();
   cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("standalone drafts in IDE threads", () => {
+  const post = draftBlockFrom({
+    draft_id: "post", kind: "social",
+    preview: {
+      class: "social", irreversible: true, draft: { is_draft: true, max_chars: 10 },
+      fields: [
+        { key: "title", kind: "text", value: "Sample title", editable: true },
+        { key: "text", kind: "multiline", value: "Original", editable: true },
+      ],
+    },
+  }, 1)!;
+
+  it("keeps historical posts editable and copies each field without addressing the front page", async () => {
+    const resolve = vi.spyOn(draftApi, "resolveAgentChatDraft").mockRejectedValue(new Error("Wrong session"));
+    const copy = vi.spyOn(clipboard, "robustCopy").mockResolvedValue(true);
+    const store = createAgentChatStore("jarvis");
+    store.setState({ activeSessionId: "unrelated" });
+    render(<AgentChatStoreProvider store={store}>
+      <ThreadTurn turn={turn([post])} />
+    </AgentChatStoreProvider>);
+    expect(screen.queryByText(/without an answer/i)).toBeNull();
+    expect(screen.queryByTestId("draft-send")).toBeNull();
+    expect(screen.queryByTestId("draft-discard")).toBeNull();
+    fireEvent.change(screen.getByTestId("draft-field-title"), { target: { value: "New title" } });
+    const body = screen.getByTestId("draft-field-text");
+    fireEvent.change(body, { target: { value: "Edited line\nSecond line" } });
+    fireEvent.keyDown(body, { key: "Enter", ctrlKey: true });
+    fireEvent.keyDown(body, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Copy title" }));
+    await screen.findByText("Copied");
+    expect(copy).toHaveBeenLastCalledWith("New title");
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText("Copied");
+    expect(copy).toHaveBeenLastCalledWith("Edited line\nSecond line");
+    expect(resolve).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("draft-reset"));
+    expect((body as HTMLTextAreaElement).value).toBe("Original");
+  });
+
+  it("counts a draft as an answer with folded work and in side chat, keeping real empty turns visible", () => {
+    const { rerender } = render(<ThreadTurn turn={turn([tool("c1", "ls"), post])} />);
+    expect(screen.getByTestId("thread-worked-for")).toBeTruthy();
+    expect(screen.queryByText(/without an answer/i)).toBeNull();
+    rerender(<ThreadTurn tone="chat" turn={turn([post])} />);
+    expect(screen.queryByText(/without an answer/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy text" })).toBeTruthy();
+    rerender(<ThreadTurn turn={turn([])} />);
+    expect(screen.getByText(/without an answer/i)).toBeTruthy();
+  });
 });
 
 /** The thread turn as an agent chat draws it: questions and approvals answered in place. */

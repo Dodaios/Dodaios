@@ -203,7 +203,9 @@ class _ImmutableAssets(StaticFiles):
             )
 
         _ensure_extra_mime_types()
-        resp = await super().get_response(path, scope)
+        # The validated path and stat above also serve ordinary fonts, icons
+        # and raster images. Avoid a second filesystem round trip per asset.
+        resp = self.file_response(full_path_str, stat_result, scope)
         if resp.status_code == 200:
             resp.headers["Cache-Control"] = _IMMUTABLE_CACHE_CONTROL
             resp.headers.setdefault("ETag", etag)
@@ -271,7 +273,9 @@ class StaticAssetsMixin(_HostBase):
         ) -> FileResponse | HTMLResponse | JSONResponse:
             # API and socket paths never reach this handler: _SpaFallbackRoute
             # declines them, so the router answers 404 / 405 itself.
-            target = server_module().dist_file(server_module().DIST_DIR, full_path)
+            target = await asyncio.to_thread(
+                server_module().dist_file, server_module().DIST_DIR, full_path
+            )
             if target is not None:
                 _ensure_extra_mime_types()
                 return FileResponse(str(target))

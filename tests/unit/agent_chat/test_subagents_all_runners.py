@@ -467,8 +467,7 @@ def test_agy_disk_discovery_reads_parallel_and_nested_subagents(tmp_path: Path) 
                 "status": "DONE",
                 "created_at": "2026-12-01T13:20:03Z",
                 "content": (
-                    "Created the following subagent:\n"
-                    f'{{"conversationId": "{child_running}"}}'
+                    f'Created the following subagent:\n{{"conversationId": "{child_running}"}}'
                 ),
             },
             {
@@ -529,6 +528,14 @@ def test_agy_disk_discovery_reads_parallel_and_nested_subagents(tmp_path: Path) 
         (child_running, "Frontend Researcher", "self", "gemini-4-neon-medium", "running"),
     ]
     assert agents[0].summary == "Backend audit done."
+    summaries = subagent_discovery.agy_subagents(parent_id, roots=[root], include_events=False)
+    assert [(a.prompt, a.status, a.events) for a in summaries] == [
+        ("Inspect backend", "done", []),
+        ("Inspect UI", "running", []),
+    ]
+    assert subagent_discovery.agy_subagents(parent_id, roots=[root], thread_id=child_running) == [
+        agents[1]
+    ]
     assert agents[0].prompt == "Inspect backend"
     assert [e["kind"] for e in agents[0].events] == ["reasoning", "tool_call", "tool_result"]
 
@@ -613,9 +620,33 @@ def test_opencode_and_grok_and_nested_codex_disk_discovery(tmp_path: Path) -> No
         ),
     )
     con.commit()
+    thin = list(subagent_discovery._opencode_parts(con, "ses_child", False))
+    assert "a.py" not in thin[1][3]
+    assert "Found a.py" in thin[-1][3]
+    assert json.loads(thin[1][3]) == {
+        "type": "tool",
+        "text": None,
+        "state": {"status": "completed"},
+    }
     con.close()
 
     oc_agents = subagent_discovery.opencode_subagents("ses_parent", db_path=oc_db)
+    (brief,) = subagent_discovery.opencode_subagents(
+        "ses_parent",
+        db_path=oc_db,
+        include_events=False,
+    )
+    assert brief.to_dict() == {**oc_agents[0].to_dict(), "events": []}
+    assert not subagent_discovery.opencode_subagents(
+        "ses_parent",
+        db_path=oc_db,
+        thread_id="missing",
+    )
+    assert oc_agents == subagent_discovery.opencode_subagents(
+        "ses_parent",
+        db_path=oc_db,
+        thread_id="ses_child",
+    )
     assert len(oc_agents) == 1
     assert oc_agents[0].model == "big-pickle"
     assert oc_agents[0].role == "explore"
@@ -661,6 +692,22 @@ def test_opencode_and_grok_and_nested_codex_disk_discovery(tmp_path: Path) -> No
         encoding="utf-8",
     )
     grok_agents = subagent_discovery.grok_subagents("grok-parent", homes=[grok_home])
+    (brief,) = subagent_discovery.grok_subagents(
+        "grok-parent",
+        homes=[grok_home],
+        include_events=False,
+    )
+    assert brief.to_dict() == {**grok_agents[0].to_dict(), "events": []}
+    assert not subagent_discovery.grok_subagents(
+        "grok-parent",
+        homes=[grok_home],
+        thread_id="missing",
+    )
+    assert grok_agents == subagent_discovery.grok_subagents(
+        "grok-parent",
+        homes=[grok_home],
+        thread_id="grok-child",
+    )
     assert len(grok_agents) == 1
     assert (grok_agents[0].nickname, grok_agents[0].model, grok_agents[0].status) == (
         "Review PR",
@@ -746,8 +793,7 @@ def test_subagents_route_serves_antigravity_opencode_and_grok(tmp_path: Path, mo
                         "type": "GENERIC",
                         "status": "DONE",
                         "content": (
-                            "Created the following subagent:\n"
-                            '{"conversationId": "agy-child-1"}'
+                            'Created the following subagent:\n{"conversationId": "agy-child-1"}'
                         ),
                     }
                 ),
@@ -769,3 +815,36 @@ def test_subagents_route_serves_antigravity_opencode_and_grok(tmp_path: Path, mo
         assert [a["thread_id"] for a in body["agents"]] == ["agy-child-1"]
         assert body["agents"][0]["nickname"] == "API Auditor"
         assert body["agents"][0]["runner"] == "agy-cli"
+
+
+def test_receipts_match_spawn_calls_even_if_siblings_reply_in_reverse_order(tmp_path):
+    root = tmp_path / "workspace"
+    path = root / "brain" / "parent-1" / ".system_generated" / "logs" / "transcript.jsonl"
+    path.parent.mkdir(parents=True)
+
+    def receipt(call, child):
+        return {
+            "type": "GENERIC",
+            "tool_call_id": call,
+            "content": "Created the following subagent:\n" + json.dumps({"conversationId": child}),
+        }
+
+    rows = [
+        receipt("missing", "unknown"),
+        {
+            "type": "PLANNER_RESPONSE",
+            "tool_calls": [
+                {"id": "a", "name": "invoke_subagent", "args": {"prompt": "First"}},
+                {"id": "cmd", "name": "read_file", "args": {}},
+                {"id": "b", "name": "invoke_subagent", "args": {"prompt": "Second"}},
+            ],
+        },
+        receipt("cmd", "unrelated"),
+        receipt("b", "second"),
+        receipt("a", "first"),
+        receipt("b", "repeated"),
+    ]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
+    agents = subagent_discovery.agy_subagents("parent-1", roots=[root], include_events=False)
+    assert [(a.thread_id, a.prompt) for a in agents] == [("second", "Second"), ("first", "First")]
+    assert not subagent_discovery.agy_subagents("parent-1", roots=[root], thread_id="unrelated")

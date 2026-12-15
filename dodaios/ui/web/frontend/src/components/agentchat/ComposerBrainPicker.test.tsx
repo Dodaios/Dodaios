@@ -235,6 +235,17 @@ describe("ComposerBrainPicker local model offer", () => {
     await screen.findByTestId("composer-model-panel");
     expect(screen.queryByTestId("local-model-quickstart")).toBeNull();
   });
+
+  it("constrains the trigger button inside its shrinkable wrapper so long labels truncate instead of overlapping siblings", () => {
+    renderWith();
+    const trigger = screen.getByTestId("composer-model");
+    const wrapper = trigger.parentElement;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.className).toContain("min-w-0");
+    expect(wrapper?.className).toContain("max-w-full");
+    expect(trigger.className).toContain("min-w-0");
+    expect(trigger.className).toContain("max-w-full");
+  });
 });
 
 describe("matchPreviews", () => {

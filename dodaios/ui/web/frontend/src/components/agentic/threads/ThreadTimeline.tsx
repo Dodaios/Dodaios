@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ThreadPromptRail } from "./ThreadPromptRail";
@@ -17,6 +18,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
+import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ClearedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
@@ -459,7 +461,7 @@ function LinePictures({ urls }: { urls: readonly string[] }) {
   const more = urls.length - shown.length;
   return <span className="flex shrink-0 items-center gap-1.5" data-testid="thread-line-pictures">
     {more > 0 && <span className="text-xs tabular-nums text-muted-foreground">+{more}</span>}
-    {shown.map((url, index) => <img key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
+    {shown.map((url, index) => <ChatThumbnail key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
       className="h-5 w-7 shrink-0 rounded-[4px] border border-border/80 bg-secondary object-cover object-top" />)}
   </span>;
 }
@@ -545,8 +547,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
       <MediaPreview
         src={shot}
         label={t("chat_media.image_fallback")}
-        kind="image"
-        bare
+        kind="image" bare eager={stretch.live}
         gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
       />
     </div>}
@@ -877,6 +878,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
   const drafts = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.draft));
+  // IDE timelines have their own sessions, independent of the front page's active
+  // chat. Older events have no copy_only flag, so keep these drafts local too.
+  const draftCards = drafts.map(({ draft }) => <OutboundDraftCard key={draft!.draftId} standalone={draft!} copyOnly />);
   const rows = useMemo(
     () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) => !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && (row.block.credential || row.block.draft))),
     [turn.blocks, t, lang, turn.status, pictures, plans],
@@ -907,14 +911,15 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
   const duration = turn.durationMs != null ? traceDuration(turn.durationMs) : "";
-  const timed = (key: string) => key === "no_answer" && images.generated ? "" : duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
+  const hasAnswer = Boolean(answer || images.generated || drafts.length);
+  const timed = (key: string) => duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
   const workedFor = duration ? fill(t("thread_turn.worked_for"), { duration }) : "";
   const foldLabel = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
       : workedFor || t("thread_turn.worked");
   const closing = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
-      : answer || onlyCompaction ? workedFor : timed("no_answer");
+      : answer || onlyCompaction ? workedFor : hasAnswer ? "" : timed("no_answer");
   const renderRows = (list: readonly ThreadRow[]) => {
     const joined = joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true });
     const fallback = t("chat_media.image_fallback");
@@ -978,12 +983,12 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const textRows = rows.filter((row) => row.kind === "text");
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
-        : !answer ? timed("no_answer") : "";
+        : !hasAnswer ? timed("no_answer") : "";
     return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {images.strip}
       {textRows.map(renderRow)}
-      {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
+      {draftCards}
       {!running && <>
         <ActionLinkCards turn={turn} />
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
@@ -1029,7 +1034,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
-    {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
+    {draftCards}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
     {running
@@ -1043,9 +1048,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <ChangedFiles turn={turn} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
-          {folded && !answer && !images.generated && <span>{t("thread_turn.no_answer")}</span>}
+          {folded && !hasAnswer && <span>{t("thread_turn.no_answer")}</span>}
           {receipt && <span className="inline-flex items-center gap-1.5 tabular-nums">
-            {((!folded && closing) || (folded && !answer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
+            {((!folded && closing) || (folded && !hasAnswer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
             {receipt}
           </span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
@@ -1107,6 +1112,22 @@ function AsideCard({ item }: { item: NoticeItem }) {
   </div>;
 }
 
+const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const body = typeof item.data.typed === "string" && item.data.typed ? item.data.typed : item.text;
+  const attachments = userAttachments(item.data.attachments);
+  return <div className="group flex flex-col items-end gap-1" data-testid="thread-dequeued-message">
+    <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
+      <SentFiles files={attachments} hasBody={Boolean(body)} />
+      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{body}</div>}
+    </div>
+    <div className="flex items-center gap-1.5 pr-1 text-xs">
+      <span role="alert" className="text-destructive">{t("agent_chat.delivery_failed")}</span>
+      {body && <CopyButton text={body} label={t("ide_threads.copy_message")} />}
+    </div>
+  </div>;
+});
+
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled">) {
   if (item.type === "user") return <UserBubble item={item} />;
@@ -1118,6 +1139,7 @@ const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisable
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
+    if (item.kind === "message_dequeued") return <FailedQueuedBubble item={item} />;
     return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
   }
   return <div className="rounded-xl border border-border px-3 py-2 text-sm">
@@ -1148,8 +1170,9 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
-  items: TimelineItem[]; sessionId: string | null; bottomInset: number;
+export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, sessionId, showTaskFirst = false, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
+  items: TimelineItem[]; opening?: boolean; sessionId: string | null; bottomInset: number;
+  showTaskFirst?: boolean;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
   /** How every turn's status lines read (see `ThreadTurnProps.tone`). */
@@ -1182,6 +1205,8 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   }, [timelineItems]);
   const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
     items: timelineItems,
+    opening,
+    showTaskFirst,
     sessionId,
     scroller,
     pinned,

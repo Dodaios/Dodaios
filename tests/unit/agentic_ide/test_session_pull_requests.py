@@ -1,5 +1,6 @@
-"""A pull request belongs to the session whose own call opened it, and to no other."""
+"""Attribute PRs to the threads that opened or published them, never to mere readers."""
 
+import json
 import re
 from datetime import UTC, datetime
 
@@ -8,6 +9,7 @@ import pytest
 from dodaios.agentic_ide import github_link, github_status
 from dodaios.agentic_ide import session_branches as branches
 from dodaios.agentic_ide import session_pull_requests as pulls
+from tests.unit.agentic_ide.test_session_calls import CREATE, RECORDED
 
 REPO = "owner/project"
 
@@ -75,7 +77,12 @@ class GitHub:
         if at is None:
             return None
         stamp = datetime.fromtimestamp(at, UTC).isoformat().replace("+00:00", "Z")
-        return {"url": address(number, repo), "createdAt": stamp}
+        return {
+            "url": address(number, repo),
+            "createdAt": stamp,
+            "headRefName": f"topic-{number}",
+            "headRepository": {"nameWithOwner": repo},
+        }
 
     def _full(self, repo, number):
         return {
@@ -114,6 +121,100 @@ def test_the_call_that_printed_it_was_running_when_it_was_opened(github):
 
 def test_one_that_was_there_before_the_call_is_somebody_else_s(github):
     assert opened(call(address(7), 1100, 1110, command="gh pr view 7 --json url")) == []
+
+
+LAND = "python -u scripts/agent_land.py"
+UPDATE = (
+    "== 4/4 push PR for CI\r\n"
+    "To https://github.com/owner/project.git\r\n"
+    "   1234abcd..abcde123  HEAD -> topic-7\r\n\r\n"
+    "Draft PR #7 updated (GitHub CI runs on drafts).\r\n"
+)
+
+
+@pytest.mark.parametrize("runner", RECORDED)
+def test_shared_tool_contract_recovers_a_later_threads_push_without_a_folder(github, runner):
+    tool, fields = RECORDED[runner]
+    events = call(UPDATE, 1100, 1110, tool=tool)
+    events[0]["payload"]["input"] = json.loads(json.dumps(fields).replace(CREATE, LAND))
+    github.state = "MERGED"
+    saved = []
+    record = branches.PaneBranchRecord(
+        "thread", "later", "", events=lambda: events, on_prs=saved.extend
+    )
+    shown = github_status.statuses([record])["thread"]
+    assert shown["owned"] and shown["published"] and shown["state"] == "merged"
+    assert [row["number"] for row in saved] == [7]
+    assert not pulls.mentions(events)[0].covers(1005)
+
+
+def test_update_and_original_link_survive_combining_records_without_duplicates(github):
+    link = call(address(7), 1150, 1160, command="gh pr view 7")
+    push = call(
+        UPDATE.replace("https://github.com/", "git@github.com:"),
+        1100,
+        1110,
+        command=LAND,
+        error=True,
+    )
+    combined = pulls.combine_evidence([pulls.extract_evidence(part) for part in (link, push, push)])
+    assert [(pr.repo, pr.number) for pr in pulls.opened("token", [combined])[0]] == [(REPO, 7)]
+    assert opened(push, not_before=1120) == []
+
+
+@pytest.mark.parametrize(
+    "command,output",
+    [
+        ("cat land.log", UPDATE),
+        ("cat scripts/agent_land.py", UPDATE),
+        (LAND + " --resume", UPDATE),
+        (LAND + " --approve", UPDATE),
+        (LAND, UPDATE.replace("topic-7", "other")),
+        (LAND, UPDATE.replace("owner/project", "another/project")),
+        (LAND, UPDATE.replace("1234abcd..abcde123", "! [rejected]")),
+        (LAND, "Draft PR #7 updated (GitHub CI runs on drafts)."),
+    ],
+)
+def test_reading_a_log_or_an_unrelated_push_never_takes_credit(github, command, output):
+    assert opened(call(output, 1100, 1110, command=command)) == []
+
+
+@pytest.mark.parametrize("flag", ["--resume", "--approve", "--no-push", "--discard"])
+def test_non_publishing_commands_neither_own_a_branch_nor_extend_the_window(github, flag):
+    command = f"{LAND} {flag}"
+    assert branches.written_by_command(command, ".") == []
+    events = call("", 1000, 1001, command=command)
+    events += call(address(7), 1100, 1110, command="gh pr view 7")
+    assert opened(events) == []
+
+
+def test_push_must_be_to_the_pr_head_repository_and_after_creation(github, monkeypatch):
+    assert opened(call(UPDATE, 900, 910, command=LAND)) == []
+    pulls._known.clear()
+    original = github._brief
+    monkeypatch.setattr(
+        github,
+        "_brief",
+        lambda *args: {**original(*args), "headRepository": {"nameWithOwner": "fork/p"}},
+    )
+    assert opened(call(UPDATE, 1100, 1110, command=LAND)) == []
+
+
+def test_a_new_pr_is_found_even_if_a_test_printed_a_long_listing(github):
+    listing = "\n".join(address(number) for number in range(10, 25))
+    output = f"{listing}\n== 4/4 push PR for CI\n{address(7)}\nDraft PR opened (GitHub CI started)."
+    assert opened(call(output, 1000, 1010, command=LAND)) == [(REPO, 7)]
+
+
+@pytest.mark.parametrize(
+    "output", ['{"number":7}', '{"url":"https://api.github.com/repos/owner/project/pulls/7"}']
+)
+def test_structured_create_result_without_a_web_link(github, output):
+    events = call(output, 1000, 1010, tool="github.create-pull-request")
+    events[0]["payload"]["input"] = {"owner": "owner", "repo": "project"}
+    assert opened(events) == [(REPO, 7)]
+    events[0]["payload"]["name"] = "github.read-pull-request"
+    assert opened(events) == []
 
 
 def test_one_opened_after_the_call_is_somebody_else_s(github):

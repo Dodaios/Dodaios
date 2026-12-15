@@ -28,9 +28,9 @@ until GitHub is restored. Otherwise use the normal landing flow below.
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # check, push draft PR for CI
+python scripts/agent_land.py                                                  # push a draft and start CI only
 python scripts/agent_land.py --approve                                        # mark ready and request merge queue
-python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
+python scripts/dev_preview.py <PR number>                                     # register the PR and show its link only
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
 ```
@@ -47,7 +47,7 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 - **Never `pip install -e` from a worktree.** That pin is the person's desktop app and
   its next restart would boot your branch with an empty `data/`.
 - **The person's own Dodaios app always runs `main`.** Never run a branch in it. Try a
-  pull request in the Dodaios Dev app with `python scripts/dev_preview.py <PR number>`
+  browser checks by default. Launch a Dev window only at the user’s explicit request
   (docs/dev-preview.md, docs/dev-instance.md).
 - **A pull request from outside the repository is read, never run.** Its code would
   run with the person's accounts. `dev_preview.py` refuses one; never pass
@@ -84,27 +84,28 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 
 ## Frontend
 
-Every visible change requires an agent walkthrough in **Dodaios Dev**. After
-pushing, run `python scripts/dev_preview.py <PR number>` for your own PR. Verify
-the served bundle, exercise the changed flow and inspect layout, interaction and
-error states. Fix defects and retest. Record a PR body line
-`Dev-UI: <full head SHA> <steps and observed result>` for every change under
-`dodaios/ui/`. Refresh after each push. Never use the personal app or claim a
-walkthrough you could not perform. State a concrete blocker if Dev cannot run.
+Name your agent and section via `agent_land.py --agent "task" --view chats`.
+Never spawn the Dev app without an explicit request. Check the browser build,
+layout, interactions and error states. For UI work attach 2–5 distinct local
+PNGs showing steps and results. Check for private data and embed the pictures
+in your reply. Never post screenshots or local paths on GitHub.
+Use `--tested "English steps and result" --browser-proof` and repeated `--screenshot PNG "caption"`
+to record evidence and release your slot. See docs/dev-preview.md. Never use
+the person's app or acceptance controls. Report concrete blockers.
 
 ## Landing
-
-Run `python scripts/agent_land.py` from your worktree. It updates against
-`origin/main`, runs gates and focused tests, then pushes a draft PR. CI runs
-automatically before approval. Use `--resume` to recheck the same head. Monitor `python scripts/agent_done_gate.py --wait`.
-Own CI failures: inspect logs, reproduce locally, fix and push to the same PR.
-Report infrastructure failures with evidence. Never bypass required checks.
-Only after all applicable checks including CI gate and CodeQL pass and the user
-explicitly approves the tested head, run
-`python scripts/agent_land.py --approve` to enter the merge queue. `--discard`
-closes the PR. Neither operation merges a preview into local `main`.
-If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
-yourself and use `--skip-gates` only when everything else passes.
+`python scripts/agent_land.py` updates from origin/main, checks the worktree and
+pushes a draft. CI starts before approval. Diagnose and fix failures. Push
+corrections to the same PR and repeat the walkthrough for each new head.
+Use `--resume` after verification. Send the **personal test link** printed
+by the done gate, agent name, PR, short commit and test steps in your reply.
+Check local feedback with `python scripts/dev_preview.py <PR> --status`.
+A clear user instruction in chat to merge this PR counts as approval. Use
+`--approve` without requiring a personal test click. Feature reviews is optional.
+A fix request alone is not consent. After approval, fix failures on the same PR
+with `--repair "reason"` and `--resume`. Recheck every head. Never weaken tests.
+If behavior, scope, contracts, permissions or data handling change materially,
+use `--new-review` and get fresh consent. See docs/ci-pipeline.md. No skip flags.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 

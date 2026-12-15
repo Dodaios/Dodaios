@@ -84,6 +84,15 @@
   box-shadow: 0 1px 0 0 hsl(var(--ring));
 }
 
+.draft-card[data-copy-only] textarea {
+  field-sizing: content;
+  overflow-wrap: anywhere;
+}
+.draft-card[data-copy-only] .draft-card-subject {
+  resize: none;
+  max-height: 9rem;
+}
+
 .draft-card-meta {
   display: flex;
   flex-direction: column;
@@ -347,6 +356,21 @@
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.draft-card[data-copy-only] .draft-card-footer,
+.draft-card-copy {
+  flex-wrap: wrap;
+}
+.draft-card-copy {
+  justify-content: flex-end;
+  gap: 6px;
+}
+.draft-card-copy .draft-card-discard {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .draft-card-discard {

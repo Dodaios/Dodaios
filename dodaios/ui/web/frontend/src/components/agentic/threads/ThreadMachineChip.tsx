@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Clock, Cloud, Laptop, Plus, Server, Shuffle } from "lucide-react";
+import { Check, ChevronDown, Clock, Cloud, CloudUpload, Laptop, Plus, Server, Shuffle } from "lucide-react";
 import { computersApi } from "@/lib/computersApi";
 import { useComputerChoiceList } from "@/hooks/useComputers";
 import type { AgentChatProvider } from "@/lib/agentChatApi";
@@ -7,6 +7,7 @@ import { CLOUD_TARGET, isCloudTarget } from "@/lib/agentCloudApi";
 import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
+import { useCloudHandoff } from "./ThreadHandoff";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 
 /** `pending_move`'s word for this computer (an empty computer id is this computer too). */
@@ -40,6 +41,8 @@ export function ThreadMachineChip({
   pendingMove?: string;
 }) {
   const t = useT();
+  const handoff = useCloudHandoff();
+  const openCloud = draft || computerId ? null : handoff;
   const { computers, loaded } = useComputerChoiceList();
   const setActiveSection = useEventStore((state) => state.setActiveSection);
   const [open, setOpen] = useState(false);
@@ -133,6 +136,12 @@ export function ThreadMachineChip({
     </button>
     <ThreadPopover anchor={anchor} open={open} onClose={() => setOpen(false)} label={t("ide_threads.runs_on")} side="top" width={260}>
       <div role="menu">
+        {openCloud && <>
+          <ThreadMenuItem icon={<CloudUpload className="h-4 w-4 text-accent" />}
+            label={t("ide_threads.transfer.cloud_action")}
+            onSelect={() => { setOpen(false); openCloud(anchor.current); }} />
+          <ThreadMenuSeparator />
+        </>}
         {automatic && <ThreadMenuItem icon={<Shuffle className="h-3.5 w-3.5" />}
           label={t(choosing ? "ide_threads.environments.probing" : "workspace_launcher.run_on.auto")}
           onSelect={() => void choose()} />}
@@ -140,7 +149,7 @@ export function ThreadMachineChip({
         <ThreadMenuItem icon={<Laptop className="h-3.5 w-3.5" />} label={t("workspace_launcher.run_on.local")} selected={!computerId}
           hint={waitingHint("") ?? (!computerId ? <Check className="h-3.5 w-3.5" /> : undefined)} onSelect={() => pick("")} />
         {cloud && <>
-          <ThreadMenuHeading>{t("ide_threads.machine_cloud")}</ThreadMenuHeading>
+          <ThreadMenuHeading>{t(openCloud ? "ide_threads.transfer.future" : "ide_threads.machine_cloud")}</ThreadMenuHeading>
           <ThreadMenuItem
             icon={<Cloud className="h-3.5 w-3.5 text-accent" />}
             label={<span className="truncate">{cloud.label}</span>}

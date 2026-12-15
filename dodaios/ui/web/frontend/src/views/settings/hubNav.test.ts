@@ -13,6 +13,8 @@ const LISTED_TABS = [
   "notifications",
   "costs",
   "shortcuts",
+  "appshots",
+  "recordings",
   "apikeys",
   "computers",
   "agent-instructions",
@@ -23,7 +25,6 @@ const LISTED_TABS = [
 /** Hub ids that still answer deep links or voice commands without crowding the sidebar. */
 const UNLISTED_IDS = [
   "socials",
-  "appshots",
   "designs",
   "phone",
   "feedback",

@@ -338,7 +338,9 @@ class TurnPromptsMixin(_HostBase):
 
     async def _open_turn_drafts(self, session_id: str, turn_id: str) -> None:
         """Turn a ``jarvis-draft`` fence (or ``create_draft`` call) into a Draft Card."""
-        events = self.store.list_events(session_id, tail=self._TURN_PROMPT_TAIL)
+        events = await asyncio.to_thread(
+            self.store.list_events, session_id, tail=self._TURN_PROMPT_TAIL
+        )
         status, text = _s.turn_prompts.turn_reply(events, turn_id)
         if status != "done":
             return
@@ -347,6 +349,10 @@ class TurnPromptsMixin(_HostBase):
             spec = _s.draft_cards.draft_from_tool_calls(events, turn_id)
         if spec is None:
             return
+        session = await asyncio.to_thread(self.store.get_session, session_id)
+        if session is None:
+            return
+        copy_only = _s.kit_for(session.surface).copy_only_drafts
         for prior_id in _s.draft_cards.open_draft_ids(events):
             await self._emit(
                 session_id,
@@ -359,11 +365,8 @@ class TurnPromptsMixin(_HostBase):
                     },
                 ),
             )
-        draft_id = uuid.uuid4().hex
-        await self._emit(
-            session_id,
-            _s.make_event("draft_required", spec.to_event_payload(turn_id, draft_id)),
-        )
+        payload = spec.to_event_payload(turn_id, uuid.uuid4().hex, copy_only=copy_only)
+        await self._emit(session_id, _s.make_event("draft_required", payload))
 
     @staticmethod
     def _prepare_draft_execution(
@@ -408,7 +411,14 @@ class TurnPromptsMixin(_HostBase):
             raise ValueError(f"action must be one of {_s.draft_cards.DRAFT_ACTIONS}")
 
         async with self._turn_prompt_lock():
-            card = _s.draft_cards.open_draft(self.store.list_events(session_id), draft_id)
+            # Check the owning session even for historical events and older clients.
+            session = await asyncio.to_thread(self.store.get_session, session_id)
+            if session is None:
+                return None
+            if _s.kit_for(session.surface).copy_only_drafts:
+                raise ValueError("This draft can only be edited and copied.")
+            events = await asyncio.to_thread(self.store.list_events, session_id)
+            card = _s.draft_cards.open_draft(events, draft_id)
             if card is None:
                 return None
             if action == "discard":

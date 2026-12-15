@@ -104,8 +104,8 @@ describe("CallWindow (docked voice call card)", () => {
     for (const id of ["call-settings", "call-mute", "call-speaker", "call-hang-up"]) {
       expect(within(call).getByTestId(id)).toBeTruthy();
     }
-    // A call that is still connecting cannot be hung up twice.
-    expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(true);
+    // Once the host has armed capture, a slow connection can be cancelled.
+    expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(false);
 
     // Once connected, the elapsed timer appears cleanly beside the speaker name.
     act(() => {

@@ -113,30 +113,10 @@ async def take_appshot(
         service = get_service(bus=bus)
         capture_trace_id = trace_id or uuid.uuid4()
         if scope == "region":
-            # Refuse BEFORE the screens freeze when asking cannot help (a
-            # Wayland portal, say): the frozen frame would be unusable and the
-            # refusal would come only after the user had marked up a fake
-            # screen. A missing Screen Recording grant is not refused here: the
-            # picker asks macOS for it just in time before it starts.
-            check = getattr(service, "capture_permission_issue", None)
-            issue = await check() if check is not None else None
-            if issue is not None and issue[0] != "capture_permission":
-                return AppshotResult(status="refused", reason_code=issue[0], message=issue[1])
-            # The picture is the screen at the press, as the picker shows it
-            # frozen, not whatever a video has played on to by the time the
-            # user finishes selecting. Without a live grant a frozen frame would
-            # be wallpaper only, so the area is then grabbed live after the
-            # picker has asked macOS just in time.
-            frozen = None if issue is not None else await service.freeze_screens()
-            picked = await _pick_area(
-                service,
-                _language(config),
-                keep_area=bool(getattr(config.appshot, "region_keep_area", False)),
-                trace_id=capture_trace_id,
-            )
+            picked = await _freeze_and_pick(service, config, trigger, capture_trace_id)
             if isinstance(picked, AppshotResult):
                 return picked
-            bbox, selection = picked
+            frozen, bbox, selection = picked
             from dodaios.appshot.effect import shutter_markup  # noqa: PLC0415
 
             # The corner card's thumbnail is cut at the shutter: give it the
@@ -253,8 +233,14 @@ def _start_master(shot: Appshot, markup: Any, config: Any) -> None:
         task = asyncio.create_task(_keep_without_master(shot, config))
     else:
         task = asyncio.create_task(_encode_master(shot, markup, config))
-    _MASTERS[shot.id] = task
-    task.add_done_callback(lambda _done, shot_id=shot.id: _MASTERS.pop(shot_id, None))
+    shot_id = shot.id
+    _MASTERS[shot_id] = task
+
+    def finished_master(done: asyncio.Future[Appshot]) -> None:
+        if _MASTERS.get(shot_id) is done:
+            _MASTERS.pop(shot_id)
+
+    task.add_done_callback(finished_master)
 
 
 async def _keep_without_master(shot: Appshot, config: Any) -> Appshot:
@@ -355,6 +341,42 @@ async def _finish_action(action: str, shot: Appshot, bus: Any | None) -> None:
             await bus.publish(ShowWindowRequested(source_layer="appshot", source="appshot_picker"))
     except Exception:  # noqa: BLE001 - the appshot itself is taken and delivered
         log.warning("appshot: the picker's %r action failed", action, exc_info=True)
+
+
+async def _freeze_and_pick(
+    service: Any, config: Any, trigger: Trigger, trace_id: uuid.UUID,
+) -> tuple[Any, Any, Any] | AppshotResult:
+    """Make the picker interactive while the parent acquires its full-depth frame."""
+    from dodaios.appshot.picker_host import get_picker_host
+
+    check = getattr(service, "capture_permission_issue", None)
+    issue = await check() if check is not None else None
+    if issue is not None and issue[0] != "capture_permission":
+        return AppshotResult(status="refused", reason_code=issue[0], message=issue[1])
+
+    language = _language(config)
+    keep = bool(getattr(config.appshot, "region_keep_area", False))
+    host = get_picker_host()
+    opened = False
+    if issue is None and trigger == "button":
+        # A warm Windows picker can exclude itself from the parent's capture.
+        # Other platforms and cold starts open normally after the freeze.
+        host.configure(language, keep)
+        opened = host.open_now()
+    started = time.perf_counter()
+    try:
+        if issue is None and (opened or trigger == "hotkey"):
+            host.prepare_layout()
+        # With no grant the picker asks macOS just in time. Capture live
+        # afterwards instead of freezing a wallpaper-only image.
+        frozen = None if issue is not None else await service.freeze_screens()
+        picked = await _pick_area(service, language, keep_area=keep, trace_id=trace_id)
+        if isinstance(picked, AppshotResult):
+            return picked
+        return frozen, *picked
+    finally:
+        if opened:
+            await host.discard_opened(before=started)
 
 
 async def _pick_area(

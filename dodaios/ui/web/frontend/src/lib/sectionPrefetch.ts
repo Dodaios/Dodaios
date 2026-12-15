@@ -149,7 +149,14 @@ const SECTION_DATA_WARMERS: Partial<Record<SectionId, DataWarmer>> = {
     }),
 };
 
-function warmLocales(section: SectionId): void {
+function warmSectionExtras(section: SectionId): void {
+  // Appshots sits behind a second lazy boundary inside the Settings shell.
+  // Start both code chunks together on intent, without requesting any media.
+  if (section === "appshots") {
+    void import("@/views/AppshotsView").catch(() => {
+      // The lazy tab retries on navigation if this optional warm-up failed.
+    });
+  }
   const chunks = SECTION_LOCALE_CHUNKS[section];
   if (chunks) {
     for (const chunk of chunks) {
@@ -203,13 +210,13 @@ export function createSectionPrefetcher(opts: { warmExtras?: boolean } = {}) {
     },
     /** Warm JS chunk + locale chunk only (zero API traffic; safe for gentle idle warm-up). */
     prefetchChunkOnly(section: SectionId): Promise<void> {
-      if (warmExtras) warmLocales(section);
+      if (warmExtras) warmSectionExtras(section);
       return loadChunk(section);
     },
     /** Warm JS chunk + locale chunk + primary React Query data in parallel on user intent. */
     prefetch(section: SectionId): Promise<void> {
       if (warmExtras) {
-        warmLocales(section);
+        warmSectionExtras(section);
         const warmer = SECTION_DATA_WARMERS[section];
         if (warmer && queryClient) {
           void warmer(queryClient).catch(() => {

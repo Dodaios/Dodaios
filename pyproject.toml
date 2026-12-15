@@ -955,6 +955,9 @@ dodaios = [
     "games/catalog.json",
     # The seed suite of the assistant's own benchmark (dodaios/rsi/bench/seedsuite.py).
     "rsi/bench/seed/*.json",
+    # The lexicon of fields of work and their terms (dodaios/briefs/field_terms.py
+    # reads it via Path(__file__) on the first brief).
+    "briefs/field_data/*.json",
     # Seed catalogs (CLI tools / skills / marketplace plugins) — named
     # explicitly rather than a repo-wide "**/*.json" glob, which would also
     # sweep in dodaios/ui/web/frontend's SOURCE config (package.json,

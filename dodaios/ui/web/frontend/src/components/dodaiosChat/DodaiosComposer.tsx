@@ -102,7 +102,7 @@ export function DodaiosComposer({
   // Auto-resize textarea cleanly up to max-height.
   useEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || globalThis.CSS?.supports?.("field-sizing", "content")) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
   }, [value]);
@@ -138,7 +138,7 @@ export function DodaiosComposer({
     if (files.analyzing > 0) return;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
-    rememberSentPreviews(held.previews);
+    rememberSentPreviews(held.attachments, held.previews);
 
     const prevText = value;
     const activeReply = replyTo;
@@ -445,7 +445,10 @@ export function DodaiosComposer({
             </div>
 
             {/* Right controls: model picker, reasoning effort */}
-            <div className="ml-auto flex min-w-0 items-center gap-1.5">
+            <div
+              data-testid="dodaios-composer-controls"
+              className="dodaios-composer-controls ml-auto flex min-w-0 items-center gap-1.5"
+            >
               <ComposerBrainPicker
                 value={brainValue(draft.provider, draft.model)}
                 groups={brainGroups}
@@ -465,7 +468,7 @@ export function DodaiosComposer({
               />
 
               {showEffort && (
-                <span className="inline-flex shrink-0" title={locks?.effort}>
+                <span className="inline-flex min-w-0 shrink-0" title={locks?.effort}>
                   <Combobox
                     value={draft.effort}
                     groups={effortMenuGroups}

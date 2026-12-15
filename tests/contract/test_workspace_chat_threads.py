@@ -2053,3 +2053,61 @@ def test_acp_turn_attaches_image_blocks_when_agent_advertises_image_capability(t
     assert blocks[0]["mimeType"] == "image/png"
     assert blocks[0]["data"]
     assert blocks[1] == {"type": "text", "text": "Inspect this UI"}
+
+
+async def test_busy_thread_direct_steer_overtakes_queue_and_allows_user_edit_of_queued(
+    rig: Rig, monkeypatch
+):
+    from dodaios.agent_chat import send_queue
+
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.01)
+    rig.service.hold = asyncio.Event()
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await asyncio.sleep(0.05)
+
+    steered_calls: list[tuple[str, str]] = []
+
+    async def fake_steer(session_id: str, text: str, attachments=None) -> bool:
+        steered_calls.append((session_id, text))
+        return True
+
+    monkeypatch.setattr(rig.service, "can_steer", lambda _sid: True)
+    monkeypatch.setattr(rig.service, "steer", fake_steer)
+
+    # 1. Queue a Dodaios follow-up while the agent is busy.
+    queued = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Original queued follow-up",
+            "while_busy": "queue",
+            "request_id": uuid4().hex,
+        }
+    )
+    assert queued["status"] == "queued"
+    queue_id = queued["queue_id"]
+
+    # 2. Dodaios can still send a direct steer mid-turn even while another prompt is queued.
+    direct = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Direct mid-turn steering prompt",
+            "while_busy": "steer",
+            "request_id": uuid4().hex,
+        }
+    )
+    assert direct["status"] == "accepted"
+    assert direct["mid_turn"] is True
+    assert steered_calls == [(sid, "Direct mid-turn steering prompt")]
+
+    # 3. User can edit the Dodaios-queued prompt in the queue tray and the edited text runs next.
+    assert await send_queue.edit_waiting(rig.service, sid, queue_id, "User-edited queued follow-up")
+    rig.service.hold.set()
+    await rig.settle()
+    assert [prompt for _sid, prompt in rig.service.prompts] == [
+        "Fix the failing tests",
+        "User-edited queued follow-up",
+    ]

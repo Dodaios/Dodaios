@@ -64,11 +64,23 @@ describe("retained workspace terminals", () => {
     expect(document.querySelectorAll("input")).toHaveLength(3);
   });
 
-  it("bounds retained panes while always allowing the active workspace", () => {
-    const view = render(<RetainedWorkspaceGrid {...props} session={session("first", 6)} />);
-    view.rerender(<RetainedWorkspaceGrid {...props} session={session("second", 6)} />);
+  it("keeps three full sixteen-pane workspaces warm, so going back never rebuilds them", () => {
+    // The old bound of twelve panes let go of every workspace of eight panes
+    // or more on the first switch: going back to it rebuilt every terminal
+    // and replayed every scrollback.
+    const view = render(<RetainedWorkspaceGrid {...props} session={session("first", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("second", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("third", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("first", 16)} />);
     expect(lifecycle.unmount).not.toHaveBeenCalled();
-    view.rerender(<RetainedWorkspaceGrid {...props} session={session("large", 16)} />);
+    expect(lifecycle.mount).toHaveBeenCalledTimes(3);
+  });
+
+  it("bounds retained panes while always allowing the active workspace", () => {
+    const view = render(<RetainedWorkspaceGrid {...props} session={session("first", 16)} />);
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("second", 16)} />);
+    expect(lifecycle.unmount).not.toHaveBeenCalled();
+    view.rerender(<RetainedWorkspaceGrid {...props} session={session("large", 40)} />);
     expect(screen.queryByLabelText("first")).toBeNull();
     expect(screen.queryByLabelText("second")).toBeNull();
     expect(screen.getByLabelText("large")).toBeTruthy();

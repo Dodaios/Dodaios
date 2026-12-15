@@ -6,8 +6,8 @@ a runner prepares an outbound communication without calling a gated send tool
 directly — the agent ends its reply with one fenced ``jarvis-draft`` JSON block.
 
 The frontend hides the raw fence (``draftFence.ts``, pinned by a parity test)
-and renders the exact same inline editable Draft Card used for live outbound
-tool approvals. Clicking Send / Save as draft validates edits through
+and reuses the editor from live outbound tool approvals. Coding threads offer
+local copying only. Where supported, Send / Save as draft validates edits through
 :mod:`dodaios.agent_chat.approval_preview` and :mod:`dodaios.trust.hooks`
 before executing directly through the connected native tool (or dispatching an
 approved follow-up turn for MCP/CLI-only channels).
@@ -58,9 +58,9 @@ DRAFT_PROTOCOL: Final[str] = (
     "fields (from, to, cc, bcc, subject, thread_id, in_reply_to, references, reply_quote, "
     "body for mail; to, text, reply_quote for message; title, text for social; title, start, "
     "end, attendees, location, description for calendar; file, to, role, message for share; "
-    "to, message for call). The chat draws this as an inline editable draft card with "
-    "Discard and Send buttons (and Save as draft for email), so keep any prose above "
-    "the fence to one short line."
+    "to, message for call). The chat shows an editable draft. In coding threads the "
+    "person can copy the draft, but the card cannot send, publish or save it to an "
+    "account. Keep any prose above the fence to one short line."
 )
 
 #: Per-message standing line for the Lead and Society chats (``dodaios_harness``),
@@ -155,7 +155,9 @@ class DraftSpec:
     hard_limit: str
     checks: list[dict[str, str]]
 
-    def to_event_payload(self, turn_id: str, draft_id: str) -> dict[str, Any]:
+    def to_event_payload(
+        self, turn_id: str, draft_id: str, *, copy_only: bool = False
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "turn_id": turn_id,
             "draft_id": draft_id,
@@ -166,6 +168,12 @@ class DraftSpec:
             "summary": self.summary,
             "preview": self.preview,
         }
+        if copy_only:
+            payload["copy_only"] = True
+            payload["preview"] = {
+                **self.preview,
+                "draft": {**self.preview["draft"], "can_save_draft": False, "senders": []},
+            }
         if self.hard_limit:
             payload["hard_limit"] = self.hard_limit
         if self.checks:

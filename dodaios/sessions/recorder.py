@@ -299,6 +299,12 @@ class SessionRecorder:
         Defensive: swallow every exception — the bus does catch itself,
         but we definitely don't want error-log spam per voice turn.
         """
+        # During a call the wildcard bus also carries terminal output, meters
+        # and other high-rate events. Do not put no-op work ahead of captions.
+        # Polished transcripts update the turn without their own raw row.
+        if (type(event).__name__ not in _RAW_EVENT_KINDS
+                and not isinstance(event, TranscriptPolished)):
+            return
         # Fast-path skip when idle: avoid acquiring the lock and hopping onto
         # the worker thread pool for every non-voice bus event (TerminalOutput,
         # IDE pane updates, etc.). Guarded by `not self._dispatch_lock.locked()`
@@ -1099,7 +1105,8 @@ class SessionRecorder:
     def _maybe_append_raw(self, event: Event, kind: str) -> None:
         if self._state is None:
             return
-        if kind == "VoiceTranscriptUpdated" and getattr(event, "session_id", "") != self._state.session_id:
+        if (kind == "VoiceTranscriptUpdated"
+                and getattr(event, "session_id", "") != self._state.session_id):
             return
         if kind not in _RAW_EVENT_KINDS:
             return

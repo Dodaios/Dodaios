@@ -589,7 +589,7 @@ export function CallWindow() {
           <button
             type="button"
             onClick={() => void toggleCall()}
-            disabled={busy || !active}
+            disabled={busy || !live}
             data-testid="call-hang-up"
             aria-label={t("agentic_grid.voice_bubble.hang_up_title")}
             title={t("agentic_grid.voice_bubble.hang_up_title")}
