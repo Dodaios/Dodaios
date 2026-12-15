@@ -147,6 +147,7 @@ export function useThreadTimelineWindow<T>({
   lead,
   onAwayChange,
   lastUserItemId = null,
+  showTaskFirst = false,
 }: {
   items: readonly T[];
   opening?: boolean;
@@ -158,6 +159,8 @@ export function useThreadTimelineWindow<T>({
   onAwayChange: (away: boolean) => void;
   /** ID of the newest user message in the thread; a new one snaps back to the bottom. */
   lastUserItemId?: string | null;
+  /** Open a delegated conversation at its task even when a long history follows. */
+  showTaskFirst?: boolean;
 }) {
   const [settled, setSettled] = useState<string | null | typeof OPENING>(OPENING);
   const [windowLimit, setWindowLimit] = useState(THREAD_INITIAL_WINDOW);
@@ -361,7 +364,7 @@ export function useThreadTimelineWindow<T>({
   );
 
   // Switching threads: restore a previously scrolled-up position if one exists,
-  // otherwise land cleanly at the very bottom.
+  // otherwise show the initial task for a child or the newest line in a regular chat.
   useLayoutEffect(() => {
     endGlide();
     cancelSettle();
@@ -382,16 +385,19 @@ export function useThreadTimelineWindow<T>({
       setSettled(sessionId);
       return;
     }
-    pinned.current = true;
+    pinned.current = !showTaskFirst;
     onAwayChange(false);
     pendingRestoreRef.current = null;
     setWindowLimit(THREAD_INITIAL_WINDOW);
     const box = scroller.current;
-    if (box) {
-      pinToEnd(box);
-      settle();
+    if (!box) return;
+    if (showTaskFirst) {
+      box.scrollTop = 0;
+      return;
     }
-  }, [sessionId, scroller, pinned, onAwayChange, endGlide, cancelSettle, pinToEnd, settle]);
+    pinToEnd(box);
+    settle();
+  }, [sessionId, showTaskFirst, scroller, pinned, onAwayChange, endGlide, cancelSettle, pinToEnd, settle]);
 
   const revealed = useRef<string | null | typeof OPENING>(OPENING);
   const revealAnim = useRef<Animation | null>(null);
@@ -491,6 +497,10 @@ export function useThreadTimelineWindow<T>({
       settle();
       return;
     }
+    if (showTaskFirst && box.scrollTop === 0) {
+      // Late transcript data can push the task above the fold after first paint.
+      onAwayChange(!isNearEnd(0, box.scrollHeight, box.clientHeight));
+    }
     if (scrollRestoreRef.current) {
       const delta = box.scrollHeight - scrollRestoreRef.current.height;
       if (delta > 0) box.scrollTop = scrollRestoreRef.current.top + delta;
@@ -510,6 +520,7 @@ export function useThreadTimelineWindow<T>({
     items.length,
     windowLimit,
     lastUserItemId,
+    showTaskFirst,
     endGlide,
     onAwayChange,
     pinToEnd,

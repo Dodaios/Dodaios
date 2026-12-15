@@ -289,11 +289,10 @@ export function clearFilePrefetchCaches(): void {
 
 let sideEditorWarmed = false;
 let codeEditorWarmed = false;
-let ideIdleScheduled = false;
 
 const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
 
-/** Preload the side File tab + Monaco runtime chunk so clicking a file opens in < 1 ms. */
+/** Evaluate the editor on a file interaction, after its background fetch. */
 export function warmSideFileEditor(): void {
   if (sideEditorWarmed || isTestEnv) return;
   sideEditorWarmed = true;
@@ -312,34 +311,35 @@ export function warmCodeEditor(): void {
 }
 
 /**
- * Schedule background preloading of the editor chunks once the IDE is idle.
- * Never runs on boot: called only after the Agentic IDE mounts, delayed behind
- * a timer + requestIdleCallback so startup latency stays untouched.
+ * A dynamic import executes editor setup on the main thread, even if the
+ * import was initiated during idle time. Prepare only the module graph here.
+ * File intent and explicit opens still import the actual editor normally.
  */
 export function scheduleIdeEditorWarmup(): () => void {
-  if (ideIdleScheduled || isTestEnv || typeof window === "undefined") return () => {};
-  ideIdleScheduled = true;
-  let idleId: number | null = null;
+  if (typeof document === "undefined") return () => {};
+  const hint = document.head.querySelector<HTMLMetaElement>('meta[name="ide-editor-modules"]');
+  if (!hint || hint.dataset.prepared) return () => {};
+  let idleId: number | undefined;
   const run = () => {
-    warmSideFileEditor();
-    warmCodeEditor();
+    if (hint.dataset.prepared || document.hidden) return;
+    hint.dataset.prepared = "true";
+    for (const url of hint.content.split(" ")) {
+      if (!/^\/assets\/[\w-]+\.js$/.test(url)) continue;
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.crossOrigin = "anonymous";
+      link.setAttribute("fetchpriority", "low");
+      link.href = url;
+      document.head.appendChild(link);
+    }
   };
   const timer = window.setTimeout(() => {
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-    if (typeof ric === "function") {
-      idleId = ric(run, { timeout: 2000 });
-    } else {
-      run();
-    }
+    if (window.requestIdleCallback) idleId = window.requestIdleCallback(run);
+    else run();
   }, 1200);
   return () => {
-    // A remount before the idle callback must be able to schedule another warmup.
-    if (!sideEditorWarmed || !codeEditorWarmed) ideIdleScheduled = false;
     window.clearTimeout(timer);
-    if (idleId !== null) {
-      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
-      cic?.(idleId);
-    }
+    if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
   };
 }
 
@@ -366,6 +366,45 @@ export function startEditorReads(workspaceId: string, path: string, base?: { ref
     // The edit view uses HEAD for its gutter. A diff tab may use the index or another commit.
     void fetchHeadTextCached(workspaceId, path, base?.ref).catch(() => { /* The editor can work without markers. */ });
   }
+}
+
+/**
+ * A visible file tree is an explicit editing context. Use the first quiet
+ * interval to initialize its editor, and cancel the job if the panel closes.
+ * Rapid chat switches, wheel gestures and typing keep the interval moving.
+ */
+export function scheduleExplorerWarmup(prepare = warmCodeEditor): () => void {
+  if (codeEditorWarmed || typeof window === "undefined") return () => {};
+  const signals = ["pointerdown", "click", "keydown", "wheel", "input"] as const;
+  let timer: number | undefined;
+  let idle: number | undefined;
+  const cancel = () => {
+    window.clearTimeout(timer);
+    if (idle !== undefined) window.cancelIdleCallback?.(idle);
+    idle = undefined;
+  };
+  const dispose = () => {
+    cancel();
+    for (const signal of signals) window.removeEventListener(signal, arm, true);
+    document.removeEventListener("visibilitychange", arm);
+  };
+  const run = () => {
+    if (document.hidden) return;
+    dispose();
+    prepare();
+  };
+  function arm() {
+    cancel();
+    if (document.hidden) return;
+    timer = window.setTimeout(() => {
+      if (window.requestIdleCallback) idle = window.requestIdleCallback(run);
+      else run();
+    }, 500);
+  }
+  for (const signal of signals) window.addEventListener(signal, arm, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", arm);
+  arm();
+  return dispose;
 }
 
 /** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */

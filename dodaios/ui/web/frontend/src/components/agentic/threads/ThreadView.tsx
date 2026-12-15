@@ -6,7 +6,6 @@ import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { useEventStore } from "@/store/events";
-import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -29,7 +28,8 @@ import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
-import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTimeline, type DiscoveredAgent } from "./subagents";
+import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
+import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
@@ -109,8 +109,6 @@ export function ThreadView({ onScreen, column }: {
   const setOpenAgent = useCallback((id: string | null) => {
     if (ownSessionId) useThreadSubagentsStore.getState().openAgent(ownSessionId, id);
   }, [ownSessionId]);
-  // Sub-agents the CLI filed on its own (Codex), read for the open thread.
-  const [discovered, setDiscovered] = useState<{ sessionId: string; agents: DiscoveredAgent[] } | null>(null);
   const projectAnchor = useRef<HTMLButtonElement | null>(null);
   // The draft whose first message is on its way: its session belongs to this project.
   const startingIn = useRef<string | null>(null);
@@ -306,77 +304,46 @@ export function ThreadView({ onScreen, column }: {
     if (isDraft && !activeSessionId && lastError) startingIn.current = null;
   }, [isDraft, activeSessionId, lastError]);
 
-  const running = timeline.items.some((item) => item.type === "turn" && item.status === "running");
-  // CLIs whose sub-agent steps live in disk transcripts rather than the main stream
-  // (Codex, Antigravity, OpenCode, Grok Build) are polled via `/sessions/{id}/subagents`.
+  // A thread switch can precede the store switching to the new timeline.
+  const visibleItems = chatStore(visibleChatItems);
+  const showingExcerpt = activeSessionId === selection.sessionId && visibleItems !== timeline.items;
+  const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
+  const running = timelineItems.some((item) => item.type === "turn" && item.status === "running");
   const discoversSubagents = Boolean(
     session && (sessionRow?.subagent_discovery ?? DISCOVERY_FALLBACK_RUNNERS.has(sessionRunner)),
   );
-  useEffect(() => {
-    const id = selection.sessionId;
-    if (!discoversSubagents || !id || !onScreen) {
-      setDiscovered((prev) => (prev && prev.sessionId !== id ? null : prev));
-      return;
-    }
-    let stopped = false;
-    let timer: number | undefined;
-    let controller: AbortController | null = null;
-    const schedule = () => {
-      if (stopped || !running) return;
-      timer = window.setTimeout(load, 4000);
-    };
-    const load = () => {
-      if (stopped || controller || (running && (isWindowPaused() || document.hidden))) return;
-      if (timer !== undefined) window.clearTimeout(timer);
-      controller = new AbortController();
-      fetchDiscoveredAgents(id, controller.signal)
-        .then((agents) => { if (!stopped) setDiscovered({ sessionId: id, agents }); })
-        // A failed read leaves the cards the stream reported; the next poll or visit tries again.
-        .catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === "AbortError") return;
-          console.debug("thread sub-agents unavailable", error);
-        })
-        .finally(() => {
-          controller = null;
-          schedule();
-        });
-    };
-    load();
-    const unsubActivity = running ? subscribeWindowActivity(() => {
-      if (!isWindowPaused() && !document.hidden) load();
-    }) : undefined;
-    return () => {
-      stopped = true;
-      controller?.abort();
-      if (timer !== undefined) window.clearTimeout(timer);
-      unsubActivity?.();
-    };
-  }, [discoversSubagents, selection.sessionId, running, onScreen]);
-  // The store still holds the thread left behind until it opens the picked one: never show that.
-  const visibleItems = chatStore(visibleChatItems);
-  const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : visibleItems;
-  const items = useMemo(() => {
-    const shown = withoutRecalled(timelineItems, recalled);
-    return discovered && discovered.sessionId === selection.sessionId
-      ? mergeDiscovered(shown, discovered.agents, session?.vendor_session ?? "")
-      : shown;
-  }, [timelineItems, recalled, discovered, selection.sessionId, session?.vendor_session]);
+  const rootThread = session?.vendor_session ?? "";
+  const discovery = useSubagentDiscovery(
+    discoversSubagents ? selection.sessionId ?? "" : "", rootThread, onScreen, running, timelineItems,
+  );
+  // Excerpts have synthetic completed turns. Attaching live children to
+  // those turns would briefly mark the children as stopped.
+  const items = useMemo(() => showingExcerpt
+    ? withoutRecalled(visibleItems, recalled)
+    : mergeDiscovered(withoutRecalled(timelineItems, recalled), discovery.rows, rootThread),
+  [showingExcerpt, visibleItems, timelineItems, recalled, discovery.rows, rootThread]);
   const agents = useMemo(() => listSubagents(items), [items]);
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
-  const agent = agentPath.length ? agentPath[agentPath.length - 1] : null;
-  const agentItems = useMemo(() => (agent ? subagentTimeline(agent) : []), [agent]);
+  const selected = agentPath.at(-1) ?? null;
+  const transcript = useSubagentTranscript(discovery, selected);
+  const agent = useMemo(() => withTranscript(selected, transcript.data), [selected, transcript.data]);
+  const awaitingHistory = transcript.pending || transcript.failed;
+  const agentItems = useMemo(() => (agent ? subagentTimeline(agent, awaitingHistory) : []), [agent, awaitingHistory]);
   const userCount = timeline.items.filter((item) => item.type === "user").length;
 
   // The sidebar lists the open thread's sub-agents under it — the main
   // column's thread only; a side column never overwrites or clears those rows.
-  useEffect(() => {
+  // Commit cached rows in the same frame as the conversation so the user
+  // cannot click an old sibling while switching between parents.
+  useLayoutEffect(() => {
     if (column) return;
     const rows: SubagentRow[] = agents.map((entry) => ({
       id: entry.id, parentId: entry.parentId, depth: entry.depth, title: entry.title,
       agentType: entry.agentType, model: entry.model, status: entry.status, waiting: entry.waiting,
+      threadId: entry.block.subagent?.threadId, prepare: discovery.prepare,
     }));
     useThreadSubagentsStore.getState().publish(selection.team ? null : selection.sessionId, rows);
-  }, [agents, selection.sessionId, selection.team, column]);
+  }, [agents, selection.sessionId, selection.team, column, discovery.prepare]);
   useEffect(() => () => { if (!column) useThreadSubagentsStore.getState().publish(null, []); }, [column]);
 
   // Another thread, or a new message to the main agent, brings the main conversation back.
@@ -561,17 +528,17 @@ export function ThreadView({ onScreen, column }: {
           <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} onScreen={onScreen} />
         </div>
       </div>
-      : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}>
+      : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>
         {agent
-          ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          ? <ThreadTimeline items={agentItems} showTaskFirst={!!agent.prompt} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
-            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} />} />
-          : <ThreadTimeline items={items} opening={visibleItems !== timeline.items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />
+          : <ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
-            forkDisabled={forkBusy || visibleItems !== timeline.items} />}
+            forkDisabled={forkBusy || showingExcerpt} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
@@ -588,7 +555,7 @@ export function ThreadView({ onScreen, column }: {
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
           </div>
         </div>
-      </OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
+      </PrepareSubagent.Provider></OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
   </div>;
 }
 
