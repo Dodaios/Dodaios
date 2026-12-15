@@ -6125,7 +6125,7 @@ class Registry:
             error: str | None = None
             try:
                 await self._place_new(session, terms, computer_id)
-            except PlacementError as exc:
+            except PlacementError as exc:  # already one sentence; the listener tells it below
                 error = str(exc)
             except Exception as exc:  # noqa: BLE001 - nobody awaits this task to hear it
                 logger.warning("Agentic IDE: setting up panes in the background failed: {}", exc)
