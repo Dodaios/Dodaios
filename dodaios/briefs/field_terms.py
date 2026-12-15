@@ -228,6 +228,11 @@ _EVERYDAY_CODE: Final[str] = (
     "element convert type typed types background color colors colour colours "
     "datei dateien ordner funktion klasse hintergrund farbe farben "  # i18n-allow
     "archivo carpeta funcion fondo arquivo pasta funcao fundo "  # i18n-allow
+    # Words of every bug report: they say something is off, not what.
+    "wrong broken weird strange problem problems issue issues work works working "
+    "fail fails failing failed correct right "
+    "falsch kaputt komisch seltsam problem funktioniert "  # i18n-allow
+    "roto rota extrano problema funciona errado errada quebrado estranho "  # i18n-allow
 )
 _STOP: Final[frozenset[str]] = frozenset(
     _norm(word) for word in (*STOP_WORDS, *_STOP_MORE.split())
@@ -578,15 +583,17 @@ class Reading:
         return found[:limit]
 
     def unused(self, text: str) -> tuple[TermHit, ...]:
-        """The terms ``text`` does not name yet, by the term or a telling name in code.
+        """The terms ``text`` does not name yet, by the term or an identifier of it.
 
-        "keyframes" names "keyframe"; a short, common code name ("offset", "sync")
-        says too little to count.
+        A term is named by its name or a part of it ("LUFS" for "loudness
+        normalization (LUFS)"), with any ending; an identifier counts when it
+        looks like one (``reserve_stock``, ``useMemo``). A plain word in code
+        ("inventory", "offset") is an ordinary word of a brief and names nothing.
         """
         index = _Index(_Text.of(text, limit=_MAX_BRIEF_CHARS))
         left: list[TermHit] = []
         for hit in self.terms:
-            named = _named_in(index, hit.term) or any(
+            named = any(_named_in(index, part) for part in _name_parts(hit.term)) or any(
                 _telling(code) and _named_in(index, code) for code in hit.code
             )
             if not named:
@@ -621,8 +628,19 @@ def _named_in(index: _Index, name: str) -> bool:
 
 
 def _telling(code: str) -> bool:
-    """A name in code that says what it is ("keyframe", "idempotency_key")."""
-    return len(code) >= 7 or "_" in code or code != code.lower()
+    """A name in code that cannot be an ordinary word ("idempotency_key", "useMemo")."""
+    return "_" in code or "." in code or code != code.lower() and code != code.capitalize()
+
+
+def _name_parts(term: str) -> list[str]:
+    """A term's name and the parts it is made of: "J-cut / L-cut (split edit)" is
+    named by the whole, by "J-cut", by "L-cut" and by "split edit"."""
+    parts = [term]
+    for piece in re.split(r"[()/]", term):
+        piece = piece.strip(" ,;")
+        if piece and piece != term:
+            parts.append(piece)
+    return parts
 
 
 def _cue_score(index: _Index, field: Field) -> int:
@@ -715,9 +733,10 @@ def read(
     for field in lexicon() if fields is None else _weighted(fields):
         score, loose, described = _score(index, field)
         if context_index is not None:
+            # The context may show the field by the lexicon's own words; what only
+            # a fingerprint finds there is too little to go on.
             extra, extra_loose, _ = _score(context_index, field)
-            score += extra // 2
-            loose += extra_loose // 2
+            score += (extra - extra_loose) // 2
         if score:
             scored.append((score, loose, field))
             described_by[field.key] = described

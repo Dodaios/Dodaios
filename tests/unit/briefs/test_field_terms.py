@@ -173,11 +173,16 @@ def _both() -> Reading:
 def test_terms_the_brief_already_names_are_left_out():
     assert [hit.term for hit in _both().unused("")] == ["keyframe interpolation", "b-roll"]
     assert [hit.term for hit in _both().unused("Fix the keyframe interpolation.")] == ["b-roll"]
-    # A telling code name counts ("Interpolation"); a short one ("broll") says too little.
+    # A plain word of code ("Interpolation", "BROLL") names nothing; an identifier does.
     assert [hit.term for hit in _both().unused("Smooth the Interpolation; add BROLL.")] == [
-        "b-roll"
+        "keyframe interpolation",
+        "b-roll",
     ]
-    # Another ending of the same word names the term too.
+    assert [hit.term for hit in _both().unused("Look at interpolate_keyframes().")] == [
+        "keyframe interpolation",
+        "b-roll",
+    ]
+    # Another ending of the same words names the term too.
     assert [hit.term for hit in _both().unused("Fix the keyframes' interpolations.")] == [
         "b-roll"
     ]
@@ -365,3 +370,14 @@ def test_a_phrase_of_the_lexicon_outranks_words_that_only_fit_a_fingerprint():
     reading = read(said, fields=fields)
     assert reading.fields[0].key == "video"
     assert {hit.key for hit in reading.fields} == {"video", "audio"}
+
+
+def test_a_part_of_a_terms_name_or_an_identifier_of_it_names_the_term():
+    term = TermHit(
+        field="Audio", term="loudness normalization (LUFS)", means="", said="s",
+        code=("lufs", "normalize_loudness", "loudness"),
+    )
+    reading = Reading(fields=(FieldHit("audio", "Audio", 3),), terms=(term,))
+    assert reading.unused("Bring every episode to -14 LUFS.") == ()
+    assert reading.unused("Call normalize_loudness() on export.") == ()
+    assert reading.unused("The loudness differs between episodes.") == (term,)
