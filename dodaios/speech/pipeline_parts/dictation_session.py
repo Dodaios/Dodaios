@@ -226,6 +226,12 @@ class DictationSessionMixin(_HostBase):
         finalizer: asyncio.Task[TakeResult] | None = None
         speech_map: asyncio.Task[bool] | None = None
         try:
+            # A shortcut can retract a press before this task's first tick.
+            # Leave the wake microphone alone and let finally publish the
+            # cancellation. Starting delivery here races the queued cancel
+            # after it has claimed completion but before anyone hears it.
+            if getattr(self, "_dictation_discard_requested", False):
+                return
             # ONE microphone owner at a time: takes the live wake stream over
             # when present, else opens its own capture (AP-24).
             async with self._capture_dictation_input() as source:

@@ -436,6 +436,7 @@
     "stop": "Stop"
   },
   "nav": {
+    "feature_reviews": "Feature reviews",
     "code_review": "Code Review",
     "designs": "Designs",
     "chat_workspace": "Chat",
@@ -1041,6 +1042,7 @@
     "skills_all": "All skills",
     "assistant_working": "Working",
     "assistant_new": "New in the conversation",
+    "assistant_new_short": "New",
     "assistant_panel_show": "Show the assistant's panel",
     "assistant_panel_hide": "Hide the assistant's panel",
     "terminals": "Terminals",
@@ -11209,6 +11211,19 @@
     "tokens": "{count} tokens",
     "waiting_approval": "Waiting for your approval",
     "waiting_answer": "Waiting for your answer",
+    "row_state": {
+      "question": "Needs answer",
+      "approval": "Needs approval",
+      "plan": "Plan ready",
+      "plan_hint": "A plan waits for your decision",
+      "access": "Needs access",
+      "access_hint": "Waiting for a sign-in or a key from you",
+      "failed": "Failed",
+      "failed_hint": "The last turn ended in an error",
+      "waiting": "Waiting",
+      "waiting_hint": "Waiting for background tasks or a long command",
+      "unseen": "New"
+    },
     "using_tool": "Using {tool}",
     "stopped_before_answer": "Stopped before it answered",
     "finished": "Finished",
@@ -11233,6 +11248,7 @@
     "the_main_agent": "the main agent",
     "show_less": "Show less",
     "show_whole_task": "Show the whole task",
+    "subagent_history_error": "Could not load this subagent's conversation.",
     "unstreamed_running": "This agent's CLI does not stream a sub-agent's steps. Its answer shows here when it finishes.",
     "unstreamed_done": "This agent's CLI reported only the task and the answer, not the sub-agent's steps.",
     "new_thread": "New thread",

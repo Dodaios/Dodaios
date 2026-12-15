@@ -655,6 +655,76 @@ describe("ThreadView", () => {
     expect(useThreadSubagentsStore.getState().rows.map((r) => r.title)).toEqual(["DeepDive Auditor"]);
   });
 
+  it("opens only the selected child, coalesces hover with click and ignores late sibling results", async () => {
+    const parent = sessionRow({ session_id: "parallel", vendor_session: "vendor" });
+    const child = (id: string, text = "") => ({
+      thread_id: id, parent_thread_id: "vendor", nickname: "Shared name", role: "", path: "",
+      prompt: "", started_ms: 1100, updated_ms: 1300, status: "done", summary: "",
+      events: text ? [{ seq: 0, ts_ms: 1300, kind: "assistant_text", payload: { message_id: id, text } }] : [],
+    });
+    const catalog = { ...CATALOG, providers: [{ ...CATALOG.providers[0], subagent_discovery: true }] };
+    api.fetchAgentChatCatalog.mockResolvedValue(catalog);
+    api.fetchAgentChatSessions.mockResolvedValue([parent]);
+    const requests: string[] = [];
+    const replies = new Map<string, (res: Response) => void>();
+    const respond = (...agents: ReturnType<typeof child>[]) => ({ ok: true, json: async () => ({ agents }) }) as Response;
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "https://local.test");
+      if (url.pathname.endsWith("/parallel/context")) return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+      if (!url.pathname.endsWith("/parallel/subagents")) return original(input, init);
+      requests.push(url.search);
+      if (url.searchParams.get("summary") === "true") return Promise.resolve(respond(child("one"), child("two")));
+      return new Promise<Response>((resolve) => replies.set(url.searchParams.get("thread_id") ?? "", resolve));
+    });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: parent.session_id } });
+    useThreadChatStore.setState({ catalog, activeSessionId: parent.session_id, activeSession: parent, sessions: [parent] });
+    render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "Parent request" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t" } });
+      for (const [index, id] of ["one", "two"].entries()) {
+        store.ingest({ seq: 3 + index * 2, ts_ms: 1100, kind: "tool_call", payload: {
+          turn_id: "t", name: "spawn_agent", call_id: id,
+          input: { items: [{ type: "text", text: "Task " + id }] },
+        } });
+        store.ingest({ seq: 4 + index * 2, ts_ms: 1100, kind: "subagent_started", payload: {
+          turn_id: "t", agent_id: id, description: "Shared name", thread_id: id, background: true,
+        } });
+      }
+    });
+    await waitFor(() => expect(useThreadSubagentsStore.getState().rows.map((r) => r.status)).toEqual(["done", "done"]));
+    expect(requests.every((path) => path === "?summary=true")).toBe(true);
+    fireEvent.click(screen.getByTestId("thread-subagent-dock-toggle"));
+    const buttons = screen.getAllByTestId("thread-subagent-row");
+    fireEvent.pointerEnter(buttons[0]);
+    await waitFor(() => expect(replies.has("one")).toBe(true));
+    fireEvent.click(buttons[0]);
+    const text = () => within(screen.getByTestId("thread-timeline"));
+    expect(text().getByTestId("thread-user-message").textContent).toContain("Task one");
+    expect(requests.filter((query) => query === "?thread_id=one")).toHaveLength(1);
+    act(() => useThreadSubagentsStore.getState().openAgent(parent.session_id, "two"));
+    expect(text().getByTestId("thread-user-message").textContent).toContain("Task two");
+    expect(text().queryByText("Task one")).toBeNull();
+    await waitFor(() => expect(replies.has("two")).toBe(true));
+    expect(text().queryByTestId("thread-turn")).toBeNull();
+    const firstRead = replies.get("two");
+    await act(async () => firstRead!({ ok: false, status: 503 } as Response));
+    const retry = await within(screen.getByTestId("thread-subagent-header")).findByRole("alert");
+    expect(text().getByTestId("thread-user-message").textContent).toContain("Task two");
+    expect(text().queryByTestId("thread-turn")).toBeNull();
+    fireEvent.click(within(retry).getByRole("button"));
+    await waitFor(() => expect(replies.get("two")).not.toBe(firstRead));
+    // A legacy endpoint may return every child even when one was requested.
+    await act(async () => replies.get("two")!(respond(child("one", "Wrong answer"), child("two", "Right answer"))));
+    expect(await text().findByText("Right answer")).toBeTruthy();
+    await act(async () => replies.get("one")!(respond(child("one", "Late answer"))));
+    expect(text().queryByText(/Wrong answer|Late answer/)).toBeNull();
+    expect(text().getAllByTestId("thread-user-message")).toHaveLength(1);
+    expect(text().getByTestId("thread-user-message").textContent).toContain("Task two");
+  });
+
   describe("overview", () => {
     /** The open thread s1 with one finished turn; `width` is what its column measures. */
     function openThread(width: number, column?: { projectId: string; sessionId: string }) {
@@ -921,7 +991,7 @@ describe("ThreadTree", () => {
     expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null, team: "new" });
   });
 
-  it("marks a thread whose agent asks a question or waits for an approval, in place of its spinner", async () => {
+  it("names what a thread's agent asks of the person (an answer, an approval), in place of its spinner", async () => {
     api.fetchAgentChatSessions.mockResolvedValue([
       sessionRow({ session_id: "s1", cli_title: "Asks", running: true, pending_questions: ["q1"] }),
       sessionRow({ session_id: "s2", cli_title: "Needs an OK", running: true, pending_approvals: ["a1"] }),
@@ -930,11 +1000,12 @@ describe("ThreadTree", () => {
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Asks")).toBeTruthy());
     const mark = (id: string) => within(screen.getByTestId(`thread-row-${id}`));
-    expect(mark("s1").getByRole("img", { name: "Waiting for your answer" })).toBeTruthy();
+    // The word stands in the row; the full sentence is on its hover.
+    expect(mark("s1").getByText("Needs answer").getAttribute("title")).toBe("Waiting for your answer");
     expect(mark("s1").queryByRole("img", { name: "Working" })).toBeNull();
-    expect(mark("s2").getByRole("img", { name: "Waiting for your approval" })).toBeTruthy();
+    expect(mark("s2").getByText("Needs approval").getAttribute("title")).toBe("Waiting for your approval");
     expect(mark("s3").getByRole("img", { name: "Working" })).toBeTruthy();
-    expect(mark("s3").queryByRole("img", { name: "Waiting for your answer" })).toBeNull();
+    expect(mark("s3").queryByText("Needs answer")).toBeNull();
   });
 
   it("lists threads newest first and folds the rest behind Show more after 20", async () => {

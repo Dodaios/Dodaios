@@ -720,7 +720,7 @@ def _dev_evidence_error(ctx: Ctx, head: str, body: str) -> str:
         return "Cannot identify UI changes. Fetch the base branch and retry."
     if paths and not re.search(rf"^Dev-UI: {re.escape(head)} \S.*$", body, re.MULTILINE):
         return (
-            f"Test the affected flow in Dodaios Dev and add a PR body line "
+            f"Test in a browser or requested Dev app and record "
             f"'Dev-UI: {head} <steps and observed result>'."
         )
     return ""
@@ -947,6 +947,23 @@ def evaluate_branch(
             verdict.next = evidence
             return verdict
         if not _is_approved_pr(ctx, pr, labels, number):
+            if "CodeQL" in required:
+                from scripts.previews import center
+                from scripts.previews.pool import identity
+
+                try:
+                    key = identity(number, head)
+                    row = center.request(dict(action="status", key=key))["row"]
+                except (OSError, RuntimeError, ValueError, KeyError):
+                    row = {}  # Missing proof is never an approval.
+                if row.get("stage") != "ready" or (row.get("ui") and not row.get("evidence")):
+                    verdict.verdict = "FIX"
+                    verdict.reason = f"PR #{number} needs the agent walkthrough or feedback review"
+                    verdict.next = (
+                        f"Inspect the review center. Run `{LAND_HINT} --resume` in {place}."
+                    )
+                    return verdict
+                verdict.notes.append(f"Personal test link: {center.URL}/#{key}")
             return Verdict(
                 "DONE",
                 f"PR #{number} has green CI and is awaiting approval",
@@ -955,7 +972,7 @@ def evaluate_branch(
                 pr=number,
                 sha=local,
                 checks=checks,
-                notes=[loose] if loose else [],
+                notes=verdict.notes + ([loose] if loose else []),
                 forget=False,
             )
         if freeze is not None:

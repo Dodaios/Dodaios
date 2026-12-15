@@ -165,8 +165,10 @@ class WorkspaceOrchestrationTool:
         "Accepted means delivered, not completed; never retry an uncertain delivery. A thread's "
         "terminal_id ('thread:...') works in send, observe, interrupt, watch and status "
         "without resolve. A send to an agent in a turn is refused as busy unless while_busy "
-        "says how: steer (into the running turn), interrupt (stop, then deliver), queue (after "
-        "the turn); only for the user's own correction of that work. If the agent is stopped, "
+        "says how — you decide whether to send directly now or queue it: steer (directly "
+        "into the running turn without stopping it, when supported), interrupt (stop the "
+        "running turn, then deliver immediately), or queue (add to the thread's follow-up "
+        "queue for after the current turn). If the agent is stopped, "
         "restart it and resend with the same request_id and prompt. "
         "watch reports when an agent the user started by hand ends its job; a task you sent "
         "is already followed. "
@@ -251,8 +253,9 @@ class WorkspaceOrchestrationTool:
                 "enum": ["refuse", "steer", "interrupt", "queue"],
                 "description": (
                     "send: what happens when the agent is in a turn. refuse (default) sends "
-                    "nothing. steer/interrupt/queue only for the user's explicit correction "
-                    "of that running work."
+                    "nothing. Choose steer (send directly into the running turn when supported), "
+                    "interrupt (stop the turn and send immediately), or queue (add to the "
+                    "follow-up queue for after the turn)."
                 ),
             },
             "query": {

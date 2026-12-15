@@ -95,9 +95,13 @@ class _Queued:
     deliver: Callable[[], Awaitable[str]] | None = None
     #: Called once synchronously if this waiting entry is dropped before sending.
     on_drop: Callable[[str], None] | None = None
-    #: False for in-process deliveries whose own ledger tracks durability.
+    #: Called synchronously when the user edits this waiting entry in the queue tray.
+    on_edit: Callable[[str], None] | None = None
+    #: Called once synchronously when this waiting entry is steered into the running turn.
+    on_steer: Callable[[], None] | None = None
+    #: Whether the waiting entry is saved to SQLite so it survives app reloads/restarts.
     persist: bool = True
-    #: Guards ``on_drop`` so an entry is settled at most once.
+    #: Guards ``on_drop`` / ``on_steer`` so an entry is settled at most once.
     settled: bool = False
     #: Inline reply-to-message context attached from the chat composer.
     reply_to: dict[str, Any] | None = None
@@ -112,8 +116,10 @@ class _ChatQueue:
     paused: bool = False
     #: Wakes the drain loop immediately when a turn ends or the queue resumes.
     wake: asyncio.Event = field(default_factory=asyncio.Event)
-    #: Entry currently mid-delivery so ``clear`` does not double-settle it.
+    #: Entry currently mid-delivery so ``clear`` / ``close_orphans`` do not drop it.
     delivering: _Queued | None = None
+    #: Entry currently mid-steer so ``close_orphans`` does not treat it as orphaned.
+    steering: _Queued | None = None
     #: App shutdown: stop the drain loop without forgetting persisted items.
     detaching: bool = False
 
@@ -322,7 +328,7 @@ async def detach_all(svc: Any) -> int:
         for item in list(pending.items):
             if item.persist:
                 kept += 1
-            else:
+            if item.on_drop is not None:
                 _notify_drop(item, "closed")
         pending.items.clear()
         if queues.get(session_id) is pending:
@@ -337,15 +343,19 @@ async def enqueue_delivery(
     *,
     deliver: Callable[[], Awaitable[str]],
     on_drop: Callable[[str], None] | None = None,
+    on_edit: Callable[[str], None] | None = None,
+    on_steer: Callable[[], None] | None = None,
     attachments: list[dict[str, Any]] | None = None,
+    persist: bool = True,
+    front: bool = False,
 ) -> str:
-    """Append a custom in-process delivery to ``session_id``'s FIFO queue."""
+    """Append (or prepend when ``front``) a custom in-process delivery to ``session_id``'s queue."""
     from dodaios.agent_chat.screen_reference import is_away
     from dodaios.tasks.context import client_timezone
 
     queues = _queues(svc)
     pending = queues.setdefault(session_id, _ChatQueue())
-    if len(pending.items) >= MAX_QUEUED:
+    if len(pending.items) >= MAX_QUEUED and not front:
         raise QueueFull(session_id)
     item = _Queued(
         uuid.uuid4().hex,
@@ -356,10 +366,16 @@ async def enqueue_delivery(
         is_away(),
         deliver=deliver,
         on_drop=on_drop,
-        persist=False,
+        on_edit=on_edit,
+        on_steer=on_steer,
+        persist=persist,
     )
     svc._society_send_generation = getattr(svc, "_society_send_generation", 0) + 1
-    pending.items.append(item)
+    if front:
+        pending.items.appendleft(item)
+    else:
+        pending.items.append(item)
+    _save(svc, session_id, item)
     await _notice(
         svc,
         session_id,
@@ -432,13 +448,15 @@ async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
     if index < 0:
         return False
     item = pending.items[index]
-    if item.tool_choices or item.deliver is not None:
+    if item.tool_choices:
         return False
     if not item.attachments and thread_clear.is_clear_command(item.text):
         return False  # the thread's own command, not words for the turn (try_steer)
     # Out of the queue while the CLI takes it, so a turn ending meanwhile
-    # cannot also start it as the next turn.
+    # cannot also start it as the next turn. Track on ``pending.steering`` so
+    # ``close_orphans`` never misclassifies the in-flight item as orphaned.
     del pending.items[index]
+    pending.steering = item
     try:
         if item.attachments:
             steered = bool(await steer(session_id, item.text, item.attachments))
@@ -447,9 +465,19 @@ async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
     except Exception:  # noqa: BLE001 - a refused steer keeps the message waiting
         log.warning("agent chat: waiting message %s not steered", queue_id, exc_info=True)
         steered = False
+    finally:
+        if pending.steering is item:
+            pending.steering = None
     if not steered:
         pending.items.insert(min(index, len(pending.items)), item)
         return False
+    if not item.settled:
+        item.settled = True
+        if item.on_steer is not None:
+            try:
+                item.on_steer()
+            except Exception:  # noqa: BLE001  # broad-except: steered prompt already delivered
+                log.warning("agent chat: steer callback failed for %s", queue_id, exc_info=True)
     _forget(svc, queue_id)
     await _notice(
         svc,
@@ -550,9 +578,14 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     if pending is None:
         return False
     item = next((entry for entry in pending.items if entry.queue_id == queue_id), None)
-    if item is None or item.deliver is not None or not (text.strip() or item.attachments):
+    if item is None or not (text.strip() or item.attachments):
         return False
     item.text = text
+    if item.on_edit is not None:
+        try:
+            item.on_edit(text)
+        except Exception:  # noqa: BLE001  # broad-except: queue text update still applies
+            log.warning("agent chat: edit callback failed for %s", queue_id, exc_info=True)
     _save(svc, session_id, item)
     # The same queue_id again: the waiting line in the chat takes the new words.
     await _notice(
@@ -824,14 +857,24 @@ async def _recover(svc: Any, session_id: str) -> tuple[int, int]:
         return await _close_orphans_locked(svc, session_id)
 
 
+def _live_queue_ids(pending: _ChatQueue | None) -> set[str]:
+    """Queue IDs currently held in memory (waiting, mid-delivery, or mid-steer)."""
+    if pending is None:
+        return set()
+    ids = {item.queue_id for item in pending.items}
+    if pending.delivering is not None:
+        ids.add(pending.delivering.queue_id)
+    if pending.steering is not None:
+        ids.add(pending.steering.queue_id)
+    return ids
+
+
 async def _close_orphans_locked(svc: Any, session_id: str) -> tuple[int, int]:
     """One recovery at a time prevents duplicate receipts from GET/WS reopens."""
     live: set[str] = set()
     for _attempt in range(2):
         generation = getattr(svc, "_society_send_generation", 0)
-        pending = _queues(svc).get(session_id)
-        if pending is not None:
-            live.update(item.queue_id for item in pending.items)
+        live.update(_live_queue_ids(_queues(svc).get(session_id)))
         try:
             events = await asyncio.to_thread(svc.store.queue_notice_events, session_id)
         except Exception:  # noqa: BLE001 — a chat that cannot be read keeps its notices
@@ -860,9 +903,7 @@ async def _close_orphans_locked(svc: Any, session_id: str) -> tuple[int, int]:
     for queue_id, text in waiting.items():
         # An admission may have arrived while the history read yielded. Keep
         # both snapshots so a live message that just started also stays safe.
-        current = _queues(svc).get(session_id)
-        if current is not None:
-            live.update(item.queue_id for item in current.items)
+        live.update(_live_queue_ids(_queues(svc).get(session_id)))
         if queue_id in live:
             continue
         saved = None

@@ -95,7 +95,12 @@ def codex_cloud_ws_enabled() -> bool:
 
 def codex_cloud_ws_url() -> str:
     """Endpoint URL for Codex Cloud App-Server WebSocket (overrideable in tests)."""
-    custom = (os.environ.get("DODAIOS_CODEX_CLOUD_WS_URL") or "").strip()
+    # The desktop adopts the new prefix at import. Tests may set it after import.
+    custom = (
+        os.environ.get("DODAIOS_CODEX_CLOUD_WS_URL")
+        or os.environ.get("JARVIS_CODEX_CLOUD_WS_URL")
+        or ""
+    ).strip()
     return custom or _DEFAULT_WS_URL
 
 
@@ -866,6 +871,7 @@ def _build_turn_start_params(
     prompt: str,
     permission_mode: str,
     effort: str,
+    model: str = "",
 ) -> dict[str, Any]:
     approval_policy, _, _ = codex_ws_policy(permission_mode)
     params: dict[str, Any] = {
@@ -873,6 +879,10 @@ def _build_turn_start_params(
         "input": [{"type": "text", "text": prompt}],
         "approvalPolicy": approval_policy,
     }
+    # A resumed thread keeps the model it started on unless the turn names
+    # another, so a model picked mid-thread travels with the turn.
+    if model:
+        params["model"] = model
     if effort:
         params["effort"] = effort
     return params
@@ -1102,6 +1112,7 @@ async def _admit_ws_turn(
             prompt=prompt,
             permission_mode=permission_mode,
             effort=effort,
+            model=model if resume else "",
         )
         turn_res = await client.call("turn/start", turn_params)
         client.active_turn_id = _extract_turn_id(turn_res)

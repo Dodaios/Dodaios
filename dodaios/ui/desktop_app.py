@@ -1850,7 +1850,7 @@ class DesktopApp:
     def _url(self) -> str:
         if self.cfg.ui.dev_mode:
             return self.cfg.ui.vite_dev_url
-        return f"http://127.0.0.1:{self.cfg.ui.admin_api_port}"
+        return current_instance().preview_url(f"http://127.0.0.1:{self.cfg.ui.admin_api_port}")
 
     def is_window_visible(self) -> bool:
         """Return whether voice activation is allowed for the desktop UI."""

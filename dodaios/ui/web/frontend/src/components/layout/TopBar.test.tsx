@@ -372,3 +372,22 @@ describe("TopBar assistant panel toggle", () => {
     expect(screen.queryByTestId("assistant-panel-toggle")).toBeNull();
   });
 });
+
+
+it("shows preview identity in the draggable caption only on stamped builds", () => {
+  const { rerender } = render(<TopBar />);
+  expect(screen.queryByTestId("preview-caption")).toBeNull();
+  const meta = document.createElement("meta");
+  meta.id = "preview-identity";
+  meta.content = "#42 · Settings · abcdef123";
+  document.head.append(meta);
+  try {
+    rerender(<TopBar />);
+    const label = screen.getByTestId("preview-caption");
+    expect(label.textContent).toBe(meta.content);
+    expect(label.parentElement?.textContent).toContain("DEV");
+    expect(label.closest(".pywebview-drag-region")).not.toBeNull();
+  } finally {
+    meta.remove();
+  }
+});

@@ -71,6 +71,36 @@ def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: boo
         logger.warning("Review thread lookup unavailable: {}", type(exc).__name__)
 
 
+@router.get("/preview-center")
+def preview_center() -> dict[str, bool]:
+    """Advertise the optional reviewer only for this checkout or one of its preview slots."""
+    import hashlib
+    import json
+    import os
+    from http.client import HTTPConnection
+    from http.client import HTTPException as ProtocolError
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    if not (root / ".git").is_dir():
+        return {"available": False}
+    conn = HTTPConnection("127.0.0.1", 48970, timeout=1)
+    try:
+        conn.request("GET", "/project")
+        expected = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:20]
+        if os.environ.get("JARVIS_PREVIEW_SLOT"):
+            expected = os.environ.get("JARVIS_PREVIEW_PROJECT", "")
+            if not expected:
+                return {"available": False}
+        data = json.loads(conn.getresponse().read(512))
+        return {"available": isinstance(data, dict) and data.get("project") == expected}
+    except (OSError, ValueError, ProtocolError) as exc:
+        logger.debug("Local review center not running: {}", type(exc).__name__)
+        return {"available": False}
+    finally:
+        conn.close()
+
+
 @router.get("/threads")
 def threads(
     request: Request,

@@ -314,6 +314,14 @@ def _ensure_awaiting_label(runner=run) -> None:
     )
 
 
+def _accepted(number: int, head: str) -> bool:
+    from scripts.previews import center
+    from scripts.previews.pool import identity
+
+    status = center.request(dict(action="status", key=identity(number, head)))
+    return status["row"].get("accepted") is True and status["row"]["stage"] == "ready"
+
+
 def approve_pull_request(branch: str, runner=run) -> bool:
     """Explicitly approve ``branch``'s open PR: label ``auto-merge`` and request queue."""
     pr = _open_pr_info(branch, runner)
@@ -331,6 +339,9 @@ def approve_pull_request(branch: str, runner=run) -> bool:
     )
     if proof.state != "green":
         print(proof.reason)
+        return False
+    if not _accepted(pr["number"], head):
+        print("Open your personal review link and confirm testing this exact revision first.")
         return False
     evidence = agent_done_gate._dev_evidence_error(ctx, head, pr.get("body") or "")
     if evidence:
@@ -514,6 +525,8 @@ def report_gate() -> None:
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--remote", default="origin")
+    parser.add_argument("--agent", help="reviewer-facing task or agent name")
+    parser.add_argument("--view", help="initial preview section, e.g. settings")
     parser.add_argument("--resume", action="store_true", help="Recheck the pushed head.")
     parser.add_argument(
         "--pr",
@@ -613,6 +626,14 @@ def _wait_for_head(branch: str) -> int:
     if not pr or pr.get("headRefOid") != head:
         print("No matching pushed PR head. Recheck with --resume after GitHub updates.")
         return 7
+    from scripts.previews import center, client
+
+    key = client.register(
+        pr["number"],
+        head,
+        os.environ.get("JARVIS_PREVIEW_AGENT", ""),
+        os.environ.get("JARVIS_PREVIEW_VIEW", "chats"),
+    )
     ctx = agent_done_gate.Ctx(cwd=REPO_ROOT)
     repo = agent_done_gate.repo_from_url(ctx.git_out("remote", "get-url", "origin") or "")
     proof = pr_checks.wait_for_checks(
@@ -622,7 +643,26 @@ def _wait_for_head(branch: str) -> int:
     )
     if proof.state != "green":
         print(proof.reason)
+        if proof.state == "failed":
+            center.request(dict(action="failed", key=key))
         return 7
+    status = center.request(dict(action="verified", key=key))
+    if status["row"]["ui"] and not status["row"]["evidence"]:
+        print(
+            f"After browser testing: python scripts/dev_preview.py {pr['number']} --tested "
+            '"steps and observed result" --browser-proof'
+        )
+        if status["row"].get("ui"):
+            print('Provide 2-5 local PNGs using repeated --screenshot PATH "caption".')
+        return 7
+    print(f"Send the reviewer this link: {center.URL}/#{key}")
+    if status["row"].get("photos"):
+        from scripts import dev_preview
+        from scripts.previews import runtime, screens
+
+        directory = screens.folder(runtime.cache_root(dev_preview.main_checkout(REPO_ROOT)), key)
+        for photo in status["row"]["photos"]:
+            print(f"![{photo['caption']}]({(directory / (photo['digest'] + '.png')).as_posix()})")
     gate = run([PY, "scripts/agent_done_gate.py"])
     print((gate.stdout + gate.stderr).strip())
     return gate.returncode
@@ -647,6 +687,10 @@ def _validate_worktree(branch: str, args: argparse.Namespace, local_only: bool) 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.agent:
+        os.environ["JARVIS_PREVIEW_AGENT"] = args.agent
+    if args.view:
+        os.environ["JARVIS_PREVIEW_VIEW"] = args.view
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")

@@ -867,3 +867,36 @@ describe("turn checkpoint diff viewer", () => {
     }
   });
 });
+
+describe("failed queued prompt rendering", () => {
+  it("renders a failed message_dequeued notice as a right-aligned user bubble instead of muted text", () => {
+    const timeline = reduceEvents(EMPTY_TIMELINE, [
+      {
+        seq: 1,
+        ts_ms: 1_700_000_000_000,
+        kind: "notice",
+        payload: {
+          kind: "message_queued",
+          queue_id: "q-failed-1",
+          text: "Verification addendum to the current work.",
+        },
+      },
+      {
+        seq: 2,
+        ts_ms: 1_700_000_005_000,
+        kind: "notice",
+        payload: {
+          kind: "message_dequeued",
+          queue_id: "q-failed-1",
+          status: "failed",
+          text: "Verification addendum to the current work.",
+        },
+      },
+    ]);
+    render(<ThreadTimeline items={timeline.items} sessionId="s1" bottomInset={0} />);
+    const row = screen.getByTestId("thread-dequeued-message");
+    expect(row.className).toContain("items-end");
+    expect(row.textContent).toContain("Verification addendum to the current work.");
+    expect(screen.getByRole("alert").textContent).toBe("Failed");
+  });
+});

@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import { PetMark } from "@/components/pets/PetMark";
 import { RAIL_BUTTON, RAIL_BUTTON_ON } from "@/components/layout/railStyles";
 import { useAssistantActivity, useAssistantOnStage } from "@/components/layout/assistantActivity";
+import { badgeVariants } from "@/components/ui/badge";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
 import { useT } from "@/i18n";
@@ -80,13 +81,22 @@ export function AssistantRow({
       )}
     </span>
   );
-  const mark = activity === "working" ? (
+  const working = activity === "working" ? (
     <Loader2 role="img" aria-label={activityLabel} data-testid="assistant-activity" data-activity="working"
       className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-  ) : activity === "unseen" ? (
-    <span role="img" aria-label={activityLabel} title={activityLabel} data-testid="assistant-activity" data-activity="unseen"
-      className="h-2 w-2 shrink-0 rounded-full bg-accent" />
   ) : null;
+  // News is written out in the row, as on a thread's row; the rail's tile has room for a dot only.
+  const mark = working ?? (activity === "unseen" ? (
+    railed ? (
+      <span role="img" aria-label={activityLabel} title={activityLabel} data-testid="assistant-activity" data-activity="unseen"
+        className="h-2 w-2 shrink-0 rounded-full bg-accent" />
+    ) : (
+      <span aria-label={activityLabel} title={activityLabel} data-testid="assistant-activity" data-activity="unseen"
+        className={cn(badgeVariants({ variant: "accent" }), "h-[18px] shrink-0 rounded-full px-1.5")}>
+        {t("sidebar.assistant_new_short")}
+      </span>
+    )
+  ) : null);
 
   if (railed) {
     return (

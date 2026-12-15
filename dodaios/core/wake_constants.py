@@ -7,7 +7,9 @@ import unicodedata
 
 WAKE_ENGINES: tuple[str, ...] = ("dodaios",)
 DEFAULT_WAKE_PHRASE = "Dodaios"
-PRODUCTION_WAKE_THRESHOLD = 0.85
+# Both overlapping windows must clear this score. The synthetic development
+# set includes noisy near words that clear 0.98 in two successive windows.
+PRODUCTION_WAKE_THRESHOLD = 0.99
 
 # Known Whisper silence/noise hallucination boilerplate (YouTube end cards,
 # broadcaster subtitle credits, ad outros). Single definition here (leaf
