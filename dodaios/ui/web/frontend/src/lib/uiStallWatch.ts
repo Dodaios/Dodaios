@@ -1,3 +1,5 @@
+import { isSectionId } from "@/store/events";
+
 /**
  * Notice when the browser's main thread stops answering — and say so out loud.
  *
@@ -41,6 +43,9 @@ const REPORT_OVER_MS = 1000;
  */
 const MIN_GAP_MS = 60_000;
 
+/** Give the browser a chance to deliver the matching frame in its next callback. */
+const FRAME_WAIT_MS = 100;
+
 /** Upper bound on the attribution string, so one report stays one log line. */
 const MAX_DETAIL = 200;
 
@@ -71,7 +76,7 @@ function fileOf(url: string | undefined): string {
   if (!url) return "";
   const withoutQuery = url.split(/[?#]/)[0];
   const last = withoutQuery.split("/").pop() || "";
-  return last.slice(0, 60);
+  return /^[\w.-]{1,56}\.m?js$/.test(last) ? last : "";
 }
 
 /**
@@ -100,11 +105,14 @@ function describeLoaf(entry: LoafEntry): string {
   );
   const worst = scripts[0];
   if (worst) {
-    const where = [worst.sourceFunctionName, fileOf(worst.sourceURL)]
+    const fn = worst.sourceFunctionName ?? "";
+    const where = [/^[\w$.]{1,60}$/.test(fn) ? fn : "", fileOf(worst.sourceURL)]
       .filter(Boolean)
       .join("@");
     parts.push(`script=${where || "anonymous"} ${Math.round(worst.duration ?? 0)}ms`);
-    if (worst.invokerType) parts.push(`via=${worst.invokerType}`);
+    if (worst.invokerType && /^(classic-script|module-script|event-listener|resolve-promise|reject-promise|user-callback)$/.test(worst.invokerType)) {
+      parts.push(`via=${worst.invokerType}`);
+    }
     const forced = Math.round(worst.forcedStyleAndLayoutDuration ?? 0);
     if (forced > 0) parts.push(`forced-layout=${forced}ms`);
     if (scripts.length > 1) parts.push(`+${scripts.length - 1}more`);
@@ -134,14 +142,14 @@ function describe(entry: PerformanceEntry): string {
     return describeLoaf(entry as LoafEntry);
   }
   const attribution = (entry as PerformanceEntry & {
-    attribution?: Array<{ name?: string; containerType?: string; containerName?: string }>;
+    attribution?: Array<{ name?: string; containerType?: string }>;
   }).attribution;
   if (!attribution?.length) return "";
   const first = attribution[0];
-  return [first.name, first.containerType, first.containerName]
-    .filter(Boolean)
-    .join("/")
-    .slice(0, 120);
+  // containerName can be an arbitrary DOM identifier.
+  return [first.name, first.containerType]
+    .filter((label) => label && /^(unknown|script|window|iframe|frame|embed|object)$/.test(label))
+    .join("/");
 }
 
 /** How many terminal panes are mounted right now, as the DOM knows it. */
@@ -165,17 +173,43 @@ export function watchUiStalls(
     panes: number;
     detail: string;
   }) => void,
+  activeSection?: () => unknown,
 ): () => void {
-  if (typeof PerformanceObserver === "undefined") return () => {};
+  if (typeof PerformanceObserver === "undefined" || typeof document === "undefined") return () => {};
 
-  let lastReportAt = 0;
+  let lastReportAt = -Infinity;
+  let pending: { task: PerformanceEntry; timer: number } | null = null;
+  const send = (entry: PerformanceEntry) => {
+    lastReportAt = Date.now();
+    pending = null;
+    // Buffered entries may predate the observer. Only the age is measured at
+    // frame start. Section and visibility are sampled when the report goes out.
+    const section = activeSection?.();
+    const view = isSectionId(section) ? section : "unknown";
+    const visible = document.visibilityState === "visible" ? "visible" : "hidden";
+    report({
+      blocked_ms: Math.round(entry.duration),
+      at: `${view} age=${Math.round(entry.startTime)}ms ${visible}`,
+      panes: paneCount(),
+      detail: describe(entry),
+    });
+  };
   let observer: PerformanceObserver;
   try {
     observer = new PerformanceObserver((list) => {
       const blocking = list.getEntries().filter((e) => e.duration >= REPORT_OVER_MS);
       if (!blocking.length) return;
-      const now = Date.now();
-      if (now - lastReportAt < MIN_GAP_MS) return;
+      if (Date.now() - lastReportAt < MIN_GAP_MS) return;
+      if (pending) {
+        const { task, timer } = pending;
+        const frame = blocking.find((e) => e.entryType === "long-animation-frame" &&
+          e.startTime < task.startTime + task.duration && e.startTime + e.duration > task.startTime);
+        if (frame) {
+          window.clearTimeout(timer);
+          send(frame);
+        }
+        return;
+      }
       // One block can surface as both a long task and a long animation frame.
       // Report once, choosing the entry that can actually name the culprit —
       // otherwise the attributed version loses a coin toss to the useless one.
@@ -185,15 +219,11 @@ export function watchUiStalls(
           Number(a.entryType === "long-animation-frame");
         return named !== 0 ? named : b.duration - a.duration;
       })[0];
-      lastReportAt = now;
-      report({
-        blocked_ms: Math.round(best.duration),
-        // The route the app is on, not its contents — enough to tell a stall
-        // in the Agentic IDE apart from one anywhere else.
-        at: (location.hash || location.pathname || "").slice(0, 60),
-        panes: paneCount(),
-        detail: describe(best),
-      });
+      if (best.entryType === "longtask" && PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
+        pending = { task: best, timer: window.setTimeout(() => send(best), FRAME_WAIT_MS) };
+      } else {
+        send(best);
+      }
     });
     // Long animation frames first: they carry the script attribution. `longtask`
     // stays because it is the older, more widely supported type and it also
@@ -215,6 +245,7 @@ export function watchUiStalls(
   }
 
   return () => {
+    if (pending) window.clearTimeout(pending.timer);
     try {
       observer.disconnect();
     } catch {

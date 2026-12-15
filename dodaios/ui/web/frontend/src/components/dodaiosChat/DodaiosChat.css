@@ -17,6 +17,15 @@
   margin-right: auto;
 }
 
+/* Keep history searchable and selectable without reflowing every offscreen
+   bubble on a resize. Leave the live tail, cards and open menus uncontained.
+   The browser remembers measured heights when rows leave the viewport. */
+.dodaios-chat-column[data-select-all] > :nth-last-child(n + 11):not([data-status="running"])
+  .dodaios-msg-line:not(:focus-within):not(:has(.dodaios-msg-actions-open)) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 78px;
+}
+
 /* User message bubble — right-aligned, borderless lifted neutral fill */
 .dodaios-user-bubble {
   width: fit-content;

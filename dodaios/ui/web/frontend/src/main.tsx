@@ -131,7 +131,7 @@ window.setTimeout(() => {
         body: JSON.stringify(payload),
         keepalive: true,
       }).catch(() => undefined);
-    });
+    }, () => useEventStore.getState().activeSection);
   });
 
   try {
