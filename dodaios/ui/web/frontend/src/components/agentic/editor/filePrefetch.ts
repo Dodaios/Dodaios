@@ -102,11 +102,20 @@ export function peekCachedTextFile(workspaceId: string, path: string): CacheEntr
 
 export function seedCachedTextFile(workspaceId: string, path: string, file: TextFile): void {
   const key = textKey(workspaceId, path);
+  inFlightText.delete(key);
   lruSet(textCache, key, { value: file, fetchedAt: Date.now() });
-  // A save changes git diff and head-vs-disk status for this path.
-  const norm = normalizePath(path).toLowerCase();
-  for (const existing of [...diffCache.keys()]) {
-    if (existing.toLowerCase().includes(norm)) diffCache.delete(existing);
+  invalidateDiff(workspaceId, path);
+}
+
+function invalidateDiff(workspaceId: string, path: string, requested?: string): void {
+  // A save invalidates all comparison contexts for this exact file only.
+  const paths = [normalizePath(path).toLowerCase()];
+  if (requested) paths.push(normalizePath(requested).toLowerCase());
+  for (const key of [...diffCache.keys(), ...inFlightDiff.keys()]) {
+    const [workspace, candidate] = key.split("\0", 2);
+    if (workspace !== workspaceId || !paths.includes(candidate.toLowerCase())) continue;
+    diffCache.delete(key);
+    inFlightDiff.delete(key);
   }
 }
 
@@ -126,7 +135,8 @@ export function loadTextFileCached(
   }
   const req = loadTextFile(workspaceId, path)
     .then((file) => {
-      lruSet(textCache, key, { value: file, fetchedAt: Date.now() });
+      // A save, invalidation or explicit reload may have passed this read.
+      if (inFlightText.get(key) === req) lruSet(textCache, key, { value: file, fetchedAt: Date.now() });
       return file;
     })
     .finally(() => {
@@ -160,9 +170,11 @@ export function resolveGrantedPathCached(
     const resolved = file.fromChat
       ? await resolveChatPath(workspaceId, file.path, file.folder, file.folders)
       : { target: await openOutsideFile(workspaceId, requested), absolute: requested };
-    lruSet(grantCache, key, { value: resolved, fetchedAt: Date.now() });
     return resolved;
-  })().finally(() => {
+  })().then((resolved) => {
+    if (inFlightGrant.get(key) === req) lruSet(grantCache, key, { value: resolved, fetchedAt: Date.now() });
+    return resolved;
+  }).finally(() => {
     if (inFlightGrant.get(key) === req) inFlightGrant.delete(key);
   });
   inFlightGrant.set(key, req);
@@ -205,13 +217,14 @@ export function loadGitDiffCached(
       } else {
         return null;
       }
-      const value = diff.hunks.length > 0 ? diff : null;
-      lruSet(diffCache, key, { value, fetchedAt: Date.now() });
-      return value;
+      return diff.hunks.length > 0 ? diff : null;
     } catch {
-      return null; // Git diff is best-effort; outside files or non-git folders open as plain files.
+      return undefined; // A failed diff stays retryable, unlike a confirmed empty diff.
     }
-  })().finally(() => {
+  })().then((value) => {
+    if (inFlightDiff.get(key) === req && value !== undefined) lruSet(diffCache, key, { value, fetchedAt: Date.now() });
+    return value ?? null;
+  }).finally(() => {
     if (inFlightDiff.get(key) === req) inFlightDiff.delete(key);
   });
   inFlightDiff.set(key, req);
@@ -239,7 +252,7 @@ export function fetchHeadTextCached(
   }
   const req = fetchHeadText(workspaceId, path, ref)
     .then((text) => {
-      lruSet(headTextCache, key, { value: text, fetchedAt: Date.now() });
+      if (inFlightHeadText.get(key) === req) lruSet(headTextCache, key, { value: text, fetchedAt: Date.now() });
       return text;
     })
     .finally(() => {
@@ -251,14 +264,14 @@ export function fetchHeadTextCached(
 
 export function invalidateFileCache(workspaceId: string, path: string, requested?: string): void {
   textCache.delete(textKey(workspaceId, path));
-  if (requested) grantCache.delete(grantKey(workspaceId, requested));
-  headTextCache.delete(headKey(workspaceId, path));
-  const norm = normalizePath(path).toLowerCase();
-  const reqNorm = requested ? normalizePath(requested).toLowerCase() : "";
-  for (const key of [...diffCache.keys()]) {
-    const low = key.toLowerCase();
-    if (low.includes(norm) || (reqNorm && low.includes(reqNorm))) diffCache.delete(key);
+  inFlightText.delete(textKey(workspaceId, path));
+  if (requested) {
+    grantCache.delete(grantKey(workspaceId, requested));
+    inFlightGrant.delete(grantKey(workspaceId, requested));
   }
+  headTextCache.delete(headKey(workspaceId, path));
+  inFlightHeadText.delete(headKey(workspaceId, path));
+  invalidateDiff(workspaceId, path, requested);
 }
 
 export function clearFilePrefetchCaches(): void {
@@ -276,11 +289,10 @@ export function clearFilePrefetchCaches(): void {
 
 let sideEditorWarmed = false;
 let codeEditorWarmed = false;
-let ideIdleScheduled = false;
 
 const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
 
-/** Preload the side File tab + Monaco runtime chunk so clicking a file opens in < 1 ms. */
+/** Evaluate the editor on a file interaction, after its background fetch. */
 export function warmSideFileEditor(): void {
   if (sideEditorWarmed || isTestEnv) return;
   sideEditorWarmed = true;
@@ -299,46 +311,116 @@ export function warmCodeEditor(): void {
 }
 
 /**
- * Schedule background preloading of the editor chunks once the IDE is idle.
- * Never runs on boot: called only after the Agentic IDE mounts, delayed behind
- * a timer + requestIdleCallback so startup latency stays untouched.
+ * A dynamic import executes editor setup on the main thread, even if the
+ * import was initiated during idle time. Prepare only the module graph here.
+ * File intent and explicit opens still import the actual editor normally.
  */
 export function scheduleIdeEditorWarmup(): () => void {
-  if (ideIdleScheduled || isTestEnv || typeof window === "undefined") return () => {};
-  ideIdleScheduled = true;
-  let idleId: number | null = null;
+  if (typeof document === "undefined") return () => {};
+  const hint = document.head.querySelector<HTMLMetaElement>('meta[name="ide-editor-modules"]');
+  if (!hint || hint.dataset.prepared) return () => {};
+  let idleId: number | undefined;
   const run = () => {
-    warmSideFileEditor();
-    warmCodeEditor();
+    if (hint.dataset.prepared || document.hidden) return;
+    hint.dataset.prepared = "true";
+    for (const url of hint.content.split(" ")) {
+      if (!/^\/assets\/[\w-]+\.js$/.test(url)) continue;
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.crossOrigin = "anonymous";
+      link.setAttribute("fetchpriority", "low");
+      link.href = url;
+      document.head.appendChild(link);
+    }
   };
   const timer = window.setTimeout(() => {
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-    if (typeof ric === "function") {
-      idleId = ric(run, { timeout: 2000 });
-    } else {
-      run();
-    }
+    if (window.requestIdleCallback) idleId = window.requestIdleCallback(run);
+    else run();
   }, 1200);
   return () => {
     window.clearTimeout(timer);
-    if (idleId !== null) {
-      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
-      cic?.(idleId);
-    }
+    if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
   };
+}
+
+// Hovering across a list must not fill the connection pool ahead of a click.
+// Drop surplus guesses rather than queueing work for rows already passed.
+const MAX_SPECULATIVE_READS = 2;
+let speculativeReads = 0;
+export function tryFilePrefetch(read: () => Promise<unknown>): void {
+  if (speculativeReads >= MAX_SPECULATIVE_READS) return;
+  ++speculativeReads;
+  void read().catch(() => { /* An explicit open retries and reports any error. */ })
+    .finally(() => { --speculativeReads; });
+}
+
+/** Start the selected file and its actual comparison in parallel, even during hover traffic. */
+export function startEditorReads(workspaceId: string, path: string, base?: { ref: string; path?: string }): void {
+  // A warm model checks the version instead of requesting the whole file again.
+  if (!peekCachedTextFile(workspaceId, path)) {
+    void loadTextFileCached(workspaceId, path).catch(() => { /* The editor handles read failures. */ });
+  }
+  if (base?.path) {
+    void loadTextFileCached(workspaceId, base.path).catch(() => { /* The diff view retries on demand. */ });
+  } else if (!isAbsolutePath(path)) {
+    // The edit view uses HEAD for its gutter. A diff tab may use the index or another commit.
+    void fetchHeadTextCached(workspaceId, path, base?.ref).catch(() => { /* The editor can work without markers. */ });
+  }
+}
+
+/**
+ * A visible file tree is an explicit editing context. Use the first quiet
+ * interval to initialize its editor, and cancel the job if the panel closes.
+ * Rapid chat switches, wheel gestures and typing keep the interval moving.
+ */
+export function scheduleExplorerWarmup(prepare = warmCodeEditor): () => void {
+  if (codeEditorWarmed || typeof window === "undefined") return () => {};
+  const signals = ["pointerdown", "click", "keydown", "wheel", "input"] as const;
+  let timer: number | undefined;
+  let idle: number | undefined;
+  const cancel = () => {
+    window.clearTimeout(timer);
+    if (idle !== undefined) window.cancelIdleCallback?.(idle);
+    idle = undefined;
+  };
+  const dispose = () => {
+    cancel();
+    for (const signal of signals) window.removeEventListener(signal, arm, true);
+    document.removeEventListener("visibilitychange", arm);
+  };
+  const run = () => {
+    if (document.hidden) return;
+    dispose();
+    prepare();
+  };
+  function arm() {
+    cancel();
+    if (document.hidden) return;
+    timer = window.setTimeout(() => {
+      if (window.requestIdleCallback) idle = window.requestIdleCallback(run);
+      else run();
+    }, 500);
+  }
+  for (const signal of signals) window.addEventListener(signal, arm, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", arm);
+  arm();
+  return dispose;
 }
 
 /** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */
 export function prefetchWorkspaceFile(
   workspaceId: string | null | undefined,
   path: string,
-  { withHead = false }: { withHead?: boolean } = {},
+  { withHead = false, opening = false, base }: {
+    withHead?: boolean; opening?: boolean; base?: { ref: string; path?: string };
+  } = {},
 ): void {
   if (!workspaceId || !path || isTestEnv) return;
   warmCodeEditor();
   if (viewKindOf(path)) return;
-  void loadTextFileCached(workspaceId, path).catch(() => { /* speculative hover prefetch; click handles errors */ });
-  if (withHead) void fetchHeadTextCached(workspaceId, path).catch(() => { /* speculative hover prefetch */ });
+  if (opening) return startEditorReads(workspaceId, path, base);
+  tryFilePrefetch(() => loadTextFileCached(workspaceId, path));
+  if (withHead) tryFilePrefetch(() => fetchHeadTextCached(workspaceId, path));
 }
 
 /** Hover-prefetch a file referenced in chat so opening it in the side File tab is instant. */
@@ -358,21 +440,20 @@ export function prefetchSideFile(
   );
   const fastRelative = workspaceRelativePath(requested, workspacePath);
   if (fastRelative) {
-    void loadTextFileCached(workspaceId, fastRelative).catch(() => { /* speculative hover prefetch */ });
+    tryFilePrefetch(() => loadTextFileCached(workspaceId, fastRelative));
     if (shouldLookupGitDiff) {
-      void loadGitDiffCached(workspaceId, fastRelative, requested, file).catch(() => { /* speculative hover prefetch */ });
+      tryFilePrefetch(() => loadGitDiffCached(workspaceId, fastRelative, requested, file));
     }
     return;
   }
-  void resolveGrantedPathCached(workspaceId, file, requested)
-    .then(({ target, absolute }) => {
-      if (target.kind !== "file") return;
-      const kind = viewKindOf(target.path.toLowerCase());
-      if (kind && kind !== "document") return;
-      void loadTextFileCached(workspaceId, target.path).catch(() => { /* speculative hover prefetch */ });
-      if (shouldLookupGitDiff) {
-        void loadGitDiffCached(workspaceId, target.path, absolute, file).catch(() => { /* speculative hover prefetch */ });
-      }
-    })
-    .catch(() => { /* speculative hover prefetch; click handles missing paths */ });
+  tryFilePrefetch(async () => {
+    const { target, absolute } = await resolveGrantedPathCached(workspaceId, file, requested);
+    if (target.kind !== "file") return;
+    const kind = viewKindOf(target.path.toLowerCase());
+    if (kind && kind !== "document") return;
+    if (shouldLookupGitDiff) {
+      tryFilePrefetch(() => loadGitDiffCached(workspaceId, target.path, absolute, file));
+    }
+    await loadTextFileCached(workspaceId, target.path);
+  });
 }

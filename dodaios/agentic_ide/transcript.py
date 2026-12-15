@@ -108,12 +108,22 @@ def _is_decorative(ch: str) -> bool:
     return 0x2800 <= ord(ch) <= 0x28FF
 
 
+#: ``_is_decorative`` for a whole row at once. The same characters and the same
+#: Braille range, matched by the regex engine instead of one Python call per
+#: character: a workspace state read cleans every row of every pane's
+#: scrollback, and box borders are made of nothing else, so the per-character
+#: loop was most of what answering a workspace switch cost.
+_NOISE_RE = re.compile(
+    "["
+    + "".join(re.escape(ch) for ch in sorted(_DECORATION_CHARS | _SPINNER_CHARS))
+    + "\u2800-\u28ff]*"
+)
+
+
 def is_noise(line: str) -> bool:
     """True for a line that carries no information worth keeping."""
-    stripped = line.strip()
-    if not stripped:
-        return True
-    return all(_is_decorative(ch) for ch in stripped)
+    # An empty row matches too: blank is noise.
+    return _NOISE_RE.fullmatch(line.strip()) is not None
 
 
 @dataclass(slots=True)
@@ -127,6 +137,15 @@ class Transcript:
     # anything?" signal that survives every row being filtered as noise.
     raw_chars: int = 0
     screen: ScreenBuffer = field(init=False)
+    # Bumped by everything that changes the screen (feed, resize, clear), so a
+    # second read of a pane that printed nothing since the first answers from
+    # the rows already cleaned. Every workspace switch and every state poll
+    # reads every pane of the front workspace, and most of them sit still
+    # between two reads.
+    _revision: int = field(default=0, init=False, repr=False, compare=False)
+    _cleaned: tuple[int, list[str]] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         self.screen = ScreenBuffer(self.cols, self.rows, scrollback=self.max_lines)
@@ -137,25 +156,44 @@ class Transcript:
         if not chunk:
             return
         self.raw_chars += len(chunk)
-        self.screen.feed(chunk)
+        try:
+            self.screen.feed(chunk)
+        finally:
+            # After the change, never before: ``/state`` is also served from a
+            # worker thread, and a read that saw the new number while the
+            # screen was still being written would keep half a repaint.
+            self._revision += 1
 
     def resize(self, cols: int, rows: int) -> None:
         """Follow the pane's size so the replayed screen matches the real one."""
         self.cols, self.rows = cols, rows
-        self.screen.resize(cols, rows)
+        try:
+            self.screen.resize(cols, rows)
+        finally:
+            self._revision += 1
 
     # ----------------------------------------------------------------- output
     def lines(self) -> list[str]:
-        """History plus the current screen, cleaned and de-duplicated."""
+        """History plus the current screen, cleaned and de-duplicated.
+
+        A fresh list on every call: callers are free to change what they get
+        without reaching into the copy kept for the next read.
+        """
+        cached = self._cleaned
+        if cached is not None and cached[0] == self._revision:
+            return list(cached[1])
+        revision = self._revision
+        noise = _NOISE_RE.fullmatch
         out: list[str] = []
         for line in [*self.screen.history(), *self.screen.display()]:
             text = line.rstrip()
-            if is_noise(text):
+            if noise(text.lstrip()) is not None:
                 continue
             if out and out[-1] == text:
                 continue  # a repainted, unchanged row
             out.append(text)
-        return out
+        self._cleaned = (revision, out)
+        return list(out)
 
     def tail(self, count: int = 40) -> list[str]:
         """Last ``count`` meaningful lines, oldest first."""
@@ -166,6 +204,7 @@ class Transcript:
     def clear(self) -> None:
         self.screen.reset()
         self.raw_chars = 0
+        self._revision += 1
 
 
 """How much raw PTY output a pane keeps for its next viewer.

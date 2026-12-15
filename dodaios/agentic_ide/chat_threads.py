@@ -396,12 +396,14 @@ class ChatThreads:
             "completed": False,
             "while_busy_options": {"steer": can_steer, "interrupt": True, "queue": True},
             "next": (
-                "Only when the USER is correcting or redirecting this running "
-                "work, resend with while_busy='interrupt' (stops the turn, keeps "
-                "the thread, then delivers)"
-                + (" or while_busy='steer' (reaches the running turn)" if can_steer else "")
-                + ". while_busy='queue' delivers it when the turn ends. "
-                "A new or unrelated task waits or goes to another agent."
+                "Decide whether to send directly now or queue for after this turn: "
+                + (
+                    "while_busy='steer' sends directly into the running turn without stopping it; "
+                    if can_steer
+                    else ""
+                )
+                + "while_busy='interrupt' stops the running turn and delivers immediately; "
+                "while_busy='queue' adds it to the thread's follow-up queue for when the turn ends."
             ),
         }
 
@@ -422,15 +424,42 @@ class ChatThreads:
         if not (running or waiting):
             return None
         can_steer = bool(service.can_steer(session_id)) if running else False
-        if when_busy == "steer" and running and can_steer and not images and not waiting:
-            if await service.steer(session_id, prompt):
+        if when_busy == "steer" and running and can_steer:
+            steer_attachments: list[dict[str, Any]] | None = None
+            receipts: list[dict[str, Any]] = []
+            if images:
+                from dodaios.core.image_references import ImageReferenceError
+
+                try:
+                    _image_brief, pictures, receipts = await self.prepare_images(
+                        session_id, images
+                    )
+                except ImageReferenceError as exc:  # the receipt carries the reason back
+                    return {
+                        "status": "not_accepted",
+                        "reason": str(exc),
+                        "input_written": False,
+                        "completed": False,
+                    }
+                steer_attachments = [_picture_row(item) for item in pictures] or None
+            steered = (
+                bool(await service.steer(session_id, prompt, steer_attachments))
+                if steer_attachments
+                else bool(await service.steer(session_id, prompt))
+            )
+            if steered:
                 return {
-                    "status": "accepted", "submitted": True, "input_written": True,
-                    "completed": False, "mid_turn": True,
-                    "note": "Handed to the running turn; the agent takes it at its next step.",
+                    "status": "accepted",
+                    "submitted": True,
+                    "input_written": True,
+                    "completed": False,
+                    "mid_turn": True,
+                    **({"images": receipts} if receipts else {}),
+                    "note": (
+                        "Handed directly to the running turn; the agent takes it at its next step."
+                    ),
                 }
         if when_busy == "interrupt":
-            await send_queue.clear(service, session_id, reason="interrupted")
             if service.is_running(session_id):
                 if not await service.cancel(session_id):
                     await service.seal_stopped_turn(session_id)
@@ -502,6 +531,7 @@ class ChatThreads:
         if busy_reply is not None:
             return busy_reply
         if service.pending_questions(session_id):
+            state = await asyncio.to_thread(self._state, service, session_id)
             return {
                 "status": "not_accepted",
                 "reason": "The thread waits for an answer to its question. Answer it with "
@@ -509,7 +539,7 @@ class ChatThreads:
                           "person answers it in the Agentic IDE.",
                 "input_written": False,
                 "completed": False,
-                **self._answerable(session_id, self._state(service, session_id)),
+                **self._answerable(session_id, state),
             }
         image_brief = ""
         pictures: list[Any] = []
@@ -528,7 +558,8 @@ class ChatThreads:
                     "input_written": False,
                     "completed": False,
                 }
-        label = name or self.name_of(session)
+        # The sidebar title lookup can also persist a newly discovered name.
+        label = name or await asyncio.to_thread(self.name_of, session)
         started_ms = int(time.time() * 1000)
         from dodaios.orchestrator import jobs
 
@@ -913,6 +944,7 @@ class ChatThreads:
                 f"Give exactly {len(specs)} answer(s), one line per question:\n"
                 + describe_questions(card)
             )
+        label = await asyncio.to_thread(self.name_of, session)
         previous = self._tracked.get(session_id)
         asked_under = previous.job_id if previous is not None else ""
         live = not card.get("deferred")
@@ -941,7 +973,6 @@ class ChatThreads:
             standing = self._orders.get(session_id) or self._recorded_order(session_id)
             if standing is not None:
                 ticket, evidence_from = standing
-        label = self.name_of(session)
         started_ms = int(time.time() * 1000)
         tracked = self._track(session_id, label, describe_questions(card), origin, started_ms)
         if tracked is not None:

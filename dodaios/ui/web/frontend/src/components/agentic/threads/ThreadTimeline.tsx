@@ -1,5 +1,7 @@
+import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
+import { ThreadPromptRail } from "./ThreadPromptRail";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
@@ -16,6 +18,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
+import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ClearedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
@@ -458,7 +461,7 @@ function LinePictures({ urls }: { urls: readonly string[] }) {
   const more = urls.length - shown.length;
   return <span className="flex shrink-0 items-center gap-1.5" data-testid="thread-line-pictures">
     {more > 0 && <span className="text-xs tabular-nums text-muted-foreground">+{more}</span>}
-    {shown.map((url, index) => <img key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
+    {shown.map((url, index) => <ChatThumbnail key={`${index}:${url}`} src={url} alt="" loading="lazy" decoding="async" draggable={false}
       className="h-5 w-7 shrink-0 rounded-[4px] border border-border/80 bg-secondary object-cover object-top" />)}
   </span>;
 }
@@ -544,8 +547,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
       <MediaPreview
         src={shot}
         label={t("chat_media.image_fallback")}
-        kind="image"
-        bare
+        kind="image" bare eager={stretch.live}
         gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
       />
     </div>}
@@ -601,7 +603,7 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
     || splitFileLinks(body).some((part) => "path" in part)
     || /\]\(https:\/\/github\.com\/[^)\s]+\/pull\/[1-9]\d*\)/.test(body);
   const menuRef = useMessageMenu(item.text);
-  return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
+  return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message" data-prompt-id={item.id}>
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
       <Bot aria-hidden className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{t("society.chat.coding_thread_author").replace("{0}", item.author.name)}</span>
@@ -1106,6 +1108,22 @@ function AsideCard({ item }: { item: NoticeItem }) {
   </div>;
 }
 
+const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const body = typeof item.data.typed === "string" && item.data.typed ? item.data.typed : item.text;
+  const attachments = userAttachments(item.data.attachments);
+  return <div className="group flex flex-col items-end gap-1" data-testid="thread-dequeued-message">
+    <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
+      <SentFiles files={attachments} hasBody={Boolean(body)} />
+      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{body}</div>}
+    </div>
+    <div className="flex items-center gap-1.5 pr-1 text-xs">
+      <span role="alert" className="text-destructive">{t("agent_chat.delivery_failed")}</span>
+      {body && <CopyButton text={body} label={t("ide_threads.copy_message")} />}
+    </div>
+  </div>;
+});
+
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled">) {
   if (item.type === "user") return <UserBubble item={item} />;
@@ -1117,6 +1135,7 @@ const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisable
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
+    if (item.kind === "message_dequeued") return <FailedQueuedBubble item={item} />;
     return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
   }
   return <div className="rounded-xl border border-border px-3 py-2 text-sm">
@@ -1147,8 +1166,9 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
-  items: TimelineItem[]; sessionId: string | null; bottomInset: number;
+export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, sessionId, showTaskFirst = false, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
+  items: TimelineItem[]; opening?: boolean; sessionId: string | null; bottomInset: number;
+  showTaskFirst?: boolean;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
   /** How every turn's status lines read (see `ThreadTurnProps.tone`). */
@@ -1170,16 +1190,26 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
-  const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
-  const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
-    items: useMemo(() => filterThreadTimelineItems(items), [items]),
+  const timelineItems = useMemo(() => filterThreadTimelineItems(items), [items]);
+  const lastUserItemId = useMemo(() => {
+    for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
+      const entry = timelineItems[index];
+      if (entry.type === "user" && entry.origin !== "background") return entry.id;
+    }
+    return null;
+  }, [timelineItems]);
+  const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
+    items: timelineItems,
+    opening,
+    showTaskFirst,
     sessionId,
     scroller,
     pinned,
     bottomInset,
     lead,
-    onResetAway: resetAway,
+    onAwayChange: setAway,
+    lastUserItemId,
   });
 
   const itemsRef = useRef(items);
@@ -1198,15 +1228,11 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     [folder],
   );
 
+  const scrollNewestLabel = t("ide_threads.scroll_newest");
+
   return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
-      onScroll={(event) => {
-        const box = event.currentTarget;
-        const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
-        pinned.current = atBottom;
-        setAway(!atBottom);
-        if (hiddenCount > 0 && box.scrollTop < 240) expandEarlier();
-      }}
+      onScroll={handleScroll}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
       style={rightInset ? { paddingRight: rightInset } : undefined}
@@ -1217,24 +1243,25 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
         <ThreadTimelineShowEarlier hiddenCount={hiddenCount} onExpand={expandEarlier} />
         <ThreadSessionId.Provider value={sessionId}>
           {shown.map((item, index) => (
-            index < deferThreshold ? (
-              <div key={item.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_140px]">
-                <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
-              </div>
-            ) : (
-              <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
-            )
+            <div
+              key={item.id}
+              data-timeline-item-id={item.id}
+              className={index < deferThreshold ? "[content-visibility:auto] [contain-intrinsic-size:auto_140px]" : undefined}
+            >
+              <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+            </div>
           ))}
         </ThreadSessionId.Provider>
       </div>
     </div>
+    <ThreadPromptRail items={timelineItems} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} />
     <SelectionActionBar containerRef={scroller} onQuote={onQuote} onAskSideChat={onAskSideChat} />
-    {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
-      onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
+    {away && <button type="button" data-testid="thread-scroll-end" aria-label={scrollNewestLabel} title={scrollNewestLabel}
+      onClick={jumpToEnd}
       // Centred under the conversation, which the overview card may have moved over.
       style={{ bottom: bottomInset + 12, left: rightInset ? `calc(50% - ${rightInset / 2}px)` : undefined }}
-      className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <ArrowDown className="h-4 w-4" />
+      className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-float transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
+      <ArrowDown aria-hidden className="h-4 w-4" />
     </button>}
   </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });

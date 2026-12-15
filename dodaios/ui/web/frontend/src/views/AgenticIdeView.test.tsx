@@ -14,10 +14,10 @@ const api = vi.hoisted(() => ({
   syncAgenticIdeSurface: vi.fn(() => Promise.resolve()),
 }));
 const openProject = vi.hoisted(() => vi.fn());
-const computers = vi.hoisted(() => ({ list: vi.fn() }));
+const computers = vi.hoisted(() => ({ list: vi.fn(), placement: vi.fn(), pickPlacement: vi.fn() }));
 vi.mock("@/lib/computersApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/computersApi")>();
-  return { ...actual, computersApi: { ...actual.computersApi, list: computers.list } };
+  return { ...actual, computersApi: { ...actual.computersApi, ...computers } };
 });
 const git = vi.hoisted(() => ({ inspectGit: vi.fn(), prepareGit: vi.fn() }));
 vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
@@ -58,6 +58,7 @@ beforeEach(() => {
   useIdeProjectsStore.setState({ projects: [], activeWorkspaceId: null, pendingWorkspaceId: null, refreshRequest: null, action: null });
   git.inspectGit.mockResolvedValue(repoInfo);
   computers.list.mockResolvedValue([]);
+  computers.placement.mockResolvedValue({ enabled: false });
 });
 afterEach(cleanup);
 
@@ -423,6 +424,29 @@ describe("Agentic IDE on a connected computer", () => {
     act(() => useIdeProjectsStore.getState().newWorkspace("p1"));
     dialog = await screen.findByRole("dialog", { name: "New workspace" });
     expect((await within(dialog).findByRole("radio", { name: /vps/ })).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("asks where an automatic workspace runs while its worktree is being made", async () => {
+    localStorage.setItem("jarvis.agenticIde.runOn.p1", "auto");
+    computers.placement.mockResolvedValue({ enabled: true });
+    let place!: (computerId: string | null) => void;
+    computers.pickPlacement.mockImplementation(() => new Promise((resolve) => { place = resolve; }));
+    git.prepareGit.mockResolvedValue({ folder: "/code/app/.worktrees/agent-brave-river-0001", branch: "agent/brave-river-0001", created: true, message: "" });
+    api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_project_id: null, active_workspace_id: null, max_terminals: 8 });
+    api.startIdeSession.mockResolvedValue(emptyState);
+    render(<AgenticIdeView />);
+    await screen.findByText("Choose a workspace");
+    act(() => useIdeProjectsStore.getState().newWorkspace("p1", { worktree: true }));
+    const dialog = await screen.findByRole("dialog", { name: "New workspace" });
+    await waitFor(() => expect(within(dialog).getByRole("radio", { name: /Automatic/ }).getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create workspace" }));
+    // Both requests are out before either has answered: neither waits on the other.
+    await waitFor(() => expect(computers.pickPlacement).toHaveBeenCalledWith({ agents: ["codex"] }));
+    await waitFor(() => expect(git.prepareGit).toHaveBeenCalled());
+    expect(api.startIdeSession).not.toHaveBeenCalled();
+    await act(async () => place(null));
+    await waitFor(() => expect(api.startIdeSession).toHaveBeenCalledWith("/code/app/.worktrees/agent-brave-river-0001", [{ agent: "codex" }],
+      expect.objectContaining({ projectId: "p1" })));
   });
 
   it("falls back to this PC when the remembered computer is gone", async () => {

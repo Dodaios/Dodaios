@@ -274,7 +274,8 @@ class SessionLoopMixin(_HostBase):
         return bool(getattr(ui, "sound_effects", True))
 
     async def _play_earcon(
-        self, pcm: bytes, *, sample_rate: int = _pl.CHIME_SAMPLE_RATE
+        self, pcm: bytes, *, sample_rate: int = _pl.CHIME_SAMPLE_RATE,
+        dictation_at: float | None = None,
     ) -> None:
         """Play a synthesized earcon unless the global "Sound effects" switch
         is off. Never raises — an earcon failure must not crash a turn (AD-OE6).
@@ -283,6 +284,11 @@ class SessionLoopMixin(_HostBase):
         if not self._earcons_enabled():
             return
         try:
+            if dictation_at is not None:
+                play_cue = getattr(self._player, "play_dictation_cue", None)
+                if play_cue is not None:
+                    await play_cue(pcm, sample_rate=sample_rate, observed=dictation_at)
+                    return
             await self._player.play_pcm(pcm, sample_rate=sample_rate)
         except Exception as exc:  # noqa: BLE001
             _pl.log.debug("Earcon playback skipped (%s).", exc)

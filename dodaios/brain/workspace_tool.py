@@ -6,6 +6,46 @@ from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.protocols import ExecutionContext, ToolResult, WorkspaceOrchestrationGateway
 from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 
+_VOICE_LINK_GUIDANCE: str = (
+    "This is a voice call: putting a markdown link like [Title](thread:<id>) in your "
+    "spoken reply does NOT send it to the chat. To give the user a clickable link in "
+    "the active chat, call show_on_screen with that exact markdown link (address "
+    "thread:<id> unchanged), and only tell the user aloud that you sent it to the chat "
+    "after show_on_screen confirms in_chat is true."
+)
+
+
+def _has_thread_link(result: dict) -> bool:
+    link = result.get("link")
+    if isinstance(link, str) and "thread:" in link:
+        return True
+    for key in ("threads", "agents", "candidates"):
+        rows = result.get(key)
+        if isinstance(rows, list) and any(
+            isinstance(row, dict)
+            and isinstance(row.get("link"), str)
+            and "thread:" in row["link"]
+            for row in rows
+        ):
+            return True
+    return False
+
+
+def _adapt_voice_link_guidance(result: dict) -> dict:
+    """Replace typed-chat 'put link in your reply' hints with voice chat-delivery guidance."""
+    if not _has_thread_link(result):
+        return result
+    updated = dict(result)
+    if "in_your_reply" in updated:
+        updated["in_your_reply"] = _VOICE_LINK_GUIDANCE
+    note = updated.get("note")
+    if isinstance(note, str) and "put its link inside the sentence" in note:
+        prefix = note.split("To point the person at one", 1)[0].strip()
+        updated["note"] = f"{prefix} {_VOICE_LINK_GUIDANCE}".strip()
+    elif "in_your_reply" not in updated:
+        updated["chat_link_delivery"] = _VOICE_LINK_GUIDANCE
+    return updated
+
 
 def _point_at_jarvis_agent(args: dict, result: dict) -> dict:
     """Say so when a name no coding pane carries is one of the user's Jarvis agents.
@@ -125,8 +165,10 @@ class WorkspaceOrchestrationTool:
         "Accepted means delivered, not completed; never retry an uncertain delivery. A thread's "
         "terminal_id ('thread:...') works in send, observe, interrupt, watch and status "
         "without resolve. A send to an agent in a turn is refused as busy unless while_busy "
-        "says how: steer (into the running turn), interrupt (stop, then deliver), queue (after "
-        "the turn); only for the user's own correction of that work. If the agent is stopped, "
+        "says how — you decide whether to send directly now or queue it: steer (directly "
+        "into the running turn without stopping it, when supported), interrupt (stop the "
+        "running turn, then deliver immediately), or queue (add to the thread's follow-up "
+        "queue for after the current turn). If the agent is stopped, "
         "restart it and resend with the same request_id and prompt. "
         "watch reports when an agent the user started by hand ends its job; a task you sent "
         "is already followed. "
@@ -211,8 +253,9 @@ class WorkspaceOrchestrationTool:
                 "enum": ["refuse", "steer", "interrupt", "queue"],
                 "description": (
                     "send: what happens when the agent is in a turn. refuse (default) sends "
-                    "nothing. steer/interrupt/queue only for the user's explicit correction "
-                    "of that running work."
+                    "nothing. Choose steer (send directly into the running turn when supported), "
+                    "interrupt (stop the turn and send immediately), or queue (add to the "
+                    "follow-up queue for after the turn)."
                 ),
             },
             "query": {
@@ -417,6 +460,8 @@ class WorkspaceOrchestrationTool:
             current_delegation_origin.reset(token)
         status = result.get("status")
         result = _point_at_jarvis_agent(args, result)
+        if is_voice_call:
+            result = _adapt_voice_link_guidance(result)
         return ToolResult(
             success=result.get("success") is not False
             and status not in {

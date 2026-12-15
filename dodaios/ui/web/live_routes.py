@@ -160,6 +160,11 @@ async def get_live_profile(request: Request) -> dict:
         "subscription": {
             "account_id": status["account_id"],
             "account_connected": status["connected"],
+            "fast_status": (
+                status.get("fast_status", "unconfirmed")
+                if status.get("fast_model") == profile.for_session().backend_model
+                else "unconfirmed"
+            ),
             # What the last call start proved for this login. A connected
             # account the voice route refused is "unavailable" with a reason,
             # never a bare "connected" (issue #828).

@@ -1864,7 +1864,7 @@ class LiveVoiceSession:
             }
         )
 
-    async def show_content(self, *, title: str, markdown: str) -> None:
+    async def show_content(self, *, title: str, markdown: str, delivery_id: str = "") -> None:
         """Put content on the user's screen and keep it in this call's record.
 
         It is stored as one assistant passage right after the newest words, so
@@ -1880,6 +1880,7 @@ class LiveVoiceSession:
             title=title,
             markdown=markdown,
             source_layer="live.session",
+            delivery_id=delivery_id,
         )
 
     async def deliver_announcement(

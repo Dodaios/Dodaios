@@ -2008,7 +2008,9 @@ def _serve_bootstrap_with_retry(
         try:
             loop.run_until_complete(bootstrap.serve(host, port))
             return bootstrap
-        except Exception:  # noqa: BLE001 — bind failed; retry then treat as busy
+        # uvicorn exits a failed bind with SystemExit; uncaught, it killed this
+        # thread and every launch on a held port sat blank for 60 s.
+        except (Exception, SystemExit):  # noqa: BLE001 — bind failed; retry then treat as busy
             if attempt < attempts - 1:
                 _sleep(delay)
     return None
@@ -2114,7 +2116,7 @@ def _desktop_backend_main(
         if ready_ev is not None:
             ready_ev.set()
         holder["app"] = app
-    except Exception as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 — the launcher must hear of it
         holder["err"] = repr(exc)
         if bootstrap is not None:
             with contextlib.suppress(Exception):
@@ -2169,7 +2171,11 @@ def _run_desktop_fast(args) -> int | None:
             name="jarvis-backend", daemon=True,
         )
         backend.start()
-        app_url = _fast_vite_dev_url(bool(args.dev)) or f"http://127.0.0.1:{port}"
+        from dodaios.core.instance import current_instance
+
+        app_url = _fast_vite_dev_url(bool(args.dev)) or current_instance().preview_url(
+            f"http://127.0.0.1:{port}"
+        )
         prestarted = _eh.prestart_electron_after_bootstrap(
             bootstrap_bound, app_ready, app_url, token, broker_token
         )
@@ -2178,15 +2184,14 @@ def _run_desktop_fast(args) -> int | None:
             return None
         if holder["already_running"]:
             prestarted = _eh.safe_shutdown_electron_host(prestarted)
-            from loguru import logger
-
-            from dodaios.ui.desktop_app import focus_existing_instance_robust
+            from dodaios.ui.desktop_app import focus_existing_instance_robust as focus
+            from dodaios.ui.web.already_running import live_window_came_forward
 
             print(f"{APP_DISPLAY_NAME} is already running.", file=sys.stderr)
-            focused = focus_existing_instance_robust()
-            msg = "brought its window forward" if focused else "NO window found"
-            logger.warning("launcher(fast): already running — {}", msg)
-            return 3
+            # No answering window: the classic path owns that recovery.
+            if live_window_came_forward(port, focus=focus, health=_health_answers):
+                return 3
+            return None
         app = holder["app"]
         if app is None:
             _log.getLogger(__name__).warning(

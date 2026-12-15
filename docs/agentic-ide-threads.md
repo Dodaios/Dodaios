@@ -92,6 +92,16 @@ starts with the CLI's logo; its end shows how long ago it last moved, a spinner
 while it works, an amber dot while it waits for an approval and a blue dot for
 news since it was last opened.
 
+The pull request icon belongs to the thread that opened the pull request
+and to any later thread that published an update through the landing script.
+All runners share the same tool events. For a creation, GitHub's creation
+time must match the recorded call. For an update, the script's push and
+confirmation must name the same repository and head branch GitHub reports
+for that number. This works even after the worktree is gone. Reading a link
+or a log alone cannot prove an update. A runner that reports neither a
+receipt nor a branch can only be matched from a call-free turn's answer
+and the creation time. Verified links survive restarts.
+
 ## Thread view
 
 - **New thread:** the "New chat" row in the sidebar's head, or the pen on a hovered project row. The empty thread asks what
@@ -467,6 +477,29 @@ works at any time:
 Each move leaves a `thread_moved` notice in the timeline
 (`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
 kept its conversation, continues the cloud one, or starts fresh.
+
+## A suggested next message
+
+After a turn, a coding agent may predict what you will write next. The thread
+shows that guess greyed in the empty composer, with the key that takes it
+behind it. **Right Arrow** writes it into the box as if you had typed it; it is
+never sent by itself, so you can edit it first. Typing anything hides it,
+deleting what you typed brings it back, and it is gone once you send a message
+or the agent goes on.
+
+The agent's own CLI writes the suggestion, Dodaios only draws it: every runner
+reports it as the same `prompt_suggestion` event (`dodaios/agent_chat/events.py`),
+and the composer shows whatever arrives. A suggestion does not come after every
+turn. The CLI decides, and it usually has none for the first message of a
+conversation.
+
+| Runner | Suggestion |
+|---|---|
+| `claude-cli` | Yes. Asked for in the control handshake of a coding thread; the CLI prints it about a second after its answer, so it usually arrives just after the turn ended (`runner_cli/reap.py`). |
+| `grok-cli`, `glm-cli` | Shown when the CLI prints one in the same stream shape. Not asked for: it costs one more model call on an endpoint that never documented it. |
+| ACP runtimes | Shown when a runtime sends a `prompt_suggestion` session update. The protocol defines none, and no runtime sends one today. |
+| `codex-cli` | None: its app-server protocol has no predicted message (checked against 0.177.4). |
+| `cursor-cli`, `opencode-cli`, `kimi-cli`, `agy-cli`, `devin-cli`, `dsh-cli`, `custom-cli` | None today: no predicted message is known in their stream. A CLI that adds one reports it through `prompt_suggestion_event` in its translator. |
 
 ## Questions, approvals and plans
 

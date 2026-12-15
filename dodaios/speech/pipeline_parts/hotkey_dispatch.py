@@ -37,10 +37,14 @@ class HotkeyDispatchMixin(_HostBase):
             # from the desktop (a log line the WebView cannot show) — every
             # key simply stops working until a restart. The edge is dropped,
             # the next one is served (AP-18 for the hotkey lane, BUG-191).
+            self._dictation_edge_ns = getattr(event_name, "observed_ns", 0)
             try:
                 self._dispatch_hotkey_event(event_name)
             except Exception:  # noqa: BLE001 — contained on purpose, logged in full
                 _pl.log.exception("Hotkey %r handler failed; the edge was dropped.", event_name)
+            finally:
+                # A subsequent button press must never inherit a shortcut.
+                self._dictation_edge_ns = 0
 
     def _dispatch_hotkey_event(self, event_name: str) -> None:
         """Route one hotkey edge to its handler (the body of ``_hotkey_loop``)."""

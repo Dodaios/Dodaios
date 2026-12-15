@@ -179,6 +179,11 @@ def test_route_lists_a_codex_threads_subagents(tmp_path: Path, monkeypatch) -> N
         body = client.get(f"/api/agent-chat/sessions/{codex.session_id}/subagents").json()
         assert [agent["thread_id"] for agent in body["agents"]] == [CHILD]
         assert body["agents"][0]["status"] == "done"
+        route = f"/api/agent-chat/sessions/{codex.session_id}/subagents"
+        briefs = client.get(route, params={"summary": True}).json()
+        assert briefs == {"agents": [{**body["agents"][0], "events": []}]}
+        assert client.get(route, params={"thread_id": CHILD}).json() == body
+        assert client.get(route, params={"thread_id": OTHER}).json() == {"agents": []}
         # Claude Code streams its sub-agents; nothing to read from files.
         other = client.get(f"/api/agent-chat/sessions/{claude.session_id}/subagents").json()
         assert other == {"agents": []}
@@ -287,3 +292,182 @@ def test_subagents_route_deduplicates_concurrent_discovery(tmp_path: Path, monke
     assert calls == 1
     assert r1 == r2
     assert r1["agents"][0]["thread_id"] == CHILD
+
+
+def _user(ordinal: int, text: str) -> dict[str, Any]:
+    return _item(
+        ordinal,
+        {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}],
+        },
+    )
+
+
+def test_briefs_do_not_materialize_steps_or_expose_copied_context(tmp_path, monkeypatch):
+    from dodaios.agent_chat import subagent_transcripts as reader
+
+    big = "result" * 100_000
+    rows = [
+        _meta(CHILD, PARENT, start=4, path="/root/test"),
+        _user(1, "private history"),
+        _item(2, {"type": "task_complete", "last_agent_message": "private"}, "event_msg"),
+        _item(4, {"type": "task_started"}, "event_msg"),
+        _item(5, {"type": "user_message", "message": "Read the spec."}, "event_msg"),
+        _user(6, "Duplicate representation"),
+        _item(7, {"model": "m"}, "turn_context"),
+        _item(8, {"type": "function_call_output", "call_id": "c", "output": big}),
+        _item(9, {"type": "task_complete", "last_agent_message": "Ready"}, "event_msg"),
+    ]
+    _write(tmp_path, CHILD, rows)
+    _write(tmp_path, OTHER, [_meta(OTHER, PARENT, start=1, path="/root/b"), _user(1, "Build")])
+    args = {"homes": [tmp_path], "since_ms": _an_hour_ago_ms()}
+    seen = []
+    original = reader._step_events
+
+    def capture(record, calls):
+        seen.append(record["ordinal"])
+        return original(record, calls)
+
+    monkeypatch.setattr(reader, "_step_events", capture)
+    agents = codex_subagents(PARENT, include_events=False, **args)
+    assert not seen
+    assert {a.thread_id: a.prompt for a in agents} == {CHILD: "Read the spec.", OTHER: "Build"}
+    selected = next(a for a in agents if a.thread_id == CHILD)
+    assert (selected.model, selected.status, selected.summary) == ("m", "done", "Ready")
+    assert all(not a.events for a in agents)
+    assert "private" not in json.dumps([a.to_dict() for a in agents])
+    (detail,) = codex_subagents(PARENT, thread_id=CHILD, **args)
+    assert detail.prompt == selected.prompt
+    assert detail.events[0]["payload"]["output"] == big[:8000]
+    assert 1 not in seen
+    assert not codex_subagents(OTHER, thread_id=CHILD, **args)
+    assert not codex_subagents(PARENT, thread_id=PARENT, **args)
+
+
+def test_target_read_verifies_parent_chain_and_does_not_read_sibling_steps(tmp_path, monkeypatch):
+    from dodaios.agent_chat import subagent_transcripts as reader
+
+    _write(tmp_path, CHILD, _child_lines())
+    _write(tmp_path, OTHER, [_meta(OTHER, PARENT, start=1, path="/root/b")])
+    _write(
+        tmp_path,
+        GRANDCHILD,
+        [
+            _meta(GRANDCHILD, CHILD, start=2, path="/root/tests/d"),
+            _user(1, "copied"),
+            _user(2, "Nested task"),
+        ],
+    )
+    original = reader.read_codex_subagent
+    reads = []
+
+    def spy(path, *args, **kwargs):
+        reads.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(reader, "read_codex_subagent", spy)
+    result = codex_subagents(
+        PARENT,
+        thread_id=GRANDCHILD,
+        since_ms=_an_hour_ago_ms(),
+        homes=[tmp_path],
+    )
+    assert [(a.thread_id, a.prompt) for a in result] == [(GRANDCHILD, "Nested task")]
+    assert len(reads) == 1 and GRANDCHILD in reads[0]
+
+
+def test_both_projections_track_appends_rewrites_and_changes_of_parent(tmp_path):
+    args = {"homes": [tmp_path], "since_ms": _an_hour_ago_ms()}
+    _write(
+        tmp_path,
+        CHILD,
+        [
+            _meta(CHILD, PARENT, start=1, path="/root/test"),
+            _user(1, "First"),
+            _item(2, {"type": "task_complete", "last_agent_message": "Done"}, "event_msg"),
+        ],
+    )
+    rollout = next(tmp_path.rglob("*.jsonl"))
+
+    def check(prompt, status, summary):
+        for include in (False, True):
+            (agent,) = codex_subagents(PARENT, include_events=include, **args)
+            assert (agent.prompt, agent.status, agent.summary) == (prompt, status, summary)
+
+    check("First", "done", "Done")
+    new_work = json.dumps(_item(3, {"type": "task_started"}, "event_msg"))
+    with rollout.open("a", encoding="utf-8") as f:
+        f.write(new_work)
+    check("First", "done", "Done")
+    with rollout.open("a", encoding="utf-8") as f:
+        f.write("\n")
+    check("First", "running", "")
+    _write(
+        tmp_path,
+        CHILD,
+        [
+            _meta(CHILD, PARENT, start=1, path="/root/test"),
+            _user(1, "New task " * 150),
+            _item(2, {"type": "error", "message": "failed"}, "event_msg"),
+        ],
+    )
+    check(("New task " * 150).strip(), "failed", "failed")
+    _write(
+        tmp_path,
+        CHILD,
+        [
+            _meta(CHILD, OTHER, start=1, path="/root/test"),
+            _user(1, "Other " * 300),
+        ],
+    )
+    assert not codex_subagents(PARENT, **args)
+    assert not codex_subagents(PARENT, thread_id=CHILD, **args)
+    assert codex_subagents(OTHER, thread_id=CHILD, **args)[0].prompt == ("Other " * 300).strip()
+
+
+def test_no_trustworthy_prompt_boundary_requires_explicit_spawn_metadata(tmp_path):
+    meta = _meta(CHILD, PARENT, start=0, path="/root/test")
+    del meta["payload"]["subagent_history_start_ordinal"]
+    _write(tmp_path, CHILD, [meta, _user(1, "potentially inherited text")])
+    args = {"homes": [tmp_path], "since_ms": _an_hour_ago_ms()}
+    assert codex_subagents(PARENT, **args)[0].prompt == ""
+    meta["payload"]["source"] = {
+        "subagent": {"thread_spawn": {"message": "Delegated task", "instructions": "private"}}
+    }
+    _write(tmp_path, CHILD, [meta, _user(1, "potentially inherited text")])
+    assert codex_subagents(PARENT, include_events=False, **args)[0].prompt == "Delegated task"
+
+
+def test_reparented_file_cannot_resume_old_assignment_with_an_identical_tail(tmp_path):
+    kwargs = {"include_events": False, "since_ms": _an_hour_ago_ms(), "homes": [tmp_path]}
+    tail = _item(2, {"type": "task_complete", "last_agent_message": "common " * 40}, "event_msg")
+    first = [_meta(CHILD, PARENT, start=1, path="/root/test"), _user(1, "First"), tail]
+    _write(tmp_path, CHILD, first)
+    assert codex_subagents(PARENT, **kwargs)[0].prompt == "First"
+    _write(
+        tmp_path,
+        CHILD,
+        [
+            _meta(CHILD, OTHER, start=1, path="/root/test"),
+            _user(1, "Other"),
+            tail,
+            _item(3, {"type": "task_started"}, "event_msg"),
+        ],
+    )
+    assert not codex_subagents(PARENT, **kwargs)
+    assert codex_subagents(OTHER, **kwargs)[0].prompt == "Other"
+
+
+def test_preferred_home_wins_for_both_projections_after_a_secondary_cache_hit(tmp_path):
+    primary = tmp_path / "primary"
+    secondary = tmp_path / "secondary"
+    kwargs = {"include_events": False, "since_ms": _an_hour_ago_ms(), "homes": [primary, secondary]}
+    meta = _meta(CHILD, PARENT, start=1, path="/root/test")
+    _write(secondary, CHILD, [meta, _user(1, "Secondary")])
+    assert codex_subagents(PARENT, **kwargs)[0].prompt == "Secondary"
+    _write(primary, CHILD, [meta, _user(1, "Primary")])
+    assert codex_subagents(PARENT, **kwargs)[0].prompt == "Primary"
+    kwargs["include_events"] = True
+    assert codex_subagents(PARENT, thread_id=CHILD, **kwargs)[0].prompt == "Primary"

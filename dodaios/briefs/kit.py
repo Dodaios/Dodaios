@@ -3,14 +3,16 @@
 "Look it up first, then brief": the kit is that look. For one request and one
 recipient it holds what the repository says (files that fit, the project's own
 checks), what the person's words stand for (their glossary) and where they
-leave a fact open, which facts make a brief precise in this field of work,
-what is still unanswered, how the receiving model wants to be written to, and
-the effort the job calls for.
+leave a fact open, the field of work the request belongs to and that field's
+terms for what the person described (``field_terms``), which facts make a
+brief precise in this kind of work, what is still unanswered, how the
+receiving model wants to be written to, and the effort the job calls for.
 
 A writer gets the kit in two ways: by asking for it before it writes
 (``delegate`` with ``options.prepare``), or with the findings when its brief
 is sent back once (``dodaios.briefs.gate``). Either way it is facts and
-questions for the writer. None of it is sent to the agent.
+questions for the writer. None of it is sent to the agent, except the terms
+of the field the brief leaves unnamed (``dodaios.briefs.assemble``).
 """
 
 from __future__ import annotations
@@ -20,8 +22,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from dodaios.briefs import field_terms, glossary, lenses, repo_facts, terms
 from dodaios.briefs import gaps as gaps_module
-from dodaios.briefs import glossary, lenses, repo_facts, terms
 from dodaios.briefs.effort import EffortChoice, choose
 from dodaios.briefs.lint import kind_of
 from dodaios.briefs.model import Order
@@ -54,6 +56,8 @@ class Kit:
     lenses: list[lenses.Lens] = field(default_factory=list)
     open_phrases: list[terms.OpenPhrase] = field(default_factory=list)
     glossary: list[glossary.Entry] = field(default_factory=list)
+    #: The field of work and its terms for the person's phrases (``field_terms``).
+    field_reading: field_terms.Reading = field(default_factory=field_terms.Reading)
     gaps: list[gaps_module.Gap] = field(default_factory=list)
     profiles: list[Profile] = field(default_factory=list)
     effort: EffortChoice | None = None
@@ -74,6 +78,8 @@ class Kit:
         out.update(self.facts.as_dict())
         if self.glossary:
             out["their_words_mean"] = [entry.as_dict() for entry in self.glossary]
+        if not self.field_reading.empty:
+            out["field_of_work"] = self.field_reading.as_dict()
         recipients = [profile.as_dict() for profile in self.profiles if profile is not NEUTRAL]
         if recipients:
             out["recipient"] = recipients[0] if len(recipients) == 1 else recipients
@@ -116,11 +122,16 @@ def build(
         except Exception:  # noqa: BLE001 - a glossary fault never holds a brief back
             log.warning("brief kit: glossary lookup failed", exc_info=True)
     means = " ".join(entry.means for entry in kit.glossary)
+    kit.field_reading = field_terms.reading_for(said, context=order.draft.task)
     # The search runs on the writer's wording, which is in the language of the
-    # code. Of the person's own words only the names they spelled out join it.
+    # code. Of the person's own words only the names they spelled out join it,
+    # and the names the terms of their field have in code.
     names = " ".join(f"`{name}`" for name in terms.spelled_out(said))
     search = "\n".join(part for part in (order.draft.task.strip(), means, names) if part)
-    kit.facts = repo_facts.lookup(folder, search, kind=kit.kind, files=files)
+    in_code = " ".join(f"`{name}`" for name in kit.field_reading.search_words())
+    kit.facts = repo_facts.lookup(
+        folder, search, kind=kit.kind, extra_words=in_code, files=files
+    )
 
     named = domains.paths_in_text(draft) or [p.path for p in kit.facts.starting_points[:3]]
     kit.lenses = lenses.pick(

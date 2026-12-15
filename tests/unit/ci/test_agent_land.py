@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from argparse import Namespace
 
 from scripts import agent_land
 
@@ -98,9 +99,7 @@ def test_open_or_update_pr_defaults_to_awaiting_approval_without_auto_merge():
 
     assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
     assert any(
-        cmd[:3] == ["gh", "pr", "create"]
-        and "--draft" in cmd
-        and "awaiting-approval" in cmd
+        cmd[:3] == ["gh", "pr", "create"] and "--draft" in cmd and "awaiting-approval" in cmd
         for cmd in commands
     )
     assert all("auto-merge" not in cmd for cmd in commands)
@@ -122,7 +121,7 @@ def test_open_or_update_pr_on_existing_open_pr_never_auto_merges():
     assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
-def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
+def test_followup_cannot_inherit_an_earlier_approval():
     commands: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
@@ -139,16 +138,24 @@ def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
             return subprocess.CompletedProcess(cmd, 1, "", "")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
-    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
+    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 7
+    assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
-def test_approve_pull_request_switches_labels_and_requests_queue():
+def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
+    monkeypatch.setattr(agent_land, "_accepted", lambda *_: True)
+    monkeypatch.setattr(
+        agent_land.pr_checks,
+        "inspect_pr",
+        lambda *args, **kwargs: agent_land.pr_checks.Result("green", "verified"),
+    )
     commands: list[list[str]] = []
     state = {"draft": True}
 
     def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         commands.append(cmd)
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(cmd, 0, "abc", "")
         if cmd[:3] == ["gh", "pr", "ready"]:
             state["draft"] = False
             return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -157,6 +164,8 @@ def test_approve_pull_request_switches_labels_and_requests_queue():
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": state["draft"],
+                "headRefOid": "abc",
+                "statusCheckRollup": [{"name": "CI gate", "conclusion": "SUCCESS"}],
                 "labels": [{"name": "awaiting-approval"}],
             }
             return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
@@ -237,3 +246,67 @@ def test_update_branch_for_push_skips_rebase_once_already_pushed():
     )
     assert rc == 0
     assert updater_calls == [("origin/main", "rebase")]
+
+
+def test_no_approval_when_ci_is_missing_or_failed(monkeypatch):
+    def runner(cmd):
+        if cmd == ["git", "rev-parse", "HEAD"]:
+            return subprocess.CompletedProcess(cmd, 0, "abc", "")
+        if cmd[:3] == ["git", "remote", "get-url"]:
+            return subprocess.CompletedProcess(cmd, 0, "https://github.com/org/project", "")
+        assert cmd[:3] == ["gh", "pr", "view"]
+        pr = {"state": "OPEN", "headRefOid": "abc", "number": 7}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(pr), "")
+
+    for state in ("pending", "failed", "unavailable"):
+        result = agent_land.pr_checks.Result(state, "not verified")
+        monkeypatch.setattr(
+            agent_land.pr_checks, "inspect_pr", lambda *a, result=result, **kw: result
+        )
+        assert not agent_land.approve_pull_request("agent/feature", runner)
+
+
+def test_publish_never_integrates_a_preview(monkeypatch):
+    commands = []
+
+    def record(cmd):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(agent_land, "run", record)
+    monkeypatch.setattr(agent_land, "push_lfs_objects", lambda *args: True)
+    monkeypatch.setattr(agent_land, "open_or_update_pr", lambda branch, approve: 0)
+    monkeypatch.setattr(agent_land, "_open_pr_info", lambda branch: None)
+    monkeypatch.setattr(agent_land, "_wait_for_head", lambda branch: 0)
+    args = Namespace(remote="origin", approve=False)
+    assert agent_land._publish_github("agent/ui", "origin/main", args) == 0
+    assert commands == [["git", "push", "--set-upstream", "origin", "HEAD:refs/heads/agent/ui"]]
+
+
+def test_sync_refuses_divergent_main(monkeypatch, tmp_path):
+    def record(cmd):
+        assert "merge" not in cmd and "reset" not in cmd
+        return subprocess.CompletedProcess(cmd, int("merge-base" in cmd), "", "")
+
+    monkeypatch.setattr(agent_land, "run", record)
+    monkeypatch.setattr(agent_land, "_find_branch_worktree", lambda *args: tmp_path)
+    assert agent_land._handle_sync_main("origin", local_only=False) == 6
+
+
+def test_resume_never_pushes_or_accepts_another_head(monkeypatch):
+    commands = []
+
+    def record(cmd, **kwargs):
+        commands.append(cmd)
+        assert cmd == ["git", "rev-parse", "HEAD"]
+        return subprocess.CompletedProcess(cmd, 0, "new", "")
+
+    monkeypatch.setattr(agent_land, "run", record)
+    monkeypatch.setattr(agent_land, "_open_pr_info", lambda branch: {"headRefOid": "old"})
+    assert agent_land._wait_for_head("agent/ui") == 7
+    assert len(commands) == 1
+
+
+def test_diagnostics_cannot_publish():
+    for flag in ("--skip-tests", "--skip-gates"):
+        assert agent_land.main([flag]) == 2

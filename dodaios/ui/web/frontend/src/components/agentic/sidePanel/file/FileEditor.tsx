@@ -213,7 +213,6 @@ export default function FileEditor({
     () => (diffHunks && diffHunks.length > 0 ? extractEditorDiff(diffHunks) : null),
     [diffHunks],
   );
-  const saving = useRef(false);
   const callbacks = useRef({ onSaved });
   callbacks.current = { onSaved };
   const [dirty, setDirty] = useState(false);
@@ -227,8 +226,8 @@ export default function FileEditor({
     const entry = activeEntryRef.current;
     const model = editorRef.current?.getModel();
     const { workspaceId: currentWs, path: currentPath } = activeFileRef.current;
-    if (!entry || !model || model !== entry.model || saving.current) return;
-    saving.current = true;
+    if (!entry || !model || model !== entry.model || entry.status === "saving") return;
+    entry.status = "saving";
     setStatus("saving");
     const sent = model.getAlternativeVersionId();
     const value = model.getValue();
@@ -249,21 +248,25 @@ export default function FileEditor({
       entry.status = "idle";
       seedCachedTextFile(currentWs, currentPath, { ...saved, text: value });
       const stillDirty = model.getAlternativeVersionId() !== sent;
+      if (stillDirty) setDraft(currentWs, currentPath, { text: model.getValue(), version: saved.version });
+      else discardDraft(currentWs, currentPath);
+      // A late save belongs to the original file, even if another editor is now active.
+      if (activeEntryRef.current !== entry) return;
       setDirty(stillDirty);
-      if (!stillDirty) discardDraft(currentWs, currentPath);
       setStatus("idle");
       callbacks.current.onSaved({ text: value, version: saved.version, encoding: saved.encoding, eol: saved.eol });
     } catch (failure) {
       if (failure instanceof SaveConflictError) {
         entry.diskVersion = failure.currentVersion;
         entry.status = "conflict";
-        setStatus("conflict");
+        if (activeEntryRef.current === entry) setStatus("conflict");
       } else {
-        setError((failure as Error).message);
-        setStatus("error");
+        entry.status = "error";
+        if (activeEntryRef.current === entry) {
+          setError((failure as Error).message);
+          setStatus("error");
+        }
       }
-    } finally {
-      saving.current = false;
     }
   };
 
@@ -326,6 +329,7 @@ export default function FileEditor({
       scrollListener.dispose();
       editor.setModel(null);
       editor.dispose();
+      activeEntryRef.current = null;
       editorRef.current = null;
     };
   }, []);

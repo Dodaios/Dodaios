@@ -7,7 +7,7 @@ export interface PendingAttachment {
   name: string;
   kind: "image" | "text" | "pdf" | "other";
   media: "image" | "video" | null;
-  /** Local `blob:` URL created synchronously on drop/paste/pick when bytes are on hand. */
+  /** An object URL for uploaded bytes or the sandboxed viewer for an existing workspace image. */
   previewUrl?: string;
 }
 

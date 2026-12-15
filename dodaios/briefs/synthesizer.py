@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 from uuid import uuid4
 
-from dodaios.briefs import done, glossary, profiles, repo_facts
+from dodaios.briefs import done, field_terms, glossary, profiles, repo_facts
+from dodaios.briefs import settings as settings_module
 from dodaios.briefs.model import BriefDraft, Recipient
 from dodaios.briefs.repo_reader import REPO_TOOL_SCHEMAS, RepoReader
 from dodaios.core.brief_wishes import read_wishes
@@ -166,6 +167,13 @@ _SYSTEM_PROMPT: Final[str] = (
 )
 
 
+def _system_prompt() -> str:
+    """The writer's rules, with naming the person's field of work when that is switched on."""
+    if not settings_module.current().field_terms:
+        return _SYSTEM_PROMPT
+    return f"{_SYSTEM_PROMPT}\n- {field_terms.WRITER_RULE}"
+
+
 @dataclass(frozen=True, slots=True)
 class ClarificationQuestion:
     """One short question posed back to the person before starting an agent."""
@@ -248,6 +256,9 @@ def _build_user_prompt(
     if entries:
         lines = [f"- '{e.said}' -> {e.means}" for e in entries]
         parts.append("PROJECT GLOSSARY:\n" + "\n".join(lines))
+    field_section = field_terms.reading_for(spec.request).for_writer()
+    if field_section:
+        parts.append(field_section)
     if spec.attachments:
         clipped = [a.strip()[:_MAX_ATTACHMENT_CHARS] for a in spec.attachments if a and a.strip()]
         if clipped:
@@ -276,7 +287,7 @@ async def _stream_once(
     request = BrainRequest(
         messages=tuple(messages),
         tools=tools,
-        system=_SYSTEM_PROMPT,
+        system=_system_prompt(),
         temperature=0.2,
         max_tokens=2048,
         stream=True,
