@@ -169,3 +169,23 @@ it("forwards clicked coding agent links to the main window and collapses the bar
   expect(useEventStore.getState().activeSection).toBe("chats");
   expect(screen.getByTestId("quick-chat").dataset.phase).toBe("closing");
 });
+
+it("waits to dispatch dodaios:bar-ready while the lead transcript is still opening", async () => {
+  const { useAgentChatStore } = await import("@/store/agentChat");
+  const prev = useAgentChatStore.getState();
+  useAgentChatStore.setState({ opening: true, recent: undefined, timeline: { ...prev.timeline, items: [] } });
+  const ready = vi.fn();
+  window.addEventListener("dodaios:bar-ready", ready);
+  try {
+    render(<QuickChatWindow />);
+    expect(ready).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useAgentChatStore.setState({ opening: false });
+    });
+    expect(ready).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("dodaios:bar-ready", ready);
+    useAgentChatStore.setState({ opening: false, recent: undefined, timeline: prev.timeline });
+  }
+});

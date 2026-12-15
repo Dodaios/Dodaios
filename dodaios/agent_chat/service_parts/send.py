@@ -440,6 +440,8 @@ class SendMixin(_HostBase):
     async def _send_reserve(self, st: _SendState) -> None:
         """Reserve the seat for this turn and tell the control layer about the message."""
         session_id = st.session_id
+        if st.session.surface == "agent" and self.store.handoffs.get(session_id):
+            raise ValueError("Check the remote handoff before resuming here.")
         st.turn_id = uuid.uuid4().hex
         st.cancel = asyncio.Event()
         st.run = _s._Running(st.turn_id, st.cancel)

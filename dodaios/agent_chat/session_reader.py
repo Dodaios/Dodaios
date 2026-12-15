@@ -83,6 +83,16 @@ class SessionReader(ReadConnection):
 class HistoryReader(ReadConnection):
     """Bound speculative work and release the reader between socket frames."""
 
+    def assistant_texts(self, session_id: str, *, limit: int = 300) -> list[tuple[int, str]]:
+        """The newest ``limit`` messages the assistant wrote in a session, newest first."""
+        with self.read() as conn:
+            rows = conn.execute(
+                "SELECT ts_ms, json_extract(payload, '$.text') AS text FROM agent_chat_events "
+                "WHERE session_id = ? AND kind = 'assistant_text' ORDER BY seq DESC LIMIT ?",
+                (session_id, int(limit)),
+            ).fetchall()
+        return [(int(r["ts_ms"]), str(r["text"] or "")) for r in rows]
+
     @staticmethod
     def _past(conn: sqlite3.Connection, session_id: str, limit: int) -> bool:
         # A covering index seek avoids touching even the first tool result.

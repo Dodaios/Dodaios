@@ -878,6 +878,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
   const drafts = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.draft));
+  // IDE timelines have their own sessions, independent of the front page's active
+  // chat. Older events have no copy_only flag, so keep these drafts local too.
+  const draftCards = drafts.map(({ draft }) => <OutboundDraftCard key={draft!.draftId} standalone={draft!} copyOnly />);
   const rows = useMemo(
     () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) => !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && (row.block.credential || row.block.draft))),
     [turn.blocks, t, lang, turn.status, pictures, plans],
@@ -908,14 +911,15 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
   const duration = turn.durationMs != null ? traceDuration(turn.durationMs) : "";
-  const timed = (key: string) => key === "no_answer" && images.generated ? "" : duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
+  const hasAnswer = Boolean(answer || images.generated || drafts.length);
+  const timed = (key: string) => duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
   const workedFor = duration ? fill(t("thread_turn.worked_for"), { duration }) : "";
   const foldLabel = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
       : workedFor || t("thread_turn.worked");
   const closing = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
-      : answer || onlyCompaction ? workedFor : timed("no_answer");
+      : answer || onlyCompaction ? workedFor : hasAnswer ? "" : timed("no_answer");
   const renderRows = (list: readonly ThreadRow[]) => {
     const joined = joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true });
     const fallback = t("chat_media.image_fallback");
@@ -979,12 +983,12 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const textRows = rows.filter((row) => row.kind === "text");
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
-        : !answer ? timed("no_answer") : "";
+        : !hasAnswer ? timed("no_answer") : "";
     return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {images.strip}
       {textRows.map(renderRow)}
-      {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
+      {draftCards}
       {!running && <>
         <ActionLinkCards turn={turn} />
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
@@ -1030,7 +1034,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
-    {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
+    {draftCards}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {images.strip}
     {running
@@ -1044,9 +1048,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <ChangedFiles turn={turn} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
-          {folded && !answer && !images.generated && <span>{t("thread_turn.no_answer")}</span>}
+          {folded && !hasAnswer && <span>{t("thread_turn.no_answer")}</span>}
           {receipt && <span className="inline-flex items-center gap-1.5 tabular-nums">
-            {((!folded && closing) || (folded && !answer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
+            {((!folded && closing) || (folded && !hasAnswer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
             {receipt}
           </span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}

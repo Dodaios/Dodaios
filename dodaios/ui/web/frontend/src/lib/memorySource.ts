@@ -13,6 +13,7 @@ import { completeChatHistory } from "./completeChatHistory";
  */
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
+import { revealChatMessage } from "./revealChatMessage";
 
 export interface MessageAnchor {
   sessionId?: string;
@@ -72,7 +73,7 @@ export function findMessage(anchor: MessageAnchor, root: ParentNode = document):
 
 function reveal(el: HTMLElement) {
   const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "center" });
+  revealChatMessage(el, reduce ? "auto" : "navigation");
   el.setAttribute("data-memory-source", "true");
   el.classList.add("ring-2", "ring-accent/60", "rounded-lg");
   window.setTimeout(() => {

@@ -47,6 +47,7 @@ import {
   type BrowserAnnotationBundle,
 } from "../sidePanel/browser/browserAnnotations";
 import { QuestionPanel } from "./ThreadQuestionPanel";
+import { ThreadCloudShortcut } from "./ThreadHandoff";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -877,7 +878,7 @@ export function ThreadComposer({
         className={cn("block max-h-[42vh] min-h-[104px] w-full resize-none bg-transparent px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground outline-none placeholder:text-faint-foreground",
           ink && "relative text-transparent caret-foreground")} />
       </div>
-      <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1">
+      <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1 [container-type:inline-size]">
         {dictation.dictating || dictation.finishing ? (
           <>
             <DictationBar
@@ -922,6 +923,7 @@ export function ThreadComposer({
               onPlan={(on) => void chat.getState().setPlan(on)} />
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
+              <ThreadCloudShortcut />
               {handover}
               <ComposerDebugAttach threadKey={threadKey} />
               <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}

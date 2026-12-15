@@ -26,6 +26,18 @@ describe("searchSettingsOptions", () => {
     expect(costMatches.some((match) => match.id === "costs")).toBe(true);
   });
 
+  it.each([
+    ["en", "Screenshot", "Video bitrate"],
+    ["de", "Bildschirmfoto", "Bildschirmaufnahme"],
+    ["es", "Captura", "Grabación de pantalla"],
+    ["pt", "Captura de ecrã", "Gravação do ecrã"],
+    ["zh", "截图", "屏幕录制"],
+  ] as const)("finds both capture pages in %s", async (language, shot, video) => {
+    await loadSettingsSearchLocale(language);
+    expect(searchSettingsPages(language, shot, translate).some((m) => m.id === "appshots")).toBe(true);
+    expect(searchSettingsPages(language, video, translate).some((m) => m.id === "recordings")).toBe(true);
+  });
+
   it("does not return settings removed from the simplified UI", () => {
     expect(searchSettingsOptions("en", "Independent agent server", translate)).toEqual([]);
     expect(searchSettingsOptions("en", "Self-building", translate)).toEqual([]);
@@ -35,6 +47,11 @@ describe("searchSettingsOptions", () => {
 
   it("ignores empty queries", () => {
     expect(searchSettingsOptions("en", "   ", translate)).toEqual([]);
+  });
+
+  it("finds the recorder by its familiar name as well as by the screen recording label", () => {
+    expect(searchSettingsPages("en", "App recordings", translate).some((m) => m.id === "recordings")).toBe(true);
+    expect(searchSettingsPages("de", "App-Aufnahmen", translate).some((m) => m.id === "recordings")).toBe(true);
   });
 
   it("loads non-initial languages on demand for full localized search", async () => {

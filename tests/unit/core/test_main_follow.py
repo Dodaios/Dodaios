@@ -586,3 +586,103 @@ def test_a_changed_package_file_registers_the_plugins_again(
         ["install", "--quiet", "--no-deps", "-e", "."],
     ]
     assert status.restart_pending
+
+
+def _spaced(app: Path, recorder: Recorder, clock: list[float], gap_s: float) -> MainFollower:
+    """A follower of ``app`` that spaces its restarts by ``gap_s`` on a clock the test moves."""
+    return MainFollower(
+        app,
+        enabled=lambda: True,
+        idle=lambda: recorder.idle,
+        restart=recorder._restart,
+        processes=lambda: None,
+        restart_gap_s=lambda: gap_s,
+        clock=lambda: clock[0],
+    )
+
+
+def test_merges_inside_the_gap_are_fetched_and_loaded_by_one_restart(
+    setup: tuple[Path, Path],
+) -> None:
+    """Nine to sixteen restarts a day came from one restart per merge (2026-12-15)."""
+    app, other = setup
+    recorder = Recorder()
+    clock = [1_000.0]
+    follower = _spaced(app, recorder, clock, gap_s=1800.0)
+
+    for n, minute in enumerate((2, 9, 21), start=2):
+        clock[0] = 1_000.0 + minute * 60
+        _land(other, {"dodaios/core/a.py": f"A = {n}\n"}, f"feat: {n}")
+        status = follower.tick()
+        # The code is on disk at once; the restart is held.
+        assert status.last_subject == f"feat: {n}" and status.head == status.remote
+        assert status.restart_pending and recorder.restarts == 0
+        assert status.restart_not_before > 0
+
+    clock[0] = 1_000.0 + 29 * 60
+    follower.tick()
+    assert recorder.restarts == 0
+
+    clock[0] = 1_000.0 + 30 * 60
+    status = follower.tick()
+    assert recorder.restarts == 1 and not status.restart_pending
+    assert status.restart_not_before == 0.0
+
+
+def test_a_restart_past_the_gap_still_waits_until_nothing_would_be_lost(
+    setup: tuple[Path, Path],
+) -> None:
+    app, other = setup
+    recorder = Recorder(idle=False)
+    clock = [0.0]
+    follower = _spaced(app, recorder, clock, gap_s=600.0)
+    _land(other, {"dodaios/core/a.py": "A = 2\n"}, "feat: two")
+    clock[0] = 900.0
+    status = follower.tick()
+    assert status.restart_pending and recorder.restarts == 0
+    assert status.restart_not_before == 0.0  # held by the running work, not by the gap
+    recorder.idle = True
+    follower.tick()
+    assert recorder.restarts == 1
+
+
+def test_a_gap_of_zero_or_one_that_cannot_be_read_restarts_at_once(
+    setup: tuple[Path, Path],
+) -> None:
+    app, other = setup
+    recorder = Recorder()
+    clock = [0.0]
+    _land(other, {"dodaios/core/a.py": "A = 2\n"}, "feat: two")
+    _spaced(app, recorder, clock, gap_s=0.0).tick()
+    assert recorder.restarts == 1
+
+    def unreadable() -> float:
+        raise OSError("the configuration is being written")
+
+    _land(other, {"dodaios/core/a.py": "A = 3\n"}, "feat: three")
+    follower = MainFollower(
+        app,
+        enabled=lambda: True,
+        idle=lambda: True,
+        restart=recorder._restart,
+        processes=lambda: None,
+        restart_gap_s=unreadable,
+    )
+    follower.tick()
+    assert recorder.restarts == 2
+
+
+def test_the_restart_gap_setting_defaults_to_half_an_hour_and_is_read_in_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.core.config import AgenticIdeConfig
+    from dodaios.ui.web.server_parts import background
+
+    assert AgenticIdeConfig().follow_main_restart_gap_minutes == 30.0
+    monkeypatch.setattr(
+        "dodaios.core.config.load_config",
+        lambda: SimpleNamespace(agentic_ide=SimpleNamespace(follow_main_restart_gap_minutes=45.0)),
+    )
+    assert background._follow_main_restart_gap_s() == 2700.0

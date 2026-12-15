@@ -279,6 +279,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Te he oído, pero la respuesta aún no ha empezado. La llamada sigue activa. Puedes pedirme que continúe.",
     "local_output_failure": "No pude reproducirlo ahora. El altavoz desapareció.",
     "output_language_failure": "No pude generar una respuesta segura en español ahora mismo.",
     "handshake_failure": {

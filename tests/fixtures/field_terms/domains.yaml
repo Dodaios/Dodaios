@@ -1,0 +1,221 @@
+# Requests about the domains software is written for (money, shops, models, data,
+# maps, devices, dates, languages, mail, documents), as people say them; see
+# tests/eval/test_field_terms.py.
+- id: finance-rounding-en
+  said: hey so the invoice totals are always off by one cent compared to what the accountant gets, can you check
+  field: finance_accounting
+  terms: [floating-point rounding of money (decimal type)]
+- id: finance-vat-de
+  said: auf den rechnungen ist die mwst irgendwie doppelt drauf, netto und brutto sind da glaub ich vertauscht
+  field: finance_accounting
+  terms: [VAT / sales tax calculation (net vs gross)]
+- id: finance-numbering-es
+  said: los números de factura se saltan, de la 1004 pasa a la 1006 y hacienda nos va a matar
+  field: finance_accounting
+  terms: [gapless invoice numbering]
+- id: finance-reconcile-pt
+  said: o extrato bancário não bate com os lançamentos da contabilidade, precisa conciliar o banco direito
+  field: finance_accounting
+  terms: [bank reconciliation]
+- id: finance-credit-note-en
+  said: users want to delete an invoice after it was sent, just add a delete button to the invoice page
+  field: finance_accounting
+  terms: [credit note (invoice cancellation)]
+- id: shop-double-charge-de
+  said: kunden werden beim bezahlen im warenkorb manchmal doppelt abgebucht wenn sie zweimal klicken
+  field: payments_ecommerce
+  terms: [idempotent payment requests (idempotency key)]
+- id: shop-oversell-en
+  said: we sold more than we have in stock again, two customers bought the last one at checkout at the same time
+  field: payments_ecommerce
+  terms: [inventory overselling (stock reservation)]
+- id: shop-coupon-es
+  said: en el carrito se pueden usar varios cupones juntos y el precio sale negativo, eso no puede ser
+  field: payments_ecommerce
+  terms: [coupon stacking (discount rules)]
+- id: shop-pending-pt
+  said: o cliente pagou mas o pedido continua pendente na loja virtual, o pagamento aparece no painel do banco
+  field: payments_ecommerce
+  terms: [payment confirmation via provider callback (asynchronous payment status)]
+- id: shop-abandon-en
+  said: lots of people leave their cart without paying, can we send them a reminder from the shop
+  field: payments_ecommerce
+  terms: [cart abandonment]
+- id: ml-hallucination-en
+  said: the chatbot just makes stuff up and invents sources that don't exist, how do I stop that
+  field: machine_learning
+  terms: [hallucination (ungrounded output)]
+- id: ml-overfit-de
+  said: das modell ist auf den trainingsdaten super aber bei neuen daten total schlecht, was mach ich falsch beim trainieren
+  field: machine_learning
+  terms: [overfitting (poor generalization)]
+- id: ml-context-es
+  said: en conversaciones largas el modelo de lenguaje se olvida de las instrucciones del principio
+  field: machine_learning
+  terms: [context window overflow (truncation)]
+- id: ml-temperature-pt
+  said: a mesma pergunta pro modelo de linguagem dá uma resposta diferente cada vez, quero que seja estável
+  field: machine_learning
+  terms: [sampling temperature]
+- id: ml-imbalance-en
+  said: my fraud classifier always predicts the same class and the rare fraud cases are never detected
+  field: machine_learning
+  terms: [class imbalance]
+- id: data-dedupe-en
+  said: in the spreadsheet the same customer shows up twice with slightly different spelling and the counts are wrong
+  field: data_analysis
+  terms: [duplicate records (deduplication)]
+- id: data-fanout-de
+  said: in der auswertung sind die summen plötzlich viel zu hoch seit ich die zwei tabellen zusammengeführt habe, die zeilen haben sich vervielfacht nach dem join
+  field: data_analysis
+  terms: [join fan-out (double counting)]
+- id: data-csv-es
+  said: abro el csv en la hoja de cálculo y todo sale en una sola columna
+  field: data_analysis
+  terms: [CSV delimiter and encoding]
+- id: data-dates-pt
+  said: depois de importar a planilha as datas ficam um dia antes, e às vezes dia e mês trocados
+  field: data_analysis
+  terms: [date parsing on import (day/month order and time zone)]
+- id: data-outlier-en
+  said: one crazy value in the sales spreadsheet and the average is completely skewed, the chart is useless
+  field: data_analysis
+  terms: [outliers (extreme values)]
+- id: geo-swap-en
+  said: all the markers show up in the ocean somewhere off africa instead of in germany, the latitude longitude stuff is probably wrong
+  field: maps_geo
+  terms: [latitude/longitude order swap]
+- id: geo-gps-de
+  said: der standort springt in der app ständig hin und her obwohl man stillsteht, gps ist super ungenau
+  field: maps_geo
+  terms: [GPS accuracy and drift]
+- id: geo-cluster-es
+  said: en el mapa hay demasiados marcadores encima unos de otros y no se ve nada
+  field: maps_geo
+  terms: [marker clustering]
+- id: geo-geofence-pt
+  said: quero avisar o usuário quando ele entrar na área da loja, usando a localização dele no mapa
+  field: maps_geo
+  terms: [geofencing (enter and exit events)]
+- id: iot-debounce-en
+  said: on my arduino one button press gets counted like three times, sometimes more
+  field: embedded_iot
+  terms: [switch debouncing]
+- id: iot-brownout-de
+  said: der esp startet immer neu sobald der motor anläuft, die platine hängt am usb
+  field: embedded_iot
+  terms: [watchdog reset and brown-out]
+- id: iot-noise-es
+  said: las lecturas del sensor de temperatura saltan todo el rato, quiero suavizar los valores en el microcontrolador
+  field: embedded_iot
+  terms: [sensor noise filtering]
+- id: iot-battery-pt
+  said: o sensor com esp32 na bateria dura só dois dias, precisa durar meses
+  field: embedded_iot
+  terms: [power consumption and sleep modes]
+- id: iot-ota-en
+  said: after the firmware update got interrupted the board is basically dead and won't boot anymore
+  field: embedded_iot
+  terms: [OTA firmware update (bricking)]
+- id: time-dst-en
+  said: since the clocks changed all the appointments in the calendar are one hour off
+  field: time_scheduling
+  terms: [daylight saving time transition (DST)]
+- id: time-recurring-de
+  said: wenn ich einen termin jeden monat am 31 wiederholen lasse fehlt der im februar einfach im kalender
+  field: time_scheduling
+  terms: [recurring events (RRULE expansion)]
+- id: time-business-es
+  said: el plazo de entrega tiene que saltar los fines de semana y festivos, ahora cae en domingo en el calendario
+  field: time_scheduling
+  terms: [business day calculation (holiday calendar)]
+- id: time-utc-pt
+  said: os clientes de outro país veem o horário errado dos compromissos, deslocado umas horas, deve ser fuso horário
+  field: time_scheduling
+  terms: [UTC vs local time storage]
+- id: time-invite-en
+  said: the calendar invite we send shows the wrong time for people in other time zones
+  field: time_scheduling
+  terms: [calendar invite (iCalendar / ICS)]
+- id: l10n-plural-en
+  said: the app says 1 items in the cart and in the translation for russian the plural is wrong
+  field: localization
+  terms: [plural rules (CLDR plural categories)]
+- id: l10n-expansion-de
+  said: auf deutsch ist der text in den buttons abgeschnitten weil die übersetzung zu lang ist
+  field: localization
+  terms: [text expansion in translated UI]
+- id: l10n-format-es
+  said: en la versión en alemán los precios salen con coma en vez de punto y el formato de fecha americano, cuando cambio de idioma
+  field: localization
+  terms: [locale-aware number and date formatting]
+- id: l10n-keys-pt
+  said: depois de trocar a língua o app mostra as chaves em vez do texto e algumas partes ainda em inglês, falta tradução
+  field: localization
+  terms: [missing translation keys (fallback locale)]
+- id: l10n-rtl-en
+  said: when we switch to arabic the whole layout is broken, text starts on the wrong side
+  field: localization
+  terms: [right-to-left (RTL) layout mirroring]
+- id: mail-spam-en
+  said: all our emails land in spam for most users, the newsletter basically never arrives
+  field: email_messaging
+  terms: ["email deliverability (SPF, DKIM, DMARC)"]
+- id: mail-unsubscribe-de
+  said: leute haben sich vom newsletter abgemeldet und kriegen trotzdem weiter mails
+  field: email_messaging
+  terms: [unsubscribe handling (List-Unsubscribe)]
+- id: mail-template-es
+  said: en el correo de bienvenida pone hola null en vez del nombre, la variable no se reemplaza
+  field: email_messaging
+  terms: [mail merge template variables]
+- id: mail-order-pt
+  said: no chat as mensagens aparecem fora de ordem e o visto não atualiza, parece coisa da mensageria
+  field: email_messaging
+  terms: [real-time message ordering and read receipts]
+- id: mail-bounce-en
+  said: we keep sending the newsletter to invalid addresses and get tons of returned mail from the mailer daemon
+  field: email_messaging
+  terms: [bounce handling (hard and soft bounces)]
+- id: doc-extract-en
+  said: when I pull the text out of the pdf it's just gibberish, copy paste from the pdf gives weird symbols too
+  field: documents_ocr
+  terms: [PDF text extraction (text layer)]
+- id: doc-skew-de
+  said: die eingescannten seiten sind alle schief und dann erkennt er die buchstaben falsch
+  field: documents_ocr
+  terms: [page skew and deskewing, OCR accuracy (recognition errors)]
+- id: doc-table-es
+  said: al sacar la tabla del pdf las columnas salen mezcladas y se pierden filas
+  field: documents_ocr
+  terms: [table extraction from PDF]
+- id: doc-columns-pt
+  said: o pdf tem duas colunas e o texto sai todo misturado, o cabeçalho aparece no meio do texto
+  field: documents_ocr
+  terms: [reading order and layout analysis]
+- id: doc-font-en
+  said: in the generated pdf some characters show up as little boxes and the font looks different on other computers
+  field: documents_ocr
+  terms: [font embedding in PDF]
+# Requests that belong to none of these fields and must stay without a reading.
+- id: none-rename-en
+  said: rename the helper function and update all the call sites
+  field: null
+- id: none-logging-de
+  said: kannst du bitte noch ein paar kommentare in das modul schreiben und die variablen sauber benennen
+  field: null
+- id: none-unittest-es
+  said: agrega un test unitario para la función que parsea los argumentos de la línea de comandos
+  field: null
+- id: none-refactor-pt
+  said: refatora essa classe pra ficar mais limpa e tira o código duplicado
+  field: null
+- id: none-translate-code-en
+  said: translate this python function to typescript and keep the docstrings
+  field: null
+- id: none-map-function-en
+  said: use a map function instead of the for loop to transform the list of names
+  field: null
+- id: none-sort-date-en
+  said: sort the list of projects by creation date, newest first
+  field: null

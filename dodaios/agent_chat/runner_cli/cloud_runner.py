@@ -1249,6 +1249,34 @@ async def _run_codex_wham_or_cli_turn(
     return "done", None, task_id
 
 
+async def _reattach_ws_turn(
+    handle: Any,
+    task_id: str,
+    state: dict[str, Any],
+    env: dict[str, str],
+    wake: asyncio.Event | None,
+) -> CloudTurnResult:
+    """Retry offline boots without ever falling back to a second submission."""
+    cancel = getattr(handle, "cancel", None)
+    remote_id = str(state.get("remote_turn_id") or "").strip()
+    if not remote_id:
+        return CloudTurnResult("error", "Missing remote turn identifier.", task_id)
+    delay = 1.0
+    while True:
+        access, account_id = await asyncio.to_thread(codex_cloud_wham._codex_auth_tokens, env)
+        outcome = await run_codex_cloud_ws_turn(
+            handle, prompt="", access_token=access, account_id=account_id,
+            resume=task_id, existing_turn=remote_id, cancel=cancel,
+        )
+        if outcome.admitted:
+            return CloudTurnResult(outcome.status, outcome.error, task_id)
+        if not outcome.retryable:
+            return CloudTurnResult("error", outcome.fallback_reason, task_id)
+        if await codex_cloud_wham._sleep_wait(delay, cancel, wake):
+            return CloudTurnResult("cancelled", None, task_id)
+        delay = min(60.0, delay * 2)
+
+
 async def resume_codex_cloud_turn(
     handle: Any,
     state: dict[str, Any],
@@ -1263,6 +1291,8 @@ async def resume_codex_cloud_turn(
     language = str(state.get("language") or getattr(handle, "output_language", "") or "en")
     cancel = getattr(handle, "cancel", None)
     started_at = float(state.get("started_at") or time.time())
+    if state.get("transport") == "websocket":
+        return await _reattach_ws_turn(handle, task_id, state, env, wake)
     used_wham = bool(state.get("used_wham", True))
     remote_state = dict(state)
     remote_state.setdefault("runner", "codex-cli")

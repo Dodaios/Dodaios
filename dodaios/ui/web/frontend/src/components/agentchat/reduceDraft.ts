@@ -14,6 +14,7 @@ import type { TimelineItem, ToolBlock, TurnBlock, TurnItem } from "./reduce";
  */
 export interface DraftState {
   draftId: string;
+  copyOnly?: boolean;
   kind: string;
   channel: string;
   toolName: string;
@@ -50,6 +51,7 @@ export function draftBlockFrom(p: Record<string, unknown>, tsMs: number): ToolBl
   const checks = parseOutboundChecks(p.checks);
   const draft: DraftState = {
     draftId,
+    copyOnly: p.copy_only === true,
     kind: text(p.kind) || preview.cls,
     channel: text(p.channel) || preview.draft?.channel || "",
     toolName: text(p.tool_name),

@@ -5,7 +5,7 @@
 [![Downloads](https://img.shields.io/github/downloads/Dodaios/Dodaios/total?style=flat-square&label=downloads&color=15803d)](https://github.com/Dodaios/Dodaios/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-64748b?style=flat-square)](https://github.com/Dodaios/Dodaios/blob/main/LICENSE)
 
-**You wanted to build software. Somehow you became a full-time prompt engineer.** Dodaios writes the prompts and brings all your coding agents together in one chat. It reads your codebase and briefs each agent the way a senior engineer would, down to which files to inspect and what to test. You can run five agents without keeping an eye on five terminals.
+**Dodaios translates your ideas into better prompts for coding agents.** Turn your rough ideas, messy prompts, and voice notes into precise, professionally engineered prompts. Dodaios understands your codebase, briefs each coding agent like a senior engineer, and orchestrates them all from one chat.
 
 [**Install**](#install) · [Coding agent orchestrator](#coding-agent-orchestrator) · [Agentic IDE](#agentic-ide) · [Quick start](#quick-start) · [Docs](#documentation) · [Discord](https://discord.gg/x7USduHxbc)
 

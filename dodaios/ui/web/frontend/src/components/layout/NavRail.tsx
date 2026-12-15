@@ -10,8 +10,8 @@ import { cn } from "@/lib/utils";
 import { isWindowPaused } from "@/lib/windowActivity";
 import { useEventStore, type SectionId } from "@/store/events";
 import { useNavSidebarStore } from "@/store/navSidebar";
-import { IDE_SECTIONS } from "@/lib/ideSections";
-import { AssistantRow, openAssistantConversation } from "@/components/layout/AssistantRow";
+import { AssistantRow } from "@/components/layout/AssistantRow";
+import { goHome, isHome, noteHomeSection } from "@/components/layout/homeNav";
 import { RAIL_BUTTON, RAIL_BUTTON_ON, RAIL_GLYPH } from "@/components/layout/railStyles";
 
 import { useRailNotices } from "./railNotices";
@@ -31,36 +31,6 @@ const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; a
   { id: "factory", labelKey: "nav.factory", Icon: FactoryIcon, also: [] },
   { id: "appshots", labelKey: "nav.appshots", Icon: CaptureIcon, also: [] },
 ];
-
-/** The chats are the app's home: the assistant's conversation and the coding chats. */
-const isHome = (section: string) => section === "chats" || IDE_SECTIONS.includes(section);
-/** The home page that was on screen last, so the house leads back to it from any other page. */
-let lastHome: SectionId = "chats";
-
-/**
- * Return to home with the sidebar list visible.
- *
- * - Always expands a collapsed or dragged-shut sidebar so the chats list is shown.
- * - From any non-home page, returns to the last home section (`lastHome`).
- * - From the assistant conversation (`chats`), switches to the coding chats (`agentic-ide`).
- * - From a coding chat, opens the assistant conversation once the sidebar is already visible.
- */
-export function goHome(): void {
-  const sidebar = useNavSidebarStore.getState();
-  const wasFolded = sidebar.collapsed || sidebar.narrow;
-  sidebar.expand();
-
-  const { activeSection, setActiveSection } = useEventStore.getState();
-  if (!isHome(activeSection)) {
-    setActiveSection(lastHome);
-    return;
-  }
-  if (activeSection === "chats") {
-    setActiveSection("agentic-ide");
-    return;
-  }
-  if (!wasFolded) openAssistantConversation();
-}
 
 function Divider() {
   return <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-border" />;
@@ -156,7 +126,7 @@ export function NavRail({ railed = false }: {
   // With the assistant on the rail too, its own tile says that its chat is open.
   const home = isHome(active) && !(railed && active === "chats");
   useEffect(() => {
-    if (isHome(active)) lastHome = active;
+    noteHomeSection(active);
   }, [active]);
 
   // Gentle post-boot idle warm-up for top nav destinations (JS chunk + locale

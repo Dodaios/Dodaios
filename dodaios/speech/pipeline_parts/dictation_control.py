@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dodaios.audio.chime import DICTATION_START_PCM, DICTATION_STOP_PCM
@@ -1053,12 +1054,19 @@ class DictationControlMixin(_HostBase):
 
         Lazy by default: ``_dictation_session`` calls ``take.warm()`` as soon as
         the user starts speaking, avoiding a 2+ GB CUDA worker sitting idle from
-        boot. Set ``JARVIS_DICTATION_BOOT_WARMUP=1`` (or pass ``force=True``) to
-        prewarm eagerly.
+        boot. Warmed at once when the person was dictating shortly before the
+        app closed (``dodaios.dictation.recent_use``): the worker would still
+        be running but for the restart, and the next dictation must not wait
+        for its cold start. ``JARVIS_DICTATION_BOOT_WARMUP=1`` (or
+        ``force=True``) prewarms always.
         """
         if getattr(self, "_dictation_warmup_shutdown", False):
             return
-        if not force and os.environ.get("JARVIS_DICTATION_BOOT_WARMUP") != "1":
+        if (
+            not force
+            and os.environ.get("JARVIS_DICTATION_BOOT_WARMUP") != "1"
+            and not self._dictation_was_in_use()
+        ):
             return
         try:
             loop = asyncio.get_running_loop()
@@ -1090,6 +1098,22 @@ class DictationControlMixin(_HostBase):
                 )
 
         self._dictation_warmup_task = loop.create_task(_warm(), name="dictation-stt-warmup")
+
+    def _dictation_use_dir(self) -> Path:
+        """Where the time of the last dictation is kept across a restart."""
+        folder = getattr(self, "_dictation_use_folder", None)
+        if folder is not None:
+            return Path(folder)
+        from dodaios.core.config import DATA_DIR
+
+        return DATA_DIR / "cache"
+
+    def _dictation_was_in_use(self) -> bool:
+        """Whether the engine would still be running had the app not restarted."""
+        from dodaios.dictation import recent_use
+
+        idle_s = self._dictation_idle_release_s(getattr(self, "_dictation_cfg", None))
+        return recent_use.was_in_use(self._dictation_use_dir(), idle_s)
 
     @staticmethod
     def _dictation_idle_release_s(dictation_cfg: Any) -> float:

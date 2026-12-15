@@ -901,7 +901,8 @@ class OrbBusBridge:
         session 1a3df62a: ``_on_session_started`` → the next bridge state was
         ``IDLE → THINKING`` with no LISTENING in between).
 
-        ``VoiceSessionStarted`` is the authoritative "the user is being listened
+        An outgoing browser call holds the connecting look until media is ready.
+        Otherwise the session event is the authoritative "the user is being listened
         to now" signal (the pipeline opens the mic + sets LISTENING immediately
         after publishing it), so the listening visual is driven from here.
         ``_last_state`` is set to ``LISTENING`` (not ``IDLE``) so the genuine
@@ -925,6 +926,17 @@ class OrbBusBridge:
         was_preview = self._wake_candidate_active
         self._wake_candidate_active = False
         self._last_tts_level_t = 0.0
+        if event.connecting:
+            # A click can arm capture before the browser has a usable call.
+            # Only the later ready event should play the connected flourish.
+            self._last_state = "CONNECTING"
+            self._listening_transcript_text = ""
+            self._last_response_text = ""
+            self._completion_continuation = False
+            if prev_state != "CONNECTING":
+                self._orb.show(mode="connect")
+            self._cancel_idle_scheduler()
+            return
         self._last_state = "LISTENING"
         if not was_preview and prev_state != "LISTENING":
             # Fresh reveal only (hotkey / call): after a wake preview or the

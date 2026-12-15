@@ -37,7 +37,7 @@ from dodaios.safety.tool_executor import ToolExecutor
 from dodaios.trust.recipients import known_recipients
 
 
-def _service(tmp_path: Path) -> tuple[AgentChatService, Any]:
+def _service(tmp_path: Path, surface: str = "jarvis") -> tuple[AgentChatService, Any]:
     svc = AgentChatService(AgentChatStore(":memory:"))
     session = svc.store.create_session(
         provider="claude-api",
@@ -45,7 +45,7 @@ def _service(tmp_path: Path) -> tuple[AgentChatService, Any]:
         effort="medium",
         cwd=str(tmp_path),
         permission_mode="ask",
-        surface="jarvis",
+        surface=surface,
     )
     return svc, session
 
@@ -170,6 +170,35 @@ async def test_turn_draft_lifecycle_supersedes_discards_and_blocks_secrets(
     assert open_draft(svc.store.list_events(sid), second_id) is None
 
 
+@pytest.mark.parametrize("surface", ["agent", "side"])
+async def test_ide_drafts_are_copy_only_even_for_old_clients(
+    tmp_path: Path, surface: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, session = _service(tmp_path, surface)
+    sid = session.session_id
+    fence = '```jarvis-draft\n{"kind":"mail","subject":"Update","body":"Ready"}\n```'
+    await svc._emit(  # noqa: SLF001
+        sid, {"kind": "assistant_text", "payload": {"turn_id": "t1", "text": fence}}
+    )
+    await svc._emit(  # noqa: SLF001
+        sid, {"kind": "turn_finished", "payload": {"turn_id": "t1", "status": "done"}}
+    )
+    await svc._open_turn_drafts(sid, "t1")  # noqa: SLF001
+    draft = svc.store.list_events(sid)[-1]["payload"]
+    assert draft["copy_only"] is True
+    assert not draft["preview"]["draft"]["can_save_draft"]
+    assert not draft["preview"]["draft"]["senders"]
+
+    async def unexpected_execution(*args: Any) -> None:
+        pytest.fail("A preview must never invoke an outbound tool")
+
+    monkeypatch.setattr("dodaios.agent_chat.draft_cards.execute_draft_action", unexpected_execution)
+    for action in ("send", "save_draft", "discard"):
+        with pytest.raises(ValueError, match="only be edited and copied"):
+            await svc.resolve_draft(sid, draft["draft_id"], action)
+    assert open_draft_ids(svc.store.list_events(sid)) == [draft["draft_id"]]
+
+
 async def test_standalone_draft_executes_directly_or_dispatches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -192,6 +221,7 @@ async def test_standalone_draft_executes_directly_or_dispatches(
     await svc._emit(sid, {"kind": "turn_finished", "payload": {"turn_id": "t1", "status": "done"}})  # noqa: SLF001
     await svc._open_turn_drafts(sid, "t1")  # noqa: SLF001
     draft_id = open_draft_ids(svc.store.list_events(sid))[0]
+    assert "copy_only" not in svc.store.list_events(sid)[-1]["payload"]
 
     calls: list[tuple[str, dict[str, Any], str]] = []
 

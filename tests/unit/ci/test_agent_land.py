@@ -142,8 +142,11 @@ def test_followup_cannot_inherit_an_earlier_approval():
     assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
-def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
-    monkeypatch.setattr(agent_land, "_accepted", lambda *_: True)
+def test_chat_approval_queues_exact_commit_without_a_center_click(monkeypatch, tmp_path):
+    from scripts.previews import center
+
+    monkeypatch.setattr(center, "request", lambda *_: (_ for _ in ()).throw(AssertionError()))
+
     monkeypatch.setattr(
         agent_land.pr_checks,
         "inspect_pr",
@@ -155,7 +158,11 @@ def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
     def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         commands.append(cmd)
         if cmd == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(cmd, 0, "abc", "")
+            return subprocess.CompletedProcess(cmd, 0, "a" * 40, "")
+        if cmd[:3] == ["git", "remote", "get-url"]:
+            return subprocess.CompletedProcess(cmd, 0, "https://github.com/org/project", "")
+        if "--git-common-dir" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, str(tmp_path), "")
         if cmd[:3] == ["gh", "pr", "ready"]:
             state["draft"] = False
             return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -164,7 +171,10 @@ def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": state["draft"],
-                "headRefOid": "abc",
+                "headRefOid": "a" * 40,
+                "headRefName": "agent/feature",
+                "baseRefName": "main",
+                "isCrossRepository": False,
                 "statusCheckRollup": [{"name": "CI gate", "conclusion": "SUCCESS"}],
                 "labels": [{"name": "awaiting-approval"}],
             }
@@ -176,8 +186,17 @@ def test_approve_pull_request_switches_labels_and_requests_queue(monkeypatch):
     assert agent_land.approve_pull_request("agent/feature", runner=fake_run) is True
     assert ["gh", "pr", "ready", "agent/feature"] in commands
     assert ["gh", "pr", "edit", "agent/feature", "--remove-label", "awaiting-approval"] in commands
-    assert ["gh", "pr", "edit", "agent/feature", "--add-label", "auto-merge"] in commands
-    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
+    assert all("--add-label" not in cmd for cmd in commands)
+    assert [
+        "gh",
+        "pr",
+        "merge",
+        "12",
+        "--auto",
+        "--squash",
+        "--match-head-commit",
+        "a" * 40,
+    ] in commands
 
 
 def test_try_fast_approve_skips_when_branch_conflicts_with_upstream():
@@ -248,14 +267,23 @@ def test_update_branch_for_push_skips_rebase_once_already_pushed():
     assert updater_calls == [("origin/main", "rebase")]
 
 
-def test_no_approval_when_ci_is_missing_or_failed(monkeypatch):
+def test_no_approval_when_ci_is_missing_or_failed(monkeypatch, tmp_path):
     def runner(cmd):
+        if "--git-common-dir" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, str(tmp_path), "")
         if cmd == ["git", "rev-parse", "HEAD"]:
-            return subprocess.CompletedProcess(cmd, 0, "abc", "")
+            return subprocess.CompletedProcess(cmd, 0, "a" * 40, "")
         if cmd[:3] == ["git", "remote", "get-url"]:
             return subprocess.CompletedProcess(cmd, 0, "https://github.com/org/project", "")
         assert cmd[:3] == ["gh", "pr", "view"]
-        pr = {"state": "OPEN", "headRefOid": "abc", "number": 7}
+        pr = {
+            "state": "OPEN",
+            "headRefOid": "a" * 40,
+            "number": 7,
+            "headRefName": "agent/feature",
+            "baseRefName": "main",
+            "isCrossRepository": False,
+        }
         return subprocess.CompletedProcess(cmd, 0, json.dumps(pr), "")
 
     for state in ("pending", "failed", "unavailable"):

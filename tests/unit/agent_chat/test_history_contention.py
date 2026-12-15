@@ -53,6 +53,15 @@ def test_open_and_voice_read_the_committed_chat_while_a_write_is_pending(store):
     assert not store.title_is_automatic(store.get_session(sid))
 
 
+def test_recent_assistant_texts_keep_order_and_limit_while_writer_is_busy(store):
+    sid = _create(store).session_id
+    for text in ("first", "second", "third"):
+        store.append_event(sid, make_event("assistant_text", {"text": text}))
+    with ThreadPoolExecutor(max_workers=1) as pool, store._lock:
+        rows = pool.submit(store.assistant_texts, sid, limit=2).result(timeout=3)
+    assert [text for _, text in rows] == ["third", "second"]
+
+
 def test_history_and_background_scans_cannot_delay_a_write_or_voice(store):
     row = _create(store)
     sid = row.session_id

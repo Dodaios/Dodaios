@@ -824,6 +824,7 @@ async def _compose_once(
             conversation=conversation,
             tree=tree,
             wishes=_brief_wishes(),
+            field_of_work=_field_of_work(said),
         ),
         on_first_delta=lambda: notify(
             STAGE_DRAFTING,
@@ -841,6 +842,13 @@ def _brief_wishes() -> str:
     except Exception:  # noqa: BLE001 - wishes never break a composition
         logger.opt(exception=True).info("Agentic IDE: brief wishes unavailable")
         return ""
+
+
+def _field_of_work(said: str) -> str:
+    """The field the spoken request belongs to and its terms, for the writer."""
+    from dodaios.briefs import field_terms
+
+    return field_terms.reading_for(said).for_writer()
 
 
 def _through_brief_check(

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
+import * as clipboard from "@/lib/clipboard";
 import { createAgentChatStore } from "@/store/agentChat";
 import { AgentChatStoreProvider } from "../AgentChatStoreContext";
 import { hideDraftBlocks } from "../draftFence";
@@ -14,6 +15,7 @@ function ev(kind: string, payload: Record<string, unknown>): AgentChatEvent {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   seq = 0;
 });
 
@@ -56,6 +58,59 @@ describe("draftFence", () => {
 });
 
 describe("OutboundDraftCard", () => {
+  it.each([
+    ["message", { text: "See you soon" }, "Copy text", "See you soon"],
+    ["call", { message: "About the workshop" }, "Copy text", "About the workshop"],
+    ["share", { file: "Notes.pdf", role: "Reader" }, "Copy details", "Notes.pdf\nReader"],
+    ["calendar", { title: "Meet", start: "10:00", location: "Hall" }, "Copy details", "10:00\nHall"],
+  ] as const)("copies a %s from an older coding session without including recipients", async (kind, fields, label, expected) => {
+    const copy = vi.spyOn(clipboard, "robustCopy").mockResolvedValue(true);
+    const store = createAgentChatStore("agent");
+    const block = draftBlock([
+      ev("turn_started", { turn_id: "t1" }),
+      ev("draft_required", {
+        turn_id: "t1", draft_id: "d1", kind,
+        preview: {
+          class: kind, irreversible: true, draft: { is_draft: true },
+          fields: Object.entries({ ...fields, to: "team@example.com" }).map(([key, value]) => ({
+            key, arg: key, kind: "text", value, editable: true,
+          })),
+        },
+      }),
+    ]);
+    render(<AgentChatStoreProvider store={store}><OutboundDraftCard standalone={block.draft} /></AgentChatStoreProvider>);
+    expect(screen.queryByTestId("draft-send")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await screen.findByText("Copied");
+    expect(copy).toHaveBeenCalledWith(expected);
+  });
+
+  it("honors a copy-only event without a session and preserves edited mail on clipboard failure", async () => {
+    const copy = vi.spyOn(clipboard, "robustCopy").mockResolvedValueOnce(false).mockResolvedValue(true);
+    const resolve = vi.fn();
+    const block = draftBlock([
+      ev("turn_started", { turn_id: "t1" }),
+      ev("draft_required", { turn_id: "t1", draft_id: "local", kind: "mail", copy_only: true, preview: MAIL_DRAFT_PREVIEW }),
+    ]);
+    render(<OutboundDraftCard standalone={block.draft} onResolveDraft={resolve} />);
+    expect(screen.queryByTestId("draft-split-toggle")).toBeNull();
+    expect(screen.queryByTestId("draft-send")).toBeNull();
+    const body = screen.getByTestId("draft-field-body") as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: "Keep my edits" } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/clipboard/i);
+    expect(body.value).toBe("Keep my edits");
+    fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    await screen.findByText("Copied");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(copy).toHaveBeenLastCalledWith("Keep my edits");
+    fireEvent.change(screen.getByTestId("draft-field-subject"), { target: { value: "New subject" } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy subject" }));
+    await screen.findByText("Copied");
+    expect(copy).toHaveBeenLastCalledWith("New subject");
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
   it("renders mail fields like the composer layout, edits inline, and saves draft via split menu", async () => {
     const resolveDraft = vi.fn().mockResolvedValue({ ok: true, draft_id: "d1", decision: "save_draft" });
     const store = createAgentChatStore("jarvis");
@@ -163,6 +218,8 @@ describe("OutboundDraftCard", () => {
     );
 
     expect(screen.getByTestId("draft-char-count").textContent).toBe("10 / 20");
+    expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
     expect((screen.getByTestId("draft-send") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(screen.getByTestId("draft-field-text"), { target: { value: "Way too long for twenty chars!" } });
     expect((screen.getByTestId("draft-send") as HTMLButtonElement).disabled).toBe(true);

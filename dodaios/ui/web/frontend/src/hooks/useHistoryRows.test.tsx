@@ -61,3 +61,31 @@ it("preserves the detached reader's position during repeated prepends", () => {
     rect.mockRestore();
   }
 });
+
+it("keeps compact overlays bounded to the newest page until scrolled near the top", () => {
+  function CompactList({ total }: { total: number }) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    const items = Array.from({ length: total }, (_, index) => `c${index}`);
+    const { shown, pending } = useHistoryRows(items, "c", false, ref, true, false);
+    return (
+      <div data-radix-scroll-area-viewport>
+        <div ref={ref} data-history-pending={pending || undefined}>
+          {shown.map((text) => <span key={text}>{text}</span>)}
+        </div>
+      </div>
+    );
+  }
+  const view = render(<CompactList total={150} />);
+  const viewport = view.container.firstElementChild as HTMLElement;
+  viewport.scrollTop = 500;
+  for (let i = 0; i < 5; i++) act(() => vi.advanceTimersToNextFrame());
+  // Still only the newest 20 rows mounted — no background rAF storm.
+  expect(screen.getByText("c149")).toBeTruthy();
+  expect(screen.queryByText("c129")).toBeNull();
+
+  // Scrolling near the top loads the next page on demand.
+  viewport.scrollTop = 50;
+  act(() => { viewport.dispatchEvent(new Event("scroll")); });
+  expect(screen.getByText("c129")).toBeTruthy();
+  expect(screen.queryByText("c0")).toBeNull();
+});

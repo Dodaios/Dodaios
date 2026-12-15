@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import BackgroundTasks
 
 from dodaios.ui.web import agentic_ide_routes as routes
 
@@ -32,6 +33,8 @@ async def test_open_route_remembers_the_user_selected_folder(
             project_id: str | None = None,
             name: str | None = None,
             computer_id: str | None = None,
+            on_placed: object = None,
+            later: object = None,
         ) -> object:
             assert folder == str(tmp_path)
             assert len(terminals) == 3
@@ -55,6 +58,8 @@ async def test_open_route_remembers_the_user_selected_folder(
     # workspace announces itself so other windows redraw. No bus, no
     # announcement — this test is about the recent-folder history.
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(bus=None)))
+    # The history is written once the answer is out, like the announcement.
+    after_answer = BackgroundTasks()
 
     response = await routes.start_session(
         request,
@@ -66,7 +71,10 @@ async def test_open_route_remembers_the_user_selected_folder(
                 routes.TerminalRequest(agent="claude"),
             ],
         ),
+        after_answer,
     )
 
     assert response["ok"] is True
+    assert remembered == []
+    await after_answer()
     assert remembered == [(str(tmp_path), 3, {"codex": 2, "claude": 1})]

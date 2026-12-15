@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, House, PanelLeft } from "lucide-react";
 import { useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { useSectionHistory } from "@/hooks/useSectionHistory";
-import { goHome } from "@/components/layout/NavRail";
+import { goHome } from "@/components/layout/homeNav";
 import { isPluginSection, useSectionCoversSidebar } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 

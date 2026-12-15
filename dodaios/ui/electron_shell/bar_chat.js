@@ -29,10 +29,10 @@ function locate(screen, anchor, size) {
 
 const SURFACE_HEX = /^#[0-9a-f]{6}$/i;
 
-function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, inject, emit, background, wireActivity }) {
+function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, preload, inject, emit, background, wireActivity, prewarm = false }) {
   const existing = windows.get("quick-chat");
   if (existing && !existing.isDestroyed()) {
-    existing.expandFromBar(anchor);
+    if (!prewarm) existing.expandFromBar(anchor);
     return { ok: true, already_open: true, view: "quick-chat" };
   }
 
@@ -53,6 +53,7 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   const activity = wireActivity?.(win, () => !win.isDestroyed() ? win.webContents : null);
   let ready = false;
   let visible = false;
+  let shouldReveal = !prewarm;
   let current = anchor;
   let generation = 0;
   let paintTimeout;
@@ -89,6 +90,7 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
     emit({ kind: "chat_visibility", visible });
   }
   win.expandFromBar = (rect) => {
+    shouldReveal = true;
     current = rect;
     if (!ready || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
@@ -118,12 +120,17 @@ function openBarChat({ BrowserWindow, screen, windows, title, url, anchor, prelo
   function reveal() {
     clearTimeout(fallback);
     ready = true;
-    win.expandFromBar(current);
+    if (shouldReveal) {
+      win.expandFromBar(current);
+    } else if (!win.isDestroyed() && !win.webContents.isDestroyed?.()) {
+      // Prewarmed in the background: throttle until the person clicks the bar.
+      win.webContents.setBackgroundThrottling?.(true);
+    }
   }
   const fallback = setTimeout(reveal, 5000);
   win.webContents.ipc.on("dodaios:bar-ready", () => {
     if (!ready) reveal();
-    else if (!visible && win.isVisible()) win.expandFromBar(current);
+    else if (shouldReveal && !visible && win.isVisible()) win.expandFromBar(current);
   });
   win.webContents.on("did-finish-load", () => {
     inject(win.webContents, false);

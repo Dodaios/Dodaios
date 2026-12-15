@@ -35,6 +35,14 @@ def app(monkeypatch):
 
 
 def test_warm_answers_at_once_and_is_debounced(app) -> None:
+    loaded = []
+
+    async def load_route():
+        loaded.append(True)
+
+    app.router.routes.append(
+        SimpleNamespace(name="lazy:browser-voice", ensure_materialized=load_route)
+    )
     warmer = _Warmer()
     call_warmup.set_call_warmer(warmer)
     try:
@@ -43,6 +51,7 @@ def test_warm_answers_at_once_and_is_debounced(app) -> None:
             assert client.post("/api/voice/warm").json() == {"warming": False}
     finally:
         call_warmup.set_call_warmer(None)
+    assert loaded == [True]
     assert len(warmer.kicks) == 2
     assert warmer.kicks[0][1] is app.state.config
 
