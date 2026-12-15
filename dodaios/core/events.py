@@ -1300,6 +1300,7 @@ class VoiceSessionStarted(Event):
     session_id: str = ""
     wake_keyword: str = ""
     language: str = _DEFAULT_EVENT_LANGUAGE
+    connecting: bool = False
 
 
 @dataclass(frozen=True, slots=True)

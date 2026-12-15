@@ -23,6 +23,7 @@ import {
 import { useEventStore, type VoiceState } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { setReloadHold } from "@/lib/reloadHold";
+import { discardHandoff, registerHandoffOwner } from "@/lib/voiceHandoff";
 import { registerRealtimeAudioPreparation } from "@/lib/realtimeAudioPreparation";
 import { cn } from "@/lib/utils";
 import {
@@ -221,6 +222,12 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
     }
   }, [visible, realtimeAvailable, supportIssue, wakeOwner, controlOnly]);
 
+  useEffect(() => {
+    if (embedded && wakeOwner && browserAudio && realtimeAvailable && !supportIssue && state !== "connecting" && state !== "connected") {
+      return registerHandoffOwner(requiresWebRtcOffer);
+    }
+  }, [embedded, wakeOwner, browserAudio, realtimeAvailable, supportIssue, requiresWebRtcOffer, state]);
+
   const supportMessage = useCallback(
     (issue: BrowserRealtimeSupportIssue) =>
       t(
@@ -296,6 +303,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
     };
     let client: RealtimeAudioClient;
     let connected = false;
+    let recovering = false;
     const isCurrent = () =>
       connectionGenerationRef.current === generation && clientRef.current === client;
     const acknowledgeStartupFailure = () => {
@@ -351,7 +359,9 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
             (typeof payload.error === "string" ? payload.error.trim() : "") ||
               (typeof payload.reason === "string" ? payload.reason.trim() : ""),
           );
+          if (recovering && ["audio_clear", "tts_cancel", "turn_complete", "tts_end", "listening"].includes(status)) return;
           if (status === "audio_ready") {
+            recovering = false;
             connected = true;
             initialNativeStartPending.current = false;
             const provider =
@@ -409,6 +419,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
             // Release the microphone and return to idle.
             void stop();
           } else if (status === "reconnecting") {
+            recovering = true;
             setState("connecting");
             setVoice("connecting");
           } else if (status === "thinking") {
@@ -621,6 +632,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       // call. Legacy backends retain their existing uncorrelated stop behavior.
       if (requestId && requestId !== nativeRequestRef.current && requestId !== pendingStart.current?.requestId) return;
       pendingStart.current = null;
+      discardHandoff();
       void stop();
     }
   }, [lastBrowserVoiceEvent, browserAudio, wakeOwner, canStartInBackground, realtimeAvailable, start, stop, state, setVoice, t]);
