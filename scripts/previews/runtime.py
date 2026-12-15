@@ -73,7 +73,7 @@ def environment(profile: Path, slot: int) -> dict[str, str]:
 
 def prepare(repo: Repository, items: list[dict], root: Path) -> Path:
     head = repo.materialize(items)
-    tag = hashlib.sha256(badge(items).encode()).hexdigest()[:10]
+    tag = hashlib.sha256(("caption-v2:" + badge(items)).encode()).hexdigest()[:10]
     wt = root / "builds" / f"{head}-{tag}"
     with BUILD_LOCK:
         if not (wt / ".git").exists():
@@ -127,21 +127,15 @@ def badge(items: list[dict]) -> str:
 
 
 def stamp(index: Path, items: list[dict]) -> None:
-    """The banner is part of the preview build only, never the tracked source."""
-    label = html.escape(badge(items))
-    details = html.escape(" / ".join(i["title"] for i in items))
-    markup = (
-        '<aside id="preview-identity" style="position:fixed;bottom:5px;right:10px;'
-        "z-index:2147483647;pointer-events:none;background:#31205c;color:#fff;"
-        "font:600 12px system-ui;padding:5px 10px;border-radius:8px;max-width:70vw;"
-        'overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
-        f"DEV · {label} · {details}</aside>"
-    )
+    """Pass identity to the normal app caption without covering the composer."""
     text = index.read_text(encoding="utf-8")
-    if 'id="preview-identity"' not in text:
-        if "</body>" not in text:
-            raise ValueError("build")
-        index.write_text(text.replace("</body>", markup + "</body>"), encoding="utf-8")
+    if 'id="preview-identity"' in text:
+        return
+    if "</head>" not in text:
+        raise ValueError("build")
+    label = html.escape(badge(items), quote=True)
+    metadata = f'<meta id="preview-identity" name="preview-identity" content="{label}">'
+    index.write_text(text.replace("</head>", metadata + "</head>", 1), encoding="utf-8")
 
 
 def free_port() -> int:
@@ -192,7 +186,7 @@ def desktop_available() -> bool:
 def native_launch(repo: Path, items: list[dict], slot: int, env: dict[str, str]) -> list[str]:
     """Start the actual app shell with a private profile and the installed Electron runtime."""
     if not desktop_available():
-        return ["--headless"]
+        raise ValueError("display")
     from dodaios.ui.electron_runtime import find_electron_executable
 
     for key in (
@@ -208,7 +202,9 @@ def native_launch(repo: Path, items: list[dict], slot: int, env: dict[str, str])
     if binary:
         env["JARVIS_ELECTRON_BIN"] = str(binary)
     env["JARVIS_BRANDED_LAUNCH"] = "1"  # Keep the monitored parent, Electron owns the app icon.
-    env["JARVIS_PREVIEW_VIEW"] = items[0]["view"]
+    # A personal desktop review opens the normal three-pane conversation.
+    # An agent can target a specific section for its walkthrough.
+    env["JARVIS_PREVIEW_VIEW"] = items[0]["view"] if slot else "chats"
     numbers = " + ".join(f"#{item['number']}" for item in items)
     role = f"Agent {slot}" if slot else "Review"
     env["JARVIS_PREVIEW_CAPTION"] = f"{numbers} · {items[0]['agent']} · {role}"

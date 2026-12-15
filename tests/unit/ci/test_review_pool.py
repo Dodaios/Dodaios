@@ -180,9 +180,10 @@ def test_environment_and_badge_are_isolated(tmp_path, monkeypatch):
     for key in ("HOME", "JARVIS_CONFIG", "JARVIS_DATA_DIR", "DODAIOS_PREVIEW_SLOT"):
         assert env[key] != other[key]
     page = tmp_path / "index.html"
-    page.write_text("<body></body>", encoding="utf-8")
-    runtime.stamp(page, [dict(number=9, head=HEAD, title="<script>", agent="Display")])
+    page.write_text("<head></head><body></body>", encoding="utf-8")
+    runtime.stamp(page, [dict(number=9, head=HEAD, title="Example", agent="Display <script>")])
     body = page.read_text(encoding="utf-8")
+    assert "<body></body>" in body and "<aside" not in body
     assert "&lt;script&gt;" in body and "#9" in body and "Display" in body
     strings = json.loads(
         (Path(center.__file__).parent / "locales/reviews.json").read_text(encoding="utf-8")
@@ -287,6 +288,10 @@ def test_desktop_slot_uses_dev_launcher_and_pinned_window_title(monkeypatch, tmp
     items = [dict(number=123, agent="Settings", view="settings")]
     env = runtime.environment(tmp_path / "profile", 2)
     assert runtime.native_launch(tmp_path, items, 2, env) == ["--instance", "dev"]
+    personal = runtime.environment(tmp_path / "personal", 0)
+    assert runtime.native_launch(tmp_path, items, 0, personal) == ["--instance", "dev"]
+    assert personal["JARVIS_PREVIEW_VIEW"] == "chats"
+    assert "#123" in personal["JARVIS_PREVIEW_CAPTION"]
     for key in ("JARVIS_INSTANCE", "JARVIS_PREVIEW_CAPTION", "JARVIS_PREVIEW_VIEW"):
         monkeypatch.setenv(key, env[key])
     monkeypatch.setenv("JARVIS_PREVIEW_SLOT", "2")
@@ -296,7 +301,8 @@ def test_desktop_slot_uses_dev_launcher_and_pinned_window_title(monkeypatch, tmp
     monkeypatch.setenv("JARVIS_INSTANCE", "default")
     assert "#123" not in current_instance().display_name
     monkeypatch.setattr(runtime, "desktop_available", lambda: False)
-    assert runtime.native_launch(tmp_path, items, 2, env) == ["--headless"]
+    with pytest.raises(ValueError, match="display"):
+        runtime.native_launch(tmp_path, items, 2, env)
 
 
 def test_previous_agents_cannot_start_a_preview_implicitly(pool):

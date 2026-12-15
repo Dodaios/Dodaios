@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         ports = {port} if isinstance(port, int) and 0 < port < 65536 else set()
         for job in pool.snapshot()["jobs"].values():
             if job["state"] == "running" and job["desktop"]:
-                ports.add(urlsplit(job["url"]).port)
+                ports.add(urlsplit(job["origin"]).port)
         return " ".join(f"http://{HOST}:{p}" for p in ports if p) or "'none'"
 
     def log_request(self, code="-", size="-") -> None:

@@ -159,13 +159,16 @@ class Pool:
                 desktop = "--instance" in getattr(proc, "args", [])
                 job.update(
                     state="running",
-                    url=url + "?view=" + items[0]["view"],
+                    url="" if desktop else url + "?view=" + items[0]["view"],
+                    origin=url,
                     desktop=desktop,
                     opened=desktop and personal,
                 )
             deadline = time.monotonic() + 1800
             while not job["cancel"].wait(1):
                 if proc.poll() is not None:
+                    if proc.returncode == 0:
+                        break
                     raise RuntimeError("exited")
                 if not personal and time.monotonic() >= deadline:
                     break

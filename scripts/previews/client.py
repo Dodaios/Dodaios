@@ -31,7 +31,10 @@ def start(key: str, mode: str) -> None:
         if job["id"] != result["id"] or job["state"] in {"stopped", "error"}:
             raise RuntimeError(job["error"] or "Preview stopped")
         if job["state"] == "running":
-            print(f"Dev {job['slot']} · {key} · {job['url']}", flush=True)
+            if job.get("desktop"):
+                print(f"Dodaios Dev · {key} · Agent {job['slot']}", flush=True)
+            else:
+                print(f"Browser · {key} · {job['url']}", flush=True)
             return
         if last != job["state"]:
             print(f"Preview {job['state']}", flush=True)

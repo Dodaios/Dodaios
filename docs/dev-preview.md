@@ -36,7 +36,7 @@ parallel. A fourth waits in FIFO order. An agent slot expires after 30 minutes
 of running time or is released by completing the test. Each launch uses a
 new profile, data directory and loopback web port. Builds are serialized and
 cached by revision in the local user cache. Agent names default to branch names.
-The banner identifies the PR, task, agent and head. Keep labels and published
+The window caption identifies the PR, agent and head. Personal desktop tests open the normal chat, project sidebar and activity panel. Browser links and the review queue stay separate from the desktop launch. Keep labels and published
 walkthrough notes free of private information. The notes go to the GitHub PR.
 
 For the person, send the local review link ending in `#<number>-<full SHA>`.

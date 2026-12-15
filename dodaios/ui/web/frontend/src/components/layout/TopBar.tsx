@@ -27,6 +27,7 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
  */
 export function TopBar() {
   const chrome = useDesktopChrome();
+  const preview = document.querySelector<HTMLMetaElement>("meta#preview-identity")?.content;
   const controls = chrome.frameless ? chrome.controls : "none";
 
   return (
@@ -40,11 +41,16 @@ export function TopBar() {
       <SectionNavButtons />
       <IdeModeToggle />
       <div
-        className="pywebview-drag-region min-w-0 flex-1"
+        className="pywebview-drag-region flex min-w-0 flex-1 items-center justify-center"
         onDoubleClick={() => {
           if (chrome.frameless) chrome.command("maximize");
         }}
-      />
+      >
+        {preview && <span data-testid="preview-caption"
+          className="pointer-events-none truncate px-3 text-xs text-muted-foreground">
+          {preview}
+        </span>}
+      </div>
       <div className="flex shrink-0 items-center gap-1">
         <ReadAloudBadge />
         <CodingModeBadge />

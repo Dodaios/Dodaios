@@ -5,7 +5,8 @@ const t=k=>labels[k]||labels.failed;
 const node=(tag,text="",cls="")=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el};
 const button=(text,action,cls="")=>{const b=node("button",text,cls);b.onclick=action;return b};
 const link=(text,url)=>{const a=node("a",text,"primary");a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a};
-const target=()=>location.hash.slice(1);
+const embedded=location.hash.startsWith("#embedded/");
+const target=()=>embedded?"":location.hash.slice(1);
 function dialog(action,row,fn){
   $("heading").textContent=t(action);
   $("description").textContent="#"+row.number+" · "+row.title+" · "+row.head.slice(0,10)+" — "+t(action+"Text");
@@ -94,8 +95,8 @@ function rowView([key,r]){
     actions.append(
       button(t("discard"),()=>dialog("discard",r,()=>act("discard",{key})),"danger"));
     if(r.stage==="ready")actions.append(
-      button(t("test"),()=>test([key],"browser"),"primary"),
-      button(t("launchDesktop"),()=>test([key],"desktop"))
+      button(t("test"),()=>test([key],"browser")),
+      button(t("launchDesktop"),()=>test([key],"desktop"),"primary")
     );
   }
   el.append(box,info,actions);
@@ -103,6 +104,7 @@ function rowView([key,r]){
   return el
 }
 function controls(){
+  $("combine").hidden=selected.size<2;
   $("combine").disabled=selected.size<2||selected.size>5;
   $("combine").textContent=t("combine")+" ("+selected.size+")";
   $("combineDesktop").hidden=selected.size<2;
@@ -117,7 +119,7 @@ function draw(){
   selected=new Set([...selected].filter(k=>state.rows[k]?.stage==="ready"));
   controls();personal(state.jobs.personal);
   const n=Object.values(state.jobs).filter(j=>j.slot>0).length;
-  $("stats").textContent=rows.filter(([,r])=>r.stage==="ready").length+" "+t("ready")+"   ·   "+n+"/3 "+t("agents");
+  $("stats").textContent=t("ready")+" · "+rows.filter(([,r])=>r.stage==="ready").length+"　　"+n+"/3 "+t("agents");
   $("rows").replaceChildren(...(rows.length?rows.map(rowView):[node("p",t("empty"))]));
 }
 async function update(){
@@ -130,7 +132,8 @@ async function update(){
 async function init(){
   const locales=await (await fetch("/locales.json")).json();
   for(const [lang,strings] of Object.entries(locales))$("lang").add(new Option(strings.language,lang));
-  const language=localStorage.getItem("preview-language")||navigator.language.split("-")[0];
+  const language=embedded?location.hash.split("/")[1]:localStorage.getItem("preview-language")||navigator.language.split("-")[0];
+  if(embedded)$("lang").hidden=true;
   $("lang").value=locales[language]?language:"en";
   function change(){const code=$("lang").value;document.documentElement.lang=code;labels=locales[code];previous="";void update()}
   $("lang").onchange=()=>{localStorage.setItem("preview-language",$("lang").value);change()};

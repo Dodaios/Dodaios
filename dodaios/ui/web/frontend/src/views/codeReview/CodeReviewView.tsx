@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Pin, RefreshCw, Search, X } from "lucide-react";
 import { loadDeferredLocalePartition, useLocaleChunk, useT, useUiLanguage } from "@/i18n";
@@ -13,9 +13,7 @@ import { AgentItem, AgentReview } from "./AgentReview";
 import { useCards, useLabels } from "./agentWork";
 import "./review.css";
 
-function FeatureReviews() {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [opened, setOpened] = useState(false);
+function FeatureReviews({ open, onOpen }: { open: boolean; onOpen: () => void }) {
   const t = useT();
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   const { data } = useQuery({
@@ -26,23 +24,23 @@ function FeatureReviews() {
     },
     enabled: local, retry: false, refetchInterval: 30000,
   });
-  if (!data && !opened) return null;
-  return <>
-    <button data-testid="feature-reviews" className="cr-button mx-2 mb-2"
-      onClick={() => { setOpened(true); dialog.current?.showModal(); }}>
-      {t("nav.feature_reviews")}
-    </button>
-    <dialog ref={dialog} onClose={() => setOpened(false)} aria-label={t("nav.feature_reviews")}
-      className="m-auto w-[94vw] h-[90vh] rounded-xl bg-background text-foreground backdrop:bg-black/40">
-      <div className="flex items-center justify-between border-b px-4 py-2">
-        <strong>{t("nav.feature_reviews")}</strong>
-        <button className="cr-icon" aria-label={t("topbar.close")} onClick={() => dialog.current?.close()}><X size={18}/></button>
-      </div>
-      {opened && <iframe title={t("nav.feature_reviews")} src="http://127.0.0.1:48970/"
-        className="w-full h-[calc(100%-48px)] border-0" />}
-    </dialog>
-  </>;
+  if (!data && !open) return null;
+  return <button data-testid="feature-reviews" className="cr-group mb-2"
+    aria-pressed={open} onClick={onOpen}>
+    <GitPullRequest size={15}/>{t("nav.feature_reviews")}
+  </button>;
 }
+
+const ReviewPane = ({ back }: { back: () => void }) => {
+  const title = useT()("nav.feature_reviews");
+  const lang = useUiLanguage();
+  const t = useText();
+  return <>
+    <button className="cr-link m-2 self-start" onClick={back}>{t("back")}</button>
+    <iframe title={title} src={`http://127.0.0.1:48970/#embedded/${lang}`}
+      className="min-h-0 flex-1 border-0" />
+  </>;
+};
 
 const scopes = ["mine", "direct", "team"] as const;
 function useInbox(scope: string, search = "", enabled = true) {
@@ -104,6 +102,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Ref | null>(null);
   const [list, setList] = useState(true);
+  const [reviews, setReviews] = useState(false);
   const [folded, fold] = useState<string[]>(["recent"]);
   const [pins, setPins] = useSavedList("review:pins:" + login);
   const [recent, setRecent] = useSavedList("review:recent:" + login);
@@ -128,6 +127,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   } : null);
   const refresh = () => { void client.invalidateQueries({ queryKey: ["code-review"] }); };
   const pick = (row: Ref) => {
+    setReviews(false);
     setMode("github");
     setSelected({ repo: row.repo, number: row.number });
     setList(false);
@@ -149,24 +149,26 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
   </div>;
   const togglePin = (id: string) => setPins((old) => old.includes(id) ? old.filter((p) => p !== id) : [id, ...old]);
   const switchMode = (next: "agents" | "github") => {
+    setReviews(false);
     setMode(next); setInput(""); setSearch(""); filterAgents(""); setList(true);
   };
   const busy = index.isFetching || sets.some((s) => groups[s].isFetching) || detail.isFetching;
-  return <div className={cn("cr-layout", !list && (agents ? currentCard : current) && "cr-detail-open")}>
+  return <div className={cn("cr-layout", !list && (reviews || (agents ? currentCard : current)) && "cr-detail-open")}>
     <aside className="cr-inbox" aria-label={nav("nav.code_review")}>
-      <FeatureReviews />
       <div className="flex items-center justify-between px-2 py-2">
         <h1 className="font-semibold">{nav("nav.code_review")}</h1>
         <button className="cr-icon" aria-label={t("refresh")} title={t("refresh")} disabled={busy} onClick={refresh}>
           <RefreshCw size={15} className={busy ? "animate-spin" : ""} />
         </button>
       </div>
+      <FeatureReviews open={reviews} onOpen={() => { setReviews(true); setList(false); }} />
       <div className="cr-switch">
         <button aria-pressed={agents} onClick={() => switchMode("agents")}>{l("agents")}</button>
         <button aria-pressed={!agents} onClick={() => switchMode("github")}>GitHub</button>
       </div>
       <form className="mx-1 mb-2 flex items-center gap-2 rounded-full bg-secondary/70 px-3 py-2" onSubmit={(e) => {
         e.preventDefault();
+        setReviews(false);
         const ref = parseRef(input);
         if (ref) { pick(ref); setSearch(""); }
         else if (agents) { filterAgents(input.trim()); selectAgent(""); setLimit(30); }
@@ -184,7 +186,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
           {cards.slice(0, limit).map((card) =>
             <AgentItem card={card} key={card.id} selected={card.id === currentCard?.id}
               link={card.pulls[0] ?? rows.find((row) => row.agents?.some((a) => a.thread === card.thread))}
-              pick={() => { selectAgent(card.id); setList(false); }}/>)}
+              pick={() => { setReviews(false); selectAgent(card.id); setList(false); }}/>)}
           {(cards.length > limit || index.hasNextPage) && <button className="cr-link m-3"
             onClick={() => { if (index.hasNextPage && limit >= cards.length) void index.fetchNextPage(); setLimit((n) => n + 30); }}>{t("more")}</button>}
         </> : <>
@@ -213,7 +215,7 @@ function Inbox({ mine }: { mine: ReturnType<typeof useInbox> }) {
       </div>
     </aside>
     <main className="cr-main">
-      {agents ? (currentCard ? <AgentReview key={currentCard.id} card={currentCard} back={() => setList(true)}
+      {reviews ? <ReviewPane back={() => { setReviews(false); setList(true); }} /> : agents ? (currentCard ? <AgentReview key={currentCard.id} card={currentCard} back={() => setList(true)}
         refresh={refresh} pins={pins} togglePin={togglePin} related={rows.filter((row) => row.agents?.some((a) => a.thread === currentCard.thread))}/> :
         <p className="cr-empty m-auto">{waiting ? "…" : l("emptyAgents")}</p>) : <>
       {detail.error && <div>

@@ -123,7 +123,7 @@ def capture(repo: Path, key: str, job: dict, section: str) -> None:
                 print(path)
                 return
             page.goto(job["url"].split("?")[0] + "?view=" + section, wait_until="domcontentloaded")
-            page.locator("#preview-identity").wait_for()
+            page.locator("#preview-identity").wait_for(state="attached")
             page.wait_for_function("document.querySelector('#root')?.childElementCount > 0")
             page.evaluate("document.fonts.ready")
             # Lazy routes can keep the socket open indefinitely. Wait for a visible view.
