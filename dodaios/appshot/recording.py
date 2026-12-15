@@ -15,6 +15,7 @@ import re
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,7 @@ def recording_file(recording_id: str) -> Path | None:
 
 def recent_recordings() -> list[dict[str, Any]]:
     """Keep finalized videos discoverable after navigation and app restarts."""
-    videos = []
+    videos: list[dict[str, Any]] = []
     for path in recording_dir().glob("*.mp4"):
         if recording_file(path.stem) is not None:
             try:
@@ -74,6 +75,38 @@ def capability() -> dict[str, Any]:
             "system_audio": audio_capability()}
 
 
+def _warm_checks() -> dict[str, Any]:
+    # The first press should not have to build the options validation model.
+    importlib.import_module("dodaios.appshot.recording_options")
+    return capability()
+
+
+def _start_checks() -> tuple[Path, str, dict[str, Any]]:
+    """One blocking job per press, always reading live settings and capabilities."""
+    from dodaios.appshot.recording_options import RecordingOptions
+    from dodaios.core.config import load_config
+
+    config = load_config()
+    if not config.screen_context.enabled:
+        raise ValueError("Enable AppShots before starting a screen recording.")
+    if sys.platform == "darwin":
+        from dodaios.platform.screen_access import ScreenCaptureRefused, require_screen_recording
+
+        try:
+            require_screen_recording("appshot")
+        except ScreenCaptureRefused as exc:
+            raise ValueError(exc.user_detail) from exc
+    ready = capability()
+    if not ready["available"]:
+        raise ValueError(ready["detail"])
+    options = RecordingOptions.from_config(getattr(config, "appshot", None))
+    if options.system_audio and not ready["system_audio"]["available"]:
+        raise ValueError(ready["system_audio"]["detail"])
+    folder = recording_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder, str(getattr(config.ui, "language", "en")), options.model_dump()
+
+
 class RecordingService:
     """One owned process; repeated starts cannot create concurrent recorders."""
 
@@ -86,6 +119,9 @@ class RecordingService:
         from dodaios.appshot.recording_runtime import RecordingRuntime
 
         self._runtime = RecordingRuntime()
+        # The default executor can be queued behind unrelated long-running jobs.
+        self._checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix="appshot-record")
+        self._saved_tasks: set[asyncio.Task[None]] = set()
         self._warm_enabled = False
         self._warm_task: asyncio.Task[None] | None = None
         self._requested: float | None = None
@@ -112,7 +148,7 @@ class RecordingService:
 
     async def _prepare(self) -> None:
         try:
-            ready = await asyncio.to_thread(capability)
+            ready = await asyncio.get_running_loop().run_in_executor(self._checks, _warm_checks)
             if ready["available"] or ready.get("permission_required"):
                 await self._runtime.prewarm()
         except Exception:
@@ -123,6 +159,9 @@ class RecordingService:
     async def close(self) -> None:
         await self.set_warm(False)
         await self.stop()
+        self._checks.shutdown(wait=False, cancel_futures=True)
+        if self._saved_tasks:
+            await asyncio.gather(*self._saved_tasks)
 
     def status(self) -> dict[str, Any]:
         state = dict(self._state)
@@ -131,48 +170,24 @@ class RecordingService:
         return state
 
     async def start(self) -> dict[str, Any]:
-        from dodaios.core.config import load_config
-
         pressed = time.time()
+        loop = asyncio.get_running_loop()
         async with self._lock:
             if self._process is not None:
-                return self.status()
+                if self._state["phase"] in ACTIVE_PHASES or self._reader is None:
+                    return self.status()
+                # A terminal event may precede the worker teardown by one Qt tick.
+                await self._await_finalization(self._process, timeout_s=2)
             self._pressed = pressed
-            config = await asyncio.to_thread(load_config)
-            if not config.screen_context.enabled:
-                raise ValueError("Enable AppShots before starting a screen recording.")
-            if sys.platform == "darwin":
-                from dodaios.platform.screen_access import (
-                    ScreenCaptureRefused,
-                    require_screen_recording_async,
-                )
-
-                try:
-                    await require_screen_recording_async("appshot")
-                except ScreenCaptureRefused as exc:
-                    raise ValueError(exc.user_detail) from exc
-            ready = await asyncio.to_thread(capability)
-            if not ready["available"]:
-                raise ValueError(ready["detail"])
-            from dodaios.appshot.recording_audio import capability as audio_capability
-            from dodaios.appshot.recording_options import RecordingOptions
-
-            options = RecordingOptions.from_config(getattr(config, "appshot", None))
-            if options.system_audio:
-                audio_ready = audio_capability()
-                if not audio_ready["available"]:
-                    raise ValueError(audio_ready["detail"])
+            folder, language, options = await loop.run_in_executor(self._checks, _start_checks)
             recording_id = uuid.uuid4().hex
-            folder = recording_dir()
-            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
             self._started = None
             self._state = {"phase": "selecting", "id": recording_id, "message": ""}
             self._requested = time.perf_counter()
             self._requested_wall = time.time()
             try:
                 self._process = await self._runtime.take(
-                    folder / f"{recording_id}.mp4", str(getattr(config.ui, "language", "en")),
-                    options=options.model_dump(),
+                    folder / f"{recording_id}.mp4", language, options=options,
                 )
             except asyncio.CancelledError:
                 self._state["phase"] = "cancelled"
@@ -201,9 +216,47 @@ class RecordingService:
             (visible - self._requested_wall) * 1000,
         )
 
+    def _on_event(self, event: dict[str, Any]) -> None:
+        phase = event.get("phase")
+        if phase == "selection_ready" and self._requested is not None:
+            self._log_picker_visible(event)
+            return
+        if phase not in {"selecting", "recording", "saved", "cancelled", "error"}:
+            return
+        self._state.update(
+            {
+                key: event[key]
+                for key in ("phase", "message", "width", "height", "duration_s", "fps",
+                            "bitrate_mbps", "system_audio", "display_name", "refresh_hz",
+                            "dropped_frames")
+                if key in event
+            }
+        )
+        if phase == "recording" and self._started is None:
+            self._started = time.monotonic()
+            log.info(
+                "appshot: recording first frame queued %s ms after selection, confirmed %s ms",
+                event.get("first_frame_ms"), event.get("confirmed_ms"),
+            )
+
+    @staticmethod
+    async def _after_save(recording_id: str, preview: dict[str, Any] | None) -> None:
+        if preview is not None:
+            from dodaios.appshot.recording_cards import show_recording_preview
+
+            await show_recording_preview(recording_id, preview)
+        await _trim_old_captures()
+
+    def _check_exit(self, code: int) -> None:
+        phase = self._state["phase"]
+        if phase in ACTIVE_PHASES or (code != 0 and phase != "error"):
+            self._state.update(phase="error", message="The recorder stopped unexpectedly.")
+            log.warning("appshot: recorder exited with code %s", code)
+
     async def _read(self, process: asyncio.subprocess.Process) -> None:
         assert process.stdout is not None
         preview = None
+        standby = None
         try:
             async for raw in process.stdout:
                 try:
@@ -213,37 +266,25 @@ class RecordingService:
                     continue
                 if not isinstance(event, dict):
                     continue
-                phase = event.get("phase")
-                if phase == "selection_ready" and self._requested is not None:
-                    self._log_picker_visible(event)
-                    continue
-                if phase not in {"selecting", "recording", "saved", "cancelled", "error"}:
-                    continue
-                self._state.update(
-                    {
-                        key: event[key]
-                        for key in ("phase", "message", "width", "height", "duration_s", "fps",
-                                    "bitrate_mbps", "system_audio", "display_name", "refresh_hz",
-                                    "dropped_frames")
-                        if key in event
-                    }
-                )
-                if phase == "recording" and self._started is None:
-                    self._started = time.monotonic()
-                if phase == "saved" and event.get("preview"):
+                self._on_event(event)
+                if event.get("phase") == "saved" and event.get("preview"):
                     preview = event
-            code = await process.wait()
-            if self._state["phase"] in ACTIVE_PHASES or (
-                code != 0 and self._state["phase"] != "error"
-            ):
-                self._state.update(phase="error", message="The recorder stopped unexpectedly.")
-                log.warning("appshot: recorder exited with code %s", code)
-            elif preview is not None and self._state["phase"] == "saved":
-                from dodaios.appshot.recording_cards import show_recording_preview
-
-                await show_recording_preview(self._state["id"], preview)
+                if event.get("phase") == "ready" and self._state["phase"] in {"cancelled", "saved"}:
+                    # Only a fresh ready after teardown returns a reusable process.
+                    if self._warm_enabled:
+                        standby = process
+                        break
+                    if process.stdin:
+                        process.stdin.close()
+            if standby is None:
+                self._check_exit(await process.wait())
             if self._state["phase"] == "saved":
-                await _trim_old_captures()
+                # A card launch or large library scan must not hold the next shortcut.
+                task = asyncio.create_task(
+                    self._after_save(self._state["id"], preview), name="appshot-after-save"
+                )
+                self._saved_tasks.add(task)
+                task.add_done_callback(self._saved_tasks.discard)
         except Exception:
             log.exception("appshot: recorder monitor failed")
             self._state.update(phase="error", message="The recorder connection was lost.")
@@ -251,11 +292,11 @@ class RecordingService:
                 process.kill()
                 await process.wait()
         finally:
-            if process.stdin:
+            if standby is None and process.stdin:
                 process.stdin.close()
             self._process = None
-            self._runtime.release()
-            if self._warm_enabled:
+            self._runtime.release(standby)
+            if self._warm_enabled and standby is None:
                 self._schedule_warm()
 
     async def stop(self) -> dict[str, Any]:
@@ -263,26 +304,31 @@ class RecordingService:
             process = self._process
             if process is None:
                 return self.status()
-            self._state["phase"] = "stopping"
-            if process.stdin:
-                with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-                    process.stdin.write(b"stop\n")
-                    await process.stdin.drain()
-            if self._reader:
-                try:
-                    await asyncio.wait_for(asyncio.shield(self._reader), timeout=20)
-                except TimeoutError:
-                    log.warning("appshot: recorder finalization timed out; terminating sidecar")
-                    if process.returncode is None:
-                        process.kill()
-                    await self._reader
-                    self._state.update(
-                        phase="error", message="The recording could not finish writing."
-                    )
+            if self._state["phase"] in ACTIVE_PHASES:
+                self._state["phase"] = "stopping"
+                if process.stdin:
+                    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                        process.stdin.write(b"stop\n")
+                        await process.stdin.drain()
+            await self._await_finalization(process, timeout_s=20)
             return self.status()
 
+    async def _await_finalization(
+        self, process: asyncio.subprocess.Process, timeout_s: int
+    ) -> None:
+        if self._reader is None:
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(self._reader), timeout=timeout_s)
+        except TimeoutError:
+            log.warning("appshot: recorder finalization timed out; terminating sidecar")
+            if process.returncode is None:
+                process.kill()
+            await self._reader
+            self._state.update(phase="error", message="The recording could not finish writing.")
+
     async def toggle(self) -> dict[str, Any]:
-        if self._process is not None:
+        if self._process is not None and self._state["phase"] in ACTIVE_PHASES:
             return await self.stop()
         return await self.start()
 
