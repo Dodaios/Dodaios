@@ -462,6 +462,18 @@ would make and makes none.
 repos/<owner>/<repo>/rulesets/<id> -f enforcement=disabled`). The train sees
 no queue on its next tick and merges directly again.
 
+### Catching up after an offline period
+
+The desktop's opt-in Follow main service checks origin on startup and every
+minute. It treats cloud merges and contributor merges alike. A divergent
+checkout stays untouched. An optional out-of-process helper,
+`scripts/follow_main_once.py`, can perform a single check while the application
+is closed. It requires the absolute primary checkout, a pinned origin and an
+external state directory. A Windows user-session watch mode checks every five
+minutes. It is not automatically installed. It skips an active desktop,
+local-only mode, staged work and in-progress Git operations. Fast-forwarding
+refuses colliding files. A failed rebuild retains a marker for the next run.
+
 ### Locally: `scripts/agent_land.py`
 
 An agent in its own worktree runs one command after each prompt:
@@ -469,7 +481,7 @@ An agent in its own worktree runs one command after each prompt:
 ```bash
 python scripts/agent_land.py              # push a draft and wait for CI
 python scripts/agent_land.py --resume     # verify the same head without pushing
-python scripts/dev_preview.py <PR>        # own UI change, isolated Dev instance
+python scripts/dev_preview.py <PR>        # register only, no automatic window
 python scripts/agent_done_gate.py --wait  # verify current PR and checks
 python scripts/agent_land.py --approve    # explicit permission only
 python scripts/agent_land.py --sync-main  # clean fast-forward only
@@ -477,7 +489,7 @@ python scripts/agent_land.py --sync-main  # clean fast-forward only
 
 Start an isolated worktree at `origin/main`. The first push rebases, subsequent
 pushes preserve history. Use a fresh branch for work after approval. The author diagnoses failed jobs and pushes fixes to
-the same PR. For UI changes, exercise the actual flow in Dev and record
+the same PR. For UI changes, exercise the flow in a browser or requested Dev app and record
 `Dev-UI: <full head SHA> <steps and observed result>` in the description.
 The local gate checks this declaration for changes under `dodaios/ui/`.
 Approval and queue validation are separate from draft CI. Discard closes the PR.

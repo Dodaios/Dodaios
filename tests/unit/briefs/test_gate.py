@@ -295,6 +295,7 @@ async def test_a_hand_off_does_not_wait_for_a_repository_that_cannot_be_read(
 
     monkeypatch.setattr(handoff.gate, "review", observed_review)
     monkeypatch.setattr(repo_facts, "lookup", slow_lookup)
+    deadline = handoff.PASS_DEADLINE_S
     monkeypatch.setattr(handoff, "PASS_DEADLINE_S", 0.2)
     try:
         decision = await handoff.check(
@@ -308,6 +309,9 @@ async def test_a_hand_off_does_not_wait_for_a_repository_that_cannot_be_read(
     finally:
         release.set()
         assert await asyncio.to_thread(finished.wait, 10)
+    # Only the blocked read uses the injected timeout. A normal revision must
+    # not race a second fallback while recording the preceding decision.
+    monkeypatch.setattr(handoff, "PASS_DEADLINE_S", deadline)
     assert decision.send is False
     assert {f.code for f in decision.to_fix()} >= {"conversation_pointer", "git_brake"}
     # The slow pass ends later and leaves nothing behind: one order on record,
