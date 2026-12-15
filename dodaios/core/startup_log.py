@@ -85,7 +85,7 @@ def finish(folder: Path, *, kind: str) -> dict[str, object] | None:
         path = folder / FILE_NAME
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
+        except FileNotFoundError:  # the first start that writes: there are no earlier rows
             lines = []
         lines.append(json.dumps(row))
         tmp = folder / f"{FILE_NAME}.{os.getpid()}.tmp"

@@ -15,14 +15,14 @@ from typing import Any
 
 import pytest
 
-from dodaios.agentic_ide import agent_transcript, transcript_resume
+from dodaios.agentic_ide import agent_transcript, transcript_resume, transcript_rows
 
 
 @pytest.fixture(autouse=True)
 def _no_kept_places() -> Any:
-    agent_transcript._RESUMER.forget()
+    transcript_rows.RESUMER.forget()
     yield
-    agent_transcript._RESUMER.forget()
+    transcript_rows.RESUMER.forget()
 
 
 def _at(n: int) -> str:
@@ -261,7 +261,7 @@ def _codex_path(home: Path, sid: str) -> Path:
 
 
 def _from_the_first_line(agent: str, home: Path, sid: str, live: bool) -> Any:
-    agent_transcript._RESUMER.forget()
+    transcript_rows.RESUMER.forget()
     return agent_transcript.read_timeline(agent, sid, home=home, live=live)
 
 
@@ -292,9 +292,9 @@ def test_a_resumed_read_answers_what_a_read_from_the_first_line_answers(
             resumed = agent_transcript.read_timeline(
                 agent, "sess", home=tmp_path / "grown", live=live
             )
-            kept = dict(agent_transcript._RESUMER._places)
+            kept = dict(transcript_rows.RESUMER._places)
             fresh = _from_the_first_line(agent, tmp_path / "whole", "sess", live)
-            agent_transcript._RESUMER._places.update(kept)
+            transcript_rows.RESUMER._places.update(kept)
             assert resumed == fresh, f"differs after {written} bytes (live={live})"
         steps += 1
     assert steps > 20
@@ -306,16 +306,16 @@ def test_only_what_was_added_is_parsed(tmp_path: Path) -> None:
     rows = _claude_rows(60, seed=4)
     path.write_bytes(_blob(rows[:-1]))
     agent_transcript.read_events("claude", "sess", home=tmp_path)
-    assert agent_transcript._RESUMER.parsed_bytes == path.stat().st_size
+    assert transcript_rows.RESUMER.parsed_bytes == path.stat().st_size
 
     agent_transcript.read_events("claude", "sess", home=tmp_path)
-    assert agent_transcript._RESUMER.parsed_bytes == 0
+    assert transcript_rows.RESUMER.parsed_bytes == 0
 
     line = (json.dumps(rows[-1]) + "\n").encode()
     with path.open("ab") as handle:
         handle.write(line)
     agent_transcript.read_events("claude", "sess", home=tmp_path)
-    assert agent_transcript._RESUMER.parsed_bytes == len(line)
+    assert transcript_rows.RESUMER.parsed_bytes == len(line)
 
 
 def test_a_line_still_being_written_is_read_again_when_it_is_whole(tmp_path: Path) -> None:
@@ -370,7 +370,7 @@ def test_a_record_that_was_replaced_or_cut_is_read_from_its_first_line(tmp_path:
         handle.write(short)
         handle.truncate()
     agent_transcript.read_timeline("claude", "sess", home=tmp_path)
-    assert agent_transcript._RESUMER.parsed_bytes == len(short)
+    assert transcript_rows.RESUMER.parsed_bytes == len(short)
 
     # Replaced by another file under the same name.
     newer = path.with_suffix(".new")

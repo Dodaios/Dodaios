@@ -24,6 +24,7 @@ import signal
 import sys
 import threading
 import time
+from typing import Any
 
 from dodaios.core.branding import PRODUCT_NAME as APP_DISPLAY_NAME
 from dodaios.core.process_utils import (
@@ -396,6 +397,16 @@ def _fast_vite_dev_url(force_dev: bool) -> str | None:
     return vite_url if force_dev or configured_dev else None
 
 
+async def _start_services(server: Any) -> None:
+    """Start the background services and write down how long this start took."""
+    await server.start(start_serving=False)
+    from dodaios.core import startup_log
+    from dodaios.core.config import DATA_DIR
+
+    startup_log.mark("services")
+    startup_log.finish_in_background(DATA_DIR / "state", kind="headless")
+
+
 async def _run_headless(args) -> int:
     """Headless **fast boot** (the "serve first, init behind" contract).
 
@@ -571,9 +582,6 @@ async def _run_headless(args) -> int:
     _lx_mark("bootstrap_serve")
 
     # === BOOT_READY: the process is serving (full app warms up behind it) ===
-    from dodaios.core import startup_log
-
-    startup_log.mark("serving")
     if _BOOT_PROFILE_T0 is not None:
         print(
             f"BOOT_READY_MS={(time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0:.1f}",
@@ -873,12 +881,8 @@ async def _run_headless(args) -> int:
 
     _lx_mark("mcp_registry_and_wiring")
 
-    await server.start(start_serving=False)
+    await _start_services(server)
     _lx_mark("server_start_total")
-    startup_log.mark("services")
-    from dodaios.core.config import DATA_DIR as _data_dir
-
-    startup_log.finish_in_background(_data_dir / "state", kind="headless")
     # Reattach to coding agents that kept running while the app was closed,
     # and reopen the Agentic IDE workspaces in their layout.
     from dodaios.agentic_ide.session import schedule_boot_restore

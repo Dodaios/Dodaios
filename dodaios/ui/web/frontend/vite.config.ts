@@ -425,6 +425,26 @@ export default defineConfig({
         index: path.resolve(__dirname, "index.html"),
         mobile: path.resolve(__dirname, "m/index.html"),
       },
+      output: {
+        // Rollup makes one shared chunk for every distinct set of importers.
+        // With some three hundred lazy boundaries that came to 1173 script
+        // files, 352 of them under 2 KB, and a start that asked for 280 of
+        // them (measured 2026-12-15): each one is a request, a header and a
+        // parse of its own. A chunk below this size is folded into a chunk
+        // that is loaded in the same situations anyway, when that changes no
+        // side effect.
+        experimentalMinChunkSize: 24_000,
+        // An icon is some 400 bytes, and each one a lazy view used was a
+        // file of its own: 68 of the 212 scripts a start still asked for
+        // after the fold above. All icons the app uses travel as one file.
+        // React gets a file too, so the icons import it from there and not
+        // from the entry that imports them (no circular chunk).
+        manualChunks(id) {
+          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return "icons";
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "react";
+          return undefined;
+        },
+      },
     },
     // No source maps in production builds. They bloat the bundle, expose the
     // full original source, and bake the absolute build path (e.g. a personal

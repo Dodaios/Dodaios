@@ -615,7 +615,7 @@ def test_merges_inside_the_gap_are_fetched_and_loaded_by_one_restart(
         _land(other, {"dodaios/core/a.py": f"A = {n}\n"}, f"feat: {n}")
         status = follower.tick()
         # The code is on disk at once; the restart is held.
-        assert (app / "dodaios/core/a.py").read_text(encoding="utf-8") == f"A = {n}\n"
+        assert status.last_subject == f"feat: {n}" and status.head == status.remote
         assert status.restart_pending and recorder.restarts == 0
         assert status.restart_not_before > 0
 

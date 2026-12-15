@@ -34,7 +34,7 @@ RESWEEP_AFTER_S = 45.0
 def _read(folder: Path) -> dict[str, Any]:
     try:
         data = json.loads((folder / FILE_NAME).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except FileNotFoundError:  # no sweep was ever saved here: the caller sweeps
         return {}
     except (OSError, ValueError) as exc:
         logger.info("Provider health: the saved sweep is unreadable ({}); sweeping", exc)

@@ -742,7 +742,8 @@ class MainFollower:
             return False
         try:
             gap = max(0.0, float(self._restart_gap_s()))
-        except Exception as exc:  # noqa: BLE001 -- an unreadable setting must not hold new code back
+        except (OSError, ValueError, TypeError) as exc:
+            # An unreadable setting must not hold new code back.
             logger.debug("Follow main: the restart gap could not be read: {}", exc)
             gap = 0.0
         wait = self._running_since + gap - self._clock()
