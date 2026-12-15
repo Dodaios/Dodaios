@@ -3,9 +3,18 @@ import { flushSync } from "react-dom";
 
 const PAGE = 20;
 const LARGE = 60;
+/** This close to the first mounted row, the page before it is mounted. */
+const NEAR_TOP = 220;
 
 /** Paint the latest messages first, then prepend history in interruptible batches.
- * The underlying conversation, unread counters and reply identities stay complete. */
+ * The underlying conversation, unread counters and reply identities stay complete.
+ *
+ * `autoPrepend` mounts the whole history, a page per frame. For a long
+ * conversation that is seconds of main-thread work at every start (150 turns:
+ * 41,824 DOM nodes, 3.4 s on a fast processor and 15 to 27 s on a busy one,
+ * measured 2026-12-15), so the views that open at the end pass `false`: a page
+ * is mounted when the reader comes near the first mounted row, and a jump or
+ * a selection still mounts everything at once (`showAll`). */
 export function useHistoryRows<T>(
   rows: T[],
   session: string | null,
@@ -52,8 +61,8 @@ export function useHistoryRows<T>(
         };
       }
       let loadingMore = false;
-      const onScroll = () => {
-        if (loadingMore || viewport.scrollTop > 220) return;
+      const loadMore = () => {
+        if (loadingMore) return;
         loadingMore = true;
         const row = node?.firstElementChild;
         if (node && row) {
@@ -64,8 +73,17 @@ export function useHistoryRows<T>(
             ? before : { session, count: count + PAGE });
         });
       };
+      const onScroll = () => {
+        if (viewport.scrollTop <= NEAR_TOP) loadMore();
+      };
       viewport.addEventListener("scroll", onScroll, { passive: true });
+      // A page of short messages can be lower than the window. Nothing can be
+      // scrolled then, so the reader could never reach the top to ask for more.
+      const frame = requestAnimationFrame(() => {
+        if (viewport.clientHeight > 0 && viewport.scrollHeight <= viewport.clientHeight + NEAR_TOP) loadMore();
+      });
       return () => {
+        cancelAnimationFrame(frame);
         viewport.removeEventListener("scroll", onScroll);
         node?.removeEventListener("complete-chat-history", showAll);
       };
