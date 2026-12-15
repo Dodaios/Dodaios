@@ -39,6 +39,7 @@ export function OverlayModal({
   closeTestId,
   dataAttributes,
   initialFocusSelector,
+  openerSelector,
   fallbackFocusSelector,
   shouldBlockEscape,
   className,
@@ -53,6 +54,8 @@ export function OverlayModal({
   dataAttributes?: Record<string, string>;
   /** Optional selector inside the dialog to receive initial focus on open. */
   initialFocusSelector?: string;
+  /** Prefer the actual trigger if focus moved while a lazy dialog loaded. */
+  openerSelector?: string;
   /** Fallback element selector to focus on close if the opener is gone. */
   fallbackFocusSelector?: string;
   /** Return true when a nested control inside the modal owns Escape. */
@@ -99,7 +102,8 @@ export function OverlayModal({
   }, [initialFocusSelector]);
 
   const restoreFocus = useCallback(() => {
-    const previous = openerRef.current;
+    const previous = (openerSelector ? document.querySelector<HTMLElement>(openerSelector) : null)
+      ?? openerRef.current;
     const target =
       previous instanceof HTMLElement && previous.isConnected && previous !== document.body
         ? previous
@@ -111,7 +115,7 @@ export function OverlayModal({
     if (needsTabIndex) target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
     if (needsTabIndex) target.removeAttribute("tabindex");
-  }, [fallbackFocusSelector]);
+  }, [openerSelector, fallbackFocusSelector]);
 
   return (
     <Dialog.Root

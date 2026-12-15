@@ -293,7 +293,7 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
       title={title}
       onClose={onClose}
       testId="canopy-dialog"
-      fallbackFocusSelector='[data-testid="sidebar-canopy"]'
+      openerSelector='[data-testid="sidebar-canopy"]'
       dataAttributes={{ "data-hides-native-browser": "", "data-own-wheel-zoom": "" }}
       className="h-full w-full sm:w-full"
       headerActions={ready && url && (

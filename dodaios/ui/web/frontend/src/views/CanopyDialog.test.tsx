@@ -95,6 +95,18 @@ it("shows a verified address when the native browser handoff fails", async () =>
   expect(open).not.toHaveBeenCalled();
 });
 
+it("returns to the sidebar trigger when the composer took focus before the lazy dialog mounted", async () => {
+  request.mockResolvedValue(Response.json(ready));
+  render(<><button data-testid="sidebar-canopy">Canopy</button><textarea /></>);
+  const trigger = screen.getByTestId("sidebar-canopy");
+  trigger.focus();
+  screen.getByRole("textbox").focus();
+  const dialog = render(<CanopyDialog onClose={vi.fn()} />);
+  await screen.findByTitle("Canopy");
+  dialog.unmount();
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
 it("shows the extension’s installation panel without starting a download", async () => {
   request.mockResolvedValue(Response.json({ ...ready, installed: false }));
   render(<CanopyDialog onClose={vi.fn()} />);
