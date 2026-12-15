@@ -203,8 +203,40 @@ export function mergeCommits(...groups: readonly (readonly string[])[]): string[
   return out;
 }
 
+/**
+ * One scan per state of a turn or a thread.
+ *
+ * Every file reference an answer draws asks for these while React renders:
+ * its drag target and its change count each walk the whole thread, a regex
+ * pass over every text block and shell output. Unkept, the cost was the number
+ * of references drawn times the size of the thread: 5.9 s of 9.9 s when a
+ * thread of 100 turns was opened, on a return visit as on the first
+ * (measured 2026-12-15). The reducer never changes a list in place, so the
+ * list itself tells whether its answer still holds.
+ */
+const TURN_CHANGES = new WeakMap<readonly TurnBlock[], Map<number, TurnFileChanges>>();
+const THREAD_CHANGES = new WeakMap<readonly TimelineItem[], TurnFileChanges>();
+
+/** The kept answer is shared by every caller: nobody may reorder or extend it. */
+function sealed(changes: TurnFileChanges): TurnFileChanges {
+  Object.freeze(changes.edits);
+  Object.freeze(changes.touched);
+  Object.freeze(changes.commits);
+  return Object.freeze(changes);
+}
+
 /** Collect inline edits, touched edit paths, and commit refs from one turn's blocks. */
 export function collectTurnChanges(blocks: readonly TurnBlock[], startedMs = 0): TurnFileChanges {
+  const known = TURN_CHANGES.get(blocks)?.get(startedMs);
+  if (known) return known;
+  const changes = sealed(scanTurnChanges(blocks, startedMs));
+  const byStart = TURN_CHANGES.get(blocks) ?? new Map<number, TurnFileChanges>();
+  byStart.set(startedMs, changes);
+  TURN_CHANGES.set(blocks, byStart);
+  return changes;
+}
+
+function scanTurnChanges(blocks: readonly TurnBlock[], startedMs: number): TurnFileChanges {
   const byPath = new Map<string, EditedFile>();
   const touched = new Set<string>();
   const proseCommits: string[] = [];
@@ -225,6 +257,14 @@ export function collectTurnChanges(blocks: readonly TurnBlock[], startedMs = 0):
 
 /** Collect inline edits, touched edit paths, and commit refs across a thread's turns. */
 export function collectThreadChanges(items: readonly TimelineItem[]): TurnFileChanges {
+  const known = THREAD_CHANGES.get(items);
+  if (known) return known;
+  const changes = sealed(scanThreadChanges(items));
+  THREAD_CHANGES.set(items, changes);
+  return changes;
+}
+
+function scanThreadChanges(items: readonly TimelineItem[]): TurnFileChanges {
   const byPath = new Map<string, EditedFile>();
   const touched = new Set<string>();
   const proseCommits: string[] = [];
