@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -14,6 +15,7 @@ from typing import Any
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.redact import redact_secrets
 
+log = logging.getLogger(__name__)
 MAX_BYTES = 32 * 1024 * 1024
 MAX_PATCH = 48 * 1024
 MAX_NEW_FILES = 80
@@ -222,7 +224,8 @@ def worktree_root(folder: str) -> str:
     """The Git root above ``folder``, or "" when it is not in a repository."""
     try:
         return git(Path(folder), "rev-parse", "--show-toplevel").decode().strip()
-    except (Refused, OSError, subprocess.SubprocessError):
+    except (Refused, OSError, subprocess.SubprocessError) as exc:
+        log.info("Handoff: %s is not a Git checkout (%s)", folder, type(exc).__name__)
         return ""
 
 
@@ -232,7 +235,8 @@ def same_repository(first: str, second: str) -> bool:
     def common(folder: str) -> Path | None:
         try:
             out = git(Path(folder), "rev-parse", "--path-format=absolute", "--git-common-dir")
-        except (Refused, OSError, subprocess.SubprocessError):
+        except (Refused, OSError, subprocess.SubprocessError) as exc:
+            log.info("Handoff: no Git store for %s (%s)", folder, type(exc).__name__)
             return None
         return Path(out.decode().strip()).resolve()
 
@@ -313,6 +317,62 @@ def _cloud_delta(root: Path, head: str) -> Workspace:
     return Workspace(head, {}, [], match[1], branch, patch)
 
 
+def _likely_text(root: Path, paths: list[str]) -> dict[str, int]:
+    """Sizes of the files a snapshot may read, from the file system alone."""
+    likely: dict[str, int] = {}
+    for name in paths:
+        if Path(name).suffix.lower() in _BINARY_SUFFIXES:
+            continue
+        path = root / name
+        if not path.exists():
+            continue  # A tracked deletion: nothing to read.
+        size = path.lstat().st_size
+        if size <= 2 * 1024 * 1024:
+            likely[name] = size
+    return likely
+
+
+def _readable(root: Path, name: str) -> bytes | None:
+    """The file's text bytes, or None when it stays here (secret, link, binary, large)."""
+    path = root / name
+    if not safe_name(name) or path.is_symlink() or path.resolve() != path:
+        return None
+    if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+        return None
+    data = path.read_bytes()
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError:  # Binary files are explicitly listed in the review as omitted.
+        return None
+    return None if "\x00" in content or sensitive(content) else data
+
+
+def _snapshot(root: Path, head: str) -> Workspace:
+    paths = _names(git(root, "ls-files", "-coz", "--exclude-standard"))
+    if len(paths) > 25000:
+        raise Refused("size")
+    likely = _likely_text(root, paths)
+    if sum(likely.values()) > MAX_BYTES:
+        raise Refused("size", _largest_folders(likely))
+    result = Workspace(head, {}, [])
+    size = 0
+    for name in paths:
+        path = root / name
+        if not path.exists() and not path.is_symlink():
+            continue  # Tracked deletion, intentionally absent in the snapshot.
+        data = _readable(root, name)
+        if data is None:
+            result.omitted.append(name)
+            continue
+        size += len(data)
+        if size > MAX_BYTES:
+            raise Refused("size", _largest_folders(likely))
+        result.files[name] = (data, bool(path.stat().st_mode & 0o111))
+    if not result.files:
+        raise Refused("unsafe", sorted(result.omitted))
+    return result
+
+
 def collect(folder: str, *, delta: bool) -> Workspace:
     root = Path(folder).resolve(strict=True)
     if (
@@ -323,48 +383,4 @@ def collect(folder: str, *, delta: bool) -> Workspace:
     head = git(root, "rev-parse", "--verify", "HEAD").decode().strip()
     if git(root, "ls-files", "-u"):
         raise Refused("repository")
-    if delta:
-        return _cloud_delta(root, head)
-    paths = _names(git(root, "ls-files", "-coz", "--exclude-standard"))
-    if len(paths) > 25000:
-        raise Refused("size")
-    likely: dict[str, int] = {}
-    for name in paths:
-        if Path(name).suffix.lower() in _BINARY_SUFFIXES:
-            continue
-        try:
-            size = (root / name).lstat().st_size
-        except OSError:
-            continue  # A tracked deletion: nothing to read.
-        if size <= 2 * 1024 * 1024:
-            likely[name] = size
-    if sum(likely.values()) > MAX_BYTES:
-        raise Refused("size", _largest_folders(likely))
-    result = Workspace(head, {}, [])
-    size = 0
-    for name in paths:
-        path = root / name
-        if not safe_name(name) or path.is_symlink() or path.resolve() != path:
-            result.omitted.append(name)
-            continue
-        if not path.exists():
-            continue  # Tracked deletion, intentionally absent in the snapshot.
-        if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
-            result.omitted.append(name)
-            continue
-        data = path.read_bytes()
-        try:
-            content = data.decode("utf-8")
-        except UnicodeDecodeError:  # Binary files are explicitly listed in the review as omitted.
-            result.omitted.append(name)
-            continue
-        if "\x00" in content or sensitive(content):
-            result.omitted.append(name)
-            continue
-        size += len(data)
-        if size > MAX_BYTES:
-            raise Refused("size", _largest_folders(likely))
-        result.files[name] = (data, bool(path.stat().st_mode & 0o111))
-    if not result.files:
-        raise Refused("unsafe", sorted(result.omitted))
-    return result
+    return _cloud_delta(root, head) if delta else _snapshot(root, head)
