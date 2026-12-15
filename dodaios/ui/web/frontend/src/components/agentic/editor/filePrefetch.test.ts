@@ -5,6 +5,7 @@ import {
   loadTextFileCached,
   peekCachedTextFile,
   seedCachedTextFile,
+  scheduleIdeEditorWarmup,
   workspaceRelativePath,
 } from "./filePrefetch";
 
@@ -69,5 +70,53 @@ describe("filePrefetch", () => {
     // Invalidation forces a fresh read.
     invalidateFileCache("w1", "src/app.ts");
     expect(peekCachedTextFile("w1", "src/app.ts")).toBeNull();
+  });
+});
+
+describe("background editor preparation", () => {
+  const hint = document.createElement("meta");
+  hint.name = "ide-editor-modules";
+  hint.content = "/assets/monacoRuntime-test.js /assets/FileEditor-test.js";
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestIdleCallback", undefined);
+    delete hint.dataset.prepared;
+    document.head.appendChild(hint);
+  });
+
+  afterEach(() => {
+    hint.remove();
+    document.querySelectorAll('link[href$="-test.js"]').forEach((link) => link.remove());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("only hints local modules after first paint and shares them across IDE hosts", () => {
+    scheduleIdeEditorWarmup();
+    scheduleIdeEditorWarmup();
+    expect(document.querySelectorAll('[href$="-test.js"]')).toHaveLength(0);
+    vi.advanceTimersByTime(1200);
+    const links = [...document.querySelectorAll('link[href$="-test.js"]')];
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(hint.content.split(" "));
+    for (const link of links) {
+      expect(link.getAttribute("rel")).toBe("modulepreload");
+      expect(link.getAttribute("fetchpriority")).toBe("low");
+    }
+    expect(document.querySelectorAll('script[src$="-test.js"]')).toHaveLength(0);
+  });
+
+  it("supports cancelling before idle and preparing the next workspace later", () => {
+    const cancel = vi.fn();
+    vi.stubGlobal("requestIdleCallback", () => 6);
+    vi.stubGlobal("cancelIdleCallback", cancel);
+    const dispose = scheduleIdeEditorWarmup();
+    vi.advanceTimersByTime(1200);
+    dispose();
+    expect(cancel).toHaveBeenCalledWith(6);
+    expect(hint.dataset.prepared).toBeUndefined();
+    vi.stubGlobal("requestIdleCallback", undefined);
+    scheduleIdeEditorWarmup();
+    vi.advanceTimersByTime(1200);
+    expect(document.querySelectorAll('link[href$="-test.js"]')).toHaveLength(2);
   });
 });

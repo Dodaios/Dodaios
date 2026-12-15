@@ -276,11 +276,10 @@ export function clearFilePrefetchCaches(): void {
 
 let sideEditorWarmed = false;
 let codeEditorWarmed = false;
-let ideIdleScheduled = false;
 
 const isTestEnv = typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
 
-/** Preload the side File tab + Monaco runtime chunk so clicking a file opens in < 1 ms. */
+/** Evaluate the editor on a file interaction, after its background fetch. */
 export function warmSideFileEditor(): void {
   if (sideEditorWarmed || isTestEnv) return;
   sideEditorWarmed = true;
@@ -299,32 +298,35 @@ export function warmCodeEditor(): void {
 }
 
 /**
- * Schedule background preloading of the editor chunks once the IDE is idle.
- * Never runs on boot: called only after the Agentic IDE mounts, delayed behind
- * a timer + requestIdleCallback so startup latency stays untouched.
+ * A dynamic import executes editor setup on the main thread, even if the
+ * import was initiated during idle time. Prepare only the module graph here.
+ * File intent and explicit opens still import the actual editor normally.
  */
 export function scheduleIdeEditorWarmup(): () => void {
-  if (ideIdleScheduled || isTestEnv || typeof window === "undefined") return () => {};
-  ideIdleScheduled = true;
-  let idleId: number | null = null;
+  if (typeof document === "undefined") return () => {};
+  const hint = document.head.querySelector<HTMLMetaElement>('meta[name="ide-editor-modules"]');
+  if (!hint || hint.dataset.prepared) return () => {};
+  let idleId: number | undefined;
   const run = () => {
-    warmSideFileEditor();
-    warmCodeEditor();
+    if (hint.dataset.prepared || document.hidden) return;
+    hint.dataset.prepared = "true";
+    for (const url of hint.content.split(" ")) {
+      if (!/^\/assets\/[\w-]+\.js$/.test(url)) continue;
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.crossOrigin = "anonymous";
+      link.setAttribute("fetchpriority", "low");
+      link.href = url;
+      document.head.appendChild(link);
+    }
   };
   const timer = window.setTimeout(() => {
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-    if (typeof ric === "function") {
-      idleId = ric(run, { timeout: 2000 });
-    } else {
-      run();
-    }
+    if (window.requestIdleCallback) idleId = window.requestIdleCallback(run);
+    else run();
   }, 1200);
   return () => {
     window.clearTimeout(timer);
-    if (idleId !== null) {
-      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
-      cic?.(idleId);
-    }
+    if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
   };
 }
 
