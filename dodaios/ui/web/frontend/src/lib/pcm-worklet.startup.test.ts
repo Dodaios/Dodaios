@@ -66,4 +66,13 @@ it("keeps the first quiet words but never replays a ringback mute as seconds of 
   expect(render(fresh)).toEqual(quiet);
   expect(render(fresh)).toEqual(silence);
   expect(render(fresh)).toEqual(fresh);
+
+  const pickup = new CaptureNode();
+  pickup.process([[new Float32Array(12000)]], [[new Float32Array(128)]]);
+  pickup.port.onmessage({ data: { type: "ringback_gate", until: 2 } });
+  pickup.port.onmessage({ data: { type: "ringback_gate", until: 0 } });
+  pickup.port.onmessage({ data: { type: "start" } });
+  const output = new Float32Array(128);
+  pickup.process([[quiet]], [[output]]);
+  expect(output).toEqual(quiet);
 });

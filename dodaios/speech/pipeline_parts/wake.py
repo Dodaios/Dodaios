@@ -222,7 +222,7 @@ class WakeMixin(_HostBase):
 
         browser_media = bool(await run_startup_io(self._realtime_browser_audio, config))
         self._session_browser_audio = browser_media
-        session_id = self._current_voice_session_id if browser_media else None
+        session_id = getattr(self, "_current_voice_session_id", None) if browser_media else None
         try:
             if session_id:
                 # Overlap local reads with capture and event delivery. A provider

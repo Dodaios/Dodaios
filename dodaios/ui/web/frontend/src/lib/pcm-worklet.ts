@@ -54,6 +54,7 @@ class PcmCapture extends AudioWorkletProcessor {
 class StartupCapture extends AudioWorkletProcessor {
   private queue = new StartupAudioQueue(sampleRate);
   private ringbackUntil = 0;
+  private heardRingback = false;
   private failed = false;
   private started = false;
   private reportedStart = false;
@@ -63,11 +64,17 @@ class StartupCapture extends AudioWorkletProcessor {
     super();
     this.port.onmessage = (event: MessageEvent) => {
       try {
-        if (event.data.type === "start") { this.queue.start(); this.started = true; }
-        else if (event.data.type === "suspend") { this.queue.suspend(); this.started = false; }
+        if (event.data.type === "start") {
+          this.queue.start(this.heardRingback);
+          this.ringbackUntil = 0;
+          this.heardRingback = false;
+          this.started = true;
+        } else if (event.data.type === "suspend") { this.queue.suspend(); this.started = false; }
         else if (event.data.type === "resume") this.queue.resume();
-        else if (event.data.type === "ringback_gate") this.ringbackUntil = event.data.until;
-        else if (event.data.type === "prefix") this.queue.prepend(event.data.samples);
+        else if (event.data.type === "ringback_gate") {
+          this.ringbackUntil = event.data.until;
+          if (this.ringbackUntil > currentTime) this.heardRingback = true;
+        } else if (event.data.type === "prefix") this.queue.prepend(event.data.samples);
       } catch (error) { this.fail(error); }
     };
   }
