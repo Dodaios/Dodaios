@@ -82,7 +82,36 @@ it.each([
   expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
   expect(document.querySelector("iframe")).toBeNull();
   expect(screen.queryByRole("button", { name: "Open in browser" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open in browser" })).toBeNull();
 });
+
+it("offers an isolated link on a browser network error without guessing installation state", async () => {
+  request.mockRejectedValueOnce(new TypeError("network")).mockResolvedValueOnce(Response.json(ready));
+  render(<CanopyDialog onClose={vi.fn()} />);
+  const link = await screen.findByRole("link", { name: translate("sidebar.canopy.browser") });
+  expect(link.getAttribute("href")).toBe(origin + "/?lang=en");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(screen.getByRole("status").textContent).toBe(translate("sidebar.canopy.separate"));
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(openExternalUrl).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByTitle("Canopy")).toBeTruthy();
+  expect(link.isConnected).toBe(false);
+});
+
+it.each([new Response(null, { status: 403 }), new Response("wrong service")])(
+  "never offers a tab for a rejected or malformed readiness response",
+  async (response) => {
+    request.mockResolvedValueOnce(response);
+    render(<CanopyDialog onClose={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
+  },
+);
 
 it("recovers from a stopped launcher on manual retry", async () => {
   request.mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(Response.json(ready));
@@ -165,6 +194,7 @@ it("saves only on an explicit offline desktop click and reveals the actual saved
   render(<CanopyDialog onClose={vi.fn()} />);
   const action = await saveButton();
   expect(screen.getByText(translate("sidebar.canopy.desktop"))).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
   fireEvent.click(action);
   fireEvent.click(action);

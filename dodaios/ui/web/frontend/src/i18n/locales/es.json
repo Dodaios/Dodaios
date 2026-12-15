@@ -989,6 +989,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "separate": "Esta ventana no puede mostrar Canopy. Si Canopy está en ejecución, abre el campus en una pestaña nueva. Si no, inicia Canopy en este equipo primero.",
       "manual": "Descarga el instalador desde la pantalla de bienvenida de Canopy en el navegador.",
       "tip": "Canopy · Campus 3D",
       "browser": "Abrir en el navegador",

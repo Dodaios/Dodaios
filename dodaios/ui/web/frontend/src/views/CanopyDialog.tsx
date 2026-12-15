@@ -25,7 +25,11 @@ export function canopyOrigin(hostname: string, port: string): string | null {
 }
 
 type Ready = { installed: boolean; version: string };
-type Status = "checking" | "offline" | Ready;
+type Status = "checking" | "offline" | "unreachable" | Ready;
+
+// A local browser origin may be outside the station's embedding allowlist.
+// Distinguish that transport failure from a response from an unknown app.
+class CanopyUnreachable extends Error {}
 
 async function checkCanopy(origin: string, signal: AbortSignal): Promise<Ready> {
   const response = await fetch(`${origin}/ready`, {
@@ -34,7 +38,7 @@ async function checkCanopy(origin: string, signal: AbortSignal): Promise<Ready> 
     redirect: "error",
     referrerPolicy: "no-referrer",
     signal,
-  });
+  }).catch(() => { throw new CanopyUnreachable(); });
   if (!response.ok) throw new Error("Canopy is unavailable");
   const data = await response.json();
   if (
@@ -74,12 +78,13 @@ async function saveInstaller(signal: AbortSignal): Promise<SaveStatus> {
   return await revealInFolder(path) ? "saved" : "reveal_failed";
 }
 
-function CanopyUnavailable({ retry, retryDisabled, windows, action, notice }: {
+function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, separate }: {
   retry?: () => void;
   retryDisabled: boolean;
   windows: boolean;
   action: ReactNode;
   notice: ReactNode;
+  separate: string | null;
 }) {
   const t = useT();
   const instructions = action ? t("sidebar.canopy.desktop") : windows
@@ -92,12 +97,20 @@ function CanopyUnavailable({ retry, retryDisabled, windows, action, notice }: {
         <Trees aria-hidden className="h-9 w-9 text-muted-foreground" strokeWidth={1.5} />
         <h2 className="text-title font-semibold">{t("sidebar.canopy.tip")}</h2>
         <p role="status" className="text-reading text-muted-foreground">
-          {retry ? instructions : t("sidebar.canopy.local_only")}
+          {separate ? t("sidebar.canopy.separate") : retry ? instructions : t("sidebar.canopy.local_only")}
         </p>
         {retry && (
           <div className="mt-2 flex flex-wrap justify-center gap-2">
             {action}
-            <Button type="button" variant={action ? "ghost" : "default"} disabled={retryDisabled} onClick={retry}>
+            {separate && (
+              <Button asChild>
+                <a href={separate} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                  <ExternalLink aria-hidden />
+                  {t("sidebar.canopy.browser")}
+                </a>
+              </Button>
+            )}
+            <Button type="button" variant={action || separate ? "ghost" : "default"} disabled={retryDisabled} onClick={retry}>
               <RotateCw aria-hidden />
               {t("common.retry")}
             </Button>
@@ -125,7 +138,7 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => () => pending.current?.abort(), []);
 
   async function startInstalled() {
-    if (!native || !origin || pending.current || status !== "offline") return;
+    if (!native || !origin || pending.current || (status !== "offline" && status !== "unreachable")) return;
     const request = new AbortController();
     pending.current = request;
     setLaunch("starting");
@@ -199,7 +212,11 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
     }, 3000);
     checkCanopy(origin, request.signal).then(
       (ready) => { if (!request.signal.aborted) setStatus(ready); },
-      () => { if (!request.signal.aborted) setStatus("offline"); },
+      (error: unknown) => {
+        if (!request.signal.aborted) {
+          setStatus(error instanceof CanopyUnreachable ? "unreachable" : "offline");
+        }
+      },
     );
     return () => {
       window.clearTimeout(timeout);
@@ -210,6 +227,10 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
   const ready = typeof status === "object" ? status : null;
   const url = ready && origin ? `${origin}/?lang=${lang}` : null;
   const frameUrl = native && url ? `${url}&host=desktop` : url;
+  // Only an explicit link can leave the unverified browser state. Never
+  // navigate automatically, include credentials or trust a response URL.
+  const separate = status === "unreachable" && origin && !native
+    ? `${origin}/?lang=${encodeURIComponent(lang)}` : null;
   const desk = useCanopyDesk(origin, frameUrl);
   const threadLabel = desk.resolve ? t(OPEN_THREAD) : "";
   const title = t("sidebar.canopy.title");
@@ -338,6 +359,7 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
           windows={windows}
           action={action}
           notice={notice}
+          separate={separate}
           retryDisabled={busy}
           retry={origin ? () => {
             if (launch === "starting") return;

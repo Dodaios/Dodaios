@@ -989,6 +989,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "separate": "Canopy lässt sich in diesem Fenster nicht einbetten. Wenn Canopy bereits läuft, öffne den Campus in einem neuen Tab. Sonst starte zuerst die Desktop-Verknüpfung.",
       "manual": "Lade die Installationsdatei auf der Canopy-Startseite im Browser herunter.",
       "tip": "Canopy · 3D-Campus",
       "browser": "Im Browser öffnen",
