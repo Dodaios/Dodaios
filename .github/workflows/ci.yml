@@ -62,9 +62,7 @@ name: CI
 
 on:
   pull_request:
-    # Draft PRs skip CI while iterating locally on main; marking a PR ready
-    # (`--approve` / "Ready for review") starts the full PR CI run.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   merge_group:
     types: [checks_requested]
   push:
@@ -118,7 +116,6 @@ jobs:
   # list. The job id plus the matrix value reads cleanly in both states.
   detect:
     name: detect lanes
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1373,7 +1370,7 @@ jobs:
       - agent-runtimes-unit
       - agent-runtimes-headless
       - agent-runtimes-e2e
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

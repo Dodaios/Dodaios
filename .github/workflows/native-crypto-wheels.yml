@@ -2,7 +2,7 @@ name: Native cryptography wheels
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - .github/workflows/native-crypto-wheels.yml
       - packaging/native-crypto.json
@@ -21,7 +21,6 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:

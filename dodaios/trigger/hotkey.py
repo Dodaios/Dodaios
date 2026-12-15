@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -714,6 +715,17 @@ def _darwin_modifier_snapshot() -> frozenset[str] | None:
     return frozenset(tokens)
 
 
+class _TimedEdge(str):
+    """Preserve the public string event and carry the microphone clock with it."""
+
+    observed_ns: int
+
+    def __new__(cls, name: str, observed_ns: int) -> _TimedEdge:
+        edge = super().__new__(cls, name)
+        edge.observed_ns = observed_ns
+        return edge
+
+
 class HotkeyTrigger:
     """Manages several named hotkey bindings at once.
 
@@ -747,6 +759,7 @@ class HotkeyTrigger:
         push_to_talk: frozenset[str] | set[str] = frozenset(),
     ) -> None:
         self._bindings_cfg = bindings
+        self.edge_feedback: Callable[[str, float], None] | None = None
         # Grant-driven re-arm (backends that wait for a permission only).
         self._unsubscribe_grant: Callable[[], None] | None = None
         self._grant_task: asyncio.Task[None] | None = None
@@ -813,7 +826,20 @@ class HotkeyTrigger:
                 loop = self._loop
                 if loop is None or loop.is_closed():
                     return
-                loop.call_soon_threadsafe(self._push_nowait, event_name)
+                observed = time.monotonic()
+                # Capture uses wall-clock nanoseconds. Do not mix this stamp
+                # with monotonic time, which is for latency measurements.
+                edge = _TimedEdge(event_name, time.time_ns()) if event_name.startswith(
+                    "dictate"
+                ) else event_name
+                # Only a non-blocking visual cue runs on the input thread. The
+                # normal queue still owns capture, permissions and cancellation.
+                if self.edge_feedback is not None:
+                    try:
+                        self.edge_feedback(event_name, observed)
+                    except Exception:  # noqa: BLE001  # broad-except: keep the OS poller alive
+                        log.debug("Hotkey visual feedback unavailable", exc_info=True)
+                loop.call_soon_threadsafe(self._push_nowait, edge, observed)
             except RuntimeError:
                 # The loop closed between the check and the call — shutdown.
                 log.debug("Hotkey %r dropped: the event loop is closing.", event_name)
@@ -911,7 +937,13 @@ class HotkeyTrigger:
             return frozenset(held)
         return None
 
-    def _push_nowait(self, event_name: str) -> None:
+    def _push_nowait(self, event_name: str, observed: float | None = None) -> None:
+        if observed is not None and self.edge_feedback is not None:
+            elapsed_ms = (time.monotonic() - observed) * 1000
+            log.log(
+                logging.WARNING if elapsed_ms >= 100 else logging.DEBUG,
+                "Voice shortcut %s reached the event loop in %.1f ms", event_name, elapsed_ms,
+            )
         try:
             self._queue.put_nowait(event_name)
         except asyncio.QueueFull:
@@ -1202,6 +1234,7 @@ class HotkeyTrigger:
 
     async def __aexit__(self, *exc_info) -> None:
         self._closing = True
+        self.edge_feedback = None
         unsubscribe, self._unsubscribe_grant = self._unsubscribe_grant, None
         if unsubscribe is not None:
             unsubscribe()

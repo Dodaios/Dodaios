@@ -60,12 +60,13 @@ folders name.
 
 ## The agent's part
 
-When a pull request changes something the person can see, load it into the
-Dev app and check it there yourself. Then land it as usual: do not hold it
-for the person's verdict, and do not add `no-auto-merge` for a preview. If
-the Dev app is busy with another agent's preview, check the change another
-way (a dev server and a visible browser) instead of waiting. Hold a pull
-request only when the person asked to see it before it merges.
+For every visible change, test the pushed head in Dodaios Dev yourself.
+Confirm that the preview serves the expected build, walk through the changed
+flow and inspect the rendered result. Fix problems and retest after each push.
+Record `Dev-UI: <full head SHA> <steps and observed result>` in the PR body.
+If Dev is occupied, coordinate access. Never replace another session or use
+the personal app. A browser check can supplement the Dev walkthrough.
+CI runs independently. Wait for successful checks before requesting approval.
 
 An agent never passes `--run-untrusted-code`. When `dev_preview.py` refuses a
 pull request, read its diff, say what it does and what you could not check,

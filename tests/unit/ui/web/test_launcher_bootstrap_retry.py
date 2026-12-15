@@ -111,3 +111,38 @@ def test_gives_up_when_port_stays_busy() -> None:
         assert slept == [0.2, 0.2, 0.2], "slept between attempts, not after the last"
     finally:
         loop.close()
+
+
+def test_real_bootstrap_on_a_held_port_returns_none_instead_of_killing_the_thread() -> None:
+    """The real server, not a fake: uvicorn ends a failed bind with SystemExit.
+
+    The fakes above raise OSError, so they never saw it. Uncaught, SystemExit
+    ended the backend thread on the first attempt without setting ``app_ready``,
+    and every launch against a running instance or the background service
+    showed nothing for 60 s.
+    """
+    import socket
+
+    from dodaios.ui.web.fast_bootstrap import FastBootstrap
+
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    held.listen()
+    port = held.getsockname()[1]
+    loop = asyncio.new_event_loop()
+    try:
+        slept: list[float] = []
+        bootstrap = _serve_bootstrap_with_retry(
+            loop,
+            "127.0.0.1",
+            port,
+            attempts=2,
+            delay=0.0,
+            _factory=FastBootstrap,
+            _sleep=slept.append,
+        )
+        assert bootstrap is None
+        assert slept == [0.0], "retried once, then reported the port as held"
+    finally:
+        loop.close()
+        held.close()

@@ -131,7 +131,10 @@ class _ImmutableAssets(StaticFiles):
     def _read_compressed_asset(
         self, full_path: Path, mtime_ns: int, size: int, encoding: str
     ) -> tuple[bytes, str]:
-        sidecar = Path(f"{full_path}.{encoding}")
+        # Vite publishes .gz files for Content-Encoding: gzip. Looking for
+        # .gzip recompressed every cold asset on installs without Brotli.
+        suffix = ".gz" if encoding == "gzip" else ".br"
+        sidecar = full_path.with_name(full_path.name + suffix)
         try:
             sc_stat = sidecar.stat()
             if sc_stat.st_mtime_ns >= mtime_ns and sc_stat.st_size > 0:
@@ -299,7 +302,9 @@ class StaticAssetsMixin(_HostBase):
         # every window that loads during those two seconds is stuck there. The
         # holding page below says what is happening and comes back on its own.
         # See dodaios/ui/web/spa_build.py.
-        if server_module().INDEX_FILE.is_file() and build_is_complete(server_module().INDEX_FILE, server_module().DIST_DIR):
+        if server_module().INDEX_FILE.is_file() and build_is_complete(
+            server_module().INDEX_FILE, server_module().DIST_DIR
+        ):
             server_module().missing_build_watch.clear()
             return FileResponse(
                 str(server_module().INDEX_FILE),

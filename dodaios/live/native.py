@@ -1115,7 +1115,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         await self._connection.send_text(_spoken_line_prompt(line, kind=kind))
         return True
 
-    async def show_content(self, *, title: str, markdown: str) -> None:
+    async def show_content(self, *, title: str, markdown: str, delivery_id: str = "") -> None:
         """Put content in this call's chat and keep it in the call record."""
         from dodaios.live.runtime import record_and_publish_shown_content
 
@@ -1126,6 +1126,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             title=title,
             markdown=markdown,
             source_layer="live.native",
+            delivery_id=delivery_id,
         )
 
     async def attach_appshot(self, image: bytes, mime: str, note: str) -> bool:
