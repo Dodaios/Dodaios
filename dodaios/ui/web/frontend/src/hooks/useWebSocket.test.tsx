@@ -253,6 +253,32 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     expect(toasts[2].message).toContain("never showed it arriving");
   });
 
+  it("says how a copy to another computer ended, which no request is waiting to hear", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    const changed: unknown[] = [];
+    const onChanged = (event: Event) => changed.push((event as CustomEvent).detail);
+    window.addEventListener("jarvis:agentic-ide-changed", onChanged);
+    try {
+      const announce = (reason: string, message: string) =>
+        MockWebSocket.last!.deliver(
+          envelope("AgenticIdeWorkspaceChanged", { session_id: "ide_1", reason, message }),
+        );
+      announce("place_failed", "Claude Code is not installed on vps. Open Computers, then Prepare.");
+      announce("placed", "Not copied (secrets or over 50 MB): .env.");
+      announce("activated", "");
+    } finally {
+      window.removeEventListener("jarvis:agentic-ide-changed", onChanged);
+    }
+
+    const toasts = useEventStore.getState().toasts;
+    expect(toasts.map((toast) => toast.kind)).toEqual(["error", "info"]);
+    expect(toasts[0].message).toContain("not installed on vps");
+    expect(toasts[1].message).toContain(".env");
+    // Every one of them still tells the grid to re-read, which is what wakes its panes.
+    expect(changed).toHaveLength(3);
+  });
+
   it("hands a pane's activity change to the window, payload intact and without a toast", async () => {
     render(<Harness />);
     await Promise.resolve();

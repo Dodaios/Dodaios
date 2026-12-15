@@ -26,6 +26,13 @@ that nudge, for a person who opted in (``[agentic_ide] follow_main``):
   lost: no mission running, no live voice call, no speech session. Coding agent
   panes live in their own terminal host and survive it. Until then the status
   says a restart is pending.
+* Restarts are spaced. On a day with many merges every one that touched Python
+  restarted the app, nine to sixteen times (counted 2026-12-15), and each
+  restart is a minute or more of a window that is loading. The app therefore
+  runs for at least ``[agentic_ide] follow_main_restart_gap_minutes`` before it
+  restarts itself for new code; merges that land meanwhile are fetched and
+  their frontend built as before, and one restart then loads them all. 0
+  restarts at once.
 * The checkout also moves without the follower: a coding agent's done gate
   fast-forwards it after its own merge, a person pulls. The follower notices
   that ``HEAD`` is no longer the commit it last handled and does the same
@@ -104,6 +111,8 @@ class FollowStatus:
     #: Updating, building or installing right now.
     busy: str = ""
     restart_pending: bool = False
+    #: A pending restart is held until then (epoch s) so restarts are spaced; 0 = not held.
+    restart_not_before: float = 0.0
     #: Local edits that stop the fast-forward.
     blocked_by: list[str] = field(default_factory=list)
     #: When a git lock that blocks the update was last written (epoch s); 0 = none.
@@ -307,8 +316,15 @@ class MainFollower:
         npm: str | None = None,
         python: str | None = None,
         processes: Callable[[], Iterable[GitProcess] | None] = list_git_processes,
+        restart_gap_s: Callable[[], float] = lambda: 0.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.root = root
+        self._restart_gap_s = restart_gap_s
+        self._clock = clock
+        #: When this app started, on ``clock``: a restart for new code waits
+        #: until the app has run for the gap.
+        self._running_since = clock()
         self._processes = processes
         self._enabled = enabled
         self._idle = idle
@@ -392,7 +408,7 @@ class MainFollower:
             status.eligible = self._eligible()
             if not status.eligible:
                 return status
-            if status.restart_pending and self._idle():
+            if self._restart_due():
                 self._try_restart()
                 return status
             status.last_check = time.time()
@@ -412,7 +428,7 @@ class MainFollower:
             if not status.head or status.head == status.remote:
                 status.blocked_by = []
                 self._note("")
-                if moved_outside and status.restart_pending and self._idle():
+                if moved_outside and self._restart_due():
                     self._try_restart()
                 return status
             if (
@@ -422,7 +438,7 @@ class MainFollower:
                 self._note("Local main has commits that origin/main does not; it is left as it is.")
                 return status
             self._update(status)
-            if status.restart_pending and self._idle():
+            if self._restart_due():
                 self._try_restart()
             return status
 
@@ -718,6 +734,26 @@ class MainFollower:
                 return False
         return True
 
+    def _restart_due(self) -> bool:
+        """A restart is pending, nothing would be lost, and the app has run long enough."""
+        status = self.status
+        if not status.restart_pending:
+            status.restart_not_before = 0.0
+            return False
+        try:
+            gap = max(0.0, float(self._restart_gap_s()))
+        except (OSError, ValueError, TypeError) as exc:
+            # An unreadable setting must not hold new code back.
+            logger.debug("Follow main: the restart gap could not be read: {}", exc)
+            gap = 0.0
+        wait = self._running_since + gap - self._clock()
+        if wait > 0:
+            # Epoch seconds, for the status a window shows.
+            status.restart_not_before = time.time() + wait
+            return False
+        status.restart_not_before = 0.0
+        return bool(self._idle())
+
     def _try_restart(self) -> None:
         if self._restart():
             logger.info("Follow main: restarting to load the new code.")
@@ -736,7 +772,11 @@ def get_follower() -> MainFollower | None:
 
 
 def start_follower(
-    *, enabled: Callable[[], bool], idle: Callable[[], bool], restart: Callable[[], bool]
+    *,
+    enabled: Callable[[], bool],
+    idle: Callable[[], bool],
+    restart: Callable[[], bool],
+    restart_gap_s: Callable[[], float] = lambda: 0.0,
 ) -> MainFollower | None:
     """Start the app's follower once; only the instance that owns the ambient duties follows."""
     global _follower
@@ -746,6 +786,8 @@ def start_follower(
 
     if not current_instance().owns_ambient_duties:
         return None
-    _follower = MainFollower(package_root(), enabled=enabled, idle=idle, restart=restart)
+    _follower = MainFollower(
+        package_root(), enabled=enabled, idle=idle, restart=restart, restart_gap_s=restart_gap_s
+    )
     _follower.start()
     return _follower

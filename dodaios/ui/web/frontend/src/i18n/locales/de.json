@@ -1042,7 +1042,6 @@
     "skills_all": "Alle Skills",
     "assistant_working": "Arbeitet",
     "assistant_new": "Neues im Gespräch",
-    "assistant_new_short": "Neu",
     "assistant_panel_show": "Panel des Assistenten einblenden",
     "assistant_panel_hide": "Panel des Assistenten ausblenden",
     "terminals": "Terminals",
@@ -11334,12 +11333,7 @@
       "plan": "Plan fertig",
       "plan_hint": "Ein Plan wartet auf deine Entscheidung",
       "access": "Zugang nötig",
-      "access_hint": "Wartet auf eine Anmeldung oder einen Schlüssel von dir",
-      "failed": "Fehlgeschlagen",
-      "failed_hint": "Der letzte Durchlauf endete mit einem Fehler",
-      "waiting": "Wartet",
-      "waiting_hint": "Wartet auf Hintergrundaufgaben oder einen langen Befehl",
-      "unseen": "Neu"
+      "access_hint": "Wartet auf eine Anmeldung oder einen Schlüssel von dir"
     },
     "using_tool": "Nutzt {tool}",
     "stopped_before_answer": "Gestoppt, bevor er geantwortet hat",

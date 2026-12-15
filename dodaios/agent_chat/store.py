@@ -42,12 +42,8 @@ from typing import Any, Final
 from dodaios.agent_chat import handoff_store, session_reader
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
-from dodaios.agent_chat.store_search import (
-    fold_text as _fold,
-)
-from dodaios.agent_chat.store_search import (
-    search_sessions_multi as _search_sessions_multi,
-)
+from dodaios.agent_chat.store_search import fold_text as _fold
+from dodaios.agent_chat.store_search import search_sessions_multi as _search_sessions_multi
 
 log = logging.getLogger(__name__)
 

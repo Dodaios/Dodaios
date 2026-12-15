@@ -1042,7 +1042,6 @@
     "skills_all": "All skills",
     "assistant_working": "Working",
     "assistant_new": "New in the conversation",
-    "assistant_new_short": "New",
     "assistant_panel_show": "Show the assistant's panel",
     "assistant_panel_hide": "Hide the assistant's panel",
     "terminals": "Terminals",
@@ -11334,12 +11333,7 @@
       "plan": "Plan ready",
       "plan_hint": "A plan waits for your decision",
       "access": "Needs access",
-      "access_hint": "Waiting for a sign-in or a key from you",
-      "failed": "Failed",
-      "failed_hint": "The last turn ended in an error",
-      "waiting": "Waiting",
-      "waiting_hint": "Waiting for background tasks or a long command",
-      "unseen": "New"
+      "access_hint": "Waiting for a sign-in or a key from you"
     },
     "using_tool": "Using {tool}",
     "stopped_before_answer": "Stopped before it answered",

@@ -7,13 +7,13 @@ import { FONT_DEFAULT } from "@/components/agentic/paneFont";
 import { storePaneStyle, storedPaneStyle, type PaneStyle } from "@/components/agentic/terminalThemes";
 import { IdeSidePanelFrame } from "@/components/agentic/sidePanel/IdeSidePanel";
 import { isBalancedWorkspace } from "@/components/agentic/workspaceDocking";
+import { WorkspaceGridSkeleton } from "@/components/agentic/WorkspaceGridSkeleton";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import type { CloseTarget } from "@/components/agentic/CloseAgentDialog";
 import { leaderPassthrough, PANE_COMMAND_EVENT, PANE_INPUT_EVENT, type IdeHotkeyAction, type PaneCommand, type PaneCommandDetail, type PaneInputDetail } from "@/components/agentic/ideHotkeys";
 import { appChord } from "@/store/appChordSettings";
 import { computersApi } from "@/lib/computersApi";
 import { KEEP_CHECKOUT, prepareGit, type GitPlan } from "@/lib/gitApi";
-import { SplitRightIcon, SplitBelowIcon, SplitLeftIcon, SplitAboveIcon } from "@/components/agentic/splitIcons";
 import type { PaneSplitDirection } from "@/components/agentic/WorkspaceTerminalHeader";
 import { cn } from "@/lib/utils";
 import { BrandedSelect } from "@/components/ui/select";
@@ -36,6 +36,9 @@ import {
   type AgentStatus, type IdeProject, type IdeState, type SessionState, type TerminalState,
 } from "@/lib/agenticIdeApi";
 import { reportIdeView } from "@/lib/ideViewApi";
+import {
+  APPEARANCE_KEY, EMPTY_WORKSPACES, SPLIT_DIRECTIONS, isSplitDirection, keepUnchanged, storeSplitDirection, storedSplitDirection, withOpenCards, workspaceRunsOn, type PendingFront,
+} from "./agenticIdeViewState";
 
 // Heavy terminal, editor, voice, and modal subtrees load on demand so opening
 // the IDE in thread mode never parses xterm.js, Monaco chrome, FolderPicker,
@@ -77,39 +80,6 @@ const RunOnPicker = lazy(() =>
   import("@/components/agentic/RunOnPicker").then((m) => ({ default: m.RunOnPicker })),
 );
 
-const APPEARANCE_KEY = "jarvis.agenticIde.terminalAppearance";
-const SPLIT_DIRECTION_KEY = "jarvis.agenticIde.splitDirection";
-const EMPTY_WORKSPACES: NonNullable<IdeState["workspaces"]> = [];
-
-/** Each direction's words are locale keys (`ide_view.split_<key>…`), translated where rendered. */
-const SPLIT_DIRECTIONS: { id: PaneSplitDirection; key: string; Icon: typeof SplitRightIcon }[] = [
-  { id: "right", key: "right", Icon: SplitRightIcon },
-  { id: "down", key: "down", Icon: SplitBelowIcon },
-  { id: "left", key: "left", Icon: SplitLeftIcon },
-  { id: "above", key: "up", Icon: SplitAboveIcon },
-];
-
-const isSplitDirection = (value: unknown): value is PaneSplitDirection =>
-  SPLIT_DIRECTIONS.some((item) => item.id === value);
-
-/** The computer every pane of a workspace runs on, or null when it runs here (or mixed). */
-function workspaceRunsOn(terminals: readonly TerminalState[]): string | null {
-  const places = new Set(terminals.map((terminal) => terminal.computer_id || ""));
-  const [only] = [...places];
-  return places.size === 1 && only ? only : null;
-}
-
-/** The direction last picked in the dialog; storage may be blocked, so never throw. */
-function storedSplitDirection(): PaneSplitDirection {
-  try {
-    const stored = localStorage.getItem(SPLIT_DIRECTION_KEY);
-    return isSplitDirection(stored) ? stored : "right";
-  } catch { return "right"; }
-}
-function storeSplitDirection(direction: PaneSplitDirection): void {
-  try { localStorage.setItem(SPLIT_DIRECTION_KEY, direction); } catch { /* a convenience only */ }
-}
-
 export interface AgenticIdeViewProps { onScreen?: boolean }
 
 /** Project and workspace navigation is shared with Sidebar; PTY tiles stay mounted by stable session ID. */
@@ -147,7 +117,10 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   // and keeps a narrowed tile. Its panes leave the stage so they neither paint
   // nor size their agents to a strip nobody is reading.
   const panelCoversGrid = useIdeSidePanelStore((state) => state.open && state.maximized);
+  // `state` is only ever what the server said. A switch it has not confirmed
+  // yet lives in `front`, so a guess is never mistaken for the server's word.
   const [state, setState] = useState<IdeState | null>(null);
+  const [front, setFront] = useState<PendingFront | null>(null);
   const [projects, setProjects] = useState<IdeProject[]>([]);
   const [agents, setAgents] = useState<AgentStatus[]>([]);
   const [projectDialog, setProjectDialog] = useState(false);
@@ -195,7 +168,23 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const activationRunning = useRef(false);
   const pendingActivation = useRef<string | null>(null);
   const gridMutations = useRef(0);
-  const session = state?.session ?? null;
+  // The grid on screen was changed while its switch was unconfirmed: the
+  // server's answer to the switch may predate that change, so read again after.
+  const changedDuringSwitch = useRef(false);
+  // Every open workspace's grid as this window last saw it: a switch back to
+  // one shows it at once, and the server's answer only corrects it.
+  const knownSessions = useRef(new Map<string, SessionState>());
+  // A pane asked for in a workspace that is still coming to the front.
+  const pendingPane = useRef<{ workspaceId: string; pane: string } | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  // The workspace on screen: the one being switched to, else the server's front.
+  // Null while a skeleton stands in for a workspace this window never showed.
+  const session = front ? front.session : state?.session ?? null;
+  // What the grid renders. During a skeleton it keeps the previous workspace,
+  // hidden and parked, so its warm panes survive the switch.
+  const gridSession = front?.session ?? state?.session ?? null;
+  const skeleton = front !== null && front.session === null;
   const codingAgents = agents.filter((agent) => agent.kind !== "shell" && agent.accepts_prompts !== false);
   const installed = codingAgents.filter((agent) => agent.installed);
   // On a connected computer the CLI has to be installed THERE, not here: the
@@ -293,13 +282,10 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     }
   }, [publishProjects]);
 
-  useEffect(() => {
-    void refresh(refreshRequest ? "requested" : "poll").catch((error) => pushToast("error", (error as Error).message));
-  }, [refreshRequest, refresh, pushToast]);
-
   const beginGridMutation = useCallback(() => {
     gridMutations.current += 1;
     ++refreshEpoch.current;
+    if (activationRunning.current) changedDuringSwitch.current = true;
   }, []);
   const endGridMutation = useCallback(() => {
     gridMutations.current = Math.max(0, gridMutations.current - 1);
@@ -311,36 +297,47 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message));
   }, [pushToast]);
 
-  // While this view is on screen it reads the project list itself; the sidebar reads it otherwise.
+  // Remember each grid the server shows, and forget workspaces that closed: a
+  // closed one comes back through a restore, never from a stale copy.
+  const serverSession = state?.session ?? null;
   useEffect(() => {
-    useIdeProjectsStore.getState().setViewLive(onScreen);
-    return () => useIdeProjectsStore.getState().setViewLive(false);
-  }, [onScreen]);
+    if (serverSession) knownSessions.current.set(serverSession.id, serverSession);
+  }, [serverSession]);
+  const openWorkspaceCards = state?.workspaces;
+  useEffect(() => {
+    if (!openWorkspaceCards) return;
+    const open = new Set(openWorkspaceCards.map((workspace) => workspace.id));
+    if (serverSession) open.add(serverSession.id);
+    for (const id of knownSessions.current.keys()) if (!open.has(id)) knownSessions.current.delete(id);
+  }, [openWorkspaceCards, serverSession]);
 
+  // The side panel follows the workspace on screen, a skeleton's included. Set
+  // only when it changes: every subscriber of the panel wakes on each call.
+  const shownId = front?.id ?? session?.id ?? "";
+  const shownName = session ? session.name ?? session.project.name : front?.name ?? "";
+  const shownFolder = session?.folder ?? front?.folder ?? "";
   useEffect(() => {
-    if (!onScreen) return;
-    const poll = () => {
-      if (isWindowPaused() || document.hidden) return;
-      void refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    };
-    poll();
-    const timer = window.setInterval(poll, 4000);
-    const unsub = subscribeWindowActivity(poll);
-    return () => {
-      window.clearInterval(timer);
-      unsub();
-    };
-  }, [onScreen, refresh]);
-
+    setWorkspace(shownId ? { id: shownId, name: shownName, path: shownFolder } : null);
+  }, [shownId, shownName, shownFolder, setWorkspace]);
+  const frontId = front?.id ?? null;
   useEffect(() => {
-    setWorkspace(session ? { id: session.id, name: session.name ?? session.project.name, path: session.folder } : null);
-    setWorkspaces((state?.workspaces ?? []).map((workspace) => ({ id: workspace.id, name: workspace.name, folder: workspace.folder, active: workspace.active })));
-    if (session && !session.terminals.some((terminal) => terminal.name === selected)) {
+    setWorkspaces((state?.workspaces ?? []).map((workspace) => ({ id: workspace.id, name: workspace.name, folder: workspace.folder,
+      active: frontId ? workspace.id === frontId : workspace.active })));
+  }, [state?.workspaces, frontId, setWorkspaces]);
+  useEffect(() => {
+    if (!session) return;
+    // A pane jumped to from the agents list or by voice, once its workspace is on screen.
+    const asked = pendingPane.current?.workspaceId === session.id ? pendingPane.current.pane : null;
+    if (asked !== null) {
+      pendingPane.current = null;
+      if (session.terminals.some((terminal) => terminal.name === asked)) { setSelected(asked); return; }
+    }
+    if (!session.terminals.some((terminal) => terminal.name === selected)) {
       // The pane the workspace was left on, when it still exists; else the first.
       const focused = session.terminals.find((terminal) => terminal.name === session.focused);
       setSelected(focused?.name ?? session.terminals[0]?.name ?? "");
     }
-  }, [session, state?.workspaces, selected, setWorkspace, setWorkspaces]);
+  }, [session, selected]);
 
   // Report the selected pane: it is the voice/prompt target, and the backend
   // saves it with the workspace so a reopened app restores the focus.
@@ -354,27 +351,61 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     void reportIdeView(threads ? "chat" : "grid", onScreen)
       .catch((error) => console.warn("Agentic IDE view report failed:", error));
   }, [onScreen, threads]);
+  // The backend takes this only from its front workspace, so a switch reports
+  // once the server has confirmed it; sent earlier it would be refused.
+  const confirmed = front === null;
   useEffect(() => {
-    if (!sessionId || !selected) return;
+    if (!sessionId || !selected || !confirmed) return;
     void syncAgenticIdeSurface({ workspaceId: sessionId, view: threads ? "chat" : "grid", onScreen, terminal: null, promptTarget: selected })
       .catch((error) => console.warn("Agentic IDE focus report failed:", error));
-  }, [sessionId, selected, onScreen, threads]);
+  }, [sessionId, selected, onScreen, threads, confirmed]);
 
   const run = useCallback(async (work: () => Promise<void>) => {
     ++refreshEpoch.current; // invalidate reads started before this mutation
+    if (activationRunning.current) changedDuringSwitch.current = true;
     setBusy(true);
     try { await work(); await refresh(); }
     catch (error) { pushToast("error", (error as Error).message); }
     finally { setBusy(false); }
   }, [pushToast, refresh]);
 
+  /**
+   * Put the asked workspace on the stage now, from what this window knows: its
+   * grid as last seen, else a skeleton of its panes. True when its real grid
+   * is showing, so nothing is left to wait for but the server's confirmation.
+   */
+  const showNow = useCallback((workspaceId: string): boolean => {
+    const store = useIdeProjectsStore.getState();
+    const listed = store.projects.flatMap((project) => project.workspaces).find((workspace) => workspace.id === workspaceId);
+    const current = stateRef.current;
+    // The sidebar highlights the row the stage shows, not the one the server last confirmed.
+    if (store.loaded && store.activeWorkspaceId !== workspaceId) publishProjects(store.projects, workspaceId);
+    if (current?.session?.id === workspaceId) { setFront(null); return true; }
+    const card = current?.workspaces?.find((workspace) => workspace.id === workspaceId);
+    const known = listed?.status === "closed" ? undefined : knownSessions.current.get(workspaceId);
+    setFront({
+      id: workspaceId,
+      name: known ? known.name ?? known.project.name : listed?.name ?? card?.name ?? "",
+      folder: known?.folder ?? listed?.folder ?? card?.folder ?? "",
+      panes: known?.terminals.length ?? listed?.terminals ?? card?.terminals ?? 1,
+      session: known ?? null,
+    });
+    return Boolean(known);
+  }, [publishProjects]);
+
   const activateFromTree = useCallback(async (workspaceId: string) => {
+    // Nothing on screen waits for the server: the stage changes in this frame
+    // and the server's answer reconciles it. Reads started before the click
+    // describe the workspace being left, so they are void.
+    ++refreshEpoch.current;
+    const shown = showNow(workspaceId);
     pendingActivation.current = workspaceId;
-    useIdeProjectsStore.getState().setPendingWorkspaceId(workspaceId);
+    // The sidebar's spinner says a workspace is still on its way; a grid that
+    // is already on screen has nothing left to say.
+    useIdeProjectsStore.getState().setPendingWorkspaceId(shown ? null : workspaceId);
     if (activationRunning.current) return;
     activationRunning.current = true;
-    ++refreshEpoch.current;
-    let lockedBusy = false;
+    changedDuringSwitch.current = false;
     let lastAttempt = workspaceId;
     try {
       while (pendingActivation.current) {
@@ -383,24 +414,25 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
         pendingActivation.current = null;
         const target = useIdeProjectsStore.getState().projects.flatMap((project) => project.workspaces).find((workspace) => workspace.id === targetId);
         const restoring = target?.status === "closed";
-        if (restoring && !lockedBusy) {
-          lockedBusy = true;
-          setBusy(true);
-        }
         try {
           const next = restoring ? await restoreIdeWorkspace(targetId) : await activateWorkspace(targetId);
           // A newer click is waiting: finish the switch in order, but never
           // paint the superseded workspace or publish it as current context.
           if (pendingActivation.current) continue;
-          const epoch = ++refreshEpoch.current;
-          setState(next);
-          publishProjects(useIdeProjectsStore.getState().projects, next.active_id);
-          // `next` already carries the active IdeState; only sync the project
-          // tree instead of re-fetching IdeState and re-rendering the grid twice.
-          const listing = await fetchIdeProjects();
-          if (epoch === refreshEpoch.current && !pendingActivation.current && listing.active_workspace_id === next.active_id) {
-            setProjects(listing.projects);
-            publishProjects(listing.projects, listing.active_workspace_id);
+          ++refreshEpoch.current;
+          // The answer carries the whole state: the grid, and every open
+          // workspace's card for the sidebar. No second read is needed.
+          lastStateSnapshot.current = JSON.stringify(next);
+          const known = next.session ? knownSessions.current.get(next.session.id) : undefined;
+          // A change made on the shown grid meanwhile is newer than this answer.
+          const answer = changedDuringSwitch.current && known && next.session ? { ...next, session: known } : next;
+          setState((current) => keepUnchanged(current, answer, known));
+          setFront(null);
+          const store = useIdeProjectsStore.getState();
+          if (store.loaded) {
+            const listed = withOpenCards(store.projects, next.workspaces ?? []);
+            setProjects(listed);
+            if (listed !== store.projects || store.activeWorkspaceId !== next.active_id) publishProjects(listed, next.active_id);
           }
         } catch (error) {
           pushToast("error", (error as Error).message);
@@ -408,22 +440,37 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
           // Reconcile before clearing the pending marker; refresh's guards
           // discard this snapshot if another workspace click arrives meanwhile.
           if (!pendingActivation.current) {
+            // The sidebar shows this window's guess: republish the server's
+            // list even when it equals the last one read.
+            lastProjectsSnapshot.current = "";
             try { await refresh("recovery"); }
             catch (refreshError) { pushToast("error", (refreshError as Error).message); }
+            if (!pendingActivation.current) setFront(null);
           }
         }
       }
     } finally {
       activationRunning.current = false;
-      if (lockedBusy) setBusy(false);
       if (useIdeProjectsStore.getState().pendingWorkspaceId === lastAttempt) useIdeProjectsStore.getState().setPendingWorkspaceId(null);
+      // Its own read after the change stood down while the switch ran.
+      if (changedDuringSwitch.current) {
+        changedDuringSwitch.current = false;
+        void refresh().catch((error) => pushToast("error", (error as Error).message));
+      }
     }
-  }, [publishProjects, pushToast, refresh]);
+  }, [publishProjects, pushToast, refresh, showNow]);
 
+  // Declared before the reads below on purpose: when a click brings this view
+  // on screen and switches in one go, the switch starts first and the on-screen
+  // read stands down instead of fetching a grid the switch replaces at once.
   useEffect(() => {
+    if (!action || handledAction.current === action.nonce) return;
     // An action asked for before this view had read its projects waits for them
-    // (the sidebar can ask from any page, and the view then loads for it).
-    if (state === null || !action || handledAction.current === action.nonce) return;
+    // (the sidebar can ask from any page, and the view then loads for it). A
+    // switch only needs to know whether the workspace is open, which the
+    // sidebar's list already says, and its answer carries the whole state.
+    const switchNow = action.kind === "activate-workspace" && useIdeProjectsStore.getState().loaded;
+    if (state === null && !switchNow) return;
     handledAction.current = action.nonce;
     if (action.kind === "connect-project") { setProjectDialog(true); return; }
     if (action.kind === "workspace-options") { if (action.workspaceId === session?.id) setOptionsOpen(true); return; }
@@ -449,6 +496,31 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     void activateFromTree(action.workspaceId);
   }, [action, activateFromTree, installed, projects, session?.id, state === null]);
 
+  useEffect(() => {
+    void refresh(refreshRequest ? "requested" : "poll").catch((error) => pushToast("error", (error as Error).message));
+  }, [refreshRequest, refresh, pushToast]);
+
+  // While this view is on screen it reads the project list itself; the sidebar reads it otherwise.
+  useEffect(() => {
+    useIdeProjectsStore.getState().setViewLive(onScreen);
+    return () => useIdeProjectsStore.getState().setViewLive(false);
+  }, [onScreen]);
+
+  useEffect(() => {
+    if (!onScreen) return;
+    const poll = () => {
+      if (isWindowPaused() || document.hidden) return;
+      void refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
+    };
+    poll();
+    const timer = window.setInterval(poll, 4000);
+    const unsub = subscribeWindowActivity(poll);
+    return () => {
+      window.clearInterval(timer);
+      unsub();
+    };
+  }, [onScreen, refresh]);
+
   const connect = async (projectPath: string, projectName?: string) => {
     if (!projectPath) throw new Error(t("ide_view.choose_folder"));
     const project = await openProject(projectPath, projectName);
@@ -467,10 +539,14 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const createWorkspace = () => void run(async () => {
     if (!workspaceProject || workspaceAgents.length === 0 || workspaceAgents.some((agent) => !agent)) throw new Error(t("ide_view.choose_agent_every"));
     storeRunOn(workspaceProject.id, workspaceComputer);
-    // "Automatic" settles on one machine now, by the shares set under Settings, Computers.
-    const runsOn = workspaceComputer === RUN_ON_AUTO ? await computersApi.pickPlacement({ agents: workspaceAgents }) : workspaceComputer;
-    // Git first: a new branch or worktree decides WHICH folder the agents start in.
-    const prepared = workspaceGit.mode === "current" ? null : await prepareGit(workspaceProject.path, workspaceGit);
+    // Both before the workspace opens, and side by side: neither answer depends
+    // on the other. "Automatic" settles on one machine now, by the shares set
+    // under Settings, Computers; a new branch or worktree decides WHICH folder
+    // the agents start in (the worktree is made here, also for another computer).
+    const [runsOn, prepared] = await Promise.all([
+      workspaceComputer === RUN_ON_AUTO ? computersApi.pickPlacement({ agents: workspaceAgents }) : workspaceComputer,
+      workspaceGit.mode === "current" ? null : prepareGit(workspaceProject.path, workspaceGit),
+    ]);
     const ownCheckout = workspaceGit.mode === "new_worktree" || workspaceGit.mode === "open_worktree";
     const next = await startIdeSession(prepared?.folder ?? workspaceProject.path, workspaceAgents.map((agent) => ({ agent })), {
       projectId: workspaceProject.id, name: workspaceName.trim() || (ownCheckout && prepared?.branch ? prepared.branch : undefined),
@@ -551,9 +627,16 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     if (currentId) setCloseRequest({ kind: "terminal", terminal, workspaceId: currentId });
   }, []);
   const handleGridChanged = useCallback((next: SessionState) => {
+    // A grid shown ahead of the server's confirmation can already be changed.
+    knownSessions.current.set(next.id, next);
+    setFront((current) => current?.session?.id === next.id ? { ...current, session: next } : current);
     setState((current) => current?.session?.id === next.id ? { ...current, session: next } : current);
   }, []);
-  const workspaceList = state?.workspaces ?? EMPTY_WORKSPACES;
+  // The grid reads only who the other workspaces are (a pane can move to one).
+  // Their cards also carry activity and the front flag, which change on every
+  // switch and poll; handing those over would re-render every pane each time.
+  const workspaceChoicesKey = JSON.stringify((state?.workspaces ?? EMPTY_WORKSPACES).map(({ id, name, folder }) => ({ id, name, folder })));
+  const workspaceList = useMemo(() => JSON.parse(workspaceChoicesKey) as { id: string; name: string; folder: string }[], [workspaceChoicesKey]);
   const workspaceIds = useMemo(() => state?.workspaces?.map((workspace) => workspace.id), [state?.workspaces]);
   const confirmClose = () => void run(async () => {
     const request = closeRequest;
@@ -596,10 +679,13 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const pickerAnchorKey = session?.terminals.find((terminal) => terminal.name === splitAnchor)?.key;
   const effectiveDirection = pickerAnchorKey ? splitDirection : null;
   const closeVoice = () => { setVoiceOpen(false); storeVoiceBubbleOpen(false); };
-  const jumpToPane = (workspaceId: string, pane: string) => void run(async () => {
-    if (workspaceId !== session?.id) setState(await activateWorkspace(workspaceId));
-    setSelected(pane);
-  });
+  // The same switch as a click in the sidebar; the pane is selected as soon as
+  // its workspace is on screen.
+  const jumpToPane = (workspaceId: string, pane: string) => {
+    if (workspaceId === session?.id) { setSelected(pane); return; }
+    pendingPane.current = { workspaceId, pane };
+    void activateFromTree(workspaceId);
+  };
   useEffect(() => {
     if (!paneRequest || handledPaneRequest.current === paneRequest.nonce) return;
     handledPaneRequest.current = paneRequest.nonce;
@@ -734,14 +820,20 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       {/* The grid stays mounted behind the threads once visited: its terminals
           keep running and come back exactly as they were when the layout switches back. */}
       <div hidden={threads} className="h-full min-h-0">
-      {gridMounted && (state === null ? (
+      {/* A workspace this window has not seen yet holds its place at once;
+          the grid underneath stays mounted, hidden and parked, so the warm
+          panes of the workspace being left survive the switch. */}
+      {gridMounted && front && skeleton && <WorkspaceGridSkeleton workspaceId={front.id} name={front.name} panes={front.panes} />}
+      {gridMounted && (gridSession ? (
+        <div hidden={skeleton} className="h-full min-h-0">
+          <Suspense fallback={null}>
+            <RetainedWorkspaceGrid session={gridSession} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid && !skeleton} workspaceIds={workspaceIds} onChanged={handleGridChanged}
+              onAdd={openAgentPicker} onClose={closeAgent} onSelect={setSelected} selected={selected} fontSize={fontSize} appearance={appearance} disabled={busy}
+              onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={workspaceList} />
+          </Suspense>
+        </div>
+      ) : skeleton ? null : state === null ? (
         <div data-testid="agentic-ide-loading" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}</div>
-      ) : session ? (
-        <Suspense fallback={null}>
-          <RetainedWorkspaceGrid session={session} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid} workspaceIds={workspaceIds} onChanged={handleGridChanged}
-            onAdd={openAgentPicker} onClose={closeAgent} onSelect={setSelected} selected={selected} fontSize={fontSize} appearance={appearance} disabled={busy}
-            onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={workspaceList} />
-        </Suspense>
       ) : <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
         <h1 className="text-lg font-medium">{projects.some((project) => !project.scratch && !project.archived) ? t("ide_view.choose_workspace") : t("ide_threads.connect_a_project")}</h1>

@@ -3,9 +3,25 @@ import { WorkspaceTerminalGrid } from "./WorkspaceTerminalGrid";
 
 type GridProps = ComponentProps<typeof WorkspaceTerminalGrid>;
 
-// Bound retained renderers and scrollback. A larger active workspace is always
-// allowed, but then keeps no background workspace alive.
-const MAX_WARM_PANES = 12;
+/*
+ * How much stays mounted behind the workspace on screen.
+ *
+ * A workspace that is let go comes back the slow way: every pane builds a new
+ * terminal, opens a new socket and parses its whole scrollback replay behind a
+ * curtain before it shows — 2-4 s for a grid of eight or sixteen panes
+ * (measured in headless Chromium, 2026-12-15). The bound used to be twelve
+ * panes, which let go of EVERY workspace of eight panes or more the moment
+ * another one was opened, so going back to the workspace just left always took
+ * that path.
+ *
+ * Three workspaces of up to sixteen panes each now stay warm. A hidden pane
+ * costs its xterm buffer, which its scrollback limit bounds, an open socket,
+ * and one coalesced parse of its agent's output per OFFSCREEN_MAX_HOLD_MS
+ * (./offscreenBuffer). It does not keep a GPU context a pane on screen needs:
+ * those go to the panes being looked at first (./terminalRenderer). A larger
+ * active workspace is always allowed, and keeps fewer background ones alive.
+ */
+const MAX_WARM_PANES = 48;
 const MAX_WARM_WORKSPACES = 3;
 
 type Props = GridProps & {

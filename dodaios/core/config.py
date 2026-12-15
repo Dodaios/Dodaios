@@ -2606,6 +2606,18 @@ class AgenticIdeConfig(BaseModel):
         ),
     )
 
+    follow_main_restart_gap_minutes: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=1440.0,
+        description=(
+            "With follow_main on: how long the app runs at least before it restarts "
+            "itself for new Python code. Merges that land meanwhile are fetched and "
+            "their frontend is built as always; one restart then loads them all. "
+            "0 restarts as soon as nothing would be lost."
+        ),
+    )
+
     pane_notifications: bool = Field(
         default=True,
         description=(
@@ -2794,6 +2806,9 @@ class BriefsConfig(BaseModel):
     acceptance: bool = True
     #: Keep every order and its outcome in ``briefs.db``.
     record: bool = True
+    #: Name the field of work of a request and give the agent that field's terms
+    #: for what the person described in everyday words (``briefs/field_terms.py``).
+    field_terms: bool = True
 
 
 class JarvisConfig(BaseModel):

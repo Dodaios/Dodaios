@@ -25,7 +25,11 @@ import { installSelectAllScope } from "./lib/selectAllScope";
 import { installExternalLinkGuard } from "./lib/externalLinkGuard";
 import { hideAllNativeBrowserSurfaces } from "./lib/electronBrowser";
 import { isWindowPaused } from "./lib/windowActivity";
+import { installBootRequestGate } from "./lib/bootRequestGate";
 import "./index.css";
+
+// Before anything asks: first-screen reads go first, repeats are sent once.
+installBootRequestGate();
 
 // Eagerly attach unified window-activity listeners so `html[data-window-paused="true"]`
 // pauses CSS animations in every window (including solo and fullscreen views).

@@ -1042,7 +1042,6 @@
     "skills_all": "全部技能",
     "assistant_working": "工作中",
     "assistant_new": "对话有新内容",
-    "assistant_new_short": "新",
     "assistant_panel_show": "显示助手面板",
     "assistant_panel_hide": "隐藏助手面板",
     "terminals": "终端",
@@ -11334,12 +11333,7 @@
       "plan": "计划就绪",
       "plan_hint": "有一份计划等待你的决定",
       "access": "需要授权",
-      "access_hint": "正在等待你登录或提供密钥",
-      "failed": "失败",
-      "failed_hint": "上一轮以错误结束",
-      "waiting": "等待中",
-      "waiting_hint": "正在等待后台任务或耗时命令",
-      "unseen": "新"
+      "access_hint": "正在等待你登录或提供密钥"
     },
     "using_tool": "正在使用 {tool}",
     "stopped_before_answer": "在回答前已停止",

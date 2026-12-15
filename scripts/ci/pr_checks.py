@@ -97,22 +97,34 @@ def _belongs(run: dict, repo: str, number: int, head: str) -> bool:
 
 def _workflows(
     read: Read, root: str, repo: str, number: int, head: str, shas: set[str]
-) -> tuple[dict[str, dict], set[int]]:
+) -> tuple[dict[str, dict], set[int], dict[int, dict]]:
     latest: dict[str, dict] = {}
     superseded: set[int] = set()
+    supplemental: dict[int, dict] = {}
     for sha in shas:
         for run in _pages(read, f"{root}/actions/runs?head_sha={sha}", "workflow_runs"):
-            if run["head_sha"] != sha or not _belongs(run, repo, number, head):
+            if run["head_sha"] != sha:
+                continue
+            if (
+                sha == head
+                and run["event"] == "workflow_dispatch"
+                and run["path"] == CI
+                and (run.get("head_repository") or {}).get("full_name", "").lower() == repo.lower()
+            ):
+                supplemental[run["check_suite_id"]] = run
+            if not _belongs(run, repo, number, head):
                 continue
             path = run["path"]
             if path in latest:
                 run, old = sorted((run, latest[path]), key=lambda r: r["id"], reverse=True)
                 superseded.add(old["check_suite_id"])
             latest[path] = run
-    return latest, superseded
+    return latest, superseded, supplemental
 
 
-def _contexts(read: Read, root: str, shas: set[str], superseded: set[int]) -> list[dict]:
+def _contexts(
+    read: Read, root: str, shas: set[str], superseded: set[int], supplemental: set[int]
+) -> list[dict]:
     contexts = []
     for sha in shas:
         prefix = f"{root}/commits/{sha}"
@@ -120,8 +132,23 @@ def _contexts(read: Read, root: str, shas: set[str], superseded: set[int]) -> li
         for check in _pages(read, f"{prefix}/check-runs?filter=latest", "check_runs"):
             if check["head_sha"] != sha:
                 raise Unverified("GitHub returned checks for a different revision")
-            if check["check_suite"]["id"] not in superseded:
-                contexts.append(check)
+            suite = check["check_suite"]["id"]
+            if suite in superseded:
+                continue
+            # A manual platform matrix shares the commit, but cannot supply
+            # PR evidence. Dependency review only runs on pull_request.
+            if (
+                suite in supplemental
+                and check["app"]["slug"] == "github-actions"
+                and check["status"] == "completed"
+            ):
+                if check["conclusion"] == "success":
+                    continue
+                if check["conclusion"] == "skipped" and check["name"] not in CORE - {
+                    "dependency review"
+                }:
+                    continue
+            contexts.append(check)
         for status in _pages(read, f"{prefix}/status", "statuses"):
             state = status["state"]
             contexts.append(
@@ -230,19 +257,26 @@ def inspect_pr(
         if not merge or pr["mergeable"] is not True:
             return Result("pending", "GitHub is computing the test merge")
         shas = {head, merge}
-        runs, old = _workflows(read, root, repo, number, head, shas)
+        runs, old, supplemental = _workflows(read, root, repo, number, head, shas)
         # Keep the long-running phase cheap. A workflow run registers before
         # its final gate job. No handoff can occur while it is active.
         active = [p for p, r in runs.items() if r["status"] != "completed"]
         if active:
             return Result("pending", "GitHub running: " + ", ".join(sorted(active)))
-        contexts = _contexts(read, root, shas, old)
+        # A dispatch registers skipped PR-only jobs before its matrix finishes.
+        # Wait for the workflow itself even if no job has registered yet.
+        for run in supplemental.values():
+            if run["status"] == "completed" and run["conclusion"] != "success":
+                return Result("failed", f"Supplemental CI {run['id']} ({run['conclusion']})")
+        contexts = _contexts(read, root, shas, old, set(supplemental))
         files = _pages(read, f"{endpoint}/files")
         if len(files) != pr["changed_files"]:
             raise Unverified("GitHub did not return every changed path")
         result = _evaluate(runs, contexts, _expected(files), set(required), number, head)
         if result.state != "green":
             return result
+        if any(run["status"] != "completed" for run in supplemental.values()):
+            return Result("pending", "Supplemental CI is running")
         # A PR's base.sha can lag behind the actual branch tip. Read the
         # live ref and fence the observation against a concurrent push.
         base = _read(read, f"{root}/git/ref/heads/main")["object"]["sha"]

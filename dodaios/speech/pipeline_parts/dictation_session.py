@@ -88,6 +88,11 @@ class DictationSessionMixin(_HostBase):
             and getattr(self, "_dictation_capture_phase", None) == "recording",
         )
         take.warm()
+        # Kept for the next start (recent_use). Not awaited: the write is the
+        # worker's business and ``note`` reports its own failure.
+        from dodaios.dictation import recent_use
+
+        asyncio.get_running_loop().run_in_executor(None, recent_use.note, self._dictation_use_dir())
 
     async def _drain_dictation(
         self, source: _ChunkSource, take: Take, audio_quality: AudioQualityAccumulator

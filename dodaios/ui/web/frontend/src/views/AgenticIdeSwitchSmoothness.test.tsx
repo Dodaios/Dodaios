@@ -191,8 +191,10 @@ describe("AgenticIdeView switch smoothness", () => {
 
     act(() => useIdeProjectsStore.getState().activateWorkspace("B"));
     await waitFor(() => expect(api.activateWorkspace).toHaveBeenCalledWith("B"));
-    // Switching between open workspaces does not disable the active grid.
-    expect(screen.getByTestId("live-grid-A").dataset.disabled).toBe("false");
+    // B is on stage at once, as a skeleton: this window never showed its panes.
+    // A stays mounted behind it, parked off stage rather than left on screen.
+    expect(screen.getByTestId("workspace-grid-skeleton").dataset.workspaceId).toBe("B");
+    expect(screen.getByTestId("live-grid-A").closest("[hidden]")).not.toBeNull();
 
     await act(async () => {
       resolveSwitch(stateFor("B"));

@@ -87,6 +87,7 @@ from dodaios.ui.web.agent_chat_routes.common import (  # noqa: E402,F401
     HIDDEN_SURFACES,
     SURFACE_NAMES,
     _health_cache,
+    _health_seeded,
     _service_from_state,
     log,
 )
