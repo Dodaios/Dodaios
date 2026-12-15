@@ -29,7 +29,7 @@ export class OutgoingRingback {
     if (this.started) return;
     this.started = true;
     this.timer = window.setTimeout(() => {
-      void this.buffer.then(buffer => { if (buffer) void this.play(buffer); });
+      void this.buffer.then(buffer => { if (buffer) void this.play(buffer, true); });
     }, 250);
   }
 
@@ -46,11 +46,16 @@ export class OutgoingRingback {
     }
   }
 
-  private async play(buffer: AudioBuffer): Promise<void> {
+  private async play(buffer: AudioBuffer, first = false): Promise<void> {
     if (this.abort.signal.aborted) return;
     try {
-      const effects = await fetch("/api/settings/sound-effects", { signal: this.abort.signal });
-      if (!effects.ok || (await effects.json()).enabled !== true || this.abort.signal.aborted) return;
+      // The desktop sends a positive ringback volume only for an outgoing
+      // call with effects enabled and an unmuted speaker. Recheck changes
+      // between pulses without a second HTTP round trip before the first.
+      if (!first) {
+        const effects = await fetch("/api/settings/sound-effects", { signal: this.abort.signal });
+        if (!effects.ok || (await effects.json()).enabled !== true || this.abort.signal.aborted) return;
+      }
       const source = this.ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(this.gain);

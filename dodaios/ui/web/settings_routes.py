@@ -2732,9 +2732,7 @@ def put_approval_modes(body: ApprovalModesBody, request: Request) -> dict[str, o
 
 
 @router.get("/sound-effects")
-async def get_sound_effects(request: Request) -> dict[str, object]:
-    # Ringback needs only the live in-memory flag. Do not queue it behind
-    # unrelated blocking sync routes when a call is starting.
+def get_sound_effects(request: Request) -> dict[str, object]:
     cfg = _config(request)
     ui = getattr(cfg, "ui", None)
     return {"enabled": bool(getattr(ui, "sound_effects", True))}

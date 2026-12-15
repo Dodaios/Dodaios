@@ -228,7 +228,7 @@ async def _handoff_deadline(timeout_s: float | None, cfg: Any) -> AsyncIterator[
         async def extend() -> None:
             try:
                 budget = await run_startup_io(realtime_handshake_budget_s, cfg)
-            except Exception:  # noqa: BLE001 - retain the normal timeout if discovery fails
+            except Exception:  # broad-except: a plugin's budget probe must not end a valid call
                 logging.getLogger(__name__).warning("Voice deadline probe failed", exc_info=True)
                 return
             if budget + 5.0 > 45.0 and not deadline.expired():

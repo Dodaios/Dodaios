@@ -183,6 +183,7 @@ describe("realtime audio client", () => {
     await vi.waitFor(() => expect(ctx.createBufferSource).toHaveBeenCalledTimes(1));
     const pulse = ctx.createBufferSource.mock.results[0].value;
     expect(pulse.start).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(1); // The recording only. The host already checked effects.
     const [micGate] = ctx.createMediaStreamSource.mock.results[0].value.connect.mock.calls[0];
     expect(micGate).toBe(ctx.createGain.mock.results[0].value);
     expect(ctx.createGain.mock.results[0].value.gain.setValueAtTime).toHaveBeenCalledWith(0, 0);
