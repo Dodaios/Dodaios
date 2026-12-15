@@ -553,6 +553,7 @@ class Take:
         #: A single byte of a sample whose other byte has not arrived yet.
         self._half_sample = b""
         self._closed = False
+        self._previews_stopped = False
         self._cancelled = False
         self._calls = 0
         self._latency_s = 0.0
@@ -696,8 +697,14 @@ class Take:
         self._maybe_cut()
         self._update_preview()
 
+    def stop_previews(self) -> None:
+        """Drain captured audio without queuing new provisional reads."""
+        self._previews_stopped = True
+        if self._live_preview_task is not None and not self._live_preview_task.done():
+            self._live_preview_task.cancel()
+
     def _update_preview(self) -> None:
-        if self._waiting_for_local():
+        if self._previews_stopped or self._waiting_for_local():
             return
         try:
             self._maybe_read_ahead()
@@ -870,7 +877,7 @@ class Take:
     def _emit_live_partial(self, open_text: str) -> None:
         """Emit monotonic ``(committed, interim)`` to ``on_partial`` without jitter."""
         cb = self._on_partial
-        if cb is None or self._closed or self._cancelled:
+        if cb is None or self._previews_stopped or self._closed or self._cancelled:
             return
         cleaned_open = open_text.strip()
         if cleaned_open:
@@ -1235,7 +1242,7 @@ class Take:
         return (
             piece.ahead
             and self._on_partial is not None
-            and (self._closed or self._ahead is not piece)
+            and (self._previews_stopped or self._closed or self._ahead is not piece)
         )
 
     def _attempt_budget(
@@ -1417,8 +1424,7 @@ class Take:
         """Close the recording, read what is left, return the words."""
         stopped = time.perf_counter()
         self._closed = True
-        if self._live_preview_task is not None and not self._live_preview_task.done():
-            self._live_preview_task.cancel()
+        self.stop_previews()
         # A take that learns its recognizers only now has none.
         self._recognizers_known.set()
         total = self._mapper.total_samples

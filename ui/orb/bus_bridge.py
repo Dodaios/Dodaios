@@ -34,6 +34,7 @@ import random
 import re
 import sys
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from dodaios.core.events import (
@@ -332,8 +333,8 @@ class OrbBusBridge:
         # the running pipeline's config when needed; ``UiLanguageChanged``
         # overrides it live.
         self._language: str | None = language
-        self._mic_level_unsub = None  # mic_level subscription (registered in attach)
-        self._tts_recency_unsub = None  # level_tap subscription (TTS-active tracker)
+        self._mic_level_unsub: Callable[[], None] | None = None
+        self._tts_recency_unsub: Callable[[], None] | None = None
         # Monotonic time of the last TTS output level. The state label
         # (LISTENING/SPEAKING) flips to LISTENING while TTS audio is still
         # playing (continue-listening), so we gate mic routing on "is TTS
@@ -1460,7 +1461,7 @@ class OrbBusBridge:
                 self._show_listening_transcript("")
                 self._idle_after_dictation()
             return
-        if self._dictation_active and self._dictation_text_ready:
+        if self._dictation_active and (self._dictation_text_ready or self._dictation_transcribing):
             return
         text = (event.text or "").strip()
         if not self._dictation_active:
@@ -1479,9 +1480,13 @@ class OrbBusBridge:
         ``dictate_transcribing`` mode renders the orbital core instead, and
         keeps the click surface inert exactly like the recording mode does.
         """
-        if not self._dictation_active or self._dictation_text_ready or self._stale_dictation(event):
+        if (
+            not self._dictation_active or self._dictation_text_ready
+            or self._dictation_transcribing or self._stale_dictation(event, boundary=True)
+        ):
             return
         self._dictation_transcribing = True
+        self._clear_input_level()
         self._show_dictation_mode("dictate_transcribing")
 
     async def _on_dictation_completed(self, event: DictationCompleted) -> None:
@@ -2032,6 +2037,8 @@ class OrbBusBridge:
         dropped and the equalizer stood still on a visible bar."""
         from dodaios.audio import level_tap
 
+        if self._dictation_transcribing or self._dictation_text_ready:
+            return
         if (
             time.monotonic() - self._last_tts_level_t < self._TTS_OWNS_BARS_S
             or level_tap.playback_active()

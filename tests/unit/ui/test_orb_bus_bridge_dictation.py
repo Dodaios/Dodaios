@@ -235,8 +235,9 @@ async def test_a_late_partial_cannot_drag_the_bar_back_to_the_mic_look() -> None
 
     await bridge._on_dictation_transcript(DictationTranscript(text="hello", is_final=False))
 
-    assert orb.modes == []  # the working look stays put
-    assert ("transcript", "hello") in orb.calls
+    bridge._on_mic_level(0.9)
+    await bridge._on_dictation_transcribing(DictationTranscribing())
+    assert orb.calls == []  # No late words, level or duplicate reveal.
     await _quiesce(bridge)
 
 

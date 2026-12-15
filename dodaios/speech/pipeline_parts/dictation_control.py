@@ -395,6 +395,7 @@ class DictationControlMixin(_HostBase):
         self._dictation_pressed_ns = getattr(self, "_dictation_edge_ns", 0) or time.time_ns()
         self._dictation_stopped_ns = 0
         self._dictation_capture_phase = "starting"
+        self._dictation_indicator = None
         self._dictation_started_by = str(source or "api")
         self._dictation_discard_requested = False
         self._dictation_leave_no_trace = False
@@ -650,6 +651,8 @@ class DictationControlMixin(_HostBase):
         handover = getattr(self, "_dictation_handover_task", None)
         if handover is not None and not handover.done():
             return "starting"
+        if getattr(self, "_dictation_indicator", None) is not None:
+            return "transcribing"
         return getattr(self, "_dictation_capture_phase", "starting")
 
     def dictation_active(self) -> bool:
@@ -686,12 +689,14 @@ class DictationControlMixin(_HostBase):
             # stop must reach it too — returning here used to leave the
             # recording running with the stop swallowed (BUG-191).
             task = getattr(self, "_dictation_task", None)
-            if task is not None and not task.done():
-                self._dictation_stop_event.set()
-            return True
-        if self._dictation_task is None or self._dictation_task.done():
+            if task is None or task.done():
+                return True
+        elif self._dictation_task is None or self._dictation_task.done():
             return False
         self._dictation_stop_event.set()
+        if getattr(self, "_dictation_capture_phase", None) in ("starting", "recording"):
+            if not getattr(self, "_dictation_discard_requested", False):
+                self._begin_dictation_processing()
         return True
 
     def request_dictation_stop(self, *, discard: bool = False) -> bool:
@@ -720,7 +725,11 @@ class DictationControlMixin(_HostBase):
             getattr(self, "_dictation_started_by", "") or "unknown",
         )
 
+        recording = getattr(self, "_dictation_stop_event", None)
+
         def _dispatch() -> None:
+            if recording is not getattr(self, "_dictation_stop_event", None):
+                return  # A newer recording owns this lane.
             try:
                 if discard:
                     self._dictation_discard_requested = True
@@ -802,7 +811,9 @@ class DictationControlMixin(_HostBase):
                     now - up_since,
                 )
                 self._dictate_key_down = False
-                self._dictation_stop_event.set()
+                if not self._dictation_stop_event.is_set():
+                    self._dictation_stopped_ns = time.time_ns()
+                    self._dictation_stop_event.set()
                 return
             await asyncio.sleep(_pl._DICTATE_HOLD_WATCH_POLL_S)
 

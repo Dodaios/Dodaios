@@ -48,8 +48,23 @@ async def _retire(*tasks: asyncio.Task[Any] | None) -> None:
 class DictationSessionMixin(_HostBase):
     """One dictation session, its finish step and insertion."""
 
+    def _begin_dictation_processing(self) -> None:
+        """End live feedback once, independently of drain and native close."""
+        if getattr(self, "_dictation_indicator", None) is not None:
+            return
+        # The wake reader still needs its internal "starting" state until
+        # handoff, including blocks captured before a very short release.
+        _pl.mic_level.end_dictation()
+        event = _pl.DictationTranscribing(source_layer="speech.dictation")
+        self._dictation_indicator = asyncio.create_task(
+            self._publish_dictation_event(event),
+            name="dictation-indicator",
+        )
+
     def _publish_dictation_live_partial(self, committed: str, interim: str) -> None:
         """Publish a live streaming dictation update onto the EventBus."""
+        if self._dictation_stop_event.is_set():
+            return
         combined = " ".join(p for p in (committed.strip(), interim.strip()) if p).strip()
         if not combined:
             return
@@ -129,19 +144,20 @@ class DictationSessionMixin(_HostBase):
                     stamp = cutoff
             if not pcm:
                 continue
-            if first_frame:
-                first_frame = False
-                self._dictation_capture_phase = "recording"
-                self._publish_event_soon(
-                    _pl.DictationCaptureReady(source_layer="speech.dictation")
-                )
-            # Feed the live loudness meter first so the bar and
-            # composer waveform react immediately on frame 0.
-            if _pl.mic_level.has_subscribers():
-                samples = _pl.pcm_bytes_to_np(pcm)
-                if samples.size:
-                    rms = float(np.sqrt(np.mean(np.square(samples))))
-                    _pl.mic_level.publish_dictation(meter.push(rms))
+            if not cutoff:
+                if first_frame:
+                    first_frame = False
+                    self._dictation_capture_phase = "recording"
+                    self._publish_event_soon(
+                        _pl.DictationCaptureReady(source_layer="speech.dictation")
+                    )
+                # Feed the live loudness meter first so the bar and
+                # composer waveform react immediately on frame 0.
+                if _pl.mic_level.has_subscribers():
+                    samples = _pl.pcm_bytes_to_np(pcm)
+                    if samples.size:
+                        rms = float(np.sqrt(np.mean(np.square(samples))))
+                        _pl.mic_level.publish_dictation(meter.push(rms))
             audio_quality.add_chunk(
                 pcm,
                 sample_rate_hz=int(
@@ -166,6 +182,18 @@ class DictationSessionMixin(_HostBase):
         else:
             await asyncio.sleep(0)
             await asyncio.sleep(0)
+
+    def _dictation_end_reason(
+        self, done: set[asyncio.Task[Any]], stop: asyncio.Task[bool],
+        reader: asyncio.Task[None], *, hung_up: bool,
+    ) -> str:
+        if stop in done:
+            return "discard" if hung_up else "stop"
+        if hung_up:
+            return "hangup"
+        if reader in done:
+            return "input ended"
+        return f"the {self._dictation_max_s:.0f}s recording cap"
 
     async def _dictation_session(self) -> None:
         """Record one dictation, recognize it once, deliver the text.
@@ -289,18 +317,16 @@ class DictationSessionMixin(_HostBase):
                         timeout=self._dictation_max_s or None,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    hung_up = hangup_task in done or hangup_event.is_set()
-                    if getattr(self, "_dictation_discard_requested", False):
-                        # The bar's close-X: nothing read, nothing delivered.
-                        hung_up = True
-                    if stop_task in done:
-                        ended_by = "discard" if hung_up else "stop"
-                    elif hangup_task in done:
-                        ended_by = "hangup"
-                    elif drain_task in done:
-                        ended_by = "input ended"
-                    else:
-                        ended_by = f"the {self._dictation_max_s:.0f}s recording cap"
+                    hung_up = hangup_task in done or hangup_event.is_set() or getattr(
+                        self, "_dictation_discard_requested", False
+                    )
+                    ended_by = self._dictation_end_reason(
+                        done, stop_task, drain_task, hung_up=hung_up
+                    )
+                    if not hung_up:
+                        self._dictation_capture_phase = "transcribing"
+                        self._begin_dictation_processing()
+                        take.stop_previews()
                     self._note_recording_end(
                         ended_by, time.monotonic() - started_at, discarded=hung_up
                     )
@@ -330,8 +356,8 @@ class DictationSessionMixin(_HostBase):
                     )
                     capture_restart_count = _pl._capture_counter(source, "restart_count")
                 finally:
-                    self._dictation_capture_phase = "transcribing"
-                    _pl.mic_level.end_dictation()
+                    if getattr(self, "_dictation_indicator", None) is None:
+                        _pl.mic_level.end_dictation()
                     await _retire(drain_task, stop_task, hangup_task, hold_task)
 
                 # No more frames can arrive. Read the captured speech while
@@ -346,10 +372,9 @@ class DictationSessionMixin(_HostBase):
                 take.cancel()
                 result = TakeResult(duration_s=take.duration_s)
             else:
-                await self._publish_dictation_event(
-                    _pl.DictationTranscribing(source_layer="speech.dictation")
-                )
                 result = await finalizer
+                if self._dictation_indicator is not None:
+                    await self._dictation_indicator
 
             wall_clock_s = max(0.0, time.monotonic() - started_at)
             quality_metrics = audio_quality.snapshot(
@@ -460,7 +485,9 @@ class DictationSessionMixin(_HostBase):
             # while.
             take.cancel()
             self._dictation_capture_phase = "idle"
-            await _retire(finalizer, recognizers_task, speech_map)
+            indicator = getattr(self, "_dictation_indicator", None)
+            self._dictation_indicator = None
+            await _retire(finalizer, recognizers_task, speech_map, indicator)
             try:
                 self._rest_dictation_parakeet()
             except Exception:  # noqa: BLE001 — a release is tidying, never a gate
@@ -528,7 +555,7 @@ class DictationSessionMixin(_HostBase):
         # An on-device reading is worth the whole window, because it is the one
         # signal a translation cannot fake: one of them outvotes a run of cloud
         # guesses instead of waiting its turn behind them.
-        readings.extend([code] * (readings.maxlen if on_device else 1))
+        readings.extend([code] * ((readings.maxlen or 1) if on_device else 1))
 
     def _prime_dictation_language_anchor(self) -> None:
         """Seed the anchor from the stored history, once per process.
