@@ -82,7 +82,7 @@ from collections.abc import (
     Sequence,
 )
 from concurrent.futures import Executor, Future
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -1042,6 +1042,16 @@ class PaneViewer:
 
 
 @dataclass(frozen=True, slots=True)
+class _Nudge:
+    """A repaint nudge between its two halves: the pane is one row short."""
+
+    manager: Any
+    pty_id: str
+    cols: int
+    rows: int
+
+
+@dataclass(frozen=True, slots=True)
 class PendingPromptAttachmentBatch:
     """One explicitly targeted drop waiting for a spoken pane prompt."""
 
@@ -1446,6 +1456,8 @@ class Terminal:
     # must stay concurrent, or opening a workspace of a dozen agents would queue
     # every cold start behind the slowest one.
     attach_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
+    # Set by every chunk the pane's process prints (`Registry._input_line_shown`).
+    output_seen: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
     def to_dict(self, *, account_labels: Mapping[str, str | None] | None = None) -> dict[str, Any]:
         # ``account_labels``: resolved for several panes at once by the caller
@@ -1897,6 +1909,16 @@ class RestoreResult:
 #: dropped, which is also the one least likely to still have a human in front
 #: of it.
 MAX_WATCHERS = 8
+
+
+def _report_failure(what: str) -> Callable[[asyncio.Task[None]], None]:
+    """A done-callback that logs a background task's failure; nobody awaits it."""
+
+    def _check(task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            logger.opt(exception=exc).warning("Agentic IDE: {} failed", what)
+
+    return _check
 
 
 def _same_viewer(left: Any, right: Any) -> bool:
@@ -4332,6 +4354,18 @@ class Registry:
             else:
                 gate.release()
 
+    def _start_slot(self, session: Session, term: Terminal) -> AbstractAsyncContextManager[None]:
+        """The cold-start slot ``term``'s start takes — none for a plain terminal.
+
+        A shell loads no plugins or MCP servers, the burst the slots exist for,
+        and its prompt (`user@host:~$`) is no agent's input line: it held its
+        slot to the ceiling, and the panes behind one started
+        ``COLD_START_HOLD_MAX_S`` late.
+        """
+        if not is_coding_agent(term.agent):
+            return nullcontext()
+        return self._cold_start_slot(ready=lambda: self._prompt_ready_then_settle(session, term))
+
     def _hold_cold_start_slot(
         self, gate: asyncio.Semaphore, ready: Callable[[], Awaitable[bool]] | None
     ) -> None:
@@ -4377,12 +4411,37 @@ class Registry:
         still appears only once it has loaded, and loading is what the slot
         is for.
         """
+        return await self._input_line_shown(term, COLD_START_HOLD_MAX_S)
+
+    async def _input_line_shown(self, term: Terminal, timeout_s: float) -> bool:
+        """Wait, bounded, until ``term`` paints its input line.
+
+        Woken by the pane's output (``Terminal.output_seen``): polled every
+        ``READY_POLL_S``, each cold-start slot outlived the line by an eighth of
+        a second on average, once per wave of a grid that opens in waves. The
+        poll stays as a ceiling, since the status it also reads has no output.
+        """
         from . import fleet_actions
 
-        ready = await fleet_actions.wait_for_input_line(
-            session, [term.name], timeout_s=COLD_START_HOLD_MAX_S
-        )
-        return term.name in ready
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout_s)
+        wake = term.output_seen
+        while True:
+            # Cleared BEFORE looking, so output landing after the look is
+            # never missed by the wait below.
+            wake.clear()
+            if fleet_actions.input_line_visible(term):
+                return True
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(
+                    wake.wait(), timeout=min(remaining, fleet_actions.READY_POLL_S)
+                )
+            except TimeoutError:
+                # No output in that window; look again for a status change.
+                continue
 
     async def _prompt_ready_then_settle(self, session: Session, term: Terminal) -> bool:
         """Wait for the input line, then repaint a pane resized while it loaded.
@@ -4408,9 +4467,10 @@ class Registry:
             and term.pty_rows
         ):
             term.resized_while_booting = False
-            # Shielded: the slot's ceiling may cancel this wait, and a nudge
-            # cut between its two resizes leaves the PTY a row short.
-            await asyncio.shield(self._nudge_repaint(term, term.pty_cols, term.pty_rows))
+            # Not waited for: the next pane's slot has nothing to do with this
+            # one's repaint, and the nudge finishes on its own task, where the
+            # slot's ceiling cannot cut it between its two resizes.
+            self._nudge_repaint(term, term.pty_cols, term.pty_rows)
         return ready
 
     async def _acquire_agent_cold_start(self, term: Terminal) -> asyncio.Semaphore | None:
@@ -4794,8 +4854,10 @@ class Registry:
             if needs_repaint:
                 # Either the tail lost its opening frame, or its cursor moves
                 # belong to another geometry. Neither can rebuild this viewer.
-                # Ask for a fresh paint instead of hoping one arrives.
-                await self._nudge_repaint(term, cols, rows)
+                # Ask for a fresh paint instead of hoping one arrives — after
+                # the replay went out, so the repaint lands on top of it, and
+                # without waiting for the nudge to finish (see the method).
+                self._nudge_repaint(term, cols, rows)
             logger.debug("Agentic IDE: {} re-joined a running agent", term.name)
             return term
 
@@ -4942,6 +5004,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
+            term.output_seen.set()
             # Every viewer must receive the output, including secondary windows.
             for viewer in _viewers(term):
                 await viewer(text)
@@ -5110,9 +5173,7 @@ class Registry:
             agent_start_gate = await self._acquire_agent_cold_start(term)
             # One of a few starts at a time (see COLD_START_LIMIT), and the
             # slot stays taken until this pane's input line appears.
-            async with self._cold_start_slot(
-                ready=lambda: self._prompt_ready_then_settle(session, term)
-            ):
+            async with self._start_slot(session, term):
                 try:
                     identity = "pane:" + term.history_id
                     if term.stopping or self._locate(identity, session.id) != (session, term):
@@ -5204,17 +5265,32 @@ class Registry:
         # did. Everything it is about to draw is a CLI painting itself, not an
         # agent working — see the field.
         if agent_start_gate is not None:
-            from . import fleet_actions
+            self._hold_agent_start_gate(term, agent_start_gate)
+        if term.resume is None and can_resume(term.agent) and not term.computer_id:
+            # A CLI that cannot be told its session id (Codex): find out which
+            # one it just created, shortly from now. (Not on a remote pane:
+            # its history is on that computer, not in this machine's folders.)
+            self._schedule_lookup(session, term, term.cwd(session.folder), term.started_at)
+        await self._persist()
+        return term
 
+    def _hold_agent_start_gate(self, term: Terminal, gate: asyncio.Semaphore) -> None:
+        """Give this CLI/account's boot slot back once the pane's input line shows.
+
+        On a task of its own, like ``_hold_cold_start_slot``: the slot gates
+        the NEXT pane of this account, not this pane's viewer. Awaited inside
+        the attach, it kept such a resumed pane's socket silent until the CLI
+        had booted (up to ``READY_TIMEOUT_S``): no handshake, no size report,
+        and its viewer's resize read only after the agent had booted at the
+        provisional size. The ``finally`` gives the slot back whatever happens.
+        """
+        from . import fleet_actions
+
+        async def _hold() -> None:
             try:
                 # The input line, not full prompt readiness: the slot guards
                 # the shared store's boot, which is over once the line exists.
-                ready = await fleet_actions.wait_for_input_line(
-                    session,
-                    [term.name],
-                    timeout_s=fleet_actions.READY_TIMEOUT_S,
-                )
-                if term.name not in ready:
+                if not await self._input_line_shown(term, fleet_actions.READY_TIMEOUT_S):
                     # Never strand the remaining panes behind a CLI that stopped
                     # on login, trust, or an unknown future startup screen. Prompt
                     # delivery still waits independently and therefore stays safe.
@@ -5225,14 +5301,12 @@ class Registry:
                         term.display_name,
                     )
             finally:
-                agent_start_gate.release()
-        if term.resume is None and can_resume(term.agent) and not term.computer_id:
-            # A CLI that cannot be told its session id (Codex): find out which
-            # one it just created, shortly from now. (Not on a remote pane:
-            # its history is on that computer, not in this machine's folders.)
-            self._schedule_lookup(session, term, term.cwd(session.folder), term.started_at)
-        await self._persist()
-        return term
+                gate.release()
+
+        task = asyncio.get_running_loop().create_task(_hold(), name="agent-start-hold")
+        self._cold_start_holds.add(task)
+        task.add_done_callback(self._cold_start_holds.discard)
+        task.add_done_callback(_report_failure(f"{term.name}'s boot-slot hold"))
 
     def _prepare_spawn(self, term: Terminal, folder: str) -> dict[str, str] | None:
         """Everything this pane's agent needs on disk, then its environment.
@@ -5531,7 +5605,7 @@ class Registry:
                 return True
         return False
 
-    async def _nudge_repaint(self, term: Terminal, cols: int, rows: int) -> None:
+    def _nudge_repaint(self, term: Terminal, cols: int, rows: int) -> None:
         """Ask the agent in ``term`` to draw its whole interface again.
 
         A terminal protocol has no "please repaint": the drawing side decides
@@ -5549,15 +5623,63 @@ class Registry:
         could not have been repaired anyway, and that must not cost the user
         the reconnect itself.
 
-        A full-screen agent may let a nudge pass without redrawing (see
-        ``REPAINT_CONFIRM_S``), so for one the answer is checked in the
-        background and the nudge repeated — off the caller's path, because
-        the caller holds the registry lock every other pane's attach waits on.
+        **Only the shrink happens before this returns.** Awaiting the
+        ``REPAINT_NUDGE_S`` hold kept every re-join whose replay cannot stand
+        alone (any agent that has worked for a few minutes) from answering its
+        socket, and a starting grid's next pane from its slot. The restore,
+        and for a full-screen agent the check that the repaint came (see
+        ``REPAINT_CONFIRM_S``), follow on a task of their own.
         """
         clears_before = term.replay.clears
-        if not await self._resize_there_and_back(term, cols, rows):
+        nudge = self._nudge_down(term, cols, rows)
+        if nudge is None:
             return
-        self._watch_repaint(term, clears_before)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # Nothing to wait on (a synchronous caller): put the size back now.
+            # The agent may then see no change and skip the repaint, which is
+            # the most a caller without a loop can be offered.
+            self._nudge_back(term, nudge)
+            return
+        # The newest request for a pane retires the checks before it (see
+        # ``_watch_repaint``).
+        token = object()
+        self._repaint_check_by_pane[term.key] = token
+        task = loop.create_task(self._finish_repaint(term, nudge, clears_before, token))
+        self._keep_repaint_task(term, task, token)
+
+    async def _finish_repaint(
+        self, term: Terminal, nudge: _Nudge, clears_before: int, token: object
+    ) -> None:
+        """The rest of :meth:`_nudge_repaint`: put the size back, then check."""
+        try:
+            await asyncio.sleep(REPAINT_NUDGE_S)
+        except asyncio.CancelledError:
+            # The app is stopping this task, not the nudge: a pane left a row
+            # short would stay that way.
+            self._nudge_back(term, nudge)
+            raise
+        if not self._nudge_back(term, nudge):
+            return
+        if not term.replay.holds_screen:
+            # The same answer ``_watch_repaint`` gives: nothing to wait for on
+            # a line-mode CLI, and a full-screen one still loading is settled
+            # once it has booted.
+            term.resized_while_booting = True
+            return
+        await self._confirm_repaint(term, clears_before, token)
+
+    def _keep_repaint_task(self, term: Terminal, task: asyncio.Task[None], token: object) -> None:
+        """Hold ``task`` until it ends, then drop the pane's token if still its."""
+        self._repaint_checks.add(task)
+        task.add_done_callback(self._repaint_checks.discard)
+
+        def _forget(_done: asyncio.Task[None], key: str = term.key) -> None:
+            if self._repaint_check_by_pane.get(key) is token:
+                del self._repaint_check_by_pane[key]
+
+        task.add_done_callback(_forget)
 
     def _watch_repaint(self, term: Terminal, clears_before: int) -> None:
         """Check in the background that a size change was answered by a repaint.
@@ -5584,14 +5706,7 @@ class Registry:
         token = object()
         self._repaint_check_by_pane[term.key] = token
         task = loop.create_task(self._confirm_repaint(term, clears_before, token))
-        self._repaint_checks.add(task)
-        task.add_done_callback(self._repaint_checks.discard)
-
-        def _forget(_done: asyncio.Task[None], key: str = term.key) -> None:
-            if self._repaint_check_by_pane.get(key) is token:
-                del self._repaint_check_by_pane[key]
-
-        task.add_done_callback(_forget)
+        self._keep_repaint_task(term, task, token)
 
     async def _confirm_repaint(
         self, term: Terminal, clears_before: int, token: object | None = None
@@ -5645,31 +5760,47 @@ class Registry:
         the sizes agreed. The agent kept formatting for a width nobody showed:
         rows drawn over rows, word tails left behind (reported 2026-09-29).
         """
+        nudge = self._nudge_down(term, cols, rows)
+        if nudge is None:
+            return False
+        try:
+            await asyncio.sleep(REPAINT_NUDGE_S)
+        except asyncio.CancelledError:
+            # Whoever cancels this wanted the wait gone, not a pane a row short.
+            self._nudge_back(term, nudge)
+            raise
+        return self._nudge_back(term, nudge)
+
+    def _nudge_down(self, term: Terminal, cols: int, rows: int) -> _Nudge | None:
+        """A nudge's first half: the pane's height one row short. None if it failed."""
         pty_id = term.pty_id
         if not pty_id:
-            return False
+            return None
         # The same holds for the start: a nudge only ever varies the height of
         # the size the agent already has. A re-joining viewer that does not own
         # the pane passes ITS size, and nudging to that width would reflow the
         # agent for a window that was never granted the pane.
-        cols = term.pty_cols or cols
-        rows = term.pty_rows or rows
-        manager = self._pool(term)
+        nudge = _Nudge(self._pool(term), pty_id, term.pty_cols or cols, term.pty_rows or rows)
+        # Two is the floor a TUI can still lay out; below it some redraw into a
+        # single row and never recover the frame.
+        return nudge if self._nudge_resize(term, nudge, max(nudge.rows - 1, 2)) else None
+
+    def _nudge_back(self, term: Terminal, nudge: _Nudge) -> bool:
+        """A nudge's second half: the size the pane holds NOW. False if it failed."""
+        if term.pty_id != nudge.pty_id:
+            # A new process owns the pane now and was sized on its own.
+            return False
+        return self._nudge_resize(term, nudge, term.pty_rows or nudge.rows, term.pty_cols)
+
+    def _nudge_resize(self, term: Terminal, nudge: _Nudge, rows: int, cols: int = 0) -> bool:
+        """One of a nudge's two resizes. Never raises: False if the PTY refused."""
         try:
             # The whole point of the nudge is a full repaint — which must read
             # as the redraw it is, not as the agent suddenly working. Stamped
-            # BEFORE the first resize as well as after the second: the sleep
-            # between them yields the loop, so the shrunken frame's redraw can
-            # arrive before this coroutine runs again.
+            # around both resizes: the wait between them yields the loop, so
+            # the shrunken frame's redraw can arrive before the second runs.
             term.last_resize_at = time.time()
-            # Two is the floor a TUI can still lay out; below it some redraw
-            # into a single row and never recover the frame.
-            manager.resize(pty_id, cols, max(rows - 1, 2))
-            await asyncio.sleep(REPAINT_NUDGE_S)
-            if term.pty_id != pty_id:
-                # A new process owns the pane now and was sized on its own.
-                return False
-            manager.resize(pty_id, term.pty_cols or cols, term.pty_rows or rows)
+            nudge.manager.resize(nudge.pty_id, cols or nudge.cols, rows)
             term.last_resize_at = time.time()
         except Exception as exc:  # noqa: BLE001 - a stale screen beats a failed reconnect
             logger.debug("Agentic IDE: could not nudge {} into a repaint: {}", term.name, exc)

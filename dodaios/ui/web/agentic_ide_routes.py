@@ -6054,10 +6054,8 @@ async def agentic_pty(ws: WebSocket, name: str) -> None:
         # windows has two notice channels, and removing "the last one" would
         # silence the window that is still watching. Guarded because the pane
         # may already have been torn down (closing a workspace clears these).
-        try:
+        if on_prompt in term.prompt_viewers:
             term.prompt_viewers.remove(on_prompt)
-        except ValueError:
-            pass
 
 
 def _safe_int(value: object, default: int) -> int:
