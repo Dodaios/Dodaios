@@ -609,7 +609,8 @@ async def test_released_before_start_does_not_open_a_new_device(monkeypatch):
     assert [e.outcome for e in events if isinstance(e, DictationCompleted)] == ["empty"]
 
 
-async def test_final_callback_after_release_only_feeds_the_owned_prefix():
+@pytest.mark.parametrize("delay", [0.01, 0.12])
+async def test_final_callback_after_release_only_feeds_the_owned_prefix(delay):
     pipe, _ = _pipeline(_Recognizer("unused"))
     pipe._dictation_stop_event.set()
     pipe._dictation_stopped_ns = 1_000_000_000
@@ -617,7 +618,7 @@ async def test_final_callback_after_release_only_feeds_the_owned_prefix():
     wanted = _loud(0.016)
 
     async def delayed():
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(delay)
         yield SimpleNamespace(
             pcm=wanted + _silent(0.016), timestamp_ns=1_016_000_000, sample_rate=RATE
         )

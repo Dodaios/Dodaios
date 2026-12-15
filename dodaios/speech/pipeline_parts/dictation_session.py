@@ -159,9 +159,10 @@ class DictationSessionMixin(_HostBase):
         if ended_by != "stop" or reader.done():
             return
         if getattr(self, "_dictation_stopped_ns", 0):
-            # One 32 ms input block can straddle the release. Return as soon
-            # as its owned prefix is drained. Never wait for a stalled device.
-            await asyncio.wait({reader}, timeout=0.04)
+            # A device buffer or a delayed IPC read may hold several blocks.
+            # Return on the first frame crossing the stop edge. The reader
+            # clips that frame and never accepts post-release samples.
+            await asyncio.wait({reader}, timeout=0.4)
         else:
             await asyncio.sleep(0)
             await asyncio.sleep(0)
@@ -325,9 +326,9 @@ class DictationSessionMixin(_HostBase):
                         0, _pl._capture_counter(source, "overflow_count") - overflow_base
                     )
                     capture_reported_dropouts = (
-                        int(getattr(source, "dropped_frames", 0) or 0) + capture_overflows
+                        _pl._capture_counter(source, "dropped_frames") + capture_overflows
                     )
-                    capture_restart_count = int(getattr(source, "restart_count", 0) or 0)
+                    capture_restart_count = _pl._capture_counter(source, "restart_count")
                 finally:
                     self._dictation_capture_phase = "transcribing"
                     _pl.mic_level.end_dictation()
