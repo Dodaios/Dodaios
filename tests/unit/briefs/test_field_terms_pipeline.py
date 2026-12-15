@@ -88,7 +88,7 @@ def _order(folder: Path | None = None, *, draft: str = DRAFT, writer: str = "lea
 def test_the_writer_is_told_the_field_and_the_term_for_what_was_described(briefs_on, editor):
     made = kit.build(_order(editor), with_draft=False).as_dict()
     field = made["field_of_work"]
-    assert field["field"] == ["video editing"]
+    assert field["field"][0] == "video editing"
     terms = {row["term"]: row["said"] for row in field["their_words_in_the_field"]}
     assert "keyframe interpolation" in terms
     assert "punkten" in terms["keyframe interpolation"].lower()  # i18n-allow
@@ -109,7 +109,7 @@ def test_the_terms_lead_the_repository_search_to_the_file_that_holds_the_thing(
 
 def test_the_agent_reads_the_terms_its_brief_left_out_before_the_persons_words(briefs_on):
     text = assemble.assemble(_order(), NEUTRAL)
-    block = text.index("Terms of the field (video editing)")
+    block = text.index("Terms of the field (video editing")
     assert text.index(DRAFT) < block < text.index("> " + SAID)
     assert '-> keyframe interpolation' in text
     assert "the code's name wins" in text

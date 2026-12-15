@@ -23,8 +23,11 @@ repository: everywhere it is shown it says so, and the code's own name wins
 where it differs.
 
 Phrase syntax (cues and ``said``): words separated by spaces, matched in order
-with up to two other words between them, ignoring case and accents. ``word*``
-matches every word that starts with ``word``; ``a|b`` matches either.
+with up to two other words between them, ignoring case and accents (a German
+umlaut also matches its typed-out form, "ae"). ``word*`` matches every word
+that starts with ``word``; ``a|b`` matches either, and stands for the one
+written word it is part of ("nao bate|incorreta" is "nao", then "bate" or
+"incorreta"). The same phrase in several language lists counts once.
 """
 
 from __future__ import annotations
@@ -188,8 +191,13 @@ def _phrases(raw: Any) -> tuple[_Phrase, ...]:
         raw = [item for values in raw.values() if isinstance(values, list) for item in values]
     if not isinstance(raw, list):
         return ()
-    compiled = (_compile(str(item)) for item in raw if str(item or "").strip())
-    return tuple(phrase for phrase in compiled if phrase is not None)
+    found: dict[tuple[_Step, ...], _Phrase] = {}
+    for item in raw:
+        phrase = _compile(str(item or "")) if str(item or "").strip() else None
+        # A word written alike in two languages ("video") is one cue, counted once.
+        if phrase is not None and phrase.words not in found:
+            found[phrase.words] = phrase
+    return tuple(found.values())
 
 
 def _field(row: dict[str, Any]) -> Field | None:
