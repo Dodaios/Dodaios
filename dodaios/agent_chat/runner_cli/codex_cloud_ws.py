@@ -75,6 +75,7 @@ class CodexWsOutcome:
     error: str | None = None
     thread_id: str | None = None
     fallback_reason: str = ""
+    retryable: bool = False
 
 
 class _RpcError(RuntimeError):
@@ -325,6 +326,8 @@ class _CodexCloudWsClient:
         self._resolved_prompt_ids: set[str] = set()
         self._emitted_tool_ids: set[str] = set()
         self._tool_started_at: dict[str, float] = {}
+        self.restoring = False
+        self.completed_items: set[str] = set()
         self._streamed_text = False
         self._emitted_answer = False
         from dodaios.agent_chat.usage_telemetry import LiveUsageTracker
@@ -443,6 +446,13 @@ class _CodexCloudWsClient:
         has_id = "id" in msg and msg["id"] is not None
         raw_params = msg.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+        if self.restoring and isinstance(method, str):
+            turn = params.get("turn")
+            tid = params.get("turnId") or (turn.get("id") if isinstance(turn, dict) else "")
+            if (tid and tid != self.active_turn_id) or (
+                params.get("threadId") and params["threadId"] != self.thread_id
+            ):
+                return
         if isinstance(method, str) and has_id:
             self._spawn_server_request(msg["id"], method, params)
             return
@@ -707,6 +717,10 @@ class _CodexCloudWsClient:
             return
         itype = str(raw_item.get("type") or "")
         item_id = _string_field(raw_item, "id") or f"ws-item-{uuid.uuid4().hex[:8]}"
+        if self.restoring:
+            if item_id in self.completed_items:
+                return
+            self.completed_items.add(item_id)
         if itype == "agentMessage":
             text = str(raw_item.get("text") or "").strip()
             if text:
@@ -916,12 +930,15 @@ async def run_codex_cloud_ws_turn(
     model: str = "",
     effort: str = "",
     cancel: asyncio.Event | None = None,
+    existing_turn: str = "",
 ) -> CodexWsOutcome:
     """Attempt one interactive Codex Cloud turn over the App-Server WebSocket.
 
     Returns ``admitted=False`` on any pre-admission failure so the caller can
     fall back to WHAM cleanly without risking a duplicate remote task.
     """
+    if existing_turn and (not resume or prompt):
+        raise ValueError("Reattachment requires a thread and no new input")
     if not access_token or not codex_cloud_ws_enabled():
         return CodexWsOutcome(
             attempted=False, admitted=False, fallback_reason="disabled_or_no_auth"
@@ -949,10 +966,23 @@ async def run_codex_cloud_ws_turn(
     except ws_errors as exc:
         log.debug("codex cloud ws connect failed (%s): %s", url, exc)
         return CodexWsOutcome(
-            attempted=True, admitted=False, fallback_reason=f"connect_failed: {exc}"
+            attempted=True, admitted=False, fallback_reason=f"connect_failed: {exc}",
+            retryable=isinstance(exc, OSError | TimeoutError),
         )
 
     client = _CodexCloudWsClient(ws, handle, new_thread=not resume, ws_error_types=ws_errors)
+    if existing_turn:
+        client.restoring = True
+        client.thread_id = resume or ""
+        client.active_turn_id = existing_turn
+        for event in getattr(handle, "history", ()):
+            payload = event.get("payload") or {}
+            if payload.get("turn_id") != handle.turn_id:
+                continue
+            if event["kind"] == "tool_call":
+                client._emitted_tool_ids.add(str(payload.get("call_id")))
+            elif event["kind"] in ("assistant_text", "reasoning", "tool_result"):
+                client.completed_items.add(str(payload.get("message_id") or payload.get("call_id")))
     reader_task = asyncio.create_task(client.read_loop(), name="codex-cloud-ws-reader")
     try:
         admitted_or_fallback = await _admit_ws_turn(
@@ -1044,6 +1074,8 @@ async def _admit_ws_turn(
 
         if resume:
             res = await client.call("thread/resume", {"threadId": resume})
+            if client.restoring:
+                return await _restore_snapshot(client, res)
             client.thread_id = _extract_thread_id(res) or resume
         else:
             start_params = _build_thread_start_params(
@@ -1068,6 +1100,15 @@ async def _admit_ws_turn(
         )
         turn_res = await client.call("turn/start", turn_params)
         client.active_turn_id = _extract_turn_id(turn_res)
+        hook = getattr(client.handle, "on_remote_turn", None)
+        if callable(hook) and client.active_turn_id:
+            hook("codex_cloud", {
+                "runner": "codex-cli",
+                "vendor_session": client.thread_id,
+                "transport": "websocket",
+                "remote_turn_id": client.active_turn_id,
+                "started_at": time.time(),
+            })
         return None
     except catch_errors as exc:
         log.debug("codex cloud ws pre-admission failed: %s", exc)
@@ -1075,4 +1116,33 @@ async def _admit_ws_turn(
             attempted=True,
             admitted=False,
             fallback_reason=f"pre_admission_failed: {exc}",
+            retryable=isinstance(exc, OSError | TimeoutError),
         )
+
+
+async def _restore_snapshot(
+    client: _CodexCloudWsClient, result: dict[str, Any]
+) -> CodexWsOutcome | None:
+    """Collect work done while away, then follow only the original remote turn."""
+    thread = result.get("thread")
+    if isinstance(thread, dict) and _extract_thread_id(result) == client.thread_id:
+        for turn in thread.get("turns") or ():
+            if not isinstance(turn, dict) or turn.get("id") != client.active_turn_id:
+                continue
+            status = turn.get("status")
+            for item in turn.get("items") or ():
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                if item.get("status") == "inProgress":
+                    await client._handle_item_started(item)
+                else:
+                    await client._handle_item_completed(item)
+            if status in ("completed", "failed", "interrupted"):
+                await client._finish_from_turn_completed({"turn": turn})
+                return None
+            if status == "inProgress":
+                return None
+            break
+    return CodexWsOutcome(
+        attempted=True, admitted=False, fallback_reason="Original cloud turn unavailable"
+    )
