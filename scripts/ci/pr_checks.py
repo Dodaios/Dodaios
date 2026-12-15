@@ -97,22 +97,36 @@ def _belongs(run: dict, repo: str, number: int, head: str) -> bool:
 
 def _workflows(
     read: Read, root: str, repo: str, number: int, head: str, shas: set[str]
-) -> tuple[dict[str, dict], set[int]]:
+) -> tuple[dict[str, dict], set[int], set[int]]:
     latest: dict[str, dict] = {}
     superseded: set[int] = set()
+    supplemental: set[int] = set()
     for sha in shas:
         for run in _pages(read, f"{root}/actions/runs?head_sha={sha}", "workflow_runs"):
-            if run["head_sha"] != sha or not _belongs(run, repo, number, head):
+            if run["head_sha"] != sha:
+                continue
+            if (
+                sha == head
+                and run["event"] == "workflow_dispatch"
+                and run["path"] == CI
+                and (run.get("head_repository") or {}).get("full_name", "").lower() == repo.lower()
+                and run["status"] == "completed"
+                and run["conclusion"] == "success"
+            ):
+                supplemental.add(run["check_suite_id"])
+            if not _belongs(run, repo, number, head):
                 continue
             path = run["path"]
             if path in latest:
                 run, old = sorted((run, latest[path]), key=lambda r: r["id"], reverse=True)
                 superseded.add(old["check_suite_id"])
             latest[path] = run
-    return latest, superseded
+    return latest, superseded, supplemental
 
 
-def _contexts(read: Read, root: str, shas: set[str], superseded: set[int]) -> list[dict]:
+def _contexts(
+    read: Read, root: str, shas: set[str], superseded: set[int], supplemental: set[int]
+) -> list[dict]:
     contexts = []
     for sha in shas:
         prefix = f"{root}/commits/{sha}"
@@ -120,8 +134,23 @@ def _contexts(read: Read, root: str, shas: set[str], superseded: set[int]) -> li
         for check in _pages(read, f"{prefix}/check-runs?filter=latest", "check_runs"):
             if check["head_sha"] != sha:
                 raise Unverified("GitHub returned checks for a different revision")
-            if check["check_suite"]["id"] not in superseded:
-                contexts.append(check)
+            suite = check["check_suite"]["id"]
+            if suite in superseded:
+                continue
+            # A manual platform matrix shares the commit, but cannot supply
+            # PR evidence. Dependency review only runs on pull_request.
+            if (
+                suite in supplemental
+                and check["app"]["slug"] == "github-actions"
+                and check["status"] == "completed"
+            ):
+                if check["conclusion"] == "success":
+                    continue
+                if check["conclusion"] == "skipped" and check["name"] not in CORE - {
+                    "dependency review"
+                }:
+                    continue
+            contexts.append(check)
         for status in _pages(read, f"{prefix}/status", "statuses"):
             state = status["state"]
             contexts.append(
@@ -230,13 +259,13 @@ def inspect_pr(
         if not merge or pr["mergeable"] is not True:
             return Result("pending", "GitHub is computing the test merge")
         shas = {head, merge}
-        runs, old = _workflows(read, root, repo, number, head, shas)
+        runs, old, supplemental = _workflows(read, root, repo, number, head, shas)
         # Keep the long-running phase cheap. A workflow run registers before
         # its final gate job. No handoff can occur while it is active.
         active = [p for p, r in runs.items() if r["status"] != "completed"]
         if active:
             return Result("pending", "GitHub running: " + ", ".join(sorted(active)))
-        contexts = _contexts(read, root, shas, old)
+        contexts = _contexts(read, root, shas, old, supplemental)
         files = _pages(read, f"{endpoint}/files")
         if len(files) != pr["changed_files"]:
             raise Unverified("GitHub did not return every changed path")

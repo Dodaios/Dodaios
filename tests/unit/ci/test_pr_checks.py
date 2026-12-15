@@ -229,3 +229,37 @@ def test_previous_codeql_attempt_cannot_cover_a_rerun():
     assert gh.observe().state == "pending"
     gh.jobs[-1]["started_at"] = "2026-01-05"
     assert gh.observe().state == "green"
+
+
+def test_successful_manual_matrix_can_skip_pr_only_and_unselected_jobs():
+    gh = Github()
+    gh.workflow(checks.CI, 40, checks.CORE - {"dependency review"})
+    gh.runs[-1].update(event="workflow_dispatch", pull_requests=[])
+    gh.job("dependency review", 40, conclusion="skipped")
+    gh.job("frontend", 40, conclusion="skipped")
+    gh.job("tests-macos (1)", 40)
+    assert gh.observe().state == "green"
+    assert checks.inspect_pr(gh, REPO, 7, HEAD, required=["tests-macos (1)"]).state == "pending"
+    gh.jobs[-1]["conclusion"] = "failure"
+    assert gh.observe().state == "failed"
+    gh.jobs[-1]["conclusion"] = "success"
+    gh.jobs = [j for j in gh.jobs if j["check_suite"]["id"] != 10]
+    assert gh.observe().state != "green"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"event": "push"},
+        {"head_repository": {"full_name": "other/fork"}},
+        {"path": ".github/workflows/other.yml"},
+        {"conclusion": "failure"},
+    ],
+)
+def test_unrelated_or_failed_suite_cannot_hide_a_skip(change):
+    gh = Github()
+    gh.workflow(checks.CI, 40, checks.CORE - {"dependency review"})
+    gh.runs[-1].update(event="workflow_dispatch", pull_requests=[])
+    gh.runs[-1].update(change)
+    gh.job("dependency review", 40, conclusion="skipped")
+    assert gh.observe().state == "failed"
