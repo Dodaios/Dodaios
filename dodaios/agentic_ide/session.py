@@ -714,6 +714,19 @@ def _restore_key(space: resume_store.SnapshotWorkspace) -> str:
     return f"{space.session_id}|{resume_store.folder_key(space.folder)}"
 
 
+async def _home_once_trusted(session: Session, term: Terminal) -> Path | None:
+    """:func:`_redirected_home`, once the workspace's folder trust is written.
+
+    A CLI reads that trust once, as it starts, and the workspace writes it while
+    its grid is being drawn (``Registry._open_locked``), so a pane's start waits
+    for it here, before its own account setup touches the same config files. A
+    pane on a connected computer reads its server's config and waits for nothing.
+    """
+    if not term.computer_id:
+        await session.until_trusted()
+    return _redirected_home(term)
+
+
 def _redirected_home(term: Terminal) -> Path | None:
     """The config dir this pane's CLI will really run from, when it is not the
     machine's own.
@@ -994,6 +1007,24 @@ def _remember_binary(agent: str, binary: str, exe: str) -> None:
     if len(_FOUND_BINARIES) >= 64:
         _FOUND_BINARIES.clear()
     _FOUND_BINARIES[_binary_key(agent, binary)] = (time.monotonic(), exe)
+
+
+def _require_clis(agents: list[str], computer_id: str | None) -> None:
+    """Refuse a workspace whose CLIs are unknown, or missing where they would run.
+
+    Each CLI once, not once per pane: finding one walks the whole PATH (every
+    folder times every PATHEXT suffix on Windows), and a grid of 16 panes of
+    two CLIs asked the same two questions 16 times.
+    """
+    unknown = [agent for agent in agents if not is_runnable(agent)]
+    if unknown:
+        raise SessionError(f"Unknown agent(s): {', '.join(unknown)}")
+    # A workspace that runs on a computer needs its CLIs THERE, not here — they
+    # are checked on the server before anything is copied.
+    launcher = remote_agent_argv if computer_id else agent_argv
+    missing = [agent for agent in agents if launcher(agent) is None]
+    if missing:
+        raise SessionError(" ".join(_unavailable(m) for m in missing))
 
 
 def agent_argv(agent: str) -> tuple[str, ...] | None:
@@ -3239,20 +3270,7 @@ class Registry:
                 ):
                     raise SessionError("The workspace folder must belong to its project.")
 
-            # Each CLI once, not once per pane: finding one walks the whole PATH
-            # (every folder times every PATHEXT suffix on Windows), and a grid
-            # of 16 panes of two CLIs asked the same two questions 16 times.
-            agents = sorted({str(r.get("agent")) for r in requested})
-            unknown = [agent for agent in agents if not is_runnable(agent)]
-            if unknown:
-                raise SessionError(f"Unknown agent(s): {', '.join(unknown)}")
-
-            # A workspace that runs on a computer needs its CLIs THERE, not
-            # here — they are checked on the server before anything is copied.
-            launcher = remote_agent_argv if computer_id else agent_argv
-            missing = [agent for agent in agents if launcher(agent) is None]
-            if missing:
-                raise SessionError(" ".join(_unavailable(m) for m in missing))
+            _require_clis(sorted({str(r.get("agent")) for r in requested}), computer_id)
             placing = self._placing_note(computer_id) if computer_id else ""
             # The seat each distinct pick lands on, asked once: every answer
             # reads the account store, and the panes of one CLI ask alike.
@@ -5141,10 +5159,6 @@ class Registry:
             for viewer in _exit_viewers(term):
                 await viewer(code)
 
-        if not term.computer_id:
-            # The CLI reads the folder's trust once, as it starts; the workspace
-            # writes it while the grid is drawn (`_open_locked`).
-            await session.until_trusted()
         # BEFORE the slot, not inside it — and that ordering is the whole point.
         #
         # Off the event loop either way: getting the pane's account ready is
@@ -5161,7 +5175,7 @@ class Registry:
         # pile-up is coding CLIs BOOTING — plugins, hooks, an `npx` process tree
         # per MCP server. The account gate is async so waiters do not occupy the
         # shared executor while one thread owns the filesystem setup lock.
-        redirected_home = _redirected_home(term)
+        redirected_home = await _home_once_trusted(session, term)
         # Recorded ON THE PANE, not only raised. A refusal here is the SAME kind
         # of "this cannot start" as a missing binary or a spawn that threw, and
         # both of those mark the pane before they raise. Left unmarked, the pane
