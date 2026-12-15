@@ -57,6 +57,18 @@ describe("boot request gate", () => {
     expect(gate.waiting()).toBe(1);
   });
 
+  it("sends selected children and known launches past the boot backlog, leaving the full scan queued", () => {
+    const net = fakeNetwork();
+    const gate = createBootRequestGate(net.native, ORIGIN);
+    for (const url of ["/api/config", "/api/pets", "/api/profile"]) void gate.fetch(url);
+    const path = "/api/agent-chat/sessions/main/subagents";
+    void gate.fetch(path + "?summary=true");
+    void gate.fetch(path + "?thread_id=one");
+    void gate.fetch(path + "?summary=true&known=one%2Ctwo");
+    expect(net.urls().slice(3)).toEqual([path + "?thread_id=one", path + "?summary=true&known=one%2Ctwo"]);
+    expect(gate.waiting()).toBe(1);
+  });
+
   it("opens six turns once no first-screen read is in flight", async () => {
     const net = fakeNetwork();
     const gate = createBootRequestGate(net.native, ORIGIN);

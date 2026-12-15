@@ -269,7 +269,9 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
   const [all, setAll] = useState(false);
   const busy = entries.some(active);
   const failed = entries.filter((entry) => entry.status === "failed").length;
-  const label = fill(t(`thread_turn.${busy ? "agents_running" : "agents_ran"}_${plural(lang, entries.length)}`), { count: entries.length });
+  const mixed = busy && entries.some((entry) => !active(entry) || entry.waiting);
+  const label = mixed ? subagentSummary(entries)
+    : fill(t(`thread_turn.${busy ? "agents_running" : "agents_ran"}_${plural(lang, entries.length)}`), { count: entries.length });
   const shown = foldedEntries(entries, null, all);
   const hidden = entries.length - shown.length;
   return <div className="min-w-0" data-testid="thread-subagent-run" data-busy={busy || undefined}>
@@ -277,7 +279,7 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
       className="group/row relative block w-full min-w-0 rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
       <span className="flex min-h-6 min-w-0 items-center gap-2.5 text-base leading-6">
         <span data-testid="thread-subagent-run-label" className={cn("min-w-0 truncate text-muted-foreground transition-colors", busy ? "live-tool-shine" : "group-hover/row:text-foreground")}>{label}</span>
-        {failed > 0 && <span className="shrink-0 text-sm text-destructive/80">{fill(t("ide_threads.count_failed"), { count: failed })}</span>}
+        {!mixed && failed > 0 && <span className="shrink-0 text-sm text-destructive/80">{fill(t("ide_threads.count_failed"), { count: failed })}</span>}
         <span aria-hidden className="-ml-1.5 flex h-4 w-4 shrink-0 items-center justify-center">
           <ChevronRight className={cn("h-3.5 w-3.5 text-muted-foreground opacity-60 transition duration-200 group-hover/row:opacity-100", expanded && "rotate-90 opacity-70")} />
         </span>

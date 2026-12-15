@@ -154,7 +154,11 @@ export function createBootRequestGate(native: Fetch, origin: string): BootReques
         return;
       }
       inFlight.set(key, [{ resolve, reject }]);
-      const first = isFirstScreenRead(target.pathname);
+      // The selected conversation and its visible launches must not queue
+      // behind unrelated boot reads. Keep the full history scan in the queue.
+      const focusedChild = /^\/api\/agent-chat\/sessions\/[^/]+\/subagents$/.test(target.pathname)
+        && /[?&](thread_id|known)=[^&]+/.test(target.key);
+      const first = focusedChild || isFirstScreenRead(target.pathname);
       if (first) {
         firstScreenInFlight += 1;
         send(key, String(input), rest, true);
