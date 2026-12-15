@@ -22,7 +22,11 @@ python scripts/dev_preview.py 1423 --status
 python scripts/dev_preview.py 1423 --stop
 ```
 
-The numeric command prints the agent URL. Three agent processes can run in
+The numeric command launches the installed desktop shell with the Dev identity
+and reports a local URL for test tools. On a headless Linux machine without a
+display it serves the same build over loopback. On desktop systems the window
+title starts with the PR number and agent label, followed by Agent 1–3 or Review.
+The personal slot is separate from the three agent slots. Three agent processes can run in
 parallel. A fourth waits in FIFO order. An agent slot expires after 30 minutes
 of running time or is released by completing the test. Each launch uses a
 new profile, data directory and loopback web port. Builds are serialized and
@@ -31,9 +35,10 @@ The banner identifies the PR, task, agent and head. Keep labels and published
 walkthrough notes free of private information. The notes go to the GitHub PR.
 
 For the person, send the local review link ending in `#<number>-<full SHA>`.
-The link identifies the revision. The local Code Review view links to the
-center when the service is available. The reviewer selects Test now, opens
-the preview, tries the change, then confirms testing and separately approves
+The link identifies the revision. The local Code Review view opens the
+center inside the desktop app when the service is available. The reviewer
+selects Test now, tries the change in the Dodaios Dev window, then confirms
+testing and separately approves
 the merge. The reserved fourth slot remains theirs until they end the test.
 Closing a PR requires confirmation and leaves its branch intact. Feedback
 stays local. The agent checks it using --status. Choose two to five ready

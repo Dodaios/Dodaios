@@ -277,3 +277,22 @@ def test_boot_adoption_isolates_provider_access_and_auxiliary_ports(tmp_path, mo
     data = config._apply_instance_overrides({})
     assert data["mcp_server"]["http_port"] == 47822 + 400
     assert data["telemetry"]["metrics_port"] == 9090 + 400
+
+
+def test_desktop_slot_uses_dev_launcher_and_pinned_window_title(monkeypatch, tmp_path):
+    from dodaios.core.instance import current_instance
+
+    monkeypatch.setattr(runtime, "desktop_available", lambda: True)
+    items = [dict(number=123, agent="Settings", view="settings")]
+    env = runtime.environment(tmp_path / "profile", 2)
+    assert runtime.native_launch(tmp_path, items, 2, env) == ["--instance", "dev"]
+    for key in ("JARVIS_INSTANCE", "JARVIS_PREVIEW_CAPTION", "JARVIS_PREVIEW_VIEW"):
+        monkeypatch.setenv(key, env[key])
+    monkeypatch.setenv("JARVIS_PREVIEW_SLOT", "2")
+    identity = current_instance()
+    assert "#123" in identity.display_name and "Agent 2" in identity.display_name
+    assert identity.preview_url("http://localhost:9000") == "http://localhost:9000/?view=settings"
+    monkeypatch.setenv("JARVIS_INSTANCE", "default")
+    assert "#123" not in current_instance().display_name
+    monkeypatch.setattr(runtime, "desktop_available", lambda: False)
+    assert runtime.native_launch(tmp_path, items, 2, env) == ["--headless"]

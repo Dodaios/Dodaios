@@ -13,6 +13,7 @@ import time
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from scripts.previews import screens
@@ -89,6 +90,18 @@ class Center(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server: Center
 
+    def frame_parents(self) -> str:
+        # Only the local app and currently running slots can embed review controls.
+        from scripts.dev_preview import _read_meta
+
+        pool = self.server.pool
+        port = _read_meta(pool.repo.path / "data").get("port")
+        ports = {port} if isinstance(port, int) and 0 < port < 65536 else set()
+        for job in pool.snapshot()["jobs"].values():
+            if job["state"] == "running" and job["desktop"]:
+                ports.add(urlsplit(job["url"]).port)
+        return " ".join(f"http://{HOST}:{p}" for p in ports if p) or "'none'"
+
     def log_request(self, code="-", size="-") -> None:
         if code != 200:
             LOG.info("Review HTTP %s returned %s", self.command, code)
@@ -103,7 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors "
+            + (self.frame_parents() if kind == "text/html" else "'none'"),
         )
         self.end_headers()
         self.wfile.write(data)

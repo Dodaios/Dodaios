@@ -183,6 +183,38 @@ def seed_profile(profile: Path, view: str) -> None:
     state.mark_tour_complete(path)
 
 
+def desktop_available() -> bool:
+    return sys.platform in {"win32", "darwin"} or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
+
+
+def native_launch(repo: Path, items: list[dict], slot: int, env: dict[str, str]) -> list[str]:
+    """Start the actual app shell with a private profile and the installed Electron runtime."""
+    if not desktop_available():
+        return ["--headless"]
+    from dodaios.ui.electron_runtime import find_electron_executable
+
+    for key in (
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+    ):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    binary = find_electron_executable(repo / "data")
+    if binary:
+        env["JARVIS_ELECTRON_BIN"] = str(binary)
+    env["JARVIS_BRANDED_LAUNCH"] = "1"  # Keep the monitored parent, Electron owns the app icon.
+    env["JARVIS_PREVIEW_VIEW"] = items[0]["view"]
+    numbers = " + ".join(f"#{item['number']}" for item in items)
+    role = f"Agent {slot}" if slot else "Review"
+    env["JARVIS_PREVIEW_CAPTION"] = f"{numbers} · {items[0]['agent']} · {role}"
+    return ["--instance", "dev"]
+
+
 def boot(
     repo: Repository, items: list[dict], profile: Path, slot: int, cancel: threading.Event
 ) -> tuple[subprocess.Popen, str]:
@@ -202,7 +234,7 @@ def boot(
                 str(exe) if exe.is_file() else sys.executable,
                 "-m",
                 "dodaios.ui.web.launcher",
-                "--headless",
+                *native_launch(repo.path, items, slot, env),
                 "--port",
                 str(port),
                 "--no-lock",

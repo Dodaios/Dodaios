@@ -44,7 +44,8 @@
     "blocked": "Local sync blocked",
     "close": "Close",
     "prev": "Previous image",
-    "next": "Next image"
+    "next": "Next image",
+    "desktop": "Open in the Dodaios Dev window"
   },
   "de": {
     "language": "Deutsch",
@@ -91,7 +92,8 @@
     "blocked": "Lokale Synchronisierung blockiert",
     "close": "Schließen",
     "prev": "Vorheriges Bild",
-    "next": "Nächstes Bild"
+    "next": "Nächstes Bild",
+    "desktop": "Im Fenster Dodaios Dev geöffnet"
   },
   "es": {
     "language": "Español",
@@ -138,7 +140,8 @@
     "blocked": "Sincronización local bloqueada",
     "close": "Cerrar",
     "prev": "Imagen anterior",
-    "next": "Imagen siguiente"
+    "next": "Imagen siguiente",
+    "desktop": "Abierto en la ventana de Dodaios Dev"
   },
   "pt": {
     "language": "Português",
@@ -185,7 +188,8 @@
     "blocked": "Sincronização local bloqueada",
     "close": "Fechar",
     "prev": "Imagem anterior",
-    "next": "Próxima imagem"
+    "next": "Próxima imagem",
+    "desktop": "Aberto na janela do Dodaios Dev"
   },
   "zh": {
     "language": "中文",
@@ -232,6 +236,7 @@
     "blocked": "本地同步被阻止",
     "close": "关闭",
     "prev": "上一张",
-    "next": "下一张"
+    "next": "下一张",
+    "desktop": "已在 Dodaios Dev 窗口打开"
   }
 }

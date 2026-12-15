@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Pin, RefreshCw, Search, X } from "lucide-react";
 import { loadDeferredLocalePartition, useLocaleChunk, useT, useUiLanguage } from "@/i18n";
@@ -14,6 +14,8 @@ import { useCards, useLabels } from "./agentWork";
 import "./review.css";
 
 function FeatureReviews() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [opened, setOpened] = useState(false);
   const t = useT();
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
   const { data } = useQuery({
@@ -24,9 +26,22 @@ function FeatureReviews() {
     },
     enabled: local, retry: false, refetchInterval: 30000,
   });
-  return data ? <button data-testid="feature-reviews" className="cr-button mx-2 mb-2" onClick={() => void openExternalUrl("http://127.0.0.1:48970/")}>
-    {t("nav.feature_reviews")}
-  </button> : null;
+  if (!data && !opened) return null;
+  return <>
+    <button data-testid="feature-reviews" className="cr-button mx-2 mb-2"
+      onClick={() => { setOpened(true); dialog.current?.showModal(); }}>
+      {t("nav.feature_reviews")}
+    </button>
+    <dialog ref={dialog} onClose={() => setOpened(false)} aria-label={t("nav.feature_reviews")}
+      className="m-auto w-[94vw] h-[90vh] rounded-xl bg-background text-foreground backdrop:bg-black/40">
+      <div className="flex items-center justify-between border-b px-4 py-2">
+        <strong>{t("nav.feature_reviews")}</strong>
+        <button className="cr-icon" aria-label={t("topbar.close")} onClick={() => dialog.current?.close()}><X size={18}/></button>
+      </div>
+      {opened && <iframe title={t("nav.feature_reviews")} src="http://127.0.0.1:48970/"
+        className="w-full h-[calc(100%-48px)] border-0" />}
+    </dialog>
+  </>;
 }
 
 const scopes = ["mine", "direct", "team"] as const;

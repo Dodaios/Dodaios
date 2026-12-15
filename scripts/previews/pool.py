@@ -144,7 +144,13 @@ class Pool:
             profile = self.root / "profiles" / job["id"]
             proc, url = runtime.boot(self.repo, items, profile, slot, job["cancel"])
             with self.lock:
-                job.update(state="running", url=url + "?view=" + items[0]["view"])
+                desktop = "--instance" in getattr(proc, "args", [])
+                job.update(
+                    state="running",
+                    url=url + "?view=" + items[0]["view"],
+                    desktop=desktop,
+                    opened=desktop and personal,
+                )
             deadline = time.monotonic() + 1800
             while not job["cancel"].wait(1):
                 if proc.poll() is not None:

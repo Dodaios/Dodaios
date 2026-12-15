@@ -34,9 +34,9 @@ function personal(j){
   panel.append(node("strong",t("personal")+" · "+t(j.error||j.state)),node("p",items.map(r=>"#"+r.number+" · "+r.agent+" · "+r.head.slice(0,9)).join(" + ")));
   const line=node("div","","line actions"),key=j.keys[0],row=items[0],id=j.id;
   if(j.state==="running"){
-    const open=link(t("open"),j.url);
+    const open=j.desktop?node("span",t("desktop"),"muted"):link(t("open"),j.url);
     if(items.length===1 && row.stage==="ready"){
-      open.onclick=()=>void act("open",{key,id});
+      if(!j.desktop)open.onclick=()=>void act("open",{key,id});
       line.append(open);
       if(j.opened){
         const mode=row.accepted?"approve":"accept";

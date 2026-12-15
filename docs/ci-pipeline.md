@@ -462,6 +462,18 @@ would make and makes none.
 repos/<owner>/<repo>/rulesets/<id> -f enforcement=disabled`). The train sees
 no queue on its next tick and merges directly again.
 
+### Catching up after an offline period
+
+The desktop's opt-in Follow main service checks origin on startup and every
+minute. It treats cloud merges and contributor merges alike. A divergent
+checkout stays untouched. An optional out-of-process helper,
+`scripts/follow_main_once.py`, can perform a single check while the application
+is closed. It requires the absolute primary checkout, a pinned origin and an
+external state directory. A Windows user-session watch mode checks every five
+minutes. It is not automatically installed. It skips an active desktop,
+local-only mode, staged work and in-progress Git operations. Fast-forwarding
+refuses colliding files. A failed rebuild retains a marker for the next run.
+
 ### Locally: `scripts/agent_land.py`
 
 An agent in its own worktree runs one command after each prompt:
