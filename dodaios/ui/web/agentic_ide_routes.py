@@ -189,6 +189,15 @@ from .agentic_ide_models import (
     WorkspaceFilesResponse,
     WorkspaceTextFileResponse,
 )
+from .agentic_ide_models import (
+    DiffHunkItem as DiffHunkItem,
+)
+from .agentic_ide_models import (
+    DiffLineItem as DiffLineItem,
+)
+from .agentic_ide_models import (
+    EditorTabState as EditorTabState,
+)
 from .control_auth import person_at_window
 from .surface_security import credentials_valid, is_loopback_request
 
