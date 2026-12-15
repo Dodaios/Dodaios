@@ -828,6 +828,10 @@ def test_switching_modes_retains_api_configuration():
     api_wire = build_session_config(profile, language="en", tools=[])
     subscription = profile.model_copy(update={"auth_mode": "chatgpt_subscription"})
     wire = build_session_config(subscription, language="en", tools=[])
+    assert subscription.subscription_speed == "standard"
+    assert build_session_config(
+        subscription.model_copy(update={"subscription_speed": "fast"}), language="en", tools=[]
+    ) == wire
     assert wire["model"] == "gpt-live-1-codex"
     assert wire["delegation"] == {"type": "client"}
     assert wire["audio"]["output"]["voice"] == "cove"
@@ -2106,3 +2110,14 @@ async def test_start_outcome_is_remembered_for_the_settings_page(make_session, m
     monkeypatch.setattr(LiveVoiceSession, "_start", started)
     await session._start({"type": "audio_start"})
     assert recorded == ["voice_not_offered", "ready"]
+
+
+@pytest.mark.parametrize("speed", ["standard", "fast"])
+async def test_voice_round_forwards_only_selected_speed(make_session, speed):
+    session, reasoning, *_ = make_session([completed_response("r1", [spoken_result("Hello")])])
+    session._config.live.subscription_speed = speed
+    await session._reasoning_round("test", [], "Answer", [])
+    (request,) = reasoning.requests
+    assert request["voice_speed"] == speed
+    assert request["model"] == "subscription-model"
+    assert request["reasoning_effort"] == "medium"

@@ -138,6 +138,7 @@ export const AgenticTerminal = memo(function AgenticTerminal({
   arranging = false,
   layoutBusy = false,
   sizeLead = false,
+  staggerBuild = false,
 }: AgenticTerminalProps) {
   const paneMenu = usePaneContextMenu(headerMode === "compact" || headerMode === "minimal");
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -431,6 +432,7 @@ export const AgenticTerminal = memo(function AgenticTerminal({
     restartToken,
     geometryReady,
     fontReady,
+    staggerBuild,
   });
   usePaneStageSwitch({ active, containerRef, termRef, parkedRef, replayCurtainRef, preservedViewportRef, replayGenerationRef, replayRevealFrameRef, visibilityRef, resizeRef, returnResizeRef, claimResizeRef, repaintOnReturnRef, settleRebuildRef, activeRef, setTailReady, armCurtainWatchdog });
 

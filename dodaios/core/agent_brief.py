@@ -30,6 +30,14 @@ ship it. So the default is the finished job (``SHIP_DEFAULT``), git limits come
 only from the person (in the request or in their standing brief wishes,
 ``dodaios.core.brief_wishes``), and the limits that are not about git stay
 whenever a task touches them (``REAL_LIMITS``).
+
+People describe what they see, not what it is called ("the animation jumps
+between the two points"); the agent searches the code, which uses the field's
+term (keyframe interpolation). So every writer is asked to name the thing by
+the term of the person's field of work too (``FIELD_TERMS``), next to their own
+words. The pipeline adds the terms its lexicon knows when a brief leaves them
+out (``dodaios.briefs.field_terms``); the rule is what carries the habit to
+every other field.
 """
 
 from __future__ import annotations
@@ -49,6 +57,13 @@ REAL_LIMITS: Final[str] = (
     "their name, no payments, no untrusted code run with their real credentials."
 )
 
+#: Name the thing by its term in the person's field of work, next to their words.
+FIELD_TERMS: Final[str] = (
+    "Where the person describes a thing in everyday words, also name it by the precise "
+    "term of their field (e.g. 'keyframe interpolation' for 'the animation jumps between "
+    "the points') when the term surely fits."
+)
+
 #: Appended to every tool description / instruction that makes Jarvis write a
 #: brief for another agent. Kept lean: frontier models write better briefs from
 #: clear intent and boundaries than from rigid style prescriptions.
@@ -56,7 +71,8 @@ AGENT_BRIEF_RULE: Final[str] = (
     "The agent sees only this brief, never this chat. State the outcome, non-obvious "
     "context, and only the limits the person set. It is a work order: find the cause and "
     "make the change; 'check' or 'deep dive' include fixing; never add read-only limits "
-    "unless the user explicitly asked for analysis only. " + SHIP_DEFAULT + " " + REAL_LIMITS
+    "unless the user explicitly asked for analysis only. " + FIELD_TERMS + " " + SHIP_DEFAULT
+    + " " + REAL_LIMITS
 )
 
-__all__ = ["AGENT_BRIEF_RULE", "REAL_LIMITS", "SHIP_DEFAULT"]
+__all__ = ["AGENT_BRIEF_RULE", "FIELD_TERMS", "REAL_LIMITS", "SHIP_DEFAULT"]

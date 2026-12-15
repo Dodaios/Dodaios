@@ -197,6 +197,11 @@ async def pick_live(
         for c in service.all()
         if c.enabled and c.placement_weight and c.health.status != "provisioning"
     ]
+    if not machines:
+        # Nothing to rank this PC against, so it is the answer. Measuring its
+        # load first held "Create" for a tenth of a second (`_local_capacity`
+        # samples the CPU over that long) to reach the same answer.
+        return None
     scores = await asyncio.gather(
         asyncio.to_thread(_local_capacity, settings.local_weight),
         *(rank(machine) for machine in machines),

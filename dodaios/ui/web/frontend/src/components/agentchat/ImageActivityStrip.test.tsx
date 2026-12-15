@@ -6,6 +6,7 @@ import { EMPTY_TIMELINE, reduceEvents, stopTurnLocally, type TurnItem } from "./
 import { imageActivity } from "./imageActivity";
 
 const src = (letter: string) => "/api/outputs/chat-media-" + letter.repeat(24) + "/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+const thumb = (letter: string) => src(letter) + "&preview=chat";
 const frame = "data:image/png;base64,iVBORw0KGgo=";
 let sequence = 0;
 const event = (kind: string, payload: Record<string, unknown> = {}) => ({
@@ -26,15 +27,43 @@ it.each(["chat", "thread", "plain"])("opens the right image from %s without dupl
   render(surface === "chat"
     ? <AgentTimeline items={[item]} pictures="files" bubbles assistantName="Test" providerLabel={id => id} onDecide={() => undefined} />
     : <ThreadTurn turn={item} tone={surface === "plain" ? "chat" : "work"} />);
-  expect(strip().getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([src("a"), src("b")]);
+  expect(strip().getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([thumb("a"), thumb("b")]);
   fireEvent.click(strip().getAllByRole("button")[1]);
   const viewer = await screen.findByRole("dialog");
   expect(within(viewer).getByRole("img").getAttribute("src")).toBe(src("b"));
   fireEvent.keyDown(viewer, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.error(strip().getAllByRole("img")[0]);
+  expect(strip().getAllByRole("img")[0].getAttribute("src")).toBe(src("a"));
+  fireEvent.error(strip().getAllByRole("img")[0]);
   fireEvent.click(strip().getAllByRole("button")[0]);
   expect(strip().getAllByRole("img")).toHaveLength(2);
+});
+
+it("keeps the painted tile visible while opening the original and downloads full quality", () => {
+  render(<ThreadTurn turn={turn(start(), inspect())} />);
+  const tile = strip().getAllByRole("img")[0];
+  fireEvent.load(tile);
+  fireEvent.click(strip().getAllByRole("button")[0]);
+  const viewer = screen.getByRole("dialog");
+  const original = within(viewer).getByRole("img");
+  expect(original.getAttribute("src")).toBe(src("a"));
+  expect(viewer.querySelector("img[aria-hidden]")?.getAttribute("src")).toBe(thumb("a"));
+  expect(within(viewer).getByTestId("chat-media-viewer-download").getAttribute("href")).toBe(src("a"));
+  fireEvent.load(original);
+  expect(viewer.querySelector("img[aria-hidden]")).toBeNull();
+});
+
+it("keeps the original load alive if the cached preview goes missing", () => {
+  render(<ThreadTurn turn={turn(start(), inspect())} />);
+  fireEvent.load(strip().getAllByRole("img")[0]);
+  fireEvent.click(strip().getAllByRole("button")[0]);
+  const viewer = screen.getByRole("dialog");
+  fireEvent.error(viewer.querySelector("img[aria-hidden]")!);
+  expect(viewer.querySelector("img[aria-hidden]")).toBeNull();
+  const original = within(viewer).getByRole("img");
+  expect(original.getAttribute("src")).toBe(src("a"));
+  expect(original.style.opacity).not.toBe("0");
 });
 
 it("replaces a real draft, keeps concurrent calls separate and drops late frames", () => {
@@ -46,13 +75,13 @@ it("replaces a real draft, keeps concurrent calls separate and drops late frames
   const next = frame.slice(0, -1) + "A";
   events.push(partial(next));
   view.rerender(<ThreadTurn turn={turn(...events)} />);
-  expect(strip().getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([next, src("a"), src("b")]);
+  expect(strip().getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([next, thumb("a"), thumb("b")]);
   events.push(event("tool_result", { call_id: "g", output: "ok", image_urls: [src("c")] }),
     event("assistant_text", { message_id: "media-123", text: "![image](<" + src("c") + ">)" }),
     partial(), event("tool_result", { output: "ok" }), event("turn_finished", { status: "done" }));
   for (const log of [events, events.filter(e => e.seq !== 0)]) {
     view.rerender(<ThreadTurn turn={turn(...log)} />);
-    expect(screen.getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([src("c"), src("a"), src("b")]);
+    expect(screen.getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([thumb("c"), thumb("a"), thumb("b")]);
     expect(strip().queryByRole("status")).toBeNull();
   }
 });

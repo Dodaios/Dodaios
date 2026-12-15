@@ -1,3 +1,4 @@
+import { visibleChatItems } from "@/store/chatHistory";
 import { ActionBlockedCard, ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
 import { InternalMessageRun, groupInternalRuns, rosterFaces } from "@/components/agentchat/InternalMessageRun";
@@ -247,7 +248,7 @@ async function bindAgentChat(agentId: string): Promise<void> {
 
 function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) {
   const t = useT();
-  const items = useAgentChat((s) => s.timeline.items);
+  const items = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
@@ -372,13 +373,11 @@ function SpecialistChat({ agent, roster, composerExtras }: AgentChatPanelProps) 
   );
 }
 
-// ---------------------------------------------------------------------------
-// the chat
-// ---------------------------------------------------------------------------
+// The assistant conversation.
 
 function JarvisChat({ agent, roster }: AgentChatPanelProps) {
   const t = useT();
-  const items = useAgentChat((s) => s.timeline.items);
+  const items = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
@@ -1399,7 +1398,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
     const text = typeof next === "function" ? next(fieldRef.current?.getDraft().text ?? value) : next;
     setValue(text);
     fieldRef.current?.setText(text);
-  }, () => void submit());
+  }, () => void submit(), { ref: fieldRef, value });
   const nothingToSend = !value.trim() && messageDraft.choices.length === 0 && attachments.attachments.length === 0 && !dictation.awaitingText;
   const timeline = useAgentChat((s) => s.timeline);
   // A card waiting on the person: the composer becomes a second way to answer it.

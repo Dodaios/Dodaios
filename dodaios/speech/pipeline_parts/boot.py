@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from dodaios.speech import pipeline as _pl
@@ -31,6 +32,8 @@ class BootWarmupMixin(_HostBase):
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
+
+    hotkey_feedback: Callable[[str, float], None] | None = None
 
     async def run(self) -> None:
         # Capture the loop that owns ``_call_event`` / ``_hangup_event`` before
@@ -98,6 +101,7 @@ class BootWarmupMixin(_HostBase):
             # Kept for the hold-key watchdog (``_watch_dictation_hold_key``),
             # which asks the live trigger whether the chord is physically down.
             self._hotkey_trigger = trigger
+            trigger.edge_feedback = self.hotkey_feedback
             hotkey_task = asyncio.create_task(self._hotkey_loop(trigger), name="hotkey")
             hotkey_task.add_done_callback(_log_task_exit)
             # Live keybind re-arm: set_keybinds() flips _hotkey_reload_event and
@@ -140,6 +144,11 @@ class BootWarmupMixin(_HostBase):
                 # Phase-B confirmation-audio render is fire-and-forget; cancel it
                 # here so it is never orphaned past pipeline shutdown.
                 await self._cancel_warmup_background()
+                history = getattr(self, "_dictation_history_task", None)
+                if history is not None and not history.done():
+                    _, pending = await asyncio.wait({history}, timeout=2.0)
+                    if pending:
+                        _pl.log.warning("Dictation history still busy at shutdown")
                 try:
                     await standby.close()
                 except Exception as exc:  # broad-except: shutdown goes on; logged

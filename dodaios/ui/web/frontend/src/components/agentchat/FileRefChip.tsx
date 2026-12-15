@@ -48,9 +48,10 @@ export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen }
   const label = fileRefLabel(fileRef, suffix);
   const glyph = "mr-[0.25em] inline-block h-[1em] w-[1em] shrink-0 align-[-0.15em]";
   const showStat = !folder && Boolean(stat && (stat.added > 0 || stat.removed > 0));
+  const contextPath = dragInfo && !dragInfo.chatRef && dragInfo.path ? dragInfo.path : fileRef.path;
   return <QuickTooltip side="top" className="inline" content={<span className="font-mono text-xs [overflow-wrap:anywhere]">{written}</span>}>
     <a href={`#jarvis-local=${encodeURIComponent(fileRef.path)}`} data-testid="chat-path-link" data-file-ref={folder ? "folder" : "file"}
-      data-file-path={fileRef.path} data-open-in-editor=""
+      data-file-path={contextPath} data-open-in-editor=""
       draggable={Boolean(dragInfo)}
       onDragStart={dragInfo ? (event) => startChatPathDrag(event, dragInfo) : undefined}
       onPointerEnter={() => {

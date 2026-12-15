@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUp, ChevronUp, FileText, Film, Image as ImageIcon, Maximize2, Play, X } from "lucide-react";
@@ -51,7 +52,7 @@ function QueuedAttachmentBadge({
     <span data-testid="thread-queue-row-attachments" className="flex shrink-0 items-center gap-1">
       {firstImage && firstImage.url ? (
         <span className="h-5 w-5 shrink-0 overflow-hidden rounded-[5px] border border-border/70 bg-secondary">
-          <img
+          <ChatThumbnail
             src={firstImage.url}
             alt=""
             onError={() => onBroken(firstImageKey)}
@@ -136,7 +137,7 @@ function QueuedAttachmentStrip({
                     </>
                   ) : (
                     <>
-                      <img
+                      <ChatThumbnail
                         src={safe}
                         alt={file.name}
                         onError={() => onBroken(key)}

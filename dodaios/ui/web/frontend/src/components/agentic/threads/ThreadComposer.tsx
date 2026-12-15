@@ -4,7 +4,7 @@ import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip"
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
-import { DictationButton } from "@/components/agentchat/DictationButton";
+import { DictationBar, DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
 import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
@@ -35,6 +35,8 @@ import {
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
 import { ComposerBrowserAnnotationsStrip, useComposerBrowserAnnotations } from "./ComposerBrowserAnnotationsStrip";
 import { ComposerFileCommentsStrip, useComposerFileComments } from "./ComposerFileCommentsStrip";
+import { ComposerDebugAttach, ComposerDebugStrip, useComposerDebugContext } from "./ComposerDebugStrip";
+import { formatDebugContextForPrompt, NO_DEBUG_ATTACHMENTS, useDebugContextStore, type DebugAttachment } from "../sidePanel/debug/debugContext";
 import { formatQuotedMessage, NO_QUOTES, useComposerQuotesStore, type ComposerQuote } from "./threadQuotes";
 import { formatFileCommentsForPrompt, NO_FILE_COMMENTS, useFileCommentsStore, type FileReviewComment } from "../sidePanel/file/fileComments";
 import {
@@ -74,6 +76,7 @@ interface SentMessage {
   quotes: ComposerQuote[];
   browserAnnotations: BrowserAnnotationBundle[];
   fileComments: FileReviewComment[];
+  debugContext: DebugAttachment[];
   files: HeldFiles;
   sentMs: number;
   /** The thread it went to; null when the send creates the thread. */
@@ -475,7 +478,7 @@ export function ThreadComposer({
     if (!onScreen || (dictationOwner !== null && dictationOwner !== threadKey)) return;
     setValue(typeof next === "function" ? next(drafts.get(threadKey) ?? "") : next);
   }, [setValue, threadKey, onScreen]);
-  const dictation = useComposerDictation(setDictated, () => void submit());
+  const dictation = useComposerDictation(setDictated, () => void submit(), { ref: textareaRef, value, mirror: magicRef });
 
   // Another thread: its own half-written text, its own queue.
   useEffect(() => {
@@ -535,6 +538,7 @@ export function ThreadComposer({
     textareaRef.current?.focus();
   });
   const fileComments = useComposerFileComments(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
+  const debugContext = useComposerDebugContext(threadKey, () => { dictationOwner = threadKey; textareaRef.current?.focus(); });
   const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
   const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
     surface: "agent",
@@ -576,7 +580,9 @@ export function ThreadComposer({
     frameRef,
     onFocusDraft: () => { dictationOwner = threadKey; },
   });
-  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || allNamed.length > 0;
+  const liveInterim = dictation.dictating ? dictation.liveInterim : "";
+  const interimAtEnd = liveInterim.length > 0 && value.endsWith(liveInterim);
+  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || allNamed.length > 0 || interimAtEnd;
   // While a thread or chat file is dragged over the box, the backdrop also draws its text:
   // a drop point is measured against it.
   const mirrored = ink || mentionDrag;
@@ -620,10 +626,12 @@ export function ThreadComposer({
     sentQuotes: readonly ComposerQuote[] = [],
     sentAnnotations: readonly BrowserAnnotationBundle[] = [],
     sentFileComments: readonly FileReviewComment[] = [],
+    sentDebugContext: readonly DebugAttachment[] = [],
   ) => {
     if (sentQuotes.length > 0) useComposerQuotesStore.getState().restoreQuotes(key, sentQuotes);
     if (sentAnnotations.length > 0) useBrowserAnnotationsStore.getState().restoreBundles(key, sentAnnotations);
     if (sentFileComments.length > 0) useFileCommentsStore.getState().restoreComments(key, sentFileComments);
+    useDebugContextStore.getState().restore(key, sentDebugContext);
     if (!sentText) return;
     // The thread, file and PR links it was sent with stand as inline mentions again.
     const threadBack = linksToMentions(sentText, providerOfThread);
@@ -673,11 +681,12 @@ export function ThreadComposer({
     const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
     const pendingAnnotations = useBrowserAnnotationsStore.getState().byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS;
     const pendingFileComments = useFileCommentsStore.getState().byTarget[threadKey] ?? NO_FILE_COMMENTS;
-    if (!typedText && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && files.attachments.length === 0) return;
+    const pendingDebug = useDebugContextStore.getState().byTarget[threadKey] ?? NO_DEBUG_ATTACHMENTS;
+    if (!typedText && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && pendingDebug.length === 0 && files.attachments.length === 0) return;
     if (files.analyzing > 0 || starting) return;
     // "/clear" starts the thread's conversation over (the store and the
     // backend do it); a thread that does not exist yet has nothing to clear.
-    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && isClearCommand(typedText);
+    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && pendingFileComments.length === 0 && pendingDebug.length === 0 && isClearCommand(typedText);
     if (clears && !activeSessionId && !busy) {
       setValue("");
       setProblem("");
@@ -689,11 +698,12 @@ export function ThreadComposer({
     }
     const key = threadKey;
     const held = files.take();
-    rememberSentPreviews(held.previews);
+    rememberSentPreviews(held.attachments, held.previews);
     const takenQuotes = useComposerQuotesStore.getState().takeQuotes(key);
     const takenAnnotations = useBrowserAnnotationsStore.getState().takeBundles(key);
     const takenFileComments = useFileCommentsStore.getState().takeComments(key);
-    const text = formatBrowserAnnotationsForPrompt(takenAnnotations, formatFileCommentsForPrompt(takenFileComments, formatQuotedMessage(takenQuotes, typedText)));
+    const takenDebug = useDebugContextStore.getState().take(key);
+    const text = formatDebugContextForPrompt(takenDebug, formatBrowserAnnotationsForPrompt(takenAnnotations, formatFileCommentsForPrompt(takenFileComments, formatQuotedMessage(takenQuotes, typedText))));
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
@@ -706,23 +716,23 @@ export function ThreadComposer({
       // While it only waits on background tasks, the message reaches it now.
       releaseHeldFiles(held);
       const sent = await dispatch(text, attachments, undefined, free ? undefined : steers ? "after" : undefined);
-      if (!sent) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments);
+      if (!sent) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments, takenDebug);
       return;
     }
     if (clears) {
       // No message is written for it, so there is none to take back with Escape.
-      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments);
+      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments, takenDebug);
       return;
     }
     const before = chat.getState();
-    const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
+    const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, fileComments: takenFileComments, debugContext: takenDebug, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
     const sent = await dispatch(text, attachments, message);
     if (!sent) {
       // It never reached the agent: the words, quotes, annotations, and files come back, in
       // a new thread's draft and in an open thread alike.
       if (lastSent === message) lastSent = null;
-      giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments);
+      giveBack(key, typedText, takenQuotes, takenAnnotations, takenFileComments, takenDebug);
       if (key === keyRef.current) files.restore(held);
       else releaseHeldFiles(held);
     }
@@ -736,12 +746,12 @@ export function ThreadComposer({
   recall.current = () => {
     const asked = lastSent && recallableItem(timeline, lastSent, activeSessionId, Date.now());
     if (!lastSent || !asked) return false;
-    const { text, quotes: recalledQuotes, browserAnnotations: recalledAnnotations, fileComments: recalledFileComments, files: held } = lastSent;
+    const { text, quotes: recalledQuotes, browserAnnotations: recalledAnnotations, fileComments: recalledFileComments, debugContext: recalledDebug, files: held } = lastSent;
     lastSent = null;
     setPaused(true);
     if (activeSessionId) useRecalledMessages.getState().hide(activeSessionId, asked.id);
     void chat.getState().cancel("thread-recall");
-    giveBack(threadKey, text, recalledQuotes, recalledAnnotations, recalledFileComments);
+    giveBack(threadKey, text, recalledQuotes, recalledAnnotations, recalledFileComments, recalledDebug);
     files.restore(held);
     textareaRef.current?.focus();
     return true;
@@ -765,6 +775,11 @@ export function ThreadComposer({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (typeahead.onKeyDown(event)) return;
+    if (event.key === "Escape" && dictation.dictating) {
+      event.preventDefault();
+      dictation.cancel();
+      return;
+    }
     // Backspace right after a named thread takes the whole name, as one piece.
     const box = event.currentTarget;
     if (event.key === "Backspace" && box.selectionStart === box.selectionEnd) {
@@ -789,7 +804,7 @@ export function ThreadComposer({
     rememberSeat(chat.getState().draft);
   };
 
-  const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
+  const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || debugContext.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
 
   return <div className="selection-text-only mx-auto w-full max-w-[760px]">
@@ -821,6 +836,7 @@ export function ThreadComposer({
         onRemoveAnnotation={(bundleId, annotationId) => useBrowserAnnotationsStore.getState().removeAnnotation(threadKey, bundleId, annotationId)}
         className="px-3 pt-3 sm:px-4" />}
       {fileComments.length > 0 && <ComposerFileCommentsStrip comments={fileComments} onRemove={(id) => useFileCommentsStore.getState().removeComment(threadKey, id)} onClearAll={() => useFileCommentsStore.getState().clearTarget(threadKey)} className="px-3 pt-3 sm:px-4" />}
+      <ComposerDebugStrip threadKey={threadKey} items={debugContext} className="px-3 pt-3 sm:px-4" />
       {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(threadKey, id)} className="px-3 pt-3 sm:px-4" />}
       {(visibleAttachments.length > 0 || files.pending.length > 0 || visibleAnalyzing > 0) && <div className="px-3 pt-3 sm:px-4">
         <ChatAttachmentStrip attachments={visibleAttachments} pending={files.pending} analyzing={visibleAnalyzing}
@@ -835,7 +851,14 @@ export function ThreadComposer({
       {mirrored && <div ref={magicRef} aria-hidden data-testid="thread-composer-magic"
         className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground",
           !ink && "text-transparent")}>
-        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />{"​"}
+        {interimAtEnd ? (
+          <>
+            <MagicWordText text={value.slice(0, value.length - liveInterim.length)} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />
+            <span className="text-muted-foreground" data-testid="dictation-interim">{liveInterim}</span>
+          </>
+        ) : (
+          <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} prMentions={namedPrs} agentOf={agentOf} />
+        )}{"​"}
       </div>}
       {dropCaret && <span aria-hidden data-testid="thread-mention-caret"
         className="pointer-events-none absolute z-10 w-0.5 rounded-full bg-accent"
@@ -855,46 +878,69 @@ export function ThreadComposer({
           ink && "relative text-transparent caret-foreground")} />
       </div>
       <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1">
-        {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
-        <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
-        <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
-          lockedProvider={working && activeSessionId ? draft.provider : null}
-          lockedHint={t("ide_threads.hint_turn_running")}
-          handoverFrom={started && activeSessionId && !working ? draft.provider : null}
-          subagentModel={subagentModel}
-          onOpen={() => chat.getState().refreshCatalog()}
-          onPick={(nextProvider, model) => {
-            if (started && activeSessionId && !working && nextProvider !== draft.provider) {
-              void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
-            } else {
-              void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
-            }
-          }} />
-        <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
-          onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
-        <AccessPicker provider={provider} draft={draft} separated
-          onPick={(permissionMode) => void (draft.permissionMode === "plan"
-            ? chat.getState().setDraft({ buildMode: permissionMode })
-            : pick({ permissionMode }))}
-          onPlan={(on) => void chat.getState().setPlan(on)} />
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {!dictation.dictating && !dictation.finishing && handover}
-          <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
-            onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} disabled={dictation.micHeld}
-            startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
-          {working && !canSend
-            ? <button type="button" aria-label={t("ide_threads.stop_agent")} title={t("ide_threads.stop")} data-testid="thread-stop"
-              onClick={() => { setPaused(true); void chat.getState().cancel("thread-stop-button"); }}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Square className="h-3 w-3 fill-current" />
-            </button>
-            : <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
-              data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-            </button>}
-        </div>
+        {dictation.dictating || dictation.finishing ? (
+          <>
+            <DictationBar
+              dictating={dictation.dictating}
+              transcribing={dictation.finishing}
+              sendQueued={dictation.sendQueued}
+              onStop={dictation.stop}
+              onCancel={dictation.cancel}
+              stopLabel={t("chats_view.dictation_stop")}
+            />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
+                data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
+            <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
+            <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
+              lockedProvider={working && activeSessionId ? draft.provider : null}
+              lockedHint={t("ide_threads.hint_turn_running")}
+              handoverFrom={started && activeSessionId && !working ? draft.provider : null}
+              subagentModel={subagentModel}
+              onOpen={() => chat.getState().refreshCatalog()}
+              onPick={(nextProvider, model) => {
+                if (started && activeSessionId && !working && nextProvider !== draft.provider) {
+                  void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
+                } else {
+                  void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
+                }
+              }} />
+            <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
+              onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
+            <AccessPicker provider={provider} draft={draft} separated
+              onPick={(permissionMode) => void (draft.permissionMode === "plan"
+                ? chat.getState().setDraft({ buildMode: permissionMode })
+                : pick({ permissionMode }))}
+              onPlan={(on) => void chat.getState().setPlan(on)} />
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {handover}
+              <ComposerDebugAttach threadKey={threadKey} />
+              <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
+                onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} onCancel={dictation.cancel} disabled={dictation.micHeld}
+                startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
+              {working && !canSend
+                ? <button type="button" aria-label={t("ide_threads.stop_agent")} title={t("ide_threads.stop")} data-testid="thread-stop"
+                  onClick={() => { setPaused(true); void chat.getState().cancel("thread-stop-button"); }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground text-background transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Square className="h-3 w-3 fill-current" />
+                </button>
+                : <button type="button" aria-label={working ? t("ide_threads.queue_message") : t("ide_threads.send_message")} title={working ? t("ide_threads.queue_title") : t("agent_chat.send")}
+                  data-testid="thread-send" disabled={!canSend} onClick={() => void submit()}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[0_1px_2px_rgb(var(--accent-rgb)/0.3)] transition-[opacity,transform] duration-150 hover:scale-105 hover:opacity-95 disabled:opacity-40 disabled:hover:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>}
+            </div>
+          </>
+        )}
       </div>
       </div>
     </div>

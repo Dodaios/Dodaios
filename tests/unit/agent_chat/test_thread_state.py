@@ -234,6 +234,46 @@ def test_the_reader_leaves_out_what_the_tools_returned(thread: Thread) -> None:
     assert result["payload"] == {"call_id": "c1", "agent_id": None}
 
 
+def test_sidebar_skips_tool_bodies_but_recovers_live_waits_on_reattach(
+    thread: Thread, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread.call("done").add("tool_result", call_id="done", output="x" * 10_000)
+    thread.call("pending").add("question_required", question_id="q", deferred=True)
+    session = thread.store.get_session(thread.session_id)
+    assert session is not None
+    reads = []
+    read = thread.store.list_events_of
+
+    def record(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        rows = read(*args, **kwargs)
+        reads.extend(event["kind"] for event in rows)
+        return rows
+
+    monkeypatch.setattr(thread.store, "list_events_of", record)
+    states = thread.states.read_many(thread.store, [session], set())
+    assert states[thread.session_id].needs == "question"
+    assert reads == ["turn_started", "question_required"]
+    assert thread.read(after_ms=LONG_COMMAND_MS).waiting_on == ["npm run build"]
+    thread.add("tool_result", call_id="pending").add("question_resolved", question_id="q")
+    assert thread.read(running=False) == ThreadState()
+    assert thread.read(after_ms=LONG_COMMAND_MS) == ThreadState()
+
+
+def test_restart_seeks_the_newest_boundary_and_keeps_real_orphan_timestamps(thread: Thread) -> None:
+    thread.add("turn_finished", status="done").add("notice", text="later")
+    thread.store.create_session(provider="test", model="m", effort="", cwd="/other")
+    assert thread.store.open_turns() == []
+    thread.now += 1
+    thread.add("turn_started", turn_id="second")
+    thread.now += 20
+    thread.add("assistant_text", text="still working")
+    thread.now -= 10
+    thread.add("notice", text="out of order")
+    assert thread.store.open_turns() == [(thread.session_id, "second", T0 + 1, T0 + 21)]
+    thread.add("turn_finished", turn_id="second", status="cancelled").add("plan_ready")
+    assert thread.store.open_turns() == []
+
+
 def test_the_thread_list_carries_the_state(
     thread: Thread, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -78,7 +78,7 @@ function AttachmentList({ attachments }: { attachments: readonly UserAttachment[
   attachments.forEach((att, idx) => {
     const kind = att.url ? mediaKind(att.url) : null;
     if (att.url && (att.kind === "image" || kind === "image")) {
-      const displaySrc = sentPreviewFor(att.name, att.url) ?? att.url;
+      const displaySrc = sentPreviewFor(att.url) ?? att.url;
       images.push({ att, src: displaySrc, label: att.name || "image", key: `${att.name}-${idx}` });
     } else {
       others.push({ att, kind, key: `${att.name}-${idx}` });
@@ -107,7 +107,7 @@ function AttachmentList({ attachments }: { attachments: readonly UserAttachment[
                   kind="image"
                   bare
                   thumb
-                  eager
+                  eager={img.src.startsWith("blob:") || img.src !== img.att.url}
                   gallery={gallery}
                   thumbClassName={CHAT_SCREENSHOT_THUMB_CLASS}
                 />

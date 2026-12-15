@@ -90,10 +90,25 @@ export interface FileContextTarget {
   path: string;
   /** Enclosing thread/project directory from `data-file-cwd`, if any. */
   cwd?: string;
+  /** Enclosing answer's named folders from `data-file-folders`, if any. */
+  folders?: string[];
   /** True when clicking the element opens it in the built-in side editor. */
   canOpenInEditor: boolean;
   /** The clicked file element. */
   element: HTMLElement;
+}
+
+function readNamedFolders(el: HTMLElement): string[] | undefined {
+  const raw = el.closest<HTMLElement>("[data-file-folders]")?.getAttribute("data-file-folders");
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const folders = parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
+    return folders.length ? folders : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The local file or folder link under a right-click, if any. */
@@ -115,9 +130,11 @@ export function fileUnder(target: Element | null): FileContextTarget | null {
   const path = raw.trim().replace(LOCATION_SUFFIX, "");
   if (!path) return null;
   const cwd = el.closest<HTMLElement>("[data-file-cwd]")?.getAttribute("data-file-cwd") || undefined;
+  const folders = readNamedFolders(el);
   return {
     path,
     cwd,
+    folders,
     canOpenInEditor: el.hasAttribute("data-open-in-editor"),
     element: el,
   };

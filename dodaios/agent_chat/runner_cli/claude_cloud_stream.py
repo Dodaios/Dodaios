@@ -476,7 +476,7 @@ class _CloudStreamSession:
         svc = getattr(self.handle, "control_service", None)
         store = getattr(svc, "store", None)
         set_cli = getattr(store, "set_cli_title", None)
-        if callable(set_cli) and not set_cli(session.session_id, named):
+        if callable(set_cli) and not await asyncio.to_thread(set_cli, session.session_id, named):
             return
         self.kept_title[0] = named
         await self.handle.emit(
@@ -920,6 +920,7 @@ class _CloudStreamSession:
         return {"behavior": "deny", "message": feedback or "Declined by the person."}, False
 
     async def handle_session_update(self, data: dict[str, Any]) -> None:
+        await self.sync_cli_title(extract_claude_cloud_title(data))
         conn = str(data.get("connection_status") or "").lower()
         worker = str(data.get("worker_status") or "").lower()
         if conn == "connecting":

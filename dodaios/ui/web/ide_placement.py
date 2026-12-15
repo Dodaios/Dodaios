@@ -11,6 +11,38 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 
+def placement_listener(request: Request) -> Any:
+    """What a workspace whose panes are set up on a computer says once that is done.
+
+    The copy runs after the response (``Registry.start(on_placed=...)``), so
+    the window that asked is no longer waiting on anything: this tells every
+    window. ``placed`` wakes the panes that wait on the copy, ``place_failed``
+    carries the sentence why they never will (the panes are gone by then).
+    """
+    from dodaios.agentic_ide.session import workspace_changed_event
+
+    bus = getattr(request.app.state, "bus", None)
+
+    async def _placed(session: Any, error: str | None) -> None:
+        if bus is None:
+            return
+        if error is None:
+            notices = [t.notice for t in session.terminals if t.notice and t.computer_id]
+            reason, message = "placed", notices[0] if notices else ""
+        else:
+            reason, message = "place_failed", error
+        try:
+            await bus.publish(
+                workspace_changed_event(
+                    session, reason, source_layer="agentic_ide_routes", message=message
+                )
+            )
+        except Exception as exc:  # broad-except: notification is not the work
+            logging.getLogger(__name__).debug("AgenticIdeWorkspaceChanged publish failed: %s", exc)
+
+    return _placed
+
+
 class RemoteCopyRequest(BaseModel):
     workspace_id: str = Field(default="", max_length=128)
     pane: str = Field(default="", max_length=256)

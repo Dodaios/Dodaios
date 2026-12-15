@@ -975,6 +975,45 @@ describe("ChatStage (agent chat)", () => {
     expect(viewport.scrollTop).toBe(1000);
   });
 
+  it("waits for measured growth instead of reading layout on every streamed fragment", () => {
+    withResizeObserver();
+    let timeline = runningTurn();
+    useAgentChatStore.setState({ activeSessionId: "s1", timeline });
+    render(<ChatStage />);
+    const viewport = stageViewport();
+    measure(viewport, 950, 1000, 50);
+    act(() => { fireEvent.scroll(viewport); });
+    const readHeight = vi.fn(() => 1100);
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: readHeight });
+    for (const text of [" One", " more", " line."]) {
+      timeline = reduceEvents(timeline, [ev("text_delta", { turn_id: "t1", message_id: "m1", text })]);
+      act(() => useAgentChatStore.setState({ timeline }));
+    }
+    expect(readHeight).not.toHaveBeenCalled();
+    act(() => FakeResizeObserver.fire());
+    expect(viewport.scrollTop).toBe(1100);
+
+    // A new tail still follows synchronously even before the next resize.
+    measure(viewport, 1050, 1200, 50);
+    act(() => useAgentChatStore.setState({
+      timeline: reduceEvents(timeline, [ev("turn_started", { turn_id: "t2" })]),
+    }));
+    expect(viewport.scrollTop).toBe(1200);
+  });
+
+  it("follows streamed growth directly when no observer is available", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const before = runningTurn();
+    useAgentChatStore.setState({ activeSessionId: "s1", timeline: before });
+    render(<ChatStage />);
+    const viewport = stageViewport();
+    measure(viewport, 950, 1100, 50);
+    act(() => useAgentChatStore.setState({
+      timeline: reduceEvents(before, [ev("text_delta", { turn_id: "t1", message_id: "m1", text: " More." })]),
+    }));
+    expect(viewport.scrollTop).toBe(1100);
+  });
+
   it("follows an answer that grows past the window while the view is at the end", () => {
     withResizeObserver();
     useAgentChatStore.setState({ activeSessionId: "s1", timeline: runningTurn() });

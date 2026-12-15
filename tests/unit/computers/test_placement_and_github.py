@@ -334,3 +334,18 @@ async def test_live_pick_checks_capacity_freshness_and_runner_readiness(monkeypa
     assert set(checked) == {"future", "stale"}
     assert set(tried) == {"missing", "less", "good"}
     assert placement.capacity(2, 8, 0.1, 20) > placement.capacity(1, 8, 0.1, 20)
+
+
+async def test_live_pick_with_no_computer_to_rank_answers_this_pc_without_measuring_it(
+    monkeypatch,
+):
+    """Sampling this PC's load takes a tenth of a second and could change nothing."""
+    from types import SimpleNamespace
+
+    measured: list[int] = []
+    monkeypatch.setattr(placement, "_local_capacity", lambda weight: measured.append(weight) or 1.0)
+    service = SimpleNamespace(all=lambda: [_machine("off", weight=0)], check=None, get=None)
+    settings = placement.PlacementSettings(enabled=True, local_weight=2)
+
+    assert await placement.pick_live(settings, service, {"runner": "agent"}) is None
+    assert measured == []

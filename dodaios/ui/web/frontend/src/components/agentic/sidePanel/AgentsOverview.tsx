@@ -19,7 +19,7 @@ import { AgentMark } from "@/components/agentic/AgentMark";
 import { GitHubIcon } from "../GitHubIcon";
 import { gitHubTargetId, peekGitHubReading, threadGitHubTarget, useGitHubReadings, type GitHubTarget } from "../useSessionGitHub";
 import { PULL_REQUEST_LOOK, type ThreadPullRequest } from "../threads/ThreadPullRequests";
-import { isInside, projectIdFor, shortAge, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
+import { isInside, projectIdFor, shortAge, threadActivity, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
 import { openLinkInIdeBrowser } from "./browser/ideBrowserLinks";
 import { agentSearchDocument, type AgentSearchDocument } from "./agentSearch";
 import { useAgentSearch } from "./useAgentSearch";
@@ -337,19 +337,18 @@ export function AgentsOverview() {
 
   const items: BoardItem[] = [
     ...listedThreads.map(({ session, project }): BoardItem => {
-      const status = threadStatus(session, seen, openSessionId);
-      const needs = session.needs ?? "";
+      // The same reading of the thread as its sidebar row, so the two never disagree.
+      const doing = threadActivity(session, seen, openSessionId);
       const waits = session.waiting_on ?? [];
       const [activity, activityKey]: [BoardActivity, string] =
-        status === "question" ? ["attention", "status.needs_answer"]
-        : status === "approval" ? ["attention", "status.needs_approval"]
-        : status === "running"
-          ? needs === "credential" ? ["attention", "status.needs_access"]
-          : waits.length > 0 ? ["waiting", "status.waiting"] : ["working", "status.working"]
-        : needs === "question" || needs === "reply" ? ["attention", "status.needs_answer"]
-        : needs === "plan" ? ["attention", "status.needs_plan"]
-        : needs === "failed" ? ["failed", "state.failed"]
-        : ["idle", status === "unseen" ? "status.new_reply"
+        doing === "question" || doing === "reply" ? ["attention", "status.needs_answer"]
+        : doing === "approval" ? ["attention", "status.needs_approval"]
+        : doing === "access" ? ["attention", "status.needs_access"]
+        : doing === "waiting" ? ["waiting", "status.waiting"]
+        : doing === "running" ? ["working", "status.working"]
+        : doing === "plan" ? ["attention", "status.needs_plan"]
+        : doing === "failed" ? ["failed", "state.failed"]
+        : ["idle", doing === "unseen" ? "status.new_reply"
           : session.outcome === "done" ? "state.done"
           : session.outcome === "cancelled" ? "state.stopped" : "status.idle"];
       const mark = agentOf.get(session.provider);
@@ -362,7 +361,7 @@ export function AgentsOverview() {
         activity,
         activityKey,
         waitingOn: activity === "waiting" ? waits : [],
-        news: status === "unseen",
+        news: threadStatus(session, seen, openSessionId) === "unseen",
         project: scope === "all" ? project.name : "",
         place: threadWorktree(session.cwd, project.path) ?? "",
         status: statusOf(threadGitHubTarget(session.session_id)),

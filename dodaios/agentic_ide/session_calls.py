@@ -166,10 +166,13 @@ def _scripted(source: str, folder: str) -> Iterator[Command]:
             # A dynamic workdir can name a different repository. Its absence
             # from the literal fields is not permission to assume this folder.
             yield Command(command, None if _WORKDIR.search(match[0]) else folder)
-    if "git" not in source or len(source) > _MAX_SCRIPT:
+    if len(source) > _MAX_SCRIPT:
+        return
+    needles = ("git", "gh ", "agent_land.py")
+    if not any(needle in source for needle in needles):
         return
     for token in _LITERAL.findall(source):
-        text = _literal(token) if "git" in token else None
+        text = _literal(token) if any(needle in token for needle in needles) else None
         if text and text not in seen:
             seen.add(text)
             yield Command(text, None)
@@ -249,9 +252,16 @@ def _lex(text: str) -> list[str] | None:
         return None
 
 
+_NON_PUBLISHING = frozenset(
+    {"--resume", "--approve", "--discard", "--sync-main", "--no-push", "--local"}
+)
+
+
 def _is_landing(args: list[str]) -> bool:
-    """Is this ``python -u scripts/agent_land.py``, however the interpreter is spelled?"""
+    """Is this a publishing invocation, however the interpreter is spelled?"""
     if re.fullmatch(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", args[0], re.I) is None:
+        return False
+    if not _NON_PUBLISHING.isdisjoint(args):
         return False
     script = next((word for word in args[1:] if not word.startswith("-")), "")
     return re.search(r"(?:^|[\\/])agent_land\.py$", script) is not None
@@ -275,6 +285,13 @@ def _simple_commands(command: str) -> list[list[str]]:
         else:
             found[-1].append(word)
     return found
+
+
+def runs_landing(command: str) -> bool:
+    """Only a publishing invocation can vouch for a landing receipt."""
+    if "agent_land.py" not in command:
+        return False
+    return any(_is_landing(args) for args in _simple_commands(command) if args)
 
 
 def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[str], int]]:

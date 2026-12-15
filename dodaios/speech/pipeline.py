@@ -50,6 +50,7 @@ from dodaios.core.events import (
     ActionProposed,
     AnnouncementRequested,
     AudioOutFirst,
+    DictationCaptureReady,
     DictationCompleted,
     DictationPromptModePauseToggleRequested,
     DictationRefused,
@@ -1364,7 +1365,9 @@ class SpeechPipeline(
         # trigger re-arms with the new Call/Hangup/Talk combos — a keybind change
         # takes effect WITHOUT an app restart (mirrors the wake live-reload).
         self._hotkey_reload_event = asyncio.Event()
-        self._wake = wake if wake is not None else DodaiosWakeProvider()
+        self._wake = wake if wake is not None else DodaiosWakeProvider(
+            compare_output=bool(getattr(getattr(config, "audio", None), "echo_cancellation", True))
+        )
         self._base_brain: BrainCallback = brain_callback or _echo_brain
         self._brain: BrainCallback = self._base_brain
         # Flash-Brain reference (None when feature disabled).
