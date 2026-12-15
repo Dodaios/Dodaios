@@ -2058,18 +2058,18 @@ class DesktopApp:
         """
         # NOTE: the heavy imports (build_default_brain → the brain graph,
         # WebServer → fastapi + every route schema, etc.) are DELIBERATELY NOT
-        # done here. They hold the GIL in long C-level blocks, which would
-        # starve the bootstrap loop and delay the UI shell. They are imported
-        # AFTER ``wait_shell_painted`` — i.e. once the window has painted — so
-        # the visible boot is never blocked by the import storm. Each phase
-        # lives in ``dodaios/ui/desktop_boot.py``; the order below is the boot
-        # order and must not change.
+        # done here. They hold the GIL in long C-level blocks. A window drawn
+        # by this process (pywebview) is starved by them, so there they follow
+        # the first paint; the Electron shell is its own process and the build
+        # runs beside its start (``BackendBoot.wait_for_shell_paint``). Each
+        # phase lives in ``dodaios/ui/desktop_boot.py``; the order below is the
+        # boot order and must not change.
         from dodaios.ui.desktop_boot import BackendBoot
 
         boot = BackendBoot(self)
         boot.install_loop(prebound)  # loop, prewarmed executor, boot profiling
         boot.bind_bootstrap()  # serve-first /api/health, BOOT_READY
-        boot.wait_for_shell_paint()  # window paints before any GIL-heavy import
+        boot.wait_for_shell_paint()  # in-process window: paint first; Electron: no wait
         boot.start_prefetch()  # wake/TTS/audio-device/wake-model prefetch threads
         boot.build_server()  # heavy imports + WebServer ctor + permission bus
         boot.init_stores()  # supervisor, chat store, turn traces, latency log

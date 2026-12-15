@@ -25,6 +25,7 @@ const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { isAllowedWebUrl } = require("./user_agent");
+const { closeHiddenWindows } = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
   const value = process.env[name];
@@ -504,6 +505,8 @@ function createMainWindow() {
     }
     mainWindow = null;
     mainView = null;
+    // Last: with no hidden helper left, Electron reports "window-all-closed".
+    closeHiddenWindows(detachedWindows);
   });
 
   loadMainAppUrl();

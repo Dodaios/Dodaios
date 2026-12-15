@@ -59,11 +59,18 @@ class LifecycleMixin(_HostBase):
         port: int | None = None,
         *,
         start_serving: bool = True,
+        ambient_loops_in_background: bool = False,
     ) -> None:
         """Run the boot init chain. When ``start_serving`` is False the uvicorn
         server is NOT started — the caller already serves this app's ASGI
         callable (the fast-boot bootstrap in launcher.py serves a holding app on
         the port and delegates to ``self.app`` once this init chain completes).
+
+        ``ambient_loops_in_background``: do not wait here for the ambient loops
+        (self-change, self-build, learning, notify, triggers). The desktop
+        window is already asking for missions, sessions and tasks when this
+        runs, so those come up first and the caller waits for the loops itself
+        (:meth:`wait_ambient_loops`).
         """
         # Just-in-time permissions: the service publishes PermissionNeeded /
         # PermissionResolved through this bus, from any thread, onto this loop.
@@ -225,12 +232,15 @@ class LifecycleMixin(_HostBase):
         self._ambient_loops_task = asyncio.create_task(
             self._init_ambient_loops_bg(), name="ambient-loops-init"
         )
-        if not start_serving:
+        if not start_serving and not ambient_loops_in_background:
             await self._ambient_loops_task
 
-        # Voice-session recorder + store for the transcription view.
+        # Voice-session recorder + store for the transcription view. On a
+        # worker: it imports the stack, opens the database, prunes old sessions
+        # and repairs crash seals, 0.7 to 2.1 s measured on an empty profile
+        # (2026-12-15), while the window is already being answered.
         try:
-            self._init_session_stack()
+            await asyncio.to_thread(self._init_session_stack)
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — sessions
             module_health.report_failure("sessions", exc)
             logger.opt(exception=exc).warning(
@@ -549,9 +559,21 @@ class LifecycleMixin(_HostBase):
                 out.append(None)
         return out[0], out[1], out[2]
 
+    async def wait_ambient_loops(self) -> None:
+        """Wait until the ambient loops are installed. Their failures are theirs to report."""
+        task = getattr(self, "_ambient_loops_task", None)
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+
     async def _init_ambient_loops_bg(self) -> None:
         """Start ambient self-change/improvement/build/folio/learning/notify loops off-loop."""
         await asyncio.sleep(0.05)
+        # Nothing the window shows needs these. Where a wake model is loading
+        # they let it finish first (a no-op without voice), as they did while
+        # the whole of ``start`` waited for it.
+        from dodaios.core import runtime_refs as _rr
+
+        await _rr.await_wake_model_ready(timeout=12.0)
         boot_loop = asyncio.get_running_loop()
         self_change = sc_wiring = None
         try:

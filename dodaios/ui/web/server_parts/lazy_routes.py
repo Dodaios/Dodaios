@@ -17,7 +17,12 @@ total) for the remaining ~102 routers + ``/api/control/mcp`` mount:
 - Calling ``app.openapi()`` materializes every remaining group first so OpenAPI
   and ``jarvis api`` / ``app_actions`` always observe the complete route graph.
 - A gentle low-priority background pre-warmer materializes idle groups one by
-  one after voice readiness so subsequent tab navigation is instant.
+  one after voice readiness so subsequent tab navigation is instant: the
+  first-screen groups, then the groups this person's window asked for in
+  earlier runs (``route_usage``).
+- FastAPI builds a router's route table, with every response schema, at the
+  first request that walks it. That happens here on the worker thread, before
+  the routes are published, never on the serving loop (``_build_route_tables``).
 """
 
 from __future__ import annotations
@@ -36,6 +41,8 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import BaseRoute, Match, Mount
 from starlette.types import Receive, Scope, Send
 
+from . import route_usage
+
 
 def _prefix_matches(path: str, prefixes: tuple[str, ...]) -> bool:
     for prefix in prefixes:
@@ -46,6 +53,33 @@ def _prefix_matches(path: str, prefixes: tuple[str, ...]) -> bool:
 
 def _is_local_models_path(path: str) -> bool:
     return path.startswith("/api/providers/") and "/local-models" in path
+
+
+#: A path no route has. Matching it walks a router to its end, which is what
+#: makes FastAPI build the route table.
+_NO_SUCH_PATH = "/\x00route-table"
+
+
+def _build_route_tables(entries: Sequence[BaseRoute]) -> None:
+    """Make every included router build its route table now, on this thread.
+
+    ``app.include_router`` only notes the router. The table of effective
+    routes, with a compiled schema per response model, is built by the first
+    ``matches`` call, which is the first request to reach the router: measured
+    2026-12-15, 20 to 100 ms per router and 0.9 s over all of them, on the
+    serving loop, each at the first click on its view. One call with a path
+    that matches nothing builds it all; a second call took 0.1 ms.
+    """
+    for kind in ("http", "websocket"):
+        scope: Scope = {
+            "type": kind,
+            "path": _NO_SUCH_PATH,
+            "method": "GET",
+            "root_path": "",
+            "headers": [],
+        }
+        for entry in entries:
+            entry.matches(scope)
 
 
 @dataclass(frozen=True)
@@ -82,6 +116,7 @@ class LazyRouterGroup(BaseRoute):
         self._async_lock: asyncio.Lock | None = None
         self._async_lock_loop: asyncio.AbstractEventLoop | None = None
         self._imported: list[Any] | None = None
+        self._entries: list[BaseRoute] | None = None
         self._routes: tuple[BaseRoute, ...] | None = None
 
     @property
@@ -143,11 +178,11 @@ class LazyRouterGroup(BaseRoute):
             self._imported = loaded
             return loaded
 
-    def _attach_loaded(self, loaded: Sequence[Any]) -> tuple[BaseRoute, ...]:
-        """Splice real FastAPI route entries into ``app.router.routes`` at our slot."""
+    def _include_loaded(self, loaded: Sequence[Any]) -> list[BaseRoute]:
+        """The route entries of this group, included once and not yet published."""
         with self._manager.attach_lock:
-            if self._routes is not None:
-                return self._routes
+            if self._entries is not None:
+                return self._entries
             app = self._app
             new_entries: list[BaseRoute] = []
             for item in loaded:
@@ -159,6 +194,15 @@ class LazyRouterGroup(BaseRoute):
                     new_entries.extend(added)
                 elif isinstance(item, BaseRoute):
                     new_entries.append(item)
+            self._entries = new_entries
+            return new_entries
+
+    def _publish(self, new_entries: Sequence[BaseRoute]) -> tuple[BaseRoute, ...]:
+        """Splice the entries into ``app.router.routes`` at our slot."""
+        with self._manager.attach_lock:
+            if self._routes is not None:
+                return self._routes
+            app = self._app
             routes = list(app.router.routes)
             try:
                 idx = routes.index(self)
@@ -176,8 +220,9 @@ class LazyRouterGroup(BaseRoute):
         """Synchronously import and mount this group (used by ``app.openapi()``)."""
         if self._routes is not None:
             return self._routes
-        loaded = self._import_once()
-        return self._attach_loaded(loaded)
+        entries = self._include_loaded(self._import_once())
+        _build_route_tables(entries)
+        return self._publish(entries)
 
     def _get_async_lock(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
@@ -194,9 +239,15 @@ class LazyRouterGroup(BaseRoute):
             if self._routes is not None:
                 return self._routes
             loaded = await asyncio.to_thread(self._import_once)
-            return self._attach_loaded(loaded)
+            # Noting the routers is a list append and stays on the loop, where
+            # the app's route list is read; building their tables is the slow
+            # part and runs on the worker before anyone can reach the entries.
+            entries = self._include_loaded(loaded)
+            await asyncio.to_thread(_build_route_tables, entries)
+            return self._publish(entries)
 
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self._manager.note_used(self.spec.name)
         routes = await self.ensure_materialized()
         partial: BaseRoute | None = None
         partial_scope: Scope | None = None
@@ -611,13 +662,50 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
 class LazyRouteManager:
     """Owns all :class:`LazyRouterGroup` instances, OpenAPI hook, and gentle pre-warmer."""
 
-    def __init__(self, server: Any, app: FastAPI) -> None:
+    def __init__(self, server: Any, app: FastAPI, *, usage_dir: Path | None = None) -> None:
         self._server = server
         self._app = app
         self.attach_lock = threading.Lock()
         self._hook_lock = threading.Lock()
         self._hooks_done: set[str] = set()
         self.groups: list[LazyRouterGroup] = []
+        # Groups a request asked for (``route_usage``). ``None``: nothing is kept.
+        self._usage_dir = usage_dir
+        self._used: dict[str, None] = {}
+        self._usage_save: asyncio.TimerHandle | None = None
+
+    def note_used(self, name: str) -> None:
+        """A request reached the lazy shim of ``name``. Called on the serving loop."""
+        if name in self._used or self._usage_dir is None:
+            return
+        self._used[name] = None
+        if self._usage_save is None:
+            # One write for the burst of first requests of a start.
+            self._usage_save = asyncio.get_running_loop().call_later(2.0, self._save_usage)
+
+    def _save_usage(self) -> None:
+        self._usage_save = None
+        folder = self._usage_dir
+        if folder is None:
+            return
+        known = {group.spec.name for group in self.groups}
+        names = [name for name in self._used if name in known]
+        asyncio.get_running_loop().run_in_executor(None, route_usage.save, folder, names)
+
+    async def _used_in_earlier_runs(self) -> list[LazyRouterGroup]:
+        """The groups noted by earlier runs, first-screen ones first."""
+        folder = self._usage_dir
+        if folder is None:
+            return []
+        names = await asyncio.to_thread(route_usage.load, folder)
+        for name in names:
+            # Kept: a warmed group is not asked for through its shim again.
+            self._used.setdefault(name, None)
+        wanted = set(names)
+        return sorted(
+            (g for g in self.groups if g.spec.name in wanted),
+            key=lambda g: g.spec.priority,
+        )
 
     def run_hook(self, name: str, server: Any, app: FastAPI) -> None:
         with self._hook_lock:
@@ -632,12 +720,13 @@ class LazyRouteManager:
                 group.materialize_sync()
 
     async def prewarm_background(self) -> None:
-        """Gently materialize high-priority UI route groups after first-paint settles.
+        """Gently materialize the route groups this window will ask for.
 
-        Only priority <= 2 groups (first-screen chat, providers, pets, tasks,
-        updates, voice-call) are pre-warmed; the remaining ~85 long-tail route
-        groups stay truly lazy until first accessed so we never hold the GIL
-        during initial navigation or inflate idle RSS by hundreds of MB.
+        First the priority <= 2 groups (first-screen chat, providers, pets,
+        tasks, updates, voice-call), then the groups earlier runs were asked
+        for, so the views this person opens answer the first click of every
+        start. Groups nobody asked for stay lazy: loading all of them was
+        measured at 3.4 s of imports and about 110 MB (2026-12-15).
         """
         from dodaios.core import runtime_refs as _rr
 
@@ -647,6 +736,7 @@ class LazyRouteManager:
             (g for g in self.groups if g.spec.priority <= 2),
             key=lambda g: g.spec.priority,
         )
+        ordered.extend(g for g in await self._used_in_earlier_runs() if g not in ordered)
         for group in ordered:
             if group.materialized:
                 continue
@@ -744,6 +834,12 @@ def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
         logger.opt(exception=exc).debug("set_society_factory deferred: {}", exc)
 
 
+def _usage_dir() -> Path:
+    from dodaios.core.config import DATA_DIR
+
+    return DATA_DIR / "state"
+
+
 def install_lazy_feature_routes(server: Any, app: FastAPI) -> LazyRouteManager:
     """Mount lightweight first-paint routers + lazy prefix shims for desktop boot."""
     _seed_app_state_defaults(server, app)
@@ -751,7 +847,7 @@ def install_lazy_feature_routes(server: Any, app: FastAPI) -> LazyRouteManager:
         mod = importlib.import_module(mod_name)
         app.include_router(getattr(mod, attr))
 
-    manager = LazyRouteManager(server, app)
+    manager = LazyRouteManager(server, app, usage_dir=_usage_dir())
     for spec in _LAZY_GROUP_SPECS:
         group = LazyRouterGroup(spec, server=server, app=app, manager=manager)
         manager.groups.append(group)

@@ -29,6 +29,14 @@ from typing import Any
 from dodaios.ui import desktop_app as _da
 
 
+def _import_modules(*names: str) -> None:
+    """Import ``names`` on the calling thread, so a later ``import`` on the loop is a lookup."""
+    import importlib
+
+    for name in names:
+        importlib.import_module(name)
+
+
 class BackendBoot:
     """One backend boot: build it with the app, call the phases in order."""
 
@@ -168,38 +176,100 @@ class BackendBoot:
         loop.set_exception_handler(_log_unhandled_async)
         self.bootstrap = bootstrap
 
-    def wait_for_shell_paint(self) -> None:
-        """Hold the heavy imports until the window has painted (12 s backstop)."""
-        app = self.app
-        loop = self.loop
-        if app._bootstrap is not None:
-            shell_painted = loop.run_until_complete(app._bootstrap.wait_shell_painted(timeout=12.0))
+    def _window_runs_in_own_process(self) -> bool:
+        """Whether the window is drawn by another process (the Electron shell).
+
+        Asked the same way the launcher decides which shell to start, so both
+        agree. A failed Electron start falls back to the in-process window
+        after this was answered; that start is then as slow to paint as it
+        was before the paint gate existed, and nothing more.
+        """
+        try:
+            from dodaios.core.config import DATA_DIR
+            from dodaios.ui.electron_runtime import resolve_desktop_shell
+
+            return resolve_desktop_shell(DATA_DIR) == "electron"
+        except (ImportError, OSError, ValueError):  # unknown shell: keep the proven order
             from loguru import logger as _boot_logger
 
-            if shell_painted:
-                from dodaios.core import startup_log
+            _boot_logger.opt(exception=True).debug(
+                "Desktop shell kind unknown; waiting for the window's first paint."
+            )
+            return False
 
-                startup_log.mark("window_painted")
-                _boot_logger.info("Desktop boot shell painted; heavy initialization released.")
-            else:
-                _boot_logger.warning(
-                    "Desktop boot shell paint was not acknowledged in time; "
-                    "releasing heavy initialization through the bounded fallback."
-                )
+    def _note_shell_paint(self, shell_painted: bool, *, releases: str) -> None:
+        from loguru import logger as _boot_logger
+
+        if shell_painted:
+            from dodaios.core import startup_log
+
+            startup_log.mark("window_painted")
+            _boot_logger.info("Desktop boot shell painted; {} released.", releases)
+        else:
+            _boot_logger.warning(
+                "Desktop boot shell paint was not acknowledged in time; "
+                "releasing {} through the bounded fallback.",
+                releases,
+            )
+
+    def wait_for_shell_paint(self) -> None:
+        """Let the window paint first, where the build would hold it up.
+
+        An in-process window (pywebview) draws on a thread of this interpreter:
+        the import storm of ``build_server`` holds the lock that thread needs,
+        so the build waits for the first paint (12 s backstop).
+
+        The Electron shell is another process. Its start, the page load and
+        the paint need nothing from this interpreter but a few file answers,
+        while the build is one to several seconds of work this process would
+        otherwise leave undone until the window drew. Measured 2026-12-15:
+        the app answered its first data request as many milliseconds later as
+        the paint report took to arrive, one for one, and 12 s later when it
+        never arrived (a window created hidden gets no animation frames). So
+        there the build starts at once; only the voice prefetch, which is not
+        needed for the window, still follows the paint.
+        """
+        app = self.app
+        loop = self.loop
+        self._prefetch_follows_paint = False
+        if app._bootstrap is None:
+            return
+        if not self._window_runs_in_own_process():
+            self._note_shell_paint(
+                loop.run_until_complete(app._bootstrap.wait_shell_painted(timeout=12.0)),
+                releases="heavy initialization",
+            )
+            return
+
+        self._prefetch_follows_paint = True
+
+        async def _after_paint() -> None:
+            self._note_shell_paint(
+                await app._bootstrap.wait_shell_painted(timeout=12.0),
+                releases="the voice prefetch",
+            )
+            await asyncio.to_thread(self._kick_voice_prefetch)
+
+        self._paint_watch_task = loop.create_task(_after_paint(), name="shell-paint-watch")
+
+    @staticmethod
+    def _voice_prefetch_wanted() -> bool:
+        return os.environ.get("JARVIS_VOICE", "").strip().lower() not in ("0", "off", "false")
+
+    def _kick_voice_prefetch(self) -> None:
+        if not self._voice_prefetch_wanted():
+            return
+        from dodaios.audio.device_init import start_audio_device_prefetch
+        from dodaios.speech.warmup_prefetch import start_tts_import_prefetch
+
+        start_tts_import_prefetch()
+        start_audio_device_prefetch()
 
     def start_prefetch(self) -> None:
         """Warm audio and TTS off the event loop only when voice is enabled."""
-        if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
+        if getattr(self, "_prefetch_follows_paint", False) or not self._voice_prefetch_wanted():
             return
-
-        def _kick_prefetch() -> None:
-            from dodaios.audio.device_init import start_audio_device_prefetch
-            from dodaios.speech.warmup_prefetch import start_tts_import_prefetch
-
-            start_tts_import_prefetch()
-            start_audio_device_prefetch()
-
-        self.loop.run_until_complete(asyncio.to_thread(_kick_prefetch))
+        self.loop.run_until_complete(asyncio.to_thread(self._kick_voice_prefetch))
 
     def build_server(self) -> None:
         """Import heavy modules and build WebServer off-loop so FastBootstrap never stalls."""
@@ -1134,6 +1204,16 @@ class BackendBoot:
         if app._shutdown_done:
             return
         _db_mark("feature_routes")
+        # Imported on a worker: this coroutine runs on the loop that already
+        # serves the window's files, and these three pull in the thread and
+        # runner modules (129 ms and 335 ms of loop standstill measured on a
+        # fast machine, 2026-12-15).
+        await asyncio.to_thread(
+            _import_modules,
+            "dodaios.agentic_ide.host_mode",
+            "dodaios.agentic_ide.session",
+            "dodaios.ui.web.agent_chat_routes",
+        )
         from dodaios.agentic_ide import host_mode
 
         host_mode.enable()
@@ -1165,9 +1245,27 @@ class BackendBoot:
             from loguru import logger as _slog
 
             _slog.opt(exception=exc).error("Workspace restore could not be scheduled.")
+        # What the window asks for next: missions, sessions, tasks. They came
+        # up behind the wake-model gate below, so every view on them answered
+        # "not ready" for up to twelve seconds after the window was usable.
+        # The stores are database opens; the loops that are heavy on the
+        # processor (ambient loops, brain, MCP, workflows) still wait.
+        if app._shutdown_done:
+            return
+        try:
+            await server.start(start_serving=False, ambient_loops_in_background=True)
+            _db_mark("server_start")
+            # Carry on the IDE thread turns the turn host kept running.
+            from dodaios.ui.web.agent_chat_routes import schedule_turn_reattach
+
+            schedule_turn_reattach(server.app.state)
+        except Exception as exc:  # noqa: BLE001 — never kill the backend loop
+            from loguru import logger as _slog
+
+            _slog.opt(exception=exc).error("Heavy backend init (server.start) failed.")
         # Give wake-model warmup CPU/disk priority ahead of the heavy background
-        # service startup (server.start, brain, MCP, workflows). When
-        # voice is disabled or unavailable, _wake_model_loaded is already set.
+        # work (ambient loops, brain, MCP, workflows). When voice is disabled
+        # or unavailable, _wake_model_loaded is already set.
         try:
             await asyncio.wait_for(app._wake_model_loaded.wait(), timeout=12.0)
         except TimeoutError:
@@ -1178,18 +1276,8 @@ class BackendBoot:
             )
         if app._shutdown_done:
             return
-        try:
-            await server.start(start_serving=False)
-            _db_mark("server_start")
-            startup_log.services_up("desktop")
-            # Carry on the IDE thread turns the turn host kept running.
-            from dodaios.ui.web.agent_chat_routes import schedule_turn_reattach
-
-            schedule_turn_reattach(server.app.state)
-        except Exception as exc:  # noqa: BLE001 — never kill the backend loop
-            from loguru import logger as _slog
-
-            _slog.opt(exception=exc).error("Heavy backend init (server.start) failed.")
+        await server.wait_ambient_loops()
+        startup_log.services_up("desktop")
         loop.create_task(_build_brain_bg(), name="brain-build")
         # MCP autostart as a fire-and-forget task — doesn't block backend-ready.
         loop.create_task(_start_enabled_mcps())

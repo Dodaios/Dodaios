@@ -51,11 +51,19 @@ class _FakeWebServer:
         if _FakeWebServer.events is not None:
             _FakeWebServer.events.append("feature_setup")
 
-    async def start(self, *, start_serving: bool = True) -> None:
+    async def start(
+        self, *, start_serving: bool = True, ambient_loops_in_background: bool = False
+    ) -> None:
         if _FakeWebServer.events is not None:
             _FakeWebServer.events.append("server_start")
+            if ambient_loops_in_background:
+                _FakeWebServer.events.append("ambient_loops_left_in_background")
         self.start_serving = start_serving
         return None
+
+    async def wait_ambient_loops(self) -> None:
+        if _FakeWebServer.events is not None:
+            _FakeWebServer.events.append("ambient_loops_awaited")
 
     async def stop(self) -> None:
         self.stopped = True
@@ -369,6 +377,11 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     assert events.index("speech") < events.index("build_brain"), (
         f"wake must arm before the brain build; got {events}"
     )
+    # The window's stores (missions, sessions, tasks) come up without waiting
+    # for the ambient loops; the brain build still follows those loops.
+    assert "ambient_loops_left_in_background" in events
+    assert events.index("server_start") < events.index("ambient_loops_awaited")
+    assert events.index("ambient_loops_awaited") < events.index("build_brain")
     # The orchestrator runs every phase exactly once, in boot order.
     assert phases == _BOOT_PHASES
 
