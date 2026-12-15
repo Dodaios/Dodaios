@@ -94,7 +94,12 @@ def codex_cloud_ws_enabled() -> bool:
 
 def codex_cloud_ws_url() -> str:
     """Endpoint URL for Codex Cloud App-Server WebSocket (overrideable in tests)."""
-    custom = (os.environ.get("DODAIOS_CODEX_CLOUD_WS_URL") or "").strip()
+    # The desktop adopts the new prefix at import. Tests may set it after import.
+    custom = (
+        os.environ.get("DODAIOS_CODEX_CLOUD_WS_URL")
+        or os.environ.get("JARVIS_CODEX_CLOUD_WS_URL")
+        or ""
+    ).strip()
     return custom or _DEFAULT_WS_URL
 
 
