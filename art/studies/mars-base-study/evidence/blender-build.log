@@ -1,0 +1,9 @@
+C:\Users\Administrator\Desktop\Personal Jarvis\scripts\art\build_mars_map.py:31: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  result.use_nodes = True
+00:14.390  render           | Saved: 'C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\mars-base-study\evidence\terrain-overview.png'
+00:26.187  render           | Saved: 'C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\mars-base-study\evidence\terrain-plan.png'
+Info: Saved as "mars-map.blend"
+{"node_count": 12, "link_count": 11, "connected_nodes": 12, "span": {"x": 430, "y": 24, "z": 365}, "max_grade": 0.08896438459286182, "ground_length": 986.5974856898243, "bridge_length": 80.0, "terrain_issues": [], "scope": "Sampled blockout geometry; runtime collision and traversal are unverified.", "terrain_triangles": 85376, "terrain_vertices": 43105, "runtime_verified": false, "stage": "Blender terrain blockout; no final architecture or agent runtime"}
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit

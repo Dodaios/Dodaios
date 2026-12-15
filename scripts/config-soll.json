@@ -152,12 +152,12 @@
     "auth_mode": "chatgpt_subscription",
     "subscription_account_id": "",
     "subscription_voice": "cove",
-    "subscription_backend_model": "gpt-6.1-sol",
+    "subscription_backend_model": "auto:gpt-live-1.1-codex+gpt-6.2-sol",
     "subscription_reasoning_effort": "medium"
   },
   "brain.realtime": {
     "provider": "openai-live-subscription",
-    "model": "gpt-live-1-codex"
+    "model": "gpt-live-1.1-codex"
   },
   "voice": {
     "mode": "realtime"
