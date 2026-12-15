@@ -1102,7 +1102,7 @@ class AgentChatStore:
         return receipt
 
     def open_turns(self) -> list[tuple[str, str, int, int]]:
-        """Every session whose newest turn never got its ``turn_finished``.
+        """Every locally owned turn still awaiting its ``turn_finished``.
 
         ``(session_id, turn_id, started_ms, last_ts_ms)``: when the turn began
         and when the session last heard anything at all.
@@ -1120,7 +1120,9 @@ class AgentChatStore:
                 "WHERE e.session_id = s.session_id AND e.seq = ("
                 "  SELECT b.seq FROM agent_chat_events b WHERE b.session_id = s.session_id "
                 "  AND b.kind IN ('turn_started', 'turn_finished') ORDER BY b.seq DESC LIMIT 1"
-                ") AND e.kind = 'turn_started' ORDER BY s.session_id"
+                ") AND e.kind = 'turn_started' "
+                # Read-only mirrors have no local process to recover or seal on restart.
+                "AND json_extract(e.payload, '$.cloud_event') IS NULL ORDER BY s.session_id"
             ).fetchall()
         return [
             (str(r["session_id"]), str(r["turn_id"] or ""), int(r["started_ms"]), int(r["last_ms"]))

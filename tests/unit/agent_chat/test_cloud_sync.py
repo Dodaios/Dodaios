@@ -69,6 +69,7 @@ async def test_open_finished_chat_follows_mobile_and_reopens_once(
         first = [await asyncio.wait_for(q.get(), 5) for _ in range(3)]
         assert [e["kind"] for e in first] == ["user_message", "turn_started", "reasoning"]
         assert first[-1]["payload"]["text"] == "step"
+        assert service.store.open_turns() == []
         items.extend(
             [
                 {
