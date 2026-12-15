@@ -1143,6 +1143,22 @@ class BackendBoot:
             )
         _write_meta(app.cfg.ui.admin_api_port, os.getpid())
         _log_input_isolation()
+        # Reattach to coding agents that kept running while the app was
+        # closed, and reopen the workspaces in their layout. Scheduled here,
+        # the moment the window can ask for a pane: behind the wake-model
+        # gate and server.start the panes answered "not ready" for up to
+        # twelve seconds more after every restart, and a window that waited
+        # past forty seconds fell back to one knock every thirty. Re-joining
+        # agents that still run is a file read and a message to the terminal
+        # host; it needs nothing server.start builds.
+        try:
+            from dodaios.agentic_ide.session import schedule_boot_restore
+
+            schedule_boot_restore()
+        except Exception as exc:  # noqa: BLE001 — never kill the backend loop
+            from loguru import logger as _slog
+
+            _slog.opt(exception=exc).error("Workspace restore could not be scheduled.")
         # Give wake-model warmup CPU/disk priority ahead of the heavy background
         # service startup (server.start, brain, MCP, workflows). When
         # voice is disabled or unavailable, _wake_model_loaded is already set.
@@ -1159,11 +1175,6 @@ class BackendBoot:
         try:
             await server.start(start_serving=False)
             _db_mark("server_start")
-            # Reattach to coding agents that kept running while the app
-            # was closed, and reopen the workspaces in their layout.
-            from dodaios.agentic_ide.session import schedule_boot_restore
-
-            schedule_boot_restore()
             # Carry on the IDE thread turns the turn host kept running.
             from dodaios.ui.web.agent_chat_routes import schedule_turn_reattach
 
