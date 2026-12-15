@@ -314,6 +314,40 @@ async def _snapshot_events(
     return events, last
 
 
+async def _send_snapshot(ws: WebSocket, svc: Any, session: Any, after: int) -> int | None:
+    """Publish a complete replay and return the cursor for the live queue."""
+    session_id = session.session_id
+    snapshot_data = await _snapshot_events(ws, svc, session, after)
+    if snapshot_data is None:
+        await ws.close(code=1013, reason="history changed; reconnect")
+        return None
+    events, last_seq = snapshot_data
+    # Reattachment or paging can overlap a clear. Persisted session_updated
+    # events through last_seq will be skipped when we drain the live queue.
+    current = await asyncio.to_thread(svc.store.get_session, session_id)
+    if current is None:
+        await ws.close(code=4404, reason="session not found")
+        return None
+    if current.cleared_seq > last_seq:
+        await ws.close(code=1013, reason="history changed; reconnect")
+        return None
+    d = current.to_dict()
+    d["running"] = _r._reported_running(svc, session_id)
+    d["pending_approvals"] = svc.pending_approvals(session_id)
+    d["pending_questions"] = svc.pending_questions(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
+    await asyncio.to_thread(_r._decorate_session_title, svc, current, d)
+    # A long history can be many megabytes. Keep the same text frame as
+    # send_json, without serializing every tool result on the serving loop.
+    snapshot = await asyncio.to_thread(
+        json.dumps, {"type": "snapshot", "session": d, "events": events},
+        separators=(",", ":"), ensure_ascii=False,
+    )
+    await ws.send_text(snapshot)
+    return last_seq
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
@@ -352,27 +386,9 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         ensure = getattr(svc, "ensure_remote_reattach", None)
         if callable(ensure):
             await ensure(session_id)
-        snapshot_data = await _snapshot_events(ws, svc, session, after)
-        if snapshot_data is None:
-            await ws.close(code=1013, reason="history changed; reconnect")
+        last_seq = await _send_snapshot(ws, svc, session, after)
+        if last_seq is None:
             return
-        events, last_seq = snapshot_data
-        del snapshot_data
-        d = session.to_dict()
-        d["running"] = _r._reported_running(svc, session_id)
-        d["pending_approvals"] = svc.pending_approvals(session_id)
-        d["pending_questions"] = svc.pending_questions(session_id)
-        parked = getattr(svc, "parked_work", None)
-        d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
-        await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
-        # A long history can be many megabytes. Keep the same text frame as
-        # send_json, without serializing every tool result on the serving loop.
-        snapshot = await asyncio.to_thread(
-            json.dumps, {"type": "snapshot", "session": d, "events": events},
-            separators=(",", ":"), ensure_ascii=False,
-        )
-        await ws.send_text(snapshot)
-        del snapshot, events
 
         async def _reader() -> None:
             # The client sends nothing meaningful; reading detects the close.

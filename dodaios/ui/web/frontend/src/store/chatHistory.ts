@@ -17,6 +17,16 @@ interface Frame {
   event?: AgentChatEvent;
 }
 
+/** A list refresh can learn about a clear before the socket or hover read.
+ * The event at the boundary is the clear notice itself. */
+export function reduceHistory(base: Timeline, events: AgentChatEvent[], clearedSeq = 0): Timeline {
+  if (!clearedSeq) return reduceEvents(base, events);
+  return reduceEvents(
+    base.lastSeq < clearedSeq ? EMPTY_TIMELINE : base,
+    events.filter((event) => event.seq >= clearedSeq),
+  );
+}
+
 /** One private timeline per socket. Only the final snapshot publishes it.
  * A disconnect or a switch before that point discards the partial replay. */
 export function chatHistory(sessionId: string, after: number) {
@@ -24,10 +34,10 @@ export function chatHistory(sessionId: string, after: number) {
   let pending = EMPTY_TIMELINE;
   return {
     url: agentChatSocketUrl(sessionId, after) + (paged ? "?pages=1&recent=1" : ""),
-    read(data: string): { frame: Frame; history: Timeline } | null {
+    read(data: string, clearedSeq = 0): { frame: Frame; history: Timeline } | null {
       const frame: Frame = JSON.parse(data);
       if (paged && frame.type === "history") {
-        pending = reduceEvents(pending, frame.events ?? []);
+        pending = reduceHistory(pending, frame.events ?? [], clearedSeq);
         return null;
       }
       const history = pending;

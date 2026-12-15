@@ -9,6 +9,7 @@ from threading import Event
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
@@ -24,6 +25,13 @@ def store(tmp_path):
         yield db
     finally:
         db.close()
+
+
+def _app(service):
+    app = FastAPI()
+    app.include_router(router)
+    app.state.agent_chat = service
+    return app
 
 
 def populate(store, surface="agent"):
@@ -64,9 +72,7 @@ def test_first_display_does_not_wait_for_replay_or_drop_records(store, surface, 
     sid = populate(store, surface)
     expected = store.list_events(sid)
     service = AgentChatService(store)
-    app = FastAPI()
-    app.include_router(router)
-    app.state.agent_chat = service
+    app = _app(service)
     path = f"/api/agent-chat/sessions/{sid}/ws"
     release = Event()
     entered = Event()
@@ -104,6 +110,78 @@ def test_first_display_does_not_wait_for_replay_or_drop_records(store, surface, 
             frame = ws.receive_json()
             assert frame["type"] == "snapshot"
             assert frame["events"] == expected
+
+
+@pytest.mark.parametrize("query", ["?pages=1&recent=1", "", "?after=1"])
+def test_clear_before_history_refreshes_the_final_session(store, monkeypatch, query):
+    sid = populate(store)
+    store.update_session(sid, vendor_session="old")
+    service = AgentChatService(store)
+
+    async def clear_on_reattach(session_id):
+        await service.clear_conversation(session_id, name="New conversation")
+
+    monkeypatch.setattr(service, "ensure_remote_reattach", clear_on_reattach)
+    with TestClient(_app(service)) as client:
+        with client.websocket_connect(f"/api/agent-chat/sessions/{sid}/ws{query}") as ws:
+            if "recent=1" in query:
+                assert ws.receive_json()["type"] == "recent"
+            frame = ws.receive_json()
+            events = frame["events"]
+            if frame["type"] == "history":
+                frame = ws.receive_json()
+            assert frame["type"] == "snapshot"
+            kinds = [event["kind"] for event in events]
+            assert kinds == ["conversation_cleared", "session_updated"]
+            session = frame["session"]
+            assert session["cleared_seq"] == events[0]["seq"]
+            assert session["title"] == "New conversation"
+            assert session["vendor_session"] == ""
+            assert session["preview"] == ""
+
+
+def test_clear_after_last_page_requires_a_fresh_snapshot(store, monkeypatch):
+    sid = populate(store)
+    original = store.snapshot_page
+    through = store.last_seq(sid)
+
+    def clear_after_last(session_id, after, through):
+        page = original(session_id, after, through)
+        if page[1] == through:
+            store.append_event(session_id, make_event("conversation_cleared", {}))
+        return page
+
+    monkeypatch.setattr(store, "snapshot_page", clear_after_last)
+    path = f"/api/agent-chat/sessions/{sid}/ws"
+    with TestClient(_app(AgentChatService(store))) as client:
+        with client.websocket_connect(path + "?pages=1") as ws:
+            received = 0
+            while received < through:
+                frame = ws.receive_json()
+                assert frame["type"] == "history"
+                received = frame["events"][-1]["seq"]
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 1013
+        with client.websocket_connect(path) as ws:
+            frame = ws.receive_json()
+            assert [event["kind"] for event in frame["events"]] == ["conversation_cleared"]
+            assert frame["session"]["cleared_seq"] == frame["events"][0]["seq"]
+
+
+def test_deleted_conversation_cannot_publish_a_snapshot(store, monkeypatch):
+    sid = populate(store)
+    service = AgentChatService(store)
+
+    async def delete_on_reattach(session_id):
+        store.delete_session(session_id)
+
+    monkeypatch.setattr(service, "ensure_remote_reattach", delete_on_reattach)
+    with TestClient(_app(service)) as client:
+        with client.websocket_connect(f"/api/agent-chat/sessions/{sid}/ws?pages=1") as ws:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code == 4404
 
 
 def test_first_display_respects_clear_size_and_private_turn_boundaries(store):

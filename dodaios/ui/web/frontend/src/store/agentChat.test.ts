@@ -1184,6 +1184,109 @@ describe("a thread read ahead opens painted", () => {
     expect(store.getState().timeline.items.some(item => item.type === "user")).toBe(false);
   });
 
+  it("drops the cached transcript before painting a session cleared in another window", async () => {
+    const row = session("remote-clear", "agent");
+    const other = session("away", "agent");
+    const cleared = { ...row, cleared_seq: 5 };
+    stubFetch([cleared, other]);
+    const store = make("remote-clear");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    const old = at(4, "user_message", { text: "before" });
+    ScriptedSocket.last().frame({ type: "snapshot", session: row, events: [old] });
+    store.getState().openSession(other.session_id);
+    invalidateAgentChatSessions();
+    await store.getState().loadSessions();
+    expect(store.getState().sessions[0].cleared_seq).toBe(5);
+    store.getState().openSession(row.session_id);
+    expect(store.getState().timeline.items).toEqual([]);
+    expect(store.getState().opening).toBe(true);
+    const ws = ScriptedSocket.last();
+    expect(afterOf(ws)).toBe(0);
+    const fresh = at(6, "user_message", { text: "after" });
+    ws.frame({ type: "recent", events: [old, fresh] });
+    expect(store.getState().recent).toMatchObject([{ text: "after" }]);
+    ws.frame({ type: "history", events: [old, fresh] });
+    ws.frame({ type: "snapshot", session: cleared, events: [] });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    store.getState().openSession(other.session_id);
+    store.getState().openSession(row.session_id);
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    expect(afterOf(ScriptedSocket.last())).toBe(6);
+  });
+
+  it("does not promote a pending hover read after the list reports a clear", async () => {
+    const row = session("clear-in-flight", "agent");
+    const { release } = heldRead(row, transcript);
+    const store = make("clear-in-flight");
+    store.setState({ sessions: [row] });
+    store.getState().preloadSession(row.session_id);
+    store.getState().openSession(row.session_id);
+    const first = ScriptedSocket.last();
+    stubFetch([{ ...row, cleared_seq: 5 }]);
+    invalidateAgentChatSessions();
+    await store.getState().loadSessions();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().timeline.items).toEqual([]);
+    expect(store.getState().opening).toBe(true);
+    expect(ScriptedSocket.last()).toBe(first);
+  });
+
+  it("keeps only post-clear messages from a mixed excerpt while opening", () => {
+    const row = { ...session("mixed", "agent"), cleared_seq: 5 };
+    const store = make("mixed");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    const events = [...transcript, at(6, "user_message", { text: "after" })];
+    ws.frame({ type: "recent", events });
+    expect(store.getState().recent).toMatchObject([{ text: "after" }]);
+    ws.frame({ type: "snapshot", session: row, events });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    ws.frame({ type: "event", event: at(4, "user_message", { text: "late" }) });
+    ws.frame({ type: "event", event: at(0, "user_message", { text: "live" }) });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }, { text: "live" }]);
+    expect(store.getState().timeline.lastSeq).toBe(6);
+  });
+
+  it("discards private pages and a visible excerpt if the list advances during replay", async () => {
+    const row = session("clear-during-pages", "agent");
+    stubFetch([{ ...row, cleared_seq: 5 }]);
+    const store = make("clear-during-pages");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.frame({ type: "recent", events: transcript });
+    ws.frame({ type: "history", events: transcript });
+    invalidateAgentChatSessions();
+    await store.getState().loadSessions();
+    expect(store.getState().recent).toBeUndefined();
+    ws.frame({ type: "snapshot", session: { ...row, cleared_seq: 0 }, events: [at(6, "user_message", { text: "after" })] });
+    expect(store.getState().timeline.items).toMatchObject([{ text: "after" }]);
+    expect(store.getState().activeSession?.cleared_seq).toBe(5);
+  });
+
+  it("can preload fresh history as soon as the cached visit is obsolete", async () => {
+    const row = session("clear-refill", "agent");
+    const other = session("away", "agent");
+    const cleared = { ...row, cleared_seq: 5 };
+    const { release, reads } = heldRead(cleared, [...transcript, at(5, "conversation_cleared", {}), at(6, "user_message", { text: "after" })]);
+    const store = make("clear-refill");
+    store.setState({ sessions: [row, other] });
+    store.getState().openSession(row.session_id);
+    ScriptedSocket.last().frame({ type: "snapshot", session: row, events: transcript });
+    store.getState().openSession(other.session_id);
+    store.setState({ sessions: [cleared, other] });
+    store.getState().preloadSession(row.session_id);
+    expect(reads).toHaveLength(1);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    store.getState().openSession(row.session_id);
+    expect(store.getState().timeline.items).toMatchObject([{ kind: "conversation_cleared" }, { text: "after" }]);
+    expect(afterOf(ScriptedSocket.last())).toBe(6);
+  });
+
   it("never replaces a recent frame with a stale hover response", async () => {
     const row = session("recent-wins", "agent");
     const { release } = heldRead(row, transcript);

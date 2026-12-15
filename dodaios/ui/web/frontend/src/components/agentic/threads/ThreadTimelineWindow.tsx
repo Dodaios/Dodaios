@@ -438,6 +438,12 @@ export function useThreadTimelineWindow<T>({
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return;
+    // The opening excerpt has provisional message IDs and too little
+    // height to restore a saved anchor. Wait for the complete history.
+    if (opening) {
+      if (pinned.current && !glideRef.current) pinToEnd(box);
+      return;
+    }
     // Sending a new user message snaps back to the bottom even if scrolled up.
     if (lastUserItemId) {
       const previousUser = lastUserRef.current;
@@ -494,6 +500,7 @@ export function useThreadTimelineWindow<T>({
     }
   }, [
     shown,
+    opening,
     bottomInset,
     lead,
     scroller,
@@ -540,7 +547,7 @@ export function useThreadTimelineWindow<T>({
         }
         // Returning from a hidden view (display: none): restore the saved position
         // if the browser reset scrollTop to 0 when the container reappeared.
-        if (lastHeightRef.current === 0) {
+        if (!pendingRestoreRef.current && lastHeightRef.current === 0) {
           const saved = readThreadScroll(sessionIdRef.current);
           if (saved) restoreScrollAnchor(box, saved);
         }
