@@ -17,6 +17,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { SentFiles } from "./ThreadSentFiles";
+import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ClearedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
@@ -1107,6 +1108,22 @@ function AsideCard({ item }: { item: NoticeItem }) {
   </div>;
 }
 
+const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const body = typeof item.data.typed === "string" && item.data.typed ? item.data.typed : item.text;
+  const attachments = userAttachments(item.data.attachments);
+  return <div className="group flex flex-col items-end gap-1" data-testid="thread-dequeued-message">
+    <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
+      <SentFiles files={attachments} hasBody={Boolean(body)} />
+      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{body}</div>}
+    </div>
+    <div className="flex items-center gap-1.5 pr-1 text-xs">
+      <span role="alert" className="text-destructive">{t("agent_chat.delivery_failed")}</span>
+      {body && <CopyButton text={body} label={t("ide_threads.copy_message")} />}
+    </div>
+  </div>;
+});
+
 /** One item of the conversation, drawn by its kind. */
 const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled">) {
   if (item.type === "user") return <UserBubble item={item} />;
@@ -1118,6 +1135,7 @@ const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisable
     if (quiet) return quiet;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
+    if (item.kind === "message_dequeued") return <FailedQueuedBubble item={item} />;
     return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
   }
   return <div className="rounded-xl border border-border px-3 py-2 text-sm">

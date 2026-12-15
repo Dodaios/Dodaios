@@ -470,8 +470,9 @@ async def test_the_wake_detectors_are_starved_while_a_dictation_runs(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("finished", [False, True])
 async def test_a_wake_dropped_by_a_dictation_says_so_in_the_log(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, finished: bool
 ) -> None:
     """The pre-emit gate used to hardcode "desktop activation is unavailable".
 
@@ -501,13 +502,19 @@ async def test_a_wake_dropped_by_a_dictation_says_so_in_the_log(
     pipeline._dictation_task = blocking  # type: ignore[assignment]
     pipeline._dictation_wake_block_until = pipeline_mod.time.time() + 300.0
     try:
+        if finished:
+            # A brief dictation was cancelled before it could claim the
+            # capture. The worker result is stale even with the gate open.
+            pipeline._dictation_pressed_ns = pipeline_mod.time.time_ns()
+            pipeline._dictation_task = None
+            assert pipeline._activation_allowed()
         with caplog.at_level("INFO", logger="dodaios.speech.pipeline"):
             release.set()
             await asyncio.wait_for(wake_task, timeout=2.0)
         messages = [r.getMessage() for r in caplog.records]
-        assert any(
-            "Wake detection discarded: a dictation is running" in m for m in messages
-        ), messages
+        reason = "dictation took over" if finished else "a dictation is running"
+        assert any(f"Wake detection discarded: {reason}" in m for m in messages), messages
+        assert not pipeline._call_event.is_set()
     finally:
         blocking.cancel()
         pipeline._dictation_task = None
