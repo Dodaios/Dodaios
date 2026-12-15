@@ -156,6 +156,18 @@ html:has(.quick-chat[data-browser]) {
 .quick-chat [data-testid="dodaios-composer-bar"] > :first-child { flex-shrink: 0; }
 .quick-chat [data-testid="dodaios-composer-bar"] > :first-child button,
 .quick-chat [data-testid="dodaios-composer-send"] { width: 28px; }
+.quick-chat .dodaios-composer-controls {
+  gap: 2px;
+}
+.quick-chat .dodaios-composer-controls button {
+  padding-inline: 5px;
+  gap: 3px;
+}
+.quick-chat .dodaios-composer-controls [data-testid="composer-speed"] svg,
+.quick-chat .dodaios-composer-controls [data-testid="dodaios-composer-effort"] svg {
+  width: 12px;
+  height: 12px;
+}
 
 /* No second bar. Even the last frame before the native window hides
    must be fully clear, including while the desktop command is in flight. */

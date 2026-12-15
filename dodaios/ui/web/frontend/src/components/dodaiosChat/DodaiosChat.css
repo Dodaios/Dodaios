@@ -234,10 +234,34 @@
 
 /* Bottom composer card */
 .dodaios-composer-card {
+  container-type: inline-size;
+  container-name: dodaios-composer;
   border-radius: 1.125rem;
   border: 1px solid hsl(var(--border-strong, var(--border)) / 0.7);
   background-color: hsl(var(--card));
   transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+/* On narrow viewports or zoomed overlays, give model/speed/effort their own full row
+   above the action buttons so controls never crowd or collide. */
+@container dodaios-composer (max-width: 365px) {
+  [data-testid="dodaios-composer-bar"]:has(.dodaios-composer-controls) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .dodaios-composer-controls {
+    order: -1;
+    flex: 1 0 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+    padding-bottom: 2px;
+  }
+
+  .dodaios-composer-controls > :first-child {
+    max-width: none;
+    flex: 0 1 auto;
+  }
 }
 
 .dodaios-composer-card:focus-within {
