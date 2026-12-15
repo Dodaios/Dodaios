@@ -443,7 +443,14 @@ function createMainWindow() {
     revealMainWindow();
     broadcastMainActivity(true);
     broadcastMainChrome(true);
-    if (first && !detachedWindows.has("quick-chat")) {
+    const loadedPath = (() => {
+      try {
+        return new URL(wc.getURL()).pathname;
+      } catch {
+        return "";
+      }
+    })();
+    if (first && loadedPath === "/" && !detachedWindows.has("quick-chat")) {
       // Prewarm the bar chat well after boot so the first click pops up
       // instantly without adding any work to the boot critical path.
       setTimeout(() => {

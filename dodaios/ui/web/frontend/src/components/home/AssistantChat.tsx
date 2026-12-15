@@ -1,12 +1,14 @@
 import { lazy, Suspense, useEffect } from "react";
 
-import { DodaiosChatView } from "@/components/dodaiosChat/DodaiosChatView";
 import { useT } from "@/i18n";
 import { AssistantHistory } from "./conversationHistory";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
+const DodaiosChatView = lazy(() =>
+  import("@/components/dodaiosChat/DodaiosChatView").then((module) => ({ default: module.DodaiosChatView })),
+);
 // An agent's own chat, opened from the sidebar — society code, its own chunk.
 const HomeAgentChat = lazy(() => import("@/components/home/HomeAgentChat"));
 // The assistant's live browser beside the chat; its own chunk.
@@ -65,7 +67,9 @@ export function AssistantChat({ compact = false }: { compact?: boolean } = {}) {
   const conversation = (
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid="assistant-chat">
       {compact ? (
-        <DodaiosChatView compact />
+        <Suspense fallback={loading}>
+          <DodaiosChatView compact />
+        </Suspense>
       ) : (
         <Suspense fallback={loading}>
           <ChatWithBrowser>
