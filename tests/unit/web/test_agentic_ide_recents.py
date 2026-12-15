@@ -32,6 +32,7 @@ async def test_open_route_remembers_the_user_selected_folder(
             project_id: str | None = None,
             name: str | None = None,
             computer_id: str | None = None,
+            on_placed: object = None,
         ) -> object:
             assert folder == str(tmp_path)
             assert len(terminals) == 3

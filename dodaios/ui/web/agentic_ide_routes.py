@@ -220,36 +220,6 @@ async def _announce_workspace(request: Request, session: object | None, reason: 
         log.debug("AgenticIdeWorkspaceChanged publish failed: %s", exc)
 
 
-def _placement_listener(request: Request) -> Any:
-    """What a workspace whose panes are set up on a computer says once that is done.
-
-    The copy runs after the response (``Registry.start(on_placed=...)``), so
-    the window that asked is no longer waiting on anything: this tells every
-    window. ``placed`` wakes the panes that wait on the copy, ``place_failed``
-    carries the sentence why they never will (the panes are gone by then).
-    """
-    bus = getattr(request.app.state, "bus", None)
-
-    async def _placed(session: Any, error: str | None) -> None:
-        if bus is None:
-            return
-        if error is None:
-            notices = [t.notice for t in session.terminals if t.notice and t.computer_id]
-            reason, message = "placed", notices[0] if notices else ""
-        else:
-            reason, message = "place_failed", error
-        try:
-            await bus.publish(
-                workspace_changed_event(
-                    session, reason, source_layer="agentic_ide_routes", message=message
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 - notification is not the work
-            log.debug("AgenticIdeWorkspaceChanged publish failed: %s", exc)
-
-    return _placed
-
-
 # One system folder window at a time — see ``open_native_picker``.
 _native_picker_lock = asyncio.Lock()
 
@@ -3236,7 +3206,7 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
     try:
         # With a computer, the panes are created gated and set up THERE after
         # this returns; a viewer that attaches meanwhile is told "not yet", and
-        # every window hears when the copy is done (``_placement_listener``).
+        # every window hears when the copy is done (``ide_placement.placement_listener``).
         # Waiting for it here held the dialog on "Copying the folder..." for
         # minutes with nothing moving on screen.
         session = await get_registry().start(
@@ -3245,7 +3215,7 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
             project_id=req.project_id,
             name=req.name,
             computer_id=req.computer_id or None,
-            on_placed=_placement_listener(request) if req.computer_id else None,
+            on_placed=ide_placement.placement_listener(request) if req.computer_id else None,
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -3891,7 +3861,7 @@ async def add_terminal(request: Request, req: AddTerminalRequest) -> dict:
             ),
             # A pane for a computer is set up there after this returns, as for
             # a new workspace: the pane shows the copy instead of the dialog.
-            on_placed=_placement_listener(request),
+            on_placed=ide_placement.placement_listener(request),
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

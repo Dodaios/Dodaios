@@ -89,6 +89,7 @@ from dodaios.workspace import agents as workspace_agents
 from dodaios.workspace import launch_picks
 
 from . import (
+    background_placement,
     fork,
     layout_tree,
     library,
@@ -113,6 +114,7 @@ from .agent_sessions import (
     resume_argv,
     resume_env,
 )
+from .background_placement import PlacementListener
 from .folders import ProjectProfile, probe_project
 from .names import free_positions, normalize, position_of, resolve
 from .terminal_input import (
@@ -2054,11 +2056,6 @@ class _Inherit:
 #: runs, any other new pane where the whole workspace runs.
 INHERIT_PLACEMENT: Any = _Inherit()
 
-#: Told once panes set up on a computer IN THE BACKGROUND are settled: the
-#: workspace, and ``None`` when every pane may start there, else the sentence
-#: saying why none will (the panes are already gone again by then).
-PlacementListener = Callable[["Session", "str | None"], Awaitable[None]]
-
 
 def _copy_key(local: str) -> tuple[str, Path | None]:
     """Blocking half of ``Registry._copy_root``: one git call and a realpath."""
@@ -3061,22 +3058,11 @@ class Registry:
                 len(terminals),
                 root,
             )
-        if computer_id and on_placed is not None:
-
-            async def _close_workspace() -> None:
-                await self.end(session.id)
-
-            self._place_in_background(
-                session, list(session.terminals), computer_id, on_placed, _close_workspace
+        if computer_id:
+            await background_placement.place_or_undo(
+                self, session, list(session.terminals), computer_id, on_placed,
+                lambda: self.end(session.id),
             )
-        elif computer_id:
-            try:
-                await self._place_new(session, list(session.terminals), computer_id)
-            except BaseException:
-                # Also when the request itself was cancelled: a workspace whose
-                # panes can never start is closed rather than left behind.
-                await self.end(session.id)
-                raise
         return session
 
     # ------------------------------------------------------- workspace helpers
@@ -5802,21 +5788,11 @@ class Registry:
                 direction,
                 base.name if base else "the grid",
             )
-        if term.computer_id and on_placed is not None:
-
-            async def _close_pane() -> None:
-                await self.close_terminals([term.name], workspace_id=session.id)
-
-            self._place_in_background(session, [term], term.computer_id, on_placed, _close_pane)
-        elif term.computer_id:
-            try:
-                await self._place_new(session, [term], term.computer_id)
-            except BaseException:
-                # Nothing ever started (the pane was gated); take it away rather
-                # than leave a pane that can never start — also when the request
-                # itself was cancelled.
-                await self.close_terminals([term.name], workspace_id=session.id)
-                raise
+        if term.computer_id:
+            await background_placement.place_or_undo(
+                self, session, [term], term.computer_id, on_placed,
+                lambda: self.close_terminals([term.name], workspace_id=session.id),
+            )
         return term
 
     def fork_suggestion(self, wanted: str, workspace_id: str | None = None) -> dict[str, Any]:
@@ -6103,53 +6079,6 @@ class Registry:
             logger.warning("Agentic IDE: setting up panes on {} failed: {}", where, exc)
             raise PlacementError(f"Copying the folder to {where} failed: {exc}") from exc
         await self._persist()
-
-    def _place_in_background(
-        self,
-        session: Session,
-        terms: list[Terminal],
-        computer_id: str,
-        listener: PlacementListener,
-        undo: Callable[[], Awaitable[None]],
-    ) -> None:
-        """Run :meth:`_place_new` without holding up the caller.
-
-        The panes stay gated by ``placing`` meanwhile, so a viewer is told "not
-        yet" with the same sentence the blocking path gave. A failure undoes
-        what the caller made (the panes could never start) and is handed to
-        ``listener`` as one sentence. The task belongs to the workspace: closing
-        it while the folder travels cancels the copy.
-        """
-
-        async def _run() -> None:
-            error: str | None = None
-            try:
-                await self._place_new(session, terms, computer_id)
-            except PlacementError as exc:  # already one sentence; the listener tells it below
-                error = str(exc)
-            except Exception as exc:  # noqa: BLE001 - nobody awaits this task to hear it
-                logger.warning("Agentic IDE: setting up panes in the background failed: {}", exc)
-                error = f"Copying the folder to {self._computer_label(computer_id)} failed: {exc}"
-            if error is not None:
-                # Out of the workspace's task set first: closing it cancels
-                # those, and this one still has to say what happened.
-                current = asyncio.current_task()
-                if current is not None:
-                    session.lookups.discard(current)  # type: ignore[arg-type]
-                try:
-                    await undo()
-                except Exception as exc:  # noqa: BLE001 - the failure is still told below
-                    logger.warning(
-                        "Agentic IDE: could not remove panes that never started: {}", exc
-                    )
-            try:
-                await listener(session, error)
-            except Exception as exc:  # noqa: BLE001 - telling is a courtesy, the panes are set
-                logger.debug("Agentic IDE: placement listener failed: {}", exc)
-
-        task = asyncio.create_task(_run(), name=f"ide-place-{session.id}")
-        session.lookups.add(task)
-        task.add_done_callback(session.lookups.discard)
 
     async def _copy_root(self, local: str) -> tuple[str, Path | None]:
         """What one copy on a computer covers: the git repo ``local`` is in, else the folder.
