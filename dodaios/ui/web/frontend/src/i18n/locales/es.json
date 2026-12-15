@@ -474,6 +474,7 @@
     "group_system": "Sistema",
     "agent_instructions": "{name}",
     "appshots": "Appshots",
+    "recordings": "Grabación de pantalla",
     "jarvisx": "Dodaios X",
     "marketplace": "Marketplace",
     "agentic_ide": "IDE agéntico",
@@ -3391,6 +3392,7 @@
     }
   },
   "settings_hub": {
+    "app_recordings": "Grabaciones de aplicaciones",
     "subtitle": "Todo sobre ti, tus claves y esta aplicación, en un lugar.",
     "search_placeholder": "Buscar ajustes...",
     "back_to_app": "Volver a la aplicación",
@@ -10045,7 +10047,7 @@
     "region_shortcut_hint_off": "Sin atajo. Usa «Elegir zona» más abajo.",
     "recording_shortcut_label": "Atajo para grabar vídeo",
     "recording_shortcut_hint": "Pulsa {0} y elige una zona para empezar a grabar. Pulsa {0} otra vez para detener y guardar.",
-    "recording_shortcut_hint_off": "Sin atajo. Usa «Seleccionar área» abajo.",
+    "recording_shortcut_hint_off": "Sin atajo. Usa «Seleccionar área».",
     "shortcut_change": "Cambiar",
     "shortcut_cancel": "Cancelar",
     "shortcut_clear": "Desactivar este atajo",

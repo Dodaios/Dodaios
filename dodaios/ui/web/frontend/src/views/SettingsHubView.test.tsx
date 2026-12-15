@@ -87,6 +87,10 @@ vi.mock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }
 vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
 vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
 vi.mock("@/views/ShortcutsView", () => ({ ShortcutsView: stub("TAB_SHORTCUTS") }));
+vi.mock("@/views/AppshotsView", () => ({
+  AppshotsView: ({ recordingsOnly, onOpenRecordings }: { recordingsOnly: boolean; onOpenRecordings: () => void }) =>
+    recordingsOnly ? <div data-testid="TAB_RECORDINGS" /> : <button data-testid="TAB_APPSHOTS" onClick={onOpenRecordings} />,
+}));
 vi.mock("@/views/TrustView", () => ({ TrustView: stub("TAB_TRUST") }));
 vi.mock("@/views/feedback/FeedbackView", () => ({
   FeedbackView: stub("TAB_FEEDBACK"),
@@ -104,6 +108,8 @@ const NAV_IDS = [
   "notifications",
   "costs",
   "shortcuts",
+  "appshots",
+  "recordings",
   "apikeys",
   "computers",
   "agent-instructions",
@@ -198,7 +204,6 @@ describe("SettingsHubView header and navigation", () => {
       "pets",
       "designs",
       "phone",
-      "appshots",
       "feedback",
       "page-behavior",
       "link-dictation",
@@ -237,6 +242,36 @@ describe("SettingsHubView header and navigation", () => {
 });
 
 describe("SettingsHubView tab resolution", () => {
+  it("opens a recordings deep link in the existing capture window", async () => {
+    mockState.activeSection = "appshots";
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/?view=appshots&solo=1&window=settings&tab=recordings");
+      render(<SettingsHubView />);
+      expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+      expect(screen.getByTestId("settings-hub-nav-recordings").getAttribute("aria-current")).toBe("page");
+    } finally {
+      window.history.replaceState(null, "", original);
+    }
+  });
+
+  it("switches between screenshots and recordings inside the same Settings window", async () => {
+    mockState.activeSection = "appshots";
+    render(<SettingsHubView />);
+    const shots = screen.getByTestId("settings-hub-nav-appshots");
+    const videos = screen.getByTestId("settings-hub-nav-recordings");
+    expect(shots.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(await screen.findByTestId("TAB_APPSHOTS"));
+    expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+    expect(videos.getAttribute("aria-current")).toBe("page");
+    fireEvent.click(shots);
+    expect(await screen.findByTestId("TAB_APPSHOTS")).toBeTruthy();
+    fireEvent.click(videos);
+    expect(mockState.setActiveSection).toHaveBeenLastCalledWith("appshots");
+    expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+    expect(shots.getAttribute("aria-current")).toBeNull();
+  });
+
   it.each([
     ["settings", "TAB_SETTINGS"],
     ["profile", "TAB_PROFILE"],
@@ -285,6 +320,15 @@ describe("SettingsHubView tab resolution", () => {
 });
 
 describe("SettingsHubView search", () => {
+  it("takes a recording quality search result directly to the video controls", async () => {
+    mockState.activeSection = "appshots";
+    render(<SettingsHubView />);
+    await screen.findByTestId("TAB_APPSHOTS");
+    fireEvent.change(screen.getByTestId("settings-hub-search"), { target: { value: "Video bitrate" } });
+    fireEvent.click(screen.getByTestId("settings-hub-page-recordings"));
+    expect(await screen.findByTestId("TAB_RECORDINGS")).toBeTruthy();
+  });
+
   it("finds a field on another visible Settings page", async () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");

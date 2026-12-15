@@ -40,6 +40,23 @@ export const SEARCH_PAGES = [
     ],
   },
   { id: "shortcuts", keys: ["shortcuts_view", "settings_view.keybinds", "settings_view.quick_switch"] },
+  {
+    id: "appshots",
+    keys: [
+      "jarvisx.kind_image", "appshots.enabled_label", "appshots.shortcut_label",
+      "appshots.region_shortcut_label", "appshots.target_label", "appshots.sound_label",
+      "appshots.effect_label", "appshots.try_region_button", "appshots.preview_title",
+    ],
+  },
+  {
+    id: "recordings",
+    keys: [
+      "settings_hub.app_recordings", "appshots.recording_title", "appshots.recording_shortcut_label",
+      "appshots.recording_quality",
+      "appshots.recording_resolution", "appshots.recording_fps", "appshots.recording_bitrate",
+      "appshots.recording_system_audio", "appshots.recording_start",
+    ],
+  },
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust", "settings_view.approvals"] },
   { id: "costs", keys: ["costs_view"] },

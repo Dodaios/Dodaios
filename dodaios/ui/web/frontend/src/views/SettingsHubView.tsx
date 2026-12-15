@@ -1,6 +1,7 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent } from "react";
-import { ArrowUpRight, Loader2 } from "lucide-react";
+import { ArrowUpRight, Loader2, Video } from "lucide-react";
+import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { boardSummaryQuery } from "@/hooks/useBoard";
 import { boardInsightsQuery } from "@/hooks/useBoardInsights";
 import { fetchJson, type ProfileResponse } from "@/views/profile/api";
@@ -129,7 +130,8 @@ const ALL_NAV_ITEMS: readonly NavItem[] = [
   ...SETTINGS_HUB_ONLY_ITEMS,
 ];
 
-function findNavItem(id: HubTabId): NavItem {
+function findNavItem(id: HubTabId | "recordings"): NavItem {
+  if (id === "recordings") return { id: "appshots", labelKey: "nav.recordings", icon: Video };
   const item = ALL_NAV_ITEMS.find((row) => row.id === id);
   if (!item) throw new Error(`Settings hub nav item missing: ${id}`);
   return item;
@@ -150,6 +152,7 @@ function HubLoadingFallback() {
 
 /** Views that manage their own inner scroll container so the modal pane does not double-scroll. */
 const SELF_SCROLLING_TABS: ReadonlySet<HubContent> = new Set([
+  "appshots",
   "plugins",
   "apikeys",
   "trust",
@@ -173,6 +176,11 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
   // Clicking Plugins inside Settings stays inside the Settings modal so the
   // Settings rail remains visible for effortless switching back and forth.
   const [localPluginsOpen, setLocalPluginsOpen] = useState(false);
+  const [openedOnCapture] = useState(active === "appshots");
+  const [recordings, setRecordings] = useState(() =>
+    openedOnCapture && new URLSearchParams(window.location.search).get("tab") === "recordings",
+  );
+  const prefetchCapture = useSectionPrefetch("appshots");
   const { health: sectionHealth } = useSectionHealth();
 
   const setSearchTarget = (target: string | null) => {
@@ -209,16 +217,16 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
     void queryClient.prefetchQuery(boardInsightsQuery);
   }, [queryClient]);
 
-  // Warm the Profile chunk and stats as soon as Settings opens so clicking
-  // Profile renders immediately without waiting on a cold round-trip.
+  // Capture deep links should not compete with the unrelated profile and board requests.
   useEffect(() => {
-    prefetchProfile();
-  }, [prefetchProfile]);
+    if (!openedOnCapture) prefetchProfile();
+  }, [openedOnCapture, prefetchProfile]);
 
   // Leaving the General page forgets the slice; any external section change
   // clears the inline Plugins tab.
   useEffect(() => {
     if (active !== "settings") setPickedPage(null);
+    if (active !== "appshots") setRecordings(false);
     if (active !== "plugins" && active !== "mcps" && active !== "skills") {
       setLocalPluginsOpen(false);
     }
@@ -227,7 +235,8 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
   const resolved = localPluginsOpen
     ? { content: "plugins" as HubContent, highlight: "plugins", page: null as HubPageKey | null }
     : resolveHubTab(active, pickedPage);
-  const { content, highlight, page } = resolved;
+  const { content, page } = resolved;
+  const highlight = content === "appshots" && recordings ? "recordings" : resolved.highlight;
   const Content = TAB_CONTENT[content];
 
   const labelOf = (entry: HubEntry) => {
@@ -273,13 +282,17 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
     setPickedPage(null);
     // A link leaves the hub: its section is not a hub id, so the router
     // closes Settings and opens that page.
-    setActive(entry.id);
+    setRecordings(entry.id === "recordings");
+    setActive(entry.id === "recordings" ? "appshots" : entry.id);
   };
 
   const renderNavItem = (entry: HubEntry) => {
     const Icon = iconOf(entry);
     const key = entryKey(entry);
     const isActive = key === highlight;
+    const prefetch = key === "appshots" || key === "recordings"
+      ? prefetchCapture
+      : key === "profile" ? { onMouseEnter: prefetchProfile, onFocus: prefetchProfile } : {};
     const showAlert = entry.kind === "tab" && entry.id === "apikeys" && apikeysHasError;
     const hint = showAlert
       ? t("sidebar.apikeys_alert")
@@ -293,8 +306,7 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
           data-testid={entryTestId(entry)}
           data-kind={entry.kind}
           onClick={() => pick(entry)}
-          onMouseEnter={entry.kind === "tab" && entry.id === "profile" ? prefetchProfile : undefined}
-          onFocus={entry.kind === "tab" && entry.id === "profile" ? prefetchProfile : undefined}
+          {...prefetch}
           title={hint}
           aria-current={isActive ? "page" : undefined}
           className={cn(
@@ -385,17 +397,8 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
                     <button
                       type="button"
                       data-testid={`settings-hub-page-${match.id}`}
-                      onClick={() => {
-                        setSearchTargetState(null);
-                        setQuery("");
-                        if (match.id === "plugins") {
-                          setPickedPage(null);
-                          setLocalPluginsOpen(true);
-                        } else {
-                          setLocalPluginsOpen(false);
-                          setActive(match.id);
-                        }
-                      }}
+                      {...(match.id === "appshots" || match.id === "recordings" ? prefetchCapture : {})}
+                      onClick={() => pick({ kind: "tab", id: match.id })}
                       className="flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span className="text-[13px] font-medium text-foreground">{match.label}</span>
@@ -470,6 +473,8 @@ export function SettingsHubView({ inModal = false }: { inModal?: boolean } = {})
                   sections={page ? HUB_PAGES[page] : undefined}
                   title={page ? labelOf(PAGE_ENTRIES[page]) : undefined}
                 />
+              ) : content === "appshots" ? (
+                <AppshotsTab recordingsOnly={recordings} onOpenRecordings={() => setRecordings(true)} />
               ) : (
                 <Content />
               )}

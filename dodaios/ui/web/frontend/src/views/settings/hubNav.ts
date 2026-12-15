@@ -1,13 +1,13 @@
 /**
- * The Settings hub's left navigation: three focused groups holding only the
- * settings a user actually needs — You, Voice, Assistant. Everything else uses
+ * The Settings hub's left navigation: focused groups holding only the
+ * settings a user actually needs. Everything else uses
  * system defaults, and non-settings pages stay reachable from the main rail
  * and the quick switcher rather than duplicating inside Settings.
  *
  * An entry is one of two kinds:
  *
  *   tab   a section id the hub renders itself (Profile, Notifications, API Keys …).
- *         The section id IS the state, so deep links keep landing on it.
+ *         Recordings shares the Appshots section and its saved settings.
  *   page  a slice of the General settings page (e.g. "Voice & wake word" is
  *         its voice and wake-word groups). The section stays "settings"; the
  *         slice is the hub's own view state. Every rendered group belongs to
@@ -40,7 +40,7 @@ export type HubTabId =
   | "plugins";
 
 export type HubEntry =
-  | { kind: "tab"; id: HubTabId }
+  | { kind: "tab"; id: HubTabId | "recordings" }
   | { kind: "page"; key: HubPageKey; labelKey: string; icon: LucideIcon; sections: readonly string[] }
   | { kind: "link"; id: SectionId; labelKey: string; icon: LucideIcon };
 
@@ -100,6 +100,8 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
     entries: [
       page("voice", "design.settings.voice_wake", AudioLines),
       { kind: "tab", id: "shortcuts" },
+      { kind: "tab", id: "appshots" },
+      { kind: "tab", id: "recordings" },
     ],
   },
   {

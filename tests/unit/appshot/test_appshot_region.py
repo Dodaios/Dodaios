@@ -504,6 +504,35 @@ async def test_a_clean_exit_or_a_timeout_is_a_quiet_cancel(picker_host, outcome)
     assert await region.pick_region() is None
 
 
+@pytest.mark.parametrize(
+    ("hidden", "wait"), [(None, 0.08), (9.97, 0.05), (9.0, 0.0), (11.0, 0.08)]
+)
+async def test_a_fast_pick_only_waits_out_the_remaining_compositor_grace(
+    picker_host, hidden, wait
+) -> None:
+    from types import SimpleNamespace
+
+    delays = []
+
+    async def sleep(seconds):
+        delays.append(seconds)
+
+    picker_host.setattr(region, "_SETTLE_S", 0.08)
+    picker_host.setattr(region, "time", SimpleNamespace(perf_counter=lambda: 10.0))
+    picker_host.setattr(
+        region, "asyncio", SimpleNamespace(to_thread=region.asyncio.to_thread, sleep=sleep)
+    )
+    payload = {
+        "event": EVENT_SELECTION,
+        "screen": {"x": 0, "y": 0, "w": 100, "h": 100, "dpr": 1},
+        "rect": [0.1, 0.1, 0.3, 0.2],
+        "hidden": hidden,
+    }
+    _runs(picker_host, (payload, 0, False))
+    assert await region.pick_region() is not None
+    assert delays == (pytest.approx([wait]) if wait else [])
+
+
 async def test_a_second_picker_is_refused_while_one_is_open(picker_host) -> None:
     import asyncio
 
