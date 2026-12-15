@@ -263,3 +263,22 @@ def test_unrelated_or_failed_suite_cannot_hide_a_skip(change):
     gh.runs[-1].update(change)
     gh.job("dependency review", 40, conclusion="skipped")
     assert gh.observe().state == "failed"
+
+
+def test_manual_matrix_waits_for_completion_without_masking_failed_pr_jobs():
+    gh = Github()
+    gh.workflow(checks.CI, 40, [])
+    run = gh.runs[-1]
+    run.update(event="workflow_dispatch", pull_requests=[], status="queued", conclusion=None)
+    assert gh.observe().state == "pending"
+    run.update(status="in_progress")
+    gh.job("dependency review", 40, conclusion="skipped")
+    assert gh.observe().state == "pending"
+    gh.jobs[0]["conclusion"] = "failure"
+    assert gh.observe().state == "failed"
+    gh.jobs[0]["conclusion"] = "success"
+    run.update(status="completed", conclusion="success")
+    assert gh.observe().state == "green"
+    gh.jobs.pop()
+    run.update(conclusion="cancelled")
+    assert gh.observe().state == "failed"

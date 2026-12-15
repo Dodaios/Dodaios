@@ -97,10 +97,10 @@ def _belongs(run: dict, repo: str, number: int, head: str) -> bool:
 
 def _workflows(
     read: Read, root: str, repo: str, number: int, head: str, shas: set[str]
-) -> tuple[dict[str, dict], set[int], set[int]]:
+) -> tuple[dict[str, dict], set[int], dict[int, dict]]:
     latest: dict[str, dict] = {}
     superseded: set[int] = set()
-    supplemental: set[int] = set()
+    supplemental: dict[int, dict] = {}
     for sha in shas:
         for run in _pages(read, f"{root}/actions/runs?head_sha={sha}", "workflow_runs"):
             if run["head_sha"] != sha:
@@ -110,10 +110,8 @@ def _workflows(
                 and run["event"] == "workflow_dispatch"
                 and run["path"] == CI
                 and (run.get("head_repository") or {}).get("full_name", "").lower() == repo.lower()
-                and run["status"] == "completed"
-                and run["conclusion"] == "success"
             ):
-                supplemental.add(run["check_suite_id"])
+                supplemental[run["check_suite_id"]] = run
             if not _belongs(run, repo, number, head):
                 continue
             path = run["path"]
@@ -265,13 +263,20 @@ def inspect_pr(
         active = [p for p, r in runs.items() if r["status"] != "completed"]
         if active:
             return Result("pending", "GitHub running: " + ", ".join(sorted(active)))
-        contexts = _contexts(read, root, shas, old, supplemental)
+        # A dispatch registers skipped PR-only jobs before its matrix finishes.
+        # Wait for the workflow itself even if no job has registered yet.
+        for run in supplemental.values():
+            if run["status"] == "completed" and run["conclusion"] != "success":
+                return Result("failed", f"Supplemental CI {run['id']} ({run['conclusion']})")
+        contexts = _contexts(read, root, shas, old, set(supplemental))
         files = _pages(read, f"{endpoint}/files")
         if len(files) != pr["changed_files"]:
             raise Unverified("GitHub did not return every changed path")
         result = _evaluate(runs, contexts, _expected(files), set(required), number, head)
         if result.state != "green":
             return result
+        if any(run["status"] != "completed" for run in supplemental.values()):
+            return Result("pending", "Supplemental CI is running")
         # A PR's base.sha can lag behind the actual branch tip. Read the
         # live ref and fence the observation against a concurrent push.
         base = _read(read, f"{root}/git/ref/heads/main")["object"]["sha"]
