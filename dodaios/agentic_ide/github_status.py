@@ -118,6 +118,12 @@ def _setting(folder: Path, *args: str) -> str:
     elif args[0] == "config" and result.returncode == 1:
         # `git config --get` exits 1 for an option that is not set: an answer.
         value = ""
+    elif args[:2] == ("remote", "get-url") and "No such remote" in str(
+        getattr(result, "stderr", "") or ""
+    ):
+        # A checkout without that remote: an answer too. Unkept, every thread
+        # of a local-only repository asked git again on every read.
+        value = ""
     else:
         return ""
     with _settings_lock:
@@ -125,6 +131,63 @@ def _setting(folder: Path, *args: str) -> str:
             _settings.clear()
         _settings[key] = (now, value)
     return value
+
+
+# One process answers for every branch of a checkout. The sidebar asks about
+# each coding thread on its own, and a start with 259 threads in 12
+# repositories launched 460 to 484 git processes for it (measured 2026-12-15),
+# two or more per thread; on Windows a process costs 50 to 200 ms.
+_BRANCHES_TTL = 5
+_BRANCH_FORMAT = (
+    "--format=%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(refname)"
+)
+_branches: dict[str, tuple[float, dict[str, tuple[str, str, str]]]] = {}
+_branches_lock = threading.Lock()
+_branch_reads: dict[str, threading.Lock] = {}
+
+
+def _local_branches(folder: Path) -> dict[str, tuple[str, str, str]]:
+    """Head, upstream remote and upstream ref of every local branch, by ref name.
+
+    Read once for all the threads of a checkout that ask within a few
+    seconds; the ones that ask while the read runs wait for it instead of
+    starting their own. An empty answer is not kept: git gave none (locked,
+    timed out), or the repository has no branch yet, and both are asked again.
+    """
+    key = str(folder)
+    with _branches_lock:
+        known = _branches.get(key)
+        reading = _branch_reads.setdefault(key, threading.Lock())
+    if known is not None and time.monotonic() - known[0] < _BRANCHES_TTL:
+        return known[1]
+    with reading:
+        with _branches_lock:
+            known = _branches.get(key)
+        if known is not None and time.monotonic() - known[0] < _BRANCHES_TTL:
+            return known[1]
+        table: dict[str, tuple[str, str, str]] = {}
+        for line in _git(folder, "for-each-ref", _BRANCH_FORMAT, "refs/heads").splitlines():
+            head, upstream, ref, full_ref = (line.split("\t") + ["", "", ""])[:4]
+            if full_ref:
+                table[full_ref] = (head, upstream, ref)
+        if table:
+            with _branches_lock:
+                if len(_branches) >= 512:
+                    _branches.clear()
+                    _branch_reads.clear()
+                _branches[key] = (time.monotonic(), table)
+        return table
+
+
+def _push_remote(folder: Path, branch: str) -> str:
+    """``branch.<name>.pushRemote``, from one read of all of them per checkout a minute."""
+    listed = _setting(folder, "config", "--get-regexp", r"^branch\..*\.pushremote$")
+    wanted = f"branch.{branch}.pushremote"
+    for line in listed.splitlines():
+        name, _, value = line.partition(" ")
+        if name == wanted:
+            return value.strip()
+    return ""
 
 
 def _repository(url: str) -> str:
@@ -151,18 +214,9 @@ def checkout(folder: str | Path, branch: str = "", created_at: float = 0) -> Che
         return None
     if not branch:
         return None
-    fields = _git(
-        path,
-        "for-each-ref",
-        "--count=1",
-        "--format=%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(refname)",
-        f"refs/heads/{branch}",
-    ).split("\t")
-    head, upstream, ref, full_ref = (fields + ["", "", ""])[:4]
-    if full_ref != f"refs/heads/{branch}":
-        head = upstream = ref = ""
+    head, upstream, ref = _local_branches(path).get(f"refs/heads/{branch}", ("", "", ""))
     # A configured push remote takes precedence in triangular fork workflows.
-    push = _setting(path, "config", "--get", f"branch.{branch}.pushRemote")
+    push = _push_remote(path, branch)
     push = push or _setting(path, "config", "--get", "remote.pushDefault")
     remote = push or upstream or "origin"
     if remote == ".":
