@@ -182,6 +182,13 @@ def test_route_lists_a_codex_threads_subagents(tmp_path: Path, monkeypatch) -> N
         route = f"/api/agent-chat/sessions/{codex.session_id}/subagents"
         briefs = client.get(route, params={"summary": True}).json()
         assert briefs == {"agents": [{**body["agents"][0], "events": []}]}
+        _write(tmp_path, OTHER, [_meta(OTHER, GRANDCHILD, start=1, path="/root/other")])
+        known = {"summary": True, "known": f"{CHILD},{OTHER},{CHILD}"}
+        assert client.get(route, params=known).json() == briefs
+        assert client.get(route, params={"known": CHILD}).status_code == 400
+        assert client.get(route, params={**known, "thread_id": CHILD}).status_code == 400
+        many = ",".join(str(i) for i in range(33))
+        assert client.get(route, params={"summary": True, "known": many}).status_code == 400
         assert client.get(route, params={"thread_id": CHILD}).json() == body
         assert client.get(route, params={"thread_id": OTHER}).json() == {"agents": []}
         # Claude Code streams its sub-agents; nothing to read from files.
@@ -471,3 +478,69 @@ def test_preferred_home_wins_for_both_projections_after_a_secondary_cache_hit(tm
     assert codex_subagents(PARENT, **kwargs)[0].prompt == "Primary"
     kwargs["include_events"] = True
     assert codex_subagents(PARENT, thread_id=CHILD, **kwargs)[0].prompt == "Primary"
+
+
+def test_large_fork_seeks_to_child_and_keeps_incremental_lifecycle(tmp_path, monkeypatch):
+    from dodaios.agent_chat import subagent_transcripts as reader
+
+    _write(tmp_path, CHILD, [])
+    path = next(tmp_path.rglob("*.jsonl"))
+    rows = _child_lines()
+    rows[1] = _user(1, "private" * 150_000)
+    rows.insert(2, _item(2, {"type": "task_complete", "last_agent_message": "old"}, "event_msg"))
+    rows.insert(4, _user(4, "Review this"))
+    for ordinal, row in enumerate(rows):
+        row["ordinal"] = ordinal
+
+    # Put the launch record across a search window boundary.
+    def encode(row):
+        return json.dumps(row, separators=(",", ":")).encode() + b"\n"
+
+    suffix = b"".join(map(encode, rows[3:]))
+    rows[7]["payload"]["output"] += "x" * (128 * 1024 + 30 - len(suffix))
+    path.write_bytes(b"".join(map(encode, rows)))
+    visited = []
+    original = reader._apply_rollout_record
+
+    def track(obj, *args):
+        visited.append(obj["ordinal"])
+        original(obj, *args)
+
+    monkeypatch.setattr(reader, "_apply_rollout_record", track)
+    args = {"since_ms": _an_hour_ago_ms(), "homes": [tmp_path], "thread_id": CHILD}
+    for full in (False, True):
+        (agent,) = codex_subagents(PARENT, include_events=full, **args)
+        assert agent.prompt == "Review this"
+        assert (agent.summary, agent.status) == ("Found nothing.", "done")
+        assert len(agent.events) == (4 if full else 0)
+    assert min(visited) == 3
+    with path.open("ab") as handle:
+        handle.write(encode(_item(10, {"type": "task_started"}, "event_msg")))
+        handle.write(encode(_item(11, {"type": "turn_aborted"}, "event_msg"))[:-1])
+    assert codex_subagents(PARENT, include_events=False, **args)[0].status == "running"
+    with path.open("ab") as handle:
+        handle.write(b"\n")
+    assert codex_subagents(PARENT, **args)[0].status == "stopped"
+
+
+def test_known_batch_checks_identity_and_only_reads_requested_launches(tmp_path, monkeypatch):
+    from dodaios.agent_chat import subagent_transcripts as reader
+
+    _write(tmp_path, CHILD, _child_lines())
+    _write(tmp_path, OTHER, [_meta(OTHER, PARENT, start=1, path="/root/sibling")])
+    _write(tmp_path, GRANDCHILD, [_meta(OTHER, PARENT, start=1, path="/root/mismatch")])
+    monkeypatch.setattr(reader, "codex_homes", lambda _: [tmp_path])
+    original = reader.read_codex_subagent
+    reads = []
+
+    def read(path, meta, **kwargs):
+        reads.append((meta["payload"]["id"], kwargs["include_events"]))
+        return original(path, meta, **kwargs)
+
+    monkeypatch.setattr(reader, "read_codex_subagent", read)
+    agents = reader.discover_subagents(
+        "codex-cli", PARENT, since_ms=_an_hour_ago_ms(),
+        known_threads=(CHILD, GRANDCHILD, "../bad"), include_events=False,
+    )
+    assert reads == [(CHILD, False)]
+    assert [(a.thread_id, a.status, a.events) for a in agents] == [(CHILD, "done", [])]

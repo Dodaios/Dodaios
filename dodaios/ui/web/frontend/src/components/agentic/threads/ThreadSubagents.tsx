@@ -21,6 +21,17 @@ import { shortCount, subagentCounts, subagentEntry, type SubagentEntry } from ".
  */
 export const OpenSubagent = createContext<((id: string) => void) | null>(null);
 
+/** Only the small status readers subscribe. A finish must not re-render all
+ * the messages, images and tool results of a long parent turn. */
+export const CurrentSubagents = createContext<readonly SubagentEntry[] | null>(null);
+
+function useEntries(blocks: readonly ToolBlock[], turn: TurnItem) {
+  const live = useContext(CurrentSubagents);
+  return useMemo(() => blocks.map((block) =>
+    live?.find((entry) => entry.turnId === turn.id && entry.id === block.callId) ?? subagentEntry(block, turn)
+  ), [blocks, turn, live]);
+}
+
 /** Locale keys of each state's word, translated where rendered. */
 const STATUS_WORD: Record<SubagentStatus, string> = {
   running: "ide_threads.sub_status_running",
@@ -253,7 +264,7 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
   const t = useT();
   const lang = t("trace_report.locale");
   const open = useContext(OpenSubagent);
-  const entries = useMemo(() => blocks.map((block) => subagentEntry(block, turn)), [blocks, turn]);
+  const entries = useEntries(blocks, turn);
   const [expanded, setExpanded] = useState(false);
   const [all, setAll] = useState(false);
   const busy = entries.some(active);

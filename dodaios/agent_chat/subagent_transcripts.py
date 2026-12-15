@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, BinaryIO, Final
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.subagent_events import extract_spawn_meta
@@ -55,6 +55,10 @@ _STEP_TYPE = re.compile(
 )
 _TIMESTAMP = re.compile(rb'"timestamp"\s*:\s*"([0-9T:Z.+-]+)"')
 _ORDINAL = re.compile(rb'"ordinal"\s*:\s*(\d{1,20})\b')
+_ENVELOPE = re.compile(
+    rb'^\{"timestamp":"([0-9T:Z.+-]+)","ordinal":([0-9]{1,20}),"type":"(\w+)","payload":\{'
+    rb'(?:"type":"(\w+)")?'
+)
 
 
 # The two projections never share partially parsed state. An unchanged full
@@ -302,7 +306,7 @@ def _headers(
 
 
 def _direct_child(
-    files: list[tuple[Path, os.stat_result]],
+    files: Iterable[tuple[Path, os.stat_result]],
     parent: str,
     target: str,
 ) -> tuple[Path, dict[str, Any]] | None:
@@ -311,13 +315,21 @@ def _direct_child(
     The file name is only a hint. Headers establish identity and ancestry.
     A nonstandard file name falls back to the normal bounded tree walk.
     """
+    available = iter(files)
+    checked: list[tuple[Path, os.stat_result]] = []
     child_id = target
     selected: tuple[Path, dict[str, Any]] | None = None
     for _ in range(_MAX_DEPTH):
         if not child_id or child_id == parent:
             break
         suffix = f"-{child_id}.jsonl"
-        candidate = next((f for f in files if f[0].name.endswith(suffix)), None)
+        candidate = next((f for f in checked if f[0].name.endswith(suffix)), None)
+        if candidate is None:
+            for entry in available:
+                checked.append(entry)
+                if entry[0].name.endswith(suffix):
+                    candidate = entry
+                    break
         if candidate is None:
             return None
         meta = _first_line(*candidate)
@@ -594,6 +606,35 @@ def _new_state(
     )
 
 
+def _seek_child(handle: BinaryIO, start: int, size: int) -> int:
+    """Find the exact launch record near the tail of a fork with copied history.
+
+    Only the writer's canonical outer envelope is a seek hint. Leave the
+    ordinal check in the reducer in place, including on the fallback path.
+    A missing boundary, alternate encoding or long child costs a normal read.
+    """
+    first = handle.tell()
+    if start <= 1 or size - first < 256 * 1024:
+        return first
+    needle = b',"ordinal":' + str(start).encode("ascii") + b',"type":'
+    end = size
+    floor = max(first, size - 16 * 1024 * 1024)
+    while end > floor:
+        begin = max(floor, end - 128 * 1024)
+        handle.seek(begin)
+        chunk = handle.read(min(size - begin, end - begin + 256))
+        pos = chunk.find(needle)
+        while pos >= 0:
+            line = chunk.rfind(b"\n", 0, pos) + 1
+            if line or begin == first:
+                match = _ENVELOPE.match(chunk[line : line + 256])
+                if match and int(match[2]) == start:
+                    return handle.seek(begin + line)
+            pos = chunk.find(needle, pos + 1)
+        end = begin
+    return handle.seek(first)
+
+
 def _read_rollout(
     path: Path,
     agent: DiscoveredSubagent,
@@ -622,7 +663,7 @@ def _read_rollout(
         if not state.offset:
             if not handle.readline().endswith(b"\n"):
                 return None
-            state.offset = handle.tell()
+            state.offset = _seek_child(handle, start, stat.st_size)
         while state.offset < stat.st_size:
             raw_line = handle.readline(stat.st_size - state.offset)
             if not raw_line.endswith(b"\n"):
@@ -646,6 +687,22 @@ def _read_rollout(
 
 def _skip_step(raw: bytes, state: _RolloutCacheEntry) -> bool:
     """Only take the timestamp of a large tool result when refreshing the sidebar."""
+    envelope = _ENVELOPE.match(raw)
+    if envelope:
+        if int(envelope[2]) < state.start:
+            return True
+        kind, payload = envelope[3], envelope[4]
+        if kind == b"turn_context" or payload is None:
+            return False
+        if kind == b"event_msg" and payload in {
+            b"task_started", b"task_complete", b"turn_aborted", b"error", b"user_message",
+        }:
+            return False
+        if kind == b"response_item" and payload == b"message":
+            return False
+        if kind in (b"event_msg", b"response_item"):
+            state.updated_ms = max(state.updated_ms, _ms(envelope[1].decode("ascii")))
+        return True
     if len(raw) < 4096:
         return False
     head = raw[:512]
@@ -712,11 +769,12 @@ def codex_subagents(
     """Every sub-agent below ``parent_thread_id``, nested ones after their parent."""
     if not _THREAD_ID.match(parent_thread_id or ""):
         return []
-    files = list(_rollouts_since(homes if homes is not None else codex_homes(), since_ms))
+    roots = homes if homes is not None else codex_homes()
     if thread_id:
-        selected = _direct_child(files, parent_thread_id, thread_id)
+        selected = _direct_child(_rollouts_since(roots, since_ms), parent_thread_id, thread_id)
         if selected:
             return [read_codex_subagent(*selected, include_events=include_events)]
+    files = list(_rollouts_since(roots, since_ms))
     children: dict[str, list[tuple[Path, dict[str, Any]]]] = {}
     indexed: set[str] = set()
     for path, meta in _headers(files):
@@ -751,6 +809,31 @@ def codex_subagents(
     return out
 
 
+def _known_summaries(
+    homes: list[Path], parent: str, since: int, targets: tuple[str, ...]
+) -> list[DiscoveredSubagent]:
+    """Resolve recent launches in one directory walk while discovery fills older rows.
+
+    This is supplemental. Leave nonstandard names and nested launches to
+    the full tree walk. A matching filename alone never establishes parentage.
+    """
+    pending = {key for key in targets if _THREAD_ID.fullmatch(key)}
+    found: dict[str, DiscoveredSubagent] = {}
+    for path, stat in _rollouts_since(homes, since):
+        if not pending:
+            break
+        key = next((key for key in pending if path.name.endswith(f"-{key}.jsonl")), None)
+        if key is None:
+            continue
+        pending.remove(key)
+        meta = _first_line(path, stat)
+        if not meta or meta["payload"]["id"] != key:
+            continue
+        if meta["payload"]["parent_thread_id"] == parent:
+            found[key] = read_codex_subagent(path, meta, include_events=False)
+    return [found[key] for key in targets if key in found]
+
+
 def discover_subagents(
     runner: str,
     vendor_session: str,
@@ -759,10 +842,17 @@ def discover_subagents(
     account_id: str | None = None,
     include_events: bool = True,
     thread_id: str | None = None,
+    known_threads: tuple[str, ...] = (),
 ) -> list[DiscoveredSubagent]:
     """Discover sub-agents filed on disk for ``runner`` under ``vendor_session``."""
     if not vendor_session or not supports_subagent_discovery(runner):
         return []
+    if known_threads:
+        # Runners without a direct index already have their single summary
+        # read in flight. Never start another traversal for a speculative read.
+        if runner != "codex-cli" or not _THREAD_ID.fullmatch(vendor_session):
+            return []
+        return _known_summaries(codex_homes(account_id), vendor_session, since_ms, known_threads)
     if runner == "codex-cli":
         return codex_subagents(
             vendor_session,

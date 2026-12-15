@@ -26,7 +26,7 @@ import { ThreadOverview } from "./ThreadOverview";
 import { overviewFit } from "./threadOverviewModel";
 import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
-import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
+import { CurrentSubagents, OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
 import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
@@ -318,11 +318,15 @@ export function ThreadView({ onScreen, column }: {
   );
   // Excerpts have synthetic completed turns. Attaching live children to
   // those turns would briefly mark the children as stopped.
-  const items = useMemo(() => showingExcerpt
-    ? withoutRecalled(visibleItems, recalled)
-    : mergeDiscovered(withoutRecalled(timelineItems, recalled), discovery.rows, rootThread),
-  [showingExcerpt, visibleItems, timelineItems, recalled, discovery.rows, rootThread]);
-  const agents = useMemo(() => listSubagents(items), [items]);
+  const parentItems = useMemo(() => withoutRecalled(showingExcerpt ? visibleItems : timelineItems, recalled),
+    [showingExcerpt, visibleItems, timelineItems, recalled]);
+  const announced = useMemo(() => listSubagents(parentItems), [parentItems]);
+  const merged = useMemo(() => showingExcerpt ? parentItems : mergeDiscovered(parentItems, discovery.rows, rootThread),
+    [showingExcerpt, parentItems, discovery.rows, rootThread]);
+  const agents = useMemo(() => merged === parentItems ? announced : listSubagents(merged), [merged, parentItems, announced]);
+  // Only a new card changes the parent timeline. Existing cards consume their
+  // current status directly, independently of the size of the conversation.
+  const items = agents.length === announced.length ? parentItems : merged;
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const selected = agentPath.at(-1) ?? null;
   const transcript = useSubagentTranscript(discovery, selected);
@@ -534,11 +538,11 @@ export function ThreadView({ onScreen, column }: {
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />
-          : <ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          : <CurrentSubagents.Provider value={agents}><ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
-            forkDisabled={forkBusy || showingExcerpt} />}
+            forkDisabled={forkBusy || showingExcerpt} /></CurrentSubagents.Provider>}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}

@@ -342,9 +342,11 @@ export interface DiscoveredAgent {
 
 /** The sub-agents a thread's CLI filed on its own; empty for a CLI that streams them. */
 export async function fetchDiscoveredAgents(
-  sessionId: string, signal?: AbortSignal, selection?: "summary" | { threadId: string },
+  sessionId: string, signal?: AbortSignal, selection?: "summary" | { threadId: string } | { known: string[] },
 ): Promise<DiscoveredAgent[]> {
-  const suffix = !selection ? "" : selection === "summary" ? "?summary=true" : `?thread_id=${encodeURIComponent(selection.threadId)}`;
+  const suffix = !selection ? "" : selection === "summary" ? "?summary=true"
+    : "known" in selection ? `?summary=true&known=${encodeURIComponent(selection.known.join(","))}`
+    : `?thread_id=${encodeURIComponent(selection.threadId)}`;
   const res = await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/subagents${suffix}`, { signal });
   if (!res.ok) throw new Error(`sub-agents unavailable (${res.status})`);
   const body = (await res.json()) as { agents?: DiscoveredAgent[] };

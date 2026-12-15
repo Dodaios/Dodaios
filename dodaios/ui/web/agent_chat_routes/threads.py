@@ -352,7 +352,7 @@ async def get_session(
 
 
 _SUBAGENT_DISCOVERY_INFLIGHT: dict[
-    tuple[str, str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+    tuple[str, str, str, str, bool, str, tuple[str, ...]], asyncio.Task[list[dict[str, Any]]]
 ] = {}
 
 
@@ -362,7 +362,8 @@ _SUBAGENT_DISCOVERY_INFLIGHT: dict[
     openapi_extra={"x-jarvis-readonly": True},
 )
 async def list_subagents(
-    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None
+    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None,
+    known: str = "",
 ) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
@@ -386,14 +387,18 @@ async def list_subagents(
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
     target = (thread_id or "").strip()
-    key = (session_id, runner, parent, account, summary, target)
+    # Optional fast path while the normal summary is still reading older turns.
+    launches = tuple(dict.fromkeys(known.split(","))) if known else ()
+    if launches and (not summary or target or len(launches) > 32 or len(known) > 4096):
+        raise HTTPException(status_code=400, detail="invalid sub-agent summary selection")
+    key = (session_id, runner, parent, account, summary, target, launches)
     task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
     if task is None or task.done():
 
         def _run_discovery() -> list[dict[str, Any]]:
             discovered = discover_subagents(
                 runner, parent, since_ms=since, account_id=account or None,
-                include_events=not summary, thread_id=target or None,
+                include_events=not summary, thread_id=target or None, known_threads=launches,
             )
             return [agent.to_dict() for agent in discovered]
 

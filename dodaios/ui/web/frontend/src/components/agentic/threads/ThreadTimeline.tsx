@@ -34,7 +34,7 @@ import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
 import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
-import { SubagentRun } from "./ThreadSubagents";
+import { CurrentSubagents, SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
@@ -693,14 +693,15 @@ function WorkingFor({ since }: { since: number }) {
  * still connecting) the pet says it gets ready instead of claiming work.
  * Screen readers hear "Working for 12s".
  */
-function WorkingLine({ since, starting, agents, usage }: {
-  since: number; starting: boolean; agents: number;
+function WorkingLine({ since, starting, turn, usage }: {
+  since: number; starting: boolean; turn: TurnItem;
   /** Tokens so far (`usage_delta`): new input up, output down, as a coding CLI shows them. */
   usage?: Record<string, number> | null;
 }) {
   const t = useT();
   const lang = t("trace_report.locale");
   const sent = inputTokens(usage);
+  const agents = (useContext(CurrentSubagents) ?? listSubagents([turn])).filter((entry) => entry.turnId === turn.id && entry.status === "running").length;
   const made = outputTokens(usage);
   const tokens = sent || made != null ? fill(t("thread_turn.tokens_hint"), {
     input: formatTokens(sent?.fresh ?? 0), cached: formatTokens(sent?.cached ?? 0), output: formatTokens(made ?? 0),
@@ -899,7 +900,6 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     () => work.filter((row) => row.kind !== "agent" && !isSteerRow(row) && !waiting.includes(row)),
     [work, waiting],
   );
-  const agentsWorking = useMemo(() => running ? listSubagents([turn]).filter((entry) => entry.status === "running").length : 0, [turn, running]);
   // The agent ended its message and waits for its background tasks: the answer
   // above reads finished, so the live line says what it still waits for.
   const waitingOn = running ? turn.waitingOn ?? [] : [];
@@ -1038,7 +1038,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
-        : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} agents={agentsWorking} usage={turn.liveUsage} />
+        : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
       : <>
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
         <ChangedFiles turn={turn} />
