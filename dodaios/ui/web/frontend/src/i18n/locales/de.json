@@ -474,6 +474,7 @@
     "group_system": "System",
     "agent_instructions": "{name}",
     "appshots": "Appshots",
+    "recordings": "Bildschirmaufnahme",
     "jarvisx": "Dodaios X",
     "marketplace": "Marketplace",
     "agentic_ide": "Agentic IDE",
@@ -3392,6 +3393,7 @@
     }
   },
   "settings_hub": {
+    "app_recordings": "App-Aufnahmen",
     "subtitle": "Alles über dich, deine Schlüssel und diese App — an einem Ort.",
     "search_placeholder": "Einstellungen durchsuchen...",
     "back_to_app": "Zurück zur App",
@@ -10046,7 +10048,7 @@
     "region_shortcut_hint_off": "Kein Kürzel. Nutze unten „Bereich wählen“.",
     "recording_shortcut_label": "Kürzel für eine Videoaufnahme",
     "recording_shortcut_hint": "Drücke {0} und wähle einen Bereich: Die Aufnahme startet. Noch einmal {0} stoppt und speichert sie.",
-    "recording_shortcut_hint_off": "Kein Kürzel. Nutze unten „Aufnahmebereich wählen“.",
+    "recording_shortcut_hint_off": "Kein Kürzel. Nutze „Aufnahmebereich wählen“.",
     "shortcut_change": "Ändern",
     "shortcut_cancel": "Abbrechen",
     "shortcut_clear": "Dieses Kürzel ausschalten",

@@ -474,6 +474,7 @@
     "group_system": "系统",
     "agent_instructions": "{name}",
     "appshots": "截图",
+    "recordings": "屏幕录制",
     "jarvisx": "Dodaios X",
     "marketplace": "市场",
     "agentic_ide": "智能体 IDE",
@@ -3392,6 +3393,7 @@
     }
   },
   "settings_hub": {
+    "app_recordings": "应用录屏",
     "subtitle": "关于你、你的密钥和这个应用的一切，都在这里。",
     "search_placeholder": "搜索设置…",
     "back_to_app": "返回应用",
@@ -10046,7 +10048,7 @@
     "region_shortcut_hint_off": "没有快捷键。请改用下方的“选择区域”。",
     "recording_shortcut_label": "视频录制快捷键",
     "recording_shortcut_hint": "按 {0} 并选择一个区域开始录制。再按一次 {0} 停止并保存。",
-    "recording_shortcut_hint_off": "没有快捷键。请使用下方的“选择录制区域”。",
+    "recording_shortcut_hint_off": "没有快捷键。请使用“选择录制区域”。",
     "shortcut_change": "更改",
     "shortcut_cancel": "取消",
     "shortcut_clear": "关闭此快捷键",

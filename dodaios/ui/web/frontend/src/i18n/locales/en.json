@@ -474,6 +474,7 @@
     "group_system": "System",
     "agent_instructions": "{name}",
     "appshots": "Appshots",
+    "recordings": "Screen recording",
     "jarvisx": "Dodaios X",
     "marketplace": "Marketplace",
     "agentic_ide": "Agentic IDE",
@@ -3392,6 +3393,7 @@
     }
   },
   "settings_hub": {
+    "app_recordings": "App recordings",
     "subtitle": "Everything about you, your keys and this app — in one place.",
     "search_placeholder": "Search settings...",
     "back_to_app": "Back to app",
@@ -10046,7 +10048,7 @@
     "region_shortcut_hint_off": "No shortcut. Use \"Select area\" below instead.",
     "recording_shortcut_label": "Video recording shortcut",
     "recording_shortcut_hint": "Press {0} and choose an area to start recording. Press {0} again to stop and save.",
-    "recording_shortcut_hint_off": "No shortcut. Use “Select recording area” below.",
+    "recording_shortcut_hint_off": "No shortcut. Use “Select recording area”.",
     "shortcut_change": "Change",
     "shortcut_cancel": "Cancel",
     "shortcut_clear": "Turn this shortcut off",
