@@ -115,17 +115,19 @@ Seeded profile, warm restart, window 1.5 s after the process, median of three:
 
 | Mark | Before | After | Before, CPU ×4 | After, CPU ×4 |
 |---|---:|---:|---:|---:|
-| `interactive` | 2,169 | 884 | 2,444 | 924 |
-| `firstPaint` | 1,870 | 2,367 | 2,223 | 2,464 |
-| `appMounted` | 2,736 | 2,691 | 3,205 | 2,919 |
-| `composer` | 5,770 | 5,449 | 7,283 | 6,878 |
-| `burstEnd` | 7,949 | 7,271 | 10,315 | 8,826 |
-| `apiP50` | 1,094 | 569 | 1,406 | 1,022 |
-| `apiP90` | 2,104 | 1,404 | 2,520 | 1,706 |
-| `longTasks` | 1,543 | 469 | 5,976 | 1,751 |
-| `domNodes` | 40,012 | 3,367 | 27,554 (still mounting) | 3,367 |
+| `interactive` | 2,169 | 797 | 2,286 | 849 |
+| `firstPaint` | 1,883 | 2,155 | 2,086 | 2,346 |
+| `appMounted` | 2,636 | 2,459 | 3,034 | 3,210 |
+| `composer` | 5,499 | 5,227 | 6,536 | 6,642 |
+| `burstEnd` | 7,514 | 6,308 | 9,558 | 8,142 |
+| `apiP50` | 886 | 503 | 1,202 | 877 |
+| `apiP90` | 1,878 | 1,349 | 2,305 | 1,441 |
+| `apiMax` | 3,632 | 1,959 | 3,825 | 2,692 |
+| `longTasks` | 1,032 | 239 | 6,775 | 1,704 |
+| `domNodes` | 39,969 | 3,324 | 39,969 | 3,324 |
 
-`firstPaint` is later in this set-up. The backend now builds while the window
+`firstPaint` is about 0.27 s later in this set-up, and `composer` is unchanged
+within the spread between runs. The backend now builds while the window
 starts, and here the page is loaded 1.5 s after the process, in the middle of
 that work: the document is answered by an interpreter that is busy. Before,
 the backend did nothing until the window had painted, which made the paint
