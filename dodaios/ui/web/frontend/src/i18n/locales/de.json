@@ -11233,6 +11233,7 @@
     "the_main_agent": "dem Haupt-Agent",
     "show_less": "Weniger anzeigen",
     "show_whole_task": "Ganze Aufgabe anzeigen",
+    "subagent_history_error": "Der Chat dieses Sub-Agenten konnte nicht geladen werden.",
     "unstreamed_running": "Die CLI dieses Agents streamt die Schritte eines Sub-Agents nicht. Seine Antwort erscheint hier, sobald er fertig ist.",
     "unstreamed_done": "Die CLI dieses Agents hat nur die Aufgabe und die Antwort gemeldet, nicht die Schritte des Sub-Agents.",
     "new_thread": "Neuer Thread",

@@ -708,6 +708,14 @@ describe("ThreadView", () => {
     expect(text().getByTestId("thread-user-message").textContent).toContain("Task two");
     expect(text().queryByText("Task one")).toBeNull();
     await waitFor(() => expect(replies.has("two")).toBe(true));
+    expect(text().queryByTestId("thread-turn")).toBeNull();
+    const firstRead = replies.get("two");
+    await act(async () => firstRead!({ ok: false, status: 503 } as Response));
+    const retry = await within(screen.getByTestId("thread-subagent-header")).findByRole("alert");
+    expect(text().getByTestId("thread-user-message").textContent).toContain("Task two");
+    expect(text().queryByTestId("thread-turn")).toBeNull();
+    fireEvent.click(within(retry).getByRole("button"));
+    await waitFor(() => expect(replies.get("two")).not.toBe(firstRead));
     // A legacy endpoint may return every child even when one was requested.
     await act(async () => replies.get("two")!(respond(child("one", "Wrong answer"), child("two", "Right answer"))));
     expect(await text().findByText("Right answer")).toBeTruthy();

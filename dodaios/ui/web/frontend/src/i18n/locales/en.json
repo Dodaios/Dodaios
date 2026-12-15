@@ -11233,6 +11233,7 @@
     "the_main_agent": "the main agent",
     "show_less": "Show less",
     "show_whole_task": "Show the whole task",
+    "subagent_history_error": "Could not load this subagent's conversation.",
     "unstreamed_running": "This agent's CLI does not stream a sub-agent's steps. Its answer shows here when it finishes.",
     "unstreamed_done": "This agent's CLI reported only the task and the answer, not the sub-agent's steps.",
     "new_thread": "New thread",

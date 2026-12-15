@@ -294,7 +294,7 @@ export function subagentTurn(entry: SubagentEntry): TurnItem {
  * A sub-agent's conversation as a normal thread timeline: the task prompt as
  * a user message (when present) followed by the sub-agent's turn.
  */
-export function subagentTimeline(entry: SubagentEntry): TimelineItem[] {
+export function subagentTimeline(entry: SubagentEntry, awaitingHistory = false): TimelineItem[] {
   const prompt = entry.prompt.trim();
   const items: TimelineItem[] = [];
   if (prompt) {
@@ -307,7 +307,11 @@ export function subagentTimeline(entry: SubagentEntry): TimelineItem[] {
     };
     items.push(user);
   }
-  items.push(subagentTurn(entry));
+  // A file read that is pending or unavailable says nothing about whether
+  // a completed agent produced an answer. Keep any known output and task.
+  if (!awaitingHistory || entry.blocks.length || entry.summary.trim()) {
+    items.push(subagentTurn(entry));
+  }
   return items;
 }
 

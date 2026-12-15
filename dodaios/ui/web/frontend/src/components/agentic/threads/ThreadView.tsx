@@ -320,7 +320,8 @@ export function ThreadView({ onScreen, column }: {
   const selected = agentPath.at(-1) ?? null;
   const transcript = useSubagentTranscript(discovery, selected);
   const agent = useMemo(() => withTranscript(selected, transcript.data), [selected, transcript.data]);
-  const agentItems = useMemo(() => (agent ? subagentTimeline(agent) : []), [agent]);
+  const awaitingHistory = transcript.pending || transcript.failed;
+  const agentItems = useMemo(() => (agent ? subagentTimeline(agent, awaitingHistory) : []), [agent, awaitingHistory]);
   const userCount = timeline.items.filter((item) => item.type === "user").length;
 
   // The sidebar lists the open thread's sub-agents under it — the main

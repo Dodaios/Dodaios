@@ -366,7 +366,10 @@ export function SubagentHeader({ entry, path, onOpen, canDiscover = false, pendi
     {!entry.streamed && pending && !entry.summary && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
       <Loader2 aria-hidden className="h-3 w-3 animate-spin" />{t("common.loading")}
     </span>}
-    {!entry.streamed && retry && <button type="button" className="text-xs underline" onClick={() => retry()}>{t("common.retry")}</button>}
+    {!entry.streamed && retry && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted-foreground">{t("ide_threads.subagent_history_error")}</span>
+      <button type="button" className="underline" onClick={() => retry()}>{t("common.retry")}</button>
+    </div>}
     {!entry.streamed && !canDiscover && <p className="text-xs text-muted-foreground" data-testid="thread-subagent-unstreamed">
       {entry.status === "running"
         ? t("ide_threads.unstreamed_running")
