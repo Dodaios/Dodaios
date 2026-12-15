@@ -8532,7 +8532,9 @@
     "previous": "Imagen anterior",
     "next": "Siguiente imagen",
     "more_images": "Mostrar {count} imágenes más",
-    "gallery_position": "{current} de {total}"
+    "gallery_position": "{current} de {total}",
+    "zoom_in": "Ampliar para leer",
+    "zoom_fit": "Mostrar la imagen completa"
   },
   "slash": {
     "locale": "es",

@@ -153,6 +153,11 @@ export function isMeaningfulLabel(label: string, fallback: string): boolean {
   return lower !== fallback.toLowerCase() && lower !== "image";
 }
 
+// The share of the window a picture may take: a gallery keeps room for its
+// arrows and thumbnails.
+const GALLERY_AREA = { width: 0.78, height: 0.72 };
+const SINGLE_AREA = { width: 0.9, height: 0.8 };
+
 function resolveGalleryIndex(items: readonly GalleryImage[] | undefined, src: string): number {
   if (!items || items.length === 0) return 0;
   const found = items.findIndex((item) => item.src === src);
@@ -263,10 +268,8 @@ function ViewerBody({
             key={visibleSrc}
             src={visibleSrc}
             alt={active.label}
-            className={cn(
-              "mx-auto max-w-full rounded-lg object-contain",
-              gallery ? "max-h-[72vh] max-w-[78vw]" : "max-h-[80vh]",
-            )}
+            className="block rounded-lg object-contain"
+            area={gallery ? GALLERY_AREA : SINGLE_AREA}
           />
           {gallery ? (
             <button

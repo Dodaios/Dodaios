@@ -8532,7 +8532,9 @@
     "previous": "上一张图片",
     "next": "下一张图片",
     "more_images": "再显示 {count} 张图片",
-    "gallery_position": "{current} / {total}"
+    "gallery_position": "{current} / {total}",
+    "zoom_in": "放大查看",
+    "zoom_fit": "显示完整图片"
   },
   "slash": {
     "locale": "zh",
