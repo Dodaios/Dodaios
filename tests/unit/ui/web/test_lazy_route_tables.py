@@ -170,43 +170,111 @@ async def test_an_unknown_path_in_a_group_is_still_a_json_404(
     assert response.json() == {"detail": "Not Found"}
 
 
-async def test_a_requested_group_is_noted_and_warmed_at_the_next_start(
+async def _written(manager: LazyRouteManager) -> None:
+    """Run the pending usage write now instead of after its two seconds."""
+    assert manager._usage_save is not None, "the request did not schedule the usage write"
+    manager._usage_save.cancel()
+    manager._save_usage()
+    await asyncio.gather(*manager._usage_writes)
+
+
+async def test_what_the_first_screen_asked_for_is_imported_at_once_at_the_next_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    names = [("chat", 0), ("threads", 10), ("files", 10), ("never-opened", 10)]
+
+    # Run 1: the window asks for two groups while it loads, and for one much later.
+    app, manager = _app_with_groups(monkeypatch, names, usage_dir=tmp_path)
+    assert (await _get(app, "/api/threads/items")).status_code == 200
+    assert (await _get(app, "/api/chat/items")).status_code == 200
+    manager._created -= lazy_routes._FIRST_SCREEN_WINDOW_S + 1
+    assert (await _get(app, "/api/files/items")).status_code == 200
+    await _written(manager)
+    assert route_usage.load(tmp_path) == route_usage.Usage(
+        first_screen=("threads", "chat"), later=("files",)
+    )
+
+    # Run 2: nothing was requested yet.
+    app, manager = _app_with_groups(monkeypatch, names, usage_dir=tmp_path)
+    order: list[str] = []
+    real = LazyRouterGroup.ensure_materialized
+
+    async def recording(self: LazyRouterGroup) -> Any:
+        order.append(self.spec.name)
+        return await real(self)
+
+    monkeypatch.setattr(LazyRouterGroup, "ensure_materialized", recording)
+
+    await manager.prewarm_first_screen()
+
+    # One after the other, the first-screen chat first; nothing else yet.
+    assert order == ["chat", "threads"]
+    assert {g.spec.name for g in manager.groups if g.materialized} == {"chat", "threads"}
+
     async def no_wait(*_args: Any, **_kwargs: Any) -> None:
         return None
 
     monkeypatch.setattr(asyncio, "sleep", no_wait)
-    names = [("first-screen", 1), ("files", 10), ("never-opened", 10)]
-
-    app, manager = _app_with_groups(monkeypatch, names, usage_dir=tmp_path)
-    assert (await _get(app, "/api/files/items")).status_code == 200
-    assert manager._usage_save is not None, "the request did not schedule the usage write"
-    manager._usage_save.cancel()
-    manager._save_usage()
-    for _ in range(200):
-        if (tmp_path / route_usage.FILE_NAME).exists():
-            break
-        await asyncio.to_thread(threading.Event().wait, 0.01)
-    assert route_usage.load(tmp_path) == ["files"]
-
-    # The next start: nothing was requested yet.
-    app, manager = _app_with_groups(monkeypatch, names, usage_dir=tmp_path)
     await manager.prewarm_background()
 
-    warmed = {group.spec.name for group in manager.groups if group.materialized}
-    assert warmed == {"first-screen", "files"}
+    assert {g.spec.name for g in manager.groups if g.materialized} == {"chat", "threads", "files"}
 
-    # A warmed group is not asked for through its shim, and must stay noted.
-    manager.note_used("never-opened")
-    assert manager._usage_save is not None
-    manager._usage_save.cancel()
-    manager._save_usage()
-    for _ in range(200):
-        if "never-opened" in route_usage.load(tmp_path):
-            break
-        await asyncio.to_thread(threading.Event().wait, 0.01)
-    assert route_usage.load(tmp_path) == ["files", "never-opened"]
+
+async def test_a_warmed_group_stays_noted_although_nothing_asks_its_shim_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    names = [("threads", 10), ("files", 10), ("board", 10)]
+    route_usage.save(tmp_path, route_usage.Usage(first_screen=("threads",), later=("files",)))
+
+    app, manager = _app_with_groups(monkeypatch, names, usage_dir=tmp_path)
+    await manager.prewarm_first_screen()
+    # A click on a view nobody opened before, long after the start.
+    manager._created -= lazy_routes._FIRST_SCREEN_WINDOW_S + 1
+    assert (await _get(app, "/api/board/items")).status_code == 200
+    await _written(manager)
+
+    assert route_usage.load(tmp_path) == route_usage.Usage(
+        first_screen=("threads",), later=("files", "board")
+    )
+
+
+async def test_a_group_that_no_longer_exists_is_dropped_from_the_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    route_usage.save(
+        tmp_path, route_usage.Usage(first_screen=("retired", "threads"), later=("gone",))
+    )
+    app, manager = _app_with_groups(
+        monkeypatch, [("threads", 10), ("files", 10)], usage_dir=tmp_path
+    )
+
+    await manager.prewarm_first_screen()
+    assert (await _get(app, "/api/files/items")).status_code == 200
+    await _written(manager)
+
+    assert route_usage.load(tmp_path) == route_usage.Usage(
+        first_screen=("threads", "files"), later=()
+    )
+
+
+async def test_a_failing_import_does_not_stop_the_other_groups(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    route_usage.save(tmp_path, route_usage.Usage(first_screen=("broken", "threads")))
+    app, manager = _app_with_groups(
+        monkeypatch, [("broken", 1), ("threads", 10)], usage_dir=tmp_path
+    )
+    broken = manager.groups[0]
+
+    def explode() -> list[Any]:
+        raise ImportError("feature module is missing a dependency")
+
+    monkeypatch.setattr(broken, "_import_once", explode)
+
+    await manager.prewarm_first_screen()
+
+    assert not broken.materialized
+    assert manager.groups[1].materialized
 
 
 async def test_without_a_state_folder_nothing_is_noted(
@@ -217,27 +285,82 @@ async def test_without_a_state_folder_nothing_is_noted(
     assert (await _get(app, "/api/files/items")).status_code == 200
 
     assert manager._usage_save is None
-    assert await manager._used_in_earlier_runs() == []
+    await manager.prewarm_first_screen()
+    assert await manager._noted() == route_usage.Usage()
 
 
 def test_the_usage_list_survives_a_damaged_file_and_drops_repeats(tmp_path: Path) -> None:
-    assert route_usage.load(tmp_path) == []
+    assert route_usage.load(tmp_path) == route_usage.Usage()
 
     (tmp_path / route_usage.FILE_NAME).write_text("{not json", encoding="utf-8")
-    assert route_usage.load(tmp_path) == []
+    assert route_usage.load(tmp_path) == route_usage.Usage()
 
-    (tmp_path / route_usage.FILE_NAME).write_text('{"files": 1}', encoding="utf-8")
-    assert route_usage.load(tmp_path) == []
+    (tmp_path / route_usage.FILE_NAME).write_text('["files"]', encoding="utf-8")
+    assert route_usage.load(tmp_path) == route_usage.Usage()
 
-    route_usage.save(tmp_path / "state", ["files", "threads", "files", "chats"])
-    assert route_usage.load(tmp_path / "state") == ["files", "threads", "chats"]
-    assert [p.name for p in (tmp_path / "state").iterdir()] == [route_usage.FILE_NAME]
+    (tmp_path / route_usage.FILE_NAME).write_text(
+        '{"first_screen": ["chat", 7, "chat", "threads"], "later": ["threads", "files", null]}',
+        encoding="utf-8",
+    )
+    assert route_usage.load(tmp_path) == route_usage.Usage(
+        first_screen=("chat", "threads"), later=("files",)
+    )
+
+    state = tmp_path / "state"
+    route_usage.save(state, route_usage.Usage(first_screen=("chat",), later=("files",)))
+    assert route_usage.load(state) == route_usage.Usage(first_screen=("chat",), later=("files",))
+    assert [p.name for p in state.iterdir()] == [route_usage.FILE_NAME]
 
 
 def test_a_folder_that_cannot_be_written_costs_nothing_but_the_speed_up(tmp_path: Path) -> None:
     blocker = tmp_path / "state"
     blocker.write_text("a file where the folder should be", encoding="utf-8")
 
-    route_usage.save(blocker, ["files"])
+    route_usage.save(blocker, route_usage.Usage(first_screen=("files",)))
 
-    assert route_usage.load(blocker) == []
+    assert route_usage.load(blocker) == route_usage.Usage()
+
+
+def test_the_eagerly_mounted_routers_have_their_tables_before_the_app_is_published(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    eager = APIRouter(prefix="/api/eager")
+
+    @eager.get("/one", response_model=_Answer)
+    def one() -> _Answer:
+        return _Answer(name="eager", count=1)
+
+    module = types.ModuleType("lazy_route_test_eager")
+    module.router = eager  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(lazy_routes, "_FIRST_PAINT_MODULES", ((module.__name__, "router"),))
+    monkeypatch.setattr(lazy_routes, "_LAZY_GROUP_SPECS", ())
+    monkeypatch.setattr(lazy_routes, "_usage_dir", lambda: tmp_path)
+    built: list[int] = []
+    real_build = lazy_routes._build_route_tables
+
+    def recording_build(entries: Any) -> None:
+        built.append(len(list(entries)))
+        real_build(entries)
+
+    monkeypatch.setattr(lazy_routes, "_build_route_tables", recording_build)
+    app = FastAPI()
+    server = SimpleNamespace(
+        cfg=SimpleNamespace(memory=SimpleNamespace(data_dir=str(tmp_path))),
+        _build_society_runtime=lambda *_a, **_k: None,
+        _build_agent_chat_service=lambda *_a, **_k: None,
+        _mission_tool_approvals=None,
+        _register_static_or_spa=lambda _app: None,
+    )
+
+    lazy_routes.install_lazy_feature_routes(server, app)
+
+    assert built and built[0] >= 1
+    included = [r for r in app.router.routes if getattr(r, "original_router", None) is eager]
+    assert len(included) == 1
+    entry = included[0]
+    assert entry._effective_candidates_version == eager._get_routes_version(), (
+        "the eager router's table is left for the first request to build"
+    )

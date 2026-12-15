@@ -1204,16 +1204,6 @@ class BackendBoot:
         if app._shutdown_done:
             return
         _db_mark("feature_routes")
-        # Imported on a worker: this coroutine runs on the loop that already
-        # serves the window's files, and these three pull in the thread and
-        # runner modules (129 ms and 335 ms of loop standstill measured on a
-        # fast machine, 2026-12-15).
-        await asyncio.to_thread(
-            _import_modules,
-            "dodaios.agentic_ide.host_mode",
-            "dodaios.agentic_ide.session",
-            "dodaios.ui.web.agent_chat_routes",
-        )
         from dodaios.agentic_ide import host_mode
 
         host_mode.enable()
@@ -1229,6 +1219,13 @@ class BackendBoot:
             )
         _write_meta(app.cfg.ui.admin_api_port, os.getpid())
         _log_input_isolation()
+        # Imported on a worker: this coroutine runs on the loop that now
+        # answers the window, and the two imports below pull in the thread and
+        # runner modules (129 ms and 335 ms of loop standstill measured on a
+        # fast machine, 2026-12-15). After set_app, so the app answers first.
+        await asyncio.to_thread(
+            _import_modules, "dodaios.agentic_ide.session", "dodaios.ui.web.agent_chat_routes"
+        )
         # Reattach to coding agents that kept running while the app was
         # closed, and reopen the workspaces in their layout. Scheduled here,
         # the moment the window can ask for a pane: behind the wake-model

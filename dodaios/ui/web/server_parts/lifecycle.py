@@ -28,6 +28,7 @@ _BG_TASKS_TO_CANCEL = (
     "_anyio_pool_warm_task",
     "_deferred_reload_task",
     "_ambient_loops_task",
+    "_first_screen_routes_task",
     "_lazy_route_prewarm_task",
     "_swr_prewarm_task",
 )
