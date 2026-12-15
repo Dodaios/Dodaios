@@ -139,6 +139,7 @@ if __name__ == "__main__" and sys.version_info < MIN_PYTHON:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts import merge_consent  # noqa: E402
 from scripts.ci import merge_freeze, pr_checks  # noqa: E402
 
 #: ``run(cmd, cwd)`` or ``run(cmd, cwd, timeout=seconds)``.
@@ -870,6 +871,8 @@ def evaluate_branch(
 
     if state == "OPEN":
         checks["D3"] = False
+        consent = merge_consent.lookup(ctx.common_dir, ctx.repo, number, branch, head)
+        repair_hint = LAND_HINT + (' --repair "same-scope fix and reason"' if consent else "")
         explicit_draft = bool(pr.get("isDraft")) and AWAITING_APPROVAL_LABEL not in labels
         if explicit_draft or labels & OPT_OUT_LABELS:
             why = (
@@ -910,7 +913,7 @@ def evaluate_branch(
             verdict.reason = f"PR #{number} has failing checks: {', '.join(failed)}"
             verdict.next = (
                 f"Read the failures (`gh pr checks {number}`), fix them on {branch}, "
-                f"push with `{LAND_HINT}`."
+                f"push with `{repair_hint}`."
             )
             return verdict
         if not green:
@@ -936,7 +939,7 @@ def evaluate_branch(
                 verdict.verdict = "FIX" if proof.state == "failed" else "WAIT"
                 verdict.reason = f"PR #{number}: {proof.reason}"
                 verdict.next = (
-                    f"Inspect failures and push a fix on {branch}."
+                    f"Inspect failures and push a fix on {branch} with {repair_hint}."
                     if proof.state == "failed"
                     else f"Recheck with `{GATE_HINT} --wait`."
                 )
@@ -947,6 +950,13 @@ def evaluate_branch(
             verdict.next = evidence
             return verdict
         if not _is_approved_pr(ctx, pr, labels, number):
+            if consent and local == head:
+                verdict.verdict = "FIX"
+                verdict.reason = (
+                    f"PR #{number} already has merge consent. Verify this head for the queue."
+                )
+                verdict.next = f"Run {LAND_HINT} --resume in {place}. No new approval for a repair."
+                return verdict
             if "CodeQL" in required:
                 from scripts.previews import center
                 from scripts.previews.pool import identity
@@ -982,7 +992,11 @@ def evaluate_branch(
         if pr.get("autoMergeRequest") is None and not in_merge_queue(ctx, number):
             verdict.verdict = "FIX"
             verdict.reason = f"PR #{number} is green but neither queued nor set to auto-merge"
-            verdict.next = f"Request it: `gh pr merge {number} --auto --squash`."
+            verdict.next = (
+                f"Recheck and request it: `{LAND_HINT} --resume`."
+                if consent
+                else f"`gh pr merge {number} --auto --squash --match-head-commit {head}`."
+            )
             return verdict
         verdict.reason = f"PR #{number} is green and on its way into the merge queue"
         verdict.next = f"Wait for the merge: `{GATE_HINT} --wait`."

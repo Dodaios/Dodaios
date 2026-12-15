@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import merge_consent
 from scripts.previews import center, runtime
 from scripts.previews.pool import Pool
 from scripts.previews.repository import check_identity
@@ -57,6 +58,7 @@ def pool(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "boot", boot)
     monkeypatch.setattr(runtime, "stop", lambda proc: None)
     pool = Pool(Origin(), tmp_path)
+    pool.repo.path = tmp_path
     yield pool
     for job in pool.jobs.values():
         job["cancel"].set()
@@ -124,6 +126,8 @@ def test_open_and_personal_acceptance_are_required_for_the_exact_revision(pool, 
     pool.action("approve", key, session, HEAD)
     assert commands[-1][-2:] == ("--match-head-commit", HEAD)
     assert pool.rows[key]["stage"] == "approved"
+    grant = merge_consent.lookup(pool.root / ".git", pool.repo.slug, 1, "agent/1", HEAD)
+    assert grant and grant.source == "review"
 
 
 def test_feedback_and_new_commit_revoke_approval(pool):
@@ -132,7 +136,9 @@ def test_feedback_and_new_commit_revoke_approval(pool):
     wait(lambda: pool.jobs["personal"]["state"] == "running")
     pool.action("open", key, session)
     pool.action("accept", key, session, HEAD)
+    merge_consent.grant(pool.root / ".git", pool.repo.slug, 1, "agent/1", HEAD, "chat")
     pool.action("feedback", key, session, "Smaller")
+    assert not merge_consent.lookup(pool.root / ".git", pool.repo.slug, 1, "agent/1", HEAD)
     assert pool.rows[key]["accepted"] is False
     pool.repo.head = "b" * 40
     new = pool.register(1, pool.repo.head, "a", "chats")
@@ -349,6 +355,7 @@ def test_publish_and_resume_are_passive_even_before_evidence(monkeypatch):
     from scripts.previews import client
 
     actions = []
+    monkeypatch.setattr(agent_land, "_consent", lambda *args: None)
     monkeypatch.setattr(client, "register", lambda *args: "7-" + HEAD)
     monkeypatch.setattr(client, "start", lambda *a, **kw: pytest.fail("Unexpected app launch"))
     monkeypatch.setattr(
