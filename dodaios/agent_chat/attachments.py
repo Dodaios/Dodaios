@@ -232,7 +232,8 @@ async def ingest(
         candidate = (raw or "").strip()
         if not candidate:
             continue
-        inside = drops.within_workspace(candidate, folder)
+        # Resolving a dropped path may touch links or a slow network share.
+        inside = await asyncio.to_thread(drops.within_workspace, candidate, folder)
         if inside is not None and not always_copy:
             reference = drops.reference(inside, agent=provider)
             attached.append((Path(inside).name, reference))

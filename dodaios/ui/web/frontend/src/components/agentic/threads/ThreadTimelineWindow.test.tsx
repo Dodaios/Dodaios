@@ -131,6 +131,28 @@ describe("ThreadTimeline scroll restoration and quick jump button", () => {
     expect(screen.getByTestId("thread-scroll-end")).toBeTruthy();
   });
 
+  it("keeps the saved reading position until an opening excerpt is replaced by the real history", () => {
+    const history = Array.from({ length: 12 }, (_, i) => user("real-" + i, "message " + i));
+    const { rerender } = render(<ThreadTimeline items={history} sessionId="long" bottomInset={120} />);
+    const box = screen.getByTestId("thread-timeline");
+    setMetrics(box, { scrollHeight: 4200, clientHeight: 500 });
+    box.scrollTop = 740;
+    fireEvent.scroll(box);
+    rerender(<ThreadTimeline items={[user("other", "other")]} sessionId="short" bottomInset={120} />);
+    setMetrics(box, { scrollHeight: 500, clientHeight: 500 });
+    box.scrollTop = 0;
+    rerender(<ThreadTimeline items={[user("preview", "message 11")]} opening sessionId="long" bottomInset={120} />);
+    fireEvent.scroll(box);
+    setMetrics(box, { scrollHeight: 4200, clientHeight: 500 });
+    rerender(<ThreadTimeline items={history} sessionId="long" bottomInset={120} />);
+    expect(box.scrollTop).toBe(740);
+    expect(screen.getByTestId("thread-scroll-end")).toBeTruthy();
+
+    // A real user send still overrides the saved position after replay.
+    rerender(<ThreadTimeline items={[...history, user("sent", "new message")]} sessionId="long" bottomInset={120} />);
+    expect(box.scrollTop).toBe(4200);
+  });
+
   it("jumps straight to the bottom on quick-button click and clears saved scroll memory", () => {
     const threadA = Array.from({ length: 12 }, (_, i) => user(`a${i}`, `thread-a-${i}`));
     const threadB = [user("b0", "thread-b-0")];

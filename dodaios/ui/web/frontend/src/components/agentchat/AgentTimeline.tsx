@@ -553,7 +553,7 @@ const UserMessageRow = memo(function UserMessageRow({
             <div data-testid="agent-message-pictures" className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
               {pictures.map((file, index) => (
                 <span key={`${index}:${file.name}`} data-testid="agent-message-image" className="min-w-0 max-w-full shrink-0">
-                  <MediaPreview src={sentPreviewFor(file.name, file.url) ?? file.url!} label={file.name} kind="image" bare thumb eager />
+                  <MediaPreview src={sentPreviewFor(file.url!) ?? file.url!} label={file.name} kind="image" bare thumb eager={!deferPaint} />
                 </span>
               ))}
             </div>

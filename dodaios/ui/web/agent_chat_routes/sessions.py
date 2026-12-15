@@ -213,7 +213,9 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
             sid: str = sid, from_prompt: dict[str, str] = from_prompt
         ) -> list[tuple[str, str]]:
             texts: list[tuple[str, str]] = []
-            for event in svc.store.list_events(sid):
+            for event in svc.store.list_events_of(
+                sid, ("user_message", "agent_message", "assistant_text")
+            ):
                 payload = event.get("payload") or {}
                 text = str(payload.get("text") or "")
                 if event["kind"] == "user_message":

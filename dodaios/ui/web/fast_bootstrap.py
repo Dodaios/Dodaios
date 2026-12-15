@@ -28,6 +28,7 @@ import mimetypes
 import os
 import secrets
 import sys
+import threading
 import time
 from collections import OrderedDict
 from contextlib import suppress
@@ -131,6 +132,7 @@ class FastBootstrap:
             OrderedDict()
         )
         self._static_cache_bytes = 0
+        self._static_cache_lock = threading.Lock()
         # Short-TTL cache for build_is_complete: (ts, index_mtime_ns, assets_dir_mtime_ns).
         self._build_complete_cache: tuple[float, int, int] | None = None
         self._session_token = session_token or secrets.token_urlsafe(32)
@@ -490,10 +492,11 @@ class FastBootstrap:
         except OSError:  # File vanished mid-rebuild; caller falls back to hold.
             return None
         key = (str(file_path), encoding)
-        entry = self._static_cache.get(key)
-        if entry is not None and entry[0] == st.st_mtime_ns and entry[1] == st.st_size:
-            self._static_cache.move_to_end(key)
-            return entry[2], entry[3], entry[4]
+        with self._static_cache_lock:
+            entry = self._static_cache.get(key)
+            if entry is not None and entry[0] == st.st_mtime_ns and entry[1] == st.st_size:
+                self._static_cache.move_to_end(key)
+                return entry[2], entry[3], entry[4]
         try:
             data = file_path.read_bytes()
         except OSError:  # Unreadable asset mid-rebuild; caller falls back to hold.
@@ -502,48 +505,52 @@ class FastBootstrap:
         etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}{enc_tag}"'
         ctype = mimetypes.guess_type(logical_name)[0] or "application/octet-stream"
         if len(data) <= _STATIC_CACHE_MAX_BYTES // 4:
-            if key in self._static_cache:
-                self._static_cache_bytes -= len(self._static_cache.pop(key)[4])
-            self._static_cache[key] = (st.st_mtime_ns, st.st_size, etag, ctype, data)
-            self._static_cache_bytes += len(data)
-            while (
-                len(self._static_cache) > _STATIC_CACHE_MAX_ENTRIES
-                or self._static_cache_bytes > _STATIC_CACHE_MAX_BYTES
-            ):
-                _k, evicted = self._static_cache.popitem(last=False)
-                self._static_cache_bytes -= len(evicted[4])
+            with self._static_cache_lock:
+                if key in self._static_cache:
+                    self._static_cache_bytes -= len(self._static_cache.pop(key)[4])
+                self._static_cache[key] = (st.st_mtime_ns, st.st_size, etag, ctype, data)
+                self._static_cache_bytes += len(data)
+                while (
+                    len(self._static_cache) > _STATIC_CACHE_MAX_ENTRIES
+                    or self._static_cache_bytes > _STATIC_CACHE_MAX_BYTES
+                ):
+                    _k, evicted = self._static_cache.popitem(last=False)
+                    self._static_cache_bytes -= len(evicted[4])
         return etag, ctype, data
 
-    async def _serve_static(self, scope: dict, send: Any) -> bool:
-        """Serve the built frontend file for *scope*'s path. Returns False when
-        no build is on disk (the caller then holds the request)."""
-        req_path = scope.get("path", "/")
-        target = self._resolve_static_file(req_path)
+    def _load_static(
+        self, path: str, accept: str
+    ) -> tuple[Path, str, str, str, bytes] | None:
+        """Resolve, validate and load on one worker, including compressed sidecars."""
+        target = self._resolve_static_file(path)
         if target is None:
-            return False
+            return None
         is_index = target.name == "index.html"
-        incomplete_index = is_index and not self._is_build_complete_cached(target)
-        recovered = None
-        if incomplete_index:
+        if is_index and not self._is_build_complete_cached(target):
             recovered = recover_conflicted_index(target, self._dist_dir)
-        if incomplete_index and recovered is None:
+            if recovered is None:
+                return target, "", "", "", b""  # Incomplete build: serve the holding page.
+            return target, "", "", "text/html", recovered.encode("utf-8")
+        disk_path, encoding = self._pick_sidecar(target, "" if is_index else accept)
+        loaded = self._read_static_cached(disk_path, target.name, encoding)
+        if loaded is None:
+            return None
+        etag, ctype, data = loaded
+        return target, encoding, etag, ctype, data
+
+    async def _serve_static(self, scope: dict, send: Any) -> bool:
+        """Serve the built frontend file, or let the real app answer a missing path."""
+        req_path = scope.get("path", "/")
+        loaded = await asyncio.to_thread(
+            self._load_static, req_path, self._header_value(scope, b"accept-encoding")
+        )
+        if loaded is None:
+            return False
+        target, encoding, etag, ctype, data = loaded
+        is_index = target.name == "index.html"
+        if is_index and not ctype:
             await self._rebuilding(scope, send)
             return True
-
-        encoding = ""
-        etag = ""
-        if recovered is not None:
-            data = recovered.encode("utf-8")
-            ctype = "text/html"
-        else:
-            accept_enc = "" if is_index else self._header_value(scope, b"accept-encoding")
-            disk_path, encoding = self._pick_sidecar(target, accept_enc)
-            loaded = await asyncio.to_thread(
-                self._read_static_cached, disk_path, target.name, encoding
-            )
-            if loaded is None:
-                return False
-            etag, ctype, data = loaded
 
         is_immutable_asset = req_path.startswith("/assets/") and not is_index
         headers: list[tuple[bytes, bytes]] = [(b"content-type", ctype.encode("latin-1"))]
@@ -707,6 +714,11 @@ class FastBootstrap:
                 log_level="warning",
                 lifespan="on",
                 loop="asyncio",
+                # Compressing a large chat snapshot synchronously stalls the
+                # same loop that handles hotkeys. Desktop traffic stays local.
+                ws_per_message_deflate=not (
+                    self._desktop_chrome and host in ("127.0.0.1", "::1", "localhost")
+                ),
             )
         )
         self._task = asyncio.create_task(self._server.serve())

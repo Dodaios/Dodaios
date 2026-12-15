@@ -1,3 +1,4 @@
+import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2 } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
@@ -304,6 +305,8 @@ export function ThreadView({ onScreen, column }: {
   }, [isDraft, activeSessionId, lastError]);
 
   // A thread switch can precede the store switching to the new timeline.
+  const visibleItems = chatStore(visibleChatItems);
+  const showingExcerpt = activeSessionId === selection.sessionId && visibleItems !== timeline.items;
   const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
   const running = timelineItems.some((item) => item.type === "turn" && item.status === "running");
   const discoversSubagents = Boolean(
@@ -313,8 +316,12 @@ export function ThreadView({ onScreen, column }: {
   const discovery = useSubagentDiscovery(
     discoversSubagents ? selection.sessionId ?? "" : "", rootThread, onScreen, running, timelineItems,
   );
-  const items = useMemo(() => mergeDiscovered(withoutRecalled(timelineItems, recalled), discovery.rows, rootThread),
-    [timelineItems, recalled, discovery.rows, rootThread]);
+  // Excerpts have synthetic completed turns. Attaching live children to
+  // those turns would briefly mark the children as stopped.
+  const items = useMemo(() => showingExcerpt
+    ? withoutRecalled(visibleItems, recalled)
+    : mergeDiscovered(withoutRecalled(timelineItems, recalled), discovery.rows, rootThread),
+  [showingExcerpt, visibleItems, timelineItems, recalled, discovery.rows, rootThread]);
   const agents = useMemo(() => listSubagents(items), [items]);
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const selected = agentPath.at(-1) ?? null;
@@ -527,11 +534,11 @@ export function ThreadView({ onScreen, column }: {
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />
-          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          : <ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
-            forkDisabled={forkBusy} />}
+            forkDisabled={forkBusy || showingExcerpt} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}

@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "./ChatThumbnail";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Download, Eye, ImagePlus, LoaderCircle, Maximize2, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -25,7 +26,7 @@ function ActivityPicture({ tile, index }: { tile: Tile; index: number }) {
       <Dialog.Trigger asChild>
         <button type="button" title={label} aria-label={fill(t("chat_media.expand"), { file: label })}
           className="relative flex h-full w-full cursor-zoom-in items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-          <img key={attempt} src={src} alt={label} decoding="async" loading={live ? "eager" : "lazy"}
+          <ChatThumbnail key={attempt} src={src} alt={label} decoding="async" loading={live ? "eager" : "lazy"}
             onError={() => setFailed(src)} className="m-0 h-full w-full object-contain" />
           <span className="absolute bottom-1 left-1 rounded bg-background/90 p-0.5 text-foreground shadow-sm">
             <Icon aria-hidden size={12} />

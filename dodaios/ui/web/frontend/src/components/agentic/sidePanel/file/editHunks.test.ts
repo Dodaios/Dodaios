@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DiffFile } from "@/components/agentchat/toolDiff";
-import { UNPLACED_HUNK_HEADER, editHunks, expandFullFileHunks, extractEditorDiff } from "./editHunks";
+import { UNPLACED_HUNK_HEADER, editHunks, expandFullFileHunks, extractEditorDiff, fileEditHunks } from "./editHunks";
 
 const edit = (lines: DiffFile["lines"]): DiffFile => ({
   path: "a.py", lines, added: 0, removed: 0, created: false, truncated: 0,
@@ -35,6 +35,27 @@ describe("editHunks", () => {
     expect(hunk.header).toBe(UNPLACED_HUNK_HEADER);
     expect(hunk.lines[0]).toMatchObject({ old_no: null, new_no: null });
     expect(editHunks(edit([{ kind: "add", text: "missing" }]), null)[0].header).toBe(UNPLACED_HUNK_HEADER);
+  });
+
+  it("shares line placement across repeated edits without losing gaps, duplicates or missing lines", () => {
+    const text = "repeat\r\na\r\nrepeat\r\nb\r\nrepeat\r\nc\r\n";
+    const edits = [
+      edit([{ kind: "del", text: "old" }, { kind: "ctx", text: "repeat" }, { kind: "add", text: "b" },
+        { kind: "gap", text: "" }, { kind: "ctx", text: "repeat" }, { kind: "add", text: "c" },
+        { kind: "gap", text: "" }, { kind: "ctx", text: "repeat" }, { kind: "add", text: "a" }]),
+      edit([{ kind: "add", text: "missing" }]),
+      edit([{ kind: "add", text: "repeat" }]),
+    ];
+    const grouped = fileEditHunks(edits, text);
+    expect(grouped).toEqual(edits.map((change) => editHunks(change, text)));
+    expect(grouped[0].map((hunk) => hunk.lines.at(-1)?.new_no)).toEqual([4, 6, 2]);
+  });
+
+  it("places hundreds of tool edits in a large file without changing the displayed lines", () => {
+    const text = Array.from({ length: 10_000 }, (_, i) => "value " + i).join("\r\n");
+    const edits = Array.from({ length: 200 }, (_, i) => edit([{ kind: "add", text: "value " + i * 49 }]));
+    const groups = fileEditHunks(edits, text);
+    expect(groups.map(([hunk]) => hunk.lines[0].new_no)).toEqual(edits.map((_, i) => 1 + i * 49));
   });
 
   it("reads a file with Windows line ends", () => {

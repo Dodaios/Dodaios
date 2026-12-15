@@ -42,8 +42,14 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_ws")
 
-_TOOL_ITEMS = {"commandExecution", "fileChange", "mcpToolCall", "webSearch",
-               "imageView", "imageGeneration"}
+_TOOL_ITEMS = {
+    "commandExecution",
+    "fileChange",
+    "mcpToolCall",
+    "webSearch",
+    "imageView",
+    "imageGeneration",
+}
 _DEFAULT_WS_URL: Final[str] = "wss://codex-cloud-backend.chatgpt.com/"
 _WS_OPEN_TIMEOUT_S: Final[float] = 5.0
 _RPC_TIMEOUT_S: Final[float] = 15.0
@@ -102,6 +108,11 @@ def codex_cloud_ws_url() -> str:
         or ""
     ).strip()
     return custom or _DEFAULT_WS_URL
+
+
+def is_cloud_environment_config(value: str) -> bool:
+    """Saved configs may include an account prefix. They are not live executor IDs."""
+    return value.rsplit("~", 1)[-1].startswith(("asenvcfg_", "cecfg_"))
 
 
 def is_durable_codex_thread_id(vendor_session: str | None) -> bool:
@@ -637,12 +648,15 @@ class _CodexCloudWsClient:
             cancel_event=cancel_ev,
         )
 
-    async def _emit_stream_delta(self, kind: str, delta: str) -> None:
+    async def _emit_stream_delta(self, kind: str, delta: str, item_id: str = "") -> None:
         if not delta:
             return
         if kind == "text_delta":
             self._streamed_text = True
-        await self.handle.emit(make_event(kind, {"turn_id": self.handle.turn_id, "text": delta}))
+        payload = {"turn_id": self.handle.turn_id, "text": delta}
+        if item_id:
+            payload["message_id"] = item_id
+        await self.handle.emit(make_event(kind, payload))
         usage_ev = self._usage_tracker.note_stream_text(delta)
         if usage_ev is not None:
             await self.handle.emit(usage_ev)
@@ -654,7 +668,11 @@ class _CodexCloudWsClient:
                 self.resolve_prompt_externally(req_id)
             return
         if method == "item/agentMessage/delta":
-            await self._emit_stream_delta("text_delta", str(params.get("delta") or ""))
+            await self._emit_stream_delta(
+                "text_delta",
+                str(params.get("delta") or ""),
+                _string_field(params, "itemId", "item_id"),
+            )
             return
         if method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
             await self._emit_stream_delta("reasoning_delta", str(params.get("delta") or ""))
@@ -701,8 +719,11 @@ class _CodexCloudWsClient:
                     "turn_id": self.handle.turn_id,
                     "call_id": item_id,
                     "name": _tool_item_name(itype, raw_item),
-                    "input": ({} if itype == "imageGeneration" else
-                              {k: v for k, v in raw_item.items() if k != "result"}),
+                    "input": (
+                        {}
+                        if itype == "imageGeneration"
+                        else {k: v for k, v in raw_item.items() if k != "result"}
+                    ),
                     "summary": _tool_item_summary(itype, raw_item),
                 },
             )
@@ -799,9 +820,7 @@ class _CodexCloudWsClient:
         # Only explicit per-step ``last`` represents current context fullness;
         # ``total`` is cumulative across every model call in the turn.
         norm_last = (
-            normalize_usage(last, input_includes_cache=True)
-            if isinstance(last, dict)
-            else {}
+            normalize_usage(last, input_includes_cache=True) if isinstance(last, dict) else {}
         )
         ctx_used = usage_context_tokens(norm_last) if norm_last else 0
         raw_win = raw.get("modelContextWindow") or raw.get("model_context_window")
@@ -815,6 +834,41 @@ class _CodexCloudWsClient:
         )
         if ev is not None:
             await self.handle.emit(ev)
+
+    async def recover_missing_answer(self) -> None:
+        """Read only this turn when the live stream delivered completion without text."""
+        if self._emitted_answer or self._streamed_text or not self.active_turn_id:
+            return
+        errors = (*self._ws_error_types, _RpcError, ConnectionError)
+        for delay in (0.0, 0.6, 1.5):
+            if delay:
+                await asyncio.sleep(delay)
+            if self._emitted_answer or self._streamed_text:
+                return
+            try:
+                result = await self.call(
+                    "thread/turns/list",
+                    {
+                        "threadId": self.thread_id,
+                        "itemsView": "full",
+                        "limit": 3,
+                        "sortDirection": "desc",
+                    },
+                    timeout_s=5.0,
+                )
+            except errors as exc:
+                log.info("Could not read completed cloud turn: %s", exc)
+                return
+            if self._emitted_answer or self._streamed_text:
+                return
+            for turn in result.get("data") or []:
+                if not isinstance(turn, dict) or turn.get("id") != self.active_turn_id:
+                    continue
+                for item in turn.get("items") or []:
+                    if isinstance(item, dict) and item.get("type") == "agentMessage":
+                        await self._handle_item_completed(item)
+                if self._emitted_answer:
+                    return
 
     async def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
         raw_turn = params.get("turn")
@@ -851,6 +905,7 @@ def _build_thread_start_params(
     permission_mode: str,
     model: str,
     environment_id: str,
+    checkout: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     approval_policy, sandbox, reviewer = codex_ws_policy(permission_mode)
     params: dict[str, Any] = {
@@ -860,7 +915,12 @@ def _build_thread_start_params(
     }
     if model:
         params["model"] = model
-    if environment_id:
+    if is_cloud_environment_config(environment_id):
+        params["environments"] = [{"environmentConfigId": environment_id, "cwd": "/workspace"}]
+        if checkout:
+            params["environments"][0]["overrides"] = {"repositories": [checkout]}
+        params["deferredEnvironment"] = True
+    elif environment_id:
         params["environments"] = [{"environmentId": environment_id, "cwd": "/workspace"}]
     return params
 
@@ -951,6 +1011,7 @@ async def run_codex_cloud_ws_turn(
     account_id: str = "",
     resume: str | None = None,
     environment_id: str = "",
+    checkout: dict[str, str] | None = None,
     permission_mode: str = "",
     model: str = "",
     effort: str = "",
@@ -1005,6 +1066,7 @@ async def run_codex_cloud_ws_turn(
             prompt=prompt,
             resume=resume,
             environment_id=environment_id,
+            checkout=checkout,
             permission_mode=permission_mode,
             model=model,
             effort=effort,
@@ -1040,6 +1102,8 @@ async def run_codex_cloud_ws_turn(
                 error=None,
                 thread_id=client.thread_id or resume,
             )
+        if client.turn_status == "done":
+            await client.recover_missing_answer()
         return CodexWsOutcome(
             attempted=True,
             admitted=True,
@@ -1063,6 +1127,7 @@ async def _admit_ws_turn(
     prompt: str,
     resume: str | None,
     environment_id: str,
+    checkout: dict[str, str] | None = None,
     permission_mode: str,
     model: str,
     effort: str,
@@ -1097,6 +1162,7 @@ async def _admit_ws_turn(
                 permission_mode=permission_mode,
                 model=model,
                 environment_id=environment_id,
+                checkout=checkout,
             )
             res = await client.call("thread/start", start_params)
             client.thread_id = _extract_thread_id(res)
@@ -1162,3 +1228,62 @@ async def _restore_snapshot(
     return CodexWsOutcome(
         attempted=True, admitted=False, fallback_reason="Original cloud turn unavailable"
     )
+
+
+def _read_rpc(ws: Any, request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    ws.send(json.dumps({"id": request_id, "method": method, "params": params}))
+    deadline = time.monotonic() + _RPC_TIMEOUT_S
+    while time.monotonic() < deadline:
+        frame = json.loads(ws.recv(timeout=max(0.01, deadline - time.monotonic())))
+        if not isinstance(frame, dict) or frame.get("id") != request_id or "method" in frame:
+            continue
+        result = frame.get("result")
+        if not isinstance(result, dict):
+            raise OSError(f"Cloud read failed for {method}")
+        return result
+    raise TimeoutError(method)
+
+
+def read_ws_turn(thread_id: str, access: str, account_id: str) -> dict[str, Any]:
+    """Read the latest durable turn without resuming or submitting work."""
+    if not access:
+        raise OSError("Cloud credentials unavailable")
+    try:
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect
+    except ImportError as exc:
+        raise OSError("Cloud transport unavailable") from exc
+    try:
+        with connect(
+            codex_cloud_ws_url(),
+            additional_headers=_ws_headers(access, account_id),
+            open_timeout=_WS_OPEN_TIMEOUT_S,
+            max_size=_WS_MAX_SIZE,
+        ) as ws:
+            _read_rpc(
+                ws,
+                1,
+                "initialize",
+                {
+                    "clientInfo": {"name": "dodaios", "version": "1.0.0"},
+                    "capabilities": {"experimentalApi": True},
+                },
+            )
+            ws.send(json.dumps({"method": "initialized"}))
+            result = _read_rpc(
+                ws,
+                2,
+                "thread/turns/list",
+                {
+                    "threadId": thread_id,
+                    "itemsView": "full",
+                    "limit": 1,
+                    "sortDirection": "desc",
+                },
+            )
+    except (WebSocketException, ValueError) as exc:
+        raise OSError("Cloud thread unavailable") from exc
+    rows = result.get("data")
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        raise OSError("Cloud turn unavailable")
+    return rows[0]

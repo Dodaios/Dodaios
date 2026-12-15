@@ -1,3 +1,4 @@
+import { ChatThumbnail, ViewerPicture } from "./ChatThumbnail";
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Download, Image as ImageIcon, Maximize2, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -258,7 +259,8 @@ function ViewerBody({
               <ChevronLeft aria-hidden className="h-4 w-4" />
             </button>
           ) : null}
-          <img
+          <ViewerPicture
+            key={visibleSrc}
             src={visibleSrc}
             alt={active.label}
             className={cn(
@@ -297,7 +299,7 @@ function ViewerBody({
                 itemIndex === index ? "border-accent opacity-100 ring-2 ring-accent/35" : "border-border/60 opacity-65 hover:opacity-100",
               )}
             >
-              <img src={item.src} alt="" className="h-full w-full object-contain" />
+              <ChatThumbnail src={item.src} alt="" className="h-full w-full object-contain" />
             </button>
           ))}
         </div>
@@ -501,7 +503,7 @@ export function MediaPreview({
                 aria-label={fill(t("chat_media.expand"), { file: label })}
                 className="block max-w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <img
+                <ChatThumbnail
                   key={revision}
                   src={safe}
                   alt={label}
@@ -563,12 +565,11 @@ export function MediaPreview({
                 thumbClassName,
               )}
             >
-              <img
+              <ChatThumbnail
                 key={revision}
                 src={safe!}
                 alt={label}
-                loading="eager"
-                decoding="sync"
+                loading={eager ? "eager" : "lazy"}
                 onError={() => { setFailedSource(src); setExpanded(false); }}
                 className="m-0 h-full w-full max-w-full object-cover"
               />

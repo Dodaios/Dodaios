@@ -43,6 +43,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Any, Final
+from weakref import WeakValueDictionary
 
 log = logging.getLogger(__name__)
 
@@ -382,6 +383,16 @@ def _attached_image_refs(events: list[dict[str, Any]]) -> list[str]:
 
 
 async def _close(svc: Any, side_id: str, status: str = "") -> bool:
+    """A concurrent stop must wait for the full receipt, including attached images."""
+    gates = getattr(svc, "_side_close_locks", None)
+    if gates is None:
+        gates = svc._side_close_locks = WeakValueDictionary()
+    gate = gates.setdefault(side_id, asyncio.Lock())
+    async with gate:
+        return await _finish_side(svc, side_id, status)
+
+
+async def _finish_side(svc: Any, side_id: str, status: str) -> bool:
     """End a side thread once: the row, then the notice in its conversation."""
     row = svc.store.side_thread(side_id)
     if row is None or row["status"] != "running":
@@ -389,7 +400,7 @@ async def _close(svc: Any, side_id: str, status: str = "") -> bool:
     events = await asyncio.to_thread(svc.store.list_events, side_id)
     read_status, answer, error, said, times = _outcome(events)
     final = status or read_status
-    if not svc.store.close_side_thread(side_id, final):
+    if not await asyncio.to_thread(svc.store.close_side_thread, side_id, final):
         return False
     entry = _live(svc).pop(side_id, None)
     _forget_allowed(svc, side_id)
