@@ -39,6 +39,7 @@ from dodaios.agent_chat.runner_cli.base import (
 )
 from dodaios.agent_chat.runner_cli.claude_stream import subagent_status
 from dodaios.agent_chat.subagent_events import (
+    extract_spawn_meta,
     is_spawn_tool,
     make_subagent_finished,
     make_subagent_started,
@@ -307,6 +308,8 @@ class _CodexState:
     limit: LimitSignal = field(default_factory=LimitSignal)
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
     agents: dict[str, str] = field(default_factory=dict)
+    # The assignment can arrive at start and its destination only at completion.
+    pending_assignments: dict[str, str] = field(default_factory=dict)
     #: Sub-agents whose end was already told, so a later ``close_agent`` that
     #: reports them shut down does not turn a finished agent into a stopped one.
     agents_ended: set[str] = field(default_factory=set)
@@ -372,21 +375,30 @@ def _codex_agent_state(raw: Any) -> tuple[str, str]:
 
 
 def _codex_spawn_started(
-    item: dict[str, Any], item_id: str, prompt: str, receivers: list[str], st: _CodexState
+    item: dict[str, Any], item_id: str, prompt: str, receivers: list[str], st: _CodexState,
+    *, completed: bool,
 ) -> list[dict[str, Any]]:
     """Emit ``subagent_started`` for each newly observed receiver of a ``spawn_agent`` item."""
     out: list[dict[str, Any]] = []
+    if prompt:
+        st.pending_assignments.setdefault(item_id, prompt)
+    prompt = st.pending_assignments.get(item_id, "")
+    if completed:
+        st.pending_assignments.pop(item_id, None)
     agent_type = str(item.get("agent_role") or item.get("agent_type") or "")
     model = str(item.get("model") or "")
     for thread_id in receivers:
         if thread_id in st.agents:
             continue
-        st.agents[thread_id] = item_id
+        # Keep the original call on the first recipient. Each sibling needs
+        # its own lifecycle, even if a later phase repeats earlier recipients.
+        agent_id = item_id if item_id not in st.agents.values() else f"{item_id}:{thread_id}"
+        st.agents[thread_id] = agent_id
         payload: dict[str, Any] = {
             "turn_id": st.turn_id,
-            "agent_id": item_id,
+            "agent_id": agent_id,
             "thread_id": thread_id,
-            "description": prompt.strip().splitlines()[0][:120] if prompt else "",
+            "description": prompt.strip().splitlines()[0][:120] if prompt.strip() else "",
             "agent_type": agent_type,
             "prompt": prompt,
             "background": True,
@@ -476,9 +488,10 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
     out: list[dict[str, Any]] = []
     item_id = _codex_item_id(st, item)
     tool = str(item.get("tool") or "agent")
-    prompt = str(item.get("prompt") or "")
+    prompt = str(extract_spawn_meta(item)["prompt"])
     receivers = [str(t) for t in item.get("receiver_thread_ids") or [] if t]
-    states = item.get("agents_states") if isinstance(item.get("agents_states"), dict) else {}
+    raw_states = item.get("agents_states")
+    states: dict[str, Any] = raw_states if isinstance(raw_states, dict) else {}
     if item_id not in st.items:
         st.items[item_id] = (item_id, tool)
         st.started_at[item_id] = time.perf_counter()
@@ -499,7 +512,9 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
             )
         )
     if tool == "spawn_agent":
-        out.extend(_codex_spawn_started(item, item_id, prompt, receivers, st))
+        out.extend(_codex_spawn_started(
+            item, item_id, prompt, receivers, st, completed=phase == "completed"
+        ))
     for thread_id, raw in states.items():
         agent_id = st.agents.get(str(thread_id))
         status, message = _codex_agent_state(raw)
@@ -658,6 +673,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     if itype == "todo_list":
         return _plan_events(item, st)
     if itype in {"command_execution", "file_change", "mcp_tool_call", "web_search"}:
+        args: dict[str, Any]
         if itype == "command_execution":
             name, args = "RunCommand", {"command": str(item.get("command") or "")}
             summary = args["command"].splitlines()[0][:200] if args["command"] else ""

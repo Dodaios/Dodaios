@@ -1,11 +1,11 @@
+import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, ChevronDown, FolderPlus } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2 } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { useEventStore } from "@/store/events";
-import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -28,7 +28,8 @@ import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
-import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTimeline, type DiscoveredAgent } from "./subagents";
+import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
+import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
@@ -67,6 +68,7 @@ export function ThreadView({ onScreen, column }: {
   const chatStore = useThreadChat();
   const pushToast = useEventStore((state) => state.pushToast);
   const projects = useIdeProjectsStore((state) => state.projects);
+  const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
   const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const connectProject = useIdeProjectsStore((state) => state.connectProject);
   const picked = useIdeThreadsStore((state) => state.selection);
@@ -107,8 +109,6 @@ export function ThreadView({ onScreen, column }: {
   const setOpenAgent = useCallback((id: string | null) => {
     if (ownSessionId) useThreadSubagentsStore.getState().openAgent(ownSessionId, id);
   }, [ownSessionId]);
-  // Sub-agents the CLI filed on its own (Codex), read for the open thread.
-  const [discovered, setDiscovered] = useState<{ sessionId: string; agents: DiscoveredAgent[] } | null>(null);
   const projectAnchor = useRef<HTMLButtonElement | null>(null);
   // The draft whose first message is on its way: its session belongs to this project.
   const startingIn = useRef<string | null>(null);
@@ -304,76 +304,46 @@ export function ThreadView({ onScreen, column }: {
     if (isDraft && !activeSessionId && lastError) startingIn.current = null;
   }, [isDraft, activeSessionId, lastError]);
 
-  const running = timeline.items.some((item) => item.type === "turn" && item.status === "running");
-  // CLIs whose sub-agent steps live in disk transcripts rather than the main stream
-  // (Codex, Antigravity, OpenCode, Grok Build) are polled via `/sessions/{id}/subagents`.
+  // A thread switch can precede the store switching to the new timeline.
+  const visibleItems = chatStore(visibleChatItems);
+  const showingExcerpt = activeSessionId === selection.sessionId && visibleItems !== timeline.items;
+  const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
+  const running = timelineItems.some((item) => item.type === "turn" && item.status === "running");
   const discoversSubagents = Boolean(
     session && (sessionRow?.subagent_discovery ?? DISCOVERY_FALLBACK_RUNNERS.has(sessionRunner)),
   );
-  useEffect(() => {
-    const id = selection.sessionId;
-    if (!discoversSubagents || !id || !onScreen) {
-      setDiscovered((prev) => (prev && prev.sessionId !== id ? null : prev));
-      return;
-    }
-    let stopped = false;
-    let timer: number | undefined;
-    let controller: AbortController | null = null;
-    const schedule = () => {
-      if (stopped || !running) return;
-      timer = window.setTimeout(load, 4000);
-    };
-    const load = () => {
-      if (stopped || controller || (running && (isWindowPaused() || document.hidden))) return;
-      if (timer !== undefined) window.clearTimeout(timer);
-      controller = new AbortController();
-      fetchDiscoveredAgents(id, controller.signal)
-        .then((agents) => { if (!stopped) setDiscovered({ sessionId: id, agents }); })
-        // A failed read leaves the cards the stream reported; the next poll or visit tries again.
-        .catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === "AbortError") return;
-          console.debug("thread sub-agents unavailable", error);
-        })
-        .finally(() => {
-          controller = null;
-          schedule();
-        });
-    };
-    load();
-    const unsubActivity = running ? subscribeWindowActivity(() => {
-      if (!isWindowPaused() && !document.hidden) load();
-    }) : undefined;
-    return () => {
-      stopped = true;
-      controller?.abort();
-      if (timer !== undefined) window.clearTimeout(timer);
-      unsubActivity?.();
-    };
-  }, [discoversSubagents, selection.sessionId, running, onScreen]);
-  // The store still holds the thread left behind until it opens the picked one: never show that.
-  const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
-  const items = useMemo(() => {
-    const shown = withoutRecalled(timelineItems, recalled);
-    return discovered && discovered.sessionId === selection.sessionId
-      ? mergeDiscovered(shown, discovered.agents, session?.vendor_session ?? "")
-      : shown;
-  }, [timelineItems, recalled, discovered, selection.sessionId, session?.vendor_session]);
+  const rootThread = session?.vendor_session ?? "";
+  const discovery = useSubagentDiscovery(
+    discoversSubagents ? selection.sessionId ?? "" : "", rootThread, onScreen, running, timelineItems,
+  );
+  // Excerpts have synthetic completed turns. Attaching live children to
+  // those turns would briefly mark the children as stopped.
+  const items = useMemo(() => showingExcerpt
+    ? withoutRecalled(visibleItems, recalled)
+    : mergeDiscovered(withoutRecalled(timelineItems, recalled), discovery.rows, rootThread),
+  [showingExcerpt, visibleItems, timelineItems, recalled, discovery.rows, rootThread]);
   const agents = useMemo(() => listSubagents(items), [items]);
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
-  const agent = agentPath.length ? agentPath[agentPath.length - 1] : null;
-  const agentItems = useMemo(() => (agent ? subagentTimeline(agent) : []), [agent]);
+  const selected = agentPath.at(-1) ?? null;
+  const transcript = useSubagentTranscript(discovery, selected);
+  const agent = useMemo(() => withTranscript(selected, transcript.data), [selected, transcript.data]);
+  const awaitingHistory = transcript.pending || transcript.failed;
+  const agentItems = useMemo(() => (agent ? subagentTimeline(agent, awaitingHistory) : []), [agent, awaitingHistory]);
   const userCount = timeline.items.filter((item) => item.type === "user").length;
 
   // The sidebar lists the open thread's sub-agents under it — the main
   // column's thread only; a side column never overwrites or clears those rows.
-  useEffect(() => {
+  // Commit cached rows in the same frame as the conversation so the user
+  // cannot click an old sibling while switching between parents.
+  useLayoutEffect(() => {
     if (column) return;
     const rows: SubagentRow[] = agents.map((entry) => ({
       id: entry.id, parentId: entry.parentId, depth: entry.depth, title: entry.title,
       agentType: entry.agentType, model: entry.model, status: entry.status, waiting: entry.waiting,
+      threadId: entry.block.subagent?.threadId, prepare: discovery.prepare,
     }));
     useThreadSubagentsStore.getState().publish(selection.team ? null : selection.sessionId, rows);
-  }, [agents, selection.sessionId, selection.team, column]);
+  }, [agents, selection.sessionId, selection.team, column, discovery.prepare]);
   useEffect(() => () => { if (!column) useThreadSubagentsStore.getState().publish(null, []); }, [column]);
 
   // Another thread, or a new message to the main agent, brings the main conversation back.
@@ -422,7 +392,7 @@ export function ThreadView({ onScreen, column }: {
     openSideChatWithQuote(selectedText);
   }, []);
   const [forking, setForking] = useState(false);
-  const canForkThread = Boolean(session && (sessionRow?.thread_fork?.supported ?? true));
+  const canForkThread = Boolean(project && session && (sessionRow?.thread_fork?.supported ?? true));
   const forkBusy = running || forking || Boolean((listedSession ?? session)?.pending_approvals?.length);
   const handleForkTurn = useCallback(async (turnId: string) => {
     if (!session || !project || forking) return;
@@ -441,7 +411,14 @@ export function ThreadView({ onScreen, column }: {
     }
   }, [session, listedSession, project, forking, pushToast]);
 
-  if (!project) {
+  // An existing session owns its checkout. Its history and composer can open
+  // before the library returns. Drafts and project actions need a real project.
+  if (!project && !projectsLoaded && (!session || selection.team)) {
+    return <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}
+    </div>;
+  }
+  if (!project && projectsLoaded) {
     return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
       <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
       <h1 className="text-lg font-medium">{t("ide_threads.connect_a_project")}</h1>
@@ -450,7 +427,7 @@ export function ThreadView({ onScreen, column }: {
     </div>;
   }
 
-  if (selection.team) {
+  if (selection.team && project) {
     return (
       <Suspense fallback={null}>
         <TeamThreadView key={selection.team} team={selection.team} project={project} onScreen={onScreen} />
@@ -473,7 +450,7 @@ export function ThreadView({ onScreen, column }: {
   const platform = isRemoteComputer ? "" : activeProvider?.agent ?? "";
   const cloudRepo = session?.cloud_repo ?? draft.cloudRepo ?? "";
   const cloudBranch = session?.cloud_branch ?? draft.cloudBranch ?? "";
-  const effectiveCloudRepo = (cloudRepo || linkedRepos[project.id] || "").trim();
+  const effectiveCloudRepo = (cloudRepo || (project && linkedRepos[project.id]) || "").trim();
   const handleProjectPick = (id: string) => {
     void chatStore.getState().setDraft({ cloudRepo: "", cloudBranch: "" });
     useIdeThreadsStore.getState().newThread(id);
@@ -500,7 +477,7 @@ export function ThreadView({ onScreen, column }: {
     viewBox.height - BAR_PX * (memberOf ? 2 : 1) - 2 * OVERVIEW_GAP_PX);
 
   // The bar tucks under the composer card, so it must come right after it.
-  const strip = <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
+  const strip = project && <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
     onProject={handleProjectPick} onConnect={connectProject}
     remoteSessionId={isRemoteComputer ? session?.session_id : undefined}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
@@ -520,8 +497,8 @@ export function ThreadView({ onScreen, column }: {
     pendingMove={session?.pending_move ?? ""} />;
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
-    {memberOf && <BackToTeam teamId={memberOf} projectId={project.id} />}
-    {session && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
+    {memberOf && project && <BackToTeam teamId={memberOf} projectId={project.id} />}
+    {session && project && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
       overview={overviewAvailable ? { shown: overviewShown, onToggle: toggleOverview } : undefined} />}
     {/* No height of its own: the card hangs from the title bar's lower edge, over the column's right margin. */}
     {session && overviewShown && <div className="relative z-20 h-0 shrink-0">
@@ -529,7 +506,7 @@ export function ThreadView({ onScreen, column }: {
         items={items} running={running} onScreen={onScreen} floating={!overviewFits.beside} maxHeight={overviewMaxHeight}
         onHide={toggleOverview} onNavigate={() => setOverviewPeek(false)} />
     </div>}
-    {empty
+    {empty && project
       ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16">
         <h2 className="font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong sm:text-[38px]">
           {buildBefore}
@@ -551,17 +528,17 @@ export function ThreadView({ onScreen, column }: {
           <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce + (onScreen ? 1 : 0)} strip={strip} onScreen={onScreen} />
         </div>
       </div>
-      : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}>
+      : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>
         {agent
-          ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          ? <ThreadTimeline items={agentItems} showTaskFirst={!!agent.prompt} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
-            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} />} />
-          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+            lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />
+          : <ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
-            forkDisabled={forkBusy} />}
+            forkDisabled={forkBusy || showingExcerpt} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
@@ -574,11 +551,11 @@ export function ThreadView({ onScreen, column }: {
             )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
-              handover={session ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
+              handover={session && project ? <ThreadHandoverChip session={session} projectId={project.id} title={session.title || project.name} folder={folder} timeline={timeline} locked={running} /> : undefined}
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />
           </div>
         </div>
-      </OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
+      </PrepareSubagent.Provider></OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
   </div>;
 }
 

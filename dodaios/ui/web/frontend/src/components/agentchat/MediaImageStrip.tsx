@@ -1,3 +1,4 @@
+import { ChatThumbnail } from "./ChatThumbnail";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Maximize2 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -146,7 +147,7 @@ export function MediaImageStrip({
                     onClick={() => openAt(index)}
                     className="flex h-full w-full cursor-zoom-in items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    <img
+                    <ChatThumbnail
                       key={revision}
                       src={item.src}
                       alt={item.label}

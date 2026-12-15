@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from dodaios.agent_chat.session_reader import cleared_seq
+
 if TYPE_CHECKING:
     from dodaios.agent_chat.store import AgentChatStore
 
@@ -64,8 +66,8 @@ def review_threads(
                 (at + 5000, at - 5000),
             ).fetchall()
         for session in candidates:
-            with store._lock:
-                calls = store._conn.execute(
+            with store._scans.read() as conn:
+                calls = conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                     "WHERE session_id=? AND seq>? AND ts_ms BETWEEN ? AND ? "
                     "AND (kind='tool_call' OR (kind='tool_result' "
@@ -73,7 +75,7 @@ def review_threads(
                     "ORDER BY seq DESC LIMIT 300",
                     (
                         session["session_id"],
-                        store._cleared_seq(session["session_id"]),
+                        cleared_seq(conn, session["session_id"]),
                         at - 3600000,
                         at + 60000,
                         f"github.com/{repo}/pull/{number}",

@@ -114,6 +114,8 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         _call(surface, "show", str(msg.get("mode", "listen")))
     elif op in ("hide", "release_startup_gate", "reassert_z_order", "hide_comment"):
         _call(surface, op)
+    elif op == "shortcut":
+        _call(surface, "note_shortcut", str(msg.get("edge", "")), float(msg["observed"]))
     elif op == "chat_expanded":
         _call(surface, "set_chat_expanded", bool(msg.get("expanded")))
     elif op == "set_level":

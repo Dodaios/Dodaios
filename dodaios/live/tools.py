@@ -350,10 +350,11 @@ class LiveTools:
                 [],
             ),
         ]
-        # Screen rounds and memory requests need their own declarations even
-        # when the rest of the catalog is deferred.
+        # Screen rounds, memory requests, and deferred chat delivery need their
+        # own declarations even when the rest of the catalog is deferred.
+        direct = _DIRECT_TOOLS | {"show_on_screen"} if defer_catalog else _DIRECT_TOOLS
         for descriptor in self.catalog():
-            if descriptor.name not in _DIRECT_TOOLS:
+            if descriptor.name not in direct:
                 continue
             alias = (
                 self._alias(descriptor.name) if descriptor.name == "memory-search"

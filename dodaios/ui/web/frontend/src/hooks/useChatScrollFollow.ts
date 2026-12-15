@@ -43,6 +43,7 @@ export function useChatScrollFollow(items: TimelineItem[], activeSessionId: stri
     [stickRootRef],
   );
 
+  const observedColumn = useRef<HTMLDivElement | null>(null);
   const lastItemIdRef = useRef<string | null>(null);
   const sentIdRef = useRef<string | null>(null);
   const sessionRef = useRef<string | null>(activeSessionId);
@@ -61,12 +62,18 @@ export function useChatScrollFollow(items: TimelineItem[], activeSessionId: stri
     const previousSentId = sentIdRef.current;
     lastItemIdRef.current = lastItemId;
     sentIdRef.current = sent?.id ?? null;
-    if (!scrollViewportOf(rootRef.current) || !lastItemId) return;
-    const previousAt = previousId === null ? -1 : items.findIndex((item) => item.id === previousId);
-    if (sent && sent.id !== previousSentId && previousAt >= 0 && sent.index >= previousAt) {
-      snapToEnd();
-      return;
+    if (!rootRef.current || !lastItemId) return;
+    if (sent && sent.id !== previousSentId && previousId !== null) {
+      const previousAt = items.findIndex((item) => item.id === previousId);
+      if (previousAt >= 0 && sent.index >= previousAt) {
+        snapToEnd();
+        return;
+      }
     }
+    // A streaming turn can update many times between paints. Its observer
+    // follows actual growth without forcing layout for every text fragment.
+    if (lastItemId === previousId && sentIdRef.current === previousSentId &&
+        observedColumn.current && observedColumn.current === columnRef.current) return;
     follow();
   }, [lastItemId, sent, activeSessionId, items, follow, snapToEnd]);
 
@@ -77,7 +84,11 @@ export function useChatScrollFollow(items: TimelineItem[], activeSessionId: stri
     const ro = new ResizeObserver(() => follow());
     ro.observe(column);
     ro.observe(viewport);
-    return () => ro.disconnect();
+    observedColumn.current = column;
+    return () => {
+      observedColumn.current = null;
+      ro.disconnect();
+    };
   }, [hasContent, follow]);
 
   return { setRoot, columnRef, atEnd, jumpToEnd };

@@ -2794,6 +2794,9 @@ class BriefsConfig(BaseModel):
     acceptance: bool = True
     #: Keep every order and its outcome in ``briefs.db``.
     record: bool = True
+    #: Name the field of work of a request and give the agent that field's terms
+    #: for what the person described in everyday words (``briefs/field_terms.py``).
+    field_terms: bool = True
 
 
 class JarvisConfig(BaseModel):
@@ -3012,6 +3015,8 @@ def refresh_persisted_env_from_user_registry(
 
     Call once at boot before :func:`load_config`. ``read`` is a test seam. Returns the keys changed.
     """
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return {}
     reader = read if read is not None else _read_user_env_var
     changed: dict[str, str] = {}
     for name in keys:
@@ -3268,6 +3273,16 @@ def load_config(config_file: Path | None = None, profile: str | None = None) -> 
             return cached_cfg
 
     data: dict[str, Any] = _load_toml(config_file) if cfg_id is not None else {}
+    # Newer Live builds persist a voice model that this transport cannot select.
+    # Ignore only those saved choices on downgrade. Keep the file intact for
+    # upgrades and let a schema that supports selection validate its own field.
+    live = data.get("live")
+    if (
+        isinstance(live, dict)
+        and "subscription_model" not in LiveConfig.model_fields
+        and live.get("subscription_model") in ("gpt-live-1-codex", "gpt-live-1.1-codex")
+    ):
+        del live["subscription_model"]
     resolved = profile or env_profile or data.get("profile", {}).get("name")
     prof_path: Path | None = None
     prof_id: tuple[int, int] | None = None
@@ -3310,7 +3325,9 @@ def _apply_instance_overrides(data: dict[str, Any]) -> dict[str, Any]:
         base = table.get(field, default)
         if not isinstance(base, int) or isinstance(base, bool):
             base = default
-        table[field] = identity.port(base)
+        slot = os.environ.get("JARVIS_PREVIEW_SLOT", "")
+        extra = (int(slot) + 1) * 100 if slot in {"0", "1", "2", "3"} else 0
+        table[field] = identity.port(base) + extra
     memory = data.get("memory")
     if not isinstance(memory, dict):
         memory = {}
@@ -3827,6 +3844,8 @@ def _lookup_secret(key: str, env_fallback: str) -> str | None:
 
 def get_secret(key: str, env_fallback: str | None = None) -> str | None:
     """Retrieve a secret from OS keyring, ENV, ``.env``, or local 0600 file fallback."""
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return None
     _ensure_keyring_backend()
     if env_fallback is None:
         env_fallback = key.upper()
@@ -4198,6 +4217,8 @@ def resolve_provider_endpoint(
 
 def set_secret(key: str, value: str) -> bool:
     """Store a secret in the OS keyring (or the headless 0600 file fallback). True on success."""
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return False
     _ensure_keyring_backend()
     # Re-detect the OS backend on an explicit save after a fallback swap, so a
     # stale platform entry cannot shadow the new value after restart.
@@ -4313,6 +4334,8 @@ def delete_secret(key: str, *, env_fallback: str | None = None) -> bool:
     """Remove one slot from the keyring, file store and environment fallbacks."""
     from dodaios.core.secret_environment import delete_secret_environment
 
+    if os.environ.get("JARVIS_PREVIEW_SLOT"):
+        return False
     _ensure_keyring_backend()
     results = [_delete_secret_in(svc, key) for svc in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)]
     gone = all(absent for absent, _ in results)

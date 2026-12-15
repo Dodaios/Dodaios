@@ -51,6 +51,24 @@ describe("AuthGate", () => {
     expect(screen.queryByText("Application")).toBeNull();
   });
 
+  it("lets the access check start first and warms assets only during a slow check", async () => {
+    vi.useFakeTimers();
+    const warm = vi.fn();
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(200)).mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const quick = render(<AuthGate onSlowCheck={warm}>Application</AuthGate>);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(warm).not.toHaveBeenCalled();
+    quick.unmount();
+    render(<AuthGate onSlowCheck={warm}>Application</AuthGate>);
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/config");
+    expect(warm).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Application")).toBeNull();
+  });
+
   it("releases the splash without animation frames only after access settles", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));

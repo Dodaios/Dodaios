@@ -1,6 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useIdeChatStore } from "@/store/ideChat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// These interaction tests use the real tools. Compile their dependency trees
+// outside the click deadlines. The separate loading tests hold imports open.
+import "./AgentsOverview";
+import "./browser/BrowserTab";
 import { IdeSidePanelFrame } from "./IdeSidePanel";
 import { IdeSidePanelToggle } from "./IdeSidePanelToggle";
 import { useEventStore } from "@/store/events";
@@ -137,7 +141,7 @@ describe("IdeSidePanel", () => {
 
     fireEvent.click(screen.getByTestId("ide-side-panel-toggle"));
     expect(screen.getByTestId("ide-side-panel-toggle").getAttribute("aria-expanded")).toBe("true");
-    expect(await screen.findByTestId("ide-side-panel")).toBeTruthy();
+    expect(screen.getByTestId("ide-side-panel")).toBeTruthy();
     expect(screen.getByTestId("ide-side-panel-tab-agents").getAttribute("aria-selected")).toBe("true");
     expect(await screen.findByTestId("ide-workspace-agents")).toBeTruthy();
     expect(screen.getByTestId("ide-side-panel-resizer")).toBeTruthy();

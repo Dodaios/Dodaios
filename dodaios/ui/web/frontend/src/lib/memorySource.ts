@@ -1,3 +1,4 @@
+import { completeChatHistory } from "./completeChatHistory";
 /**
  * "Where do I know this from?": the conversation message a memory was learned
  * from, and the jump to it.
@@ -100,6 +101,7 @@ export function jumpToMessage(anchor: MessageAnchor, { navigate = false, timeout
         resolve(false);
         return;
       }
+      completeChatHistory();
       const el = findMessage(anchor);
       if (el) {
         reveal(el);

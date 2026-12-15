@@ -1850,7 +1850,7 @@ class DesktopApp:
     def _url(self) -> str:
         if self.cfg.ui.dev_mode:
             return self.cfg.ui.vite_dev_url
-        return f"http://127.0.0.1:{self.cfg.ui.admin_api_port}"
+        return current_instance().preview_url(f"http://127.0.0.1:{self.cfg.ui.admin_api_port}")
 
     def is_window_visible(self) -> bool:
         """Return whether voice activation is allowed for the desktop UI."""
@@ -2391,9 +2391,9 @@ class DesktopApp:
                 surface = SubprocessMascotOverlay(style=style)
             else:
                 return None
-            # Startup already has a visibility gate. Let the bar initialize
-            # in parallel while the backend brings up voice.
-            asynchronous = gate_until_voice_ready or (sys.platform == "win32" and style == BAR_STYLE)
+            # Every bar uses the nonblocking input writer, even after a style
+            # switch. An OS hotkey callback may never block on a child pipe.
+            asynchronous = gate_until_voice_ready or style == BAR_STYLE
             surface.start_in_thread(timeout=0.0 if asynchronous else 10.0)
         except Exception:  # noqa: BLE001 — cosmetic; the caller degrades
             logger.opt(exception=True).warning("Overlay host for style={} failed to start.", style)
@@ -2412,6 +2412,12 @@ class DesktopApp:
         if style == "jarvis_bar":
             return not bool(getattr(self.cfg.ui, "bar_persistent", True))
         return True
+
+    def _voice_shortcut_feedback(self, edge: str, observed: float) -> None:
+        """Forward a visual hint to the current native bar from the input thread."""
+        notify = getattr(self._orb, "note_shortcut", None)
+        if callable(notify):
+            notify(edge, observed)
 
     def set_bar_persistent(self, enabled: bool) -> dict[str, object]:
         """Live-toggle 'show bar at all times' (bar_persistent) without a restart.
@@ -3254,6 +3260,7 @@ class DesktopApp:
                 runtime_refs.set_speech_pipeline(pipeline)
             except Exception:  # noqa: BLE001, S110 - best-effort, never block voice boot
                 pass
+            pipeline.hotkey_feedback = self._voice_shortcut_feedback
             self._pipeline_task = loop.create_task(pipeline.run(), name="speech-pipeline")
             from loguru import logger
 

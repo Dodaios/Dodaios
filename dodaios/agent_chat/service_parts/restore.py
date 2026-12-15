@@ -895,6 +895,9 @@ class RestoreMixin(_HostBase):
 
     async def ensure_remote_reattach(self, session_id: str, *, force: bool = False) -> bool:
         """Keep task creation and wake-ups on the loop, and history reads off it."""
+        from dodaios.agent_chat.cloud_sync import watch_open_chat
+
+        watch_open_chat(self, session_id, force)
         run = self._running.get(session_id)
         if run is not None and (run.task is None or not run.task.done()):
             wake = getattr(run, "wake", None)

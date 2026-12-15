@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import sqlite3
-import threading
 from collections.abc import Sequence
 from typing import Any
+
+from dodaios.agent_chat.session_reader import ReadConnection
 
 
 def fold_text(value: Any) -> str:
@@ -34,8 +35,7 @@ def _snippet(text: str, needle: str, max_chars: int) -> str:
 
 
 def search_sessions_multi(
-    conn: sqlite3.Connection,
-    lock: threading.Lock,
+    reader: ReadConnection,
     queries: Sequence[str],
     *,
     surface: str,
@@ -54,7 +54,8 @@ def search_sessions_multi(
     if not needles:
         return {}
     packed = "\x1f".join(needles)
-    with lock:
+    with reader.read() as conn:
+        conn.create_function("dodaios_contains_any", 2, contains_any_needle, deterministic=True)
         sessions = conn.execute(
             "SELECT session_id, title, cwd, updated_ms FROM agent_chat_sessions "  # noqa: S608
             f"WHERE surface = ? AND {not_a_side_thread_sql}",

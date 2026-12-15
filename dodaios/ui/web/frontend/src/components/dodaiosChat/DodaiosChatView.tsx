@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { visibleChatItems } from "@/store/chatHistory";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { PictureLayoutContext } from "@/components/agentchat/MediaPreview";
@@ -22,6 +23,7 @@ import { useTranscriptView } from "@/components/society/chat/useTranscriptView";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useChatScrollFollow } from "@/hooks/useChatScrollFollow";
+import { useHistoryRows } from "@/hooks/useHistoryRows";
 import { useHistoryPolling } from "@/hooks/useHistoryPolling";
 import { revealChatMessage } from "@/lib/revealChatMessage";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
@@ -240,7 +242,7 @@ export function DodaiosChatView() {
 
 function DodaiosChatContent() {
   const surface = useAgentChat((s) => s.surface);
-  const allItems = useAgentChat((s) => s.timeline.items);
+  const allItems = useAgentChat(visibleChatItems);
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const outbox = useAgentChat((s) => s.outbox);
   const catalog = useAgentChat((s) => s.catalog);
@@ -304,6 +306,7 @@ function DodaiosChatContent() {
   );
 
   const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
+  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd);
   const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
   const [focusSignal, setFocusSignal] = useState(0);
   const [reactions, setReactions] = useState<ReactionMap>(() => loadStoredReactions(activeSessionId));
@@ -346,10 +349,12 @@ function DodaiosChatContent() {
     [activeSessionId],
   );
 
+  const pendingJump = useRef<string | null>(null);
   const handleJumpToMessage = useCallback(
     (messageId: string) => {
       const container = columnRef.current;
       if (!container || !messageId) return;
+      showAll();
       const nodes = container.querySelectorAll<HTMLElement>("[data-message-id]");
       let target: HTMLElement | null = null;
       for (const node of nodes) {
@@ -358,6 +363,7 @@ function DodaiosChatContent() {
           break;
         }
       }
+      pendingJump.current = !target && opening ? messageId : null;
       if (!target) return;
       revealChatMessage(target);
       // Restart an existing highlight only on repeated navigation, without
@@ -372,8 +378,15 @@ function DodaiosChatContent() {
       target.classList.add("dodaios-reply-target-flash");
       window.setTimeout(() => target?.classList.remove("dodaios-reply-target-flash"), 1400);
     },
-    [columnRef],
+    [columnRef, opening, showAll],
   );
+
+  useEffect(() => {
+    const message = pendingJump.current;
+    if (opening || !message) return;
+    const frame = requestAnimationFrame(() => handleJumpToMessage(message));
+    return () => cancelAnimationFrame(frame);
+  }, [opening, handleJumpToMessage]);
 
   const actionsContext = useMemo(
     () => ({
@@ -441,9 +454,11 @@ function DodaiosChatContent() {
         <div
           ref={columnRef}
           data-select-all
+          data-history-pending={pending || undefined}
+          aria-busy={opening || pending || undefined}
           className="dodaios-chat-column flex flex-col gap-4 px-6 pb-8 pt-8"
         >
-          {ordered.map((row) => {
+          {shown.map((row) => {
             if (row.kind === "turn_part") {
               return <DodaiosTurnPartRow key={row.id} part={row.part} />;
             }

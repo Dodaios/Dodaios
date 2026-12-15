@@ -246,6 +246,124 @@ async def test_a_viewer_that_attaches_during_the_copy_is_told_to_wait(
     assert far.spawns[-1]["cwd"] == "/srv/app"
 
 
+async def test_a_workspace_placed_in_the_background_opens_at_once(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The window asked for a workspace and waited minutes on "Copying the
+    folder..." with nothing moving. It gets the workspace now; its panes wait
+    on the copy themselves and start once it is there."""
+    local, far, _moves = pools
+    release = asyncio.Event()
+
+    async def slow_push(_pool: object, folder: Path) -> remote.Placement:
+        await release.wait()
+        return remote.Placement("/srv/app", "a" * 40)
+
+    monkeypatch.setattr(remote, "push_code", slow_push)
+    heard: list[str | None] = []
+    done = asyncio.Event()
+
+    async def placed(_session: object, error: str | None) -> None:
+        heard.append(error)
+        done.set()
+
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(
+        str(tmp_path),
+        [{"agent": "claude"}, {"agent": "claude"}],
+        computer_id="c_1",
+        on_placed=placed,
+    )
+
+    term = session.terminals[0]
+    assert all(t.placing and not t.remote_folder for t in session.terminals)
+    with pytest.raises(ide.SessionNotReady, match="Copying the folder"):
+        await registry.attach(term.key, 100, 30, _sink, _gone, workspace_id=session.id)
+    assert heard == []
+
+    release.set()
+    await asyncio.wait_for(done.wait(), 5)
+    assert heard == [None]
+    assert all(t.remote_folder == "/srv/app" and not t.placing for t in session.terminals)
+    await registry.attach(term.key, 100, 30, _sink, _gone, workspace_id=session.id)
+    assert local.spawns == [] and far.spawns[-1]["cwd"] == "/srv/app"
+
+
+async def test_a_background_placement_that_fails_closes_the_workspace_and_says_why(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local, far, moves = pools
+
+    async def run(command: str, *, timeout_s: float = 60.0) -> tuple[int, str, str]:
+        return 0, "missing:Claude Code\n", ""
+
+    monkeypatch.setattr(far, "run", run)
+    heard: list[str | None] = []
+    done = asyncio.Event()
+
+    async def placed(_session: object, error: str | None) -> None:
+        heard.append(error)
+        done.set()
+
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(
+        str(tmp_path), [{"agent": "claude"}], computer_id="c_1", on_placed=placed
+    )
+    assert registry.sessions == [session]
+
+    await asyncio.wait_for(done.wait(), 5)
+    assert heard and heard[0] is not None and "not installed" in heard[0]
+    assert registry.sessions == [], "the workspace that could never start is closed"
+    assert _pushes(moves) == []
+
+    plain = await registry.start(str(tmp_path), [{"agent": "claude"}])
+    done.clear()
+    added = await registry.add_terminal(workspace_id=plain.id, computer_id="c_1", on_placed=placed)
+    assert added.placing
+    await asyncio.wait_for(done.wait(), 5)
+    assert len(plain.terminals) == 1, "the pane that could never start is gone"
+
+
+async def test_closing_a_workspace_while_its_folder_travels_stops_the_copy(
+    pools: tuple[FakePtyManager, RemotePool, list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    local, _far, _moves = pools
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def endless_push(_pool: object, folder: Path) -> remote.Placement:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(remote, "push_code", endless_push)
+    heard: list[str | None] = []
+
+    async def placed(_session: object, error: str | None) -> None:
+        heard.append(error)
+
+    registry = ide.Registry(pty_manager=local)
+    session = await registry.start(
+        str(tmp_path), [{"agent": "claude"}], computer_id="c_1", on_placed=placed
+    )
+    await asyncio.wait_for(started.wait(), 5)
+
+    await registry.end(session.id)
+
+    await asyncio.wait_for(cancelled.wait(), 5)
+    await asyncio.sleep(0)
+    assert heard == [], "a copy nobody wants any more reports nothing"
+
+
 async def test_new_panes_run_where_their_neighbours_run_unless_told(
     pools: tuple[FakePtyManager, RemotePool, list[Any]], tmp_path: Path
 ) -> None:

@@ -6,9 +6,43 @@ import numpy as np
 import pytest
 
 from dodaios.core.protocols import AudioChunk
+from dodaios.plugins.wake import dodaios_provider
 from dodaios.plugins.wake.dodaios_provider import STRIDE, Detector, DodaiosWakeProvider
 
 FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "dodaios-wake.npz"
+
+
+@pytest.fixture
+def quiet_output(monkeypatch):
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: False)
+
+
+async def test_output_probe_works_on_detector_worker():
+    import asyncio
+
+    assert isinstance(await asyncio.to_thread(dodaios_provider._output_active), bool)
+
+
+async def test_playback_rejects_faint_copy_but_allows_speech(monkeypatch):
+    provider = DodaiosWakeProvider()
+    target = clip("target")
+    faint = (target * 0.01).astype("<i2").tobytes()
+    peaks = iter([True, False])
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: next(peaks, False))
+    assert not [word async for word in provider.detect(chunks(faint))]
+    assert provider.stats()["playback_windows"] >= 2
+    assert [word async for word in provider.detect(chunks(faint))] == ["Dodaios"]
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: True)
+    provider = DodaiosWakeProvider()
+    assert [word async for word in provider.detect(chunks(target.tobytes()))] == ["Dodaios"]
+
+
+async def test_two_near_matches_and_a_single_peak_do_not_wake(monkeypatch):
+    provider = DodaiosWakeProvider()
+    scores = iter((0.948, 0.9732, 0.9999, 0.975))
+    monkeypatch.setattr(Detector, "score", lambda self, pcm: next(scores))
+    assert not [word async for word in provider.detect(chunks(bytes(8 * STRIDE)))]
+    assert provider.stats()["triggers"] == 0
 
 
 def clip(name):
@@ -22,7 +56,7 @@ async def chunks(pcm):
 
 
 @pytest.mark.parametrize("gain", [0.005, 0.02, 0.25, 1, 2])
-async def test_quiet_and_normal_microphones_trigger_only_dodaios(gain):
+async def test_quiet_and_normal_microphones_trigger_only_dodaios(gain, quiet_output):
     provider = DodaiosWakeProvider()
     assert provider._model is None
     assert provider.supported_keywords == ("Dodaios",)
@@ -105,3 +139,90 @@ async def test_score_observer_shares_existing_capture_and_stops_cleanly():
     assert await anext(observer) == 0
     await provider.stop()
     assert await anext(observer, None) is None
+
+
+@pytest.mark.parametrize("channel", [0, 1])
+async def test_bare_word_rejects_loud_render_copy_but_accepts_unrelated_output(
+    monkeypatch, channel
+):
+    from dodaios.plugins.wake.playback_reference import PlaybackReference
+
+    target = clip("target")
+    reference = PlaybackReference()
+    monkeypatch.setattr(reference, "touch", lambda: None)
+    monkeypatch.setattr(dodaios_provider, "PlaybackReference", lambda: reference)
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: True)
+    provider = DodaiosWakeProvider()
+    provider._compare_output = True
+    # Inverted, delayed, quieter render signal on only one stereo channel.
+    stereo = np.zeros((32000, 2), dtype=np.float32)
+    stereo[7200 : 7200 + len(target), channel] = -target.astype(float) / 65536
+    reference._blocks.append(stereo)
+    noisy = target + np.random.default_rng(42).normal(0, 50, len(target))
+    assert not [word async for word in provider.detect(chunks(noisy.astype("<i2").tobytes()))]
+    assert provider.stats()["echo_windows"] >= 2
+    assert not reference._blocks
+    assert reference._stop.is_set()
+
+    reference = PlaybackReference()
+    monkeypatch.setattr(reference, "touch", lambda: None)
+    other = clip("other").astype(np.float32) / 32768
+    reference._blocks.append(np.column_stack((other, other)))
+    assert [word async for word in provider.detect(chunks(target.tobytes()))] == ["Dodaios"]
+
+
+def test_output_reference_never_falls_back_to_input(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from dodaios.plugins.wake.playback_reference import PlaybackReference
+
+    mic = SimpleNamespace(id="same", isloopback=False)
+    wrong = SimpleNamespace(id="other", isloopback=True)
+    devices = SimpleNamespace(
+        default_speaker=lambda: SimpleNamespace(id="same"),
+        all_microphones=lambda include_loopback: [mic, wrong],
+    )
+    monkeypatch.setitem(sys.modules, "soundcard", devices)
+    with pytest.raises(RuntimeError, match="No monitor"):
+        PlaybackReference()._capture()
+
+
+async def test_loud_playback_during_monitor_startup_does_not_wake(monkeypatch):
+    from dodaios.plugins.wake.playback_reference import PlaybackReference
+
+    monkeypatch.setattr(PlaybackReference, "touch", lambda self: None)
+    peaks = iter([True, False])
+    monkeypatch.setattr(dodaios_provider, "_output_active", lambda: next(peaks, False))
+    provider = DodaiosWakeProvider()
+    provider._compare_output = True
+    pcm = clip("target").tobytes()
+    assert not [word async for word in provider.detect(chunks(pcm))]
+    assert provider.stats()["playback_windows"] >= 2
+    assert [word async for word in provider.detect(chunks(pcm))] == ["Dodaios"]
+
+
+@pytest.mark.parametrize("speed", [0.995, 1.002, 1.01])
+async def test_resampled_room_echo_is_rejected_after_playback_ends(
+    monkeypatch, speed, quiet_output
+):
+    from dodaios.plugins.wake.playback_reference import PlaybackReference
+
+    target = clip("target").astype(float)
+    samples = np.arange(len(target))
+    echo = np.interp(samples * speed, samples, target)
+    echo += 0.4 * np.roll(echo, 301) + 0.3 * np.roll(echo, 424)
+    echo += np.random.default_rng(42).normal(0, 20, len(echo))
+    pcm = echo.astype("<i2").tobytes()
+    assert [word async for word in DodaiosWakeProvider().detect(chunks(pcm))] == ["Dodaios"]
+
+    reference = PlaybackReference()
+    stereo = np.zeros((32000, 2), dtype=np.float32)
+    stereo[6413 : 6413 + len(target), 1] = -target / 65536
+    reference._blocks.append(stereo)
+    monkeypatch.setattr(reference, "touch", lambda: None)
+    monkeypatch.setattr(dodaios_provider, "PlaybackReference", lambda: reference)
+    provider = DodaiosWakeProvider()
+    provider._compare_output = True
+    assert not [word async for word in provider.detect(chunks(pcm))]
+    assert provider.stats()["echo_windows"] > 0
