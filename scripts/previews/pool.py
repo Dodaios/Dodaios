@@ -11,6 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from scripts import merge_consent
 from scripts.previews import runtime, screens
 from scripts.previews.repository import Repository, command
 
@@ -233,6 +234,7 @@ class Pool:
                     raise ValueError("changed")
                 if not body.strip():
                     raise ValueError("invalid")
+                merge_consent.revoke(self.repo.path / ".git", self.repo.slug, row["number"])
                 row.update(stage="feedback", feedback=body.strip()[:1600], accepted=False)
                 save(self.file, self.rows)
                 return {}
@@ -308,6 +310,7 @@ class Pool:
         number, head = row["number"], row["head"]
         if action == "discard":
             self.repo.facts(number, head)
+            merge_consent.revoke(self.repo.path / ".git", self.repo.slug, number)
             command(self.repo.path, "gh", "pr", "close", str(number))
             return
         screens.validate(
@@ -322,6 +325,9 @@ class Pool:
             not row["evidence"] or f"Dev-UI: {head} " not in (facts.get("body") or "")
         ):
             raise ValueError("missing")
+        merge_consent.grant(
+            self.repo.path / ".git", self.repo.slug, number, facts["head"]["ref"], head, "review"
+        )
         if facts["draft"]:
             command(self.repo.path, "gh", "pr", "ready", str(number))
         self.repo.facts(number, head)

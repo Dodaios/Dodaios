@@ -488,11 +488,36 @@ python scripts/agent_land.py --sync-main  # clean fast-forward only
 ```
 
 Start an isolated worktree at `origin/main`. The first push rebases, subsequent
-pushes preserve history. Use a fresh branch for work after approval. The author diagnoses failed jobs and pushes fixes to
+pushes preserve history. The author diagnoses failed jobs and pushes fixes to
 the same PR. For UI changes, exercise the flow in a browser or requested Dev app and record
 `Dev-UI: <full head SHA> <steps and observed result>` in the description.
 The local gate checks this declaration for changes under `dodaios/ui/`.
 Approval and queue validation are separate from draft CI. Discard closes the PR.
+A direct instruction to merge the current PR in chat authorizes
+`python scripts/agent_land.py --approve`. No personal preview or additional
+button click is required. The review center remains an alternative. The CLI
+records merge intent separately from test evidence. It never claims the
+person ran a test. A request to fix something alone grants no merge authority.
+
+If the reviewed behavior stays the same, use
+`python scripts/agent_land.py --repair "what failed and why the fix preserves behavior"`.
+This covers a test repair, a correction to the implementation of the agreed
+feature, or a mechanical fix in another file. Verify the full diff and keep
+assertions meaningful. Follow the same PR until the queue and main CI finish.
+After a transient interruption use `--resume`. Each new revision must pass
+fresh checks including CodeQL. Refresh UI evidence when applicable.
+
+Merge instructions live in the common Git directory, scoped to the origin,
+PR number, branch, original revision and explicitly declared repair commits.
+Worktrees sharing that directory can resume them. Another clone cannot infer
+approval from a label or the PR body. The agent must assess functional impact.
+The CLI also checks ancestry and the cumulative diff. History rewrites,
+deletions, protected pipeline or security files and migrations require review.
+For a new feature, a changed public contract, different user-visible behavior
+or another material change, use `--new-review` to revoke approval and return
+the PR to draft. When uncertain, explain the difference and ask about it.
+Review feedback withdraws consent. GitHub opt-outs and required reviews stand.
+
 Existing preview commits require separate reconciliation. Preserve the old tip
 and working files, account for each outstanding branch and squash merge before
 any migration. Never reset a shared checkout as part of landing.

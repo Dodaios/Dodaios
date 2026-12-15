@@ -4,7 +4,8 @@
 One command for every coding agent working in its own worktree or clone::
 
     python scripts/agent_land.py              # check and push draft PR for CI
-    python scripts/agent_land.py --approve    # mark ready + add auto-merge -> queues after approval
+    python scripts/agent_land.py --approve    # explicit user request, queue on green
+    python scripts/agent_land.py --repair WHY # same-scope repair under that approval
     python scripts/agent_land.py --discard    # close PR without changing local main
     python scripts/agent_land.py --sync-main  # fast-forward local main to origin/main
     python scripts/agent_land.py --resume     # verify the pushed head without a new push
@@ -39,7 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts import agent_done_gate  # noqa: E402
+from scripts import agent_done_gate, merge_consent  # noqa: E402
 from scripts.ci import agent_integrate, local_main, merge_freeze, pr_checks  # noqa: E402
 from scripts.ci.select_tests import SMOKE  # noqa: E402
 
@@ -129,19 +130,15 @@ def wants_queue(pull_request: dict) -> bool:
     return not pull_request.get("isDraft") and not labels & agent_integrate.OPT_OUT_LABELS
 
 
-def queue_when_green(branch: str, runner=run) -> bool:
-    """Ask GitHub to add an approved pull request to the merge queue once its checks pass.
-
-    Called only after explicit approval (``--approve``). Never blocking: a refusal
-    leaves the approved pull request to the merge train.
-    """
+def queue_when_green(branch: str, runner=run, *, head: str = "") -> bool:
+    """Request the queue for an approved head after verification."""
     view = runner(["gh", "pr", "view", branch, "--json", "number,isDraft,labels"])
     try:
         pull_request = json.loads(view.stdout or "null") if view.returncode == 0 else None
     except ValueError:
         pull_request = None
     if not isinstance(pull_request, dict):
-        print("Could not read the pull request; the merge train lands it when green.")
+        print("Cannot confirm queue eligibility. Retry with --resume.")
         return False
     if not wants_queue(pull_request):
         print("Draft or opted out: not asking GitHub to queue it.")
@@ -149,11 +146,14 @@ def queue_when_green(branch: str, runner=run) -> bool:
     freeze = active_freeze(pull_request, runner)
     if freeze is not None:
         print(f"Not requesting auto-merge: {merge_freeze.describe(freeze)}.")
-        print("Run this script again once the freeze is lifted.")
+        print("Use --resume once the freeze is lifted.")
         return False
-    asked = runner(["gh", "pr", "merge", branch, "--auto", "--squash"])
+    args = ["gh", "pr", "merge", branch, "--auto", "--squash"]
+    if head:
+        args.extend(["--match-head-commit", head])
+    asked = runner(args)
     if asked.returncode != 0:
-        print("GitHub did not accept auto-merge; the merge train lands it when green.")
+        print("GitHub did not accept the queue request. Recheck with --resume.")
         print((asked.stdout + asked.stderr).strip())
         return False
     print(f"PR #{pull_request.get('number')} joins the merge queue by itself once CI is green.")
@@ -285,7 +285,10 @@ def update_branch_for_push(
 
 
 def _open_pr_info(branch: str, runner=run) -> dict | None:
-    fields = "number,state,isDraft,labels,headRefOid,body,autoMergeRequest"
+    fields = (
+        "number,state,isDraft,labels,headRefOid,body,autoMergeRequest,headRefName,"
+        "isCrossRepository,baseRefName,reviewDecision"
+    )
     view = runner(["gh", "pr", "view", branch, "--json", fields])
     if view.returncode != 0 or not view.stdout.strip():
         return None
@@ -314,55 +317,95 @@ def _ensure_awaiting_label(runner=run) -> None:
     )
 
 
-def _accepted(number: int, head: str) -> bool:
-    from scripts.previews import center
-    from scripts.previews.pool import identity
+def _approval_context(
+    branch: str, pr: dict, runner=run, *, for_review: bool = False
+) -> tuple[Path, str]:
+    labels = {label.get("name") for label in pr.get("labels") or []}
+    if (
+        pr.get("isCrossRepository") is not False
+        or pr.get("baseRefName") != "main"
+        or pr.get("headRefName") != branch
+        or (
+            not for_review
+            and (
+                pr.get("reviewDecision") == "CHANGES_REQUESTED"
+                or labels & agent_integrate.OPT_OUT_LABELS
+            )
+        )
+    ):
+        raise ValueError(
+            "This PR cannot be approved automatically. Check its target and review status."
+        )
+    slug = agent_done_gate.repo_from_url(
+        runner(["git", "remote", "get-url", "origin"]).stdout.strip()
+    )
+    common = runner(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]
+    ).stdout.strip()
+    if not slug or not common:
+        raise ValueError("Cannot identify the shared checkout.")
+    return Path(common), slug
 
-    status = center.request(dict(action="status", key=identity(number, head)))
-    return status["row"].get("accepted") is True and status["row"]["stage"] == "ready"
+
+def _consent(branch: str, pr: dict, runner=run) -> merge_consent.Consent | None:
+    common, repo = _approval_context(branch, pr, runner)
+    return merge_consent.lookup(common, repo, pr["number"], branch, pr["headRefOid"])
 
 
-def approve_pull_request(branch: str, runner=run) -> bool:
-    """Explicitly approve ``branch``'s open PR: label ``auto-merge`` and request queue."""
+def approve_pull_request(branch: str, runner=run, *, resume: bool = False) -> bool:
+    """An explicit chat instruction authorizes this scope, never an unchecked merge."""
     pr = _open_pr_info(branch, runner)
-    if pr is None:
-        print(f"No open pull request found for {branch}. Run `python scripts/agent_land.py` first.")
-        return False
-    head = pr.get("headRefOid")
-    if not head or runner(["git", "rev-parse", "HEAD"]).stdout.strip() != head:
+    head = runner(["git", "rev-parse", "HEAD"]).stdout.strip()
+    if not pr or not head or pr.get("headRefOid") != head:
         print("Approval requires the exact pushed PR head.")
         return False
+    try:
+        common, repo = _approval_context(branch, pr, runner)
+        number = pr["number"]
+        if not resume:
+            merge_consent.grant(common, repo, number, branch, head, "chat")
+        consent = merge_consent.lookup(common, repo, number, branch, head)
+        if not consent:
+            print("No merge instruction for this PR revision.")
+            return False
+    except (ValueError, OSError) as exc:
+        print(f"Cannot confirm merge approval: {exc}")
+        return False
     ctx = agent_done_gate.Ctx(cwd=REPO_ROOT, run=lambda cmd, cwd: runner(cmd))
-    repo = agent_done_gate.repo_from_url(ctx.git_out("remote", "get-url", "origin") or "")
     proof = pr_checks.inspect_pr(
-        ctx.gh_json_soft, repo, pr["number"], head, required=["CI gate", "CodeQL"]
+        ctx.gh_json_soft, repo, number, head, required=["CI gate", "CodeQL"]
     )
     if proof.state != "green":
         print(proof.reason)
-        return False
-    if not _accepted(pr["number"], head):
-        print("Open your personal review link and confirm testing this exact revision first.")
+        print(
+            "Merge intent retained. Repair failures with --repair REASON or recheck with --resume."
+        )
         return False
     evidence = agent_done_gate._dev_evidence_error(ctx, head, pr.get("body") or "")
     if evidence:
         print(evidence)
         return False
-    number = pr.get("number")
-    labels = {str(label.get("name", "")) for label in pr.get("labels") or []}
-    if pr.get("isDraft"):
+    current = _open_pr_info(branch, runner)
+    if not current or current.get("number") != number or current.get("headRefOid") != head:
+        print("The PR changed during verification.")
+        return False
+    try:
+        confirmed = _consent(branch, current, runner)
+    except ValueError as exc:
+        print(exc)
+        return False
+    if confirmed != consent:
+        print("Merge consent changed during verification.")
+        return False
+    if current.get("isDraft"):
         ready = runner(["gh", "pr", "ready", branch])
         if ready.returncode != 0:
             print((ready.stdout + ready.stderr).strip())
             return False
-    if AWAITING_APPROVAL_LABEL in labels:
+    if not queue_when_green(str(number), runner, head=head):
+        return False
+    if AWAITING_APPROVAL_LABEL in {label["name"] for label in current.get("labels") or []}:
         runner(["gh", "pr", "edit", branch, "--remove-label", AWAITING_APPROVAL_LABEL])
-    if AUTO_MERGE_LABEL not in labels:
-        added = runner(["gh", "pr", "edit", branch, "--add-label", AUTO_MERGE_LABEL])
-        if added.returncode != 0:
-            print((added.stdout + added.stderr).strip())
-            return False
-    print(f"Approved PR #{number} (added `{AUTO_MERGE_LABEL}`).")
-    queue_when_green(branch, runner)
     return True
 
 
@@ -382,8 +425,8 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         else:
             print(f"PR #{existing.get('number')} updated (GitHub CI runs for the new commit).")
         print(
-            "Awaiting your approval (no auto-merge). Approve with "
-            "`python scripts/agent_land.py --approve` after testing this revision."
+            "Awaiting a merge instruction in chat or Feature reviews. Use "
+            "`python scripts/agent_land.py --approve` only on explicit instruction."
         )
         return 0
     if approve:
@@ -410,7 +453,7 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         return 7
     print(
         "Draft PR opened (GitHub CI started). Approve with "
-        "`python scripts/agent_land.py --approve` after testing this revision."
+        "`python scripts/agent_land.py --approve` only on explicit instruction."
     )
     return 0
 
@@ -527,6 +570,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--remote", default="origin")
     parser.add_argument("--agent", help="reviewer-facing task or agent name")
     parser.add_argument("--view", help="initial preview section, e.g. settings")
+    parser.add_argument(
+        "--repair",
+        metavar="REASON",
+        help="Explain a same-scope fix and reuse the original PR merge instruction.",
+    )
+    parser.add_argument(
+        "--new-review",
+        action="store_true",
+        help="Withdraw prior consent and publish a new draft for functional changes.",
+    )
     parser.add_argument("--resume", action="store_true", help="Recheck the pushed head.")
     parser.add_argument(
         "--pr",
@@ -538,7 +591,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--merge",
         dest="approve",
         action="store_true",
-        help="Approve this branch's PR (add auto-merge and queue it on GitHub).",
+        help="Record the user merge instruction and queue the checked commit.",
     )
     parser.add_argument(
         "--discard",
@@ -584,14 +637,74 @@ def _try_fast_approve(remote: str, branch: str, runner=run) -> int | None:
         return None
     if _open_pr_info(branch, runner) is None:
         return None
-    if runner(["git", "fetch", "--quiet", remote, "main"]).returncode == 0:
-        if would_conflict_with_upstream(f"{remote}/main", runner):
-            return None
+    if runner(["git", "fetch", "--quiet", remote, "main"]).returncode:
+        return None
+    if would_conflict_with_upstream(f"{remote}/main", runner):
+        return None
     step("approve open pull request (HEAD already pushed, conflict-free)")
     if not approve_pull_request(branch, runner):
         return 7
     report_gate()
     return 0
+
+
+def _pause_for_update(branch: str, pr: dict, runner=run) -> None:
+    """Do not push under a standing label or active queue request."""
+    labels = {label["name"] for label in pr.get("labels") or []}
+    commands = []
+    if AUTO_MERGE_LABEL in labels:
+        commands.append(["gh", "pr", "edit", branch, "--remove-label", AUTO_MERGE_LABEL])
+    if pr.get("autoMergeRequest"):
+        commands.append(["gh", "pr", "merge", branch, "--disable-auto"])
+    if AWAITING_APPROVAL_LABEL not in labels:
+        commands.append(["gh", "pr", "edit", branch, "--add-label", AWAITING_APPROVAL_LABEL])
+    if not pr.get("isDraft"):
+        commands.append(["gh", "pr", "ready", branch, "--undo"])
+    for cmd in commands:
+        if runner(cmd).returncode:
+            raise ValueError("Could not pause the existing merge before updating the branch.")
+    current = _open_pr_info(branch, runner)
+    if (
+        not current
+        or not current.get("isDraft")
+        or current.get("autoMergeRequest")
+        or current.get("number") != pr["number"]
+        or current.get("headRefOid") != pr["headRefOid"]
+        or AUTO_MERGE_LABEL in {label["name"] for label in current.get("labels") or []}
+    ):
+        raise ValueError("The PR moved or is still eligible for merging.")
+    _approval_context(branch, current, runner, for_review=True)
+
+
+def _prepare_update(
+    branch: str, existing: dict | None, repair: str | None, new_review: bool, runner=run
+):
+    if not existing:
+        if repair or new_review:
+            raise ValueError("This action requires an existing open PR.")
+        return None
+    armed = existing.get("autoMergeRequest") or any(
+        label["name"] == AUTO_MERGE_LABEL for label in existing.get("labels") or []
+    )
+    if not repair and not new_review:
+        if not armed and existing.get("headRefOid") and _consent(branch, existing, runner):
+            if runner(["git", "rev-parse", "HEAD"]).stdout.strip() != existing["headRefOid"]:
+                raise ValueError("Classify the change: --repair REASON or --new-review.")
+        if armed:
+            raise ValueError("Use --repair REASON for a fix or --new-review for changed behavior.")
+        return None
+    common, repo = _approval_context(branch, existing, runner, for_review=new_review)
+    candidate = None
+    if repair:
+        approved = _consent(branch, existing, runner)
+        if not approved:
+            raise ValueError("No matching prior approval. Publish for review without --repair.")
+        head = runner(["git", "rev-parse", "HEAD"]).stdout.strip()
+        candidate = merge_consent.repair_scope(approved, head, repair, runner)
+    _pause_for_update(branch, existing, runner)
+    if new_review:
+        merge_consent.revoke(common, repo, existing["number"])
+    return (common, candidate) if candidate else None
 
 
 def _publish_github(
@@ -603,18 +716,23 @@ def _publish_github(
     if not push_lfs_objects(args.remote, branch, upstream):
         return 6
     existing = _open_pr_info(branch)
-    if existing is not None and (
-        existing.get("autoMergeRequest")
-        or any(label["name"] == AUTO_MERGE_LABEL for label in existing.get("labels") or [])
-    ):
-        print("Refusing to replace an approved head. Use a new branch for follow-up work.")
+    try:
+        update = _prepare_update(
+            branch, existing, getattr(args, "repair", None), getattr(args, "new_review", False), run
+        )
+    except ValueError as exc:
+        print(exc)
         return 7
-    push = run(["git", "push", "--set-upstream", args.remote, f"HEAD:refs/heads/{branch}"])
+    if update:
+        merge_consent.carry(*update)
+        print(f"Same-scope repair under approval of {update[1].original[:10]}. Fresh CI required.")
+    source = update[1].head if update else "HEAD"
+    push = run(["git", "push", "--set-upstream", args.remote, f"{source}:refs/heads/{branch}"])
     print(push.stdout + push.stderr)
     if push.returncode != 0:
         print("Push rejected. Never force it: pull, re-run this script.")
         return 6
-    pr_code = open_or_update_pr(branch, approve=args.approve)
+    pr_code = 0 if update else open_or_update_pr(branch, approve=args.approve)
     if pr_code != 0:
         return pr_code
     return _wait_for_head(branch)
@@ -628,11 +746,20 @@ def _wait_for_head(branch: str) -> int:
         return 7
     from scripts.previews import center, client
 
-    key = client.register(
-        pr["number"],
-        head,
-        os.environ.get("JARVIS_PREVIEW_AGENT", ""),
-        os.environ.get("JARVIS_PREVIEW_VIEW", "chats"),
+    try:
+        approved = _consent(branch, pr, run)
+    except ValueError as exc:
+        print(exc)
+        return 7
+    key = (
+        None
+        if approved
+        else client.register(
+            pr["number"],
+            head,
+            os.environ.get("JARVIS_PREVIEW_AGENT", ""),
+            os.environ.get("JARVIS_PREVIEW_VIEW", "chats"),
+        )
     )
     ctx = agent_done_gate.Ctx(cwd=REPO_ROOT)
     repo = agent_done_gate.repo_from_url(ctx.git_out("remote", "get-url", "origin") or "")
@@ -643,9 +770,15 @@ def _wait_for_head(branch: str) -> int:
     )
     if proof.state != "green":
         print(proof.reason)
-        if proof.state == "failed":
+        if not approved and proof.state == "failed":
             center.request(dict(action="failed", key=key))
         return 7
+    if approved:
+        print(f"Rechecking merge consent for PR #{pr['number']} at {head[:10]}.")
+        if not approve_pull_request(branch, run, resume=True):
+            return 7
+        report_gate()
+        return 0
     status = center.request(dict(action="verified", key=key))
     if status["row"]["ui"] and not status["row"]["evidence"]:
         print(
@@ -654,6 +787,13 @@ def _wait_for_head(branch: str) -> int:
         )
         if status["row"].get("ui"):
             print('Provide 2-5 local PNGs using repeated --screenshot PATH "caption".')
+        return 7
+    current = _open_pr_info(branch)
+    if not current or current.get("headRefOid") != head or current.get("number") != pr["number"]:
+        print("The PR changed during verification.")
+        return 7
+    if status["row"].get("stage") != "ready":
+        print("Review feedback or a pending action blocks handoff.")
         return 7
     print(f"Send the reviewer this link: {center.URL}/#{key}")
     if status["row"].get("photos"):
@@ -699,6 +839,18 @@ def main(argv: list[str] | None = None) -> int:
         print("Skipping checks is only supported for --no-push diagnostics.")
         return 2
     local_only = args.local or is_local_only()
+    if (args.repair is not None or args.new_review) and (
+        local_only
+        or args.approve
+        or args.resume
+        or args.no_push
+        or args.discard
+        or args.sync_main
+        or args.remote != "origin"
+        or (args.repair is not None and (args.new_review or not args.repair.strip()))
+    ):
+        print("Choose either --repair REASON or --new-review for a normal origin PR push.")
+        return 2
     if args.sync_main:
         return _handle_sync_main(args.remote, local_only=local_only)
 

@@ -100,10 +100,12 @@ corrections to the same PR and repeat the walkthrough for each new head.
 Use `--resume` after verification. Send the **personal test link** printed
 by the done gate, agent name, PR, short commit and test steps in your reply.
 Check local feedback with `python scripts/dev_preview.py <PR> --status`.
-The person tests the pinned version, confirms their test and approves the merge
-in Feature reviews. CLI `--approve` also requires recorded personal testing
-and explicit user approval of that revision. Combined previews never approve
-individual PRs. Never pass skip flags when publishing. See docs/dev-preview.md.
+A clear user instruction in chat to merge this PR counts as approval. Use
+`--approve` without requiring a personal test click. Feature reviews is optional.
+A fix request alone is not consent. After approval, fix failures on the same PR
+with `--repair "reason"` and `--resume`. Recheck every head. Never weaken tests.
+If behavior, scope, contracts, permissions or data handling change materially,
+use `--new-review` and get fresh consent. See docs/ci-pipeline.md. No skip flags.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 

@@ -44,7 +44,10 @@ The link identifies the revision. The local Code Review view opens the
 center inside the desktop app when the service is available. The reviewer
 chooses a browser or desktop test, tries the change and then confirms
 testing and separately approves
-the merge. The reserved fourth slot remains theirs until they end the test.
+the merge. Alternatively, the person can tell the agent to merge in chat.
+That instruction does not require opening the review center or recording a
+personal test. It carries across same-scope repairs as described in
+[the pipeline guide](ci-pipeline.md). The reserved fourth slot remains theirs until they end the test.
 Closing a PR requires confirmation and leaves its branch intact. Feedback
 stays local. The agent checks it using --status. Choose two to five ready
 items for a combined test against current main. Conflicts halt preparation.
