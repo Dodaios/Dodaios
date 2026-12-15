@@ -177,6 +177,9 @@ class BackendBoot:
             from loguru import logger as _boot_logger
 
             if shell_painted:
+                from dodaios.core import startup_log
+
+                startup_log.mark("window_painted")
                 _boot_logger.info("Desktop boot shell painted; heavy initialization released.")
             else:
                 _boot_logger.warning(
@@ -1136,6 +1139,9 @@ class BackendBoot:
         host_mode.enable()
         bootstrap.set_app(server.app)
         _db_mark("app_interactive")
+        from dodaios.core import startup_log
+
+        startup_log.mark("interactive")
         if _bp:
             print(
                 f"APP_INTERACTIVE_MS={(time.perf_counter() - _bp_t0) * 1000.0:.1f}",
@@ -1175,6 +1181,10 @@ class BackendBoot:
         try:
             await server.start(start_serving=False)
             _db_mark("server_start")
+            startup_log.mark("services")
+            from dodaios.core.config import DATA_DIR as _data_dir
+
+            startup_log.finish_in_background(_data_dir / "state", kind="desktop")
             # Carry on the IDE thread turns the turn host kept running.
             from dodaios.ui.web.agent_chat_routes import schedule_turn_reattach
 
