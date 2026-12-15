@@ -485,6 +485,7 @@ class BarPainter:
 
     def reset(self) -> None:
         self._cur = None
+        self._target = None
         self._last_t = None
         self._level = 0.0
         self._voice.reset()
@@ -492,13 +493,18 @@ class BarPainter:
     def _advance(self, t: float, target: tuple[float, float], level: float) -> float:
         """Ease the pill size and the level towards their targets; return the
         smoothed level. The first frame jumps straight to the target."""
+        previous, self._target = self._target, target
         if self._cur is None or self._last_t is None:
             self._cur, self._level, self._last_t = target, level, t
             return level
         dt = max(0.0, min(0.25, t - self._last_t))
         self._last_t = t
         if dt > 0.0:
-            k = 1.0 - math.exp(-dt / self.EASE_TAU_S)
+            # A settled pill may have skipped many identical frames. The new
+            # animation just started, so none of that idle time was motion.
+            opening = previous != target and previous == self._cur
+            motion_dt = min(dt, 1 / 60) if opening else dt
+            k = 1.0 - math.exp(-motion_dt / self.EASE_TAU_S)
             w = self._cur[0] + (target[0] - self._cur[0]) * k
             h = self._cur[1] + (target[1] - self._cur[1]) * k
             if abs(w - target[0]) < 0.25 and abs(h - target[1]) < 0.25:
@@ -541,7 +547,6 @@ class BarPainter:
         self._flourish = flourish
         self._grid = 1.0
         target = layout(state)
-        self._target = (target.width, target.height)
         smooth = self._advance(t, (target.width, target.height), level)
         # The voice row follows the raw level (its springs do the smoothing),
         # and hears silence whenever the look is not a voice.

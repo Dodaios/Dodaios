@@ -692,6 +692,11 @@ export function createAgentChatStore(
 
     const peer: StorePeer = {
       surface,
+      backendReady: () => {
+        // The boot server accepts and closes sockets while HTTP waits for
+        // handoff. Retry only a still-missing first frame in backoff.
+        if (!socket && cancelReconnect && get().opening) resync();
+      },
       patchRunning: patchRowRunning,
       noteRows: (rows) => {
         if (runningMismatch(rows) === "resync") resync();

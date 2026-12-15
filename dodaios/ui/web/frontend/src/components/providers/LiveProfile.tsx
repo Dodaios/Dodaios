@@ -22,6 +22,7 @@ export interface LiveProfileValue {
   subscription_voice?: string;
   subscription_backend_model?: string;
   subscription_reasoning_effort?: string;
+  subscription_speed?: "standard" | "fast";
   model: string;
   voice: string;
   backend_model: string;
@@ -40,6 +41,7 @@ export interface LiveProfileState {
   subscription?: {
     account_id: string;
     account_connected: boolean;
+    fast_status?: "confirmed" | "not_applied" | "unconfirmed";
     /** What the last call start proved: "ready", "unavailable" or "unverified". */
     voice_status: string;
     /** Why voice is unavailable: "voice_not_offered" or "access_denied". */
@@ -199,6 +201,12 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       effortAvailable &&
       (!subscription || (options.data && !options.isError && models.some((model) => model.id === backendModel))),
   );
+  const speed = value?.subscription_speed ?? "standard";
+  const fastModel = backendModel.startsWith("auto:") ? backendModel.split("+")[1] : backendModel;
+  const fastAvailable = canSave &&
+    models.some((model) => model.id === fastModel && "fast_available" in model && model.fast_available === true);
+  const fastStatus = !dirty && ready && profile.data?.subscription?.account_id === accountId
+    ? profile.data.subscription.fast_status : undefined;
   async function refresh() {
     // A settings save must not re-fetch every background query in the app.
     await Promise.all([
@@ -417,6 +425,30 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
             />
           }
         />
+        {subscription && (
+          <SettingsRow
+            title={t("live.reasoning_speed")}
+            description={options.isLoading ? t("live.loading") : fastAvailable
+              ? t("live.fast_usage") : t("live.fast_unavailable")}
+            status={speed === "fast" && fastAvailable && (
+              <span role="status">{fastStatus === "confirmed" ? t("live.fast_confirmed")
+                : fastStatus === "not_applied" ? t("live.fast_not_applied")
+                : t("live.fast_unconfirmed")}</span>
+            )}
+            control={
+              <Segmented<"standard" | "fast">
+                label={t("live.reasoning_speed")}
+                value={speed}
+                disabled={saving}
+                options={[
+                  { value: "standard", label: t("live.speed_standard") },
+                  { value: "fast", label: t("live.speed_fast"), disabled: !fastAvailable },
+                ]}
+                onChange={(subscription_speed) => choose({ subscription_speed })}
+              />
+            }
+          />
+        )}
         <SettingsRow
           title={t("live.reasoning")}
           control={

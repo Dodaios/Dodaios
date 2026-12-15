@@ -33,7 +33,7 @@ from typing import Any
 
 from PIL import Image
 
-from dodaios.ui.dodaiosbar import interaction, renderer
+from dodaios.ui.dodaiosbar import interaction, renderer, shortcut_feedback
 
 log = logging.getLogger("dodaios.ui.dodaiosbar.qt")
 
@@ -522,9 +522,17 @@ class QtJarvisBarOverlay:
         )
         self._enqueue_if_started(self._sync_visibility_ui)
 
+    _shortcut: shortcut_feedback.ShortcutHint | None = None
+
+    def note_shortcut(self, edge: str, observed: float) -> None:
+        shortcut_feedback.notify(
+            self, edge, observed, self._enqueue_if_started, self._do_show_ui
+        )
+
     def show(self, mode: str = "listen") -> None:
         if mode not in renderer.MODES:
             return
+        self._shortcut = None
         self._connect_timeline.note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
         self._desired_visible = not self._startup_gated and (
@@ -534,6 +542,7 @@ class QtJarvisBarOverlay:
         self._enqueue_if_started(self._sync_visibility_ui)
 
     def hide(self) -> None:
+        self._shortcut = None
         self._desired_visible = False
         self._enqueue_if_started(self._sync_visibility_ui)
 
@@ -820,6 +829,9 @@ class QtJarvisBarOverlay:
             # and fades), so it joins the tick key AND vetoes the idle skip.
             # Without the veto the confirmation is never seen: a settled idle
             # bar skips exactly the frames the tick would live in.
+            effective_mode, surface_mode = shortcut_feedback.frame(
+                self, effective_mode, self._sync_visibility_ui
+            )
             drop_visual = self._current_drop_visual()
             connect_look = self._connect_timeline.look(self._mode, now)
             tick_key = (
@@ -860,7 +872,7 @@ class QtJarvisBarOverlay:
                 speaker_muted=getattr(self, "_speaker_muted", False),
                 hovered_action=self._hover_action(),
                 call_ring=self._call_ring_phase(),
-                surface_mode=self._mode,
+                surface_mode=surface_mode,
                 prompt_mode=self._prompt_mode,
                 prompt_mode_paused=self._prompt_mode_paused,
                 drop_state=drop_visual,

@@ -17,6 +17,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from dodaios.core.voice_tool_context import (
+    SPOKEN_DELIVERY_FAILED_HINT,
     SPOKEN_MESSAGE_HINT,
     SPOKEN_VISUAL_HINT,
     VOICE_REF_PREFIX,
@@ -84,8 +85,10 @@ def resolve_voice_chat(
     if getattr(svc, "voice_session_continued", None):
         return None, ""
     pinned = getattr(svc, "voice_call_chat", lambda _c: None)(call_id)
-    if pinned and svc.store.get_session(pinned) is not None:
-        return svc, str(pinned)
+    if pinned:
+        pinned_session = svc.store.get_session(pinned)
+        if pinned_session is not None and getattr(pinned_session, "surface", "") == "jarvis":
+            return svc, str(pinned)
     bound = getattr(svc, "voice_chat_id", None)
     if bound:
         session = svc.store.get_session(bound)
@@ -552,11 +555,86 @@ async def resolve_linked_voice_draft(
         return False
 
 
+async def post_voice_markdown(
+    call_id: str,
+    *,
+    title: str = "",
+    markdown: str = "",
+    delivery_id: str = "",
+    service: Any | None = None,
+) -> dict[str, Any]:
+    """Deliver a Markdown message or clickable link directly into the call's active chat."""
+    body_md = str(markdown or "").strip()
+    heading = " ".join(str(title or "").split())
+    if not body_md:
+        return {
+            "ok": False,
+            "shown": False,
+            "in_chat": False,
+            "status": "invalid",
+            "error": "markdown is missing",
+            "spoken_hint": SPOKEN_DELIVERY_FAILED_HINT,
+        }
+    svc, chat_id = resolve_voice_chat(call_id, service=service)
+    if svc is None or not chat_id:
+        return {
+            "ok": False,
+            "shown": False,
+            "in_chat": False,
+            "status": "no_chat",
+            "error": "No active chat is connected to this call.",
+            "spoken_hint": SPOKEN_DELIVERY_FAILED_HINT,
+        }
+    visual = has_visual_markup(body_md)
+    card_kind = "visual" if visual else "message"
+    spoken_hint = SPOKEN_VISUAL_HINT if visual else SPOKEN_MESSAGE_HINT
+    body = f"**{heading}**\n\n{body_md}" if heading else body_md
+    claimed = False
+    if delivery_id:
+        claimed = bool(svc.store.claim_voice_turn(delivery_id, chat_id))
+        if not claimed:
+            return {
+                "ok": True,
+                "shown": True,
+                "in_chat": True,
+                "chat_id": chat_id,
+                "card_kind": card_kind,
+                "duplicate": True,
+                "spoken_hint": spoken_hint,
+            }
+    try:
+        await svc.post_notice(chat_id, {"kind": "call_message", "text": body})
+    except BaseException as exc:  # broad-except: release claim on failure or cancellation
+        if claimed:
+            svc.store.release_voice_turn(delivery_id)
+        if isinstance(exc, Exception):
+            log.warning("voice chat cards: markdown delivery to %s failed: %s", chat_id, exc)
+            return {
+                "ok": False,
+                "shown": False,
+                "in_chat": False,
+                "chat_id": chat_id,
+                "status": "delivery_failed",
+                "error": str(exc) or type(exc).__name__,
+                "spoken_hint": SPOKEN_DELIVERY_FAILED_HINT,
+            }
+        raise
+    return {
+        "ok": True,
+        "shown": True,
+        "in_chat": True,
+        "chat_id": chat_id,
+        "card_kind": card_kind,
+        "spoken_hint": spoken_hint,
+    }
+
+
 def register_handlers() -> None:
-    """Wire voice Connect/Draft card handlers into ``dodaios.core.voice_tool_context``."""
+    """Wire voice Connect/Draft/Markdown chat handlers into ``dodaios.core.voice_tool_context``."""
     register_voice_card_handlers(
         connect=post_voice_connect_card,
         draft=post_voice_draft_card,
+        markdown=post_voice_markdown,
     )
 
 
@@ -564,6 +642,7 @@ register_handlers()
 
 
 __all__ = [
+    "SPOKEN_DELIVERY_FAILED_HINT",
     "SPOKEN_MESSAGE_HINT",
     "SPOKEN_VISUAL_HINT",
     "VOICE_CARD_TURN_PREFIX",
@@ -580,6 +659,7 @@ __all__ = [
     "parse_draft_payload",
     "post_voice_connect_card",
     "post_voice_draft_card",
+    "post_voice_markdown",
     "register_handlers",
     "resolve_linked_voice_draft",
     "resolve_voice_call_id",

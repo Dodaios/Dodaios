@@ -22,6 +22,7 @@ export interface ComposerDraft {
 }
 
 export interface ComposerChipFieldHandle {
+  readonly scrollElement: HTMLDivElement | null;
   insertChip: (row: ToolChoice) => void;
   insertText: (text: string) => void;
   hydrate: (text: string, choices?: ToolChoice[]) => void;
@@ -224,11 +225,20 @@ export const ComposerChipField = forwardRef<
     onPasteFiles?: (event: ClipboardEvent<HTMLElement>) => void;
     /** Which stretches of the text are words the seat acts on; drawn in the command colour. */
     tokenSpans?: (text: string) => TokenSpan[];
+    /**
+     * A next message the agent proposes: drawn greyed while the box is empty,
+     * with `suggestionHint` (the key to press) behind it. Right Arrow writes it
+     * into the box as if typed; it is never sent by itself.
+     */
+    suggestion?: string;
+    suggestionHint?: string;
     className?: string;
   }
 >(function ComposerChipField(
   {
     placeholder,
+    suggestion,
+    suggestionHint,
     disabled,
     autoFocus,
     onSubmit,
@@ -246,6 +256,18 @@ export const ComposerChipField = forwardRef<
   onDraftChangeRef.current = onDraftChange;
   const tokenSpansRef = useRef(tokenSpans);
   tokenSpansRef.current = tokenSpans;
+  const suggestionRef = useRef(suggestion);
+  suggestionRef.current = suggestion;
+
+  /**
+   * A browser leaves one `<br>` behind when the last character is deleted. The
+   * greyed suggestion is drawn only in a box with nothing in it, so that
+   * leftover goes: deleting what was typed brings the suggestion back.
+   */
+  const dropLeftoverBreak = (root: HTMLElement) => {
+    if (!suggestionRef.current) return;
+    if (root.childNodes.length === 1 && root.firstChild?.nodeName === "BR") root.innerHTML = "";
+  };
 
   const rememberRange = (root: HTMLElement) => {
     const range = liveRange(root);
@@ -291,6 +313,7 @@ export const ComposerChipField = forwardRef<
   };
 
   useImperativeHandle(ref, () => ({
+    get scrollElement() { return elRef.current; },
     insertChip(row) {
       // A connector is a per-message selection, not a repeatable word. The
       // Add menu may be reopened after the field has emitted its draft, so
@@ -386,11 +409,35 @@ export const ComposerChipField = forwardRef<
     return () => root.ownerDocument.removeEventListener("selectionchange", onSel);
   }, []);
 
-  function onInput(_ev: FormEvent<HTMLDivElement>) {
+  function onInput(ev: FormEvent<HTMLDivElement>) {
+    dropLeftoverBreak(ev.currentTarget);
     emit();
   }
 
+  // A suggestion that arrives while the box holds only that leftover break.
+  useEffect(() => {
+    if (elRef.current) dropLeftoverBreak(elRef.current);
+  }, [suggestion]);
+
+  /** Right Arrow in the empty box takes the suggestion: typed in, not sent. */
+  function acceptSuggestion(ev: KeyboardEvent<HTMLDivElement>): boolean {
+    const root = elRef.current;
+    if (!root || !suggestion || ev.key !== "ArrowRight") return false;
+    if (ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey || ev.nativeEvent.isComposing) return false;
+    const draft = serialize(root);
+    if (draft.text !== "" || draft.choices.length > 0) return false;
+    ev.preventDefault();
+    hydrateRoot(root, suggestion);
+    savedRange.current = rangeAtEnd(root).cloneRange();
+    const sel = root.ownerDocument.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(savedRange.current);
+    emit();
+    return true;
+  }
+
   function onKeyDown(ev: KeyboardEvent<HTMLDivElement>) {
+    if (acceptSuggestion(ev)) return;
     if (onKeyDownProp?.(ev)) return;
     if (ev.defaultPrevented) return;
     if (ev.key === "Enter" && !ev.shiftKey) {
@@ -413,10 +460,12 @@ export const ComposerChipField = forwardRef<
       ref={elRef}
       role="textbox"
       aria-multiline="true"
-      aria-placeholder={placeholder}
+      aria-placeholder={suggestion ? `${suggestion} (${suggestionHint ?? "→"})` : placeholder}
       aria-disabled={disabled || undefined}
       contentEditable={!disabled}
       data-placeholder={placeholder}
+      data-suggestion={suggestion || undefined}
+      data-suggestion-hint={suggestion ? (suggestionHint ?? "→") : undefined}
       data-testid="composer-chip-field"
       data-jarvis-chat-input=""
       suppressContentEditableWarning

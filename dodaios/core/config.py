@@ -3270,6 +3270,16 @@ def load_config(config_file: Path | None = None, profile: str | None = None) -> 
             return cached_cfg
 
     data: dict[str, Any] = _load_toml(config_file) if cfg_id is not None else {}
+    # Newer Live builds persist a voice model that this transport cannot select.
+    # Ignore only those saved choices on downgrade. Keep the file intact for
+    # upgrades and let a schema that supports selection validate its own field.
+    live = data.get("live")
+    if (
+        isinstance(live, dict)
+        and "subscription_model" not in LiveConfig.model_fields
+        and live.get("subscription_model") in ("gpt-live-1-codex", "gpt-live-1.1-codex")
+    ):
+        del live["subscription_model"]
     resolved = profile or env_profile or data.get("profile", {}).get("name")
     prof_path: Path | None = None
     prof_id: tuple[int, int] | None = None

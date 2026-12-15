@@ -9,7 +9,7 @@ vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
   fetchIdeProjects,
 }));
 
-import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
+import { readProjectFeed, useIdeProjectsFeed } from "./useIdeProjectsFeed";
 
 function Feed() {
   useIdeProjectsFeed();
@@ -25,13 +25,27 @@ const settle = () => act(async () => { await Promise.resolve(); await Promise.re
 beforeEach(() => {
   vi.useFakeTimers();
   fetchIdeProjects.mockReset().mockResolvedValue(listing("App"));
-  useIdeProjectsStore.setState({ projects: [], activeWorkspaceId: null, viewLive: false, refreshRequest: null });
+  useIdeProjectsStore.setState({ projects: [], loaded: false, activeWorkspaceId: null, viewLive: false, refreshRequest: null });
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it("hands the first in-flight read to the coding view without reusing it for an explicit refresh", async () => {
+  let release!: (value: ReturnType<typeof listing>) => void;
+  fetchIdeProjects.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+  render(<Feed />);
+  const pending = readProjectFeed();
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(1);
+  act(() => useIdeProjectsStore.getState().requestRefresh());
+  await settle();
+  expect(fetchIdeProjects).toHaveBeenCalledTimes(2);
+  release(listing("Stale"));
+  await pending;
+  expect(useIdeProjectsStore.getState().projects[0].name).toBe("App");
 });
 
 it("reads the projects for the sidebar while no coding view is on screen, and keeps them fresh", async () => {

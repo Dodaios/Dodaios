@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
+import { ThreadPromptRail } from "./ThreadPromptRail";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
@@ -601,7 +602,7 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
     || splitFileLinks(body).some((part) => "path" in part)
     || /\]\(https:\/\/github\.com\/[^)\s]+\/pull\/[1-9]\d*\)/.test(body);
   const menuRef = useMessageMenu(item.text);
-  return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
+  return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message" data-prompt-id={item.id}>
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
       <Bot aria-hidden className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{t("society.chat.coding_thread_author").replace("{0}", item.author.name)}</span>
@@ -1170,16 +1171,24 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
-  const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
-  const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
-    items: useMemo(() => filterThreadTimelineItems(items), [items]),
+  const timelineItems = useMemo(() => filterThreadTimelineItems(items), [items]);
+  const lastUserItemId = useMemo(() => {
+    for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
+      const entry = timelineItems[index];
+      if (entry.type === "user" && entry.origin !== "background") return entry.id;
+    }
+    return null;
+  }, [timelineItems]);
+  const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
+    items: timelineItems,
     sessionId,
     scroller,
     pinned,
     bottomInset,
     lead,
-    onResetAway: resetAway,
+    onAwayChange: setAway,
+    lastUserItemId,
   });
 
   const itemsRef = useRef(items);
@@ -1198,15 +1207,11 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     [folder],
   );
 
+  const scrollNewestLabel = t("ide_threads.scroll_newest");
+
   return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
-      onScroll={(event) => {
-        const box = event.currentTarget;
-        const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
-        pinned.current = atBottom;
-        setAway(!atBottom);
-        if (hiddenCount > 0 && box.scrollTop < 240) expandEarlier();
-      }}
+      onScroll={handleScroll}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
       style={rightInset ? { paddingRight: rightInset } : undefined}
@@ -1217,24 +1222,25 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
         <ThreadTimelineShowEarlier hiddenCount={hiddenCount} onExpand={expandEarlier} />
         <ThreadSessionId.Provider value={sessionId}>
           {shown.map((item, index) => (
-            index < deferThreshold ? (
-              <div key={item.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_140px]">
-                <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
-              </div>
-            ) : (
-              <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
-            )
+            <div
+              key={item.id}
+              data-timeline-item-id={item.id}
+              className={index < deferThreshold ? "[content-visibility:auto] [contain-intrinsic-size:auto_140px]" : undefined}
+            >
+              <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+            </div>
           ))}
         </ThreadSessionId.Provider>
       </div>
     </div>
+    <ThreadPromptRail items={timelineItems} shown={shown} scroller={scroller} pinned={pinned} revealIndex={revealIndex} />
     <SelectionActionBar containerRef={scroller} onQuote={onQuote} onAskSideChat={onAskSideChat} />
-    {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
-      onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
+    {away && <button type="button" data-testid="thread-scroll-end" aria-label={scrollNewestLabel} title={scrollNewestLabel}
+      onClick={jumpToEnd}
       // Centred under the conversation, which the overview card may have moved over.
       style={{ bottom: bottomInset + 12, left: rightInset ? `calc(50% - ${rightInset / 2}px)` : undefined }}
-      className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <ArrowDown className="h-4 w-4" />
+      className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-float transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
+      <ArrowDown aria-hidden className="h-4 w-4" />
     </button>}
   </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });

@@ -169,13 +169,16 @@ export type DictationLanguage = "auto" | "de" | "en" | "es" | "pt";
 export interface DictationStatus {
   available: boolean;
   active: boolean;
+  /** Older servers report only active, including time spent transcribing. */
+  capture_phase?: "idle" | "starting" | "recording" | "transcribing";
   reason: string;
   hotkey: string;
   /** Hands-free (press once to start, again to stop) combo, "" when unbound. */
   hotkey_toggle?: string;
   mode: string;
   target: string;
-  insertion: {
+  /** Absent from the quick capture snapshot. */
+  insertion?: {
     can_insert: boolean;
     reason: string;
     detail: string;
