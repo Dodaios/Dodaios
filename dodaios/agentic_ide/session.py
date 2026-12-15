@@ -62,6 +62,7 @@ PATH. Other batch shims use a one-shot ``cmd /c`` (so rule 1 above still holds).
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import math
 import os
@@ -491,6 +492,11 @@ COLD_START_LIMIT = max(2, (os.cpu_count() or 4) // 4)
 # from holding everyone else's slot.
 COLD_START_SETTLE_S = 1.2
 COLD_START_HOLD_MAX_S = 15.0
+
+# How long after a workspace opens its codebase index starts building. Past the
+# first paint and the first wave of agent starts, which a walk competing for the
+# interpreter lock slowed several-fold (see ``Registry._open_locked``).
+FILE_INDEX_AFTER_OPEN_S = 2.0
 
 # How long the other panes of one login wait while the first one renews it.
 #
@@ -957,6 +963,39 @@ def remote_agent_argv(agent: str) -> tuple[str, ...] | None:
     return (name, *spec.launch_args)
 
 
+#: Where a coding CLI was last FOUND on PATH: (agent, binary, PATH, which) ->
+#: (monotonic time, path). Opening a workspace asks for every pane's CLI twice —
+#: once to check it, once to start it — and each answer walked the whole PATH,
+#: on Windows every folder times every PATHEXT suffix, on the event loop.
+#: Only hits are kept, and briefly: a CLI installed a moment ago is found at
+#: once, and one removed since is noticed by the check on reuse.
+_FOUND_BINARIES: dict[tuple[str, str, str, int], tuple[float, str]] = {}
+_FOUND_BINARY_TTL_S = 10.0
+
+
+def _binary_key(agent: str, binary: str) -> tuple[str, str, str, int]:
+    # ``shutil.which`` itself is in the key so a replaced lookup (a test's
+    # stand-in) never reads an answer the real one gave.
+    return (agent, binary, os.environ.get("PATH", ""), id(shutil.which))
+
+
+def _found_binary(agent: str, binary: str) -> str | None:
+    """The path ``agent`` was found at moments ago, if it is still there."""
+    hit = _FOUND_BINARIES.get(_binary_key(agent, binary))
+    if hit is None or time.monotonic() - hit[0] > _FOUND_BINARY_TTL_S:
+        return None
+    try:
+        return hit[1] if os.path.isfile(hit[1]) else None
+    except OSError:  # unreadable now: look it up again like a miss
+        return None
+
+
+def _remember_binary(agent: str, binary: str, exe: str) -> None:
+    if len(_FOUND_BINARIES) >= 64:
+        _FOUND_BINARIES.clear()
+    _FOUND_BINARIES[_binary_key(agent, binary)] = (time.monotonic(), exe)
+
+
 def agent_argv(agent: str) -> tuple[str, ...] | None:
     """argv that runs ``agent`` as the PTY's own process, or None if missing.
 
@@ -971,23 +1010,26 @@ def agent_argv(agent: str) -> tuple[str, ...] | None:
     if not spec.is_coding_agent:
         return workspace_agents.plain_terminal_argv()
     binary = spec.executable or spec.launch_command or spec.name
-    try:
-        from dodaios.core.path_augment import ensure_cli_paths
+    exe = _found_binary(agent, binary)
+    if exe is None:
+        try:
+            from dodaios.core.path_augment import ensure_cli_paths
 
-        ensure_cli_paths()
-    except Exception:  # noqa: BLE001, S110 - PATH augmentation is best-effort
-        pass
-    if agent == "cursor":
-        from dodaios.workspace.cursor_cli import resolve_cursor_binary
+            ensure_cli_paths()
+        except Exception:  # noqa: BLE001, S110 - PATH augmentation is best-effort
+            pass
+        if agent == "cursor":
+            from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
-        exe = resolve_cursor_binary()
-    else:
-        exe = shutil.which(binary)
-    if exe is None and agent != "cursor":
-        for alias in spec.binary_aliases:
-            exe = shutil.which(alias)
+            exe = resolve_cursor_binary()
+        else:
+            exe = shutil.which(binary)
+            for alias in spec.binary_aliases:
+                if exe is not None:
+                    break
+                exe = shutil.which(alias)
             if exe is not None:
-                break
+                _remember_binary(agent, binary, exe)
     if exe is None:
         return None
     if spec.shell_launch:
@@ -1746,10 +1788,27 @@ class Session:
     # double-submit) recognises what is already on screen instead of opening a
     # second copy of it with every call-sign renamed around the collision.
     restored_from: str = ""
-    # Folder trust for a REOPENED workspace, still being seeded after the
-    # reopen answered (see ``Registry._open_locked``). No agent of this
-    # workspace starts before it is done; None when nothing is pending.
-    trust_seed: asyncio.Task[None] | None = None
+    # The folder's trust pre-seed (see ``Registry._open_locked``): the job, and
+    # its run once begun. It is written while the grid is being drawn, and an
+    # agent starting here waits for it first.
+    trust_job: Callable[[], Coroutine[Any, Any, None]] | None = None
+    trusting: asyncio.Task[None] | None = None
+
+    def begin_trust(self) -> asyncio.Task[None] | None:
+        """Start the trust pre-seed unless it already runs; its task, if any."""
+        if self.trusting is None and self.trust_job is not None:
+            self.trusting = asyncio.create_task(self.trust_job(), name=f"ide-trust-{self.id}")
+        return self.trusting
+
+    async def until_trusted(self) -> None:
+        """Wait for the trust pre-seed, starting it if nobody has yet.
+
+        Shielded: a viewer that gives up waiting must not cancel the seeding
+        for the panes behind it.
+        """
+        task = self.begin_trust()
+        if task is not None and not task.done():
+            await asyncio.shield(task)
 
     def find(self, wanted: str) -> Terminal | None:
         """Terminal by call-sign, key, or a spoken phrase containing one.
@@ -2238,6 +2297,8 @@ class Registry:
         # rewrite the same config file eight times — and that file grows to tens
         # of kilobytes on a heavy user (see dodaios.workspace.trust).
         self._pre_trusted: set[tuple[str, str]] = set()
+        # One open's trust pre-seed at a time — see `_trust_folder`.
+        self._trust_lock = asyncio.Lock()
         # One async gate per redirected account. Waiting here consumes no
         # default-executor thread; only the task that owns the gate enters the
         # synchronous setup lock in ``_prepare_spawn``. This prevents a restore
@@ -2305,17 +2366,10 @@ class Registry:
         # A restore-point write is already scheduled and has not read the
         # state yet, so a second reopen in the same instant rides along.
         self._persist_queued = False
-        # (folder, agent) pairs whose machine-wide trust was seeded by a reopen
-        # in this process. Reopening the same folder again then skips parsing a
-        # CLI config that runs to megabytes on a long-lived install.
-        self._restore_trusted: set[tuple[str, str]] = set()
-        # One reopen trust seed at a time. Restoring six workspaces at boot
-        # otherwise parsed the same multi-megabyte config six times at once:
-        # six copies of it in memory, and the parser holds the GIL, so the
-        # event loop stood still for all of them together. Created on first
-        # use, like ``_cold_start``, because a gate belongs to the loop it is
-        # first waited on.
-        self._restore_trust_lock: asyncio.Lock | None = None
+        # (folder, agent) pairs whose machine-wide trust was seeded in this
+        # process (``_trust_folder``). Opening the same folder again then skips
+        # parsing a CLI config that runs to megabytes on a long-lived install.
+        self._trusted_folders: set[tuple[str, str]] = set()
         # Task clocks of re-joined agents being read from their histories
         # after a reopen (``_recover_clock_later``), two at a time.
         self._clock_reads: asyncio.Semaphore | None = None
@@ -3116,11 +3170,18 @@ class Registry:
         name: str | None = None,
         computer_id: str | None = None,
         on_placed: PlacementListener | None = None,
+        later: Callable[..., None] | None = None,
     ) -> Session:
         """Open ``folder`` as a NEW workspace with one terminal per request entry.
 
         ``requested`` entries look like ``{"agent": "claude", "name": "Mika"}``;
         the name is optional and filled from the call-sign pool.
+
+        ``later(func, *args)`` takes what opening still owes once the caller
+        has answered: the folder's trust pre-seed and the resume point (see
+        ``_open_locked``). A route passes its after-the-response queue, so the
+        window that asked draws its grid while that work runs. Without it, both
+        are under way or done when this returns, as they always were.
 
         Opening ADDS a workspace and brings it to the front; whatever was open
         stays open with its agents running. The same folder may be opened more
@@ -3178,21 +3239,24 @@ class Registry:
                 ):
                     raise SessionError("The workspace folder must belong to its project.")
 
-            unknown = {
-                str(r.get("agent")) for r in requested if not is_runnable(str(r.get("agent")))
-            }
+            # Each CLI once, not once per pane: finding one walks the whole PATH
+            # (every folder times every PATHEXT suffix on Windows), and a grid
+            # of 16 panes of two CLIs asked the same two questions 16 times.
+            agents = sorted({str(r.get("agent")) for r in requested})
+            unknown = [agent for agent in agents if not is_runnable(agent)]
             if unknown:
-                raise SessionError(f"Unknown agent(s): {', '.join(sorted(unknown))}")
+                raise SessionError(f"Unknown agent(s): {', '.join(unknown)}")
 
             # A workspace that runs on a computer needs its CLIs THERE, not
             # here — they are checked on the server before anything is copied.
             launcher = remote_agent_argv if computer_id else agent_argv
-            missing = sorted(
-                {str(r.get("agent")) for r in requested if launcher(str(r.get("agent"))) is None}
-            )
+            missing = [agent for agent in agents if launcher(agent) is None]
             if missing:
                 raise SessionError(" ".join(_unavailable(m) for m in missing))
             placing = self._placing_note(computer_id) if computer_id else ""
+            # The seat each distinct pick lands on, asked once: every answer
+            # reads the account store, and the panes of one CLI ask alike.
+            seats: dict[tuple[str, str | None], str | None] = {}
 
             # Call-signs count from T1 WITHIN this workspace, and every
             # workspace counts from T1 again. That is the whole promise of a
@@ -3211,7 +3275,10 @@ class Registry:
                 terminal_name = _unique_name(wanted, used)
                 used.add(normalize(terminal_name))
                 requested_account = _requested_account(entry)
-                resolved_account = resolve_account(agent, requested_account)
+                seat = (agent, requested_account)
+                if seat not in seats:
+                    seats[seat] = resolve_account(agent, requested_account)
+                resolved_account = seats[seat]
                 terminals.append(
                     Terminal(
                         key=normalize(terminal_name) or f"t{index}",
@@ -3251,6 +3318,7 @@ class Registry:
                 name=name,
                 project_id=project_id,
                 grid=True,
+                later=later,
             )
             logger.info(
                 "Agentic IDE session started: {} terminals in {}",
@@ -3314,7 +3382,7 @@ class Registry:
         workspace_id: str | None = None,
         project_id: str | None = None,
         grid: bool = False,
-        reopening: bool = False,
+        later: Callable[..., None] | None = None,
     ) -> Session:
         """Turn a prepared list of panes into a NEW open workspace, at the front.
 
@@ -3324,25 +3392,10 @@ class Registry:
         workspace can never quietly differ from a freshly opened one. Both
         callers hold ``self._lock``.
 
-        ``reopening`` answers before the two slow steps instead of after them.
-        Its panes start nothing until they connect, so the trust seed only has
-        to land before the first agent starts (``_attach_locked`` waits for
-        it), and the caller writes the restore point once, after answering
-        (``_persist_soon``). Both used to be waited on here: the trust seed
-        parses the CLI's whole config, which runs to megabytes on a long-lived
-        install, and the restore point was written twice per reopen.
+        With ``later`` (see ``start``) the trust pre-seed and the resume point
+        are handed to it instead of being begun here.
         """
         profile = await asyncio.to_thread(probe_project, root)
-
-        # Pre-seed agent trust for this folder so no terminal stops on a
-        # "do you trust this directory?" dialog the user cannot see coming.
-        if not reopening:
-            try:
-                from dodaios.workspace.trust import ensure_trusted
-
-                await asyncio.to_thread(ensure_trusted, root, sorted({t.agent for t in terminals}))
-            except Exception as exc:  # noqa: BLE001 - trust is a convenience
-                logger.warning("Agentic IDE: pre-trust failed: {}", exc)
 
         session = Session(
             id=workspace_id or f"ide_{uuid4().hex[:12]}",
@@ -3363,19 +3416,30 @@ class Registry:
             self._row_major_grid(session)
         self._sessions[session.id] = session
         self._focus_locked(session)
-        if reopening:
-            self._seed_trust_after_reopen(session, root, sorted({t.agent for t in terminals}))
-        # Start indexing the codebase NOW, in a background thread, so the
-        # first spoken instruction can already point the agent at real files
-        # (@path). Deliberately fire-and-forget: nothing waits for it, and a
-        # workspace whose walk is still running just gets a prompt without
-        # file references (AP-26 — no heavy work on an interactive path).
-        try:
-            from . import file_index
-
-            file_index.prime_index(str(root))
-        except Exception as exc:  # noqa: BLE001 - the index is a convenience
-            logger.warning("Agentic IDE: file index not primed: {}", exc)
+        # Pre-seed agent trust for this folder so no terminal stops on a
+        # "do you trust this directory?" dialog the user cannot see coming.
+        # Only an agent's START reads that answer, so it is written while the
+        # grid is being drawn and every spawn waits for it (`_attach_locked`).
+        # Awaited here it held the new workspace back by a parse of each CLI's
+        # whole config: 12 ms for a 2.7 MB file that already trusted the folder,
+        # 52 ms to add a new worktree to it, and that file only grows.
+        session.trust_job = functools.partial(
+            self._trust_folder, root, sorted({t.agent for t in terminals})
+        )
+        if later is None:
+            session.begin_trust()
+        # Index the codebase for @path suggestions once the grid is drawn and
+        # its first agents are starting, not before. The walk is a Python loop
+        # over every file (365 ms for 20 000 files) that holds the interpreter
+        # lock against the event loop: started here, it doubled the answer to a
+        # 16-pane workspace on a new worktree and moved its first agent's start
+        # from 0.14 s to 0.8 s. A spoken instruction comes later than this, and
+        # a look-up that needs the index sooner primes it itself
+        # (`briefs.repo_facts`). Still fire-and-forget: a workspace whose walk
+        # is unfinished gets a prompt without file references (AP-26).
+        asyncio.get_running_loop().call_later(
+            FILE_INDEX_AFTER_OPEN_S, self._prime_file_index, session.id, str(root)
+        )
         # Start watching the panes for the moment they stop working. Here rather
         # than at boot (AP-26): an install whose user never opens the IDE never
         # runs the sweep at all, and the sweep finishes by itself once the last
@@ -3392,49 +3456,64 @@ class Registry:
             seat_switch.start(self)
         except Exception as exc:  # noqa: BLE001 - switching seats is additive
             logger.warning("Agentic IDE: seat watch not started: {}", exc)
-        if not reopening:
+        if later is None:
             await self._persist()
+        else:
+            # Awaited here, both stood in front of the answer, and both are
+            # interpreter-bound (parsing a CLI config of megabytes, snapshotting
+            # every open workspace), so even begun beside it they slowed it
+            # down. Begun right after it, they overlap with the window drawing
+            # the grid; a pane that attaches sooner begins the seeding itself
+            # (`Session.until_trusted`).
+            later(self._after_open, session)
         return session
 
-    def _seed_trust_after_reopen(self, session: Session, root: Path, agents: list[str]) -> None:
-        """Seed folder trust for a reopened workspace without making it wait.
+    async def _after_open(self, session: Session) -> None:
+        """What opening ``session`` still owed when its caller answered.
 
-        The folder was trusted when the workspace was first opened, so this
-        is nearly always a no-op — one that still parses the CLI's config from
-        disk, and a long-lived one runs to megabytes. A reopen therefore
-        answers first and seeds here; ``_attach_locked`` holds a starting
-        agent until it is done, so no pane can open on the dialog or race its
-        CLI for the same config file. Once per folder and CLI per process, the
-        policy ``_pre_trust`` already applies to added accounts.
+        The trust first and alone: the panes' starts wait for it, nothing waits
+        for the resume point, and side by side they slowed each other down.
+        """
+        await session.until_trusted()
+        await self._persist()
+
+    async def _trust_folder(self, root: Path, agents: list[str]) -> None:
+        """Mark ``root`` trusted for ``agents`` in each CLI's own config.
+
+        One workspace's seeding at a time. It runs after its workspace opened
+        now, so two opens close together (a restore brings several back) would
+        otherwise read and rewrite the same config file side by side, and one
+        folder would lose its entry. An async lock, so a waiter holds no worker
+        thread the panes' own start-up needs.
         """
         folder = os.path.normcase(str(root))
-        wanted = [agent for agent in agents if (folder, agent) not in self._restore_trusted]
-        if not wanted:
-            return
-        if self._restore_trust_lock is None:
-            self._restore_trust_lock = asyncio.Lock()
-        gate = self._restore_trust_lock
+        async with self._trust_lock:
+            # Once per folder and CLI per process: reopening a folder trusted
+            # earlier would otherwise parse a CLI config of megabytes again.
+            pending = [agent for agent in agents if (folder, agent) not in self._trusted_folders]
+            if not pending:
+                return
+            try:
+                from dodaios.workspace.trust import ensure_trusted
 
-        async def _seed() -> None:
-            async with gate:
-                # Another reopen of this folder may have seeded it meanwhile.
-                pending = [a for a in wanted if (folder, a) not in self._restore_trusted]
-                if not pending:
-                    return
-                try:
-                    from dodaios.workspace.trust import ensure_trusted
-
-                    results = await asyncio.to_thread(ensure_trusted, root, pending)
-                except Exception as exc:  # noqa: BLE001 - trust is a convenience
-                    logger.warning("Agentic IDE: pre-trust failed: {}", exc)
-                    return
-                # Only what really landed: a seed that failed is tried again
-                # by the next reopen rather than remembered as done.
-                self._restore_trusted.update(
-                    (folder, result.agent) for result in results if result.ok
+                results = await asyncio.to_thread(ensure_trusted, root, pending)
+                # Only what really landed: a failed seed is tried again next time.
+                self._trusted_folders.update(
+                    (folder, result.agent) for result in results or () if result.ok
                 )
+            except Exception as exc:  # noqa: BLE001 - trust is a convenience
+                logger.warning("Agentic IDE: pre-trust failed: {}", exc)
 
-        session.trust_seed = self._after_reopen(_seed(), f"ide-trust-{session.id}")
+    def _prime_file_index(self, workspace_id: str, root: str) -> None:
+        """Start the workspace's file index, unless it closed again meanwhile."""
+        if workspace_id not in self._sessions:
+            return
+        try:
+            from . import file_index
+
+            file_index.prime_index(root)
+        except Exception as exc:  # noqa: BLE001 - the index is a convenience
+            logger.warning("Agentic IDE: file index not primed: {}", exc)
 
     def _persist_soon(self) -> None:
         """Write the restore point right after a reopen has answered.
@@ -3609,7 +3688,7 @@ class Registry:
         Answers as soon as the panes exist. Nothing here starts an agent, so
         the work that used to stand between the click and the grid — two
         restore-point writes and the folder's trust seed — happens after the
-        answer (see ``_open_locked``'s ``reopening``).
+        answer (see ``_open_locked``: the trust job and ``_persist_soon``).
         """
         async with self._lock:
             existing = self.get(workspace_id)
@@ -3761,7 +3840,6 @@ class Registry:
             name=space.name or None,
             workspace_id=space.session_id or None,
             project_id=space.project_id or library.project_id_for(space.folder),
-            reopening=True,
         )
         # Which record this came back from, so a second restore of the same file
         # recognises it rather than opening a duplicate.
@@ -5063,6 +5141,10 @@ class Registry:
             for viewer in _exit_viewers(term):
                 await viewer(code)
 
+        if not term.computer_id:
+            # The CLI reads the folder's trust once, as it starts; the workspace
+            # writes it while the grid is drawn (`_open_locked`).
+            await session.until_trusted()
         # BEFORE the slot, not inside it — and that ordering is the whole point.
         #
         # Off the event loop either way: getting the pane's account ready is
@@ -5155,15 +5237,6 @@ class Registry:
             "RESUMED" if term.resumed else "fresh",
             " ".join(argv),
         )
-        # A reopened workspace seeds its folder's trust after answering
-        # (``_seed_trust_after_reopen``). The CLI must not start before that
-        # landed: it would open on the trust dialog, and it rewrites the same
-        # config file at startup. Done by the time a pane connects, nearly always.
-        seed = session.trust_seed
-        if seed is not None and not seed.done():
-            # ``wait``, not ``await``: the seed is shared by every pane of the
-            # workspace, so one viewer giving up must not cancel it for the rest.
-            await asyncio.wait({seed})
         # First of all the gates: a pane waiting for another pane to renew their
         # shared login must hold none of the slots below while it waits.
         login_renewal = await self._login_renewal_turn(term)

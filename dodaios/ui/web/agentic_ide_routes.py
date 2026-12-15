@@ -3238,7 +3238,12 @@ _NOT_AN_APP_ACTION = {"x-jarvis-exclude": True, "x-jarvis-instead": _NEW_CODING_
     summary="Open an Agentic-IDE workspace",
     openapi_extra=_NOT_AN_APP_ACTION,
 )
-async def start_session(request: Request, req: StartSessionRequest) -> dict:
+async def start_session(
+    request: Request,
+    req: StartSessionRequest,
+    # Annotated as the bare class: FastAPI injects nothing for an Optional.
+    after_answer: BackgroundTasks = None,  # type: ignore[assignment]
+) -> dict:
     """Open ``folder`` as another workspace, with one terminal per request entry.
 
     Whatever is already open STAYS open with its agents running — this adds a
@@ -3249,6 +3254,11 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
     rather than inside ``Registry.start``. Internal callers (especially unit
     tests using temporary directories) therefore cannot pollute the user's real
     history with folders the user never selected.
+
+    The answer is what the asking window draws its grid from, so nothing else
+    is in front of it: the history write and the announcement to the other
+    windows run once it has been sent (``after_answer``). A direct caller with
+    no response to send first gets them in line, as before.
     """
     try:
         # With a computer, the panes are created gated and set up THERE after
@@ -3263,12 +3273,43 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
             name=req.name,
             computer_id=req.computer_id or None,
             on_placed=ide_placement.placement_listener(request) if req.computer_id else None,
+            # The folder's trust pre-seed and the resume point run once this
+            # has answered; every pane's start still waits for the trust.
+            later=after_answer.add_task if after_answer is not None else None,
         )
     except PlacementError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except SessionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # Every other window has to hear this. One of them may be showing the grid
+    # of a workspace this one just replaced at the front, and a grid nobody
+    # corrects is a grid whose panes attach to the wrong workspace. Only THEY
+    # need it — this window gets the state below — so it goes out after the
+    # answer: delivering it waits on every bus subscriber, each window's socket
+    # among them.
+    if after_answer is None:
+        await _announce_workspace(request, session, "opened")
+        await _remember_recent_folder(session)
+    else:
+        after_answer.add_task(_announce_workspace, request, session, "opened")
+        after_answer.add_task(_remember_recent_folder, session)
+    state = get_registry().state()
+    # The new workspace is at the front, so the state already carries it in
+    # full. Building it a second time for ``session`` walked every pane again
+    # (account labels, recaps, scrollback) on the way to the first paint.
+    front = state.get("session")
+    notices = [t.notice for t in session.terminals if t.notice]
+    return {
+        "ok": True,
+        "session": front if front and front.get("id") == session.id else session.to_dict(),
+        "message": notices[0] if notices else "",
+        "state": state,
+    }
+
+
+async def _remember_recent_folder(session: Any) -> None:
+    """Put the folder a workspace was just opened on at the top of the history."""
     split: dict[str, int] = {}
     for terminal in session.terminals:
         split[terminal.agent] = split.get(terminal.agent, 0) + 1
@@ -3281,17 +3322,6 @@ async def start_session(request: Request, req: StartSessionRequest) -> dict:
         )
     except Exception:  # noqa: BLE001 - history must never block opening a folder
         log.warning("Agentic IDE recent-folder history was not updated", exc_info=True)
-    # Every other window has to hear this. One of them may be showing the grid
-    # of a workspace this one just replaced at the front, and a grid nobody
-    # corrects is a grid whose panes attach to the wrong workspace.
-    await _announce_workspace(request, session, "opened")
-    notices = [t.notice for t in session.terminals if t.notice]
-    return {
-        "ok": True,
-        "session": session.to_dict(),
-        "message": notices[0] if notices else "",
-        "state": get_registry().state(),
-    }
 
 
 @router.delete(

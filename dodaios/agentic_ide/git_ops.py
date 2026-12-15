@@ -292,12 +292,48 @@ def _common_dir(folder: Path) -> Path | None:
     return Path(text) if result.returncode == 0 and text else None
 
 
+def _common_dir_on_disk(folder: Path) -> Path | None:
+    """The shared git dir of a checkout ROOT, read from the files git wrote there.
+
+    Asking ``rev-parse`` costs a process start per folder, tens of milliseconds
+    on Windows, and opening a workspace on a fresh worktree asked twice before
+    its grid could be drawn. Only the two layouts git itself writes are read: a
+    ``.git`` directory (a main checkout), or a ``.git`` file naming the
+    checkout's own git dir, whose ``commondir`` names the shared one (a linked
+    worktree; without it, as for a submodule, that dir is the shared one). A
+    subfolder of a checkout, or anything else, answers None and git is asked.
+    """
+    dot_git = folder / ".git"
+    try:
+        if dot_git.is_dir():
+            common = dot_git
+        elif dot_git.is_file():
+            pointer = dot_git.read_text(encoding="utf-8").strip()
+            if not pointer.startswith("gitdir:"):
+                return None
+            # An absolute target replaces ``folder`` in the join.
+            common = folder / pointer[len("gitdir:") :].strip()
+            shared = common / "commondir"
+            if shared.is_file():
+                common = common / shared.read_text(encoding="utf-8").strip()
+        else:
+            return None
+        return common if (common / "objects").is_dir() else None
+    except (OSError, ValueError):  # unreadable or not text: git decides instead
+        return None
+
+
 def same_repository(folder: str | Path, other: str | Path) -> bool:
     """True when both folders are checkouts of ONE repository (e.g. a worktree of it)."""
     a, b = Path(folder).expanduser(), Path(other).expanduser()
-    if not a.is_dir() or not b.is_dir() or not git_available():
+    if not a.is_dir() or not b.is_dir():
         return False
-    common_a, common_b = _common_dir(a), _common_dir(b)
+    common_a, common_b = _common_dir_on_disk(a), _common_dir_on_disk(b)
+    if common_a is None or common_b is None:
+        if not git_available():
+            return False
+        common_a = common_a or _common_dir(a)
+        common_b = common_b or _common_dir(b)
     return common_a is not None and common_b is not None and _same_path(common_a, common_b)
 
 
@@ -417,30 +453,7 @@ def inspect(folder: str | Path) -> RepoInfo:
             info.insertions = int(plus.group(1)) if plus else 0
             info.deletions = int(minus.group(1)) if minus else 0
 
-    refs = _run(
-        [
-            "for-each-ref",
-            "--sort=-committerdate",
-            f"--count={_MAX_BRANCHES}",
-            "--format=%(refname:short)%09%(upstream:short)%09%(committerdate:unix)%09%(worktreepath)",
-            "refs/heads",
-        ],
-        root,
-    )
-    if refs.returncode == 0:
-        for line in refs.stdout.splitlines():
-            name, upstream, stamp, tree = ([*line.split("\t"), "", "", ""])[:4]
-            if not name:
-                continue
-            info.branches.append(
-                Branch(
-                    name=name,
-                    current=name == info.branch,
-                    upstream=upstream,
-                    committed_at=int(stamp) if stamp.isdigit() else 0,
-                    worktree=str(Path(tree)) if tree else "",
-                )
-            )
+    info.branches = _local_branches(root, info.branch)
     remote_refs = _run(
         ["for-each-ref", f"--count={_MAX_BRANCHES}", "--format=%(refname:short)", "refs/remotes"],
         root,
@@ -455,16 +468,71 @@ def inspect(folder: str | Path) -> RepoInfo:
     if remotes.returncode == 0:
         info.remotes = remotes.stdout.split()
 
+    _read_worktrees(root, info)
+    info.default_branch = _default_branch(root, info.branches, info.branch)
+    info.suggested_branch = suggest_branch_name(root)
+    info.worktree_dir = str(worktree_path(Path(info.main_root), info.suggested_branch))
+    info.github_repo = _detect_github_repo(root)
+    return info
+
+
+def _local_branches(root: Path, current: str) -> list[Branch]:
+    """The newest local branches, each with the checkout it is open in, if any."""
+    refs = _run(
+        [
+            "for-each-ref",
+            "--sort=-committerdate",
+            f"--count={_MAX_BRANCHES}",
+            "--format=%(refname:short)%09%(upstream:short)%09%(committerdate:unix)%09%(worktreepath)",
+            "refs/heads",
+        ],
+        root,
+    )
+    branches: list[Branch] = []
+    if refs.returncode == 0:
+        for line in refs.stdout.splitlines():
+            name, upstream, stamp, tree = ([*line.split("\t"), "", "", ""])[:4]
+            if not name:
+                continue
+            branches.append(
+                Branch(
+                    name=name,
+                    current=name == current,
+                    upstream=upstream,
+                    committed_at=int(stamp) if stamp.isdigit() else 0,
+                    worktree=str(Path(tree)) if tree else "",
+                )
+            )
+    return branches
+
+
+def _read_worktrees(root: Path, info: RepoInfo) -> None:
+    """Fill ``info``'s worktree list, main checkout and whether ``root`` is linked."""
     trees = _run(["worktree", "list", "--porcelain"], root)
     if trees.returncode == 0:
         info.worktrees = _parse_worktrees(trees.stdout, root)
     main = next((tree for tree in info.worktrees if tree.main), None)
     info.main_root = main.path if main else str(root)
     info.is_worktree = main is not None and not _same_path(main.path, root)
-    info.default_branch = _default_branch(root, info.branches, info.branch)
-    info.suggested_branch = suggest_branch_name(root)
-    info.worktree_dir = str(worktree_path(Path(info.main_root), info.suggested_branch))
-    info.github_repo = _detect_github_repo(root)
+
+
+def _layout(root: Path) -> RepoInfo:
+    """The part of :func:`inspect` that :func:`prepare` reads: branches and checkouts.
+
+    ``inspect`` serves the Git panel, so it also walks the whole working tree
+    (``status``), diffs it and asks for remotes, the default branch and a free
+    branch name: ten git processes, about 0.1 s on a 20 000-file repository
+    before the worktree itself was even started, and far more on Windows,
+    where every process start is slow. A new workspace on a worktree waited
+    for all of it in front of its dialog; three of those processes answer this.
+    """
+    info = RepoInfo(folder=str(root), is_repo=True, root=str(root))
+    head = _run(["symbolic-ref", "--quiet", "--short", "HEAD"], root)
+    # Detached (or unreadable) reads as no branch, as ``status`` reports it.
+    info.branch = head.stdout.strip() if head.returncode == 0 else ""
+    info.detached = not info.branch
+    info.branches = _local_branches(root, info.branch)
+    _read_worktrees(root, info)
     return info
 
 
@@ -753,7 +821,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
 
     if mode == "open_worktree":
         # `branch` names the worktree's branch, or `base` its path.
-        info = inspect(root)
+        info = _layout(root)
         wanted = normalize_branch(branch)
         for tree in info.worktrees:
             if (wanted and tree.branch == wanted) or (base and _same_path(tree.path, base)):
@@ -792,7 +860,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
 
     if mode == "new_worktree":
         _require_commit(root)
-        info = inspect(root)
+        info = _layout(root)
         main_root = Path(info.main_root or root)
         existing = next((b for b in info.branches if b.name == name), None)
         if existing and existing.worktree:
