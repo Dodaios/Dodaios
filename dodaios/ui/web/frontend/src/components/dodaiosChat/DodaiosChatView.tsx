@@ -169,8 +169,6 @@ export function resolveBottomWorkingStatus(
   typingId: string | null,
   awaitingTurn: boolean,
 ): BottomWorkingStatus | null {
-  const waitingAgents = collectWaitingAgents(ordered);
-
   if (typingId !== null) {
     const activeIdx = ordered.findIndex((row) => row.id === typingId);
     const active = activeIdx >= 0 ? ordered[activeIdx] : undefined;
@@ -214,13 +212,12 @@ export function resolveBottomWorkingStatus(
       }
     }
   }
-  if (waitingAgents.length > 0) {
-    return { waitingAgents, testId: "dodaios-turn-thinking" };
-  }
   if (awaitingTurn) {
-    return {
-      testId: "dodaios-awaiting-turn",
-    };
+    return { testId: "dodaios-awaiting-turn" };
+  }
+  const waitingAgents = collectWaitingAgents(ordered);
+  if (waitingAgents.length > 0) {
+    return { waitingAgents, testId: "dodaios-waiting-agents" };
   }
   return null;
 }

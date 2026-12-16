@@ -95,7 +95,7 @@ describe("the live chat bar", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("drops intermediate captions, resets across turns and never remounts the sprite", () => {
+  it("keeps the sprite across active turns and replaces it with a private wait count when idle", () => {
     const { rerender } = render(<DodaiosWorkingStatus turn={action("a", "Read notes")} />);
     const first = sprite();
     advance(200);
@@ -109,8 +109,8 @@ describe("the live chat bar", () => {
     expect(label()).toBe("");
     expect(sprite()).toBe(first);
     rerender(<DodaiosWorkingStatus waitingAgents={[{ id: "a", name: "Private project" }]} />);
-    expect(screen.getByRole("status").textContent).toBe("1");
-    expect(sprite()).toBe(first);
+    expect(screen.getByRole("status").textContent).toBe("Waiting for agents (1)");
+    expect(screen.queryByTestId("pet-sprite")).toBeNull();
   });
 
   it("rejects malformed or masked copy and tool failures", () => {

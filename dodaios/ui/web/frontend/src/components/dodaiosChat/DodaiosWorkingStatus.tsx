@@ -90,7 +90,7 @@ export interface DodaiosWorkingStatusProps {
   testId?: string;
 }
 
-/** Motion follows the shared activity state. Only the model supplies copy. */
+/** Only an active reply animates the pet. A delegation can outlive that reply. */
 export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
   blocks,
   waitingAgents,
@@ -106,12 +106,19 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
   const paced = usePacedActivity(rawActivity);
   const steps = blocks ?? turn?.blocks;
   const waiting = waitingAgents?.length ?? 0;
-  const state = waiting ? "working" : turn ? petStateForTurn(turn, paced) : petStateForBlocks(steps);
   const PetView = useContext(QueryClientContext) ? SyncedPet : WorkingPet;
+
+  if (waiting) {
+    return (
+      <div role="status" data-testid={testId} className={cn("text-xs text-muted-foreground", className)}>
+        {t("work_trace.status_waiting_agents")} (<span data-testid="dodaios-wait-count">{waiting}</span>)
+      </div>
+    );
+  }
+  if (turn && turn.status !== "running") return null;
+
+  const state = turn ? petStateForTurn(turn, paced) : petStateForBlocks(steps);
   const { cue } = petActivityForBlocks(steps);
-
-  if (turn && turn.status !== "running" && !waiting) return null;
-
   return (
     <div
       role="status"
@@ -123,13 +130,7 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
       <span className="dodaios-working-pet" data-testid="pet-mark" aria-hidden>
         <PetView state={state} cue={cue} />
       </span>
-      {waiting ? (
-        <span data-testid="dodaios-wait-count" aria-label={t("work_trace.status_waiting_agents")}>
-          {waiting}
-        </span>
-      ) : (
-        <Caption key={turn?.id ?? testId} next={taskCaption(steps, turn?.progressCaption)} />
-      )}
+      <Caption key={turn?.id ?? testId} next={taskCaption(steps, turn?.progressCaption)} />
     </div>
   );
 });
