@@ -32,7 +32,12 @@ _EAGER = [
 @pytest.fixture
 def repository(tmp_path: Path) -> Path:
     for args in (("init", "-q", "-b", "main"), ("commit", "-q", "--allow-empty", "-m", "seed")):
-        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-c", "user.email=t@example.invalid", "-c", "user.name=T", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
     return tmp_path
 
 
