@@ -318,6 +318,12 @@ class SubprocessBarOverlay:
             self._send({"op": "release_startup_gate"})
         return released
 
+    def note_dictation_level(self, observed: float, level: float) -> None:
+        """Coalesce real capture levels even when the owner loop cannot run."""
+        writer = self._writer
+        if writer is not None and self._ready.is_set() and not self._stopping:
+            writer.send({"op": "set_level", "level": level, "dictation_at": observed})
+
     def set_level(self, level: float) -> None:
         self._last_level = float(level)
         self._send({"op": "set_level", "level": self._last_level})

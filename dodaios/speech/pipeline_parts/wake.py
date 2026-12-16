@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from dodaios.speech import pipeline as _pl
+from dodaios.speech.pipeline_parts.shortcut_capture import ShortcutCapture, observe_wake
 
 if TYPE_CHECKING:
     import asyncio
@@ -43,7 +44,7 @@ class _DictationHandoff:
     async def stream(self) -> AsyncIterator[AudioChunk]:
         # A wake candidate can have offered the buffer before the click. Even
         # callbacks still queued at the click carry their capture timestamp.
-        async for chunk in self._buffer.stream():
+        async for chunk in self._ordered_frames():
             # Capture stamps the end of each signed 16-bit PCM block. The
             # first callback after a press can still contain an older prefix.
             elapsed_ns = chunk.timestamp_ns - self._pressed_ns
@@ -54,6 +55,26 @@ class _DictationHandoff:
             if keep < len(chunk.pcm):
                 chunk = replace(chunk, pcm=chunk.pcm[-keep:])
             yield chunk
+
+    @property
+    def shortcut_stop_ns(self) -> int:
+        tap = getattr(self.capture, "shortcut_frame", None)
+        return tap.stopped_at(self._pressed_ns) if isinstance(tap, ShortcutCapture) else 0
+
+    async def _ordered_frames(self) -> AsyncIterator[AudioChunk]:
+        tap = getattr(self.capture, "shortcut_frame", None)
+        through = 0
+        if isinstance(tap, ShortcutCapture):
+            for chunk in tap.claim(self._pressed_ns):
+                error = getattr(self.capture, "_access_error", None)
+                if error is not None:
+                    raise error
+                through = chunk.timestamp_ns
+                yield chunk
+        # The same callbacks may already be queued on the stalled loop.
+        async for chunk in self._buffer.stream():
+            if not through or chunk.timestamp_ns > through:
+                yield chunk
 
 
 class WakeMixin(_HostBase):
@@ -683,7 +704,7 @@ class WakeMixin(_HostBase):
                 interactive=False,
             ),
             self._wake_capture_released,
-        ) as mic:
+        ) as mic, observe_wake(self, mic, _pl._DICTATION_CAPTURE_QUEUE_CHUNKS):
             fanout_task = asyncio.create_task(_fanout(mic), name="fanout")
             detector_task = asyncio.create_task(_run_detector(), name="dodaios-wake")
             tasks = [fanout_task, detector_task]
