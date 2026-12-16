@@ -256,10 +256,10 @@ export interface ImportReading {
   model_missing: boolean;
 }
 
-export const readForeignExport = (name: string, text: string) =>
+export const readForeignExport = (name: string, text: string, dataB64 = "") =>
   request<ImportReading>(`${BASE}/import/read`, {
     method: "POST",
-    body: JSON.stringify({ name, text }),
+    body: JSON.stringify({ name, text, data_b64: dataB64 }),
   });
 
 export const saveForeignImport = (name: string, items: ImportCandidate[]) =>

@@ -727,7 +727,7 @@
     "dodaios/ui/web/run_plan.py::_walk_stream#complexity": 39,
     "dodaios/ui/web/self_build_routes.py::noticed_payload#complexity": 21,
     "dodaios/ui/web/self_mod_routes.py::get_audit#complexity": 26,
-    "dodaios/ui/web/server_parts/app_setup.py::AppSetupMixin._finish_app_setup": 429,
+    "dodaios/ui/web/server_parts/app_setup.py::AppSetupMixin._finish_app_setup": 435,
     "dodaios/ui/web/server_parts/lifecycle.py::LifecycleMixin.start": 444,
     "dodaios/ui/web/server_parts/lifecycle.py::LifecycleMixin.start#complexity": 34,
     "dodaios/ui/web/server_parts/lifecycle.py::LifecycleMixin.stop": 398,

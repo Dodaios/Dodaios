@@ -55,12 +55,12 @@ def openai_server_root(base_url: str) -> str:
     return root.rstrip("/")
 
 
-def first_chat_model(ids: list[str]) -> str:
+def first_chat_model(ids: list[str], *, provider: str = "litellm") -> str:
     """The first id the model picker would offer, or ``""`` when none qualify."""
     from dodaios.brain.model_catalog import ModelInfo, filter_brain_models, sort_models
 
     infos = [ModelInfo(id=name, label=name) for name in ids if name]
-    usable = sort_models("litellm", filter_brain_models(infos))
+    usable = sort_models(provider, filter_brain_models(infos))
     return usable[0].id if usable else ""
 
 
@@ -80,8 +80,10 @@ def context_tokens_from_model_info(payload: Any, model: str) -> int | None:
     return None
 
 
-async def _model_info_window(root: str, model: str, headers: dict[str, str]) -> int | None:
-    """LiteLLM's own ``/model/info`` when ``/v1/models`` states no window."""
+async def _model_info_window(
+    root: str, model: str, headers: dict[str, str], *, provider: str = "litellm"
+) -> int | None:
+    """The proxy's own ``/model/info`` when ``/v1/models`` states no window."""
     import httpx
 
     try:
@@ -102,7 +104,7 @@ async def _model_info_window(root: str, model: str, headers: dict[str, str]) -> 
         from dodaios.brain import local_context
 
         local_context.remember_window(
-            "litellm", root, model, tokens, source="server", kind="litellm",
+            provider, root, model, tokens, source="server", kind=provider,
         )
     return tokens
 
@@ -145,6 +147,10 @@ def fit_reply_cap(req: BrainRequest, window: int) -> BrainRequest:
 
 class LiteLLMBrain:
     name: str = "litellm"
+    #: Gateway family label for messages, and the provider id catalog lookups use.
+    #: Subclasses (OmniRoute) override both together with ``name``.
+    _LABEL: str = "LiteLLM"
+    _DEFAULT_BASE_URL: str = BASE_URL
     context_window: int = _UNPUBLISHED_WINDOW
     supports_tools: bool = True
     # Unknown stays blind. A catalog entry that declares image input turns it on.
@@ -163,13 +169,13 @@ class LiteLLMBrain:
         try:
             from dodaios.brain.model_catalog import model_capabilities, model_context_length
 
-            caps = model_capabilities("litellm", self._model)
+            caps = model_capabilities(self.name, self._model)
             if caps:
                 if caps.get("vision") is not None:
                     self.supports_vision = bool(caps["vision"])
                 if caps.get("tools") is not None:
                     self.supports_tools = bool(caps["tools"])
-            cached = model_context_length("litellm", self._model)
+            cached = model_context_length(self.name, self._model)
             if cached:
                 self.context_window = cached
         except Exception:  # broad-except: a capability probe must never break construction
@@ -185,16 +191,18 @@ class LiteLLMBrain:
 
     def _ensure_client(self) -> Any:
         if self._client is None:
-            ep = cfg.resolve_provider_endpoint("litellm", vendor_default_base_url=BASE_URL)
+            ep = cfg.resolve_provider_endpoint(
+                self.name, vendor_default_base_url=self._DEFAULT_BASE_URL
+            )
             if not ep.credential:
                 raise RuntimeError(
-                    "No LiteLLM API key found (litellm_api_key / LITELLM_API_KEY). "
-                    "Use the proxy master key or a virtual key."
+                    f"No {self._LABEL} API key found ({self.name}_api_key). "
+                    "Use the gateway key or a virtual key."
                 )
             if not ep.base_url:
                 raise RuntimeError(
-                    "LiteLLM needs a server URL — set it on the provider card "
-                    "(usually http://localhost:4000/v1)."
+                    f"{self._LABEL} needs a server URL — set it on the provider "
+                    f"card (usually {self._DEFAULT_BASE_URL})."
                 )
             from openai import AsyncOpenAI
 
@@ -215,18 +223,19 @@ class LiteLLMBrain:
             listed = await client.models.list()
         except Exception as exc:
             raise RuntimeError(
-                "LiteLLM has no model selected and the proxy did not answer "
-                "/models. Check the server URL and key, or set a model on the card."
+                f"{self._LABEL} has no model selected and the gateway did not "
+                "answer /models. Check the server URL and key, or set a model "
+                "on the card."
             ) from exc
         names = [
             str(getattr(item, "id", "") or "").strip()
             for item in (getattr(listed, "data", None) or [])
         ]
-        chosen = first_chat_model(names)
+        chosen = first_chat_model(names, provider=self.name)
         if not chosen:
             raise RuntimeError(
-                "The LiteLLM proxy lists no chat models. Add one in the proxy "
-                "config, or set a model on the LiteLLM card."
+                f"The {self._LABEL} gateway lists no chat models. Add one in "
+                f"the gateway config, or set a model on the {self._LABEL} card."
             )
         self._model = chosen
         self._refresh_model_capabilities()
@@ -250,7 +259,7 @@ class LiteLLMBrain:
                 root, self._model, headers=headers, provider=self.name,
             )
             tokens = window.tokens if window is not None else await _model_info_window(
-                root, self._model, headers,
+                root, self._model, headers, provider=self.name,
             )
         except Exception as exc:  # broad-except: sizing must never cost the turn
             log.debug("litellm: could not settle the context window early: %s", exc)

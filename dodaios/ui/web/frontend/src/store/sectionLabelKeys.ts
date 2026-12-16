@@ -51,4 +51,5 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   factory: "nav.factory",
   trust: "trust.nav",
   "work-resume": "nav.work_resume",
+  "command-center": "nav.command_center",
 };

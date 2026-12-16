@@ -484,6 +484,21 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         ),
     ),
     ProviderSpec(
+        id="omniroute",
+        label="OmniRoute",
+        tier="brain",
+        auth_mode="api_key",
+        secret_keys=("omniroute_api_key",),
+        dashboard_url="http://localhost:20128",
+        supports_base_url=True,
+        default_base_url="http://localhost:20128/v1",
+        credential_help=(
+            "OmniRoute gateway key. Set the server URL to your gateway (the "
+            "default is OmniRoute on this machine). One key reaches every "
+            "model that gateway is configured to serve."
+        ),
+    ),
+    ProviderSpec(
         id="grok",
         label="xAI Grok",
         tier="brain",

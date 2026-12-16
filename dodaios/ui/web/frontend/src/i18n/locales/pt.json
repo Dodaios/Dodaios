@@ -392,7 +392,8 @@
     "factory": "Fábrica",
     "notifications": "Notificações",
     "phone": "Telefone",
-    "work_resume": "Resumo do trabalho"
+    "work_resume": "Resumo do trabalho",
+    "command_center": "Central de Comando"
   },
   "assistant_view": {
     "header_named": "O teu assistente em {0}, despertado por “{1}”.",
@@ -12978,5 +12979,24 @@
     "cancel": "Cancelar",
     "error": "Não foi possível retomar a missão: {detail}",
     "cooldown_active": "O período de espera ainda está ativo; a missão continua pausada."
+  },
+  "command_center": {
+    "title": "Central de Comando",
+    "subtitle": "Resumo diário de trabalho, registro de ideias em projetos e propostas de memória.",
+    "intake_title": "Iniciar um projeto a partir de uma ideia",
+    "intake_title_placeholder": "Título do projeto",
+    "intake_idea_placeholder": "Descreva a ideia ou objetivo — salvo como resumo de projeto na memória e enviado ao chat.",
+    "intake_tags_placeholder": "Tags (separadas por vírgula, opcional)",
+    "intake_submit": "Salvar resumo e abrir no chat",
+    "intake_saved": "Resumo do projeto salvo na memória.",
+    "intake_existing": "Já existe um resumo correspondente na memória.",
+    "briefing_title": "Registro de trabalho e resumo diário",
+    "loading": "Carregando resumo de trabalho...",
+    "unavailable": "O resumo de trabalho está indisponível no momento.",
+    "empty_ledger": "Nada pendente no registro de trabalho.",
+    "proposals_title": "Propostas de memória ({count})",
+    "no_proposals": "Nenhuma proposta de memória pendente.",
+    "approve": "Aprovar proposta",
+    "reject": "Rejeitar proposta"
   }
 }

@@ -392,7 +392,8 @@
     "factory": "Fabrik",
     "notifications": "Benachrichtigungen",
     "phone": "Telefon",
-    "work_resume": "Arbeitsübersicht"
+    "work_resume": "Arbeitsübersicht",
+    "command_center": "Kommandozentrale"
   },
   "assistant_view": {
     "header_named": "Dein Assistent in {0}, geweckt mit „{1}“.",
@@ -12978,5 +12979,24 @@
     "cancel": "Abbrechen",
     "error": "Mission konnte nicht fortgesetzt werden: {detail}",
     "cooldown_active": "Wartezeit läuft noch; Mission bleibt geparkt."
+  },
+  "command_center": {
+    "title": "Kommandozentrale",
+    "subtitle": "Täglicher Arbeitsüberblick, Projekt-Intake aus Ideen und Speichervorschläge.",
+    "intake_title": "Projekt aus einer Idee starten",
+    "intake_title_placeholder": "Projekttitel",
+    "intake_idea_placeholder": "Idee oder Ziel beschreiben — wird als Projektnotiz gespeichert und in den Chat übernommen.",
+    "intake_tags_placeholder": "Tags (kommagetrennt, optional)",
+    "intake_submit": "Notiz speichern und im Chat öffnen",
+    "intake_saved": "Projektnotiz im Speicher gesichert.",
+    "intake_existing": "Eine passende Projektnotiz existiert bereits.",
+    "briefing_title": "Arbeitsbuch & Tagesbericht",
+    "loading": "Arbeitsbericht wird geladen...",
+    "unavailable": "Der Arbeitsbericht ist derzeit nicht verfügbar.",
+    "empty_ledger": "Keine offenen Einträge im Arbeitsbuch.",
+    "proposals_title": "Speichervorschläge ({count})",
+    "no_proposals": "Keine ausstehenden Speichervorschläge.",
+    "approve": "Vorschlag annehmen",
+    "reject": "Vorschlag ablehnen"
   }
 }

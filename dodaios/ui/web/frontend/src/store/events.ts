@@ -143,7 +143,10 @@ export type SectionId =
   // Work summary: every front the person left open — threads, teams,
   // conversations, panes, routine runs — grouped by front state, with
   // Concluir/Reabrir and Resume (docs/features/work-resume/spec.md).
-  | "work-resume";
+  | "work-resume"
+  // Command Center: the work ledger briefing, idea-to-project intake and
+  // staged memory proposals in one section.
+  | "command-center";
 
 export const SECTION_IDS = [
   "chats",
@@ -194,6 +197,7 @@ export const SECTION_IDS = [
   "factory",
   "trust",
   "work-resume",
+  "command-center",
 ] as const satisfies readonly SectionId[];
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -318,6 +322,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   factory: "Factory",
   trust: "Trust and privacy",
   "work-resume": "Work summary",
+  "command-center": "Command Center",
 };
 // The i18n keys of the labels live beside this file: one table, moved out to keep this module in bounds.
 export { SECTION_LABEL_KEYS } from "./sectionLabelKeys";

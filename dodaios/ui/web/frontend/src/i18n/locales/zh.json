@@ -392,7 +392,8 @@
     "factory": "工厂",
     "notifications": "通知",
     "phone": "手机",
-    "work_resume": "Work summary"
+    "work_resume": "Work summary",
+    "command_center": "指挥中心"
   },
   "assistant_view": {
     "header_named": "你在 {0} 中的助手，用“{1}”唤醒。",
@@ -12978,5 +12979,24 @@
     "cancel": "取消",
     "error": "无法恢复任务：{detail}",
     "cooldown_active": "冷却时间尚未结束，任务保持暂停。"
+  },
+  "command_center": {
+    "title": "指挥中心",
+    "subtitle": "每日工作简报、创意立项录入与记忆提案审核。",
+    "intake_title": "从创意启动项目",
+    "intake_title_placeholder": "项目标题",
+    "intake_idea_placeholder": "描述创意或目标——将作为项目简报存入记忆并发送至聊天输入框。",
+    "intake_tags_placeholder": "标签（逗号分隔，可选）",
+    "intake_submit": "保存简报并在聊天中打开",
+    "intake_saved": "项目简报已保存到记忆。",
+    "intake_existing": "记忆中已存在匹配的项目简报。",
+    "briefing_title": "工作台账与每日简报",
+    "loading": "正在加载工作简报...",
+    "unavailable": "工作简报当前不可用。",
+    "empty_ledger": "工作台账暂无待办事项。",
+    "proposals_title": "记忆提案 ({count})",
+    "no_proposals": "暂无待审核的记忆提案。",
+    "approve": "批准提案",
+    "reject": "拒绝提案"
   }
 }

@@ -159,6 +159,8 @@ PROVIDER_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
         ("litellm_api_key", "LITELLM_API_KEY"),
         ("litellm_master_key", "LITELLM_MASTER_KEY"),
     ),
+    # OmniRoute: another self-hosted OpenAI-compatible gateway (own key + URL).
+    "omniroute": (("omniroute_api_key", "OMNIROUTE_API_KEY"),),
     # Groq stays a speech-to-text credential family though it is not a brain provider.
     "groq": (("groq_api_key", "GROQ_API_KEY"),),
     # NVIDIA NIM: only the build.nvidia.com key (nvapi-), not the legacy NGC key.
@@ -238,6 +240,10 @@ JARVIS_AGENT_SECRET_CANDIDATES: dict[str, tuple[tuple[str, str], ...]] = {
         ("jarvis_agent_litellm_api_key", "JARVIS_AGENT_LITELLM_API_KEY"),
         *PROVIDER_SECRET_CANDIDATES["litellm"],
     ),
+    "omniroute": (
+        ("jarvis_agent_omniroute_api_key", "JARVIS_AGENT_OMNIROUTE_API_KEY"),
+        *PROVIDER_SECRET_CANDIDATES["omniroute"],
+    ),
     "grok": (
         ("jarvis_agent_grok_api_key", "JARVIS_AGENT_GROK_API_KEY"),
         *PROVIDER_SECRET_CANDIDATES["grok"],
@@ -269,6 +275,18 @@ class PersonaConfig(BaseModel):
     """Reserved ``[persona]`` table; the assistant name derives from the wake phrase."""
 
     model_config = ConfigDict(extra="ignore")
+
+
+class ProductConfig(BaseModel):
+    """``[product]`` — which surfaces this install ships."""
+
+    model_config = ConfigDict(extra="allow")
+
+    #: ``work`` keeps the work surfaces; ``consumer`` hides the ones that
+    #: consult the profile. Kept a plain string so a typo cannot make the
+    #: whole config unloadable; ``dodaios.core.product_profile.normalize``
+    #: decides what is known.
+    profile: str = "work"
 
 
 class WakeWordConfig(BaseModel):
@@ -2887,6 +2905,7 @@ class JarvisConfig(BaseModel):
 
     profile: ProfileConfig = Field(default_factory=ProfileConfig)
     persona: PersonaConfig = Field(default_factory=PersonaConfig)
+    product: ProductConfig = Field(default_factory=ProductConfig)
     trigger: TriggerConfig = Field(default_factory=TriggerConfig)
     stt: STTConfig = Field(default_factory=STTConfig)
     tts: TTSConfig = Field(default_factory=TTSConfig)
@@ -3985,6 +4004,7 @@ _SECRET_BASE_FAMILIES: tuple[str, ...] = (
     "openrouter",
     "deepseek",
     "litellm",
+    "omniroute",
     "groq",
     "nvidia",
     "gemini",

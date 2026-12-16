@@ -392,7 +392,8 @@
     "factory": "Factory",
     "notifications": "Notifications",
     "phone": "Phone",
-    "work_resume": "Work summary"
+    "work_resume": "Work summary",
+    "command_center": "Command Center"
   },
   "assistant_view": {
     "header_named": "Your assistant in {0}, woken by “{1}”.",
@@ -12978,5 +12979,24 @@
     "cancel": "Cancel",
     "error": "Could not resume mission: {detail}",
     "cooldown_active": "Cooldown is still active; mission stays parked."
+  },
+  "command_center": {
+    "title": "Command Center",
+    "subtitle": "Daily work briefing, idea-to-project intake, and memory proposals.",
+    "intake_title": "Start a project from an idea",
+    "intake_title_placeholder": "Project title",
+    "intake_idea_placeholder": "Describe the idea or goal — saved as a project brief in memory and handed to the chat composer.",
+    "intake_tags_placeholder": "Tags (comma-separated, optional)",
+    "intake_submit": "Save brief & open in chat",
+    "intake_saved": "Project brief saved to memory.",
+    "intake_existing": "Matching project brief already exists in memory.",
+    "briefing_title": "Work ledger & daily briefing",
+    "loading": "Loading work briefing...",
+    "unavailable": "Work briefing is currently unavailable.",
+    "empty_ledger": "Nothing waiting on the ledger.",
+    "proposals_title": "Memory proposals ({count})",
+    "no_proposals": "No pending memory proposals.",
+    "approve": "Approve proposal",
+    "reject": "Reject proposal"
   }
 }

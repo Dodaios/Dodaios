@@ -158,6 +158,9 @@ const FolioView = lazyView(["folio"], () =>
 const WorkResumeView = lazy(() =>
   import("@/views/WorkResumeView").then((m) => ({ default: m.WorkResumeView })),
 );
+const CommandCenterView = lazy(() =>
+  import("@/views/CommandCenterView").then((m) => ({ default: m.CommandCenterView })),
+);
 
 /** Quiet time before a loading section admits it is loading. */
 export const LOADING_HINT_MS = 400;
@@ -568,6 +571,9 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // Work summary: every front left open, grouped by front state.
     case "work-resume":
       return <WorkResumeView />;
+    // Command Center: the work ledger, idea intake and memory proposals.
+    case "command-center":
+      return <CommandCenterView />;
     // Deliberately nothing: the coding workspace is rendered by the STICKY
     // branch in `MainView` above, which keeps it mounted across section
     // changes. This switch is not rendered at all while one of those ids is

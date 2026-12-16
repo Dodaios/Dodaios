@@ -201,6 +201,10 @@ class AppSetupMixin(_HostBase):
         from ..workflows_routes import router as workflows_router
         from ..workspace_clis_routes import router as workspace_clis_router
         from ..workspace_routes import router as workspace_router
+        from ..command_center_routes import (
+            companies_router as command_center_companies_router,
+        )
+        from ..command_center_routes import router as command_center_router
 
         # Conductor is an external package in the same monorepo. Import
         # defensively — anyone who checks out the repo without conductor would
@@ -325,6 +329,10 @@ class AppSetupMixin(_HostBase):
         # for in-app Claude Code / Codex terminals (xterm panes, not OS windows).
         app.include_router(workspace_router)
         app.include_router(workspace_clis_router)
+        # Command Center: work ledger briefing, idea intake, memory proposals,
+        # Obsidian sync and the multi-company file vault (work profile only).
+        app.include_router(command_center_router)
+        app.include_router(command_center_companies_router)
         # Agentic IDE: chosen folders, named terminals and voice-addressable agents
         # on the workspace PTY stack, with transcripts and focused coding mode.
         # Before the IDE router, so its /{…} paths never shadow /git/….

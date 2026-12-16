@@ -45,6 +45,7 @@ _VENDOR_DEFAULT_URLS: Final[dict[str, str]] = {
     "nvidia": "https://integrate.api.nvidia.com/v1",
     "vertex": "https://aiplatform.googleapis.com",
     "litellm": "http://localhost:4000/v1",
+    "omniroute": "http://localhost:20128/v1",
 }
 
 
@@ -156,7 +157,7 @@ def classify_destination_locality(
             config=config,
         )
         effective_url = (resolved.base_url or "").strip()
-    except Exception as exc:  # noqa: BLE001 — fail closed to remote when config cannot be read
+    except Exception as exc:  # noqa: BLE001 # broad-except: fail closed to remote when config cannot be read
         log.debug("fanout: endpoint resolution failed for %s (%s); treating as remote", pid, exc)
         effective_url = (vendor_default or "").strip()
     if not effective_url:
@@ -300,7 +301,7 @@ async def _run_one_engine(
         )
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 — isolate per-engine failures in fan-out
+    except Exception as exc:  # noqa: BLE001 # broad-except: isolate per-engine failures in fan-out
         elapsed_ms = int((time.monotonic() - started) * 1000)
         log.warning("fanout: engine %s failed (%s)", target.display_label, type(exc).__name__)
         return EngineAnswer(

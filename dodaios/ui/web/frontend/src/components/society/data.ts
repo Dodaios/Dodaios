@@ -245,6 +245,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   grok: "xAI Grok",
   openrouter: "OpenRouter",
   litellm: "LiteLLM",
+  omniroute: "OmniRoute",
   nvidia: "NVIDIA NIM",
 };
 

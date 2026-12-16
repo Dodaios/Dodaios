@@ -86,7 +86,9 @@ class ForeignUpload(BaseModel):
     #: The file name, only to tell JSON from text.
     name: str = Field(default="", max_length=300)
     #: The file's text, read in the browser.
-    text: str = Field(min_length=1, max_length=_MAX_FOREIGN_CHARS)
+    text: str = Field(default="", max_length=_MAX_FOREIGN_CHARS)
+    #: Base64 bytes for binary exports (a zipped chat history); wins over text.
+    data_b64: str = Field(default="", max_length=_MAX_FOREIGN_CHARS * 2)
 
 
 class ForeignItem(BaseModel):
@@ -483,7 +485,17 @@ async def import_read(body: ForeignUpload) -> dict[str, Any]:
     from dodaios.memory.vault import foreign_import
 
     vault = _vault()
-    parsed = await asyncio.to_thread(foreign_import.parse_upload, body.name, body.text)
+    if body.data_b64:
+        import base64
+        import binascii
+
+        try:
+            data = base64.b64decode(body.data_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="data_b64 is not valid base64") from exc
+        parsed = await asyncio.to_thread(foreign_import.parse_upload_bytes, body.name, data)
+    else:
+        parsed = await asyncio.to_thread(foreign_import.parse_upload, body.name, body.text)
     facts: list[str] = list(parsed.facts)
     extracted: list[str] = []
     model_missing = False
