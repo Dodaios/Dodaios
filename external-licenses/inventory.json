@@ -51,7 +51,7 @@
     "board-backend/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "canopy/package-lock.json": "6200bc7eb60e819a05ed178acfcc2c731e524884bd46ec441e37df3829d63750",
     "canopy/package.json": "d4bf7b29beb17b5b077ea80328b0ece2703c58939bcda4577087bdbe6b2fcca4",
-    "canopy/requirements-qa.txt": "9e2f4a4c60b2b80af028702e257f178bce8a520a0fa3418cccdec81640d4d6d6",
+    "canopy/requirements-qa.txt": "7bee0e6851804e6a615260be81085f349fd32880d5a49f2c5adc9e124073abff",
     "canopy/requirements-win64.lock": "bc871bf2ec7849f6049ef7678d1389e1fb8062a9c37d3572fca5c362829024d3",
     "canopy/requirements.txt": "9f06aed356127f1fafc10638a38fcc2eb2b1fbe5ae62e58d50c9fa367ace7e04",
     "docs/legal/LICENSE-MIT-5.7.0.txt": "e591401d6bdba6400e2987c275a07a84d1e484fcb4b1556f43e1e7ac4f36cf2d",
@@ -10848,6 +10848,7 @@
       },
       "license": "Apache-2.0 OR BSD-3-Clause",
       "scopes": [
+        "canopy/requirements-qa.txt",
         "dodaios/assets/browser/requirements.lock",
         "requirements.txt",
         "uv.lock",

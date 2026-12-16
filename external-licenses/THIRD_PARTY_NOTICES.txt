@@ -838,7 +838,7 @@ https://polyhaven.com/a/boulder_01
 https://polyhaven.com/license
 surfaces.json records the individual sources and SHA-256 digests.
 
-Package records SHA256 58e5c86df3e68119cc1d73f99ed678ee83ff6d7bf9191fbe26ae0d7011695085
+Package records SHA256 f6dd8365e0486d7e8f3de3c2c56e691f3dda5020997525e6e45fff61d677cbff
 ======== SHA256 0028aa4763a8a0b09ca4c68d585263474cf9aaa6ec69ffbef3a31a9eccdd3b91
 pypi:oauthlib@3.3.1
 --------

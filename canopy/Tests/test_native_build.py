@@ -71,7 +71,7 @@ class NativeBuildTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory(prefix="studio tests ")
         self.addCleanup(temp.cleanup)
-        self.folder = Path(temp.name)
+        self.folder = Path(temp.name).resolve(strict=True)
         self.config = native.Build(
             target="Linux",
             engine=self.folder / "Engine",

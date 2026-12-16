@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { verifiedScript } from "./readDocument.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const file =
@@ -12,7 +13,7 @@ const file =
   path.resolve(root, "../Content/Studio/Desk.html");
 const full = process.argv.includes("--full");
 const source = readFileSync(file, "utf8");
-const code = source.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+const code = verifiedScript(source, JSDOM);
 assert.ok(code && code.includes("data-wall-seat"), "Rebuild the offline desk first");
 assert.ok(source.includes("connect-src 'none'"));
 const css = readFileSync(path.resolve(root, "wall.css"), "utf8");

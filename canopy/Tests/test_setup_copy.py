@@ -26,7 +26,9 @@ class SetupCopyTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.root = Path(work.name)
+        # macOS can supply /var/folders through an OS symlink. Start beneath
+        # its physical target and retain every later alias check.
+        self.root = Path(work.name).resolve(strict=True)
         self.directory = self.root / "Station"
         self.directory.mkdir()
         self.legacy = self.root / "Canopy-Setup.exe"

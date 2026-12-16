@@ -43,7 +43,7 @@ APPS = frozenset(
     for host in ("127.0.0.1", "localhost", "[::1]")
     for port in (47821, 47822, 47921, 5173, 5174)
 )
-FILES = {
+FILES = (
     "index.html",
     "canopy.css",
     "canopy.js",
@@ -53,7 +53,7 @@ FILES = {
     "video.js",
     "panels.js",
     "words.json",
-}
+)
 MAX_MODEL = 64 * 1024 * 1024
 DESK_VIEWS = frozenset(("seat", "trio", "tools", "files", "face", "code", "hands"))
 CAMERAS = DESK_VIEWS | {"view", "pick", "team", "map"}
@@ -261,10 +261,12 @@ class Station:
         return web.json_response({**self.status(), "token": self.token})
 
     async def file(self, request):
-        name = request.match_info.get("resource", "index.html")
-        if name not in FILES:
+        # All paths originate in the application manifest. A request can only
+        # select a predeclared resource and never contributes a path segment.
+        assets = {name: self.resources / name for name in FILES}
+        path = assets.get(request.match_info.get("resource", "index.html"))
+        if path is None:
             raise web.HTTPNotFound()
-        path = self.resources / name
         if not path.is_file() or path.is_symlink():
             raise web.HTTPNotFound()
         response = web.FileResponse(path)

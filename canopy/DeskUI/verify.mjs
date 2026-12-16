@@ -1,6 +1,6 @@
 /** Headless component tests for the shipped document. Native pixel QA is separate. */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { verifiedScript } from "./readDocument.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -12,11 +12,7 @@ const { JSDOM, VirtualConsole } = local("jsdom");
 const root = path.dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(process.argv[3] || path.join(root, "../Content/Studio/Desk.html"), "utf8");
 const sources = JSON.parse(readFileSync(path.join(root, "../Portal/words.json"), "utf8"));
-const code = html.match(/<script>([\s\S]+?)<\/script>/)[1];
-const hash = createHash("sha256").update(code).digest("base64");
-assert.ok(html.includes("script-src 'sha256-" + hash + "'"));
-assert.ok(html.includes("connect-src 'none'") && html.includes("worker-src 'none'"));
-assert.ok(!html.includes("<script src="));
+const code = verifiedScript(html, JSDOM);
 
 const log = new VirtualConsole();
 const failures = [];

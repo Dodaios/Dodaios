@@ -132,9 +132,10 @@ for (const [lang, labels] of Object.entries(words)) {
             ],
           };
           const html = renderToStaticMarkup(element(mod.exports.Screen, { data, side }));
+          assert.equal(JSDOM.fragment(html).querySelector("script"), null);
           assert.doesNotMatch(
             html,
-            /<script>|undefined|NaN|data-testid="thread-header-code"|\b(?:ide_threads|thread_turn|work_trace|chats_view|ide_side_panel|agent_chat)\./,
+            /undefined|NaN|data-testid="thread-header-code"|\b(?:ide_threads|thread_turn|work_trace|chats_view|ide_side_panel|agent_chat)\./,
           );
           if (side === "thread" && !saved) {
             assert.match(html, /data-testid="thread-overview"/);
