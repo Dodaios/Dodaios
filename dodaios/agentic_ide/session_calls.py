@@ -14,7 +14,9 @@ import ast
 import os
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -76,6 +78,53 @@ def tool_runs(events: Iterable[dict[str, Any]], *, not_before: float = 0) -> Ite
             )
 
 
+# ------------------------------------------------- one record, one parse
+
+_Answers = dict[tuple[str, str], Any]
+#: While a record is read: the answers of its previous read, and of this one.
+_known: ContextVar[tuple[Mapping[tuple[str, str], Any], _Answers] | None] = ContextVar(
+    "session_calls_known", default=None
+)
+
+
+@contextmanager
+def remembering(previous: Mapping[tuple[str, str], Any] | None = None) -> Iterator[_Answers]:
+    """Take each command line apart only once across the reads of one record.
+
+    A record is read again from its start whenever it grows. Taking a command
+    line apart is pure Python, and finding the folder it entered asks the file
+    system. A busy session's record holds thousands of them: doing all of that
+    again on every read kept the interpreter from the app's own requests. A
+    past command entered the same folder on every read, so its answer is kept
+    as long as the record's evidence is. ``previous`` is what the record's last read
+    yielded. The answers of this read are yielded, and they keep only the
+    command lines this read met, so nothing outlives the record it came from.
+    """
+    answers: _Answers = {}
+    token = _known.set((previous or {}, answers))
+    try:
+        yield answers
+    finally:
+        _known.reset(token)
+
+
+def _once(kind: str, text: str, work: Callable[[str], Any]) -> Any:
+    """``work(text)``, or what it answered for the same line before.
+
+    ``work`` depends on the text alone, and no caller changes its answer.
+    """
+    known = _known.get()
+    if known is None:
+        return work(text)
+    previous, answers = known
+    key = (kind, text)
+    if key in answers:
+        return answers[key]
+    value = previous[key] if key in previous else work(text)
+    answers[key] = value
+    return value
+
+
 # ------------------------------------------------------------- command lines
 
 
@@ -111,6 +160,11 @@ def _unwrapped(command: str) -> str | None:
     """The script a recorded ``powershell.exe -Command '<script>'`` line starts."""
     if not _SHELL_START.match(command):
         return None
+    script: str | None = _once("script", command, _unwrap)
+    return script
+
+
+def _unwrap(command: str) -> str | None:
     try:
         return _script_of(shlex.split(command))
     except ValueError:
@@ -200,7 +254,7 @@ def commands(run: ToolRun, folder: str, *, looking_for: str = "") -> Iterator[Co
         return
     named = next((found for key in _FOLDER_KEYS if (found := arguments.get(key))), None)
     named = named if isinstance(named, str) else ""
-    ran_in = str((Path(folder) / named).resolve()) if named else folder
+    ran_in = _once("folder", f"{folder}\0{named}", _resolved) if named else folder
     if isinstance(command, str):
         script = _unwrapped(command)
         if script is None:
@@ -213,6 +267,11 @@ def commands(run: ToolRun, folder: str, *, looking_for: str = "") -> Iterator[Co
         yield Command(_script_of(command) or shlex.join(command), ran_in)
     elif run.tool in _SCRIPT_TOOLS and isinstance(arguments.get("input"), str):
         yield from _scripted(arguments["input"], folder)
+
+
+def _resolved(joined: str) -> str:
+    folder, _, named = joined.partition("\0")
+    return str((Path(folder) / named).resolve())
 
 
 # ----------------------------------------------------------------- git calls
@@ -239,6 +298,14 @@ def enter(cwd: Path | None, target: str) -> Path | None:
     if cwd is None:
         return Path(target).resolve() if Path(target).is_absolute() else None
     return (cwd / target).resolve()
+
+
+def _entered(cwd: Path | None, target: str) -> Path | None:
+    """:func:`enter`, asked of the file system once per record read."""
+    found: Path | None = _once(
+        "enter", f"{'' if cwd is None else cwd}\0{target}", lambda _: enter(cwd, target)
+    )
+    return found
 
 
 def _lex(text: str) -> list[str] | None:
@@ -269,6 +336,11 @@ def _is_landing(args: list[str]) -> bool:
 
 def _simple_commands(command: str) -> list[list[str]]:
     """The simple commands of a command line, each as its words."""
+    chain: tuple[tuple[str, ...], ...] = _once("chain", command, _split_chain)
+    return [list(words) for words in chain]
+
+
+def _split_chain(command: str) -> tuple[tuple[str, ...], ...]:
     words = _lex(command)
     if words is None:
         # A heredoc body or a quote that spans lines breaks the whole command.
@@ -284,7 +356,7 @@ def _simple_commands(command: str) -> list[list[str]]:
             found.append([])
         else:
             found[-1].append(word)
-    return found
+    return tuple(tuple(words) for words in found)
 
 
 def runs_landing(command: str) -> bool:
@@ -309,7 +381,7 @@ def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[
         if not args:
             continue
         if args[0].lower() in {"cd", "set-location", "pushd"} and len(args) == 2:
-            cwd = enter(cwd, args[1])
+            cwd = _entered(cwd, args[1])
             continue
         if _is_landing(args):
             # The landing script rebases and pushes the checkout it runs in.
@@ -321,7 +393,7 @@ def git_calls(command: str, folder: str | None) -> list[tuple[Path | None, list[
         root = cwd
         while len(args) >= 2 and args[0] in {"-C", "-c"}:
             if args[0] == "-C":
-                root = enter(root, args[1])
+                root = _entered(root, args[1])
             args = args[2:]
         calls.append((root, args, len(chain)))
     return calls
