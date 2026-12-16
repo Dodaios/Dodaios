@@ -1292,14 +1292,17 @@ class BackendBoot:
         if app._shutdown_done:
             return
         # Through the boot queue (ADR-0049): one at a time, behind the
-        # window's requests. Handed in the moment the gate opens, not after
-        # the ambient loops: those are five queue items that each rejoin the
-        # queue behind the route imports, registry scans and file-index walks
-        # already waiting, so the first chat waited for that whole backlog.
-        # The brain needs nothing the ambient loops install (it is wired to
-        # the mission manager, workflow runner and task runner, which
-        # server.start built above). It goes first; MCP and workflows, which
-        # a first chat reaches next, go ahead of the rest.
+        # window's requests. Not after all the ambient loops: those are five
+        # queue items that each rejoin the queue behind the route imports,
+        # registry scans and file-index walks already waiting, so the first
+        # chat waited for that whole backlog. Only after the two that
+        # subscribe learning, notify and triggers to the bus (queued at FIRST
+        # ahead of the backlog), so a first chat's events are heard. Then the
+        # brain goes first; MCP and workflows, which a first chat reaches
+        # next, go ahead of the rest.
+        await server.wait_ambient_subscribers()
+        if app._shutdown_done:
+            return
         loop.create_task(
             boot_queue.run_in_turn("brain", _build_brain_bg, priority=boot_queue.FIRST),
             name="brain-build",

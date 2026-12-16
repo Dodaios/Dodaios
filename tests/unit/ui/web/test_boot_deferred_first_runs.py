@@ -123,14 +123,14 @@ async def test_the_ambient_loops_start_through_the_boot_queue(monkeypatch, tmp_p
 
     queued: list[str] = []
     priorities: set[Any] = set()
-    real_run = boot_queue.run
+    real_submit = boot_queue.submit
 
-    async def _recording_run(name: str, work: Any, **kwargs: Any) -> Any:
+    def _recording_submit(name: str, work: Any, **kwargs: Any) -> Any:
         queued.append(name)
         priorities.add(kwargs.get("priority"))
-        return await real_run(name, work, **kwargs)
+        return real_submit(name, work, **kwargs)
 
-    monkeypatch.setattr(boot_queue, "run", _recording_run)
+    monkeypatch.setattr(boot_queue, "submit", _recording_submit)
     monkeypatch.setattr(boot_queue, "DEFAULT_GAP_S", 0.0)
     await boot_queue.reset_boot_queue_for_tests()
     cfg = JarvisConfig()
@@ -154,21 +154,95 @@ async def test_the_ambient_loops_start_through_the_boot_queue(monkeypatch, tmp_p
     await boot_queue.close_boot_queue()
 
     assert queued == [
+        "ambient:learning",
+        "ambient:notify-and-triggers",
         "ambient:self-change",
         "ambient:self-improvement",
         "ambient:self-build",
-        "ambient:learning",
-        "ambient:notify-and-triggers",
     ]
     # Ahead of route imports, scans and file-index walks: each step rejoins
     # the queue when the one before it ended, and at NORMAL waited behind all
-    # of them.
-    assert priorities == {boot_queue.EARLY}
+    # of them. The bus subscribers go at FIRST: the brain waits for them.
+    assert priorities == {boot_queue.FIRST, boot_queue.EARLY}
     # Nothing was installed for real; self-change came back empty, so the
     # nights step had nothing to measure.
     assert steps == [
-        "_install_self_change_sync",
-        "_install_self_build_sync",
         "_import_learning",
         "_import_notify_and_triggers",
+        "_install_self_change_sync",
+        "_install_self_build_sync",
     ]
+
+
+@pytest.mark.asyncio
+async def test_learning_and_notify_listen_before_the_brain_and_the_brain_skips_the_backlog(
+    monkeypatch, tmp_path
+) -> None:
+    """A first chat's events must reach learning, notify and triggers.
+
+    The desktop boot hands the brain in after ``wait_ambient_subscribers``.
+    That wait covers the two subscriber steps only, not the route groups and
+    file-index walks already queued, which the brain still goes ahead of.
+    """
+    from dodaios.core import boot_queue
+
+    await boot_queue.reset_boot_queue_for_tests()
+    gate = asyncio.Event()
+
+    async def _wake_model_gate() -> None:
+        await gate.wait()
+
+    boot_queue._QUEUES[asyncio.get_running_loop()] = boot_queue.BootQueue(
+        gap_s=0.0, gate=_wake_model_gate
+    )
+    cfg = JarvisConfig()
+    cfg.memory.data_dir = str(tmp_path)
+    server = WebServer(cfg, bus=EventBus())
+    subscribed: list[str] = []
+    log: list[str] = []
+
+    def _start_learning(_cfg: Any, _bus: Any) -> None:
+        subscribed.append("learning")
+
+    def _install_notify(_mods: Any) -> None:
+        subscribed.append("notify-and-triggers")
+
+    stand_ins: dict[str, Any] = {
+        "_install_self_change_sync": (None, None),
+        "_install_self_build_sync": SimpleNamespace(start_sweeper=lambda: None),
+        "_import_learning": _start_learning,
+        "_import_notify_and_triggers": (None, None, None),
+    }
+
+    async def _noop_to_thread(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        return stand_ins[func.__name__]
+
+    monkeypatch.setattr(lifecycle.asyncio, "to_thread", _noop_to_thread)
+    monkeypatch.setattr(server, "_install_notify_and_triggers_on_loop", _install_notify)
+
+    def _item(name: str, hold_s: float = 0.0) -> Any:
+        async def _work() -> None:
+            log.append(name)
+            await asyncio.sleep(hold_s)
+
+        return _work
+
+    # The backlog a restart builds before the gate opens.
+    backlog = [
+        boot_queue.submit(f"file-index:{i}", _item(f"walk{i}", 0.02), priority=boot_queue.LATER)
+        for i in range(3)
+    ] + [boot_queue.submit(f"routes:{g}", _item(f"routes{g}", 0.02)) for g in range(3)]
+    server._ambient_subscribers_event()
+    server._ambient_loops_task = asyncio.create_task(server._init_ambient_loops_bg())
+    await asyncio.sleep(0.1)  # server.start queued the ambient loops before the gate
+    gate.set()
+
+    await asyncio.wait_for(server.wait_ambient_subscribers(), timeout=5)
+    assert subscribed == ["learning", "notify-and-triggers"]
+    brain = boot_queue.submit("brain", _item("brain"), priority=boot_queue.FIRST)
+    await asyncio.wait_for(asyncio.gather(brain, *backlog, server._ambient_loops_task), 5)
+    await boot_queue.reset_boot_queue_for_tests()
+
+    # At most the one item already running when the subscribers were queued.
+    assert log.index("brain") <= 1
+    assert all(log.index("brain") < log.index(f"walk{i}") for i in range(3))

@@ -61,6 +61,10 @@ class _FakeWebServer:
         self.start_serving = start_serving
         return None
 
+    async def wait_ambient_subscribers(self) -> None:
+        if _FakeWebServer.events is not None:
+            _FakeWebServer.events.append("ambient_subscribers_awaited")
+
     async def wait_ambient_loops(self) -> None:
         if _FakeWebServer.events is not None:
             _FakeWebServer.events.append("ambient_loops_awaited")
@@ -384,6 +388,8 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     assert "ambient_loops_left_in_background" in events
     assert events.index("server_start") < events.index("ambient_loops_awaited")
     assert events.index("server_start") < events.index("build_brain")
+    # ...but only once learning, notify and triggers listen to the bus.
+    assert events.index("ambient_subscribers_awaited") < events.index("build_brain")
     # The orchestrator runs every phase exactly once, in boot order.
     assert phases == _BOOT_PHASES
 

@@ -39,6 +39,9 @@ def _boot(
             assert ambient_loops_in_background, "the window's stores waited for the ambient loops"
             order.append("server.start")
 
+        async def wait_ambient_subscribers(self) -> None:
+            order.append("subscribers")
+
         async def wait_ambient_loops(self) -> None:
             # The real loops are five boot-queue items that each rejoin the
             # queue behind whatever else waits there: they take a while.
@@ -108,8 +111,9 @@ def test_the_window_is_served_before_the_wake_gate_and_the_heavy_work_after_it(
             await asyncio.sleep(0)
 
     asyncio.run(run())
-    # The brain was built while the ambient loops were still coming up.
-    assert order == [*served, "brain", "ambient_loops"]
+    # The brain was built while the ambient loops were still coming up, but
+    # only once learning, notify and triggers listened to the bus.
+    assert order == [*served, "subscribers", "brain", "ambient_loops"]
 
 
 def test_a_restore_that_cannot_be_scheduled_does_not_stop_the_backend(
@@ -124,4 +128,4 @@ def test_a_restore_that_cannot_be_scheduled_does_not_stop_the_backend(
         await _boot(order, wake_loaded=True).heavy_backend()
 
     asyncio.run(run())
-    assert order[:5] == ["prepare_app", "set_app", "server.start", "turn_reattach", "ambient_loops"]
+    assert order[:5] == ["prepare_app", "set_app", "server.start", "turn_reattach", "subscribers"]

@@ -245,6 +245,7 @@ class LifecycleMixin(_HostBase):
         # folio, learning-loop, notify, lead-triggers, rituals) into a
         # background task whose imports run off-loop so the live ASGI loop is
         # never frozen for seconds right after APP_INTERACTIVE.
+        self._ambient_subscribers_event()  # before the task: a waiter may come first
         self._ambient_loops_task = asyncio.create_task(
             self._init_ambient_loops_bg(), name="ambient-loops-init"
         )
@@ -607,6 +608,31 @@ class LifecycleMixin(_HostBase):
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
 
+    def _ambient_subscribers_event(self) -> asyncio.Event:
+        """Set once learning, notify and triggers subscribed to the bus (or failed to)."""
+        event: asyncio.Event | None = getattr(self, "_ambient_subscribers_ready", None)
+        if event is None:
+            event = self._ambient_subscribers_ready = asyncio.Event()
+        return event
+
+    async def wait_ambient_subscribers(self) -> None:
+        """Wait until the ambient loops that listen to a chat's events are subscribed.
+
+        Learning, notify and the lead triggers hear a turn only through the
+        bus. The desktop boot hands the brain in after this, so a first chat
+        cannot finish before they listen. Two queue items at FIRST, not the
+        whole backlog; returns at once when the ambient loops ended or never
+        started.
+        """
+        task = getattr(self, "_ambient_loops_task", None)
+        if task is None or task.done():
+            return
+        ready = asyncio.ensure_future(self._ambient_subscribers_event().wait())
+        try:
+            await asyncio.wait({task, ready}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ready.cancel()
+
     async def _init_ambient_loops_bg(self) -> None:
         """Start ambient self-change/improvement/build/folio/learning/notify loops off-loop.
 
@@ -700,17 +726,34 @@ class LifecycleMixin(_HostBase):
             mods = await asyncio.to_thread(self._import_notify_and_triggers)
             self._install_notify_and_triggers_on_loop(mods)
 
+        # First, at FIRST: the bus subscribers a chat's events go to. The
+        # desktop boot hands the brain in only once they listen
+        # (wait_ambient_subscribers), so no first turn goes unheard. Neither
+        # needs anything the other steps install, so both are handed in at
+        # once and run back to back.
+        try:
+            # run_in_turn: a failed step is logged with its traceback by the
+            # queue and does not keep the self-change steps below from starting.
+            await asyncio.gather(
+                boot_queue.run_in_turn(
+                    "ambient:learning", _learning_step, priority=boot_queue.FIRST
+                ),
+                boot_queue.run_in_turn(
+                    "ambient:notify-and-triggers", _notify_step, priority=boot_queue.FIRST
+                ),
+            )
+        finally:
+            # Also on failure or cancel: the brain must never wait for a step
+            # that will not finish. A failed step reported itself above.
+            self._ambient_subscribers_event().set()
         for name, step in (
             ("ambient:self-change", _self_change_step),
             ("ambient:self-improvement", _nights_step),
             ("ambient:self-build", _self_build_step),
-            ("ambient:learning", _learning_step),
-            ("ambient:notify-and-triggers", _notify_step),
         ):
             # EARLY: each step rejoins the queue only when the one before it
             # ended; at NORMAL it waited behind every route import and scan
-            # handed in meanwhile. They install the bus subscribers (learning,
-            # notify, triggers) a first chat's events go to.
+            # handed in meanwhile.
             await boot_queue.run(name, step, priority=boot_queue.EARLY)
 
     def _start_project_loops(self, self_build: Any) -> None:
