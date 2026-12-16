@@ -334,7 +334,8 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 # disk only at a checkpoint, not at each commit, and still never
                 # corrupts the file; at worst a power cut loses the last events.
                 self._conn.execute("PRAGMA synchronous=NORMAL")
-            self._conn.executescript(_SCHEMA + handoff_store.SCHEMA)
+            schema = _SCHEMA + handoff_store.SCHEMA + blob_offload.REFS_SCHEMA + ";"
+            self._conn.executescript(schema)
             self.handoffs = handoff_store.HandoffStore(self._conn, self._lock)
             self._migrate()
             # A voice turn id only has to outlive a redelivery, not the chat.
@@ -857,6 +858,16 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
+            freed = [
+                row[0]
+                for row in self._conn.execute(
+                    "SELECT DISTINCT sha FROM agent_chat_blob_refs WHERE session_id = ?",
+                    (session_id,),
+                )
+            ]
+            self._conn.execute(
+                "DELETE FROM agent_chat_blob_refs WHERE session_id = ?", (session_id,)
+            )
             for table in (
                 "agent_chat_events", "agent_chat_permission_overrides",
                 "agent_chat_thread_owners", "agent_chat_approval_memory",
@@ -869,6 +880,10 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             self._forget_counters(session_id)
             # A concurrent reader may still hold the old row until this point.
             self._sessions.forget(session_id)
+        if freed:  # file work stays off the caller's thread, which may be the loop's
+            threading.Thread(
+                target=blob_offload.sweep, args=(self, freed), name="chat-blob-sweep", daemon=True
+            ).start()
         from dodaios.rsi import lead_turns
 
         # The lead's recorded turns of this chat go with it (never raises).
@@ -966,7 +981,10 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         ts_ms = int(event.get("ts_ms") or now_ms())
         # Everything that needs no database is prepared before the lock: twenty
         # streaming chats share it, so it is held only for the statements.
-        stored = payload if self.blobs is None else blob_offload.offload(kind, payload, self.blobs)
+        kept: dict[str, str] = {}
+        stored = (
+            payload if self.blobs is None else blob_offload.offload(kind, payload, self.blobs, kept)
+        )
         encoded = json.dumps(stored, ensure_ascii=False)
         text = ""
         if kind in {"user_message", "agent_message"}:
@@ -977,7 +995,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             text = " ".join(str(payload.get("text") or "").split())
         with self._lock:
             try:
-                seq = self._write_event(session_id, ts_ms, kind, encoded, payload, text)
+                seq = self._write_event(session_id, ts_ms, kind, encoded, payload, text, kept)
             except BaseException:  # broad-except: resets the seq cache, then re-raises
                 # The counters may now be ahead of what the log holds.
                 self._forget_counters(session_id)
@@ -1032,9 +1050,12 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         encoded: str,
         payload: dict[str, Any],
         text: str,
+        kept: dict[str, str] | None = None,
     ) -> int:
         """Insert one event, update its session and commit (lock held by the caller)."""
         seq = self._next_event_seq(session_id)
+        if kept and self.blobs is not None:
+            blob_offload.record(self._conn, session_id, seq, kept, self.blobs)
         self._conn.execute(
             "INSERT INTO agent_chat_events (session_id, seq, ts_ms, kind, payload) "
             "VALUES (?, ?, ?, ?, ?)",

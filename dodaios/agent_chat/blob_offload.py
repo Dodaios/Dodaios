@@ -38,8 +38,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 THRESHOLD: Final = 64 * 1024
-PREVIEW_CHARS: Final = 4 * 1024
+HEAD_CHARS: Final = 2 * 1024
+TAIL_CHARS: Final = 2 * 1024
 BLOBS_KEY: Final = "_blobs"
+ELISION: Final = "\n[... {} chars not shown ...]\n"
 MISSING_NOTE: Final = "\n[... full text unavailable: its stored copy is missing]"
 BLOB_DIR_NAME: Final = "agent_chat_blobs"
 # Event kinds whose payload can hold a large string, and where: a top-level
@@ -52,6 +54,14 @@ _WINDOW_ROWS: Final = 400
 _WRITE_ROWS: Final = 6
 _PAUSE_S: Final = 0.05
 
+# Which rows point at which blob, so deleting a thread frees exactly the files
+# nothing else uses. Written in the same transaction as the event.
+REFS_SCHEMA: Final = (
+    "CREATE TABLE IF NOT EXISTS agent_chat_blob_refs ("
+    "sha TEXT NOT NULL, session_id TEXT NOT NULL, seq INTEGER NOT NULL, "
+    "PRIMARY KEY (session_id, seq, sha)); "
+    "CREATE INDEX IF NOT EXISTS idx_agent_chat_blob_refs_sha ON agent_chat_blob_refs(sha)"
+)
 _TABLE = (
     "CREATE TABLE IF NOT EXISTS agent_chat_blob_migration ("
     "id INTEGER PRIMARY KEY CHECK (id = 1), last_rowid INTEGER NOT NULL)"
@@ -66,6 +76,17 @@ class BlobStore:
 
     def _file(self, sha: str) -> Path:
         return self.root / sha[:2] / f"{sha}.z"
+
+    def exists(self, sha: str) -> bool:
+        return self._file(sha).is_file()
+
+    def remove(self, sha: str) -> None:
+        try:
+            self._file(sha).unlink()
+        except FileNotFoundError:
+            pass  # already gone: the goal of the call
+        except OSError as exc:
+            log.warning("chat blob %s not removed: %s", sha[:12], exc)
 
     def put(self, text: str) -> str:
         data = text.encode("utf-8", "surrogatepass")
@@ -99,8 +120,22 @@ def _holders(kind: str, payload: dict[str, Any]) -> list[tuple[list[str], dict[s
     return out
 
 
-def offload(kind: str, payload: dict[str, Any], blobs: BlobStore) -> dict[str, Any]:
-    """The payload to store: ``payload`` itself when nothing is large, else a copy."""
+def preview(text: str) -> str:
+    """The head and the tail of ``text``: landing output prints its pull request last."""
+    hidden = len(text) - HEAD_CHARS - TAIL_CHARS
+    return text[:HEAD_CHARS] + ELISION.format(hidden) + text[-TAIL_CHARS:]
+
+
+def offload(
+    kind: str,
+    payload: dict[str, Any],
+    blobs: BlobStore,
+    keep: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """The payload to store: ``payload`` itself when nothing is large, else a copy.
+
+    ``keep`` collects each stored text by sha, for :func:`ensure`.
+    """
     refs: list[dict[str, Any]] = []
     out = payload
     for path, container, key in _holders(kind, payload):
@@ -112,11 +147,57 @@ def offload(kind: str, payload: dict[str, Any], blobs: BlobStore) -> dict[str, A
         target: dict[str, Any] = out
         for part in path[:-1]:
             target = target[part]
-        target[key] = text[:PREVIEW_CHARS]
-        refs.append({"path": path, "sha": blobs.put(text), "chars": len(text)})
+        target[key] = preview(text)
+        sha = blobs.put(text)
+        if keep is not None:
+            keep[sha] = text
+        refs.append({"path": path, "sha": sha, "chars": len(text)})
     if refs:
         out[BLOBS_KEY] = refs
     return out
+
+
+def shas(payload: dict[str, Any]) -> list[str]:
+    """The blob shas a stored payload points at."""
+    refs = payload.get(BLOBS_KEY)
+    return (
+        [str(r["sha"]) for r in refs if isinstance(r, dict) and "sha" in r]
+        if isinstance(refs, list)
+        else []
+    )
+
+
+def record(
+    conn: sqlite3.Connection, session_id: str, seq: int, kept: dict[str, str], blobs: BlobStore
+) -> None:
+    """Note the references of one event (store lock held, same transaction as the event).
+
+    A sweep may have removed a file between the write and this note; the text is
+    still at hand, so it is written again.
+    """
+    for sha, text in kept.items():
+        conn.execute(
+            "INSERT OR IGNORE INTO agent_chat_blob_refs (sha, session_id, seq) VALUES (?, ?, ?)",
+            (sha, session_id, seq),
+        )
+        if not blobs.exists(sha):
+            blobs.put(text)
+
+
+def sweep(store: AgentChatStore, candidates: list[str]) -> None:
+    """Remove the files in ``candidates`` that no event points at any more."""
+    blobs = store.blobs
+    if blobs is None:
+        return
+    for sha in candidates:
+        with store._lock:
+            if (
+                store._conn.execute(
+                    "SELECT 1 FROM agent_chat_blob_refs WHERE sha = ? LIMIT 1", (sha,)
+                ).fetchone()
+                is None
+            ):
+                blobs.remove(sha)
 
 
 def has_blobs(raw: str | bytes) -> bool:
@@ -167,7 +248,8 @@ def migrate_step(store: AgentChatStore) -> bool:
             return False
         end = min(done + _WINDOW_ROWS, top)
         rows = conn.execute(
-            "SELECT rowid, kind, payload FROM agent_chat_events WHERE rowid > ? AND rowid <= ? "
+            "SELECT rowid, kind, payload, session_id, seq FROM agent_chat_events "
+            "WHERE rowid > ? AND rowid <= ? "
             "AND kind IN ('tool_result', 'tool_call') AND length(CAST(payload AS BLOB)) > ? "
             "ORDER BY rowid LIMIT ?",
             (done, end, THRESHOLD, _WRITE_ROWS),
@@ -175,18 +257,23 @@ def migrate_step(store: AgentChatStore) -> bool:
     if len(rows) == _WRITE_ROWS:  # a full batch: resume right after its last row
         end = rows[-1][0]
     updates: list[tuple[str, int]] = []
-    for rowid, kind, raw in rows:
+    noted: list[tuple[str, int, dict[str, str]]] = []
+    for rowid, kind, raw, session_id, seq in rows:
         try:
             payload = json.loads(raw)
         except ValueError:
             log.warning("chat blob migration skipped an unreadable row (rowid %s)", rowid)
             continue
         if isinstance(payload, dict) and BLOBS_KEY not in payload:
-            moved = offload(kind, payload, blobs)
+            kept: dict[str, str] = {}
+            moved = offload(kind, payload, blobs, kept)
             if moved is not payload:
                 updates.append((json.dumps(moved, ensure_ascii=False), rowid))
+                noted.append((session_id, seq, kept))
     with store._lock:  # one short transaction: the rows and the cursor together
         store._conn.execute(_TABLE)
+        for session_id, seq, kept in noted:
+            record(store._conn, session_id, seq, kept, blobs)
         store._conn.executemany("UPDATE agent_chat_events SET payload = ? WHERE rowid = ?", updates)
         store._conn.execute(
             "INSERT INTO agent_chat_blob_migration (id, last_rowid) VALUES (1, ?) "
