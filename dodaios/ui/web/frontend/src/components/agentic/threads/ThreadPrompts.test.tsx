@@ -1,9 +1,16 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentChatApiError, type AgentChatCatalog, type AgentChatEvent, type AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+
+import { useEventStore } from "@/store/events";
+
+vi.mock("@/hooks/useWebSocket", async (original) => ({
+  ...await original<typeof import("@/hooks/useWebSocket")>(),
+  getWSClient: () => ({ send: () => true }),
+}));
 
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
@@ -125,6 +132,9 @@ describe("a coding agent's questions and plans in a thread", () => {
     expect(screen.queryByText(/jarvis-ask/)).toBeNull();
     expect(screen.getByTestId("thread-question").textContent).toContain("Which database?");
     await act(async () => { fireEvent.click(screen.getByText("Postgres")); });
+    expect(api.answerAgentChatQuestion).not.toHaveBeenCalled();
+    expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-question-continue")); });
     expect(api.answerAgentChatQuestion).toHaveBeenCalledWith("s1", "q1", 0, { optionIndex: 1 });
   });
 
@@ -140,6 +150,9 @@ describe("a coding agent's questions and plans in a thread", () => {
     ]);
     expect(screen.getByTestId("thread-question").textContent).toContain("Reload the Dev app?");
     await act(async () => { fireEvent.click(screen.getByText("Yes")); });
+    expect(api.answerAgentChatQuestion).not.toHaveBeenCalled();
+    expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-question-continue")); });
     expect(api.answerAgentChatQuestion).toHaveBeenCalledWith("s1", "q-new", 0, { optionIndex: 0 });
   });
 
@@ -173,10 +186,13 @@ describe("a coding agent's questions and plans in a thread", () => {
     expect(screen.getByText("SQLite").closest("button")?.getAttribute("data-selected")).toBe("true");
     expect(screen.getByTestId("thread-question-next")).toBeTruthy();
 
-    // Change the pick to Postgres: advances to question 2, then picking German submits both at once.
+    // Change the pick to Postgres: advances to question 2, then confirm both together after picking German.
     fireEvent.click(screen.getByText("Postgres"));
     expect(screen.getByTestId("thread-question").textContent).toContain("Which language?");
     await act(async () => { fireEvent.click(screen.getByText("German")); });
+    expect(api.answerAgentChatQuestion).not.toHaveBeenCalled();
+    expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-question-continue")); });
     expect(api.submitAgentChatQuestion).toHaveBeenCalledWith("s1", "q-multi", [
       { option_index: 1 },
       { option_index: 1 },
@@ -211,10 +227,86 @@ describe("a coding agent's questions and plans in a thread", () => {
     fireEvent.click(screen.getByTestId("thread-question-next"));
     expect(screen.getByTestId("thread-question").textContent).toContain("Which language?");
     await act(async () => { fireEvent.click(screen.getByText("English")); });
+    expect(api.answerAgentChatQuestion).not.toHaveBeenCalled();
+    expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-question-continue")); });
     expect(api.submitAgentChatQuestion).toHaveBeenCalledWith("s1", "q-custom", [
       { text: "DuckDB" },
       { option_index: 0 },
     ]);
+  });
+
+  it("jumps from six back to one, keeps unfinished text and sends only the corrected choices", async () => {
+    await openThread();
+    feed([["question_required", { turn_id: "t1", question_id: "six", questions: Array.from({ length: 6 }, (_, i) => ({
+      question: "Step " + (i + 1), options: [{ label: "Blue" }, { label: "Green" }],
+    })) }]]);
+    const card = within(screen.getByTestId("thread-question"));
+    for (let i = 1; i < 6; i++) fireEvent.click(card.getByText("Blue"));
+    fireEvent.change(card.getByRole("textbox"), { target: { value: "Not finished" } });
+    for (let i = 5; i >= 1; i--) {
+      fireEvent.click(card.getByTestId("thread-question-back"));
+      expect(card.getByText("Step " + i)).toBeTruthy();
+    }
+    fireEvent.click(card.getByText("Green"));
+    fireEvent.change(card.getByRole("combobox"), { target: { value: "5" } });
+    expect(card.getByRole("textbox")).toHaveProperty("value", "Not finished");
+    fireEvent.change(card.getByRole("combobox"), { target: { value: "0" } });
+    expect(card.getByText("Green").closest("button")?.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(card.getByRole("combobox"), { target: { value: "5" } });
+    expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(card.getByText("Send")); });
+    expect(api.submitAgentChatQuestion).toHaveBeenCalledTimes(1);
+    expect(api.submitAgentChatQuestion).toHaveBeenCalledWith("s1", "six", [
+      { option_index: 1 }, ...Array(4).fill({ option_index: 0 }), { text: "Not finished" },
+    ]);
+  });
+
+  it("dictates into the question alone, rolls back cancel and retains multiple picks", async () => {
+    await openThread();
+    feed([["question_required", { turn_id: "t1", question_id: "voice", questions: [
+      { question: "Which targets?", kind: "multi", options: [{ label: "Desktop" }, { label: "Web" }] },
+      { question: "Next?", kind: "text" },
+    ] }]]);
+    const card = within(screen.getByTestId("thread-question"));
+    fireEvent.click(card.getByText("Desktop"));
+    fireEvent.click(card.getByText("Web"));
+    const field = card.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Also" } });
+    fireEvent.click(card.getByTestId("dictation-button"));
+    act(() => useEventStore.getState().updateDictationLive("", "phone"));
+    expect(field).toHaveProperty("value", "Also phone");
+    expect(card.getByTestId("thread-question-next")).toHaveProperty("disabled", true);
+    fireEvent.click(card.getByTestId("dictation-cancel"));
+    expect(field).toHaveProperty("value", "Also");
+    fireEvent.click(card.getByTestId("dictation-button"));
+    fireEvent.click(card.getByTestId("dictation-stop"));
+    act(() => useEventStore.getState().finishDictation("tablet", "text"));
+    expect(field).toHaveProperty("value", "Also tablet");
+    expect(screen.getAllByDisplayValue(/tablet/)).toHaveLength(1);
+    fireEvent.click(card.getByTestId("thread-question-continue"));
+    fireEvent.click(card.getByText("Skip"));
+    await act(async () => { fireEvent.click(card.getByText("Send")); });
+    expect(api.submitAgentChatQuestion).toHaveBeenCalledWith("s1", "voice", [
+      { option_indices: [0, 1], text: "Also tablet" }, { skip: true },
+    ]);
+  });
+
+  it("keeps a failed answer editable and retries only after confirmation", async () => {
+    await openThread();
+    feed([["question_required", { turn_id: "t1", question_id: "retry", questions: [
+      { question: "Which version?", kind: "text" },
+    ] }]]);
+    const card = within(screen.getByTestId("thread-question"));
+    api.answerAgentChatQuestion.mockRejectedValueOnce(new Error("Offline"));
+    fireEvent.change(card.getByRole("textbox"), { target: { value: "First" } });
+    await act(async () => { fireEvent.click(card.getByText("Send")); });
+    expect(card.getByRole("alert").textContent).toBe("Offline");
+    expect(card.getByRole("textbox")).toHaveProperty("value", "First");
+    fireEvent.change(card.getByRole("textbox"), { target: { value: "Corrected" } });
+    expect(api.answerAgentChatQuestion).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(card.getByText("Send")); });
+    expect(api.answerAgentChatQuestion).toHaveBeenLastCalledWith("s1", "retry", 0, { text: "Corrected" });
   });
 
   it("offers to build a finished plan in the agent's build mode", async () => {
