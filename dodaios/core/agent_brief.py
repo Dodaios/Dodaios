@@ -59,18 +59,16 @@ REAL_LIMITS: Final[str] = (
 
 #: Name the thing by its term in the person's field of work, next to their words.
 FIELD_TERMS: Final[str] = (
-    "Pair everyday wording with the established term in that field when unambiguous "
-    "(e.g. the app controls users see → user interface, UI). Prefer project vocabulary, "
-    "then domain standards or specialist glossaries. Preserve symptoms when uncertain. "
-    "Never invent a diagnosis or cite a source you have not checked."
+    "Pair clear descriptions with field terms (visible app controls → UI). Prefer project "
+    "names, then standards or specialist glossaries. Preserve ambiguity. Never invent "
+    "causes or citations."
 )
 
 CHANGE_EVIDENCE: Final[str] = (
-    "For changes, define observable success and what must keep working. Ask the agent to "
-    "resolve routine unknowns from evidence, implement and test the change autonomously, "
-    "then report what changed, the evidence and remaining limits. For optimization, identify the "
-    "bottleneck from a baseline and compare the relevant metric under the same conditions "
-    "before and after. Never invent targets."
+    "For changes, state observable success and what must still work. Have the agent "
+    "investigate, implement and test autonomously, reporting changes, evidence and limits. "
+    "For optimization, profile first and compare the relevant metric under identical "
+    "conditions before and after. Never invent targets."
 )
 
 #: Appended to every tool description / instruction that makes Jarvis write a
