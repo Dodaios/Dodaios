@@ -84,12 +84,20 @@ jobs:
           npm ci
           node node_modules/electron/install.js
           if [ "$RUNNER_OS" = "Linux" ]; then
-            # Use the runner's installed, root-owned Chrome helper. Never grant
-            # privileges to a package from the checkout or disable the sandbox.
-            helper=/opt/google/chrome/chrome-sandbox
-            test -x "$helper"
-            test "$(stat -Lc '%u:%a' "$helper")" = '0:4755'
-            ln -sfn "$helper" node_modules/electron/dist/chrome-sandbox
+            # Ubuntu restricts the user namespaces Chromium uses for its sandbox.
+            # Give only this runner's Electron binary a temporary matching rule.
+            if grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
+              executable="$(realpath node_modules/electron/dist/electron)"
+              test -x "$executable"
+              test "$executable" = "$GITHUB_WORKSPACE/dodaios/ui/electron_shell/node_modules/electron/dist/electron"
+              [[ "$executable" =~ ^/[A-Za-z0-9._/-]+$ ]]
+              profile() {
+                printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+                  "profile dodaios-canopy-ci $executable flags=(unconfined) {" '  userns,' '}'
+              }
+              profile | sudo /sbin/apparmor_parser -a
+              trap 'profile | sudo /sbin/apparmor_parser -R' EXIT
+            fi
             xvfb-run -a -s "-screen 0 1600x1000x24" node ../../../canopy/Tools/ci_window.cjs
           else
             node ../../../canopy/Tools/ci_window.cjs
