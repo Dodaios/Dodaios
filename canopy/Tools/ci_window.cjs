@@ -6,6 +6,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
 const { spawnSync } = require("node:child_process");
 const { createRequire } = require("node:module");
 
@@ -29,7 +30,9 @@ if (!process.versions.electron) {
   );
   const child = spawnSync(electron, [__filename], {
     stdio: "inherit",
-    windowsHide: true,
+    // On Windows a hidden process startup can suppress the first ShowWindow.
+    // The test intentionally exercises real window visibility on hosted runners.
+    windowsHide: process.env.GITHUB_ACTIONS !== "true",
     timeout: 90000,
     env: { ...platformEnv, DODAIOS_ELECTRON_USER_DATA: home, DODAIOS_SHELL_TEST_IMPORT_ONLY: "1" },
   });
@@ -37,6 +40,15 @@ if (!process.versions.electron) {
   assert.equal(child.status, 0);
 } else {
   const { app, BrowserWindow } = require("electron");
+  async function expectVisible(window) {
+    const deadline = Date.now() + 8000;
+    while (!window.isDestroyed() && !window.isVisible() && Date.now() < deadline) {
+      await delay(50);
+    }
+    assert.equal(window.isDestroyed(), false);
+    assert.equal(window.isVisible(), true);
+    assert.equal(window.isMinimized(), false);
+  }
   app.setPath("userData", process.env.DODAIOS_ELECTRON_USER_DATA);
   app.disableHardwareAcceleration();
   const server = http.createServer((request, response) => {
@@ -68,7 +80,7 @@ if (!process.versions.electron) {
     assert.equal(prefs.nodeIntegration, false);
     await once(child.webContents, "did-finish-load");
     assert.equal(child.webContents.getURL(), origin + route);
-    assert.equal(child.isVisible(), true);
+    await expectVisible(child);
     const isolated = await child.webContents.executeJavaScript(
       "window.__witness = 421; typeof require === 'undefined' && window.opener === null && window.__DODAIOS_SHELL === 'electron'",
     );
@@ -79,7 +91,7 @@ if (!process.versions.electron) {
     assert.equal(open().already_open, true);
     assert.equal(children().length, 1);
     assert.equal(children()[0], child);
-    assert.equal(child.isVisible(), true);
+    await expectVisible(child);
     assert.equal(await child.webContents.executeJavaScript("window.__witness"), 421);
     assert.equal(reloads, 0);
     const closed = once(child, "closed");
@@ -92,6 +104,7 @@ if (!process.versions.electron) {
     assert.notEqual(next, child);
     await once(next.webContents, "did-finish-load");
     assert.equal(next.webContents.getURL(), origin + route);
+    await expectVisible(next);
     next.destroy();
     parent.destroy();
     console.log("Verified a separate, reusable Electron campus window on", process.platform);

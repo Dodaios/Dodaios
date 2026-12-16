@@ -83,6 +83,14 @@ jobs:
           set -euo pipefail
           npm ci
           node node_modules/electron/install.js
-          display=()
-          if [ "$RUNNER_OS" = "Linux" ]; then display=(xvfb-run -a -s "-screen 0 1600x1000x24"); fi
-          "${display[@]}" node ../../../canopy/Tools/ci_window.cjs
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # Use the runner's installed, root-owned Chrome helper. Never grant
+            # privileges to a package from the checkout or disable the sandbox.
+            helper=/opt/google/chrome/chrome-sandbox
+            test -x "$helper"
+            test "$(stat -Lc '%u:%a' "$helper")" = '0:4755'
+            ln -sfn "$helper" node_modules/electron/dist/chrome-sandbox
+            xvfb-run -a -s "-screen 0 1600x1000x24" node ../../../canopy/Tools/ci_window.cjs
+          else
+            node ../../../canopy/Tools/ci_window.cjs
+          fi
