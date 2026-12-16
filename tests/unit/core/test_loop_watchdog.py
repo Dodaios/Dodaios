@@ -203,3 +203,98 @@ def test_a_stall_with_memory_to_spare_blames_only_the_stack(monkeypatch):
     _fake_psutil(monkeypatch, available_gb=12.0)
 
     assert _memory_pressure_note() == ""
+
+
+# ------------------------------------------------- short blocks (ADR-0049, 18)
+
+
+class _BlockRecorder:
+    """Collects short-block reports: ``(blocked_s, stack, skipped)``."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[float, str, int]] = []
+        self.seen = threading.Event()
+
+    def __call__(self, blocked_s: float, stack: str, skipped: int) -> None:
+        self.calls.append((blocked_s, stack, skipped))
+        self.seen.set()
+
+
+async def _parse_a_big_file(seconds: float) -> None:
+    # A synchronous call inside a coroutine: the loop runs nothing else meanwhile.
+    time.sleep(seconds)  # noqa: ASYNC251 - the block under test
+
+
+def _block(loop: asyncio.AbstractEventLoop, seconds: float) -> None:
+    asyncio.run_coroutine_threadsafe(_parse_a_big_file(seconds), loop).result(timeout=5.0)
+
+
+def _short_block_watchdog(loop, recorder, **changes):
+    # The long-stall check is pushed out of the way; only short blocks matter here.
+    settings = {"interval_s": 5.0, "stall_s": 60.0, "block_s": 0.1, "on_block": recorder}
+    settings.update(changes)
+    watchdog = EventLoopWatchdog(loop, **settings)
+    watchdog.start()
+    time.sleep(0.2)  # the heartbeat runs and the sampler finds it
+    return watchdog
+
+
+def test_a_short_block_is_reported_with_its_length_and_stack(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder)
+    try:
+        _block(live_loop, 0.3)
+        assert recorder.seen.wait(2.0), "a 300 ms block went unreported"
+    finally:
+        watchdog.stop()
+
+    blocked_s, stack, skipped = recorder.calls[0]
+    assert 0.2 <= blocked_s < 2.0
+    assert "_parse_a_big_file" in stack, f"the report must name the blocking call:\n{stack}"
+    assert skipped == 0
+
+
+def test_a_loop_that_only_awaits_reports_no_block(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder, block_s=0.3)
+
+    async def _busy_but_polite() -> None:
+        for _ in range(40):
+            time.sleep(0.01)  # noqa: ASYNC251 - short synchronous work, under the threshold
+            await asyncio.sleep(0.005)
+
+    try:
+        asyncio.run_coroutine_threadsafe(_busy_but_polite(), live_loop).result(timeout=5.0)
+        time.sleep(0.1)
+    finally:
+        watchdog.stop()
+    assert recorder.calls == []
+
+
+def test_short_block_reports_are_rate_limited_and_count_the_rest(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder, block_report_every_s=1.0)
+    try:
+        _block(live_loop, 0.2)
+        assert recorder.seen.wait(2.0)
+        _block(live_loop, 0.2)  # inside the window: counted, not logged
+        time.sleep(1.1)
+        recorder.seen.clear()
+        _block(live_loop, 0.2)
+        assert recorder.seen.wait(2.0)
+    finally:
+        watchdog.stop()
+
+    assert [skipped for _blocked, _stack, skipped in recorder.calls] == [0, 1]
+
+
+def test_short_block_reports_can_be_turned_off(live_loop):
+    recorder = _BlockRecorder()
+    watchdog = _short_block_watchdog(live_loop, recorder, block_s=None)
+    try:
+        assert watchdog._sampler is None, "no sampler thread when reports are off"
+        _block(live_loop, 0.3)
+        time.sleep(0.2)
+    finally:
+        watchdog.stop()
+    assert recorder.calls == []
