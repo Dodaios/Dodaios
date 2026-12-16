@@ -13,6 +13,11 @@ import numpy as np
 log = logging.getLogger(__name__)
 _RATE = 16000
 _BLOCK = 640  # 40 ms
+# The capture library waits for frames by polling the device about every
+# millisecond, taking the interpreter lock each time. Sleeping most of a block
+# first lets it find the block ready; the larger device buffer absorbs a late wake.
+_PACE = 0.035
+_BUFFER = _BLOCK * 5
 _HISTORY = 50  # two seconds, including microphone queue and device latency
 
 
@@ -135,15 +140,20 @@ class PlaybackReference:
         )
         if source is None:
             raise RuntimeError("No monitor for the default output")
-        with source.recorder(samplerate=_RATE, channels=2, blocksize=_BLOCK) as stream:
+        with source.recorder(samplerate=_RATE, channels=2, blocksize=_BUFFER) as stream:
             log.info("Wake render reference active")
             check_at = time.monotonic() + 2
             while not self._stop.is_set() and time.monotonic() - self._last_input < 1:
+                asked = time.perf_counter()
                 block = stream.record(numframes=_BLOCK)
+                caught_up = time.perf_counter() - asked > 0.001
                 with self._lock:
                     if self._stop.is_set():
                         return
                     self._blocks.append(block)
+                if caught_up:
+                    # A block that was already waiting means a backlog: read on at once.
+                    self._stop.wait(_PACE)
                 if time.monotonic() >= check_at:
                     current = sc.default_speaker()
                     if current is None or current.id != speaker.id:

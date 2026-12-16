@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   searchAgentChatSessions: vi.fn(),
   sendQueuedNow: vi.fn(),
   editQueuedMessage: vi.fn(),
+  discardQueuedMessage: vi.fn(),
   fetchAgentChatQueue: vi.fn(),
   fetchTypeahead: vi.fn(),
   dismissAside: vi.fn(),
@@ -631,6 +632,39 @@ describe("ThreadView", () => {
     expect(button.getAttribute("title")).toBe("Send it into the running turn now");
     fireEvent.click(button);
     await waitFor(() => expect(api.sendQueuedNow).toHaveBeenCalledWith("s1", "q1"));
+  });
+
+  it("disables queue action buttons while in flight and reports gone entries", async () => {
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+    api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
+    api.fetchAgentChatQueue.mockResolvedValue({ paused: false, items: [] });
+    api.sendQueuedNow.mockClear();
+    api.discardQueuedMessage.mockClear();
+    let resolveSend!: (value: "steered" | "next" | "gone") => void;
+    api.sendQueuedNow.mockImplementation(() => new Promise((resolve) => { resolveSend = resolve; }));
+    api.discardQueuedMessage.mockResolvedValue(true);
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "refactor the parser" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      store.ingest({ seq: 3, ts_ms: 1000, kind: "notice", payload: { kind: "message_queued", queue_id: "q1", text: "then update the docs" } });
+    });
+    const sendButton = (await screen.findByTestId("thread-queue-send-now")) as HTMLButtonElement;
+    const removeButton = screen.getByTestId("thread-queue-remove") as HTMLButtonElement;
+    fireEvent.click(sendButton);
+    expect(sendButton.disabled).toBe(true);
+    expect(removeButton.disabled).toBe(true);
+    fireEvent.click(sendButton);
+    expect(api.sendQueuedNow).toHaveBeenCalledTimes(1);
+
+    await act(async () => { resolveSend("gone"); });
+    await waitFor(() => expect(sendButton.disabled).toBe(false));
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+
+    fireEvent.click(removeButton);
+    await waitFor(() => expect(api.discardQueuedMessage).toHaveBeenCalledWith("s1", "q1"));
   });
 
   it("discovers and renders sub-agents for non-Claude runners via /sessions/{id}/subagents", async () => {

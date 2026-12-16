@@ -1,4 +1,4 @@
-import { ChatThumbnail } from "./ChatThumbnail";
+import { ChatThumbnail, prefetchViewerImage } from "./ChatThumbnail";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Maximize2 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -145,6 +145,8 @@ export function MediaImageStrip({
                     type="button"
                     aria-label={fill(t("chat_media.expand"), { file: item.label })}
                     onClick={() => openAt(index)}
+                    onPointerEnter={() => prefetchViewerImage(item.src)}
+                    onFocus={() => prefetchViewerImage(item.src)}
                     className="flex h-full w-full cursor-zoom-in items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <ChatThumbnail
