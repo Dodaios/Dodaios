@@ -57,7 +57,7 @@ def canopy_display(webview: Any, main: Any) -> Any | None:
             ):
                 return screen
     except (AttributeError, IndexError, OSError, RuntimeError, TypeError, ValueError):
-        # A display may disappear between enumeration and window creation.
+        # A disappearing display should fall back to the default screen.
         return None
     return None
 

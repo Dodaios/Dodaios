@@ -3636,10 +3636,12 @@ class DesktopApp:
         with lock:
             return self._open_detached_window(view, query)
 
-    def _show_detached_window(
+    def _refocus_detached_window(
         self, existing: Any, view: str, query: str, fallback: str
     ) -> dict[str, Any]:
         if view == "appshot-editor":
+            # The editor window is kept warm and hidden between uses: point it
+            # at the appshot in place and show it — no reload, no boot screen.
             return self._show_warm_editor(existing, query, fallback)
         if query:
             # Same window, new content: navigate it rather than open a
@@ -3698,7 +3700,7 @@ class DesktopApp:
             )
         existing = self._detached_windows.get(view)
         if existing is not None:
-            return self._show_detached_window(existing, view, query, fallback)
+            return self._refocus_detached_window(existing, view, query, fallback)
         if self._window is None and not self._detached_windows:
             # No live window means no running GUI loop to attach to —
             # pywebview's runtime create marshals onto an existing window's
