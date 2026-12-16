@@ -3,6 +3,7 @@ import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
+import { rememberPullRequestStates } from "./threads/prMentions";
 
 export interface SessionGitHubStatus {
   repo: string;
@@ -92,6 +93,16 @@ function rememberBoard(key: string, board: Board): void {
     if (oldest === undefined) break;
     remembered.delete(oldest);
   }
+  const prs: { repo: string; number: number; state: PullRequestState }[] = [];
+  for (const status of Object.values(board.panes)) {
+    if (!status) continue;
+    for (const row of [status, ...(status.others ?? [])]) {
+      if (row.repo && row.number !== null && row.state !== "branch") {
+        prs.push({ repo: row.repo, number: row.number, state: row.state });
+      }
+    }
+  }
+  if (prs.length) rememberPullRequestStates(prs);
 }
 
 const old = (readAt: number | null) => readAt === null || Date.now() - readAt > FRESH_MS;
