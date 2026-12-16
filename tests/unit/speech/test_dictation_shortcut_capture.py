@@ -20,6 +20,7 @@ def block(stamp):
     return AudioChunk(pcm=_WAVE, sample_rate=16_000, timestamp_ns=stamp)
 
 
+@pytest.mark.usefixtures("granted_microphone")
 @pytest.mark.parametrize("start,stop", [
     ("dictate_press", "dictate_release"),
     ("dictate_toggle", "dictate_toggle"),
@@ -69,6 +70,7 @@ async def test_both_edges_precede_the_owner_loop_and_only_the_gesture_is_read(
             assert hints == [start, stop]
             assert len(levels) == 80 and min(levels) > 0
             await pipe._hotkey_loop(SimpleNamespace(events=events))
+            assert pipe._dictation_task is not None, "the synthetic microphone must be accepted"
             await pipe._dictation_task
             await wake
             assert b"".join(received) == _WAVE * 80
