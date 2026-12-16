@@ -472,7 +472,7 @@ export default defineConfig({
         // parse of its own. A chunk below this size is folded into a chunk
         // that is loaded in the same situations anyway, when that changes no
         // side effect.
-        experimentalMinChunkSize: 60_000,
+        experimentalMinChunkSize: 24_000,
         // An icon is some 400 bytes, and each one a lazy view used was a
         // file of its own: 68 of the 212 scripts a start still asked for
         // after the fold above. All icons the app uses travel as one file.
