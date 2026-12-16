@@ -139,8 +139,12 @@ def test_a_missing_record_backs_off_and_is_found_once_it_appears(tmp_path, monke
 
     clock.now += 2
     check()
-    assert counts["resolve"] == 2
+    assert counts["resolve"] == 1  # backoff over, but nothing was added under the root: no glob
     assert source.backoff == 2 * cli_title.MISS_BACKOFF_S  # doubled
+
+    clock.now += cli_title.RESOLVE_FALLBACK_S
+    check()
+    assert counts["resolve"] == 2  # the long fallback looks anyway
 
     for _ in range(20):
         clock.now += source.backoff + 1
@@ -166,7 +170,9 @@ def test_a_synchronous_read_skips_the_backoff(tmp_path, monkeypatch) -> None:
     assert cli_title.read_session_title_now("grok-build", SID) == "Named a moment later"
 
 
-def test_an_empty_lookup_re_resolves_only_after_the_backoff(tmp_path, monkeypatch) -> None:
+def test_an_empty_lookup_never_re_resolves_a_path_that_names_the_session(
+    tmp_path, monkeypatch
+) -> None:
     summary = _grok(tmp_path, monkeypatch)
     _write_old(summary, json.dumps({"session_summary": ""}))
     clock = _Clock()
@@ -183,7 +189,8 @@ def test_an_empty_lookup_re_resolves_only_after_the_backoff(tmp_path, monkeypatc
     assert counts == {"resolve": 1, "read": 1}
     clock.now += cli_title.MISS_BACKOFF_S + 1
     check()
-    assert counts == {"resolve": 2, "read": 1}  # looked again, file unchanged: not read
+    # The path names the session, so it is never searched again; the file is unchanged: not read.
+    assert counts == {"resolve": 1, "read": 1}
     assert source.backoff == 2 * cli_title.MISS_BACKOFF_S
 
     # A change to the record is read at once, whatever the backoff.
