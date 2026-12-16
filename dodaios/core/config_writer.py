@@ -143,6 +143,45 @@ def set_agentic_ide_model_fallback(enabled: bool, *, path: Path = DEFAULT_CONFIG
     _patch_table(path, "agentic_ide", "model_fallback", bool(enabled))
 
 
+def set_agentic_ide_provider_failover(
+    *,
+    enabled: bool | None = None,
+    order: list[str] | None = None,
+    thresholds: dict[str, float] | None = None,
+    weekly_thresholds: dict[str, float] | None = None,
+    return_policy: str | None = None,
+    wait_if_reset_under_s: int | None = None,
+    path: Path = DEFAULT_CONFIG_FILE,
+) -> None:
+    """Persist ``[agentic_ide] provider_failover*`` settings atomically."""
+    if enabled is not None:
+        _patch_table(path, "agentic_ide", "provider_failover", bool(enabled))
+    if order is not None:
+        clean_order = [str(item).strip().lower() for item in order if str(item).strip()]
+        _patch_table(path, "agentic_ide", "provider_failover_order", clean_order)
+    if thresholds is not None:
+        clean_t = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_thresholds", clean_t)
+    if weekly_thresholds is not None:
+        clean_w = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in weekly_thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_weekly_thresholds", clean_w)
+    if return_policy is not None:
+        policy = str(return_policy).strip().lower()
+        if policy in {"stay", "return_on_reset"}:
+            _patch_table(path, "agentic_ide", "provider_failover_return_policy", policy)
+    if wait_if_reset_under_s is not None:
+        clamped = max(0, min(1800, int(wait_if_reset_under_s)))
+        _patch_table(path, "agentic_ide", "provider_failover_wait_if_reset_under_s", clamped)
+
+
 def set_brain_primary(name: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     """Set ``[brain] primary`` to the given provider name across all layers.
 
@@ -2904,7 +2943,7 @@ def _patch_table(
     path: Path,
     table: str,
     key: str,
-    value: str | bool | int | float | list[str],
+    value: str | bool | int | float | list[str] | dict[str, float],
     *,
     extra: dict[str, str | bool | int | float | list[str]] | None = None,
 ) -> None:
