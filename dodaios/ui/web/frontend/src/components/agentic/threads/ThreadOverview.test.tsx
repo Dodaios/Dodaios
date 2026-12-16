@@ -29,7 +29,7 @@ vi.mock("../sidePanel/git/gitOverviewApi", async (importOriginal) => ({
 }));
 vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/agentic/sidePanel/browser/ideBrowserLinks")>()),
-  openLinkInIdeBrowser: mocks.openLink,
+  openLink: mocks.openLink,
 }));
 
 import { OVERVIEW_FILES_SHOWN, OVERVIEW_LINKS_SHOWN, OVERVIEW_REQUESTS_SHOWN, OVERVIEW_TASKS_SHOWN, ThreadOverview } from "./ThreadOverview";

@@ -8,7 +8,7 @@ import { SiteIcon } from "@/components/agentchat/WebLink";
 import { displayAddress, looksLikeAddress, webLinkInfo } from "@/components/agentchat/webLinks";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { BOARD_TONE_TEXT, pullRequestStand } from "@/components/agentic/sidePanel/agentBoard";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
@@ -269,8 +269,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
     if (!drawerShown(terminals)) terminals.toggle();
     onNavigate();
   };
-  const openRequest = (url: string) => { void openLinkInIdeBrowser(url); onNavigate(); };
-  const openLink = (url: string) => { void openLinkInIdeBrowser(url); onNavigate(); };
+  const openAddress = (url: string) => { void openLink(url); onNavigate(); };
   const openAgent = (agentId: string) => { useThreadSubagentsStore.getState().openAgent(sessionId, agentId); onNavigate(); };
   const openFile = (file: EditedFile) => { useSideFileStore.getState().show({ path: file.path, folder, diff: file.files }); onNavigate(); };
   const inPanel = (tab: string) => fill(t("ide_threads.overview.open_tab"), { tab: t(`ide_side_panel.tabs.${tab}`) });
@@ -352,7 +351,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
       {requests.length > 0 && <section aria-label={t("ide_threads.pull_requests")} data-testid="thread-overview-prs">
         <Heading label={t("ide_threads.pull_requests")} count={`${requests.length}${(status?.more ?? 0) > 0 ? "+" : ""}`} />
         {shownRequests.map((request) => <RequestRow key={`${request.repo}#${request.number}`} request={request}
-          stand={pullRequestStand(request, status)} onOpen={openRequest} />)}
+          stand={pullRequestStand(request, status)} onOpen={openAddress} />)}
         {requests.length > OVERVIEW_REQUESTS_SHOWN && <More open={allRequests} hidden={requests.length - OVERVIEW_REQUESTS_SHOWN}
           onToggle={() => setAllRequests(!allRequests)} testId="thread-overview-prs-more" />}
       </section>}
@@ -368,7 +367,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
 
       {links.length > 0 && <section aria-label={t("ide_threads.overview.links")} data-testid="thread-overview-links">
         <Heading label={t("ide_threads.overview.links")} count={links.length} />
-        {shownLinks.map((link) => <LinkRow key={link.url} link={link} onOpen={() => openLink(link.url)} />)}
+        {shownLinks.map((link) => <LinkRow key={link.url} link={link} onOpen={() => openAddress(link.url)} />)}
         {links.length > OVERVIEW_LINKS_SHOWN && <More open={allLinks} hidden={links.length - OVERVIEW_LINKS_SHOWN}
           onToggle={() => setAllLinks(!allLinks)} testId="thread-overview-links-more" />}
       </section>}

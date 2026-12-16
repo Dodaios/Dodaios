@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type Keyboa
 import { createPortal } from "react-dom";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { GitHubIcon, type GitHubIconName } from "../GitHubIcon";
 import { useThreadGitHub, type SessionGitHubStatus } from "../useSessionGitHub";
 import { PULL_REQUEST_TONE } from "../pullRequestTone";
@@ -293,7 +293,7 @@ export const ThreadPullRequests = memo(function ThreadPullRequests({
   const open = (url: string) => {
     setPosition(null);
     // WebView2 drops target=_blank: the IDE's Browser tab opens it.
-    void openLinkInIdeBrowser(url);
+    void openLink(url);
   };
 
   return <>

@@ -1,11 +1,16 @@
 import { useState } from "react";
-import { Monitor, Moon, Sun, Zap } from "lucide-react";
+import { AppWindow, ExternalLink, MessageCircleQuestion, Monitor, Moon, Sun, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useAutostart } from "@/hooks/useAutostart";
 import { useKeepAwake } from "@/hooks/useKeepAwake";
 import { useTheme, type ThemePreference } from "@/hooks/useTheme";
 import { useEventStore } from "@/store/events";
+import {
+  canOpenLinksInApp,
+  useLinkChoiceStore,
+  type LinkOpening,
+} from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { useT } from "@/i18n";
 import {
   SettingsCard,
@@ -29,6 +34,7 @@ export function AppSettingsGroup() {
         <AppearanceRow />
         <AutostartRow />
         <KeepAwakeRow />
+        {canOpenLinksInApp() && <LinksRow />}
       </SettingsCard>
     </SettingsSection>
   );
@@ -75,6 +81,37 @@ function AppearanceRow() {
           onChange={setPreference}
           ariaLabel={t("settings_view.appearance.title")}
           options={THEME_OPTIONS.map(({ value, icon: Icon, labelKey }) => ({
+            value,
+            label: t(labelKey),
+            icon: <Icon aria-hidden />,
+          }))}
+        />
+      }
+    />
+  );
+}
+
+const LINK_OPTIONS: ReadonlyArray<{ value: LinkOpening; icon: typeof Sun; labelKey: string }> = [
+  { value: "ask", icon: MessageCircleQuestion, labelKey: "settings_view.links.ask" },
+  { value: "app", icon: AppWindow, labelKey: "settings_view.links.app" },
+  { value: "browser", icon: ExternalLink, labelKey: "settings_view.links.browser" },
+];
+
+/** Where a clicked web link opens; "Ask" brings back the choice a link click offers. */
+function LinksRow() {
+  const t = useT();
+  const preference = useLinkChoiceStore((state) => state.preference);
+  const setPreference = useLinkChoiceStore((state) => state.setPreference);
+  return (
+    <SettingsRow
+      title={t("settings_view.links.title")}
+      description={t("settings_view.links.description")}
+      control={
+        <SettingsSegmented
+          value={preference}
+          onChange={setPreference}
+          ariaLabel={t("settings_view.links.title")}
+          options={LINK_OPTIONS.map(({ value, icon: Icon, labelKey }) => ({
             value,
             label: t(labelKey),
             icon: <Icon aria-hidden />,

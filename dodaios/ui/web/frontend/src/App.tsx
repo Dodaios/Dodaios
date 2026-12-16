@@ -50,6 +50,7 @@ import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 import { resumeOpeningChats } from "@/store/agentChatPeers";
 import { takeBootstrap } from "@/lib/bootSnapshot";
+import { useLinkChoiceStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 
 /*
  * Lazy shell chrome & overlays — kept out of the startup entry chunk so
@@ -95,6 +96,15 @@ const CliConnectPoller = lazy(() =>
 const ZoomIndicator = lazy(() =>
   import("@/components/ZoomIndicator").then((m) => ({ default: m.ZoomIndicator })),
 );
+const LinkOpenDialog = lazy(() =>
+  import("@/components/LinkOpenDialog").then((m) => ({ default: m.LinkOpenDialog })),
+);
+
+/** Asks where a clicked link opens; the dialog loads the first time a link asks. */
+function LinkOpenDialogHost() {
+  const asking = useLinkChoiceStore((s) => s.asking !== null);
+  return asking ? <Suspense fallback={null}><LinkOpenDialog /></Suspense> : null;
+}
 
 /** Wait until the browser has painted the shell before mounting idle background overlays. */
 function useIdleShellReady(delayMs = 350): boolean {
@@ -346,6 +356,7 @@ export default function App() {
         </main>
         <ToastLayer />
         <AppshotEditorHost />
+        <LinkOpenDialogHost />
         {editMenuReady && (
           <Suspense fallback={null}>
             <EditContextMenu />
@@ -422,6 +433,7 @@ export default function App() {
         )}
       </ToastLayer>
       <AppshotEditorHost />
+      <LinkOpenDialogHost />
       {editMenuReady && (
         <Suspense fallback={null}>
           <EditContextMenu />

@@ -3861,6 +3861,24 @@
       "disabled_toast": "Wachhalte-Modus deaktiviert.",
       "unsupported": "Wachhalte-Modus wird auf diesem Host nicht unterstützt."
     },
+    "links": {
+      "title": "Links öffnen",
+      "description": "Wo sich ein angeklickter Weblink öffnet. Der Browser der App liegt neben dem Chat.",
+      "ask": "Fragen",
+      "app": "App",
+      "browser": "Browser",
+      "dialog_title": "Wo sollen Links geöffnet werden?",
+      "dialog_description": "Wähle, was passiert, wenn du auf einen Link klickst.",
+      "in_app": "In der App öffnen",
+      "in_app_hint": "Öffnet sich neben dem Chat, im Browser der App.",
+      "in_browser": "In {browser} öffnen",
+      "your_browser": "deinem Browser",
+      "in_browser_hint": "Öffnet sich außerhalb der App, in deinem Standardbrowser.",
+      "remember": "Links immer so öffnen",
+      "remember_hint": "Du kannst das jederzeit in den Einstellungen unter {section} ändern.",
+      "cancel": "Abbrechen",
+      "open": "Öffnen"
+    },
     "remote_tunnel": {
       "title": "Fernzugriff",
       "description": "Diese Dodaios-Instanz über einen lokalen Tunnel per HTTPS erreichbar machen — ohne Anbieterbindung.",

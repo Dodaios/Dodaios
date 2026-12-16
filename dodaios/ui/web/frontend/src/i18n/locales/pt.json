@@ -3861,6 +3861,24 @@
       "disabled_toast": "Modo acordado desactivado.",
       "unsupported": "O modo acordado não está disponível neste host."
     },
+    "links": {
+      "title": "Abrir ligações",
+      "description": "Onde abre uma ligação web em que clicas. O navegador da aplicação fica ao lado do chat.",
+      "ask": "Perguntar",
+      "app": "Aplicação",
+      "browser": "Navegador",
+      "dialog_title": "Onde devem abrir as ligações?",
+      "dialog_description": "Escolhe o que acontece quando clicas numa ligação.",
+      "in_app": "Abrir na aplicação",
+      "in_app_hint": "Abre ao lado do chat, no navegador da própria aplicação.",
+      "in_browser": "Abrir no {browser}",
+      "your_browser": "teu navegador",
+      "in_browser_hint": "Abre fora da aplicação, no teu navegador predefinido.",
+      "remember": "Abrir sempre as ligações assim",
+      "remember_hint": "Podes mudar isto a qualquer momento nas Definições, em {section}.",
+      "cancel": "Cancelar",
+      "open": "Abrir"
+    },
     "remote_tunnel": {
       "title": "Acesso remoto",
       "description": "Exponha esta instância do Dodaios via HTTPS usando um túnel local, sem dependência de fornecedor.",
