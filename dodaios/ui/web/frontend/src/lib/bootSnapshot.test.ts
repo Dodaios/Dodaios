@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createBootRequestGate } from "@/lib/bootRequestGate";
-import { FRESH_MS, bootstrapUrl, createBootSnapshot, firstScreenReads } from "@/lib/bootSnapshot";
+import { FRESH_MS, createBootSnapshot, firstScreenReads, partUrl, prefetchBootstrap, snapshotUrl, takeBootstrap } from "@/lib/bootSnapshot";
 
 const ORIGIN = "http://127.0.0.1:47821";
 
@@ -32,11 +32,44 @@ function setup(clock = { now: 1_000 }) {
 }
 
 describe("first-screen snapshot", () => {
-  it("asks for every first-screen read in one bootstrap request", () => {
-    const url = bootstrapUrl(firstScreenReads());
-    expect(url.startsWith("/api/ui/bootstrap?snapshot=")).toBe(true);
-    expect(decodeURIComponent(url)).toContain("snapshot=/api/agent-chat/catalog?surface=jarvis");
-    expect(decodeURIComponent(url)).toContain("snapshot=/api/agentic-ide/projects");
+  it("asks for every first-screen read in one request beside the shell's bootstrap", () => {
+    const url = snapshotUrl(firstScreenReads());
+    expect(url.startsWith("/api/ui/first-screen?read=")).toBe(true);
+    expect(decodeURIComponent(url)).toContain("read=/api/agent-chat/catalog?surface=jarvis");
+    expect(decodeURIComponent(url)).toContain("read=/api/agentic-ide/projects");
+  });
+
+  it("collects a part still running on the backend instead of starting the read again", async () => {
+    const { net, gate } = setup();
+    const first = gate.fetch("/api/agent-chat/catalog?surface=agent");
+    const second = gate.fetch("/api/agent-chat/catalog?surface=agent");
+    await tick();
+    net.sent[0].answer({ snapshot: {}, pending: ["/api/agent-chat/catalog?surface=agent"] });
+    await tick();
+    await tick();
+    expect(net.urls()).toEqual([
+      expect.stringMatching(/^\/api\/ui\/first-screen\?read=/),
+      partUrl("/api/agent-chat/catalog?surface=agent"),
+    ]);
+    net.sent[1].answer({ providers: ["slow"] });
+    expect(await (await first).json()).toEqual({ providers: ["slow"] });
+    expect(await (await second).json()).toEqual({ providers: ["slow"] });
+    expect(net.urls()).toHaveLength(2);
+  });
+
+  it("sends the read itself when a running part cannot be collected", async () => {
+    const { net, gate } = setup();
+    const lead = gate.fetch("/api/agent-chat/lead");
+    await tick();
+    net.sent[0].answer({ snapshot: {}, pending: ["/api/agent-chat/lead"] });
+    await tick();
+    await tick();
+    net.sent[1].answer({}, 404);
+    await tick();
+    await tick();
+    expect(net.urls()[2]).toBe("/api/agent-chat/lead");
+    net.sent[2].answer({ id: "lead" });
+    expect(await (await lead).json()).toEqual({ id: "lead" });
   });
 
   it("answers seeded reads from the snapshot and never sends them", async () => {
@@ -45,12 +78,12 @@ describe("first-screen snapshot", () => {
     const again = gate.fetch("/api/agent-chat/catalog?surface=jarvis");
     const projects = gate.fetch("/api/agentic-ide/projects", { cache: "no-store" });
     await tick();
-    // Only the bootstrap left; the three reads wait for it.
+    // Only the snapshot request left; the three reads wait for it.
     expect(net.urls()).toHaveLength(1);
-    expect(net.urls()[0]).toMatch(/^\/api\/ui\/bootstrap\?snapshot=/);
+    expect(net.urls()[0]).toMatch(/^\/api\/ui\/first-screen\?read=/);
 
     net.sent[0].answer({
-      appearance: { theme: "dark" },
+      pending: [],
       snapshot: {
         "/api/agent-chat/catalog?surface=jarvis": { providers: ["a"] },
         "/api/agentic-ide/projects": { projects: [], active_workspace_id: null },
@@ -69,12 +102,12 @@ describe("first-screen snapshot", () => {
     net.sent[0].answer({ snapshot: {} });
     await tick();
     await tick();
-    expect(net.urls()).toEqual([expect.stringMatching(/^\/api\/ui\/bootstrap/), "/api/agent-chat/lead"]);
+    expect(net.urls()).toEqual([expect.stringMatching(/^\/api\/ui\/first-screen/), "/api/agent-chat/lead"]);
     net.sent[1].answer({ id: "lead" });
     expect(await (await lead).json()).toEqual({ id: "lead" });
   });
 
-  it("sends every read itself when the bootstrap fails", async () => {
+  it("sends every read itself when the snapshot fails", async () => {
     const { net, gate } = setup();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const status = gate.fetch("/api/brain/status");
@@ -114,5 +147,21 @@ describe("first-screen snapshot", () => {
     void gate.fetch("/api/config", { cache: "no-store", credentials: "same-origin" });
     void gate.fetch("/api/pets");
     expect(net.urls()).toEqual(["/api/config", "/api/pets"]);
+  });
+});
+
+describe("shell bootstrap prefetch", () => {
+  it("hands the prefetched answer to the shell once, and nothing when it was refused", async () => {
+    const net = fakeNetwork();
+    prefetchBootstrap(net.native);
+    expect(net.urls()).toEqual(["/api/ui/bootstrap"]);
+    net.sent[0].answer({ appearance: { theme: "light" } });
+    const first = await takeBootstrap();
+    expect(await first!.json()).toEqual({ appearance: { theme: "light" } });
+    expect(await takeBootstrap()).toBeNull();
+
+    prefetchBootstrap(net.native);
+    net.sent[1].answer({ detail: "sign in" }, 401);
+    expect(await takeBootstrap()).toBeNull();
   });
 });

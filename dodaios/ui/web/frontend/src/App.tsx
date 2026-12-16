@@ -49,7 +49,7 @@ import { cn } from "@/lib/utils";
 import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 import { resumeOpeningChats } from "@/store/agentChatPeers";
-import { bootSnapshot } from "@/lib/bootSnapshot";
+import { takeBootstrap } from "@/lib/bootSnapshot";
 
 /*
  * Lazy shell chrome & overlays — kept out of the startup entry chunk so
@@ -158,12 +158,14 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       try {
-        // One request, shared with the boot request gate, which answers the
-        // first screen's reads from its `snapshot` part (lib/bootSnapshot.ts).
-        const payload = await bootSnapshot().load();
-        if (!payload || cancelled) throw new Error("bootstrap unavailable");
+        // Usually already on its way since main.tsx loaded (lib/bootSnapshot.ts).
+        const res = (await takeBootstrap()) ?? await fetch("/api/ui/bootstrap", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (!res.ok || cancelled) throw new Error("bootstrap unavailable");
         resumeOpeningChats();
-        const data = payload as {
+        const data = (await res.json()) as {
           appearance?: { theme?: unknown };
           ui_language?: { language?: unknown } | string;
           reply_language?: { language?: unknown } | string;

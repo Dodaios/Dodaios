@@ -13,7 +13,6 @@ import {
 import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
-import { useSocketAwarePoll } from "@/lib/socketAwarePoll";
 import { useT } from "@/i18n";
 
 const AUTO_POLL_MS = 10_000;
@@ -105,17 +104,12 @@ export function ThreadCloudBar({
   }, [vendorSession, canPollStatus, running, loadStatus]);
 
   const statusText = status?.status ?? "";
-  // The task runs in the provider's cloud, so nothing on this machine can say
-  // when it moved on: the read itself asks the provider. Every 10 s while the
-  // socket is down, as before; while it is live, the slow fallback cadence
-  // (ADR-0049, item 7), so a window full of cloud threads does not keep the
-  // serving process busy asking.
-  useSocketAwarePoll(() => loadStatus(false), {
-    fastMs: AUTO_POLL_MS,
-    immediate: false,
-    enabled: Boolean(vendorSession && canPollStatus && !running)
-      && (!statusText || statusText === "pending" || statusText === "running"),
-  });
+  useEffect(() => {
+    if (!vendorSession || !canPollStatus || running) return;
+    if (statusText && statusText !== "pending" && statusText !== "running") return;
+    const timer = window.setInterval(() => { void loadStatus(false); }, AUTO_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [vendorSession, canPollStatus, running, statusText, loadStatus]);
 
   if (!vendorSession || cloud.mode === "stream") return null;
 

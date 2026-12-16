@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { fetchIdeProjects } from "@/lib/agenticIdeApi";
-import { useSocketAwarePoll } from "@/lib/socketAwarePoll";
+import { READ_SKIPPED, useSocketAwarePoll } from "@/lib/socketAwarePoll";
 import { isWindowPaused } from "@/lib/windowActivity";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 
@@ -37,7 +37,8 @@ export function useIdeProjectsFeed(): void {
   // over, or a refresh was asked for after that read had left.
   const generation = useRef(0);
   const read = useCallback(() => {
-    if (document.hidden || isWindowPaused() || useIdeProjectsStore.getState().viewLive) return undefined;
+    // Skipped, not done: a notice it swallowed is replayed once the window is back.
+    if (document.hidden || isWindowPaused() || useIdeProjectsStore.getState().viewLive) return READ_SKIPPED;
     const mine = generation.current;
     return readProjectFeed()
       .then((listing) => {

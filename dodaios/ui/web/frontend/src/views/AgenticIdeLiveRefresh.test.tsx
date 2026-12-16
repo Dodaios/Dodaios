@@ -101,3 +101,38 @@ it("reads exactly once more when a notice arrives while a read is under way", as
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
   expect(api.fetchIdeState).toHaveBeenCalledTimes(before + 1);
 });
+
+it("reads after a workspace switch when a notice arrived while the switch was running", async () => {
+  const two = { ...stateWith("Old"), workspaces: [{ id: "w1" }, { id: "w2" }] };
+  api.fetchIdeState.mockResolvedValue(two);
+  api.fetchIdeProjects.mockResolvedValue({
+    projects: [{ ...project, workspaces: [
+      { id: "w1", project_id: "p1", folder: "/code/app", name: "One", status: "open", active: true },
+      { id: "w2", project_id: "p1", folder: "/code/app", name: "Two", status: "open", active: false },
+    ] }],
+    active_workspace_id: "w1",
+  });
+  render(<AgenticIdeView />);
+  await screen.findByTestId("recaps");
+  await waitFor(() => expect(useIdeProjectsStore.getState().loaded).toBe(true));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+
+  let switched!: (value: unknown) => void;
+  api.activateWorkspace.mockImplementationOnce(() => new Promise((resolve) => { switched = resolve; }));
+  act(() => useIdeProjectsStore.getState().activateWorkspace("w2"));
+  await waitFor(() => expect(switched).toBeTypeOf("function"));
+  const before = api.fetchIdeState.mock.calls.length;
+
+  // The backend says the grid changed while the switch is still running: the
+  // view does not read now (the switch owns the grid) ...
+  act(() => notice());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
+  expect(api.fetchIdeState).toHaveBeenCalledTimes(before);
+
+  // ... but owes the read, and makes it once the switch is done.
+  const after = { ...stateWith("New"), active_id: "w2", session: { ...stateWith("New").session, id: "w2" } };
+  api.fetchIdeState.mockResolvedValue(after);
+  api.fetchIdeProjects.mockResolvedValue({ projects: [project], active_workspace_id: "w2" });
+  await act(async () => { switched(after); });
+  await waitFor(() => expect(api.fetchIdeState.mock.calls.length).toBeGreaterThan(before));
+});

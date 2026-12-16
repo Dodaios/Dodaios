@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useEventStore } from "@/store/events";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 
 /**
  * Poll slowly while the WebSocket is live, at the old cadence while it is not.
@@ -65,7 +66,20 @@ export interface SocketAwarePollOptions {
   events?: readonly string[];
   /** Read once when enabled (default true). */
   immediate?: boolean;
+  /** Also read whenever the window comes back to the front, owed or not (default false). */
+  readOnActivity?: boolean;
 }
+
+/**
+ * What a read may return (or resolve to) when it did not read: the window was
+ * hidden or paused, or the view was busy switching. The read then counts as
+ * not done: the fallback clock is not reset, and a notice it swallowed is
+ * replayed when the window is active again or at the next tick.
+ */
+export const READ_SKIPPED = "skipped" as const;
+
+/** Why a read runs: a fallback tick, a change the backend or the window announced, or a caller asking. */
+export type ReadReason = "poll" | "notice" | "now";
 
 /**
  * Run `read` on the schedule described above. Returns a function that reads
@@ -73,11 +87,13 @@ export interface SocketAwarePollOptions {
  * coming back from a pause).
  *
  * A read never overlaps itself: a request during a read runs one more read
- * after it, so a change that lands mid-read is not lost.
+ * after it, so a change that lands mid-read is not lost. A read that reports
+ * `READ_SKIPPED` leaves the view marked as owing one; that read runs as soon as
+ * the window is active again, and at the latest on the next tick.
  */
 export function useSocketAwarePoll(
-  read: () => unknown,
-  { fastMs, enabled = true, topics = [], events = [], immediate = true }: SocketAwarePollOptions,
+  read: (reason: ReadReason) => unknown,
+  { fastMs, enabled = true, topics = [], events = [], immediate = true, readOnActivity = false }: SocketAwarePollOptions,
 ): () => void {
   const readRef = useRef(read);
   readRef.current = read;
@@ -87,7 +103,7 @@ export function useSocketAwarePoll(
   const connected = useEventStore((state) => state.connected) === true;
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
-  const runRef = useRef<() => void>(() => undefined);
+  const runRef = useRef<(reason: ReadReason) => void>(() => undefined);
   const triggerRef = useRef<() => void>(() => undefined);
   const topicsKey = topics.join("\u0000");
   const eventsKey = events.join("\u0000");
@@ -100,33 +116,46 @@ export function useSocketAwarePoll(
     }
     let gone = false;
     let inFlight = false;
-    let again = false;
+    let again: ReadReason | null = null;
     // Counted from now: a view that does not read at once waits a full interval.
     let lastReadAt = Date.now();
+    // A notice or tick whose read was skipped: still owed.
+    let owed: ReadReason | null = null;
     let pendingTrigger: number | null = null;
 
-    const run = () => {
+    const run = (reason: ReadReason) => {
       if (gone) return;
       if (inFlight) {
-        again = true;
+        if (again !== "notice") again = reason;
         return;
       }
       inFlight = true;
+      const previousReadAt = lastReadAt;
       lastReadAt = Date.now();
       let result: unknown;
       try {
         // Called right here, not a tick later: a view's first read leaves at once.
-        result = readRef.current();
+        result = readRef.current(reason);
       } catch (error) {
         result = Promise.reject(error);
       }
       Promise.resolve(result)
+        .then((outcome) => {
+          if (outcome === READ_SKIPPED) {
+            // Not read: the fallback clock stays where it was and the read is owed.
+            lastReadAt = previousReadAt;
+            if (owed !== "notice") owed = reason;
+          } else {
+            owed = null;
+          }
+        })
         .catch((error: unknown) => console.warn("View refresh failed:", error))
         .finally(() => {
           inFlight = false;
-          if (again) {
-            again = false;
-            run();
+          if (again !== null) {
+            const next = again;
+            again = null;
+            run(next);
           }
         });
     };
@@ -134,16 +163,23 @@ export function useSocketAwarePoll(
       if (gone || pendingTrigger !== null) return;
       pendingTrigger = window.setTimeout(() => {
         pendingTrigger = null;
-        run();
+        run("notice");
       }, TRIGGER_COALESCE_MS);
     };
     runRef.current = run;
     triggerRef.current = trigger;
 
-    if (immediate) run();
+    if (immediate) run("poll");
     const timer = window.setInterval(() => {
-      if (isPollDue(lastReadAt, Date.now(), fastMs, connectedRef.current)) run();
+      if (owed !== null) run(owed);
+      else if (isPollDue(lastReadAt, Date.now(), fastMs, connectedRef.current)) run("poll");
     }, fastMs);
+    // Back on screen: a read skipped while the window was away runs now.
+    const unsubscribeActivity = subscribeWindowActivity(() => {
+      if (isWindowPaused()) return;
+      if (owed !== null) run(owed);
+      else if (readOnActivity) run("now");
+    });
     const wanted = new Set(topicsKey ? topicsKey.split("\u0000") : []);
     const onInvalidated = (event: Event) => {
       const notice = readViewInvalidation((event as CustomEvent).detail);
@@ -157,11 +193,12 @@ export function useSocketAwarePoll(
       runRef.current = () => undefined;
       triggerRef.current = () => undefined;
       window.clearInterval(timer);
+      unsubscribeActivity();
       if (pendingTrigger !== null) window.clearTimeout(pendingTrigger);
       if (wanted.size > 0) window.removeEventListener(VIEW_INVALIDATED_EVENT, onInvalidated);
       for (const name of extra) window.removeEventListener(name, trigger);
     };
-  }, [enabled, fastMs, immediate, topicsKey, eventsKey]);
+  }, [enabled, fastMs, immediate, readOnActivity, topicsKey, eventsKey]);
 
   // Back from a dropped socket: whatever changed meanwhile was never said.
   const wasConnected = useRef(connected);
@@ -171,6 +208,6 @@ export function useSocketAwarePoll(
     if (reconnected) triggerRef.current();
   }, [connected]);
 
-  const stable = useRef(() => runRef.current());
+  const stable = useRef(() => runRef.current("now"));
   return stable.current;
 }

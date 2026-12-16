@@ -9,6 +9,7 @@ changed recap and sends one ``ide_state`` notice; the window reads once.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
@@ -125,3 +126,31 @@ async def test_a_recap_change_reaches_a_connected_window_within_one_sweep() -> N
 async def test_nothing_is_computed_while_no_window_is_connected(_isolated: list[str]) -> None:
     assert await recap_feed.announce_changes(_registry(_Pane("t1", "h1", "x"))) is False
     assert _isolated == []
+
+
+async def test_a_failing_sweep_step_does_not_silence_recap_notices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.agentic_ide import task_state
+
+    async def broken(registry: Any) -> None:
+        raise RuntimeError("one bad pane")
+
+    checked = asyncio.Event()
+
+    async def announce(registry: Any) -> bool:
+        checked.set()
+        return False
+
+    monkeypatch.setattr(notifications, "SWEEP_INTERVAL_S", 0.01)
+    monkeypatch.setattr(task_state, "refresh", broken)
+    monkeypatch.setattr(recap_feed, "announce_changes", announce)
+    task = asyncio.get_running_loop().create_task(
+        notifications._run(_registry(_Pane("t1", "h1", "x")))
+    )
+    try:
+        await asyncio.wait_for(checked.wait(), timeout=2)
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

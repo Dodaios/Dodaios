@@ -366,28 +366,41 @@ class RestRoutesMixin(_HostBase):
             return Response(status_code=204)
 
         @app.get("/api/ui/bootstrap", response_model=None)
-        async def ui_bootstrap(
+        async def ui_bootstrap(request: Request, response: Response) -> dict[str, Any]:
+            """Consolidated first-paint payload for the desktop shell."""
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+            return await _build_ui_bootstrap(request, self, cfg, _instance_name())
+
+        @app.get("/api/ui/first-screen", response_model=None)
+        async def ui_first_screen(
             request: Request,
             response: Response,
-            snapshot: Annotated[list[str] | None, Query()] = None,
+            read: Annotated[list[str] | None, Query()] = None,
         ) -> dict[str, Any]:
-            """Consolidated first-paint payload for the desktop shell.
+            """The named first-screen reads in one answer (ADR-0049, item 8).
 
-            ``snapshot`` names first-screen reads (path and query) to answer in
-            the same round trip, under ``"snapshot"`` (ADR-0049, item 8; see
-            ``dodaios/ui/web/first_screen_snapshot.py``). Without it the payload
-            is exactly what it always was.
+            Sent beside ``/api/ui/bootstrap``, never instead of it, so the
+            shell's first paint does not wait for the slowest part. See
+            ``dodaios/ui/web/first_screen_snapshot.py``.
             """
-            response.headers["Cache-Control"] = "no-store, max-age=0"
-            if not snapshot:
-                return await _build_ui_bootstrap(request, self, cfg, _instance_name())
             from dodaios.ui.web.first_screen_snapshot import build_snapshot
 
-            payload, parts = await asyncio.gather(
-                _build_ui_bootstrap(request, self, cfg, _instance_name()),
-                build_snapshot(request, snapshot),
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+            return await build_snapshot(request, read or [])
+
+        @app.get("/api/ui/first-screen/part", response_model=None)
+        async def ui_first_screen_part(request: Request, read: str = "") -> Response:
+            """A part that was still running when ``/api/ui/first-screen`` answered."""
+            from dodaios.ui.web.first_screen_snapshot import join_part
+
+            found, answer = await join_part(request, read)
+            if not found:
+                return Response(status_code=404, headers={"Cache-Control": "no-store"})
+            return Response(
+                content=json.dumps(answer),
+                media_type="application/json",
+                headers={"Cache-Control": "no-store"},
             )
-            return {**payload, "snapshot": parts}
 
         @app.get("/api/config", response_model=None)
         async def get_config(request: Request) -> Response:

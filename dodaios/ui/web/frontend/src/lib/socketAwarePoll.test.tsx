@@ -1,7 +1,23 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useEventStore } from "@/store/events";
+
+const activity = vi.hoisted(() => ({ paused: false, listeners: new Set<() => void>() }));
+vi.mock("@/lib/windowActivity", () => ({
+  isWindowPaused: () => activity.paused,
+  subscribeWindowActivity: (listener: () => void) => {
+    activity.listeners.add(listener);
+    return () => activity.listeners.delete(listener);
+  },
+}));
+const setPaused = (paused: boolean) =>
+  act(() => {
+    activity.paused = paused;
+    for (const listener of [...activity.listeners]) listener();
+  });
+
 import {
+  READ_SKIPPED,
   SOCKET_FALLBACK_POLL_MS,
   TRIGGER_COALESCE_MS,
   VIEW_INVALIDATED_EVENT,
@@ -22,6 +38,7 @@ const notice = (topic: string) =>
   act(() => { window.dispatchEvent(new CustomEvent(VIEW_INVALIDATED_EVENT, { detail: { topic, key: "" } })); });
 
 beforeEach(() => {
+  activity.paused = false;
   vi.useFakeTimers();
   useEventStore.getState().setConnected(false);
 });
@@ -119,4 +136,59 @@ it("reads a notice's detail defensively", () => {
   expect(readViewInvalidation({ topic: "ide_state" })).toEqual({ topic: "ide_state", key: "" });
   expect(readViewInvalidation({ topic: "" })).toBeNull();
   expect(readViewInvalidation(null)).toBeNull();
+});
+
+it("does not count a skipped read: the notice it swallowed is replayed when the window is back", async () => {
+  const read = vi.fn(() => (activity.paused ? READ_SKIPPED : undefined));
+  act(() => useEventStore.getState().setConnected(true));
+  render(<Poller read={read} />);
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // The window is away when the backend says the grid changed: the read is skipped ...
+  activity.paused = true;
+  notice("ide_state");
+  await advance(TRIGGER_COALESCE_MS);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveLastReturnedWith(READ_SKIPPED);
+
+  // ... and owed: it runs the moment the window is back, not 30 s later.
+  setPaused(false);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenLastCalledWith("notice");
+  await act(async () => { await Promise.resolve(); });
+
+  // Settled: coming back again with nothing owed reads nothing.
+  setPaused(true);
+  setPaused(false);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("keeps retrying an owed read on each tick, so a skip never resets the fallback clock", async () => {
+  let skip = true;
+  const read = vi.fn(() => (skip ? READ_SKIPPED : undefined));
+  act(() => useEventStore.getState().setConnected(true));
+  render(<Poller read={read} />);
+  expect(read).toHaveBeenCalledTimes(1); // skipped
+  await advance(FAST);
+  expect(read).toHaveBeenCalledTimes(2); // owed, tried again on the next tick
+  skip = false;
+  await advance(FAST);
+  expect(read).toHaveBeenCalledTimes(3); // read for real
+  await advance(FAST * 3);
+  expect(read).toHaveBeenCalledTimes(3); // and now the slow fallback applies
+});
+
+it("reads on every return to the window when asked to", async () => {
+  const read = vi.fn();
+  function Eager() {
+    useSocketAwarePoll(read, { fastMs: FAST, readOnActivity: true });
+    return null;
+  }
+  act(() => useEventStore.getState().setConnected(true));
+  render(<Eager />);
+  setPaused(true);
+  setPaused(false);
+  await act(async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenLastCalledWith("now");
 });

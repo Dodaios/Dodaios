@@ -764,13 +764,17 @@ async def _run(registry: Registry) -> None:
                 if _WATCHER.take_resume_dirty():
                     await registry.persist_resume_activity()
                 await _publish_changes(registry)
-                # A pane's recap line changed: windows re-read the state once
-                # instead of polling it every 4 s (ADR-0049, item 7).
+            except Exception as exc:  # noqa: BLE001 - one bad pane must not end the sweep
+                logger.warning("Agentic IDE: pane notification sweep failed: {}", exc)
+            # A pane's recap line changed: windows re-read the state once
+            # instead of polling it every 4 s (ADR-0049, item 7). Its own guard,
+            # so a failing step above cannot silence recap notices for good.
+            try:
                 from .recap_feed import announce_changes
 
                 await announce_changes(registry)
-            except Exception as exc:  # noqa: BLE001 - one bad pane must not end the sweep
-                logger.warning("Agentic IDE: pane notification sweep failed: {}", exc)
+            except Exception as exc:  # broad-except: the fallback poll still delivers it  # noqa: BLE001
+                logger.warning("Agentic IDE: recap change check failed: {}", exc)
     except asyncio.CancelledError:  # pragma: no cover - shutdown
         raise
     finally:

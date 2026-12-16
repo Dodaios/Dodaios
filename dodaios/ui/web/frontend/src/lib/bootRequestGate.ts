@@ -32,7 +32,7 @@
  * nobody marked.
  */
 
-import { installBootSnapshot, type BootSnapshot } from "./bootSnapshot";
+import { installBootSnapshot, prefetchBootstrap, type BootSnapshot } from "./bootSnapshot";
 
 const BOOT_WINDOW_MS = 6_000;
 const SLOTS_WHILE_FIRST_SCREEN_LOADS = 2;
@@ -213,6 +213,8 @@ export function createBootRequestGate(
  */
 export function installBootRequestGate(target: Window & typeof globalThis = window): () => void {
   const native = target.fetch.bind(target);
+  // The shell's bootstrap leaves first, ahead of the snapshot and every read.
+  prefetchBootstrap(native);
   const gate = createBootRequestGate(native, target.location.origin, installBootSnapshot(native));
   const gated: Fetch = (input, init) => gate.fetch(input, init);
   target.fetch = gated;

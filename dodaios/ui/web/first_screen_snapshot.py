@@ -1,26 +1,36 @@
-"""The first-screen snapshot inside ``GET /api/ui/bootstrap`` (ADR-0049, item 8).
+"""The first-screen snapshot (ADR-0049, item 8).
 
 A window used to send about fifty reads in its first second, most of them for
 the first screen: the brain, the onboarding state, the project tree, the
-agent catalogs and session lists. ``GET /api/ui/bootstrap?snapshot=<read>``
-answers the ones it names in the same round trip. The window serves those
-reads from the snapshot instead of sending them (``lib/bootSnapshot.ts``).
+agent catalogs and session lists. ``GET /api/ui/first-screen?read=<read>``
+answers the ones it names in one round trip, and the window serves those reads
+from it instead of sending them (``lib/bootSnapshot.ts``). The shell's own
+``GET /api/ui/bootstrap`` (theme, languages) is a separate request sent at the
+same time, so first paint never waits for the slowest part.
 
 Every part IS the endpoint's own answer: it is produced by dispatching the
 read to this app in-process, with the asking request's headers and client
 address, so a part can never drift from what the separate request returns
-and no endpoint changes. Parts are read side by side, each under its own
-timeout, and every handler keeps its own way of doing its work off the
-serving loop. A part that fails, times out or answers anything but a 200
-with JSON is left out; the window then sends that read itself.
+and no endpoint changes. Parts are read side by side, and every handler keeps
+its own way of doing its work off the serving loop.
 
-Only reads on :data:`SNAPSHOT_READS` are answered, so the snapshot cannot be
+A part not done after :data:`PART_TIMEOUT_S` is not cancelled and not sent
+twice: the answer names it under ``pending``, it keeps running, and the window
+collects it from ``GET /api/ui/first-screen/part?read=<read>`` instead of
+starting the same read again. Only the same caller (client address and
+credentials) can collect it, and only for :data:`JOIN_TTL_S` after it finished.
+A part that fails or answers anything but a JSON 200 is left out; the window
+then sends that read itself.
+
+Only reads on :data:`SNAPSHOT_READS` are answered, so neither route can be
 used to call arbitrary routes.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
+import hashlib
 import json
 from typing import Any
 
@@ -98,19 +108,93 @@ async def _read_part(request: Request, read: str) -> Any:
     return json.loads(response.content)
 
 
+#: How long a finished part that was still running at the deadline can be collected.
+JOIN_TTL_S = 30.0
+
+_Key = tuple[str, str]
+#: Parts still running at the deadline (or finished less than JOIN_TTL_S ago),
+#: by read and caller; value: the task and when it may be forgotten (inf = running).
+_LATE: dict[_Key, tuple[asyncio.Task[Any], float]] = {}
+
+
+def _caller(request: Request) -> str:
+    """Who asked: the address and credentials a part was read with, hashed."""
+    client = request.client
+    who = "|".join(
+        (
+            client.host if client is not None else "",
+            request.headers.get("cookie", ""),
+            request.headers.get("authorization", ""),
+        )
+    )
+    return hashlib.blake2b(who.encode("utf-8"), digest_size=16).hexdigest()
+
+
+def _forget_expired(now: float) -> None:
+    for key in [key for key, (_, until) in _LATE.items() if until <= now]:
+        _LATE.pop(key, None)
+
+
+def _expire_after_ttl(task: asyncio.Task[Any], *, key: _Key) -> None:
+    """A late part finished: it can be collected for JOIN_TTL_S more."""
+    entry = _LATE.get(key)
+    if entry is not None and entry[0] is task:
+        _LATE[key] = (task, asyncio.get_running_loop().time() + JOIN_TTL_S)
+
+
+def _settle(task: asyncio.Task[Any], *, read: str) -> None:
+    """Retrieve a finished part's outcome so nothing goes unobserved."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.debug("first-screen snapshot: {} left out: {}", read, exc)
+
+
 async def build_snapshot(
     request: Request, reads: list[str], *, timeout_s: float = PART_TIMEOUT_S
 ) -> dict[str, Any]:
-    """Every asked-for read that answered in time, keyed as the window spells it."""
+    """``{"snapshot": {read: answer}, "pending": [read]}`` for the asked-for reads."""
+    loop = asyncio.get_running_loop()
+    _forget_expired(loop.time())
+    who = _caller(request)
+    tasks: dict[str, asyncio.Task[Any]] = {}
+    for read in wanted_reads(reads):
+        task = loop.create_task(_read_part(request, read), name=f"first-screen {read}")
+        task.add_done_callback(functools.partial(_settle, read=read))
+        tasks[read] = task
+    if tasks:
+        await asyncio.wait(tasks.values(), timeout=timeout_s)
+    parts: dict[str, Any] = {}
+    pending: list[str] = []
+    for read, task in tasks.items():
+        if not task.done():
+            # Still running: kept, so the window collects it instead of reading twice.
+            key = (read, who)
+            _LATE[key] = (task, float("inf"))
+            task.add_done_callback(functools.partial(_expire_after_ttl, key=key))
+            pending.append(read)
+            logger.debug("first-screen snapshot: {} took over {}s, still running", read, timeout_s)
+        elif not task.cancelled() and task.exception() is None:
+            parts[read] = task.result()
+    return {"snapshot": parts, "pending": pending}
 
-    async def one(read: str) -> tuple[str, Any] | None:
-        try:
-            return read, await asyncio.wait_for(_read_part(request, read), timeout=timeout_s)
-        except TimeoutError:
-            logger.debug("first-screen snapshot: {} took over {}s, left out", read, timeout_s)
-        except Exception as exc:  # broad-except: the window sends a missing read itself  # noqa: BLE001
-            logger.debug("first-screen snapshot: {} left out: {}", read, exc)
-        return None
 
-    answered = await asyncio.gather(*(one(read) for read in wanted_reads(reads)))
-    return dict(part for part in answered if part is not None)
+async def join_part(request: Request, read: str) -> tuple[bool, Any]:
+    """A late part's answer for its own caller: ``(True, answer)``, else ``(False, None)``.
+
+    False means there is nothing to collect (unknown, expired, another caller,
+    or the read failed); the window then sends the read itself.
+    """
+    loop = asyncio.get_running_loop()
+    _forget_expired(loop.time())
+    entry = _LATE.get((read, _caller(request)))
+    if entry is None:
+        return False, None
+    task = entry[0]
+    try:
+        # Shielded: a window that gives up must not cancel the read for others.
+        return True, await asyncio.shield(task)
+    except Exception as exc:  # broad-except: the window sends the read itself  # noqa: BLE001
+        logger.debug("first-screen snapshot: late {} left out: {}", read, exc)
+        return False, None
