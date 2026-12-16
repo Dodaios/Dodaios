@@ -40,7 +40,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import handoff_store, session_reader
+from dodaios.agent_chat import blob_offload, handoff_store, session_reader
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
 from dodaios.agent_chat.store_search import fold_text as _fold
@@ -317,6 +317,12 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         self._conn.row_factory = sqlite3.Row
         self._conn.create_function("dodaios_fold", 1, _fold, deterministic=True)
         self._lock = threading.Lock()
+        # Large tool output lives in files beside the database (blob_offload.py).
+        self.blobs: blob_offload.BlobStore | None = (
+            None
+            if self._path == ":memory:"
+            else blob_offload.BlobStore(Path(self._path).parent / blob_offload.BLOB_DIR_NAME)
+        )
         self._selection_order = itertools.count(1)
         # Event counters per session, kept under ``_lock`` (``_next_event_seq``).
         self._next_seq: dict[str, int] = {}
@@ -340,6 +346,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         self._sessions = session_reader.SessionReader(self._path, self._conn, self._lock)
         self._opening = session_reader.HistoryReader(self._path, self._conn, self._lock)
         self._history = session_reader.HistoryReader(self._path, self._conn, self._lock)
+        self._history.hydrate_json = lambda raw: blob_offload.hydrate_json(raw, self.blobs)
         self._voice = session_reader.ReadConnection(self._path, self._conn, self._lock)
         self._scans = session_reader.ReadConnection(self._path, self._conn, self._lock)
 
@@ -959,7 +966,8 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
         ts_ms = int(event.get("ts_ms") or now_ms())
         # Everything that needs no database is prepared before the lock: twenty
         # streaming chats share it, so it is held only for the statements.
-        encoded = json.dumps(payload, ensure_ascii=False)
+        stored = payload if self.blobs is None else blob_offload.offload(kind, payload, self.blobs)
+        encoded = json.dumps(stored, ensure_ascii=False)
         text = ""
         if kind in {"user_message", "agent_message"}:
             # The person's own words: the prompt of a message with files
@@ -1649,14 +1657,18 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 ).fetchall()
         return self._decode_event_rows(rows)
 
-    @staticmethod
-    def _decode_event_rows(rows: Sequence[Any]) -> list[dict[str, Any]]:
+    def _decode_event_rows(
+        self, rows: Sequence[Any], *, hydrate: bool = True
+    ) -> list[dict[str, Any]]:
+        """Events from rows; ``hydrate=False`` leaves offloaded text as its preview."""
         out: list[dict[str, Any]] = []
         for r in rows:
             try:
                 payload = json.loads(r["payload"])
             except (TypeError, ValueError):  # corrupted payload degrades to empty dict
                 payload = {}
+            if hydrate and isinstance(payload, dict):
+                payload = blob_offload.hydrate(payload, self.blobs)
             out.append(
                 {
                     "seq": int(r["seq"]),
@@ -1690,7 +1702,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 f"AND kind IN ({marks}) ORDER BY seq ASC",
                 (session_id, floor, *kinds),
             ).fetchall()
-        return self._decode_event_rows(rows)
+        return self._decode_event_rows(rows, hydrate=False)
 
     def list_events_matching(
         self,
@@ -1765,7 +1777,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 ") ORDER BY seq ASC",
                 (cap, cap, session_id, floor, limit),
             ).fetchall()
-        return self._decode_event_rows(rows)
+        return self._decode_event_rows(rows, hydrate=False)
 
 
     def last_seqs(self, session_ids: Sequence[str]) -> dict[str, int]:
