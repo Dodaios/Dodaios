@@ -293,3 +293,31 @@ def test_the_thread_list_carries_the_state(
         "needs": "plan",
         "outcome": "done",
     }
+
+
+def test_question_preview_follows_the_sidebar_status(thread: Thread) -> None:
+    thread.add("assistant_text", text="Ready for review").add("turn_finished", status="done")
+    thread.add("question_required", question_id="q", deferred=True, question="Continue?")
+    app = FastAPI()
+    app.include_router(router)
+    app.state.agent_chat = AgentChatService(thread.store)
+    with TestClient(app) as client:
+        url = "/api/agent-chat/sessions?surface=agent"
+        row = client.get(url).json()["sessions"][0]
+        message, card = row["question_preview"]
+        assert message["payload"]["text"] == "Ready for review"
+        assert card["payload"]["question_id"] == "q"
+        thread.add("question_resolved", question_id="q")
+        assert "question_preview" not in client.get(url).json()["sessions"][0]
+
+
+def test_live_preview_tracks_progress_and_never_crosses_turns(thread: Thread) -> None:
+    thread.add("assistant_text", text="Previous turn")
+    thread.add("turn_started", turn_id="next")
+    thread.add("question_required", turn_id="next", question_id="q")
+    thread.add("question_progress", turn_id="next", question_id="q", answers=[None])
+    assert [event["kind"] for event in thread.read().preview] == [
+        "question_required", "question_progress",
+    ]
+    thread.add("question_resolved", turn_id="next", question_id="q")
+    assert thread.read().preview == ()
