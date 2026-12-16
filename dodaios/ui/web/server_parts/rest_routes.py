@@ -10,9 +10,9 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import Response
 from loguru import logger
 from pydantic import BaseModel
@@ -366,10 +366,28 @@ class RestRoutesMixin(_HostBase):
             return Response(status_code=204)
 
         @app.get("/api/ui/bootstrap", response_model=None)
-        async def ui_bootstrap(request: Request, response: Response) -> dict[str, Any]:
-            """Consolidated first-paint payload for the desktop shell."""
+        async def ui_bootstrap(
+            request: Request,
+            response: Response,
+            snapshot: Annotated[list[str] | None, Query()] = None,
+        ) -> dict[str, Any]:
+            """Consolidated first-paint payload for the desktop shell.
+
+            ``snapshot`` names first-screen reads (path and query) to answer in
+            the same round trip, under ``"snapshot"`` (ADR-0049, item 8; see
+            ``dodaios/ui/web/first_screen_snapshot.py``). Without it the payload
+            is exactly what it always was.
+            """
             response.headers["Cache-Control"] = "no-store, max-age=0"
-            return await _build_ui_bootstrap(request, self, cfg, _instance_name())
+            if not snapshot:
+                return await _build_ui_bootstrap(request, self, cfg, _instance_name())
+            from dodaios.ui.web.first_screen_snapshot import build_snapshot
+
+            payload, parts = await asyncio.gather(
+                _build_ui_bootstrap(request, self, cfg, _instance_name()),
+                build_snapshot(request, snapshot),
+            )
+            return {**payload, "snapshot": parts}
 
         @app.get("/api/config", response_model=None)
         async def get_config(request: Request) -> Response:

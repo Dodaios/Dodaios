@@ -585,6 +585,13 @@ class AgenticIdePaneActivity(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class UiViewInvalidated(Event):
+    """A view's data changed; windows read it again once (``dodaios.core.view_invalidation``)."""
+    topic: str = ""
+    key: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class AgenticIdePromptSent(Event):
     """A prompt was typed into one pane by Jarvis; ``submitted`` is true, false or null (unseen)."""
     session_id: str = ""

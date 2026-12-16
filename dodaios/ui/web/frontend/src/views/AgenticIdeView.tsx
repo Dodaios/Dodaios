@@ -30,6 +30,7 @@ import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { openProject } from "@/lib/chatLibraryApi";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { IDE_VIEW_EVENTS, IDE_VIEW_TOPICS, useSocketAwarePoll } from "@/lib/socketAwarePoll";
 import {
   activateWorkspace, addTerminal, closeTerminal, closeWorkspace, fetchIdeAgents, fetchIdeProjects, fetchIdeState, renameWorkspace,
   reorderIdeTerminals, restoreIdeWorkspace, startIdeSession, syncAgenticIdeSurface,
@@ -506,20 +507,12 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     return () => useIdeProjectsStore.getState().setViewLive(false);
   }, [onScreen]);
 
-  useEffect(() => {
-    if (!onScreen) return;
-    const poll = () => {
-      if (isWindowPaused() || document.hidden) return;
-      void refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    };
-    poll();
-    const timer = window.setInterval(poll, 4000);
-    const unsub = subscribeWindowActivity(poll);
-    return () => {
-      window.clearInterval(timer);
-      unsub();
-    };
-  }, [onScreen, refresh]);
+  // Every 4 s with the socket down; with it live, a read per backend notice or
+  // workspace change elsewhere, and a slow fallback (ADR-0049, item 7).
+  const pollState = useSocketAwarePoll(() => (isWindowPaused() || document.hidden ? undefined
+    : refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error))),
+  { fastMs: 4000, enabled: onScreen, topics: IDE_VIEW_TOPICS, events: IDE_VIEW_EVENTS });
+  useEffect(() => (onScreen ? subscribeWindowActivity(pollState) : undefined), [onScreen, pollState]);
 
   const connect = async (projectPath: string, projectName?: string) => {
     if (!projectPath) throw new Error(t("ide_view.choose_folder"));

@@ -89,6 +89,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
 from dodaios.core.workspace_view import (
     VIEW_CHAT,
     VIEW_GRID,
@@ -3496,7 +3497,13 @@ class Registry:
         must never break the workspace that is running perfectly well right
         now. A change reaches the disk within ``RESUME_SAVE_DELAY_S`` plus one
         write; shutdown writes what is left (``flush_saves``).
+
+        Every grid change passes through here, so this is also where connected
+        windows hear that the IDE state and the project tree changed (one
+        coalesced notice each, ``dodaios.core.view_invalidation``).
         """
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_STATE)
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
         if self._stage():
             self._save_due = True
             if self._save_task is None or self._save_task.done():

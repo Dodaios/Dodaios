@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
+
 from .activity import (
     RESIZE_SHADOW_S,
     STILL_S,
@@ -120,6 +122,11 @@ class Notification:
         }
 
 
+def _changed() -> None:
+    """Tell connected windows the notification list changed (they re-read it once)."""
+    view_invalidation.invalidate(view_invalidation.TOPIC_IDE_NOTIFICATIONS)
+
+
 class NotificationCenter:
     """The bounded list of entries, newest first. Event-loop only, not thread-safe."""
 
@@ -128,6 +135,7 @@ class NotificationCenter:
 
     def add(self, entry: Notification) -> Notification:
         self._entries.append(entry)
+        _changed()
         return entry
 
     def list(self) -> list[Notification]:
@@ -148,6 +156,8 @@ class NotificationCenter:
             # Frozen: replaced, not mutated, so a handed-out list keeps its content.
             self._entries[index] = Notification(**{**entry.to_dict(), "read": True})
             changed += 1
+        if changed:
+            _changed()
         return changed
 
     def clear(self, ids: Iterable[str] | None = None) -> int:
@@ -155,12 +165,16 @@ class NotificationCenter:
         if ids is None:
             dropped = len(self._entries)
             self._entries.clear()
+            if dropped:
+                _changed()
             return dropped
         wanted = {str(i) for i in ids}
         kept = [entry for entry in self._entries if entry.id not in wanted]
         dropped = len(self._entries) - len(kept)
         self._entries.clear()
         self._entries.extend(kept)
+        if dropped:
+            _changed()
         return dropped
 
     def forget_workspace(self, workspace_id: str) -> int:
@@ -197,9 +211,14 @@ class NotificationCenter:
         if dropped:
             self._entries.clear()
             self._entries.extend(kept)
+            _changed()
             return dropped
+        relabelled = False
         for index, entry in enumerate(kept):
+            relabelled = relabelled or entry is not self._entries[index]
             self._entries[index] = entry
+        if relabelled:
+            _changed()
         return 0
 
 
