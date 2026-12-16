@@ -520,10 +520,11 @@ class JarvisBarOverlay:
             return
         # A queued start may be older than a release already shown by the host.
         pulse = self._shortcut
-        if not (mode == "dictate" and pulse and pulse.look == "think" and pulse.edge != "hangup"):
-            self._shortcut = None
+        if mode == "dictate" and pulse and pulse.look == "think" and pulse.edge != "hangup":
+            mode = "dictate_transcribing"
         self._timeline().note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
+        self._shortcut = None
         if self._root is None:
             return
         # A reveal is the moment the user is looking: if the Tk thread has

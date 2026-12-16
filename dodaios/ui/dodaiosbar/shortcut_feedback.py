@@ -104,6 +104,9 @@ def frame(surface: Any, look: str, hide: Callable[[], None]) -> tuple[str, str]:
     """A hint has no control or capture authority. A real mode update supersedes it."""
     pulse = surface._shortcut
     mode = surface._mode
+    if mode == "dictate_transcribing":
+        # The host can receive Stop between visual_mode() and this frame.
+        return "think", mode
     if pulse is None:
         return look, mode
     if pulse.expired():

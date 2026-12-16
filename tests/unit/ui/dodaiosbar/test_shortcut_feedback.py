@@ -199,8 +199,10 @@ def test_native_meter_outlasts_owner_stall_without_reopening_on_late_start(
     bar.note_shortcut(stop, 6)
     clock.monotonic = lambda: 8.0
     bar.show("dictate")
+    assert bar._mode == "dictate_transcribing"
     host.dispatch(bar, {"op": "set_level", "level": 1.0, "dictation_at": 1})
-    assert shortcut_feedback.frame(bar, "speak", lambda: None)[0] == "think"
+    # A previous tick computed "speak" before the arriving mode cleared its hint.
+    assert shortcut_feedback.frame(bar, "speak", lambda: None) == ("think", "dictate_transcribing")
     bar.show("dictate_transcribing")
     bar.show("idle")
     bar.note_shortcut(start, 8)
