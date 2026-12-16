@@ -9043,7 +9043,14 @@
         "event_limit": "{time} · {tool}：{from} 已达上限，工作在 {to} 上继续",
         "event_threshold": "{time} · {tool}：{from} 即将用完，工作已迁移到 {to}",
         "event_no_seat": "{time} · {tool}：{from} 已用完，且没有其他订阅仍有额度",
-        "event_refilled": "{time} · {tool}：{from} 额度已恢复，中断的工作已继续"
+        "event_refilled": "{time} · {tool}：{from} 额度已恢复，中断的工作已继续",
+        "provider_failover": "达到限额时切换提供商",
+        "provider_failover_tip": "当编码线程达到提供商的保留阈值或用量限额时，自动通过上下文交接切换到另一个已登录的订阅提供商。",
+        "provider_threshold": "{provider} 的保留阈值",
+        "return_policy": "配额重置后",
+        "return_stay": "留在备用提供商",
+        "return_on_reset": "切回原提供商",
+        "provider_event": "{time} · 已交接 {from} → {to}"
       }
     },
     "git": {
@@ -11235,7 +11242,9 @@
       "restart": "Dodaios 已更新，但此窗口仍在与旧版本通信。请重启 Dodaios 以使用“在云端继续”。",
       "restart_now": "重启 Dodaios",
       "restart_blocked": "正在运行的任务会被中断。请在其完成后重启 Dodaios。",
-      "restart_failed": "Dodaios 无法自行重启。请关闭后重新打开。"
+      "restart_failed": "Dodaios 无法自行重启。请关闭后重新打开。",
+      "new_files": "包含尚未提交的新文件",
+      "leave_new": "将新文件留在本机并重新检查"
     },
     "toolbar": {
       "review": "提交更改",

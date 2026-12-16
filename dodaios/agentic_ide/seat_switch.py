@@ -916,6 +916,16 @@ async def _check_thresholds(registry: Registry, at_percent: float) -> None:
         usage = await asyncio.to_thread(_cached_usage, platform)
         if not usage:
             continue
+        platform_threshold = at_percent
+        try:
+            from dodaios.agent_chat import provider_failover
+
+            platform_threshold = provider_failover.threshold_for(platform, default=at_percent)
+        except (ImportError, OSError, ValueError, RuntimeError) as exc:
+            logger.debug(
+                "Seat switch: per-provider threshold unavailable for {}: {}", platform, exc
+            )
+            platform_threshold = at_percent
         active = await asyncio.to_thread(agent_accounts.active_account, platform)
         manual = _STATE.manual.get(platform)
         watched = in_use | {active.id}
@@ -924,19 +934,25 @@ async def _check_thresholds(registry: Registry, at_percent: float) -> None:
             for account_id in watched
             if account_id != manual
             and (percent := spent_percent(usage.get(account_id), scoped=False)) is not None
-            and percent >= at_percent
+            and percent >= platform_threshold
         }
         if not spent:
             continue
         leaving_all = await asyncio.to_thread(_same_login_ids, platform, spent)
         until = max(
-            (_refill_at(usage.get(a), at_percent, scoped=False) or 0.0 for a in spent),
+            (_refill_at(usage.get(a), platform_threshold, scoped=False) or 0.0 for a in spent),
             default=0.0,
         )
         _set_exhausted(leaving_all, until or None)
         seat = await asyncio.to_thread(
             functools.partial(
-                choose_seat, platform, spent, usage, at_percent, prefer=active.id, scoped=False
+                choose_seat,
+                platform,
+                spent,
+                usage,
+                platform_threshold,
+                prefer=active.id,
+                scoped=False,
             )
         )
         if seat is None:

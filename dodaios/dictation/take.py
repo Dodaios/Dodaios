@@ -251,6 +251,8 @@ class _Piece:
     in_gap: bool = False
     #: Whether it was looked at again once the speaker carried on.
     judged: bool = False
+    # Extra read at the end of a live phrase. Never escalate this to a service.
+    local_only: bool = False
 
 
 def _time_limit_s(recognizer: Recognizer, audio_s: float, *, has_stand_in: bool) -> float:
@@ -587,6 +589,7 @@ class Take:
         self._live_committed_open: list[str] = []
         self._live_last_emitted: tuple[str, str] = ("", "")
         self._live_last_trigger_at = 0.0
+        self._pause_read_at = -1.0
 
     # -- recording ---------------------------------------------------------- #
 
@@ -799,6 +802,31 @@ class Take:
                 needed = pause_needed
         return needed
 
+    def _read_live_pause(self, pause: float, speech: float) -> bool:
+        """Read a complete local candidate once when a live preview missed the tail.
+
+        A rolling preview is display-only. The short gap before key-up can
+        instead pay for the same full reading the stop would have requested.
+        If speech resumes the ordinary final coverage checks still apply.
+        """
+        if self._on_partial is None or pause < 0.18 or speech <= self._pause_read_at:
+            return False
+        duration = speech - self._speech_before_piece
+        if duration < MIN_SPEECH_S or (duration > 10 and pause < AHEAD_PAUSE_S):
+            return False
+        ahead = self._ahead
+        if (
+            ahead is not None and ahead.in_gap and ahead.read and not ahead.lost
+            and ahead.start == self._piece_start and speech <= self._ahead_mark
+        ):
+            return False
+        lead = self._lead()
+        if lead is None or not lead.on_device or _slow_until.get(lead.id, 0) > time.perf_counter():
+            return False
+        self._pause_read_at = speech
+        self._queue_ahead(pause, speech, local_only=True)
+        return True
+
     def _maybe_read_ahead(self) -> None:
         """Read the open piece up to the pause the speaker is making.
 
@@ -829,8 +857,9 @@ class Take:
             ahead.judged = True
             if self._keepable(ahead):
                 self._keep(ahead)
-        new_speech = speech_now - self._ahead_mark
-        needed = self._read_ahead_pause_needed(new_speech)
+        if self._read_live_pause(pause, speech_now):
+            return
+        needed = self._read_ahead_pause_needed(speech_now - self._ahead_mark)
         if needed is None or pause < needed:
             return
         lead = self._lead()
@@ -840,12 +869,18 @@ class Take:
         # suppress all further text, including after a single cold model load.
         if self._on_partial is None and _slow_until.get(lead.id, 0.0) > time.perf_counter():
             return
+        self._queue_ahead(pause, speech_now, local_only=False)
+
+    def _queue_ahead(self, pause: float, speech_now: float, *, local_only: bool) -> None:
         end = self._mapper.total_samples - int(min(pause / 2, _CUT_BACK_S) * SAMPLE_RATE)
         if end <= self._piece_start:
             return
         piece = _Piece(
             index=len(self._pieces),
-            start=self._preview_start if self._on_partial is not None else self._piece_start,
+            start=(
+                self._piece_start if local_only or self._on_partial is None else self._preview_start
+            ),
+            local_only=local_only,
             end=end,
             early=True,
             ahead=True,
@@ -1028,6 +1063,9 @@ class Take:
         if self._closed or piece is not self._ahead:
             return  # the stop decides about it, or a cut went past it
         if piece.read and not piece.lost and piece.text and self._on_partial is not None:
+            if piece.local_only:
+                self._preview_prefix = ""
+                self._preview_start = self._piece_start
             self._show_preview(piece.text, piece.end)
         if piece.start != self._piece_start:
             # A rolling window is display-only. It cannot replace a full
@@ -1134,7 +1172,10 @@ class Take:
         if ahead is None or ahead.settled is None:
             return
         await ahead.settled.wait()
-        if self._cancelled or not ahead.read or ahead.lost or ahead.start != self._piece_start:
+        if (
+            self._cancelled or not ahead.read or not ahead.text or ahead.lost
+            or ahead.start != self._piece_start
+        ):
             return
         after = self._mapper.ending_speech(ahead.end, total)
         if ahead.in_gap and after < _NOTHING_AFTER_S:
@@ -1215,6 +1256,8 @@ class Take:
     def _attempts_for_piece(
         self, piece: _Piece, order: list[Recognizer]
     ) -> list[Recognizer]:
+        if piece.local_only:
+            return [r for r in order[:1] if r.on_device]
         if piece.ahead and self._on_partial is not None:
             return [r for r in order[:2] if r.id not in self._preview_timeouts]
         return order[:1] if piece.ahead else list(order)

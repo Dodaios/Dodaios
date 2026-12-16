@@ -45,6 +45,14 @@ async def _retire(*tasks: asyncio.Task[Any] | None) -> None:
     await asyncio.gather(*owned, return_exceptions=True)
 
 
+def _feed_meter(meter: Any, pcm: bytes) -> None:
+    if _pl.mic_level.has_subscribers():
+        samples = _pl.pcm_bytes_to_np(pcm)
+        if samples.size:
+            rms = float(np.sqrt(np.mean(np.square(samples))))
+            _pl.mic_level.publish_dictation(meter.push(rms))
+
+
 class DictationSessionMixin(_HostBase):
     """One dictation session, its finish step and insertion."""
 
@@ -120,11 +128,13 @@ class DictationSessionMixin(_HostBase):
         async for chunk in source.stream():
             pcm = chunk.pcm
             stamp = getattr(chunk, "timestamp_ns", 0)
-            cutoff = 0
-            if self._dictation_stop_event.is_set():
+            # A release can be waiting in the same event loop queue as the
+            # final blocks. Honor its input-thread timestamp even then.
+            cutoff = getattr(source, "shortcut_stop_ns", 0)
+            if self._dictation_stop_event.is_set() or cutoff:
                 # The input queue and the borrowed wake stream can contain
                 # speech captured before Stop. Only drain that prefix.
-                cutoff = getattr(self, "_dictation_stopped_ns", 0)
+                cutoff = cutoff or getattr(self, "_dictation_stopped_ns", 0)
                 if stamp <= 0 or cutoff <= 0 or getattr(
                     self, "_dictation_discard_requested", False
                 ):
@@ -153,11 +163,7 @@ class DictationSessionMixin(_HostBase):
                     )
                 # Feed the live loudness meter first so the bar and
                 # composer waveform react immediately on frame 0.
-                if _pl.mic_level.has_subscribers():
-                    samples = _pl.pcm_bytes_to_np(pcm)
-                    if samples.size:
-                        rms = float(np.sqrt(np.mean(np.square(samples))))
-                        _pl.mic_level.publish_dictation(meter.push(rms))
+                _feed_meter(meter, pcm)
             audio_quality.add_chunk(
                 pcm,
                 sample_rate_hz=int(
