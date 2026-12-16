@@ -604,6 +604,42 @@ it("unchanged session refreshes preserve list identity, while title/account chan
   }
 });
 
+it.each([
+  ["cloud", "", "here"],
+  ["", "cloud", "cloud"],
+  ["cloud", "worker", "worker"],
+])("refreshes the open target from %s to %s without reopening or moving the thread", async (from, to, pending) => {
+  const active = { ...session("s1", "agent"), provider: "codex", computer_id: from, pending_move: pending, vendor_session: "old" };
+  const listed = { ...active, computer_id: to, pending_move: "", vendor_session: null, updated_ms: 50 };
+  const calls = stubFetch([listed]);
+  try {
+    const store = createAgentChatStore("agent", "placement-refresh");
+    const draft = { ...store.getState().draft, computerId: from, model: "my-pick" };
+    store.setState({ activeSessionId: "s1", activeSession: active, sessions: [active], draft });
+    await store.getState().loadSessions();
+    expect(store.getState().sessions[0].computer_id).toBe(to);
+    expect(store.getState().activeSession).toMatchObject({ computer_id: to, pending_move: "", vendor_session: null });
+    expect(store.getState().draft).toMatchObject({ computerId: to, model: "my-pick" });
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("ignores an older cloud location in both the sidebar and the open thread", async () => {
+  const local = { ...session("s1", "agent"), computer_id: "", updated_ms: 60 };
+  stubFetch([{ ...local, computer_id: "cloud", updated_ms: 50 }]);
+  try {
+    const store = createAgentChatStore("agent", "placement-stale");
+    store.setState({ activeSessionId: "s1", activeSession: local, sessions: [local] });
+    await store.getState().loadSessions();
+    expect(store.getState().sessions[0].computer_id).toBe("");
+    expect(store.getState().activeSession?.computer_id).toBe("");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("takes the coding CLI's conversation id from the list onto the open thread after its first turn", async () => {
   const created = { ...session("s1", "agent"), vendor_session: null, updated_ms: 2 };
   stubFetch([{ ...created, vendor_session: "cli-conv-1", updated_ms: 50 }]);

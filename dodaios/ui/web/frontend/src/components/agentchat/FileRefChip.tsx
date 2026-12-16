@@ -2,9 +2,8 @@ import { useContext } from "react";
 import { File, Folder } from "lucide-react";
 
 import { QuickTooltip } from "@/components/ui/tooltip";
-import { prefetchSideFile, warmSideFileEditor } from "@/components/agentic/editor/filePrefetch";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useIdeProjectsStore } from "@/store/ideProjects";
+import { warmSideFileEditor } from "@/components/agentic/editor/filePrefetch";
+import { prefetchBesideFile, sideFileWorkspace } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
 import {
   ChatFileIcon,
   startChatPathDrag,
@@ -31,7 +30,7 @@ const NOWRAP_MAX = 48;
  * and an inline box instead of an inline-flex chip, so punctuation after it
  * never wraps onto its own line.
  */
-export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen }: {
+export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen, onIntent }: {
   fileRef: FileRef;
   /** The reference as the answer wrote it (`core/config.py:3134`). */
   written: string;
@@ -42,6 +41,11 @@ export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen }
   /** Drag payload when dragging this chip into a composer or terminal attaches the file. */
   dragInfo?: ChatDragInfo | null;
   onOpen: () => void;
+  /**
+   * Start reading what `onOpen` shows: `false` on hover or focus, `true` on a
+   * press. Without it the chip reads the plain file, without its changes.
+   */
+  onIntent?: (opening: boolean) => void;
 }) {
   const Icon = useContext(ChatFileIcon);
   const folder = /[\\/]$/.test(fileRef.path);
@@ -49,24 +53,26 @@ export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen }
   const glyph = "mr-[0.25em] inline-block h-[1em] w-[1em] shrink-0 align-[-0.15em]";
   const showStat = !folder && Boolean(stat && (stat.added > 0 || stat.removed > 0));
   const contextPath = dragInfo && !dragInfo.chatRef && dragInfo.path ? dragInfo.path : fileRef.path;
+  const intend = (opening: boolean) => {
+    if (folder) return;
+    warmSideFileEditor();
+    if (onIntent) { onIntent(opening); return; }
+    prefetchBesideFile({
+      path: dragInfo?.path || fileRef.path,
+      folder: dragInfo?.chatRef?.folder ?? sideFileWorkspace().path ?? "",
+      folders: dragInfo?.chatRef?.answerFolders,
+      fromChat: true,
+      diff: null,
+    }, { opening });
+  };
   return <QuickTooltip side="top" className="inline" content={<span className="font-mono text-xs [overflow-wrap:anywhere]">{written}</span>}>
     <a href={`#jarvis-local=${encodeURIComponent(fileRef.path)}`} data-testid="chat-path-link" data-file-ref={folder ? "folder" : "file"}
       data-file-path={contextPath} data-open-in-editor=""
       draggable={Boolean(dragInfo)}
       onDragStart={dragInfo ? (event) => startChatPathDrag(event, dragInfo) : undefined}
-      onPointerEnter={() => {
-        if (folder) return;
-        warmSideFileEditor();
-        const ws = useIdeChatStore.getState().workspace;
-        const wsId = ws?.id ?? useIdeProjectsStore.getState().activeWorkspaceId;
-        prefetchSideFile(wsId, ws?.path ?? null, {
-          path: dragInfo?.path || fileRef.path,
-          folder: dragInfo?.chatRef?.folder ?? ws?.path ?? "",
-          folders: dragInfo?.chatRef?.answerFolders,
-          fromChat: true,
-          diff: null,
-        });
-      }}
+      onPointerEnter={() => intend(false)}
+      onFocus={() => intend(false)}
+      onPointerDown={(event) => { if (event.button === 0) intend(true); }}
       className={`not-prose group cursor-pointer rounded-sm font-medium text-accent no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${label.length <= NOWRAP_MAX ? "whitespace-nowrap" : ""}`}
       onClick={(event) => { event.preventDefault(); onOpen(); }}>
       {folder

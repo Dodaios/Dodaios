@@ -160,13 +160,24 @@
       "key": "ux_accessibility",
       "title": "accessibility and UX",
       "cues": {
-        "en": ["accessib*", "screen reader*", "screenreader*", "keyboard only", "keyboard user*", "assistive", "blind", "visually impaired", "low vision", "usability", "disabilit*"],
-        "de": ["barrierefrei*", "bildschirmleser*", "sehbehindert*|blinde|blinden", "nur * tastatur", "ohne maus", "bedienbarkeit|benutzbarkeit"],
-        "es": ["accesibilidad|accesible", "lector* de pantalla", "ciego*|ciega*", "discapacidad*", "sin raton", "solo * teclado"],
-        "pt": ["acessibilidade|acessivel", "leitor* de tela", "cego*|cega*", "deficiente* visua*", "sem mouse", "so * teclado"]
+        "en": ["what user* see|sees", "accessib*", "screen reader*", "screenreader*", "keyboard only", "keyboard user*", "assistive", "blind", "visually impaired", "low vision", "usability", "disabilit*"],
+        "de": ["was user|nutzer|benutzer sieht|sehen", "barrierefrei*", "bildschirmleser*", "sehbehindert*|blinde|blinden", "nur * tastatur", "ohne maus", "bedienbarkeit|benutzbarkeit"],
+        "es": ["lo que usuario* ve|ven", "accesibilidad|accesible", "lector* de pantalla", "ciego*|ciega*", "discapacidad*", "sin raton", "solo * teclado"],
+        "pt": ["o que usuario* ve|veem", "acessibilidade|acessivel", "leitor* de tela", "cego*|cega*", "deficiente* visua*", "sem mouse", "so * teclado"]
       },
       "strong": ["wcag", "a11y", "aria label*|labelledby|live|hidden|describedby|role|expanded|modal", "tabindex", "voiceover|talkback|nvda", "prefers reduced motion", "axe core", "focus visible"],
       "terms": [
+        {
+          "term": "user interface",
+          "means": "the visible controls and views of the application (UI)",
+          "code": ["UI"],
+          "said": {
+            "en": ["what user* see|sees"],
+            "de": ["was user|nutzer|benutzer sieht|sehen"],
+            "es": ["lo que usuario* ve|ven"],
+            "pt": ["o que usuario* ve|veem"]
+          }
+        },
         {
           "term": "accessible name",
           "means": "the text a screen reader announces for a control, taken from its visible label, alt text, aria-label or aria-labelledby; an icon button without one is read out as just \"button\"",
@@ -380,6 +391,17 @@
       },
       "strong": ["flame graph", "flamegraph", "heap snapshot", "garbage collect*", "gc pause*", "web vitals", "time to interactive", "main thread"],
       "terms": [
+        {
+          "term": "performance profiling",
+          "means": "measuring where a representative workload spends time or resources to locate bottlenecks and compare results under identical conditions",
+          "code": ["profiler", "benchmark"],
+          "said": {
+            "en": ["desktop app performance", "performance desktop app"],
+            "de": ["performance desktop app"],
+            "es": ["rendimiento aplicacion escritorio"],
+            "pt": ["desempenho aplicativo desktop"]
+          }
+        },
         {
           "term": "memory leak",
           "means": "memory that stays referenced after it is no longer needed (listeners never removed, growing caches, timers, detached DOM nodes), so usage climbs until the app slows down or crashes",

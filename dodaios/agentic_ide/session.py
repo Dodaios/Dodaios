@@ -89,6 +89,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
 from dodaios.core.workspace_view import (
     VIEW_CHAT,
     VIEW_GRID,
@@ -128,6 +129,7 @@ from .folders import ProjectProfile, probe_project
 from .names import free_positions, normalize, position_of, resolve
 from .pane_state import PaneViewer, Terminal, account_label, account_labels
 from .pane_state import PendingPromptAttachmentBatch as PendingPromptAttachmentBatch
+from .screen_settle import settle_soon
 from .terminal_input import (
     THEME_COLOURS,
     classify_terminal_input,
@@ -488,9 +490,11 @@ COLD_START_LIMIT = max(2, (os.cpu_count() or 4) // 4)
 COLD_START_SETTLE_S = 1.2
 COLD_START_HOLD_MAX_S = 15.0
 
-# How long after a workspace opens its codebase index starts building. Past the
-# first paint and the first wave of agent starts, which a walk competing for the
-# interpreter lock slowed several-fold (see ``Registry._open_locked``).
+# How long after a workspace opens its codebase index is queued for building.
+# Past the first paint and the first wave of agent starts, which a walk
+# competing for the interpreter lock slowed several-fold (see
+# ``Registry._open_locked``). The walk itself then waits its turn in the boot
+# queue, so the workspaces a start restores are walked one after the other.
 FILE_INDEX_AFTER_OPEN_S = 2.0
 
 # How long the other panes of one login wait while the first one renews it.
@@ -2500,6 +2504,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
+            settle_soon(term)
             for viewer in _viewers(term):
                 await viewer(text)
 
@@ -2777,9 +2782,12 @@ class Registry:
         # from 0.14 s to 0.8 s. A spoken instruction comes later than this, and
         # a look-up that needs the index sooner primes it itself
         # (`briefs.repo_facts`). Still fire-and-forget: a workspace whose walk
-        # is unfinished gets a prompt without file references (AP-26).
+        # is unfinished gets a prompt without file references (AP-26). The
+        # walk runs through the boot queue (ADR-0049): a start that restores
+        # several workspaces walks them one at a time, after the wake-model
+        # gate and behind the window's requests, instead of all at once.
         asyncio.get_running_loop().call_later(
-            FILE_INDEX_AFTER_OPEN_S, self._prime_file_index, session.id, str(root)
+            FILE_INDEX_AFTER_OPEN_S, self._queue_file_index, session.id, str(root)
         )
         # Start watching the panes for the moment they stop working. Here rather
         # than at boot (AP-26): an install whose user never opens the IDE never
@@ -2845,16 +2853,34 @@ class Registry:
             except Exception as exc:  # broad-except: trust is a convenience
                 logger.warning("Agentic IDE: pre-trust failed: {}", exc)
 
-    def _prime_file_index(self, workspace_id: str, root: str) -> None:
-        """Start the workspace's file index, unless it closed again meanwhile."""
+    def _queue_file_index(self, workspace_id: str, root: str) -> None:
+        """Queue the workspace's file index walk on the boot queue."""
+        if workspace_id not in self._sessions:
+            return
+        try:
+            from dodaios.core import boot_queue
+
+            # LATER: behind everything else queued at start (brain, ambient
+            # loops, routes, scans). A search before the walk ran builds the
+            # index on demand.
+            boot_queue.submit(
+                f"file-index:{workspace_id}",
+                functools.partial(self._build_file_index, workspace_id, root),
+                priority=boot_queue.LATER,
+            )
+        except Exception as exc:  # broad-except: the index is a convenience
+            logger.warning("Agentic IDE: file index not queued: {}", exc)
+
+    async def _build_file_index(self, workspace_id: str, root: str) -> None:
+        """Walk the workspace's files, unless it closed again while the walk waited."""
         if workspace_id not in self._sessions:
             return
         try:
             from . import file_index
 
-            file_index.prime_index(root)
+            await asyncio.to_thread(file_index.build_index_now, root)
         except Exception as exc:  # broad-except: the index is a convenience
-            logger.warning("Agentic IDE: file index not primed: {}", exc)
+            logger.warning("Agentic IDE: file index not built: {}", exc)
 
     def _persist_soon(self) -> None:
         """Write the restore point right after a reopen has answered.
@@ -3471,7 +3497,13 @@ class Registry:
         must never break the workspace that is running perfectly well right
         now. A change reaches the disk within ``RESUME_SAVE_DELAY_S`` plus one
         write; shutdown writes what is left (``flush_saves``).
+
+        Every grid change passes through here, so this is also where connected
+        windows hear that the IDE state and the project tree changed (one
+        coalesced notice each, ``dodaios.core.view_invalidation``).
         """
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_STATE)
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
         if self._stage():
             self._save_due = True
             if self._save_task is None or self._save_task.done():
@@ -4423,6 +4455,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
+            settle_soon(term)
             term.output_seen.set()
             # Every viewer must receive the output, including secondary windows.
             for viewer in _viewers(term):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import threading
 from pathlib import Path
@@ -474,9 +475,16 @@ class BackgroundServicesMixin(_HostBase):
             )
         try:
             await asyncio.sleep(server_module().REALTIME_WARM_BOOT_DELAY_S)
+            from dodaios.core import boot_queue
             from dodaios.realtime.factory import realtime_warm_selected_transports
 
-            await realtime_warm_selected_transports(self.cfg)
+            # In turn with the rest of the start-up work (ADR-0049), but ahead
+            # of what waits there: a person's first call needs it.
+            await boot_queue.run(
+                "realtime-transport-warm",
+                functools.partial(realtime_warm_selected_transports, self.cfg),
+                priority=boot_queue.FIRST,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 -- warming is advisory, never fatal

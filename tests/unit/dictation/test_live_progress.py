@@ -187,6 +187,64 @@ async def test_remote_preview_timeout_leaves_the_final_fallback_available(monkey
         take.cancel()
 
 
+@pytest.mark.parametrize("resume", [False, True])
+async def test_live_pause_prepares_one_full_local_result_and_never_loses_the_tail(
+    monkeypatch, resume
+):
+    monkeypatch.setattr(module, "_LIVE_PREVIEW_MIN_INTERVAL_S", 0.0)
+    monkeypatch.setattr(module, "_slow_until", {})
+    engine = _Words()
+    displayed = []
+    take = Take(
+        [Recognizer("local", engine, on_device=True)],
+        on_partial=lambda c, i: displayed.append(f"{c} {i}".split()),
+    )
+    try:
+        # Speech has already moved past the six-second rolling window.
+        for index in range(1, 10):
+            take.feed(_word(index))
+            await _settle()
+        assert "word1" not in engine.clips[-1]
+        take.feed(bytes(16_384))
+        await _settle()
+        expected = [f"word{i}" for i in range(1, 10)]
+        assert engine.clips[-1] == displayed[-1] == expected
+        count = len(engine.clips)
+        take.feed(bytes(16_384))
+        await _settle()
+        assert len(engine.clips) == count
+        if resume:
+            take.feed(_word(10)[:6400])
+            expected.append("word10")
+        result = await take.finish()
+        assert result.text.split() == expected
+        assert len(engine.clips) == count + int(resume)
+        assert not result.lost_audio_s
+    finally:
+        take.cancel()
+
+
+async def test_extra_pause_read_does_not_call_a_remote_fallback(monkeypatch):
+    class Refusing(_Words):
+        async def transcribe_pcm(self, pcm, language=None):
+            raise RuntimeError("local reader not ready")
+
+    monkeypatch.setattr(module, "_slow_until", {})
+    remote = _Words()
+    take = Take(
+        [Recognizer("local", Refusing(), on_device=True), Recognizer("remote", remote)],
+        on_partial=lambda *_: None,
+    )
+    try:
+        take.feed(_word(1) + bytes(16_384))
+        await _settle()
+        assert not remote.clips
+        assert (await take.finish()).text == "word1"
+        assert remote.clips == [["word1"]]
+    finally:
+        take.cancel()
+
+
 async def test_stop_skips_a_queued_preview_but_reads_every_word():
     engine = _Words()
     take = Take(

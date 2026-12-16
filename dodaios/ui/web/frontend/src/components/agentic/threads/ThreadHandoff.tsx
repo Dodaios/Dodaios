@@ -98,6 +98,8 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   const [environments, setEnvironments] = useState<CloudEnvironmentOption[]>([]);
   const [preview, setPreview] = useState<Preview>();
   const [consent, setConsent] = useState(false);
+  /** Files Git does not track yet travel too; off leaves them on this computer. */
+  const [newFiles, setNewFiles] = useState(true);
   const [tab, setTab] = useState<"cloud" | "computer" | "recover">("cloud");
   const reader = tab === "recover";
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -152,6 +154,9 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   function reset() {
     setPatch(""); setConsent(false); setPreview(undefined); setFound(undefined); setError(""); setErrorFiles([]);
   }
+  async function review(withNew: boolean) {
+    setPreview(await request<Preview>(sid, { action: "preview", target, environment, text, new_files: withNew }));
+  }
   async function restart() {
     setRestarting(true);
     try {
@@ -164,7 +169,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   }
   async function load() {
     reset();
-    setTab("cloud"); setTarget(""); setChoices([]); setText("");
+    setTab("cloud"); setTarget(""); setChoices([]); setText(""); setNewFiles(true);
     const receipt = await request<Receipt>(sid);
     if (receipt.id) {
       setJob({ ...receipt, phase: "unknown" });
@@ -195,7 +200,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     setJob({ ...preview, phase: "sending" });
     reset();
     try {
-      setJob(await request<Receipt>(sid, { action: "start", target, text, environment, id, digest, confirm: true }));
+      setJob(await request<Receipt>(sid, { action: "start", target, text, environment, id, digest, confirm: true, new_files: newFiles }));
     } catch (e) {
       const receipt = await request<Receipt>(sid);
       setJob(receipt.id ? { ...receipt, phase: "unknown" } : undefined);
@@ -265,8 +270,13 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
                 <label className="block space-y-1"><span>{word("context")}</span>
                   <textarea rows={5} className={field} value={text} maxLength={8000} disabled={busy} onChange={(e) => setText(e.target.value)} />
                 </label>
+                <label className="flex items-start gap-2 text-sm">
+                  <input className="mt-1 shrink-0" type="checkbox" checked={newFiles} disabled={busy}
+                    data-testid="thread-handoff-new-files" onChange={(e) => { reset(); setNewFiles(e.target.checked); }} />
+                  {word("new_files")}
+                </label>
                 <button className={primary} disabled={busy || !dest || !text.trim() || (dest.mode === "environment" && !environment)}
-                  onClick={() => void run(async () => { setPreview(await request<Preview>(sid, { action: "preview", target, environment, text })); })}>{word("review")}</button>
+                  onClick={() => void run(() => review(newFiles))}>{word("review")}</button>
               </>}
             </>}
           </>}
@@ -319,6 +329,9 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
           {error && <div role="alert" className="space-y-2 text-destructive">
             <p>{word(error)}</p>
             {errorFiles.length > 0 && <pre className={details} data-testid="thread-handoff-files">{errorFiles.join("\n")}</pre>}
+            {newFiles && dest && !preview && (error === "untracked" || error === "unsafe" || error === "size") &&
+              <button type="button" className={button} disabled={busy}
+                onClick={() => { setNewFiles(false); void run(() => review(false)); }}>{word("leave_new")}</button>}
             {(error === "restart" || error === "restart_failed") && <button type="button" className={button}
               disabled={restarting} onClick={() => void restart()}>
               {restarting ? <Loader2 className="animate-spin" size={14} /> : <RefreshCw size={14} />}{word("restart_now")}

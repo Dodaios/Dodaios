@@ -34,6 +34,7 @@ from dodaios.agent_chat.questions import (
     DEFAULTED,
     DELEGATOR,
     DELEGATOR_NOTE,
+    MAX_QUESTIONS,
     UNATTENDED,
     as_line,
     parse_questions,
@@ -1109,7 +1110,7 @@ async def _drive_cli(
         except ValueError as exc:  # the error text goes back to the model in the deny message
             return {
                 "behavior": "deny",
-                "message": f"Invalid questions ({exc}). Ask 1-4 questions with 2-4 options each.",
+                "message": f"Ask 1-{MAX_QUESTIONS} questions with 2-4 options each. {exc}",
             }
         ask = getattr(handle.control_service, "ask_questions", None)
         if not callable(ask):

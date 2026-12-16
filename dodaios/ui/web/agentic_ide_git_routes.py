@@ -9,6 +9,9 @@ Endpoints (all under ``/api/agentic-ide/git``)::
     GET  /overview            A workspace's branches with merged-into, PR and CI state
     GET  /session-status      GitHub branch, pull request and CI status per pane
     GET  /done-gate           The agent done gate's last verdict per pane (local files only)
+    GET  /thread-status       GitHub branch, pull request and CI status of an IDE thread
+    GET  /thread-done-gate    The agent done gate's last verdict for an IDE thread
+    POST /thread-status/batch Both of the above for many threads in one request
     GET  /branch/contents     A branch's own commits and changed files
     GET  /branch/diff         How a branch changed one file
     GET  /branch/editors      Where a branch's checkout can be opened on this computer
@@ -36,7 +39,9 @@ The older routes take the folder they work on — a workspace folder, a project
 path or a worktree. The Git tab's own actions (pull, switch, ``/branch/*``) take
 the id of an open workspace instead, so they can only ever act on a repository
 the person has open. All of them run git in the anyio threadpool (plain ``def``
-handlers), never on the event loop. Loopback-only like the rest of the IDE API.
+handlers), never on the event loop; the status routes the window polls use
+their own capacity limiter instead (see "status polling" below). Loopback-only
+like the rest of the IDE API.
 
 A failed git call answers 422 with ``{"detail": {"message", "code"}}`` so the
 UI can offer the follow-up it has for that code (``dirty`` → "remove anyway?").
@@ -45,10 +50,16 @@ UI can offer the follow-up it has for that code (``dirty`` → "remove anyway?")
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
+import time
+from collections.abc import Awaitable, Callable, Hashable
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
+import anyio
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
+from anyio.to_thread import run_sync
 from fastapi import APIRouter, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -72,6 +83,8 @@ from dodaios.agentic_ide.thread_folders import allowed_thread_folder
 from dodaios.ui.web.surface_security import is_loopback_request
 
 router = APIRouter(prefix="/api/agentic-ide/git", tags=["agentic-ide-git"])
+
+T = TypeVar("T")
 
 
 def _open_folders(app_state: Any = None) -> list[str]:
@@ -258,7 +271,149 @@ def workspace_overview(
     return git_overview.overview(folder, refresh=refresh, wait_for_github=False).to_dict()
 
 
+# ------------------------------------------------------------ status polling
+#
+# The pane headers and the thread list poll the routes below every 15–20 s for
+# every row. Each one reads git, a done-gate file or the chat store, so many
+# rows at once could fill the worker pool that click handlers share (ADR-0049,
+# item 16). They therefore run off the loop under their own capacity limiter,
+# and an answer that does not wait for a running read is kept for a few
+# seconds per thread or workspace, with identical requests in flight sharing
+# one read.
+
+#: Worker threads the status reads may hold at once, outside the shared pool.
+_STATUS_WORKERS = 4
+#: Worker threads that may sit waiting for a running GitHub read to land.
+_WAITING_WORKERS = 4
+#: Seconds an answer that did not wait for a read is served again as is.
+_STATUS_TTL_S = 3.0
+#: Answers kept at most; the oldest go first once there are more.
+_MAX_CACHED_ANSWERS = 1024
+#: Threads one batched request may name, per kind.
+_MAX_BATCH_IDS = 200
+#: Seconds after start before tabs behind the front one are read ahead.
+_READ_AHEAD_AFTER_S = 10.0
+_IMPORTED_AT = time.monotonic()
+
+_status_limiters: RunVar[tuple[CapacityLimiter, CapacityLimiter]] = RunVar(
+    "agentic_git_status_limiters"
+)
+
+
+def _limiters() -> tuple[CapacityLimiter, CapacityLimiter]:
+    """This event loop's (status, waiting) limiters, made on first use."""
+    pair = _status_limiters.get(None)
+    if pair is None:
+        pair = (CapacityLimiter(_STATUS_WORKERS), CapacityLimiter(_WAITING_WORKERS))
+        _status_limiters.set(pair)
+    return pair
+
+
+async def _off_loop(function: Callable[[], T], *, waiting: bool = False) -> T:
+    """Run ``function`` in a worker thread under the status routes' own limiter.
+
+    ``waiting`` work may block on a GitHub read for seconds; it has a limiter
+    of its own so it never holds up the quick answers.
+    """
+    status, wait = _limiters()
+    return await run_sync(function, limiter=wait if waiting else status)
+
+
+class _StatusCache:
+    """Recent answers by key, and the one read in flight per key.
+
+    A request whose answer is younger than the TTL gets it at once; one that
+    arrives while the same answer is being read waits for that read instead
+    of starting its own. Failures are never kept: the next request reads again.
+    """
+
+    def __init__(self, ttl: float = _STATUS_TTL_S) -> None:
+        self.ttl = ttl
+        self._answers: dict[Hashable, tuple[float, Any]] = {}
+        self._running: dict[Hashable, asyncio.Future[Any]] = {}
+
+    def clear(self) -> None:
+        self._answers.clear()
+
+    async def get(self, key: Hashable, read: Callable[[], Awaitable[T]]) -> T:
+        loop = asyncio.get_running_loop()
+        while True:
+            hit = self._answers.get(key)
+            if hit is not None and time.monotonic() - hit[0] < self.ttl:
+                return hit[1]
+            running = self._running.get(key)
+            if running is None or running.get_loop() is not loop:
+                break
+            try:
+                return await asyncio.shield(running)
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if not running.cancelled() or (task is not None and task.cancelling()):
+                    raise
+                # The request that was reading went away; read for this one.
+        shared: asyncio.Future[Any] = loop.create_future()
+        self._running[key] = shared
+        try:
+            value = await read()
+        except asyncio.CancelledError:
+            shared.cancel()
+            raise
+        except BaseException as exc:  # broad-except: handed on to the waiters, then re-raised
+            shared.set_exception(exc)
+            shared.exception()  # retrieved here, so an unshared failure is not reported twice
+            raise
+        finally:
+            if self._running.get(key) is shared:
+                del self._running[key]
+        shared.set_result(value)
+        self._store(key, value)
+        return value
+
+    def _store(self, key: Hashable, value: Any) -> None:
+        self._answers.pop(key, None)
+        self._answers[key] = (time.monotonic(), value)
+        while len(self._answers) > _MAX_CACHED_ANSWERS:
+            del self._answers[next(iter(self._answers))]
+
+
+def _status_cache(request: Request) -> _StatusCache:
+    """The app's answer cache; one per app, so a second app never sees the first's."""
+    state = request.app.state
+    cache = getattr(state, "agentic_git_status_cache", None)
+    if not isinstance(cache, _StatusCache):
+        cache = _StatusCache()
+        state.agentic_git_status_cache = cache
+    return cache
+
+
+def _read_ahead_allowed() -> bool:
+    """Not in the first seconds after start, when the first screen is being drawn."""
+    return time.monotonic() - _IMPORTED_AT >= _READ_AHEAD_AFTER_S
+
+
 @router.get("/session-status", summary="Current GitHub branch, pull request and CI status per pane")
+async def session_github_status_route(
+    request: Request,
+    workspace_id: str = Query(..., min_length=1),
+    wait: float = Query(
+        0, ge=0, le=5, description="Seconds to wait for a read already running to finish"
+    ),
+    instant: bool = Query(
+        False, description="Answer from the last read at once; the caller asks again"
+    ),
+) -> dict:
+    """See :func:`session_github_status`; off the loop, under the status limiter."""
+    effective = wait if instant else _LEGACY_WAIT_S
+    if effective > 0:
+        return await _off_loop(
+            lambda: session_github_status(workspace_id, wait=wait, instant=instant), waiting=True
+        )
+    return await _status_cache(request).get(
+        ("session-status", workspace_id),
+        lambda: _off_loop(lambda: session_github_status(workspace_id, wait=0, instant=True)),
+    )
+
+
 def session_github_status(
     workspace_id: str = Query(..., min_length=1),
     wait: float = Query(
@@ -288,9 +443,11 @@ def session_github_status(
         raise HTTPException(status_code=404, detail="Workspace not found.")
     # The tabs behind this one are read ahead, and kept recent while this one
     # is shown, so a header there has its branch the moment someone switches.
-    for other in registry.sessions:
-        if other.id != workspace_id and github_status.due(other.id):
-            github_status.read_ahead(other.id, _pane_records(other))
+    # Not right after start: the first screen comes first.
+    if _read_ahead_allowed():
+        for other in registry.sessions:
+            if other.id != workspace_id and github_status.due(other.id):
+                github_status.read_ahead(other.id, _pane_records(other))
     return github_status.board(workspace_id, _pane_records(session), wait=wait)
 
 
@@ -318,7 +475,16 @@ def _pane_records(session: Session) -> list[PaneBranchRecord]:
 
 
 @router.get("/done-gate", summary="The agent done gate's last verdict per pane")
-def pane_done_gate(workspace_id: str = Query(..., min_length=1)) -> dict:
+async def pane_done_gate_route(
+    request: Request, workspace_id: str = Query(..., min_length=1)
+) -> dict:
+    """See :func:`pane_done_gate`; off the loop, under the status limiter."""
+    return await _status_cache(request).get(
+        ("done-gate", workspace_id), lambda: _off_loop(lambda: pane_done_gate(workspace_id))
+    )
+
+
+def pane_done_gate(workspace_id: str) -> dict:
     """What ``scripts/agent_done_gate.py`` last said about each pane's session.
 
     Read from the gate's own state files in the repository's git common dir,
@@ -360,8 +526,31 @@ def _thread_and_agent(request: Request, session_id: str) -> tuple[Any, str, str]
     return session, str(folder or ""), row.agent if row is not None else ""
 
 
+@dataclass(frozen=True, slots=True)
+class _ThreadStatus:
+    """A thread's GitHub answer, with what is needed to wait for a newer one."""
+
+    key: str
+    record: PaneBranchRecord
+    answer: dict[str, Any]
+
+
+def _thread_status(request: Request, session_id: str, wait: float) -> _ThreadStatus:
+    record = thread_branch_record(request, session_id)
+    key = f"thread:{record.history_id}"
+    return _ThreadStatus(key, record, github_status.board(key, [record], wait=wait))
+
+
+async def _thread_status_now(request: Request, session_id: str) -> _ThreadStatus:
+    """The answer from the last read, shared by requests within the TTL."""
+    return await _status_cache(request).get(
+        ("thread-status", session_id),
+        lambda: _off_loop(lambda: _thread_status(request, session_id, 0)),
+    )
+
+
 @router.get("/thread-status", summary="GitHub branch, pull request and CI status of a thread")
-def thread_github_status(
+async def thread_github_status(
     request: Request,
     session_id: str = Query(..., min_length=1),
     wait: float = Query(
@@ -378,8 +567,10 @@ def thread_github_status(
     """
     if not instant:
         wait = _LEGACY_WAIT_S
-    record = thread_branch_record(request, session_id)
-    return github_status.board(f"thread:{record.history_id}", [record], wait=wait)
+    if wait > 0:
+        found = await _off_loop(lambda: _thread_status(request, session_id, wait), waiting=True)
+        return found.answer
+    return (await _thread_status_now(request, session_id)).answer
 
 
 def thread_branch_record(request: Request, session_id: str) -> PaneBranchRecord:
@@ -409,9 +600,7 @@ def thread_branch_record(request: Request, session_id: str) -> PaneBranchRecord:
     )
 
 
-@router.get("/thread-done-gate", summary="The agent done gate's last verdict for a thread")
-def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1)) -> dict:
-    """What ``/done-gate`` says about a pane, for an IDE thread, under ``thread``."""
+def _thread_done_gate(request: Request, session_id: str) -> dict:
     session, folder, _agent = _thread_and_agent(request, session_id)
     if not folder:
         return {"panes": {THREAD_KEY: None}}
@@ -419,6 +608,97 @@ def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1
         pane=THREAD_KEY, folder=folder, session_id=session.vendor_session or ""
     )
     return {"panes": done_gate_status.board([record])}
+
+
+async def _thread_done_gate_now(request: Request, session_id: str) -> dict:
+    return await _status_cache(request).get(
+        ("thread-done-gate", session_id),
+        lambda: _off_loop(lambda: _thread_done_gate(request, session_id)),
+    )
+
+
+@router.get("/thread-done-gate", summary="The agent done gate's last verdict for a thread")
+async def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1)) -> dict:
+    """What ``/done-gate`` says about a pane, for an IDE thread, under ``thread``."""
+    return await _thread_done_gate_now(request, session_id)
+
+
+class ThreadStatusBatchRequest(BaseModel):
+    session_ids: list[str] = Field(
+        default_factory=list, max_length=_MAX_BATCH_IDS, description="Threads for GitHub status"
+    )
+    done_gate_ids: list[str] = Field(
+        default_factory=list, max_length=_MAX_BATCH_IDS, description="Threads for the done gate"
+    )
+    wait: float = Field(
+        0, ge=0, le=5, description="Seconds to wait, in all, for reads already running to finish"
+    )
+
+
+def _failure(exc: Exception, what: str, session_id: str) -> dict[str, Any]:
+    """How one thread's failed answer reads in a batch: what its own route would answer."""
+    if isinstance(exc, HTTPException):
+        return {"status": exc.status_code, "detail": exc.detail}
+    logger.opt(exception=exc).warning("Git routes: {} of thread {} failed", what, session_id)
+    return {"status": 500, "detail": "Internal Server Error"}
+
+
+def _settle(found: dict[str, _ThreadStatus], wait: float) -> dict[str, dict[str, Any]]:
+    """Wait, ``wait`` seconds in all, for the reads still running to land."""
+    deadline = time.monotonic() + wait
+    settled: dict[str, dict[str, Any]] = {}
+    for session_id, item in found.items():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        settled[session_id] = github_status.board(item.key, [item.record], wait=left)
+    return settled
+
+
+@router.post("/thread-status/batch", summary="GitHub status and done gate of many threads at once")
+async def thread_status_batch(request: Request, req: ThreadStatusBatchRequest) -> dict:
+    """What ``/thread-status`` (with ``instant``) and ``/thread-done-gate`` answer
+    for each named thread, in one request, so the thread list asks once per
+    poll instead of once per row (ADR-0049, item 6).
+
+    ``threads`` and ``done_gate`` hold each thread's answer exactly as its own
+    route gives it; ``errors`` holds, per kind, the status and detail its own
+    route would have failed with (an unknown thread is a 404 there).
+    With ``wait`` the threads whose GitHub read is still running are waited
+    for, all of them together for at most that many seconds.
+    """
+    status_ids = list(dict.fromkeys(item for item in req.session_ids if item))
+    gate_ids = list(dict.fromkeys(item for item in req.done_gate_ids if item))
+    found: dict[str, _ThreadStatus] = {}
+    gates: dict[str, dict[str, Any]] = {}
+    errors: dict[str, dict[str, dict[str, Any]]] = {"threads": {}, "done_gate": {}}
+
+    async def read_status(session_id: str) -> None:
+        try:
+            found[session_id] = await _thread_status_now(request, session_id)
+        except Exception as exc:  # noqa: BLE001  # broad-except: logged; one thread fails alone
+            errors["threads"][session_id] = _failure(exc, "GitHub status", session_id)
+
+    async def read_gate(session_id: str) -> None:
+        try:
+            gates[session_id] = await _thread_done_gate_now(request, session_id)
+        except Exception as exc:  # noqa: BLE001  # broad-except: logged; one thread fails alone
+            errors["done_gate"][session_id] = _failure(exc, "done gate", session_id)
+
+    async with anyio.create_task_group() as group:
+        for session_id in status_ids:
+            group.start_soon(read_status, session_id)
+        for session_id in gate_ids:
+            group.start_soon(read_gate, session_id)
+    threads = {sid: found[sid].answer for sid in status_ids if sid in found}
+    pending = {sid: found[sid] for sid in threads if threads[sid].get("refreshing")}
+    if req.wait > 0 and pending:
+        threads.update(await _off_loop(lambda: _settle(pending, req.wait), waiting=True))
+    return {
+        "threads": threads,
+        "done_gate": {sid: gates[sid] for sid in gate_ids if sid in gates},
+        "errors": errors,
+    }
 
 
 # The editors a branch's checkout is offered in, when installed.

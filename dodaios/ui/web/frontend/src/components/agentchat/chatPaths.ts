@@ -14,6 +14,13 @@ import { CHAT_FILE_DRAG_MIME } from "@/components/agentic/threads/fileMentions";
  */
 export const ChatPathOpener = createContext<((path: string, line?: number, folders?: string[]) => void) | null>(null);
 
+/**
+ * Starts reading what `ChatPathOpener` would open for the same path, so the
+ * click shows it at once: on hover a guess, on a press (`opening`) for sure.
+ * A thread provides it next to its opener; elsewhere it is null.
+ */
+export const ChatPathPrefetch = createContext<((path: string, opening: boolean, folders?: string[]) => void) | null>(null);
+
 /** Drag payload for a file or folder reference inside a chat answer. */
 export interface ChatDragInfo {
   /** Best-known filesystem path written into the workspace drag receipt. */

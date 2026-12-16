@@ -1,6 +1,8 @@
 import { isAbsoluteChatPath, type ChatDragInfo } from "@/components/agentchat/chatPaths";
-import type { TimelineItem, TurnItem } from "@/components/agentchat/reduce";
-import { absoluteFilePath } from "@/store/sideFile";
+import type { TimelineItem, ToolBlock, TurnItem } from "@/components/agentchat/reduce";
+import { toolDiff } from "@/components/agentchat/toolDiff";
+import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
+import { absoluteFilePath, chatSideFile, useSideFileStore, type SideFile } from "@/store/sideFile";
 import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, mergeCommits } from "./chatFileDiff";
 
 /**
@@ -41,15 +43,19 @@ export function resolveThreadChatDrag(
   return { path: candidate };
 }
 
-/** Open a file or folder named in a thread answer beside the conversation with diff context. */
-export function openThreadChatPath(
+/**
+ * The side file a path named in a thread answer opens: the thread's folder,
+ * and the change the turn or the thread made to it (tool diff, commits, start
+ * time). Built once per click or hover, so both ask for the same reads.
+ */
+export function threadChatSideFile(
   path: string,
   folder: string,
   line: number | undefined,
   folders: string[] | undefined,
   turn: TurnItem | null,
   items: readonly TimelineItem[] | null,
-): void {
+): SideFile {
   const answerFolders = folders ?? [];
   const turnChanges = turn ? collectTurnChanges(turn.blocks, turn.startedMs) : null;
   const threadChanges = items ? collectThreadChanges(items) : null;
@@ -64,7 +70,60 @@ export function openThreadChatPath(
   const preferGitDiff = turn
     ? turn.status !== "running" && (!turnDiff || turnDiff.length > 1 || commits.length > 0)
     : true;
-  void import("./openPathBeside").then((module) =>
-    module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff }),
-  );
+  return chatSideFile(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff });
+}
+
+/** Open a file or folder named in a thread answer beside the conversation with diff context. */
+export function openThreadChatPath(
+  path: string,
+  folder: string,
+  line: number | undefined,
+  folders: string[] | undefined,
+  turn: TurnItem | null,
+  items: readonly TimelineItem[] | null,
+): void {
+  useSideFileStore.getState().show(threadChatSideFile(path, folder, line, folders, turn, items));
+}
+
+/**
+ * Start reading a file named in a thread answer, and its changes, before the
+ * click lands: on hover, or at once on a press (`opening`).
+ */
+export function prefetchThreadChatPath(
+  path: string,
+  folder: string,
+  folders: string[] | undefined,
+  turn: TurnItem | null,
+  items: readonly TimelineItem[] | null,
+  opening: boolean,
+): void {
+  if (!path.trim() || /[\\/]$/.test(path.trim())) return;
+  prefetchBesideFile(threadChatSideFile(path, folder, undefined, folders, turn, items), { opening });
+}
+
+/**
+ * The side file a work-log step opens: the step's own edit when the tool
+ * recorded one, else the file's git change since the step (and the thread's
+ * commits) for an edit the tool did not spell out.
+ */
+export function threadStepSideFile(
+  block: ToolBlock,
+  kind: string,
+  path: string,
+  folder: string,
+  items: readonly TimelineItem[] | null,
+): SideFile {
+  const diff = block.isError ? null : toolDiff(block.name, block.input, block.output);
+  if (!diff?.length && (kind === "edit" || kind === "write") && !block.isError) {
+    const commits = items ? collectThreadChanges(items).commits : [];
+    return {
+      path,
+      folder,
+      diff: null,
+      lookupGitDiff: true,
+      ...(commits.length ? { commits } : {}),
+      ...(block.startedMs > 0 ? { sinceMs: block.startedMs } : {}),
+    };
+  }
+  return { path, folder, diff: diff?.length ? diff : null };
 }

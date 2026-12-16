@@ -174,3 +174,38 @@ def test_the_voice_composer_names_the_field_to_its_writer_and_to_the_agent(brief
     assert block.index("FIELD OF WORK") < block.index("WHAT THE USER SAID")
     sent = handoff.composed("## Task\nSmooth the animation between two points.", utterance=SAID)
     assert "-> keyframe interpolation" in sent
+
+
+@pytest.mark.parametrize(("words", "term"), [
+    ("what users see", "user interface"),
+    ("was der User sieht", "user interface"),  # i18n-allow
+    ("lo que el usuario ve", "user interface"),  # i18n-allow
+    ("o que o usuário vê", "user interface"),  # i18n-allow
+    ("Improve desktop app performance", "performance profiling"),
+    ("Verbessere die Performance der Dodaios Desktop-App", "performance profiling"),  # i18n-allow
+    ("rendimiento de la aplicación de escritorio", "performance profiling"),  # i18n-allow
+    ("desempenho do aplicativo desktop", "performance profiling"),  # i18n-allow
+])
+def test_agent_receives_terms_without_an_assumed_cause(briefs_on, words, term):
+    order = Order(
+        writer="lead",
+        draft=BriefDraft(task="Improve the app."),
+        recipient=Recipient(),
+        person_words=words,
+    )
+    sent = assemble.assemble(order, NEUTRAL)
+    assert f"-> {term}" in sent
+    assert sent.count("-> ") == 1
+    assert words in sent
+
+
+def test_change_guidance_is_shared_but_does_not_turn_review_into_edits(briefs_on):
+    from dodaios.agentic_ide import prompt_blueprint, task_kind
+    from dodaios.core.agent_brief import AGENT_BRIEF_RULE, CHANGE_EVIDENCE, FIELD_TERMS
+
+    for prompt in (AGENT_BRIEF_RULE, synthesizer._system_prompt(),
+                   prompt_blueprint.system_prompt(task_kind.KIND_IMPLEMENT)):
+        assert FIELD_TERMS in prompt
+        assert CHANGE_EVIDENCE in prompt
+    for kind in (task_kind.KIND_REVIEW, task_kind.KIND_QUESTION, task_kind.KIND_INVESTIGATE):
+        assert CHANGE_EVIDENCE not in prompt_blueprint.system_prompt(kind)

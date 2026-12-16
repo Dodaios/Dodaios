@@ -2,6 +2,7 @@ import { translate } from "@/i18n";
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { alignedDelay, askThreadStatus, type ThreadStatusAnswer } from "./threadStatusBatch";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
 
 export interface SessionGitHubStatus {
@@ -117,6 +118,10 @@ function start(workspaceId: string): Entry {
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelConnect: (() => void) | undefined;
+  // A thread's question joins the others' in one batched request, so the rows
+  // ask together on a shared grid instead of each with its own jitter.
+  const thread = threadOf(workspaceId);
+  const later = (delay: number) => (thread ? delay : spreadDelay(delay));
 
   const publish = (board: Board) => {
     entry.board = board;
@@ -141,7 +146,9 @@ function start(workspaceId: string): Entry {
     clearTimeout(timer);
     cancelConnect?.();
     if (disposed || isPaused()) return;
-    cancelConnect = requestConnect(() => { void poll(); }, delay);
+    // The batch passes the connection budget once for all its threads.
+    if (thread) timer = setTimeout(() => { void poll(); }, delay);
+    else cancelConnect = requestConnect(() => { void poll(); }, delay);
   };
   const poll = async () => {
     if (disposed || controller || isPaused()) return;
@@ -151,15 +158,10 @@ function start(workspaceId: string): Entry {
     const timeout = setTimeout(() => controller?.abort(), 30_000);
     try {
       // `instant`: answer from the last read at once; this header asks again.
-      const thread = threadOf(workspaceId);
-      const query = new URLSearchParams(thread ? { session_id: thread, instant: "1" } : { workspace_id: workspaceId, instant: "1" });
-      if (followUps) query.set("wait", String(WAIT_S));
-      const route = thread ? "thread-status" : "session-status";
-      const response = await fetch(`/api/agentic-ide/git/${route}?${query}`, { signal: controller.signal });
-      if (!response.ok) throw new Error("GitHub status could not be refreshed.");
-      const data = await response.json() as {
-        panes: Panes; refreshing?: boolean; age?: number | null; waiting?: string[]; failed?: boolean;
-      };
+      const wait = followUps ? WAIT_S : 0;
+      const data = (thread
+        ? await askThreadStatus(thread, wait, controller.signal)
+        : await readSessionStatus(workspaceId, wait, controller.signal)) as ThreadStatusAnswer & { panes: Panes };
       if (disposed) return;
       // The backend answers with what it last read and reads on in the
       // background; an older backend answers only once it has read.
@@ -210,7 +212,7 @@ function start(workspaceId: string): Entry {
         : POLL_MS;
       // A follow-up waits on the backend for the read, so it is sent at once.
       const delay = !refreshing ? baseDelay : followUps <= MAX_FOLLOW_UPS ? 100 : 5_000;
-      if (!disposed) timer = setTimeout(() => schedule(0), spreadDelay(delay));
+      if (!disposed) timer = setTimeout(() => schedule(0), thread ? alignedDelay(delay) : spreadDelay(delay));
     }
   };
   const resume = () => {
@@ -222,14 +224,14 @@ function start(workspaceId: string): Entry {
     // A suspended window must not present its last badge as live data: drawn
     // again now, an old one spins until the backend has confirmed it.
     if (old(entry.board.readAt)) publish({ ...entry.board });
-    if (!controller) schedule(spreadDelay(500));
+    if (!controller) schedule(later(500));
   };
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("online", resume);
   const unsubscribeActivity = subscribeWindowActivity(resume);
   entry.refresh = () => {
     consecutiveFailures = 0;
-    if (!controller) schedule(spreadDelay(120));
+    if (!controller) schedule(later(120));
   };
   entry.stop = () => {
     disposed = true;
@@ -241,8 +243,17 @@ function start(workspaceId: string): Entry {
     unsubscribeActivity();
   };
   // The backend answers from what it last read, so asking at once is cheap.
-  schedule(spreadDelay(120));
+  schedule(later(120));
   return entry;
+}
+
+/** A workspace's panes, from `/session-status`. */
+async function readSessionStatus(workspaceId: string, wait: number, signal: AbortSignal): Promise<ThreadStatusAnswer> {
+  const query = new URLSearchParams({ workspace_id: workspaceId, instant: "1" });
+  if (wait) query.set("wait", String(wait));
+  const response = await fetch(`/api/agentic-ide/git/session-status?${query}`, { signal });
+  if (!response.ok) throw new Error("GitHub status could not be refreshed.");
+  return await response.json() as ThreadStatusAnswer;
 }
 
 function paneOf(board: Board, pane: string): PaneGitHub {

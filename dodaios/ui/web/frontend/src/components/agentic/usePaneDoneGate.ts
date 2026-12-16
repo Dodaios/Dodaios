@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
+import { alignedDelay, askThreadDoneGate } from "./threadStatusBatch";
 
 /** The verdicts a pane header shows; NONE and HOLD arrive as null. */
 export type DoneGateVerdict = "DONE" | "WAIT" | "FIX" | "STUCK";
@@ -58,25 +59,28 @@ function start(workspaceId: string): Entry {
   let controller: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelConnect: (() => void) | undefined;
+  // A thread's verdict is kept under `thread:<session id>`. Threads ask in one
+  // batched request together, on a shared grid (threadStatusBatch.ts).
+  const thread = workspaceId.startsWith("thread:") ? workspaceId.slice("thread:".length) : "";
+  const later = (delay: number) => (thread ? delay : spreadDelay(delay));
 
   const schedule = (delay: number) => {
     clearTimeout(timer);
     cancelConnect?.();
     if (disposed || document.hidden) return;
-    cancelConnect = requestConnect(() => { void poll(); }, delay);
+    // The batch passes the connection budget once for all its threads.
+    if (thread) timer = setTimeout(() => { void poll(); }, delay);
+    else cancelConnect = requestConnect(() => { void poll(); }, delay);
   };
   const poll = async () => {
     if (disposed || controller || document.hidden) return;
     controller = new AbortController();
     const timeout = setTimeout(() => controller?.abort(), 15_000);
     try {
-      // A thread's verdict is kept under `thread:<session id>`.
-      const thread = workspaceId.startsWith("thread:") ? workspaceId.slice("thread:".length) : "";
-      const query = new URLSearchParams(thread ? { session_id: thread } : { workspace_id: workspaceId });
-      const route = thread ? "thread-done-gate" : "done-gate";
-      const response = await fetch(`/api/agentic-ide/git/${route}?${query}`, { signal: controller.signal });
-      if (response.ok) {
-        const data = await response.json() as { panes?: unknown };
+      const data = thread
+        ? await askThreadDoneGate(thread, controller.signal)
+        : await readWorkspaceGate(workspaceId, controller.signal);
+      if (data) {
         const panes = clean(data.panes);
         // An unchanged answer keeps its identity, so no header redraws for it.
         if (!disposed && JSON.stringify(panes) !== JSON.stringify(entry.panes)) {
@@ -92,7 +96,7 @@ function start(workspaceId: string): Entry {
     } finally {
       clearTimeout(timeout);
       controller = undefined;
-      if (!disposed) timer = setTimeout(() => schedule(0), spreadDelay(POLL_MS));
+      if (!disposed) timer = setTimeout(() => schedule(0), thread ? alignedDelay(POLL_MS) : spreadDelay(POLL_MS));
     }
   };
   const resume = () => {
@@ -101,7 +105,7 @@ function start(workspaceId: string): Entry {
       cancelConnect?.();
       return;
     }
-    if (!controller) schedule(spreadDelay(500));
+    if (!controller) schedule(later(500));
   };
   document.addEventListener("visibilitychange", resume);
   entry.stop = () => {
@@ -111,8 +115,15 @@ function start(workspaceId: string): Entry {
     controller?.abort();
     document.removeEventListener("visibilitychange", resume);
   };
-  schedule(spreadDelay(150));
+  schedule(later(150));
   return entry;
+}
+
+/** A workspace's panes from `/done-gate`; null when the read failed. */
+async function readWorkspaceGate(workspaceId: string, signal: AbortSignal): Promise<{ panes?: unknown } | null> {
+  const query = new URLSearchParams({ workspace_id: workspaceId });
+  const response = await fetch(`/api/agentic-ide/git/done-gate?${query}`, { signal });
+  return response.ok ? await response.json() as { panes?: unknown } : null;
 }
 
 /** The done gate's last shown verdict for one pane, or null. One poll per workspace. */

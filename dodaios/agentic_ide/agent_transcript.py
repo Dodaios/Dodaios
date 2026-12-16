@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -302,6 +304,62 @@ def _claude_file(session_id: str, home: Path | None) -> Path | None:
     if not projects.is_dir():
         return None
     return next(projects.glob(f"*/{session_id}.jsonl"), None)
+
+
+#: A record a sweep looked for and did not find is looked for again after this
+#: long, then twice as long each further miss, up to :data:`MISS_MAX_S`. A pane
+#: opened and never used has no record, and globbing a CLI's whole projects
+#: folder for it every two seconds is work that scales with idle panes.
+MISS_FIRST_S = 5.0
+MISS_MAX_S = 60.0
+
+#: (layout, session id, home) -> (look again at, current delay, epoch).
+_misses: dict[tuple[str, str, str], tuple[float, float, object]] = {}
+_misses_lock = threading.Lock()
+
+
+def locate(
+    layout: str,
+    session_id: str,
+    home: Path | None,
+    *,
+    epoch: object = None,
+    now: float | None = None,
+) -> Path | None:
+    """The record of ``session_id`` for a caller that asks on a clock.
+
+    ``layout`` is ``"claude"`` or ``"codex"``. A miss is remembered with
+    backoff (:data:`MISS_FIRST_S` doubling to :data:`MISS_MAX_S`), so a pane
+    whose CLI has written nothing yet does not glob the folder every sweep.
+    ``epoch`` is what makes a record likely to appear (the pane's last
+    submission): a different one forgets the miss and looks at once. Callers
+    that read once on a person's request use the finders directly.
+    """
+    finder = {"claude": _claude_file, "codex": _codex_file}.get(layout)
+    if finder is None or not session_id:
+        return None
+    key = (layout, session_id, str(home or ""))
+    moment = time.monotonic() if now is None else now
+    with _misses_lock:
+        missed = _misses.get(key)
+    if missed is not None and missed[2] == epoch and moment < missed[0]:
+        return None
+    path = finder(session_id, home)
+    with _misses_lock:
+        if path is not None:
+            _misses.pop(key, None)
+        else:
+            delay = MISS_FIRST_S
+            if missed is not None and missed[2] == epoch:
+                delay = min(missed[1] * 2.0, MISS_MAX_S)
+            _misses[key] = (moment + delay, delay, epoch)
+    return path
+
+
+def forget_misses() -> None:
+    """Drop every remembered miss — for tests and a registry torn down."""
+    with _misses_lock:
+        _misses.clear()
 
 
 def _claude_turns(session_id: str, home: Path | None) -> list[Turn] | None:

@@ -20,6 +20,7 @@ from dodaios.channels.ws_schema import (
     dumps_ws_json,
     event_to_ws_envelope,
 )
+from dodaios.core import view_invalidation
 from dodaios.core.events import (
     ErrorOccurred,
     Event,
@@ -111,11 +112,16 @@ class WebSocketMixin(_HostBase):
             return
         self._ws_bus_forwarder_attached = True
         self.bus.subscribe_all(self._broadcast_bus_event)
+        # A window is listening now: views it polls slowly can be told when
+        # their data changed (ADR-0049, item 7). Called from the WS handler,
+        # so the running loop is the app's.
+        view_invalidation.attach(self.bus.publish, asyncio.get_running_loop())
 
     def _maybe_detach_ws_bus_forwarder(self) -> None:
         if self._clients or not getattr(self, "_ws_bus_forwarder_attached", False):
             return
         self._ws_bus_forwarder_attached = False
+        view_invalidation.detach()
         try:
             self.bus._wildcard_subscribers.remove(self._broadcast_bus_event)
         except ValueError:

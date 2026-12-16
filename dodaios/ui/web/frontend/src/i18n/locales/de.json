@@ -9066,7 +9066,14 @@
         "event_limit": "{time} · {tool}: {from} hat das Limit erreicht, weiter auf {to}",
         "event_threshold": "{time} · {tool}: {from} fast aufgebraucht, umgezogen auf {to}",
         "event_no_seat": "{time} · {tool}: {from} ist aufgebraucht, und kein anderes Abo hat noch Budget",
-        "event_refilled": "{time} · {tool}: {from} wieder aufgefüllt, unterbrochene Arbeit läuft weiter"
+        "event_refilled": "{time} · {tool}: {from} wieder aufgefüllt, unterbrochene Arbeit läuft weiter",
+        "provider_failover": "Provider wechseln bei Limit",
+        "provider_failover_tip": "Erreicht ein Coding-Thread den Reserve-Schwellenwert oder das Nutzungslimit eines Providers, wird der Kontext automatisch an einen anderen angemeldeten Abo-Provider übergeben.",
+        "provider_threshold": "Reserve-Schwellenwert für {provider}",
+        "return_policy": "Nach Quota-Reset",
+        "return_stay": "Auf Fallback bleiben",
+        "return_on_reset": "Zurück zum Original",
+        "provider_event": "{time} · Übergeben {from} → {to}"
       }
     },
     "git": {
@@ -11258,7 +11265,9 @@
       "restart": "Dodaios wurde aktualisiert, aber dieses Fenster spricht noch mit der vorherigen Version. Starte Dodaios neu, um „In der Cloud fortsetzen“ zu nutzen.",
       "restart_now": "Dodaios neu starten",
       "restart_blocked": "Eine laufende Mission würde abbrechen. Starte Dodaios neu, wenn sie fertig ist.",
-      "restart_failed": "Dodaios konnte sich nicht selbst neu starten. Schließe es und öffne es erneut."
+      "restart_failed": "Dodaios konnte sich nicht selbst neu starten. Schließe es und öffne es erneut.",
+      "new_files": "Neue, noch nicht committete Dateien mitsenden",
+      "leave_new": "Neue Dateien hierlassen und erneut prüfen"
     },
     "toolbar": {
       "review": "Änderungen committen",

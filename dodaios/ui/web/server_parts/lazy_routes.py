@@ -28,6 +28,7 @@ total) for the remaining ~102 routers + ``/api/control/mcp`` mount:
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib
 import threading
 import time
@@ -836,11 +837,14 @@ class LazyRouteManager:
         earlier runs, so the views this person opens answer the first click of
         every start. Groups nobody asked for stay lazy: loading all of them was
         measured at 3.4 s of imports and about 110 MB (2026-12-15).
-        """
-        from dodaios.core import runtime_refs as _rr
 
-        await _rr.await_wake_model_ready(timeout=12.0)
-        await asyncio.sleep(3.5)
+        Each group is one item of the boot queue (ADR-0049): after the
+        wake-model gate, one at a time with gaps, behind the window's requests
+        and behind the brain. A group the window asks for first is imported
+        on demand and its queued item finds nothing left to do.
+        """
+        from dodaios.core import boot_queue
+
         ordered = sorted(
             (g for g in self.groups if g.spec.priority <= 2),
             key=lambda g: g.spec.priority,
@@ -848,7 +852,13 @@ class LazyRouteManager:
         usage = await self._noted()
         noted = self._groups((*usage.first_screen, *usage.later))
         ordered.extend(g for g in noted if g not in ordered)
-        await self._materialize(ordered, pause_s=0.15)
+        for group in ordered:
+            if group.materialized:
+                continue
+            await boot_queue.run(
+                f"routes:{group.spec.name}",
+                functools.partial(self._materialize, [group], pause_s=0.0),
+            )
 
 
 def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:

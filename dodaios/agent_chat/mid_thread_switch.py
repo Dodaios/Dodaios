@@ -152,12 +152,44 @@ def switch_session_runner(
     model: str = "",
 ) -> SwitchResult:
     """Switch a session's runner and/or model in place without changing its session id or cwd."""
-    session = service.store.get_session(session_id)
-    if session is None:
-        raise NoSuchSession(session_id)
     is_running = getattr(service, "is_running", None)
     if callable(is_running) and is_running(session_id):
         raise SessionBusy(session_id)
+    result = switch_session_runner_internal(
+        service.store,
+        session_id,
+        runner=runner,
+        model=model,
+        reason="runner_switch",
+        publish_event=getattr(service, "_publish_event", None),
+    )
+    # Manual switch supersedes any previously recorded automatic-failover home runner.
+    try:
+        from dodaios.agent_chat import provider_failover
+
+        provider_failover.clear_home_runner(session_id)
+    except (ImportError, OSError, RuntimeError):
+        log.debug("agent chat %s: could not clear failover home runner", session_id, exc_info=True)
+    return result
+
+
+def switch_session_runner_internal(
+    store: Any,
+    session_id: str,
+    *,
+    runner: str,
+    model: str = "",
+    reason: str = "runner_switch",
+    publish_event: Any = None,
+) -> SwitchResult:
+    """Switch a session's runner/model in place without checking ``is_running``.
+
+    Used both by :func:`switch_session_runner` (after verifying the session is
+    idle) and by automatic cross-provider failover inside a running turn.
+    """
+    session = store.get_session(session_id)
+    if session is None:
+        raise NoSuchSession(session_id)
 
     from_runner = _current_runner(session)
     from_provider = session.provider
@@ -171,7 +203,7 @@ def switch_session_runner(
         to_model = from_model
 
     cross_family = from_runner != to_runner
-    history = service.store.list_events(session_id)
+    history = store.list_events(session_id)
     carried = _count_carried_messages(history)
 
     pending_handover = ""
@@ -184,7 +216,7 @@ def switch_session_runner(
             active_prompt="",
             cwd=session.cwd,
             session_id=session_id,
-            reason="runner_switch",
+            reason=reason,
             local=not bool(getattr(session, "computer_id", "")),
         )
         if packet is not None:
@@ -204,9 +236,15 @@ def switch_session_runner(
         if to_provider != from_provider:
             fields["account_id"] = ""
 
-    updated = service.store.update_session(session_id, **fields)
+    updated = store.update_session(session_id, **fields)
     if updated is None:
         raise NoSuchSession(session_id)
+
+    def _emit(event: dict[str, Any]) -> None:
+        if callable(publish_event):
+            publish_event(session_id, event)
+        else:
+            store.append_event(session_id, event)
 
     session_patch = {
         "provider": updated.provider,
@@ -217,7 +255,7 @@ def switch_session_runner(
     }
     if cross_family:
         session_patch["vendor_session"] = ""
-    _emit_sync(service, session_id, make_event("session_updated", session_patch))
+    _emit(make_event("session_updated", session_patch))
 
     switch_payload: dict[str, Any] = {
         "from_runner": from_runner,
@@ -227,12 +265,14 @@ def switch_session_runner(
         "from_model": from_model,
         "to_model": to_model,
         "carried_messages": carried,
+        "reason": reason,
     }
-    _emit_sync(service, session_id, make_event(RUNNER_SWITCHED_EVENT, switch_payload))
+    _emit(make_event(RUNNER_SWITCHED_EVENT, switch_payload))
 
     log.info(
-        "agent chat %s: mid-thread switch %s (%s) -> %s (%s), carried=%d, cleared_vendor=%s",
+        "agent chat %s: mid-thread switch (%s) %s (%s) -> %s (%s), carried=%d, cleared_vendor=%s",
         session_id,
+        reason,
         from_runner,
         from_model or "default",
         to_runner,
@@ -259,4 +299,5 @@ __all__ = [
     "RUNNER_SWITCHED_EVENT",
     "SwitchResult",
     "switch_session_runner",
+    "switch_session_runner_internal",
 ]

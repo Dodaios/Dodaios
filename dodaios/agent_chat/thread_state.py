@@ -132,6 +132,9 @@ class ThreadState:
     #: ``done``, ``error``, ``cancelled`` or "" (no finished turn).
     outcome: str = ""
 
+    # Optional display data, never part of the status or the replay cursor.
+    preview: tuple[dict[str, Any], ...] = field(default=(), compare=False, repr=False)
+
     def to_dict(self) -> dict[str, Any]:
         return {"waiting_on": self.waiting_on, "needs": self.needs, "outcome": self.outcome}
 
@@ -149,6 +152,9 @@ class _Fold:
         self._commands = OpenCommands()
         self._background: list[str] = []
         self._question = ""
+        self._message: dict[str, Any] | None = None
+        self._card: dict[str, Any] | None = None
+        self._progress: dict[str, Any] | None = None
         self._plan = False
         self._credentials: dict[str, int] = {}
         self._said = ""
@@ -159,7 +165,24 @@ class _Fold:
         payload = event["payload"]
         if payload.get("agent_id"):
             return  # a sub-agent's own events say nothing about the main agent
-        step = _STEPS.get(event["kind"])
+        kind = event["kind"]
+        if kind == "assistant_text" and payload.get("text"):
+            text = str(payload["text"])
+            self._message = {
+                **event,
+                "payload": {
+                    "turn_id": payload.get("turn_id"),
+                    "text": text if len(text) <= 8192 else "..." + text[-8192:],
+                },
+            }
+        elif kind == "question_required":
+            self._card, self._progress = event, None
+        elif self._card and payload.get("question_id") == self._card["payload"].get("question_id"):
+            if kind == "question_progress":
+                self._progress = event
+            elif kind == "question_resolved":
+                self._card, self._progress = None, None
+        step = _STEPS.get(kind)
         if step is not None:
             step(self, payload, int(event["ts_ms"]))
 
@@ -219,12 +242,24 @@ class _Fold:
         self._background = []
         self._commands = OpenCommands()
 
+    def preview(self) -> tuple[dict[str, Any], ...]:
+        if not self._card:
+            return ()
+        events = [self._card]
+        if self._progress:
+            events.append(self._progress)
+        turn_id = self._card["payload"].get("turn_id")
+        if self._message and self._message["payload"].get("turn_id") == turn_id:
+            events.insert(0, self._message)
+        return tuple(sorted(events, key=lambda event: event["seq"]))
+
     def state(self, *, running: bool, now: int) -> ThreadState:
         if running:
             if any(not expires or expires > now for expires in self._credentials.values()):
-                return ThreadState(needs="credential")
-            return ThreadState(waiting_on=self._background or self._commands.waiting_on(now))
-        return ThreadState(needs=self._needs(), outcome=self._outcome)
+                return ThreadState(needs="credential", preview=self.preview())
+            waiting = self._background or self._commands.waiting_on(now)
+            return ThreadState(waiting_on=waiting, preview=self.preview())
+        return ThreadState(needs=self._needs(), outcome=self._outcome, preview=self.preview())
 
     def _needs(self) -> str:
         if self._question:
@@ -256,13 +291,13 @@ _STEPS: Final[dict[str, Callable[[_Fold, dict[str, Any], int], None]]] = {
 }
 
 #: The events the state is read from.
-STATE_KINDS: Final[tuple[str, ...]] = tuple(_STEPS)
+STATE_KINDS: Final[tuple[str, ...]] = (*_STEPS, "question_progress")
 
 # A resting thread reports only outcome, deferred cards and a final question.
 # Exclude tool bodies at the SQL predicate, before SQLite parses any JSON.
 _REST_KINDS: Final = (
     "turn_started", CLEARED_KIND, "turn_finished", "assistant_text",
-    "question_required", "question_resolved", "plan_ready", "plan_resolved",
+    "question_required", "question_progress", "question_resolved", "plan_ready", "plan_resolved",
 )
 
 

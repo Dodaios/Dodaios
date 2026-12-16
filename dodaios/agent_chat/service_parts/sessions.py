@@ -373,18 +373,12 @@ class SessionsMixin(_HostBase):
         """
         if self.is_running(session_id):
             return False
-        events = self.store.list_events(session_id)
-        turn_id = ""
-        started_ms = 0
-        for event in reversed(events):
-            kind = event["kind"]
-            payload = event.get("payload") or {}
-            if kind == "turn_finished":
-                return False
-            if kind == "turn_started":
-                turn_id = str(payload.get("turn_id") or "")
-                started_ms = int(event.get("ts_ms") or 0)
-                break
+        # Only the newest turn boundary decides, read off the event loop.
+        latest = await asyncio.to_thread(self.store.latest_turn_event, session_id)
+        if latest is None or latest["kind"] != "turn_started":
+            return False
+        turn_id = str((latest.get("payload") or {}).get("turn_id") or "")
+        started_ms = int(latest.get("ts_ms") or 0)
         if not turn_id:
             return False
         now_ms = int(time.time() * 1000)

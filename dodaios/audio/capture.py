@@ -1356,14 +1356,11 @@ class MicrophoneCapture:
         self._unreadable_ticks = 0
 
     def _callback(self, indata, frames, time_info, status) -> None:
-        """PortAudio callback — runs in the audio thread, NOT in the asyncio loop.
-
-        We copy the bytes (indata is a view into an internal PortAudio buffer
-        that will be overwritten by the next callback) and dispatch them
-        thread-safely into the asyncio queue.
-        """
+        """Copy PortAudio's temporary buffer before returning to the device."""
         overflow = int(bool(status and getattr(status, "input_overflow", False)))
         self._accept_block(bytes(indata), time.time_ns(), overflow)
+
+    shortcut_frame: Callable[[AudioChunk], None] | None = None
 
     def _accept_block(self, pcm_bytes: bytes, stamp: int, lost: int) -> None:
         """Preserve capture time even if a backed-up desktop reads this later."""
@@ -1389,7 +1386,9 @@ class MicrophoneCapture:
             timestamp_ns=stamp,
             channels=self._channels,
         )
-        # Only the owning event loop may touch the queue or handle QueueFull.
+        tap = self.shortcut_frame
+        if tap is not None and not self._closed and self._access_error is None:
+            tap(chunk)
         if self._loop and not self._loop.is_closed():
             try:
                 self._loop.call_soon_threadsafe(self._safe_put, chunk)
