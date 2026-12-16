@@ -62,6 +62,13 @@ if len(sys.argv) >= 2 and sys.argv[1] == "--turn-host":
 
     raise SystemExit(_turn_host_main(sys.argv[2:]))
 
+# The status reader's evidence worker of a frozen build, same reason
+# (see agentic_ide.evidence_worker.FROZEN_FLAG). It ends with the app.
+if len(sys.argv) >= 2 and sys.argv[1] == "--evidence-worker":
+    from dodaios.agentic_ide.evidence_worker import main as _evidence_worker_main
+
+    raise SystemExit(_evidence_worker_main(sys.argv[2:]))
+
 # A frozen build is no Python: a stored plugin command such as
 # ``<this exe> -m dodaios.plugins.tool.connected_server youtube_studio`` would
 # start a second app window instead of the server, and the plugin showed no
