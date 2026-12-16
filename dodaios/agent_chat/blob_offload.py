@@ -179,6 +179,7 @@ def migrate_step(store: AgentChatStore) -> bool:
         try:
             payload = json.loads(raw)
         except ValueError:
+            log.warning("chat blob migration skipped an unreadable row (rowid %s)", rowid)
             continue
         if isinstance(payload, dict) and BLOBS_KEY not in payload:
             moved = offload(kind, payload, blobs)
