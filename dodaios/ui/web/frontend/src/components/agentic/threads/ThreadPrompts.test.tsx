@@ -249,11 +249,14 @@ describe("a coding agent's questions and plans in a thread", () => {
       expect(card.getByText("Step " + i)).toBeTruthy();
     }
     fireEvent.click(card.getByText("Green"));
-    fireEvent.change(card.getByRole("combobox"), { target: { value: "5" } });
+    fireEvent.click(card.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "6. Step 6" }));
     expect(card.getByRole("textbox")).toHaveProperty("value", "Not finished");
-    fireEvent.change(card.getByRole("combobox"), { target: { value: "0" } });
+    fireEvent.click(card.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "1. Step 1" }));
     expect(card.getByText("Green").closest("button")?.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.change(card.getByRole("combobox"), { target: { value: "5" } });
+    fireEvent.click(card.getByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "6. Step 6" }));
     expect(api.submitAgentChatQuestion).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(card.getByText("Send")); });
     expect(api.submitAgentChatQuestion).toHaveBeenCalledTimes(1);

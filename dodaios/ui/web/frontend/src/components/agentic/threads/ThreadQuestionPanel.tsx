@@ -9,6 +9,7 @@ import { patchQuestionDraft, useQuestionDraft } from "@/components/agentchat/que
 import {
   EMPTY_ANSWER, hasAnswer, pickSingle, seriesPayload, toggleMulti, withText, type LocalAnswer,
 } from "@/components/agentchat/questions/questionModel";
+import { BrandedSelect } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useThreadChat } from "./threadModel";
 
@@ -142,15 +143,12 @@ function QuestionSeries({ id, question }: { id: string; question: QuestionState 
         <button type="button" className={iconButton} aria-label={t("question_card.back")}
           data-testid={position > 0 ? "thread-question-back" : undefined} disabled={locked || position === 0}
           onClick={() => go(pending[position - 1])}><ChevronLeft className="size-4" /></button>
-        <label className="relative rounded-md px-1.5 py-1 tabular-nums hover:bg-secondary focus-within:ring-1 focus-within:ring-ring">
-          {label}
-          <select aria-label={t("question_card.menu")} disabled={locked} value={index}
-            className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={(event) => go(Number(event.target.value))}>
-            {questions.map((q, i) => <option key={i} value={i} disabled={answers[i] !== null}>
-              {i + 1}. {q.question}
-            </option>)}
-          </select>
-        </label>
+        <BrandedSelect ariaLabel={t("question_card.menu")} disabled={locked} value={String(index)}
+          className="w-auto gap-1 bg-transparent px-1.5 py-1 text-xs tabular-nums text-muted-foreground"
+          onValueChange={(value) => go(Number(value))}
+          options={questions.map((q, i) => ({
+            value: String(i), label: `${i + 1}. ${q.question}`, triggerLabel: label, disabled: answers[i] !== null,
+          }))} />
         <button type="button" className={iconButton} aria-label={t("question_card.next")}
           data-testid="thread-question-next" disabled={locked || next === undefined}
           onClick={() => go(next)}><ChevronRight className="size-4" /></button>
