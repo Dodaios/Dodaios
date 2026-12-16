@@ -63,6 +63,7 @@ from uuid import uuid4
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
 from dodaios.core.path_safety import UnsafePathError, safe_child
 
 from .file_memo import FileMemo
@@ -328,7 +329,12 @@ def _load_projects() -> list[Project]:
 
 
 def _save_projects(projects: list[Project]) -> bool:
-    return _write_json(_projects_path(), _envelope("projects", [p.to_dict() for p in projects]))
+    saved = _write_json(_projects_path(), _envelope("projects", [p.to_dict() for p in projects]))
+    if saved:
+        # The sidebar's project tree is built from this list; a connected
+        # window re-reads it once instead of waiting for its fallback poll.
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
+    return saved
 
 
 def list_projects(*, include_archived: bool = False) -> list[Project]:

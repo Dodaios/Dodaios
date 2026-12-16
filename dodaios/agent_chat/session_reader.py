@@ -8,6 +8,11 @@ from _thread import LockType
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Final
+
+#: Idle read connections a reader keeps for the next caller. More callers at
+#: once each open their own connection; the extra ones close when returned.
+_IDLE_KEPT: Final[int] = 4
 
 
 def cleared_seq(conn: sqlite3.Connection, session_id: str) -> int:
@@ -19,7 +24,12 @@ def cleared_seq(conn: sqlite3.Connection, session_id: str) -> int:
 
 
 class ReadConnection:
-    """One lazy, read-only WAL connection for one class of reads.
+    """Lazy, read-only WAL connections for one class of reads, one per caller.
+
+    Every concurrent caller takes its own connection from a small pool, so a
+    reader never waits for another reader or for the writer's lock: in WAL
+    mode a reader sees the last commit and the writer never blocks it. A
+    caller that wrote and committed before it reads sees its own write.
 
     An in-memory or temporary database belongs to its original connection,
     so in those cases reads still take the store's lock.
@@ -29,34 +39,63 @@ class ReadConnection:
         self._uri = (
             Path(path).absolute().as_uri() + "?mode=ro" if path not in ("", ":memory:") else ""
         )
-        self._lock = threading.Lock() if self._uri else lock
-        self._conn: sqlite3.Connection | None = None if self._uri else writer
+        self._writer_lock = lock
+        self._writer = writer
+        self._pool_lock = threading.Lock()
+        self._idle: list[sqlite3.Connection] = []
         self._closed = False
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
         """Keep the connection exclusive until all rows have been fetched."""
-        with self._lock:
-            if self._closed:
-                raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
-            if self._conn is None:
-                reader = sqlite3.connect(self._uri, uri=True, check_same_thread=False)
-                reader.row_factory = sqlite3.Row
-                self._conn = reader
-            if not self._uri:
-                yield self._conn
-                return
+        if not self._uri:
+            with self._writer_lock:
+                self._check_open()
+                yield self._writer
+            return
+        conn = self._checkout()
+        reusable = False
+        try:
             # A clear may commit between the floor lookup and the event query.
             # Both reads must observe the same version of the conversation.
-            with self._conn:
-                self._conn.execute("BEGIN")
-                yield self._conn
+            with conn:
+                conn.execute("BEGIN")
+                yield conn
+            reusable = True
+        finally:
+            self._checkin(conn, reusable)
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+
+    def _checkout(self) -> sqlite3.Connection:
+        with self._pool_lock:
+            self._check_open()
+            if self._idle:
+                return self._idle.pop()
+        reader = sqlite3.connect(self._uri, uri=True, check_same_thread=False)
+        reader.row_factory = sqlite3.Row
+        return reader
+
+    def _checkin(self, conn: sqlite3.Connection, reusable: bool) -> None:
+        """Keep a healthy connection for the next caller; close the rest.
+
+        A read that failed may leave its connection in an unknown state, so
+        it is closed rather than handed on.
+        """
+        with self._pool_lock:
+            if reusable and not self._closed and len(self._idle) < _IDLE_KEPT:
+                self._idle.append(conn)
+                return
+        conn.close()
 
     def close(self) -> None:
-        with self._lock:
+        with self._pool_lock:
             self._closed = True
-            if self._uri and self._conn is not None:
-                self._conn.close()
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            conn.close()
 
 
 class SessionReader(ReadConnection):
@@ -65,11 +104,36 @@ class SessionReader(ReadConnection):
     def __init__(self, path: str, writer: sqlite3.Connection, lock: LockType) -> None:
         super().__init__(path, writer, lock)
         self.opening_cache: dict[tuple[str, int], tuple[str, str]] = {}
+        self._cache_lock = threading.Lock()
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        """Read before a read starts; :meth:`remember` refuses a value read before a forget."""
+        return self._generation
+
+    def cached(self, key: tuple[str, int]) -> tuple[str, str] | None:
+        with self._cache_lock:
+            return self.opening_cache.get(key)
+
+    def remember(self, key: tuple[str, int], titles: tuple[str, str], generation: int) -> None:
+        """Cache titles read in a transaction that began at ``generation``.
+
+        Readers run in parallel, so one may still hold a row a delete has
+        already removed. Its result must not outlive that delete.
+        """
+        with self._cache_lock:
+            if generation != self._generation:
+                return
+            if len(self.opening_cache) >= 2048:
+                self.opening_cache.clear()
+            self.opening_cache[key] = titles
 
     def forget(self, session_id: str) -> None:
-        """Called under the writer lock. Private databases never cache titles."""
+        """Called under the writer lock, after the commit. Private databases never cache titles."""
         if self._uri:
-            with self._lock:
+            with self._cache_lock:
+                self._generation += 1
                 for key in [k for k in self.opening_cache if k[0] == session_id]:
                     del self.opening_cache[key]
 

@@ -48,6 +48,13 @@ _TITLE_SETTLED_SESSIONS: set[str] = set()
 #: Mid-turn disk-title polling cadence (seconds) for disk-backed coding CLIs.
 _MID_TURN_DISK_POLL_DELAYS_S: Final[tuple[float, ...]] = (1.0, 2.0, 3.0, 5.0, 8.0, 12.0)
 _MID_TURN_DISK_POLL_STEADY_S: Final[float] = 15.0
+#: Reads after which a mid-turn watcher that has kept no title gives up: the
+#: ramp above plus about five minutes at the steady cadence. A CLI that has
+#: named nothing by then names its session rarely, and the turn-end read
+#: (:func:`_finish_cli_title`) and the thread list's own reader still pick a
+#: later title up; polling every thread's record for a whole long turn made
+#: background work grow with the number of agents (ADR-0049).
+_MID_TURN_DISK_MAX_READS: Final[int] = len(_MID_TURN_DISK_POLL_DELAYS_S) + 18
 
 
 def is_title_pending(session_id: str) -> bool:
@@ -223,7 +230,7 @@ class _CliTitleTracker:
 
             step = 0
             try:
-                while not self.kept[0]:
+                while not self.kept[0] and step < _MID_TURN_DISK_MAX_READS:
                     delay = (
                         _MID_TURN_DISK_POLL_DELAYS_S[step]
                         if step < len(_MID_TURN_DISK_POLL_DELAYS_S)
@@ -243,6 +250,13 @@ class _CliTitleTracker:
                         await _sync_cli_title(self.handle, self.session, self.kept, title)
                         if self.kept[0]:
                             return
+                if not self.kept[0]:
+                    log.debug(
+                        "agent chat %s: mid-turn disk title watch stopped after %d reads; "
+                        "the turn-end read takes over",
+                        self.session.session_id,
+                        step,
+                    )
             except asyncio.CancelledError:
                 raise
             except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:

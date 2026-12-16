@@ -115,7 +115,9 @@ class SendMixin(_HostBase):
         """Persist a trusted internal message even while its receiving chat is busy."""
         if self.store.get_session(session_id) is None:
             raise _s.NoSuchSession(session_id)
-        existing = self.store.incoming_message(session_id, incoming.message_id)
+        existing = await asyncio.to_thread(
+            self.store.incoming_message, session_id, incoming.message_id
+        )
         if existing is not None:
             return existing
         await self._emit(session_id, _s.make_event("agent_message", incoming.model_dump()))

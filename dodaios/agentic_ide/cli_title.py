@@ -32,6 +32,7 @@ import re
 import sqlite3
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ from dodaios.core.native_title import (
 )
 
 from . import agent_sessions
+from .transcript import screen_of
 
 #: How often a pane's record is looked at again. A CLI names a session once,
 #: shortly after the first message, and renames it rarely; a few seconds of
@@ -84,20 +86,52 @@ _LEAD_RE = re.compile(r"^[\W_]+", flags=re.UNICODE)
 _EXE_RE = re.compile(r"(?i)^(?:[a-z]:)?[\\/].*|.*\.(?:exe|cmd|bat|ps1)$")
 
 
-@dataclass
-class _Record:
-    """What has been read of one pane's record file so far."""
+@dataclass(eq=False)
+class _Source:
+    """What has been read of one session's record, shared by every cache that shows it.
 
-    path: Path | None = None
+    Keyed by ``(agent, session_id, home)``: a pane and a chat thread on the
+    same conversation read the same file once, not once each.
+    """
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    #: The record files, resolved once; ``None`` until found (or after they vanished).
+    paths: tuple[Path, ...] | None = None
+    #: ``(size, mtime_ns)`` of every path when last read; ``None`` forces a read.
+    sig: tuple[tuple[int, int] | None, ...] | None = None
+    #: When the record was last read in full, for the slow expiry of :data:`sig`.
+    read_at: float = 0.0
+    #: Set by a reader that hit a file mid-rewrite: read again at the next check.
+    unsettled: bool = False
+    #: The transcript ``offset`` counts into (an incrementally read record).
+    offset_path: Path | None = None
     offset: int = 0
     ai_title: str = ""
     custom_title: str = ""
+    #: Negative cache: no lookup of a missing record before ``retry_at``.
+    backoff: float = 0.0
+    retry_at: float = 0.0
+    #: The last submission a pane reported (its ``last_submit_at``) and when
+    #: it was first seen: a CLI writes or names its record after a prompt.
+    epoch: object = None
+    epoch_seen_at: float | None = None
+
+    @property
+    def title(self) -> str:
+        return self.custom_title or self.ai_title
+
+
+@dataclass
+class _Record:
+    """One cache's view of a session: when it last asked, and the shared read state."""
+
+    source: _Source | None = None
     checked_at: float = 0.0
     inflight: bool = False
 
     @property
     def title(self) -> str:
-        return self.custom_title or self.ai_title
+        return self.source.title if self.source is not None else ""
 
 
 @dataclass
@@ -108,10 +142,22 @@ class _CodexIndex:
     names: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass
+class _AgyMetadata:
+    """Antigravity's ``conversation_metadata.json``, parsed once per change."""
+
+    sig: tuple[int, int] | None = None
+    conversations: dict[str, Any] = field(default_factory=dict)
+
+
 _records: dict[tuple[str, str], _Record] = {}
 #: Chat threads keep their own cache: a long thread list must not evict the
 #: panes' entries, nor the panes the threads'.
 _thread_records: dict[tuple[str, str], _Record] = {}
+#: Read state shared by both caches. Weak: a source lives exactly as long as a
+#: pane or thread entry still refers to it, so each cache keeps its own bound.
+_sources: weakref.WeakValueDictionary[tuple[str, str, str], _Source] = weakref.WeakValueDictionary()
+_sources_lock = threading.Lock()
 #: Thread titles are read here, never on the request that lists the threads.
 _reader = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cli-title")
 #: Bound on the thread cache — far above any real thread list.
@@ -122,6 +168,27 @@ _listener_lock = threading.Lock()
 _codex_indexes: dict[str, _CodexIndex] = {}
 #: Several panes' reads run on executor threads and share one index per home.
 _codex_lock = threading.Lock()
+_agy_metadata: dict[str, _AgyMetadata] = {}
+_agy_lock = threading.Lock()
+
+#: Negative cache for a record that is not there (or names no title yet): the
+#: next lookup waits this long, doubling per miss up to :data:`MISS_BACKOFF_MAX_S`.
+MISS_BACKOFF_S = 15.0
+MISS_BACKOFF_MAX_S = 600.0
+#: After a pane submits a prompt, its CLI writes the record and names the
+#: session within minutes; for this long a miss is looked up again after
+#: :data:`MISS_BACKOFF_S`, not on the doubled backoff an idle pane earned.
+SUBMISSION_WATCH_S = 600.0
+#: A record unchanged by size and mtime is still read again this often, for a
+#: rewrite that kept both.
+SIG_TTL_S = 600.0
+#: A file modified this recently may change again within the filesystem's
+#: timestamp granularity without its signature moving, so it is not trusted.
+_RACY_NS = 2_000_000_000
+#: How long a synchronous read waits for a read of the same record in flight.
+_SYNC_WAIT_S = 5.0
+#: The clock the negative cache and the slow expiry run on (a seam for tests).
+_clock: Callable[[], float] = time.monotonic
 
 
 def title_for(term: Any) -> str:
@@ -135,10 +202,10 @@ def title_for(term: Any) -> str:
 
 def window_title(term: Any) -> str:
     """The pane's live window title, cleaned — "" when it names no session."""
-    transcript = getattr(term, "transcript", None)
-    screen = getattr(transcript, "screen", None)
+    with screen_of(getattr(term, "transcript", None)) as screen:
+        raw = str(getattr(screen, "title", "") or "")
     return clean_window_title(
-        str(getattr(screen, "title", "") or ""),
+        raw,
         names=(
             str(getattr(term, "agent", "") or ""),
             str(getattr(term, "display_name", "") or ""),
@@ -195,8 +262,16 @@ def _recorded(term: Any) -> str:
     # reader's thread: finding it reads the account store, and asking for it on
     # every state read put a file read per pane on the event loop to answer
     # from a cache that almost never needed it.
+    # The pane's last submission: a CLI writes its record after the first
+    # prompt, so a new one ends the backoff that an idle pane ran up.
     return _cached_title(
-        _records, MAX_ENTRIES, (pane, session_id), agent, session_id, lambda: _home(term)
+        _records,
+        MAX_ENTRIES,
+        (pane, session_id),
+        agent,
+        session_id,
+        lambda: _home(term),
+        epoch=getattr(term, "last_submit_at", None),
     )
 
 
@@ -232,7 +307,13 @@ _SESSION_TITLE_IMPL = session_title
 
 
 def read_session_title_now(agent: str, session_id: str, account_id: str = "") -> str:
-    """Read the CLI's native title synchronously (off the event loop) and update the cache."""
+    """Read the CLI's native title synchronously (off the event loop) and update the cache.
+
+    Skips the negative cache's wait, so a record that appeared a moment ago is
+    found, but still answers from the last read when the record has not
+    changed, and waits for a read of the same record already in flight instead
+    of reading it a second time.
+    """
     try:
         agent = (agent or "").strip().lower()
         session_id = (session_id or "").strip()
@@ -247,7 +328,16 @@ def read_session_title_now(agent: str, session_id: str, account_id: str = "") ->
             if len(_thread_records) >= MAX_THREAD_ENTRIES:
                 _thread_records.pop(next(iter(_thread_records)))
             entry = _thread_records[key] = _Record()
-        _read_into(entry, agent, session_id, home)
+        source = entry.source = _source_for(agent, session_id, home)
+        if not source.lock.acquire(timeout=_SYNC_WAIT_S):
+            # A read of this record is stuck on a slow disk; the cached title is
+            # what that read will improve on, and blocking longer helps no one.
+            logger.debug("Agentic IDE: title read of {} still in flight", session_id)
+            return clean_native_title(entry.title)
+        try:
+            _refresh(source, agent, session_id, home, force=True)
+        finally:
+            source.lock.release()
         entry.checked_at = time.monotonic()
         return clean_native_title(entry.title)
     except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
@@ -255,23 +345,142 @@ def read_session_title_now(agent: str, session_id: str, account_id: str = "") ->
         return ""
 
 
-def _read_into(entry: _Record, agent: str, session_id: str, home: Path | None) -> None:
-    if agent in ("claude", "glm"):
-        _read_claude(entry, session_id, home)
-    elif agent == "codex":
-        entry.ai_title = _codex_name(session_id, home)
-    elif agent == "grok-build":
-        entry.ai_title = _grok_summary(session_id, home)
-    elif agent == "opencode":
-        entry.ai_title = _opencode_title(session_id, home)
-    elif agent == "antigravity":
-        entry.ai_title = _agy_title(session_id, home)
-    elif agent == "kimi":
-        entry.ai_title = _kimi_title(session_id, home)
-    elif agent == "cursor":
-        entry.ai_title = _cursor_title(session_id, home)
-    elif agent == "devin":
-        entry.ai_title = _devin_title(session_id, home)
+def _source_for(agent: str, session_id: str, home: Path | None) -> _Source:
+    """The read state of ``session_id`` under ``home``, shared by panes and threads."""
+    key = (agent, session_id, str(home) if home is not None else "")
+    with _sources_lock:
+        source = _sources.get(key)
+        if source is None:
+            source = _Source()
+            _sources[key] = source
+        return source
+
+
+def _stat(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:  # missing or locked right now: part of the signature, not an error
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _signature(paths: tuple[Path, ...]) -> tuple[tuple[int, int] | None, ...]:
+    """Size and mtime of each record file, plus a SQLite write-ahead log if any.
+
+    A SQLite writer appends to ``-wal`` and leaves the main file alone until a
+    checkpoint, so the log is part of what "changed" means.
+    """
+    sig: list[tuple[int, int] | None] = []
+    for path in paths:
+        sig.append(_stat(path))
+        if path.suffix in (".db", ".sqlite"):
+            sig.append(_stat(path.with_name(path.name + "-wal")))
+    return tuple(sig)
+
+
+def _is_racy(sig: tuple[tuple[int, int] | None, ...]) -> bool:
+    """True when a file changed so recently that its next change may keep the signature."""
+    newest = max((item[1] for item in sig if item is not None), default=0)
+    return time.time_ns() - newest < _RACY_NS
+
+
+def _miss(source: _Source, now: float) -> None:
+    watching = (
+        source.epoch_seen_at is not None and now - source.epoch_seen_at < SUBMISSION_WATCH_S
+    )
+    cap = MISS_BACKOFF_S if watching else MISS_BACKOFF_MAX_S
+    source.backoff = MISS_BACKOFF_S if source.backoff <= 0 else min(source.backoff * 2, cap)
+    source.retry_at = now + source.backoff
+
+
+def _note_submission(source: _Source, epoch: object, now: float) -> None:
+    """A pane submitted a prompt: forget the misses, look again at once.
+
+    A pane learns its session id at launch, but its CLI writes the record (and
+    later its title) only after the first prompt. Misses while the pane sat
+    idle doubled the backoff up to :data:`MISS_BACKOFF_MAX_S`; without this the
+    title showed up to that long after the prompt.
+    """
+    source.epoch = epoch
+    source.epoch_seen_at = now
+    source.backoff = 0.0
+    source.retry_at = now
+
+
+def _refresh(
+    source: _Source,
+    agent: str,
+    session_id: str,
+    home: Path | None,
+    *,
+    force: bool = False,
+    epoch: object = None,
+) -> None:
+    """Bring ``source`` up to date with the CLI's record — only when it changed.
+
+    Called with ``source.lock`` held. A record that is not there is looked up
+    again only after a backoff (``force`` skips the wait); a record whose files
+    kept their size and mtime is not read again until :data:`SIG_TTL_S`.
+    ``epoch`` is the pane's last submission (``None`` for a caller without
+    one): a new one ends the backoff (:func:`_note_submission`).
+    """
+    resolver, reader = _AGENT_IO[agent]
+    now = _clock()
+    if epoch is not None and epoch != source.epoch:
+        _note_submission(source, epoch, now)
+    # Found, but naming no title, and the backoff is over: the session may
+    # since have landed in another file (a newer database), so resolve again.
+    stale_lookup = (
+        source.paths is not None
+        and not source.title
+        and source.retry_at > 0
+        and now >= source.retry_at
+    )
+    paths = _resolved_paths(source, resolver, session_id, home, now, force, stale_lookup)
+    if paths is None:
+        return
+    sig = _signature(paths)
+    if all(item is None for item in sig):
+        # Moved or deleted: keep the title already read, look it up again later.
+        source.paths = source.sig = None
+        _miss(source, now)
+        return
+    if sig == source.sig and now - source.read_at < SIG_TTL_S:
+        if stale_lookup:
+            _miss(source, now)  # still nothing there: wait longer next time
+        return
+    source.unsettled = False
+    reader(source, session_id, home)
+    source.read_at = now
+    source.sig = None if source.unsettled or _is_racy(sig) else sig
+    if source.title:
+        source.backoff = source.retry_at = 0.0
+    elif stale_lookup or now >= source.retry_at:
+        _miss(source, now)
+
+
+def _resolved_paths(
+    source: _Source,
+    resolver: _Resolver,
+    session_id: str,
+    home: Path | None,
+    now: float,
+    force: bool,
+    stale_lookup: bool,
+) -> tuple[Path, ...] | None:
+    """The record's files, cached or found again; ``None`` in the backoff or when none exist."""
+    if source.paths is not None and not stale_lookup:
+        return source.paths
+    if source.paths is None and not force and now < source.retry_at:
+        return None
+    paths = resolver(session_id, home)
+    if not paths:
+        source.paths = source.sig = None
+        _miss(source, now)
+        return None
+    if paths != source.paths:
+        source.paths, source.sig = paths, None
+    return paths
 
 
 def _cached_title(
@@ -283,10 +492,12 @@ def _cached_title(
     home: Path | None | Callable[[], Path | None],
     *,
     background: bool = False,
+    epoch: object = None,
 ) -> str:
     """The title cached under ``key``, refreshed from the CLI's record on a slow clock.
 
-    ``home`` may be a callable, resolved only by the read itself.
+    ``home`` may be a callable, resolved only by the read itself. ``epoch`` is
+    the pane's last submission, passed on to :func:`_refresh`.
     """
     entry = records.get(key)
     if entry is None:
@@ -300,7 +511,10 @@ def _cached_title(
 
     def _read() -> None:
         try:
-            _read_into(entry, agent, session_id, home() if callable(home) else home)
+            resolved_home = home() if callable(home) else home
+            source = entry.source = _source_for(agent, session_id, resolved_home)
+            with source.lock:
+                _refresh(source, agent, session_id, resolved_home, epoch=epoch)
             if background:
                 resolved = clean_native_title(entry.title)
                 if resolved:
@@ -334,62 +548,84 @@ def _cached_title(
     return entry.title
 
 
-def _read_claude(entry: _Record, session_id: str, home: Path | None) -> None:
-    """Fold the records appended since the last read into ``entry``."""
-    if entry.path is None:
-        projects = agent_sessions._claude_home(home) / "projects"
-        if not projects.is_dir():
-            return
-        entry.path = next(projects.glob(f"*/{session_id}.jsonl"), None)
-        if entry.path is None:
-            return
+# ------------------------------------------------------------ record readers
+#
+# Each CLI has a resolver (session id → the files its record lives in, found
+# once and cached on the source) and a reader (those files → the title). The
+# resolver may glob; the reader only opens what the resolver found.
+
+
+def _resolve_claude(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    projects = agent_sessions._claude_home(home) / "projects"
+    if not projects.is_dir():
+        return ()
+    found = next(projects.glob(f"*/{session_id}.jsonl"), None)
+    return (found,) if found is not None else ()
+
+
+def _read_claude(source: _Source, session_id: str, home: Path | None) -> None:
+    """Fold the records appended since the last read into ``source``."""
+    path = source.paths[0] if source.paths else None
+    if path is None:
+        return
+    if source.offset_path != path:
+        source.offset_path, source.offset = path, 0  # a different file: start over
     try:
-        size = entry.path.stat().st_size
-    except OSError:
-        entry.path = None  # moved or deleted; look it up again next time
+        size = path.stat().st_size
+    except OSError:  # moved or deleted since the signature; the next check resolves again
         return
-    if size < entry.offset:
-        entry.offset = 0  # rewritten from scratch
-    if size == entry.offset:
+    if size < source.offset:
+        source.offset = 0  # rewritten from scratch
+    if size == source.offset:
         return
-    with entry.path.open("rb") as handle:
-        handle.seek(entry.offset)
-        chunk = handle.read(size - entry.offset)
+    with path.open("rb") as handle:
+        handle.seek(source.offset)
+        chunk = handle.read(size - source.offset)
     # Only whole lines: a record being appended right now is read next time.
     end = chunk.rfind(b"\n") + 1
-    entry.offset += end
+    source.offset += end
     for line in chunk[:end].splitlines():
         if b"-title" not in line:
             continue  # cheap pre-filter; almost every line is conversation
         row = _json(line)
         kind = row.get("type")
         if kind == "custom-title":
-            entry.custom_title = str(row.get("customTitle") or "").strip()
+            source.custom_title = str(row.get("customTitle") or "").strip()
         elif kind == "ai-title":
-            entry.ai_title = str(row.get("aiTitle") or "").strip()
+            source.ai_title = str(row.get("aiTitle") or "").strip()
 
 
-def _codex_name(session_id: str, home: Path | None) -> str:
-    """Newest native thread name Codex kept in ``session_index.jsonl`` or ``state_*.sqlite``."""
+def _resolve_codex(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    """``session_index.jsonl`` first, then the ``state_*.sqlite`` fallbacks, newest first."""
     codex_home = agent_sessions._codex_home(home)
-    path = codex_home / "session_index.jsonl"
-    with _codex_lock:
-        indexed = _codex_name_locked(path, session_id)
-    if indexed:
-        return clean_native_title(indexed)
-    return _codex_state_db_name(codex_home, session_id)
-
-
-def _codex_state_db_name(codex_home: Path, session_id: str) -> str:
-    """Fallback to Codex SQLite ``threads.name`` (never ``threads.title``, the raw prompt)."""
     if not codex_home.is_dir():
-        return ""
-    candidates = sorted(
+        return ()
+    dbs = sorted(
         (p for p in codex_home.glob("state_*.sqlite") if p.is_file()),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
+    return (codex_home / "session_index.jsonl", *dbs)
+
+
+def _read_codex(source: _Source, session_id: str, home: Path | None) -> None:
+    """Newest native thread name Codex kept in ``session_index.jsonl`` or ``state_*.sqlite``."""
+    paths = source.paths or ()
+    if not paths:
+        return
+    with _codex_lock:
+        indexed = _codex_name_locked(paths[0], session_id)
+    if indexed:
+        source.ai_title = clean_native_title(indexed)
+        return
+    source.ai_title = _codex_state_db_name(paths[1:], session_id)
+
+
+def _codex_state_db_name(candidates: tuple[Path, ...], session_id: str) -> str:
+    """Fallback to Codex SQLite ``threads.name`` (never ``threads.title``, the raw prompt)."""
     for db in candidates:
+        if not db.is_file():
+            continue
         uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
         try:
             con = sqlite3.connect(uri, uri=True, timeout=1.0)
@@ -435,54 +671,94 @@ def _codex_name_locked(path: Path, session_id: str) -> str:
     return index.names.get(session_id, "")
 
 
-def _grok_summary(session_id: str, home: Path | None) -> str:
-    """The ``session_summary`` Grok Build keeps in the session's ``summary.json``.
-
-    Grok files a session under its working folder's encoded name; the id is a
-    UUID, so it is found by id across every folder group.
-    """
+def _resolve_grok(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    """Grok files a session under its working folder's encoded name; the id is a UUID."""
     root = agent_sessions._grok_home(home) / "sessions"
     if not root.is_dir():
-        return ""
+        return ()
     found = next(root.glob(f"*/{session_id}/summary.json"), None)
-    if found is None:
-        return ""
+    return (found,) if found is not None else ()
+
+
+def _read_grok(source: _Source, session_id: str, home: Path | None) -> None:
+    """The ``session_summary`` Grok Build keeps in the session's ``summary.json``."""
+    if not source.paths:
+        return
     try:
-        row = json.loads(found.read_text(encoding="utf-8"))
+        row = json.loads(source.paths[0].read_text(encoding="utf-8"))
     except (OSError, ValueError):  # being rewritten right now; read next time
-        return ""
+        source.unsettled = True
+        return
     if not isinstance(row, dict):
-        return ""
-    return clean_native_title(row.get("session_summary") or row.get("generated_title") or "")
-
-
-def _opencode_title(session_id: str, home: Path | None) -> str:
-    """The native ``title`` OpenCode wrote to its SQLite ``session`` table."""
-    rows = agent_sessions._opencode_rows(
-        home, "SELECT title FROM session WHERE id = ? LIMIT 1", (session_id,)
+        source.ai_title = ""
+        return
+    source.ai_title = clean_native_title(
+        row.get("session_summary") or row.get("generated_title") or ""
     )
-    if not rows:
-        return ""
-    title = str(rows[0][0] or "").strip()
-    if not title or _OPENCODE_PLACEHOLDER_RE.match(title):
-        return ""
-    return title
 
 
-def _agy_title(session_id: str, home: Path | None) -> str:
-    """The native title Antigravity recorded in annotations, metadata cache, or summary DB."""
+def _resolve_opencode(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    db = agent_sessions._opencode_db(home)
+    return (db,) if db is not None else ()
+
+
+def _read_opencode(source: _Source, session_id: str, home: Path | None) -> None:
+    """The native ``title`` OpenCode wrote to its SQLite ``session`` table."""
+    if not source.paths:
+        return
+    db = source.paths[0]
+    # Read-only and never ``immutable``: the CLI may be running and holding a
+    # write-ahead log that has exactly the session just created.
+    try:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=1.0)
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: opencode session DB unreadable: {}", exc)
+        source.unsettled = True
+        return
+    try:
+        row = con.execute(
+            "SELECT title FROM session WHERE id = ? LIMIT 1", (session_id,)
+        ).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: opencode session query failed: {}", exc)
+        source.unsettled = True
+        return
+    finally:
+        con.close()
+    title = str(row[0] or "").strip() if row else ""
+    source.ai_title = "" if not title or _OPENCODE_PLACEHOLDER_RE.match(title) else title
+
+
+def _agy_root(home: Path | None) -> Path:
     root = agent_sessions._agy_cli_root(home)
     if home is not None and (Path(home) / "antigravity-cli").is_dir():
         root = Path(home) / "antigravity-cli"
+    return root
+
+
+def _resolve_agy(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    """Annotations, the metadata cache and the summary DB, in that order of trust."""
+    root = _agy_root(home)
     return (
-        _agy_annotation_title(root, session_id)
-        or _agy_metadata_title(root, session_id)
-        or _agy_summary_db_title(root, session_id)
+        root / "annotations" / f"{session_id}.pbtxt",
+        root / "cache" / "conversation_metadata.json",
+        root / "conversation_summaries.db",
     )
 
 
-def _agy_annotation_title(root: Path, session_id: str) -> str:
-    ann = root / "annotations" / f"{session_id}.pbtxt"
+def _read_agy(source: _Source, session_id: str, home: Path | None) -> None:
+    """The native title Antigravity recorded in annotations, metadata cache, or summary DB."""
+    if not source.paths or len(source.paths) < 3:
+        return
+    ann, metadata, db = source.paths[:3]
+    source.ai_title = (
+        _agy_annotation_title(ann)
+        or _agy_metadata_title(metadata, session_id)
+        or _agy_summary_db_title(db, session_id)
+    )
+
+
+def _agy_annotation_title(ann: Path) -> str:
     if not ann.is_file():
         return ""
     try:
@@ -502,20 +778,36 @@ def _agy_annotation_title(root: Path, session_id: str) -> str:
     return str(decoded or "").strip()
 
 
-def _agy_metadata_title(root: Path, session_id: str) -> str:
-    try:
-        metadata = root / "cache" / "conversation_metadata.json"
-        data = json.loads(metadata.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # missing, or being rewritten right now
-        return ""
-    conversations = data.get("conversations") if isinstance(data, dict) else None
-    row = conversations.get(session_id) if isinstance(conversations, dict) else None
+def _agy_conversations(metadata: Path) -> dict[str, Any]:
+    """The metadata cache's ``conversations`` map — parsed once per change, for every session."""
+    sig = _stat(metadata)
+    if sig is None:
+        return {}
+    with _agy_lock:
+        cached = _agy_metadata.get(str(metadata))
+        if cached is not None and cached.sig == sig:
+            return cached.conversations
+        try:
+            data = json.loads(metadata.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # being rewritten right now; parsed again next time
+            return {}
+        conversations = data.get("conversations") if isinstance(data, dict) else None
+        if not isinstance(conversations, dict):
+            conversations = {}
+        racy = time.time_ns() - sig[1] < _RACY_NS
+        _agy_metadata[str(metadata)] = _AgyMetadata(
+            sig=None if racy else sig, conversations=conversations
+        )
+        return conversations
+
+
+def _agy_metadata_title(metadata: Path, session_id: str) -> str:
+    row = _agy_conversations(metadata).get(session_id)
     summary = row.get("summary") if isinstance(row, dict) else None
     return str(summary.get("Title") or "").strip() if isinstance(summary, dict) else ""
 
 
-def _agy_summary_db_title(root: Path, session_id: str) -> str:
-    db = root / "conversation_summaries.db"
+def _agy_summary_db_title(db: Path, session_id: str) -> str:
     if not db.is_file():
         return ""
     uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
@@ -537,8 +829,8 @@ def _agy_summary_db_title(root: Path, session_id: str) -> str:
     return str(row[0] or "").strip() if row else ""
 
 
-def _kimi_title(session_id: str, home: Path | None) -> str:
-    """The native ``title`` Kimi Code recorded in its session ``state.json``."""
+def _resolve_kimi(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    """The session's ``state.json`` under whichever Kimi data root holds it."""
     roots: list[Path] = []
     if home is not None:
         roots.append(Path(home).expanduser())
@@ -554,21 +846,30 @@ def _kimi_title(session_id: str, home: Path | None) -> str:
         if not sessions.is_dir():
             continue
         found = next(sessions.glob(f"*/{session_id}/state.json"), None)
-        if found is None:
-            continue
-        try:
-            row = json.loads(found.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            logger.debug("Agentic IDE: kimi session state unreadable: {}", exc)
-            return ""
-        if not isinstance(row, dict):
-            return ""
-        # Kimi Code 0.29.2 populates ``title`` with a raw prompt slice when
-        # ``isCustomTitle`` is explicitly ``False`` (no AI title generator).
-        if row.get("isCustomTitle") is False and not row.get("customTitle"):
-            return ""
-        return clean_native_title(row.get("customTitle") or row.get("title") or "")
-    return ""
+        if found is not None:
+            return (found,)
+    return ()
+
+
+def _read_kimi(source: _Source, session_id: str, home: Path | None) -> None:
+    """The native ``title`` Kimi Code recorded in its session ``state.json``."""
+    if not source.paths:
+        return
+    try:
+        row = json.loads(source.paths[0].read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.debug("Agentic IDE: kimi session state unreadable: {}", exc)
+        source.ai_title, source.unsettled = "", True
+        return
+    if not isinstance(row, dict):
+        source.ai_title = ""
+        return
+    # Kimi Code 0.29.2 populates ``title`` with a raw prompt slice when
+    # ``isCustomTitle`` is explicitly ``False`` (no AI title generator).
+    if row.get("isCustomTitle") is False and not row.get("customTitle"):
+        source.ai_title = ""
+        return
+    source.ai_title = clean_native_title(row.get("customTitle") or row.get("title") or "")
 
 
 def _devin_db_candidates(home: Path | None) -> list[Path]:
@@ -603,9 +904,14 @@ def _devin_db_candidates(home: Path | None) -> list[Path]:
     return candidates
 
 
-def _devin_title(session_id: str, home: Path | None) -> str:
+def _resolve_devin(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    return tuple(db for db in _devin_db_candidates(home) if db.is_file())
+
+
+def _read_devin(source: _Source, session_id: str, home: Path | None) -> None:
     """The native ``title`` Devin CLI recorded in its local ``sessions.db``."""
-    for db in _devin_db_candidates(home):
+    source.ai_title = ""
+    for db in source.paths or ():
         if not db.is_file():
             continue
         uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
@@ -627,34 +933,44 @@ def _devin_title(session_id: str, home: Path | None) -> str:
         if row and row[0]:
             cleaned = clean_native_title(row[0])
             if cleaned:
-                return cleaned
-    return ""
+                source.ai_title = cleaned
+                return
 
 
-def _cursor_title(session_id: str, home: Path | None) -> str:
-    """The native ``name`` Cursor CLI stored in its chat ``store.db`` metadata."""
+def _resolve_cursor(session_id: str, home: Path | None) -> tuple[Path, ...]:
     root = (Path(home).expanduser() if home is not None else Path.home() / ".cursor") / "chats"
     if not root.is_dir():
-        return ""
+        return ()
     db = next(root.glob(f"*/{session_id}/store.db"), None)
-    if db is None or not db.is_file():
-        return ""
-    uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+    return (db,) if db is not None and db.is_file() else ()
+
+
+def _read_cursor(source: _Source, session_id: str, home: Path | None) -> None:
+    """The native ``name`` Cursor CLI stored in its chat ``store.db`` metadata."""
+    if not source.paths:
+        return
+    uri = f"file:{quote(source.paths[0].resolve().as_posix(), safe='/:')}?mode=ro"
     try:
         con = sqlite3.connect(uri, uri=True, timeout=1.0)
     except sqlite3.Error as exc:
         logger.debug("Agentic IDE: cursor chat DB unreadable: {}", exc)
-        return ""
+        source.unsettled = True
+        return
     try:
         row = con.execute("SELECT value FROM meta WHERE key = '0' LIMIT 1").fetchone()
     except sqlite3.Error as exc:
         logger.debug("Agentic IDE: cursor chat meta query failed: {}", exc)
-        return ""
+        source.unsettled = True
+        return
     finally:
         con.close()
-    if not row or not row[0]:
+    source.ai_title = _cursor_name(row[0] if row else None)
+
+
+def _cursor_name(value: Any) -> str:
+    if not value:
         return ""
-    raw = str(row[0]).strip()
+    raw = str(value).strip()
     try:
         meta = json.loads(bytes.fromhex(raw).decode("utf-8"))
     except ValueError as hex_exc:
@@ -671,6 +987,23 @@ def _cursor_title(session_id: str, home: Path | None) -> str:
     if not name or name.casefold() in _PLACEHOLDER_TITLES:
         return ""
     return name
+
+
+_Resolver = Callable[[str, Path | None], tuple[Path, ...]]
+_Reader = Callable[[_Source, str, Path | None], None]
+
+#: How each CLI's record is found and read.
+_AGENT_IO: dict[str, tuple[_Resolver, _Reader]] = {
+    "claude": (_resolve_claude, _read_claude),
+    "glm": (_resolve_claude, _read_claude),
+    "codex": (_resolve_codex, _read_codex),
+    "grok-build": (_resolve_grok, _read_grok),
+    "opencode": (_resolve_opencode, _read_opencode),
+    "antigravity": (_resolve_agy, _read_agy),
+    "kimi": (_resolve_kimi, _read_kimi),
+    "cursor": (_resolve_cursor, _read_cursor),
+    "devin": (_resolve_devin, _read_devin),
+}
 
 
 def _json(line: bytes) -> dict[str, Any]:
@@ -726,6 +1059,10 @@ def reset_for_tests() -> None:
     _records.clear()
     _thread_records.clear()
     _codex_indexes.clear()
+    with _agy_lock:
+        _agy_metadata.clear()
+    with _sources_lock:
+        _sources.clear()
     with _listener_lock:
         _thread_listeners.clear()
 

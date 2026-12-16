@@ -462,6 +462,14 @@ def pane_id(term: Any) -> str:
     return str(getattr(term, "history_id", "") or getattr(term, "key", "") or "")
 
 
+def revision(term: Any) -> tuple[str, float, float]:
+    """What changes when this pane's pinned or model-written recap changes; cheap, no read."""
+    entry = _panes.get(pane_id(term))
+    if entry is None:
+        return ("", 0.0, 0.0)
+    return (entry.headline, entry.generated_at, entry.pinned_at)
+
+
 def _state(key: str) -> _PaneState:
     entry = _panes.get(key)
     if entry is None:

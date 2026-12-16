@@ -48,6 +48,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from loguru import logger
 
+from dodaios.core import view_invalidation
+
 from .agent_sessions import ResumeHandle, has_conversation
 from .library import project_id_for
 from .work_timing import timestamp
@@ -655,6 +657,8 @@ def forget(*, session_ids: set[str] | None = None, project_id: str | None = None
         removed = len(stored.workspaces) - len(kept)
         if removed == 0:
             return 0
+        # Closed rows in the project tree come from this file.
+        view_invalidation.invalidate(view_invalidation.TOPIC_IDE_PROJECTS)
         if not kept:
             _unlink(path)
             return removed

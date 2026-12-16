@@ -29,6 +29,7 @@ from dodaios.briefs import done, field_terms, glossary, profiles, repo_facts
 from dodaios.briefs import settings as settings_module
 from dodaios.briefs.model import BriefDraft, Recipient
 from dodaios.briefs.repo_reader import REPO_TOOL_SCHEMAS, RepoReader
+from dodaios.core.agent_brief import CHANGE_EVIDENCE
 from dodaios.core.brief_wishes import read_wishes
 from dodaios.core.protocols import BrainMessage, BrainRequest
 
@@ -160,6 +161,7 @@ _SYSTEM_PROMPT: Final[str] = (
     "- Give a concrete, task-specific done-when check in criteria (using project checks when "
     "relevant); never write generic filler like 'tests pass' or 'exercise the case before and "
     "after'.\n"
+    f"- {CHANGE_EVIDENCE}\n"
     "- By default a change ends reviewed, tested, committed, pushed, and merged; add git limits "
     "or read-only limits ONLY when the person or their standing wishes explicitly asked for them.\n"
     "- Keep it lean (usually 5-15 lines). Do not repeat standing agent rules, role costumes, "

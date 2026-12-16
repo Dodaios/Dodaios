@@ -433,6 +433,12 @@ def test_route_uses_pane_cwd_and_excludes_remote_computers(monkeypatch):
     )
     monkeypatch.setattr(status, "due", lambda key: True)
     monkeypatch.setattr(status, "read_ahead", lambda key, records: ahead.append(key))
+    # Right after start nothing behind the front tab is read ahead.
+    monkeypatch.setattr(routes, "_read_ahead_allowed", lambda: False)
+    routes.session_github_status("w", wait=0, instant=True)
+    assert ahead == []
+    calls.clear()
+    monkeypatch.setattr(routes, "_read_ahead_allowed", lambda: True)
     assert routes.session_github_status("w", wait=2, instant=True) == {"panes": {}}
     assert calls[0][1] == 2
     # A caller that does not know `instant` gets the answer once the read lands.

@@ -1,7 +1,7 @@
 {
   "agent_brief_rule": {
-    "approx_tokens": 293,
-    "chars": 1171
+    "approx_tokens": 362,
+    "chars": 1448
   },
   "agent_brief_skill": {
     "approx_tokens": 886,
@@ -40,12 +40,12 @@
     "chars": 12845
   },
   "lead_tool_descriptions": {
-    "approx_tokens": 13202,
-    "chars": 52807
+    "approx_tokens": 13271,
+    "chars": 53084
   },
   "lead_tool_schemas": {
-    "approx_tokens": 19026,
-    "chars": 76104
+    "approx_tokens": 19164,
+    "chars": 76658
   },
   "line_brief": {
     "approx_tokens": 122,

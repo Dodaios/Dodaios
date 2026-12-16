@@ -487,6 +487,9 @@ class Terminal:
     attach_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     # Set by every chunk the pane's process prints (`Registry._input_line_shown`).
     output_seen: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+    # Is a background replay of this pane's queued output already scheduled?
+    # (`screen_settle.settle_soon`.)
+    settle_scheduled: bool = field(default=False, repr=False, compare=False)
 
     def to_dict(self, *, account_labels: Mapping[str, str | None] | None = None) -> dict[str, Any]:
         # ``account_labels``: resolved for several panes at once by the caller

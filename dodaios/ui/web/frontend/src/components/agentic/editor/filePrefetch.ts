@@ -423,37 +423,50 @@ export function prefetchWorkspaceFile(
   if (withHead) tryFilePrefetch(() => fetchHeadTextCached(workspaceId, path));
 }
 
-/** Hover-prefetch a file referenced in chat so opening it in the side File tab is instant. */
+/** A read the person asked for by pressing: never dropped by the hover limit. */
+function startFileRead(read: () => Promise<unknown>): void {
+  void read().catch(() => { /* The File tab repeats the read and reports any error. */ });
+}
+
+/**
+ * Prefetch a file referenced in chat so opening it in the side File tab is
+ * instant. A hover is a guess and yields to the hover limit; `opening` (a
+ * press) always starts its reads. Reads already cached or in flight are reused.
+ */
 export function prefetchSideFile(
   workspaceId: string | null | undefined,
   workspacePath: string | null | undefined,
   file: Pick<SideFile, "path" | "folder" | "folders" | "fromChat" | "diff" | "commits" | "sinceMs" | "lookupGitDiff" | "preferGitDiff">,
+  { opening = false }: { opening?: boolean } = {},
 ): void {
   if (!workspaceId || !file.path || isTestEnv) return;
   warmSideFileEditor();
   const requested = absoluteFilePath(file.path, file.folder);
-  if (!requested) return;
+  if (!requested || /[\\/]$/.test(file.path.trim())) return;
   const media = viewKindOf(requested.toLowerCase());
   if (media && media !== "document") return;
   const shouldLookupGitDiff = Boolean(
     (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
   );
+  const run = opening ? startFileRead : tryFilePrefetch;
+  const fresh = (entry: { fetchedAt: number } | null) => Boolean(entry && Date.now() - entry.fetchedAt < FRESH_PREFETCH_MS);
   const fastRelative = workspaceRelativePath(requested, workspacePath);
   if (fastRelative) {
-    tryFilePrefetch(() => loadTextFileCached(workspaceId, fastRelative));
-    if (shouldLookupGitDiff) {
-      tryFilePrefetch(() => loadGitDiffCached(workspaceId, fastRelative, requested, file));
+    if (!fresh(peekCachedTextFile(workspaceId, fastRelative))) run(() => loadTextFileCached(workspaceId, fastRelative));
+    if (shouldLookupGitDiff && !fresh(peekCachedDiff(workspaceId, fastRelative, file))) {
+      run(() => loadGitDiffCached(workspaceId, fastRelative, requested, file));
     }
     return;
   }
-  tryFilePrefetch(async () => {
+  run(async () => {
     const { target, absolute } = await resolveGrantedPathCached(workspaceId, file, requested);
     if (target.kind !== "file") return;
     const kind = viewKindOf(target.path.toLowerCase());
     if (kind && kind !== "document") return;
-    if (shouldLookupGitDiff) {
-      tryFilePrefetch(() => loadGitDiffCached(workspaceId, target.path, absolute, file));
+    if (shouldLookupGitDiff && !fresh(peekCachedDiff(workspaceId, target.path, file))) {
+      // The diff may take longer than the text; it must not hold the text back.
+      (opening ? startFileRead : tryFilePrefetch)(() => loadGitDiffCached(workspaceId, target.path, absolute, file));
     }
-    await loadTextFileCached(workspaceId, target.path);
+    if (!fresh(peekCachedTextFile(workspaceId, target.path))) await loadTextFileCached(workspaceId, target.path);
   });
 }
