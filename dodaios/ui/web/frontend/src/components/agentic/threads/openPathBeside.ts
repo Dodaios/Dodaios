@@ -1,8 +1,7 @@
-import type { DiffFile } from "@/components/agentchat/toolDiff";
 import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/editorApi";
 import type { ChatDragRef } from "@/components/agentic/paneDrop";
 import { fetchTypeahead } from "@/lib/agentChatApi";
-import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
+import { absoluteFilePath, chatSideFile, useSideFileStore, type BesideDiffContext } from "@/store/sideFile";
 import { matchProjectPath } from "./projectPathMatch";
 
 /** A path with no drive, no leading slash and no `~`: an answer named it from some folder. */
@@ -106,13 +105,6 @@ export async function resolveDroppedChatPath(
   return absoluteFilePath(raw, baseFolder);
 }
 
-export interface BesideDiffContext {
-  diff?: DiffFile[] | null;
-  commits?: string[];
-  sinceMs?: number;
-  preferGitDiff?: boolean;
-}
-
 export function openPathBeside(
   path: string,
   folder: string,
@@ -120,15 +112,5 @@ export function openPathBeside(
   folders?: string[],
   context?: BesideDiffContext,
 ): void {
-  useSideFileStore.getState().show({
-    path,
-    folder,
-    diff: context?.diff?.length ? context.diff : null,
-    fromChat: true,
-    line,
-    folders,
-    ...(context?.commits?.length ? { commits: context.commits } : {}),
-    ...(context?.sinceMs ? { sinceMs: context.sinceMs } : {}),
-    ...(context?.preferGitDiff ? { preferGitDiff: true } : {}),
-  });
+  useSideFileStore.getState().show(chatSideFile(path, folder, line, folders, context));
 }

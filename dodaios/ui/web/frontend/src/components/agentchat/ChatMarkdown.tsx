@@ -29,6 +29,7 @@ import {
   ChatFileStat,
   ChatPathDrag,
   ChatPathOpener,
+  ChatPathPrefetch,
   fileRefInCode,
   isAbsoluteChatPath,
   splitLocation,
@@ -220,6 +221,7 @@ const MARKDOWN_COMPONENTS: Components = {
   a: function MediaLink({ href = "", children }) {
     const imageKeys = useContext(ImageKeysContext);
     const openBeside = useContext(ChatPathOpener);
+    const prefetch = useContext(ChatPathPrefetch);
     const pathDrag = useContext(ChatPathDrag);
     const fileStat = useContext(ChatFileStat);
     const kind = mediaKind(href);
@@ -249,7 +251,8 @@ const MARKDOWN_COMPONENTS: Components = {
       const fileRef = splitLocation(local);
       const open = () => (fileRef.line ? openBeside(fileRef.path, fileRef.line) : openBeside(fileRef.path));
       const dragInfo = pathDrag?.(fileRef.path) ?? fallbackDragInfo(fileRef.path);
-      return <FileRefChip fileRef={fileRef} written={local} stat={fileStat?.(fileRef.path)} dragInfo={dragInfo} onOpen={open} />;
+      const intend = prefetch ? (opening: boolean) => prefetch(fileRef.path, opening) : undefined;
+      return <FileRefChip fileRef={fileRef} written={local} stat={fileStat?.(fileRef.path)} dragInfo={dragInfo} onOpen={open} onIntent={intend} />;
     }
     const localPath = local ? splitLocation(local).path : undefined;
     const dragInfo = localPath ? (pathDrag?.(localPath) ?? fallbackDragInfo(localPath)) : null;
@@ -262,6 +265,7 @@ const MARKDOWN_COMPONENTS: Components = {
   // opens beside the conversation, where a thread offers that.
   code: function ChatCode({ node: _node, className, children, ...props }) {
     const openBeside = useContext(ChatPathOpener);
+    const prefetch = useContext(ChatPathPrefetch);
     const pathDrag = useContext(ChatPathDrag);
     const fileStat = useContext(ChatFileStat);
     const suffixes = useContext(FileRefSuffixContext);
@@ -270,7 +274,8 @@ const MARKDOWN_COMPONENTS: Components = {
     if (!fileRef || !openBeside) return <code className={className} {...props}>{children}</code>;
     const open = () => (fileRef.line ? openBeside(fileRef.path, fileRef.line) : openBeside(fileRef.path));
     const dragInfo = pathDrag?.(fileRef.path) ?? fallbackDragInfo(fileRef.path);
-    return <FileRefChip fileRef={fileRef} written={text.trim()} suffix={suffixes.get(fileRefKey(fileRef.path))} stat={fileStat?.(fileRef.path)} dragInfo={dragInfo} onOpen={open} />;
+    const intend = prefetch ? (opening: boolean) => prefetch(fileRef.path, opening) : undefined;
+    return <FileRefChip fileRef={fileRef} written={text.trim()} suffix={suffixes.get(fileRefKey(fileRef.path))} stat={fileStat?.(fileRef.path)} dragInfo={dragInfo} onOpen={open} onIntent={intend} />;
   },
   pre: function ChatPre({ children, node, ...props }) {
     const openFrom = useContext(OpenFenceContext);
@@ -304,6 +309,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
   const body = useMemo(() => normalizeMediaMarkup(text), [text]);
   // Only a thread draws file references, so only a thread needs their labels.
   const opener = useContext(ChatPathOpener);
+  const prefetch = useContext(ChatPathPrefetch);
   const pathDrag = useContext(ChatPathDrag);
   const fileStat = useContext(ChatFileStat);
   const referencing = opener !== null;
@@ -316,6 +322,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
     if (!opener || !folders.length) return opener;
     return (path: string, line?: number) => opener(path, line, folders);
   }, [opener, folders]);
+  const prefetchFromAnswer = useMemo(() => {
+    if (!prefetch || !folders.length) return prefetch;
+    return (path: string, opening: boolean) => prefetch(path, opening, folders);
+  }, [prefetch, folders]);
   const dragFromAnswer = useMemo(() => {
     if (!pathDrag || !folders.length) return pathDrag;
     return (path: string) => pathDrag(path, folders);
@@ -330,7 +340,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
   const gallery = useMemo(() => extractMarkdownImages(body, fallbackLabel), [body, fallbackLabel]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
   return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)} data-file-folders={folders.length ? JSON.stringify(folders) : undefined}>
-    <ChatPathOpener.Provider value={openFromAnswer}><ChatPathDrag.Provider value={dragFromAnswer}><ChatFileStat.Provider value={statFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
+    <ChatPathOpener.Provider value={openFromAnswer}><ChatPathPrefetch.Provider value={prefetchFromAnswer}><ChatPathDrag.Provider value={dragFromAnswer}><ChatFileStat.Provider value={statFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
       <MediaGalleryContext.Provider value={gallery}>
         <OpenFenceContext.Provider value={openFrom}>
           <FileRefSuffixContext.Provider value={suffixes}>
@@ -338,6 +348,6 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { te
           </FileRefSuffixContext.Provider>
         </OpenFenceContext.Provider>
       </MediaGalleryContext.Provider>
-    </ImageKeysContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>
+    </ImageKeysContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>
   </div>;
 });
