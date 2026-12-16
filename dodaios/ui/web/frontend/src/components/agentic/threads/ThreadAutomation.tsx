@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, GitCommitHorizontal, Repeat2, RefreshCw } from "lucide-react";
+import { ChevronRight, GitCommitHorizontal, Repeat2 } from "lucide-react";
 import { useLocaleChunk, useT, useUiLanguage } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { LoopInterval, intervalParts, intervalMinutes, intervalLabel } from "./LoopInterval";
 import { cn } from "@/lib/utils";
 import { folderViewId } from "@/store/panelWorkspace";
-import { DiffDialog, type DiffSource } from "../sidePanel/git/scm/DiffDialog";
-import { onHistoryChange, scmApi, type CommitDetails, type GraphCommit } from "../sidePanel/git/scm/scmApi";
+import { CommitReview } from "./CommitReview";
+import { onHistoryChange, scmApi, type GraphCommit } from "../sidePanel/git/scm/scmApi";
 import "../sidePanel/git/scm/scm.css";
 
 const key = (name: string) => "thread_overview." + name;
@@ -20,14 +20,9 @@ export function ThreadCommits({ sessionId, folder, revision, visible, row }: Pro
   const t = useT();
   const locale = useUiLanguage();
   const [open, setOpen] = useState(false);
-  const [limit, setLimit] = useState(5);
   const [history, setHistory] = useState<GraphCommit[]>();
-  const [selected, select] = useState("");
-  const [details, setDetails] = useState<CommitDetails>();
-  const [diff, setDiff] = useState<DiffSource>();
   const [refresh, reload] = useState(0);
   const [failed, fail] = useState(false);
-  const [detailError, setDetailError] = useState(false);
   const id = folder ? folderViewId(folder) : "";
 
   useEffect(() => {
@@ -46,7 +41,6 @@ export function ThreadCommits({ sessionId, folder, revision, visible, row }: Pro
     void scmApi.threadCommits(sessionId, signal).then(commits => {
       if (signal.aborted) return;
       setHistory(commits);
-      select(current => commits.some(commit => commit.id === current) ? current : "");
     }).catch(() => {
       if (signal.aborted) return;
       setHistory(undefined);
@@ -55,19 +49,9 @@ export function ThreadCommits({ sessionId, folder, revision, visible, row }: Pro
     return () => controller.abort();
   }, [visible, id, sessionId, revision, refresh]);
 
-  useEffect(() => {
-    if (!selected) return;
-    let live = true;
-    setDetails(undefined);
-    setDetailError(false);
-    scmApi.commit(id, selected).then(data => { if (live) setDetails(data); })
-      .catch(() => { if (live) setDetailError(true); });
-    return () => { live = false; };
-  }, [id, selected, refresh]);
-
   if (!ready) return null;
   return <>
-    <button type="button" className={row} data-testid="overview-commits" disabled={!id} aria-expanded={open}
+    <button type="button" className={row} data-testid="overview-commits" disabled={!id} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => setOpen(!open)}>
       <GitCommitHorizontal className="size-4 text-muted-foreground" />
       {t(key("commits"))}
@@ -76,49 +60,8 @@ export function ThreadCommits({ sessionId, folder, revision, visible, row }: Pro
       </span>
       <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} />
     </button>
-    {open && <div className="mx-2 mb-1 max-h-80 overflow-y-auto scrollbar-jarvis">
-      <div className="flex items-center justify-between pl-1 text-xs text-muted-foreground">
-        {t(key(failed ? "history_error" : !history ? "loading" : history.length ? "recent" : "empty"))}
-        <button type="button" aria-label={t(key("refresh"))} className="rounded p-1.5 hover:bg-secondary" onClick={() => reload(refresh + 1)}>
-          <RefreshCw className="size-3.5" />
-        </button>
-      </div>
-      {!failed && history?.slice(0, limit).map(commit => <div key={commit.id} className="ml-2 border-l border-border pl-1">
-        <button type="button" aria-expanded={selected === commit.id} title={commit.subject}
-          className="relative block w-full rounded-md px-2 py-1.5 text-left hover:bg-secondary"
-          onClick={() => select(selected === commit.id ? "" : commit.id)}>
-          <span className="absolute -left-2 top-3 size-[7px] rounded-full border border-accent bg-background" />
-          <span className="block truncate text-sm">{commit.subject}</span>
-          <span className="flex gap-2 text-xs text-muted-foreground">
-            <code className="text-accent">{commit.id.slice(0, 7)}</code>
-            <span className="flex-1 truncate">{commit.author}</span>
-            <time title={new Date(commit.date * 1000).toLocaleString(locale)}>
-              {new Date(commit.date * 1000).toLocaleDateString(locale, { day: "numeric", month: "short" })}
-            </time>
-          </span>
-        </button>
-        {selected === commit.id && <div className={inset}>
-          {detailError ? t(key("history_error")) : details?.id !== selected ? t(key("loading")) : <>
-            <p className="whitespace-pre-wrap break-words">{details.message}</p>
-            <p>{details.stat}</p>
-            {details.files.map(file => <button key={file.path} type="button" title={file.path}
-              className="flex gap-2 text-left hover:text-foreground" onClick={() => setDiff({
-                title: file.path + " (" + selected.slice(0, 7) + ")", path: file.path,
-                load: () => scmApi.commitFile(id, selected, file.path, file.original),
-              })}><code className="shrink-0">{file.letter}</code>
-              <span className="min-w-0">
-                <span className="block truncate text-foreground">{file.path.split("/").pop()}</span>
-                {file.path.includes("/") && <span className="block truncate" dir="rtl">
-                  <bdi dir="ltr">{file.path.slice(0, file.path.lastIndexOf("/"))}</bdi>
-                </span>}
-              </span></button>)}
-          </>}
-        </div>}
-      </div>)}
-      {!failed && history && limit < history.length && <button type="button" className={row}
-        onClick={() => setLimit(limit + 15)}>{t(key("older"))}</button>}
-    </div>}
-    {diff && <DiffDialog source={diff} onClose={() => setDiff(undefined)} />}
+    {open && visible && <CommitReview workspace={id} history={history} failed={failed}
+      refresh={() => reload(n => n + 1)} close={() => setOpen(false)} />}
   </>;
 }
 

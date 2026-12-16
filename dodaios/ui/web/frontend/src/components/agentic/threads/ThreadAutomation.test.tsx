@@ -17,6 +17,9 @@ it("reads only the active thread and opens the selected commit", async () => {
   const read = vi.spyOn(scmApi, "threadCommits").mockResolvedValue([commit]);
   const graph = vi.spyOn(scmApi, "graph");
   const count = vi.spyOn(scmApi, "commitCount");
+  const patch = vi.spyOn(scmApi, "commitFile").mockResolvedValue({
+    path: "test.py", original_path: "test.py", before: "old line\n", after: "new line\n", binary: false,
+  });
   const details = vi.spyOn(scmApi, "commit").mockResolvedValue({
     ...commit, committer: "A", committer_date: 1, message: "Fix tests", stat: "",
     files: [{ path: "test.py", original: "", letter: "M" }],
@@ -29,7 +32,12 @@ it("reads only the active thread and opens the selected commit", async () => {
   fireEvent.click(await screen.findByText("Fix tests"));
   expect(graph).not.toHaveBeenCalled();
   expect(count).not.toHaveBeenCalled();
-  expect(await screen.findByText("test.py")).toBeTruthy();
+  expect(await screen.findByText("old line")).toBeTruthy();
+  expect(screen.getByText("new line")).toBeTruthy();
+  expect(patch).toHaveBeenCalledWith(folderViewId("/checkout"), id, "test.py", "");
+  fireEvent.change(screen.getByPlaceholderText("Filter changed files"), { target: { value: "absent" } });
+  expect(screen.getByText("No matching files")).toBeTruthy();
+  expect(screen.queryByText("old line")).toBeNull();
   expect(details).toHaveBeenCalledWith(folderViewId("/checkout"), id);
 });
 
@@ -46,11 +54,10 @@ it("refreshes the collapsed count and distinguishes an empty history from a miss
   rerender(view(2));
   expect(await screen.findByText("12")).toBeTruthy();
   fireEvent.click(screen.getByTestId("overview-commits"));
-  expect(screen.queryByText("Step 5")).toBeNull();
-  fireEvent.click(screen.getByText(/older/i));
+  expect(screen.getByText("Step 5")).toBeTruthy();
   expect(screen.getByText("Step 11")).toBeTruthy();
   fireEvent.focus(window);
-  await waitFor(() => expect(screen.queryByText("12")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Step 5")).toBeNull());
   expect(screen.queryByText("0")).toBeNull();
 });
 
