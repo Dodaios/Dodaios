@@ -192,13 +192,19 @@ def test_native_meter_outlasts_owner_stall_without_reopening_on_late_start(
     clock = SimpleNamespace(monotonic=lambda: 1.0)
     monkeypatch.setattr(shortcut_feedback, "time", clock)
     bar.note_shortcut(start, 1)
+    host.dispatch(bar, {"op": "show", "mode": "idle"})
+    assert shortcut_feedback.frame(bar, "idle", lambda: None)[0] == "connect"
     for second in range(1, 7):
         clock.monotonic = lambda t=second: t
         host.dispatch(bar, {"op": "set_level", "level": 0.8, "dictation_at": 1})
         assert shortcut_feedback.frame(bar, "idle", lambda: None)[0] == "speak"
     bar.note_shortcut(stop, 6)
     clock.monotonic = lambda: 8.0
-    bar.show("dictate")
+    # The preceding paste's deferred stand-down runs as the owner loop wakes,
+    # just before the queued start and stop of this recording reach the host.
+    host.dispatch(bar, {"op": "show", "mode": "idle"})
+    assert shortcut_feedback.frame(bar, "idle", lambda: None)[0] == "think"
+    host.dispatch(bar, {"op": "show", "mode": "dictate"})
     assert bar._mode == "dictate_transcribing"
     host.dispatch(bar, {"op": "set_level", "level": 1.0, "dictation_at": 1})
     # A previous tick computed "speak" before the arriving mode cleared its hint.

@@ -100,6 +100,20 @@ def level(surface: Any, observed: float, value: float) -> None:
     surface._shortcut = ShortcutHint(pending.edge, observed, "speak", time.monotonic())
 
 
+def resolve_show(surface: Any, mode: str) -> str | None:
+    """Reconcile a queued mode with a newer gesture already visible on the bar."""
+    pulse = surface._shortcut
+    if pulse is None or not pulse.edge.startswith("dictate") or pulse.expired():
+        return mode
+    # A previous result's dwell timer can fire before this press reaches the
+    # owner loop. Repeating idle would erase the hint or hide a temporary bar.
+    if mode == "idle" and surface._mode == "idle":
+        return None
+    if mode == "dictate" and pulse.look == "think":
+        return "dictate_transcribing"
+    return mode
+
+
 def frame(surface: Any, look: str, hide: Callable[[], None]) -> tuple[str, str]:
     """A hint has no control or capture authority. A real mode update supersedes it."""
     pulse = surface._shortcut
