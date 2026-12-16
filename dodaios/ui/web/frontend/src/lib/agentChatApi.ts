@@ -1,6 +1,4 @@
-// Thin client for the agent-chat REST + WebSocket API
-// (dodaios/ui/web/agent_chat_routes.py). Shapes mirror dodaios/agent_chat/*
-// one-to-one; nothing here decides behaviour.
+// Thin REST and WebSocket client mirroring the agent chat routes and types.
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";

@@ -75,6 +75,8 @@ from dodaios.agentic_ide import (
     github_link,
     github_pulls,
     github_status,
+    pane_changes,
+    scm,
 )
 from dodaios.agentic_ide.git_ops import GitError, PrepareMode
 from dodaios.agentic_ide.session import Session, account_home, get_registry
@@ -524,6 +526,21 @@ def _thread_and_agent(request: Request, session_id: str) -> tuple[Any, str, str]
     folder = allowed_thread_folder(session.cwd) if session.cwd else None
     row = provider_row(session.provider)
     return session, str(folder or ""), row.agent if row is not None else ""
+
+
+@router.get("/thread-commits", summary="Commits created by this coding thread")
+def thread_commits(request: Request, session_id: str = Query(..., min_length=1)) -> list[dict]:
+    from dodaios.ui.web.agent_chat_routes import _service
+
+    session, folder, _agent = _thread_and_agent(request, session_id)
+    if not folder:
+        raise HTTPException(status_code=404, detail="Thread folder unavailable.")
+    events = _service(request).store.commit_events(session.session_id)
+    ids = pane_changes.confirmed_commit_ids(events)
+    try:
+        return [asdict(commit) for commit in scm.thread_commits(folder, ids)]
+    except GitError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)

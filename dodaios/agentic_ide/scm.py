@@ -671,7 +671,12 @@ def push(
     upstream = _upstream(root)
     if reviewed_branch:
         # Send just the reviewed ref. A configured push refspec could otherwise send more.
-        if branch != reviewed_branch or not remote or remote not in remotes or remote.startswith("-"):
+        if (
+            branch != reviewed_branch
+            or not remote
+            or remote not in remotes
+            or remote.startswith("-")
+        ):
             raise GitError("Review the branch and destination again.", code="changed")
         ref = f"refs/heads/{branch}"
         options = [] if upstream else ["--set-upstream"]
@@ -1028,6 +1033,30 @@ def _parse_log(text: str) -> list[GraphCommit]:
 
 
 _LOG_FORMAT = f"--format=%H{_UNIT}%P{_UNIT}%an{_UNIT}%ae{_UNIT}%at{_UNIT}%D{_UNIT}%s{_RECORD}"
+
+
+def thread_commits(folder: str | Path, ids: set[str]) -> list[GraphCommit]:
+    """Resolve abbreviated ids across worktrees without walking any branch."""
+    if not ids:
+        return []
+    root = repository_root(folder)
+    objects = _ok(
+        ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        root,
+        stdin="\n".join(sorted(ids)) + "\n",
+        what="resolve thread commits",
+    )
+    # Missing, ambiguous and non-commit objects must never default to HEAD.
+    shas = {line.split()[0] for line in objects.splitlines() if line.endswith(" commit")}
+    if not shas:
+        return []
+    text = _ok(
+        ["log", "--no-walk", "--no-decorate", _LOG_FORMAT, "--stdin"],
+        root,
+        stdin="\n".join(sorted(shas)) + "\n",
+        what="read thread commits",
+    )
+    return _parse_log(text)
 
 
 def commit_count(folder: str | Path) -> int:

@@ -1700,6 +1700,20 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
             )
         return out
 
+    def commit_events(self, session_id: str) -> list[dict[str, Any]]:
+        """Read possible Git summaries without decoding the entire thread on each refresh."""
+        with self._history.read() as conn:
+            floor = session_reader.cleared_seq(conn, session_id) - 1
+            rows = conn.execute(
+                "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
+                "WHERE session_id = ? AND seq > ? AND ("
+                "(kind = 'tool_call' AND (payload LIKE '%commit%' OR payload LIKE '%agent_land%')) "
+                "OR (kind = 'tool_result' AND instr(payload, '[') AND instr(payload, ']'))) "
+                "ORDER BY seq ASC",
+                (session_id, floor),
+            ).fetchall()
+        return self._decode_event_rows(rows)
+
     def list_events_of(
         self, session_id: str, kinds: Sequence[str], *, after_seq: int = 0
     ) -> list[dict[str, Any]]:

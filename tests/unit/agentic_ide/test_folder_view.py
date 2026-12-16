@@ -101,7 +101,55 @@ def test_changes_search_and_the_editor_read_the_thread_project(
     assert status.status_code == 200
 
 
-def test_commit_count_follows_head_beyond_the_first_history_page(client: TestClient, project: Path) -> None:
+def test_thread_commits_exclude_other_work_and_follow_worktrees(
+    client: TestClient, project: Path, tmp_path: Path
+) -> None:
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.agent_chat.store import AgentChatStore
+
+    store = AgentChatStore(tmp_path / "chat.sqlite")
+    client.app.state.agent_chat = AgentChatService(store, default_cwd=lambda: str(project))
+    session = store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(project),
+        permission_mode="default",
+        surface="agent",
+    )
+    url = "/api/agentic-ide/git/thread-commits"
+    params = {"session_id": session.session_id}
+    assert client.get(url, params={"session_id": "missing"}).status_code == 404
+    assert client.get(url, params=params).json() == []
+    other = tmp_path / "worktree"
+    _git(["worktree", "add", "-b", "topic", str(other)], project)
+    _git(["commit", "--allow-empty", "-m", "Shared subject"], other)
+    sha = (project / ".git/refs/heads/topic").read_text().strip()
+    _git(["commit", "--allow-empty", "-m", "Shared subject"], project)
+    for call_id, command, output in (
+        ("a", "git log", "[main 1234567] Other"),
+        ("b", "git commit -m 'Shared subject'", f"[topic {sha[:9]}] Shared subject"),
+        ("c", "git commit", f"[topic {sha}] Shared subject"),
+        ("d", "git commit", "[topic deadbeef12345678] Missing"),
+    ):
+        for kind, data in (
+            ("tool_call", {"name": "exec_command", "input": {"cmd": command}}),
+            ("tool_result", {"output": output}),
+        ):
+            store.append_event(
+                session.session_id,
+                {
+                    "kind": kind,
+                    "ts_ms": session.created_ms,
+                    "payload": {"call_id": call_id, **data},
+                },
+            )
+    assert [row["id"] for row in client.get(url, params=params).json()] == [sha]
+
+
+def test_commit_count_follows_head_beyond_the_first_history_page(
+    client: TestClient, project: Path
+) -> None:
     params = {"workspace_id": folder_view.view_id(project)}
     url = "/api/agentic-ide/git/scm/commit-count"
     assert client.get(url, params=params).json() == {"count": 1}
@@ -133,7 +181,12 @@ def test_a_view_of_an_unconnected_folder_is_not_found(client: TestClient, tmp_pa
     view = folder_view.view_id(other)
 
     assert client.get(f"/api/agentic-ide/workspaces/{view}/files").status_code == 404
-    assert client.get("/api/agentic-ide/git/scm/commit-count", params={"workspace_id": view}).status_code == 404
+    assert (
+        client.get(
+            "/api/agentic-ide/git/scm/commit-count", params={"workspace_id": view}
+        ).status_code
+        == 404
+    )
     assert (
         client.get("/api/agentic-ide/git/scm/status", params={"workspace_id": view}).status_code
         == 404
