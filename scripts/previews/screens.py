@@ -110,16 +110,13 @@ def capture(repo: Path, key: str, job: dict, section: str) -> None:
                 from scripts.previews.center import URL
 
                 page.goto(URL + "/#" + key, wait_until="domcontentloaded")
-                card = page.locator("article.focus")
-                card.wait_for()
-                if card.locator("summary").count():
-                    card.locator("summary").click()
+                card = page.locator("#detail")
+                card.locator("h2").wait_for()
                 for image in card.locator("img").all():
                     image.scroll_into_view_if_needed()
                     image.evaluate("el => el.decode()")
                 path = directory / "review-center.png"
-                region = page.locator("main") if page.locator("article").count() == 1 else card
-                region.screenshot(path=str(path), animations="disabled")
+                page.screenshot(path=str(path), animations="disabled")
                 print(path)
                 return
             page.goto(job["url"].split("?")[0] + "?view=" + section, wait_until="domcontentloaded")

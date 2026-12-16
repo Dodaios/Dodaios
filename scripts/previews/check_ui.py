@@ -15,7 +15,7 @@ def check(output: Path, head: str, language: str) -> None:
 
     output.mkdir(parents=True, exist_ok=True)
     labels = json.loads((ASSETS / "locales/reviews.json").read_text(encoding="utf-8"))[language]
-    calls = []
+    calls, syncs = [], []
     key = f"42-{head}"
     row = dict(
         number=42,
@@ -34,7 +34,9 @@ def check(output: Path, head: str, language: str) -> None:
         if path == "/state":
             request.fulfill(json=snapshot)
         elif path == "/user":
-            calls.append(request.request.post_data_json)
+            call = request.request.post_data_json
+            # Opening the page only asks the service to follow GitHub and name the agent.
+            (syncs if call["action"] in ("sync", "who") else calls).append(call)
             request.fulfill(json={})
         elif path in {"/", "/review.js", "/review.css", "/locales.json"}:
             name = {"/": "review.html", "/locales.json": "locales/reviews.json"}.get(path, path[1:])
@@ -48,8 +50,8 @@ def check(output: Path, head: str, language: str) -> None:
             page = browser.new_page(locale=language, viewport={"width": 1220, "height": 630})
             page.route("**/*", route)
             page.goto(URL + "/#" + key)
-            page.locator("article.focus").wait_for()
-            assert not calls
+            page.locator("#detail h2").wait_for()
+            assert not calls and syncs
             page.screenshot(path=str(output / "choices.png"))
             page.get_by_role("button", name=labels["feedback"], exact=True).click()
             page.locator("#notes").fill(labels["feedback"])
@@ -64,9 +66,14 @@ def check(output: Path, head: str, language: str) -> None:
                 assert len(calls) == index
                 assert calls[-1] == {"action": "test", "keys": [key], "mode": mode}
                 page.reload()
-                page.locator("article.focus").wait_for()
-            assert len(calls) == 2
-            print("PASS: no implicit preview, feedback cancellation and explicit mode selection")
+                page.locator("#detail h2").wait_for()
+            with page.expect_response(URL + "/user"):
+                page.get_by_role("button", name=labels["merge"], exact=True).click()
+            assert calls[2:] == [{"action": "merge", "key": key, "body": head}]
+            print(
+                "PASS: no implicit preview, feedback cancellation, explicit mode selection "
+                "and one merge request for the shown commit"
+            )
         finally:
             browser.close()
 
