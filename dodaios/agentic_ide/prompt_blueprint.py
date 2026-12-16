@@ -72,7 +72,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from dodaios.core.agent_brief import FIELD_TERMS
+from dodaios.core.agent_brief import CHANGE_EVIDENCE, FIELD_TERMS
 
 from . import conversation as conversation_module
 from .task_kind import (
@@ -110,7 +110,8 @@ repository defines)."""
 # checks its own work and ships it; the person's wishes can ask for less.
 _KIND_RULES: dict[str, str] = {
     KIND_IMPLEMENT: (
-        "Kind: implementation. Unless the person's wishes say otherwise, the change ends "
+        f"Kind: implementation. {CHANGE_EVIDENCE} "
+        "Unless the person's wishes say otherwise, the change ends "
         "shipped: `## Done when` closes with the agent's own review and, with tests and CI "
         "green, commit, push and merge the way the repository lands work. No git limits "
         "the user did not ask for."
