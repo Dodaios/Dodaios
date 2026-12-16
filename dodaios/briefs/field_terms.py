@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.briefs.terms import STOP_WORDS
+from dodaios.core.agent_brief import FIELD_TERMS
 
 __all__ = [
     "LANGUAGES",
@@ -101,12 +102,7 @@ _MAX_BRIEF_CHARS: Final[int] = 40_000
 
 #: How a writer that is a model is told to use the reading, and to go beyond it.
 WRITER_RULE: Final[str] = (
-    "Name the field of work the request belongs to (video editing, audio, accounting, "
-    "databases, ...) and, where the person described something in everyday words, name it "
-    "by the precise term of that field as well (\"keyframe interpolation\" for \"the "
-    "animation jumps between the points\", \"race condition\" for \"sometimes the second "
-    "save wins\"). Use a term only when it surely names what they meant, keep their own "
-    "words next to it, and prefer the name the code uses where the repository has one."
+    "Name the field of work the request belongs to. " + FIELD_TERMS
 )
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
