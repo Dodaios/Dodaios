@@ -21,9 +21,11 @@ class ShortcutHint:
     edge: str
     observed: float
     look: str
+    last_frame: float = 0.0
 
     def expired(self) -> bool:
-        return not 0 <= time.monotonic() - self.observed < _HINT_S
+        age = time.monotonic() - (self.last_frame or self.observed)
+        return not 0 <= age < (10.0 if self.look == "think" and self.edge != "hangup" else _HINT_S)
 
     def report(self) -> None:
         log.info(
@@ -61,10 +63,11 @@ def notify(
     pulse = hint(surface._mode, edge, observed)
     pending = surface._shortcut
     if (
-        edge == "dictate_release"
+        edge in {"dictate_release", "dictate", "dictate_toggle"}
         and surface._mode == "idle"
         and pending is not None
-        and pending.edge == "dictate_press"
+        and pending.edge in {"dictate_press", "dictate", "dictate_toggle"}
+        and pending.look != "think"
         and not pending.expired()
     ):
         # Both edges can precede the backend's first reply.
@@ -75,11 +78,26 @@ def notify(
 
     def reveal() -> None:
         pulse.report()
-        if surface._shortcut is pulse and not getattr(surface, "_chat_expanded", False):
-            if not pulse.expired():
+        # A first level can reach the host before the Tk reveal runs.
+        current = surface._shortcut
+        if current and current.observed == pulse.observed and current.edge == pulse.edge:
+            if not current.expired() and not getattr(surface, "_chat_expanded", False):
                 show()
 
     enqueue(reveal)
+
+
+def level(surface: Any, observed: float, value: float) -> None:
+    """Only a measured frame of this press can replace a pending connect hint."""
+    pending = getattr(surface, "_shortcut", None)
+    if pending is None:
+        if surface._mode == "dictate":
+            surface.set_level(value)
+        return
+    if pending.observed != observed or pending.look == "think" or pending.expired():
+        return
+    surface.set_level(value)
+    surface._shortcut = ShortcutHint(pending.edge, observed, "speak", time.monotonic())
 
 
 def frame(surface: Any, look: str, hide: Callable[[], None]) -> tuple[str, str]:

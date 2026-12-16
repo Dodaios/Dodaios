@@ -518,7 +518,10 @@ class JarvisBarOverlay:
     def show(self, mode: str = "listen") -> None:
         if mode not in renderer.MODES:
             return
-        self._shortcut = None
+        # A queued start may be older than a release already shown by the host.
+        pulse = self._shortcut
+        if not (mode == "dictate" and pulse and pulse.look == "think" and pulse.edge != "hangup"):
+            self._shortcut = None
         self._timeline().note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
         if self._root is None:

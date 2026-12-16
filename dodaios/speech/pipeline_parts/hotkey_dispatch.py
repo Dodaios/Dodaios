@@ -43,7 +43,10 @@ class HotkeyDispatchMixin(_HostBase):
             except Exception:  # noqa: BLE001 — contained on purpose, logged in full
                 _pl.log.exception("Hotkey %r handler failed; the edge was dropped.", event_name)
             finally:
-                # A subsequent button press must never inherit a shortcut.
+                # A refused gesture must not keep measuring the wake stream.
+                tap = getattr(self, "_shortcut_capture", None)
+                if tap is not None and not self.dictation_active():
+                    tap.reject(self._dictation_edge_ns)
                 self._dictation_edge_ns = 0
 
     def _dispatch_hotkey_event(self, event_name: str) -> None:

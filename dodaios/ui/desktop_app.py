@@ -2414,7 +2414,6 @@ class DesktopApp:
         return True
 
     def _voice_shortcut_feedback(self, edge: str, observed: float) -> None:
-        """Forward a visual hint to the current native bar from the input thread."""
         notify = getattr(self._orb, "note_shortcut", None)
         if callable(notify):
             notify(edge, observed)
@@ -3261,6 +3260,7 @@ class DesktopApp:
             except Exception:  # noqa: BLE001, S110 - best-effort, never block voice boot
                 pass
             pipeline.hotkey_feedback = self._voice_shortcut_feedback
+            pipeline.hotkey_meter = getattr(self._orb, "note_dictation_level", None)
             self._pipeline_task = loop.create_task(pipeline.run(), name="speech-pipeline")
             from loguru import logger
 

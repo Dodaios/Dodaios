@@ -34,6 +34,7 @@ class BootWarmupMixin(_HostBase):
     # ------------------------------------------------------------------
 
     hotkey_feedback: Callable[[str, float], None] | None = None
+    hotkey_meter: Callable[[float, float], None] | None = None
 
     async def run(self) -> None:
         # Capture the loop that owns ``_call_event`` / ``_hangup_event`` before

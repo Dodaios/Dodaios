@@ -837,7 +837,7 @@ class HotkeyTrigger:
                 # normal queue still owns capture, permissions and cancellation.
                 if self.edge_feedback is not None:
                     try:
-                        self.edge_feedback(event_name, observed)
+                        self.edge_feedback(edge, observed)
                     except Exception:  # noqa: BLE001  # broad-except: keep the OS poller alive
                         log.debug("Hotkey visual feedback unavailable", exc_info=True)
                 loop.call_soon_threadsafe(self._push_nowait, edge, observed)
