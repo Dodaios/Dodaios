@@ -3,7 +3,7 @@
     "commits": "提交记录",
     "history_error": "历史记录不可用",
     "loading": "正在加载…",
-    "recent": "当前分支",
+    "recent": "本次会话",
     "empty": "暂无提交",
     "refresh": "刷新",
     "older": "更早的提交",

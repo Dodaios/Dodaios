@@ -15,15 +15,13 @@ const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5
 const inset = "mx-2 mb-1.5 flex flex-col gap-2 rounded-lg border border-border p-2 text-xs text-muted-foreground";
 type Props = { visible: boolean; row: string };
 
-export function ThreadCommits({ folder, revision, visible, row }: Props & { folder: string; revision: number }) {
+export function ThreadCommits({ sessionId, folder, revision, visible, row }: Props & { sessionId: string; folder: string; revision: number }) {
   const ready = useLocaleChunk("thread_overview");
   const t = useT();
   const locale = useUiLanguage();
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(5);
-  const [total, setTotal] = useState<number>();
   const [history, setHistory] = useState<GraphCommit[]>();
-  const [more, setMore] = useState(false);
   const [selected, select] = useState("");
   const [details, setDetails] = useState<CommitDetails>();
   const [diff, setDiff] = useState<DiffSource>();
@@ -44,27 +42,18 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
     if (!visible || !id) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void scmApi.commitCount(id, signal).then(({ count }) => {
-      if (!signal.aborted) setTotal(count);
+    fail(false);
+    void scmApi.threadCommits(sessionId, signal).then(commits => {
+      if (signal.aborted) return;
+      setHistory(commits);
+      select(current => commits.some(commit => commit.id === current) ? current : "");
     }).catch(() => {
-      // A folder outside Git or a server without this route has no reliable count.
-      if (!signal.aborted) setTotal(undefined);
+      if (signal.aborted) return;
+      setHistory(undefined);
+      fail(true);
     });
     return () => controller.abort();
-  }, [visible, id, revision, refresh]);
-
-  useEffect(() => {
-    if (!visible || !open || !id) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    fail(false);
-    scmApi.graph(id, "current", 0, limit, signal).then(page => {
-      if (signal.aborted) return;
-      setHistory(page.commits);
-      setMore(page.more);
-    }).catch(() => { if (!signal.aborted) fail(true); });
-    return () => controller.abort();
-  }, [visible, open, id, revision, refresh, limit]);
+  }, [visible, id, sessionId, revision, refresh]);
 
   useEffect(() => {
     if (!selected) return;
@@ -83,7 +72,7 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
       <GitCommitHorizontal className="size-4 text-muted-foreground" />
       {t(key("commits"))}
       <span className="ml-auto truncate text-xs tabular-nums text-muted-foreground" title={t(key("recent"))}>
-        {total?.toLocaleString(locale)}
+        {history?.length.toLocaleString(locale)}
       </span>
       <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} />
     </button>
@@ -94,7 +83,7 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
           <RefreshCw className="size-3.5" />
         </button>
       </div>
-      {!failed && history?.map(commit => <div key={commit.id} className="ml-2 border-l border-border pl-1">
+      {!failed && history?.slice(0, limit).map(commit => <div key={commit.id} className="ml-2 border-l border-border pl-1">
         <button type="button" aria-expanded={selected === commit.id} title={commit.subject}
           className="relative block w-full rounded-md px-2 py-1.5 text-left hover:bg-secondary"
           onClick={() => select(selected === commit.id ? "" : commit.id)}>
@@ -126,8 +115,8 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
           </>}
         </div>}
       </div>)}
-      {!failed && more && limit < 100 && <button type="button" className={row}
-        onClick={() => setLimit(Math.min(limit + 15, 100))}>{t(key("older"))}</button>}
+      {!failed && history && limit < history.length && <button type="button" className={row}
+        onClick={() => setLimit(limit + 15)}>{t(key("older"))}</button>}
     </div>}
     {diff && <DiffDialog source={diff} onClose={() => setDiff(undefined)} />}
   </>;

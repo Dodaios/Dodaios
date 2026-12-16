@@ -336,7 +336,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
         onBranchSwitched={() => setBranchSwitchTick((n) => n + 1)}
       />
 
-      <ThreadCommits key={"commits:" + folder} folder={folder} revision={updatedMs + branchSwitchTick} visible={onScreen} row={ROW} />
+      <ThreadCommits key={JSON.stringify([sessionId, folder])} sessionId={sessionId} folder={folder} revision={updatedMs + branchSwitchTick} visible={onScreen} row={ROW} />
       <ThreadLoop key={"loop:" + sessionId} sessionId={sessionId} visible={onScreen} row={ROW} />
 
       {tasks.length > 0 && <section aria-label={t("ide_threads.overview.background_tasks")} data-testid="thread-overview-tasks">

@@ -3,7 +3,7 @@
     "commits": "Commits",
     "history_error": "History unavailable",
     "loading": "Loading…",
-    "recent": "Current branch",
+    "recent": "This session",
     "empty": "No commits yet",
     "refresh": "Refresh",
     "older": "Older commits",
