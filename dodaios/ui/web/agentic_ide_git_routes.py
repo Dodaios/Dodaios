@@ -528,15 +528,48 @@ def _thread_and_agent(request: Request, session_id: str) -> tuple[Any, str, str]
     return session, str(folder or ""), row.agent if row is not None else ""
 
 
-@router.get("/thread-commits", summary="Commits created by this coding thread")
-def thread_commits(request: Request, session_id: str = Query(..., min_length=1)) -> list[dict]:
+@router.get("/thread-commits", summary="Commits created by this coding thread and its agents")
+async def thread_commits(
+    request: Request, session_id: str = Query(..., min_length=1)
+) -> list[dict]:
     from dodaios.ui.web.agent_chat_routes import _service
 
-    session, folder, _agent = _thread_and_agent(request, session_id)
+    session, folder, _agent = await _off_loop(lambda: _thread_and_agent(request, session_id))
     if not folder:
         raise HTTPException(status_code=404, detail="Thread folder unavailable.")
-    events = _service(request).store.commit_events(session.session_id)
+    store = _service(request).store
+    seq = await _off_loop(lambda: store.last_seq(session_id))
+    return await _status_cache(request).get(
+        ("thread-commits", session_id, folder, session.vendor_session, session.account_id, seq),
+        lambda: _off_loop(lambda: _read_thread_commits(session, folder, store)),
+    )
+
+
+def _read_thread_commits(session: Any, folder: str, store: Any) -> list[dict]:
+    from dodaios.agent_chat.service import resolve_runner
+    from dodaios.agent_chat.subagent_transcripts import discover_subagents
+
+    events = store.commit_events(session.session_id)
+    if session.forked_from:
+        # Forks copy earlier tool calls with the original event timestamps.
+        events = [event for event in events if event["ts_ms"] >= session.created_ms]
     ids = pane_changes.confirmed_commit_ids(events)
+    if session.vendor_session:
+        runner = resolve_runner(
+            session.provider,
+            surface=session.surface,
+            runtime=session.runtime,
+            account_id=session.account_id or "",
+        )
+        # Inline agents are already in the store. Separate transcripts have
+        # independent call ids, so never pair calls and results across them.
+        for child in discover_subagents(
+            runner,
+            session.vendor_session,
+            since_ms=session.created_ms,
+            account_id=session.account_id or None,
+        ):
+            ids.update(pane_changes.confirmed_commit_ids(child.events))
     try:
         return [asdict(commit) for commit in scm.thread_commits(folder, ids)]
     except GitError as exc:

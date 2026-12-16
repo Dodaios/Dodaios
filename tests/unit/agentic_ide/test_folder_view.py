@@ -147,6 +147,111 @@ def test_thread_commits_exclude_other_work_and_follow_worktrees(
     assert [row["id"] for row in client.get(url, params=params).json()] == [sha]
 
 
+def test_thread_commits_include_only_own_descendants(
+    client: TestClient, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from dodaios.agent_chat import subagent_transcripts, thread_sessions
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.agent_chat.store import AgentChatStore
+    from tests.unit.agent_chat.test_subagent_transcripts import (
+        CHILD,
+        GRANDCHILD,
+        OTHER,
+        PARENT,
+        _item,
+        _meta,
+        _write,
+    )
+
+    store = AgentChatStore(tmp_path / "chat.sqlite")
+    svc = AgentChatService(store, default_cwd=lambda: str(project))
+    client.app.state.agent_chat = svc
+    session = svc.create_session(provider="openai-codex", cwd=str(project), surface="agent")
+    store.update_session(session.session_id, vendor_session=PARENT)
+    monkeypatch.setattr(subagent_transcripts, "codex_homes", lambda account_id=None: [tmp_path])
+
+    def make_commit(name: str) -> str:
+        _git(["checkout", "-q", "-b", name], project)
+        _git(["commit", "--allow-empty", "-q", "-m", "Shared subject"], project)
+        return (project / ".git/refs/heads" / name).read_text().strip()
+
+    own, inline, child, nested, foreign = (
+        make_commit(name) for name in ("own", "inline", "child", "nested", "foreign")
+    )
+
+    def call(index: int, ref: str) -> list[dict]:
+        return [
+            _item(
+                index,
+                {
+                    "type": "function_call",
+                    "name": "exec_command",
+                    "arguments": json.dumps({"cmd": "git commit"}),
+                    "call_id": str(index),
+                },
+            ),
+            _item(
+                index + 1,
+                {
+                    "type": "function_call_output",
+                    "call_id": str(index),
+                    "output": f"[topic {ref[:10]}] Shared subject",
+                },
+            ),
+        ]
+
+    for thread, parent, sha in (
+        (CHILD, PARENT, child),
+        (GRANDCHILD, CHILD, nested),
+        (OTHER, "unrelated", foreign),
+    ):
+        _write(
+            tmp_path,
+            thread,
+            [
+                _meta(thread, parent, start=3, path="/root/task"),
+                *call(1, foreign),
+                *call(3, sha),
+            ],
+        )
+
+    def commits(session_id: str = session.session_id) -> set[str]:
+        response = client.get(
+            "/api/agentic-ide/git/thread-commits", params={"session_id": session_id}
+        )
+        assert response.status_code == 200
+        return {row["id"] for row in response.json()}
+
+    assert commits() == {child, nested}
+    for agent, sha in (("", own), ("inline", inline), ("duplicate", child)):
+        for kind, data in (
+            ("tool_call", {"name": "RunCommand", "input": {"command": "git commit"}}),
+            ("tool_result", {"output": f"[topic {sha}] Shared subject"}),
+        ):
+            store.append_event(
+                session.session_id,
+                {
+                    "kind": kind,
+                    "ts_ms": session.created_ms,
+                    "payload": {"call_id": "shared", "agent_id": agent, **data},
+                },
+            )
+    assert commits() == {own, inline, child, nested}
+    store.append_event(
+        session.session_id,
+        {
+            "kind": "turn_finished",
+            "ts_ms": session.created_ms,
+            "payload": {"turn_id": "done"},
+        },
+    )
+    fork = thread_sessions.fork_session(svc, session, runner="test")
+    assert store.commit_events(fork.session_id)
+    assert commits(fork.session_id) == set()
+
+
 def test_commit_count_follows_head_beyond_the_first_history_page(
     client: TestClient, project: Path
 ) -> None:
