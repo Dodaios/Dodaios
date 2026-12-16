@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import asyncio
+    from typing import Any
 
 #: How often the watchdog asks the loop to prove it is alive.
 DEFAULT_INTERVAL_S = 5.0
@@ -130,6 +131,10 @@ class EventLoopWatchdog:
         self._heartbeat_due: float | None = None
         self._worst_late = 0.0
         self._sampler: threading.Thread | None = None
+        # The heartbeat chain of the current start(): its pending timer, and a
+        # generation that retires a chain started before the last stop().
+        self._heartbeat_handle: asyncio.TimerHandle | None = None
+        self._generation = 0
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -141,6 +146,12 @@ class EventLoopWatchdog:
         self._stop.clear()
         with self._lock:
             self._last_beat = time.monotonic()
+            # Nothing from an earlier start counts: a heartbeat due before a
+            # stop() would read as a block the length of the pause.
+            self._heartbeat_due = None
+            self._worst_late = 0.0
+            self._generation += 1
+            generation = self._generation
         self._thread = threading.Thread(
             target=self._run,
             name="jarvis-loop-watchdog",
@@ -149,7 +160,7 @@ class EventLoopWatchdog:
         self._thread.start()
         if self._block_s is not None:
             try:
-                self._loop.call_soon_threadsafe(self._heartbeat)
+                self._loop.call_soon_threadsafe(self._heartbeat, generation)
             except RuntimeError:
                 return  # a closed loop has nothing to block
             self._sampler = threading.Thread(
@@ -162,11 +173,32 @@ class EventLoopWatchdog:
     def stop(self, *, timeout: float = 2.0) -> None:
         """Stop watching and wait briefly for the thread to unwind."""
         self._stop.set()
+        with self._lock:
+            # Retires the running heartbeat chain even if start() follows
+            # before its pending timer fires (it would clear _stop again).
+            self._generation += 1
+            handle, self._heartbeat_handle = self._heartbeat_handle, None
+            self._heartbeat_due = None
+            self._worst_late = 0.0
+        if handle is not None:
+            self._cancel_on_loop(handle)
         for thread in (self._thread, self._sampler):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=timeout)
         self._thread = None
         self._sampler = None
+
+    def _cancel_on_loop(self, handle: Any) -> None:
+        """Cancel a loop timer from any thread; a closed loop runs nothing anyway."""
+        if self._loop.is_closed():
+            return
+        if threading.get_ident() == self._loop_thread_id or not self._loop.is_running():
+            handle.cancel()
+            return
+        try:
+            self._loop.call_soon_threadsafe(handle.cancel)
+        except RuntimeError:  # closed meanwhile: the timer will never run
+            return
 
     # ------------------------------------------------------------------
     # Internals
@@ -180,17 +212,20 @@ class EventLoopWatchdog:
         # is usually not the thread the loop ends up running on.
         self._loop_thread_id = threading.get_ident()
 
-    def _heartbeat(self) -> None:
+    def _heartbeat(self, generation: int) -> None:
         """Runs ON the loop every ``BLOCK_HEARTBEAT_S``; notes how late it ran."""
         now = time.monotonic()
         self._loop_thread_id = threading.get_ident()
         with self._lock:
+            if generation != self._generation or self._stop.is_set():
+                return  # a chain from before the last stop()
             due = self._heartbeat_due
             if due is not None:
                 self._worst_late = max(self._worst_late, now - due)
             self._heartbeat_due = now + BLOCK_HEARTBEAT_S
-        if not self._stop.is_set():
-            self._loop.call_later(BLOCK_HEARTBEAT_S, self._heartbeat)
+            self._heartbeat_handle = self._loop.call_later(
+                BLOCK_HEARTBEAT_S, self._heartbeat, generation
+            )
 
     def _sample_blocks(self) -> None:
         """Off the loop: take the stack of a block while it runs, report it after."""
@@ -200,14 +235,26 @@ class EventLoopWatchdog:
         stack: str | None = None
         last_report = float("-inf")
         skipped = 0
+        was_running = True
         while not self._stop.wait(BLOCK_SAMPLE_S):
             now = time.monotonic()
+            running = self._loop.is_running()
+            if not (running and was_running):
+                # Paused (stop / run_until_complete at shutdown), or resumed
+                # since the last sample: the heartbeat is late because the
+                # loop ran nothing, not because a call held it. Start over.
+                with self._lock:
+                    self._heartbeat_due = None
+                    self._worst_late = 0.0
+                stack = None
+                was_running = running
+                continue
             with self._lock:
                 due = self._heartbeat_due
             if due is None:
                 continue  # the heartbeat has not run yet
             if now - due >= threshold / 2:
-                if stack is None and self._loop.is_running():
+                if stack is None:
                     stack = self._loop_stack()
                     with self._lock:
                         self._worst_late = 0.0  # what the resuming beat writes is this block
