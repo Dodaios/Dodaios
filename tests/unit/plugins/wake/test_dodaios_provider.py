@@ -188,6 +188,64 @@ def test_output_reference_never_falls_back_to_input(monkeypatch):
         PlaybackReference()._capture()
 
 
+def test_output_capture_sleeps_between_blocks_unless_behind(monkeypatch):
+    """The capture library polls the device in a tight loop; waiting first keeps it idle."""
+    import sys
+    import time
+    from types import SimpleNamespace
+
+    from dodaios.plugins.wake import playback_reference
+    from dodaios.plugins.wake.playback_reference import PlaybackReference
+
+    reference = PlaybackReference()
+    paces: list[float] = []
+    # Two blocks already waiting (a backlog), then blocks the device still had to fill.
+    delays = iter([0.0, 0.0, 0.005, 0.005])
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def record(self, numframes):
+            delay = next(delays, None)
+            if delay is None:
+                reference._stop.set()
+                delay = 0.0
+            time.sleep(delay)
+            return np.zeros((numframes, 2), dtype=np.float32)
+
+    sizes: list[int] = []
+
+    def recorder(samplerate, channels, blocksize):
+        sizes.append(blocksize)
+        return Stream()
+
+    speaker = SimpleNamespace(id="out")
+    loopback = SimpleNamespace(id="out", isloopback=True, recorder=recorder)
+    monkeypatch.setitem(
+        sys.modules,
+        "soundcard",
+        SimpleNamespace(
+            default_speaker=lambda: speaker,
+            all_microphones=lambda include_loopback: [loopback],
+        ),
+    )
+    stop = reference._stop
+    monkeypatch.setattr(
+        reference, "_stop", SimpleNamespace(is_set=stop.is_set, set=stop.set, wait=paces.append)
+    )
+    reference._last_input = time.monotonic() + 60
+
+    reference._capture()
+
+    assert paces == [playback_reference._PACE, playback_reference._PACE]
+    assert sizes == [playback_reference._BUFFER]
+    assert len(reference._blocks) == 4
+
+
 async def test_loud_playback_during_monitor_startup_does_not_wake(monkeypatch):
     from dodaios.plugins.wake.playback_reference import PlaybackReference
 
