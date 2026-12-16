@@ -48,6 +48,12 @@ python -m pip install -r canopy/requirements.txt
 npm ci --prefix dodaios/ui/web/frontend
 ```
 
+For the Windows x64 release builder using Python 3.11, add
+`-c canopy/requirements-win64.lock` to the Python install command.
+These constraints describe the direct build inputs used for 0.5.5.
+The host verifies both the resulting installer and the active station separately.
+Retain the per-platform notice review alongside the archived game before release.
+
 Set `--engine` to the **Engine** directory containing `Build/Build.version`.
 The driver takes a fresh output directory for each build. Use `--plan` to
 print the exact argument vectors for a target without writing files or
