@@ -298,6 +298,31 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             await self.client.ws_connect(path, **kwargs)
         self.assertEqual(error.exception.status, status)
 
+    async def test_ephemeral_preview_can_identify_but_not_control_the_station(self):
+        for port in (1024, 51443, 65535):
+            origin = f"http://127.0.0.1:{port}"
+            headers = {"Origin": origin}
+            probe = await self.client.get("/join-ready", headers=headers)
+            self.assertEqual(probe.status, 200)
+            self.assertEqual(probe.headers["Access-Control-Allow-Origin"], origin)
+            self.assertNotIn("Access-Control-Allow-Credentials", probe.headers)
+            self.assertEqual(
+                await probe.json(),
+                {"app": "dodaios-canopy", "version": "1.0.0-test", "installed": False},
+            )
+            for path in ("/ready", "/session", "/control", "/", "/screen"):
+                self.assertEqual((await self.client.get(path, headers=headers)).status, 403)
+        for origin in (
+            "", "null", "http://127.0.0.1:1023", "http://127.0.0.1:65536",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:01234", "http://127.0.0.1:5173.evil.invalid",
+            "http://localhost:62011", "https://127.0.0.1:62011", "http://192.168.1.1:58001",
+        ):
+            probe = await self.client.get("/join-ready", headers={"Origin": origin})
+            self.assertEqual(probe.status, 403)
+            self.assertNotIn("Access-Control-Allow-Origin", probe.headers)
+        self.assertFalse(self.renderers)
+
     async def test_ready_is_the_only_cross_origin_data_projection(self):
         for origin in ("http://127.0.0.1:47821", "http://localhost:5173", self.origin):
             response = await self.client.get("/ready", headers={"Origin": origin})
@@ -363,6 +388,26 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get(path, headers=self.headers)
             self.assertEqual(response.status, 404)
             self.assertNotIn("PRIVATE", await response.text())
+
+    async def test_loading_artwork_is_a_single_pinned_local_jpeg(self):
+        portal = self.root / "Portal"
+        art = (Path(__file__).parents[1] / "Portal/redwood.jpg").read_bytes()
+        self.assertTrue(art.startswith(b"\xff\xd8\xff"))
+        self.assertLessEqual(len(art), 1024 * 1024)
+        (portal / "redwood.jpg").write_bytes(art)
+        (portal / "private.jpg").write_bytes(b"private")
+        response = await self.client.get("/redwood.jpg")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.content_type, "image/jpeg")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
+        self.assertIn("img-src 'self'", response.headers["Content-Security-Policy"])
+        self.assertNotIn("Access-Control-Allow-Origin", response.headers)
+        self.assertEqual(await response.read(), art)
+        self.assertEqual((await self.client.get("/private.jpg", headers=self.headers)).status, 404)
+        denied = await self.client.get("/redwood.jpg", headers={"Origin": "https://invalid.example"})
+        self.assertEqual(denied.status, 403)
 
     async def test_session_token_is_required_for_operations_and_sockets(self):
         for headers in (

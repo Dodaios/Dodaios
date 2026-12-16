@@ -7,6 +7,7 @@
     <meta name="theme-color" content="#111511" />
     <title>Canopy · Dodaios</title>
     <link rel="icon" href="data:," />
+    <link rel="preload" as="image" href="/redwood.jpg" fetchpriority="high" />
     <link rel="stylesheet" href="/canopy.css" />
     <script type="module" src="/canopy.js"></script>
   </head>
@@ -116,15 +117,8 @@
           <i data-icon="show"></i>
         </button>
       </div>
-      <section id="entrance" aria-labelledby="name">
-        <div id="engraving" aria-hidden="true">
-          <svg
-            id="growth"
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="-540 -540 1080 1080"
-            preserveAspectRatio="xMidYMid meet"
-          ></svg>
-        </div>
+      <section id="entrance" aria-labelledby="name" class="preparing">
+        <div id="vista" aria-hidden="true"></div>
         <div class="gate-top">
           <div class="lockup"><i data-icon="canopy"></i> DODAIOS</div>
           <div class="gate-actions">
@@ -141,19 +135,13 @@
           </div>
           <h1 id="name">Canopy</h1>
           <p id="subtitle" data-i="intro"></p>
-          <div id="call">
+          <div id="call" hidden>
             <button type="button" class="primary" data-action="start" id="start" disabled>
               <span id="startText"></span><i data-icon="arrow"></i>
             </button>
             <button type="button" id="options" data-action="quality" class="quiet" hidden>
               <i data-icon="display"></i><span></span>
             </button>
-          </div>
-          <div id="loading" hidden>
-            <div class="caption"><span id="step" aria-live="polite"></span><span id="done"></span></div>
-            <div class="track" role="progressbar" aria-labelledby="step">
-              <span id="progress"></span>
-            </div>
           </div>
           <p id="explain" aria-live="polite"></p>
           <div id="quitPanel" role="group" aria-labelledby="quitMessage" hidden>
@@ -191,7 +179,17 @@
             <button type="button" id="quit" data-action="quit" data-i="quit" hidden></button>
           </div>
         </div>
-        <nav id="sites" aria-label="Canopy"></nav>
+        <nav id="sites" aria-label="Canopy" hidden></nav>
+        <div id="loading">
+          <div class="caption">
+            <span class="beacon" aria-hidden="true"></span>
+            <span id="step" role="status"></span>
+            <span id="done"></span>
+          </div>
+          <div class="track busy" role="progressbar" aria-labelledby="step">
+            <span id="progress"></span>
+          </div>
+        </div>
         <div id="stamp"></div>
       </section>
       <div id="transfer" hidden>

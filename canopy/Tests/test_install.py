@@ -13,8 +13,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from station import installer
-from station.installer import EXECUTABLES, InstallError, Installer, check_member
+from station import PAGES, installer
+from station.installer import EXECUTABLES, Installer, InstallError, check_member
 from station.setup_copy import launcher_lease, verified_setup
 from Tests.test_native_runtime import make_cook
 from Tools.bundle import (
@@ -166,7 +166,7 @@ class InstallTests(unittest.TestCase):
         for name in (
             "station/server.py",
             "station/installer.py",
-            "Portal/index.html",
+            *("Portal/" + page for page in PAGES),
             "station/data-path.txt",
         ):
             target = source / name
@@ -176,6 +176,17 @@ class InstallTests(unittest.TestCase):
                 target.write_bytes(Path(installer.__file__).read_bytes())
             else:
                 target.write_bytes(b"fixture")
+        extra = source / "Portal/extra.jpg"
+        extra.write_bytes(b"private")
+        with self.assertRaisesRegex(ValueError, "Unexpected player resource"):
+            build(
+                out=self.work / "unlisted",
+                project=source,
+                portable=True,
+                reuse_package=self.package,
+            )
+        self.assertFalse((self.work / "unlisted").exists())
+        extra.unlink()
         portable = build(
             out=self.work / "portable",
             project=source,
@@ -183,6 +194,7 @@ class InstallTests(unittest.TestCase):
             reuse_package=self.package,
         )
         self.assertFalse((portable / "Station/station/data-path.txt").exists())
+        self.assertEqual((portable / "Station/Portal/redwood.jpg").read_bytes(), b"fixture")
         self.assertEqual(sha256(portable / "Station/Canopy.zip"), self.meta["sha256"])
         self.assertEqual(Installer(portable).version, self.meta["version"])
         self.package.write_bytes(b"changed")
@@ -366,7 +378,7 @@ class InstallTests(unittest.TestCase):
 
     def native_setup(self, build_name):
         (self.station / "Canopy-Station.exe").write_bytes(b"synthetic launcher")
-        for path in ("station/server.py", "Portal/index.html"):
+        for path in ("station/server.py", "Portal/index.html", "Portal/redwood.jpg"):
             target = self.station / path
             target.parent.mkdir(exist_ok=True)
             target.write_bytes(b"fixture")
@@ -397,6 +409,7 @@ class InstallTests(unittest.TestCase):
 
         self.assertEqual(execute(), 0)
         self.assertFalse((target / "Runtime").exists())
+        self.assertEqual((target / "Station/Portal/redwood.jpg").read_bytes(), b"fixture")
         self.assertEqual(sha256(target / "Station/Canopy.zip"), self.meta["sha256"])
         self.assertEqual(sha256(target / "Station/Canopy-Setup.exe"), sha256(setup))
         self.assertEqual(execute(), 0)

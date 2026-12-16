@@ -71,7 +71,7 @@ it("opens the installed extension directly and keeps the browser action on the s
     signal: expect.any(AbortSignal),
   });
   const url = `${origin}/?lang=de`;
-  expect(frame.getAttribute("src")).toBe(url);
+  expect(frame.getAttribute("src")).toBe(url + "&join=1");
   expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(frame.getAttribute("sandbox")).toContain("allow-scripts");
   expect(frame.getAttribute("sandbox")).toContain("allow-downloads");
@@ -190,7 +190,7 @@ it("starts the installed studio only after an explicit desktop click, then waits
   expect(action.getAttribute("aria-busy")).toBe("true");
   expect(action.hasAttribute("disabled")).toBe(true);
   const frame = await screen.findByTitle("Canopy", {}, { timeout: 3000 });
-  expect(frame.getAttribute("src")).toBe(origin + "/?lang=de&host=desktop");
+  expect(frame.getAttribute("src")).toBe(origin + "/?lang=de&host=desktop&join=1");
   expect(request.mock.calls.map(([url]) => url)).toEqual([
     origin + "/ready", "/api/downloads/canopy/start", origin + "/ready", origin + "/ready",
   ]);
@@ -269,7 +269,7 @@ it.each([true, false])("keeps the native save action in the host header (install
   const action = await saveButton();
   expect(screen.getByTestId("canopy-dialog-header").contains(action)).toBe(true);
   const frame = document.querySelector("iframe")!;
-  expect(frame.src).toBe(`${origin}/?lang=de&host=desktop`);
+  expect(frame.src).toBe(`${origin}/?lang=de&host=desktop${installed ? "&join=1" : ""}`);
   expect(frame.getAttribute("sandbox")).not.toContain("allow-downloads");
   const outgoing = vi.spyOn(frame.contentWindow!, "postMessage");
   message(frame, { type: "canopy:download", saved_path: savedPath });
@@ -383,7 +383,7 @@ it.each([
   request.mockResolvedValueOnce(Response.json(ready));
   render(<CanopyDialog onClose={vi.fn()} />);
   const frame = await screen.findByTitle("Canopy");
-  expect(frame.getAttribute("src")).toBe(`${origin}/?lang=en`);
+  expect(frame.getAttribute("src")).toBe(`${origin}/?lang=en&join=1`);
   expect(frame.getAttribute("sandbox")).toContain("allow-downloads");
   expect(screen.queryByRole("button", { name: translate("sidebar.canopy.save") })).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
@@ -444,7 +444,7 @@ async function openDesk(sessions: AgentChatSession[], hash = realDigest) {
 it("keeps the existing thread shortcut independent of the native save action", async () => {
   nativeWindows();
   const { frame, open } = await openDesk([session("private")]);
-  expect(frame.src).toBe(`${origin}/?lang=en&host=desktop`);
+  expect(frame.src).toBe(`${origin}/?lang=en&host=desktop&join=1`);
   message(frame, desk(deskDigest("private")));
   const thread = await screen.findByRole("button", { name: "Open thread" });
   expect(await saveButton()).toBeTruthy();
@@ -466,7 +466,7 @@ it("offers the existing local thread only after a validated selection and explic
   expect(new TextDecoder().decode(bytes)).toBe(`canopy/thread/${id}`);
   expect(outgoing).not.toHaveBeenCalled();
   expect(document.body.innerHTML).not.toMatch(/private-session|Private title|Private preview|private\/project/);
-  expect(frame.src).toBe(`${origin}/?lang=en`);
+  expect(frame.src).toBe(`${origin}/?lang=en&join=1`);
   expect(request).toHaveBeenCalledTimes(1);
   expect(open).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
@@ -571,7 +571,7 @@ it("ignores the old frame after a language switch and uses the active localized 
   act(() => useI18nStore.getState().setUi("de", { push: false }));
   const next = await screen.findByTitle("Canopy") as HTMLIFrameElement;
   expect(next).not.toBe(frame);
-  expect(next.src).toBe(`${origin}/?lang=de`);
+  expect(next.src).toBe(`${origin}/?lang=de&join=1`);
   message(next, desk(deskDigest("a")), origin, source);
   expect(digest).toHaveBeenCalledTimes(1);
   expect(button()).toBeNull();

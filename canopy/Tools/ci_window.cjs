@@ -73,6 +73,11 @@ if (!process.versions.electron) {
     assert.equal(children().length, 1);
     const [child] = children();
     assert.equal(child.getParentWindow(), null);
+    assert.equal(child.isModal(), false);
+    assert.equal(child.isFullScreen(), false);
+    assert.equal(child.isAlwaysOnTop(), false);
+    assert.equal(child.isMinimizable(), true);
+    assert.equal(child.isMaximizable(), true);
     assert.equal(child.isResizable(), true);
     const prefs = child.webContents.getLastWebPreferences();
     assert.equal(prefs.sandbox, true);

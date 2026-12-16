@@ -19,6 +19,7 @@ ROOT = Path(__file__).absolute().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from station import PAGES  # noqa: E402
 from station.installer import (  # noqa: E402
     app_info,
     check_app_info,
@@ -34,17 +35,6 @@ LIBRARIES = set(
     campus garden stations robots robots_far forest redwood cedars cedars_mid trail circuit
     loft harbor mesa pitlane sandstone tug apex cage frame resin instruments archive review
 """.split()
-)
-PAGES = (
-    "audio.js",
-    "canopy.css",
-    "canopy.js",
-    "index.html",
-    "interface.js",
-    "locale.js",
-    "panels.js",
-    "video.js",
-    "words.json",
 )
 BLOCKED = {
     ".db",
@@ -173,14 +163,14 @@ def verify(target: Path, source: Path = ROOT, *, portable: bool = False) -> dict
         originals = {
             p.name
             for p in (source / folder).iterdir()
-            if p.is_file() and p.suffix in (".py", ".js", ".css", ".html", ".json")
+            if p.is_file() and p.suffix in (".py", ".js", ".css", ".html", ".json", ".jpg")
         }
         if folder == "Portal":
             require(originals == set(PAGES), "Update the desktop resource list")
-        require(
-            originals == {p.name for p in (station / folder).iterdir() if p.is_file()},
-            "Missing or unexpected station resource",
-        )
+        shipped = {
+            p.name for p in (station / folder).iterdir() if folder == "Portal" or p.is_file()
+        }
+        require(originals == shipped, "Missing or unexpected station resource")
         for name in originals:
             original = (source / folder / name).read_bytes()
             if folder == "station" and name == "installer.py" and platform != "Windows":

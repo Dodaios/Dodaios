@@ -13,7 +13,7 @@
   --sun: #edb777;
   --leaf: #b2e2aa;
   --edge: clamp(14px, 1.56vw, 34px);
-  --front: clamp(30px, 6.6vw, 174px);
+  --front: clamp(30px, 5.3vw, 205px);
   font: clamp(13px, 1.02vw, 17px)/1.44 var(--type);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.006em;
@@ -1051,52 +1051,56 @@ i[data-icon="up"] {
   display: flex;
   align-items: center;
   overflow: hidden;
-  /* The rotating engraving extends beyond the window. It must not create
-     a scrollable surface when focus moves during a resize. */
   overflow: clip;
-  background: radial-gradient(ellipse at 76% 43%, #283329 0%, #1a221c 35%, #101512 73%);
   isolation: isolate;
   z-index: 5;
-  transition:
-    opacity 1.12s ease,
-    filter 1.12s ease,
-    transform 1.52s ease;
+  background: #101914;
+  transition: opacity 1.12s ease;
 }
 #entrance.depart {
   pointer-events: none;
   opacity: 0;
-  transform: scale(1.035);
-  filter: blur(6px);
 }
-#entrance:after {
-  content: "";
-  z-index: -1;
+#vista,
+#entrance::after {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: -1;
+}
+#vista {
+  background: url("/redwood.jpg") 69% 49% / cover no-repeat;
+}
+#entrance::after {
+  content: "";
   background:
-    linear-gradient(90deg, #0d120f7d, #10151214 47%, transparent 73%),
-    linear-gradient(0deg, #090f0dc9, transparent 27%, transparent 83%, #0a0c0b38);
+    linear-gradient(90deg, #041311a3, #08191673 27%, transparent 58%),
+    linear-gradient(0deg, #031211ec, transparent 26%, transparent 79%, #07120f35);
 }
-#engraving {
-  position: absolute;
-  height: max(93vw, 136vh);
-  width: max(93vw, 136vh);
-  top: 47%;
-  left: 77%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  z-index: -2;
-  color: #dec48c;
-  opacity: 0.94;
+#entrance.preparing::after {
+  background:
+    linear-gradient(90deg, #04131278, #0919122b 28%, transparent 49%),
+    linear-gradient(0deg, #020e0cda, transparent 22%, transparent 84%, #07120f21);
 }
-#growth {
-  display: block;
-  width: 100%;
-  height: 100%;
-  will-change: transform;
-  animation: turn 128s linear infinite;
-  transform-origin: center;
+#entrance.preparing #subtitle {
+  display: none;
+}
+#entrance.preparing #explain {
+  color: #eee8d7;
+  font-weight: 400;
+  font-size: clamp(1.05rem, 1.3vw, 1.6rem);
+  max-width: min(32vw, 30rem);
+  text-wrap: balance;
+  margin-top: 0;
+}
+#entrance.preparing .gate-copy {
+  margin-top: -3vh;
+}
+#entrance.preparing .chapter {
+  font-size: clamp(0.9rem, 1vw, 1.35rem);
+  font-weight: 600;
+  color: #ffda98;
+  letter-spacing: 0.22em;
 }
 .gate-top,
 #sites {
@@ -1109,7 +1113,7 @@ i[data-icon="up"] {
 }
 .gate-top {
   justify-content: space-between;
-  top: clamp(22px, 6.9vh, 106px);
+  top: clamp(22px, 5.6vh, 110px);
 }
 .lockup {
   display: flex;
@@ -1130,7 +1134,7 @@ i[data-icon="up"] {
 }
 .gate-actions button {
   border: 1px solid #efedd62e;
-  background: #11171380;
+  background: #101914a1;
   color: #ede8d3;
   border-radius: 100%;
   height: 2.95rem;
@@ -1144,6 +1148,7 @@ i[data-icon="up"] {
   position: relative;
   width: min(54rem, 54vw);
   margin-top: 1.3vh;
+  text-shadow: 0 2px 18px #04131191;
   animation: lift 0.9s cubic-bezier(0.18, 0.63, 0.36, 1);
 }
 .chapter,
@@ -1164,8 +1169,8 @@ i[data-icon="up"] {
   opacity: 0.74;
 }
 h1 {
-  font: 400 clamp(70px, min(12vw, 18vh), 285px)/1.05 var(--display);
-  letter-spacing: -0.075em;
+  font: 400 clamp(70px, min(10.3vw, 17.5vh), 375px)/1.06 var(--display);
+  letter-spacing: -0.046em;
   margin: 0.07em 0 0.14em -0.045em;
   color: #faf3e6;
 }
@@ -1174,7 +1179,7 @@ h1 {
   line-height: 1.45;
   font-weight: 380;
   font-size: clamp(1.08rem, 1.33vw, 1.47rem);
-  color: #c7cdbc;
+  color: #f0eddd;
   text-wrap: pretty;
 }
 #call {
@@ -1218,7 +1223,7 @@ h1 {
   margin-top: 0.86rem;
   max-width: 29.3rem;
   font-size: 0.83rem;
-  color: #a8b2a1;
+  color: #d7ddcb;
   min-height: 1.51em;
 }
 #explain.notice {
@@ -1273,39 +1278,50 @@ h1 {
   text-decoration: none;
 }
 #loading {
-  width: min(24rem, 100%);
-  margin-top: 4.6vh;
+  position: absolute;
+  left: var(--front);
+  right: var(--front);
+  bottom: clamp(24px, 6.5vh, 142px);
 }
 .caption {
-  justify-content: space-between;
   text-transform: none;
-  font-size: 0.93rem;
-  letter-spacing: 0;
-  font-weight: 430;
-  color: #d9d3bb;
+  font-size: clamp(1rem, 1.11vw, 1.56rem);
+  letter-spacing: 0.006em;
+  font-weight: 500;
+  color: #fff4dc;
+  text-shadow: 0 2px 12px #000b;
+}
+.beacon {
+  flex: none;
+  width: 1.16em;
+  aspect-ratio: 1;
+  background: repeating-conic-gradient(#ffdaa1 0 9deg, transparent 9deg 30deg);
+  mask: radial-gradient(circle, transparent 35%, black 38% 68%, transparent 71%);
+  animation: spin 4s steps(24) infinite;
 }
 #done {
-  font-family: var(--mono);
-  font-size: 0.82rem;
+  margin-left: auto;
+  font: 0.86em var(--mono);
   white-space: nowrap;
 }
 .track {
   width: 100%;
-  height: 2px;
+  height: clamp(2px, 0.32vh, 6px);
   margin-top: 0.94rem;
-  background: #ddd5ba27;
+  background: #e5dfc743;
   overflow: hidden;
 }
 #progress {
   display: block;
   height: 100%;
   width: 0;
-  background: #efc288;
+  background: #fed49a;
   transition: width 0.6s ease;
 }
 .track.busy #progress {
   width: 38% !important;
-  animation: seek 1.86s linear infinite;
+  background: linear-gradient(90deg, transparent, #ffdb9c 50%, #fff2c9 83%, transparent);
+  animation: seek 2.7s ease-in-out infinite;
 }
 #sites {
   bottom: clamp(25px, 6.45vh, 110px);
@@ -1374,14 +1390,6 @@ h1 {
     transform: rotate(360deg);
   }
 }
-@keyframes turn {
-  from {
-    transform: rotate(-10deg);
-  }
-  to {
-    transform: rotate(350deg);
-  }
-}
 @keyframes seek {
   from {
     transform: translateX(-110%);
@@ -1425,8 +1433,14 @@ h1 {
   #sites {
     gap: 1.44rem;
   }
-  #engraving {
-    left: 84%;
+  #entrance.preparing #explain {
+    max-width: 46vw;
+  }
+  #entrance::after,
+  #entrance.preparing::after {
+    background:
+      linear-gradient(90deg, #041311c7, #08191666 44%, transparent 78%),
+      linear-gradient(0deg, #031211f2, transparent 27%, transparent 79%, #07120f3b);
   }
 }
 @media (max-height: 630px) {
@@ -1481,11 +1495,7 @@ h1 {
     justify-content: flex-start;
     font-size: 0.93rem;
   }
-  #engraving {
-    top: 28%;
-    left: 97%;
-    opacity: 0.58;
-  }
+
   #north {
     gap: 0.25rem;
   }
@@ -1551,15 +1561,15 @@ h1 {
   }
 }
 @media (max-width: 740px) and (max-height: 470px) {
-  .chapter,
-  #explain,
+  #entrance:not(.preparing) .chapter,
+  #explain:not(.notice),
   #sites em,
   #stamp {
     display: none;
   }
   #subtitle {
     font-size: 1rem;
-    max-width: 70vw;
+    max-width: 46vw;
   }
   #sites {
     display: flex;
@@ -1577,13 +1587,56 @@ h1 {
     top: 0.9rem;
   }
 }
+@media (max-aspect-ratio: 5/4) {
+  #vista {
+    background-position-x: 87%;
+  }
+  #entrance::after,
+  #entrance.preparing::after {
+    background:
+      linear-gradient(90deg, #081611ce, #0816113b 64%, transparent),
+      linear-gradient(0deg, #031211ec, transparent 42%, transparent 74%, #0917128c);
+  }
+  #entrance.preparing #explain {
+    max-width: 54vw;
+  }
+}
+@media (max-width: 600px) {
+  #vista {
+    background-position-x: 92%;
+  }
+  #entrance.preparing .gate-copy {
+    align-self: flex-end;
+    margin-bottom: max(110px, 13vh);
+  }
+  #entrance.preparing::after {
+    background: linear-gradient(0deg, #041410f2, #06160fa8 36%, transparent 76%, #02120b59);
+  }
+  #entrance.preparing #explain {
+    max-width: 76vw;
+  }
+}
+@media (max-height: 490px) {
+  #entrance.preparing .gate-copy {
+    align-self: center;
+    margin-bottom: 0;
+  }
+  #entrance.preparing #explain,
+  #entrance:has(#explain.notice) #subtitle {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::after {
     animation-duration: 0s !important;
     transition-duration: 0.01s !important;
   }
-  #growth {
+  .beacon,
+  .track.busy #progress {
     animation: none;
+  }
+  .track.busy #progress {
+    width: 100% !important;
   }
 }

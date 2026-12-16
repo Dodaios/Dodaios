@@ -51,6 +51,10 @@ class LauncherPlanTests(unittest.TestCase):
             )
             self.assertNotIn("pin_release(", (work / "launch.py").read_text(encoding="utf-8"))
             self.assertFalse((work / "Portal/notes").exists())
+            self.assertEqual(
+                (work / "Portal/redwood.jpg").read_bytes(),
+                (project.root / "Portal/redwood.jpg").read_bytes(),
+            )
             self.assertFalse((work / "Canopy.zip").exists())
             (station / "Portal/index.html").write_bytes(b"changed")
             other = root / "second"

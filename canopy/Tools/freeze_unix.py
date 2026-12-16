@@ -17,9 +17,10 @@ if str(ROOT) not in sys.path:
 if str(ROOT.parent) not in sys.path:
     sys.path.insert(0, str(ROOT.parent))
 
+from station import PAGES  # noqa: E402
 from station.installer import InstallError, host_target, machine_type  # noqa: E402
 from Tools.bundle import _icon  # noqa: E402
-from Tools.verify_release import PAGES, program_digest, sha, verify  # noqa: E402
+from Tools.verify_release import program_digest, sha, verify  # noqa: E402
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 

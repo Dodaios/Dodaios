@@ -1,5 +1,6 @@
 """Desktop window identities and initial tool window geometry."""
 
+import sys
 from typing import Any
 
 WINDOW_GROUPS: dict[str, tuple[str, ...]] = {
@@ -37,14 +38,39 @@ def section_window(view: str) -> str:
 EDITOR_MIN_SIZE = (900, 600)
 
 
+def canopy_display(webview: Any, main: Any) -> Any | None:
+    """Prefer a different screen without moving the editor or assuming it is primary."""
+    try:
+        screens = webview.screens
+        if main is None or len(screens) < 2:
+            return None
+        x, y = main.x + main.width // 2, main.y + main.height // 2
+        if sys.platform == "darwin":
+            # Cocoa's screen origins use a bottom-left coordinate system.
+            y = screens[0].height - y
+        for screen in screens:
+            if screen.width < 720 or screen.height < 480:
+                continue
+            if not (
+                screen.x <= x < screen.x + screen.width
+                and screen.y <= y < screen.y + screen.height
+            ):
+                return screen
+    except Exception:  # noqa: BLE001 - display changes must not prevent opening a window
+        return None
+    return None
+
+
 def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int, int]:
     """The chat sits above the bar. The editor takes about 40% of the screen width."""
     if view == "quick-chat":
         return 424, 476
     if view == "canopy":
         # Leave room for the desktop frame and taskbar on small displays.
-        w, h = screen or (1440, 900)
-        return max(800, min(1440, w - 80)), max(520, min(858, h - 100))
+        w, h = screen or (1440, 944)
+        chrome = 76
+        width = min(w, max(720, min(w - 80, (h - chrome - 100) * 16 // 9)))
+        return width, min(h, max(480, width * 9 // 16 + chrome))
     if view != "appshot-editor" or not screen:
         return 1100, 750
     screen_w, screen_h = screen
@@ -90,6 +116,8 @@ def detached_window_options(
     """Keep the compact chat above other apps, clear of the bar and taskbar."""
     width, height = detached_window_size(view, screen)
     options: dict[str, Any] = {"width": width, "height": height, "min_size": (800, 520)}
+    if view == "canopy":
+        options["min_size"] = (min(720, width), min(480, height))
     if view == "quick-chat":
         options.update(min_size=(340, 360), on_top=True)
         if anchor:

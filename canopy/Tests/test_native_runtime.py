@@ -364,6 +364,12 @@ class NativePackageTests(unittest.TestCase):
                 result = verify(release, source=project, portable=True)
                 self.assertEqual(result["platform"], target)
                 self.assertIn("EpicWebHelper", result["display_runtime"])
+                artwork = release / "Station/Portal/redwood.jpg"
+                original = artwork.read_bytes()
+                artwork.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "Station source changed"):
+                    verify(release, source=project, portable=True)
+                artwork.write_bytes(original)
                 with self.assertRaisesRegex(ValueError, "Unix"):
                     verify(release, source=project)
                 launch = release / "Station/station/installer.py"
