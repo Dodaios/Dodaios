@@ -2101,9 +2101,29 @@ class DesktopApp:
             from loguru import logger as _wd_log
 
             _wd_log.opt(exception=True).debug("Event-loop watchdog not armed.")
+        # The watchdog sees a loop that stopped; this sees one that runs but
+        # answers late because background threads hold the interpreter.
+        try:
+            from dodaios.core import loop_lag
+
+            probe = loop_lag.LoopLagProbe(loop)
+            probe.start()
+            loop_lag.install(probe)
+            self._loop_lag_probe = probe
+        except Exception:  # noqa: BLE001 — a diagnostic must never break boot
+            from loguru import logger as _lag_log
+
+            _lag_log.opt(exception=True).debug("Event-loop lag probe not armed.")
 
     def _stop_loop_watchdog(self) -> None:
-        """Retire the watchdog with the loop it watches."""
+        """Retire the watchdog and the lag probe with the loop they watch."""
+        probe = getattr(self, "_loop_lag_probe", None)
+        if probe is not None:
+            from dodaios.core import loop_lag
+
+            self._loop_lag_probe = None
+            loop_lag.install(None)
+            probe.stop()
         watchdog = getattr(self, "_loop_watchdog", None)
         if watchdog is None:
             return
