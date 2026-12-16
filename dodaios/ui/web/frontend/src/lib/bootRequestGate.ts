@@ -24,10 +24,15 @@
  * closes, or at the person's first click or key press if that comes sooner,
  * everything waiting is released and `fetch` is the browser's again.
  *
+ * - A read the first-screen snapshot holds is answered from it, not sent
+ *   (bootSnapshot.ts, ADR-0049 item 8).
+ *
  * `bootSettled()` (bootStagger.ts) stays what it is: the four lookups that can
  * wait four seconds wait there, by their own choice. This gate orders what
  * nobody marked.
  */
+
+import { installBootSnapshot, prefetchBootstrap, type BootSnapshot } from "./bootSnapshot";
 
 const BOOT_WINDOW_MS = 6_000;
 const SLOTS_WHILE_FIRST_SCREEN_LOADS = 2;
@@ -107,7 +112,11 @@ function forAsker(answer: Promise<Response>, signal: AbortSignal | null | undefi
   });
 }
 
-export function createBootRequestGate(native: Fetch, origin: string): BootRequestGate {
+export function createBootRequestGate(
+  native: Fetch,
+  origin: string,
+  snapshot: BootSnapshot | null = null,
+): BootRequestGate {
   let open = true;
   let firstScreenInFlight = 0;
   let othersInFlight = 0;
@@ -148,7 +157,21 @@ export function createBootRequestGate(native: Fetch, origin: string): BootReques
     const method = (init?.method ?? "GET").toUpperCase();
     const target = method === "GET" && !init?.headers && !init?.body ? apiTarget(input, origin) : null;
     if (!target) return native(input, init);
+    if (snapshot?.covers(target.key)) {
+      // Answered by the first-screen snapshot when it holds this read; sent
+      // through the gate as usual when it does not (bootSnapshot.ts).
+      const copy = snapshot.answer(target.key).then((answer) => answer ?? network(input, init, target));
+      return forAsker(copy, init?.signal);
+    }
+    return network(input, init, target);
+  };
 
+  const network = (
+    input: RequestInfo | URL,
+    init: RequestInit | undefined,
+    target: { key: string; pathname: string },
+  ): Promise<Response> => {
+    if (!open) return native(input, init);
     const key = `${init?.cache ?? ""}|${init?.credentials ?? ""}|${target.key}`;
     const { signal, ...rest } = init ?? {};
     const answer = new Promise<Response>((resolve, reject) => {
@@ -190,7 +213,9 @@ export function createBootRequestGate(native: Fetch, origin: string): BootReques
  */
 export function installBootRequestGate(target: Window & typeof globalThis = window): () => void {
   const native = target.fetch.bind(target);
-  const gate = createBootRequestGate(native, target.location.origin);
+  // The shell's bootstrap leaves first, ahead of the snapshot and every read.
+  prefetchBootstrap(native);
+  const gate = createBootRequestGate(native, target.location.origin, installBootSnapshot(native));
   const gated: Fetch = (input, init) => gate.fetch(input, init);
   target.fetch = gated;
   let ended = false;

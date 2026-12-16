@@ -169,8 +169,8 @@ class NativeClaudeGoal:
         self.cleanup_done = False
         from .control_eval import evaluate_goal
 
-        events = service.store.list_events(session.session_id)
-        after = events[-1]["seq"] if events else 0
+        # One indexed seek on a read connection, not the whole history.
+        after = service.store.last_seq(session.session_id)
         try:
             # Claude recognizes its native command at offset zero, including print mode.
             await service.controls._send(
@@ -181,7 +181,9 @@ class NativeClaudeGoal:
                 native_goal=True,
             )
             await service.wait_turn(session.session_id)
-            events = service.store.list_events(session.session_id, after_seq=after)
+            events = await asyncio.to_thread(
+                service.store.list_events, session.session_id, after_seq=after
+            )
             finished = [e for e in events if e["kind"] == "turn_finished"]
             if not finished or finished[-1]["payload"].get("status") != "done":
                 from dodaios.core.redact import redact_secrets
@@ -453,8 +455,8 @@ class NativeCodexGoal:
 
     async def run_goal(self, service: Any, session: Any, objective: str) -> dict[str, Any]:
         self.cleanup_done = False
-        previous = service.store.list_events(session.session_id)
-        after = previous[-1]["seq"] if previous else 0
+        # One indexed seek on a read connection, not the whole history.
+        after = service.store.last_seq(session.session_id)
         self.outcome = {
             "status": "blocked",
             "reason": "Native goal did not return a verdict",
@@ -468,7 +470,9 @@ class NativeCodexGoal:
             control_runner=self._run,
         )
         await service.wait_turn(session.session_id)
-        events = service.store.list_events(session.session_id, after_seq=after)
+        events = await asyncio.to_thread(
+            service.store.list_events, session.session_id, after_seq=after
+        )
         if self.outcome["status"] == "complete":
             from .control_eval import evaluate_goal
 

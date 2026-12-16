@@ -176,17 +176,19 @@ describe("boot request gate", () => {
         setTimeout: (run: () => void, ms: number) => setTimeout(run, ms),
       } as unknown as Window & typeof globalThis;
       installBootRequestGate(target);
+      // The shell's bootstrap leaves first, before anything asks.
+      expect(net.urls()).toEqual(["/api/ui/bootstrap"]);
       const gated = target.fetch;
       expect(gated).not.toBe(net.native);
       void target.fetch("/api/config");
       void target.fetch("/api/pets");
       void target.fetch("/api/profile");
       void target.fetch("/api/skills");
-      expect(net.sent).toHaveLength(3);
-      vi.advanceTimersByTime(6_000);
       expect(net.sent).toHaveLength(4);
-      void target.fetch("/api/pets", {});
+      vi.advanceTimersByTime(6_000);
       expect(net.sent).toHaveLength(5);
+      void target.fetch("/api/pets", {});
+      expect(net.sent).toHaveLength(6);
       expect(target.fetch).not.toBe(gated);
     } finally {
       vi.useRealTimers();
@@ -212,17 +214,18 @@ describe("boot request gate", () => {
       for (const path of ["/api/pets", "/api/profile", "/api/skills", "/api/nodes", "/api/soul"]) {
         void target.fetch(path);
       }
-      // The first-screen read and two of the five others; three wait their turn.
-      expect(net.sent).toHaveLength(3);
+      // The prefetched bootstrap, the first-screen read and two of the five
+      // others; three wait their turn.
+      expect(net.sent).toHaveLength(4);
 
       listeners.get(kind)!();
 
       // Everything that waited is on its way, and what the click asks for is not queued.
-      expect(net.sent).toHaveLength(6);
+      expect(net.sent).toHaveLength(7);
       void target.fetch("/api/settings/keybindings");
       void target.fetch("/api/costs");
       void target.fetch("/api/update/status");
-      expect(net.sent).toHaveLength(9);
+      expect(net.sent).toHaveLength(10);
       expect(target.fetch).not.toBe(gated);
     }
   });

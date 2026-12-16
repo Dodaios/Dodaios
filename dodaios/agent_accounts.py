@@ -58,11 +58,13 @@ that instead of quietly routing panes to whichever login the CLI finds.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import shutil
 import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -271,10 +273,69 @@ def _builtin(platform: Platform) -> AgentAccount:
     )
 
 
+#: The parsed store, kept while the file keeps its size and mtime: a thread
+#: list asks for an account's folder twice per row, and parsing the file each
+#: time was a measurable share of the serving process's time (ADR-0049).
+#: ``(path, (size, mtime_ns) or None when absent, parsed at, state)``.
+_store_cache: tuple[str, tuple[int, int] | None, float, dict[str, Any]] | None = None
+_STORE_CACHE_LOCK = threading.Lock()
+#: Even an unchanged-looking file is parsed again this often, for a rewrite
+#: that kept both size and mtime.
+_STORE_CACHE_TTL_S = 300.0
+#: A file written this recently may change again within the filesystem's
+#: timestamp granularity without its signature moving, so it is not cached.
+_STORE_RACY_NS = 2_000_000_000
+
+
+def _invalidate_store_cache() -> None:
+    global _store_cache
+    with _STORE_CACHE_LOCK:
+        _store_cache = None
+
+
 def _read_store() -> dict[str, Any]:
+    """The stored state, parsed once per change of the file. Shared: never mutate it.
+
+    A writer takes :func:`_store_for_update` instead, which is a private copy.
+    """
+    global _store_cache
+    path = _store_path()
+    key = str(path)
+    try:
+        st = path.stat()
+        sig: tuple[int, int] | None = (st.st_size, st.st_mtime_ns)
+    except FileNotFoundError:  # no store yet is the first-run state, and cacheable
+        sig = None
+    except OSError as exc:
+        # Unreadable right now: parse (which reports why) without caching.
+        logger.debug("Agent accounts: store could not be checked ({})", exc)
+        return _parse_store(path)
+    now = time.monotonic()
+    with _STORE_CACHE_LOCK:
+        cached = _store_cache
+    if (
+        cached is not None
+        and cached[0] == key
+        and cached[1] == sig
+        and now - cached[2] < _STORE_CACHE_TTL_S
+    ):
+        return cached[3]
+    state = _parse_store(path)
+    if sig is None or time.time_ns() - sig[1] >= _STORE_RACY_NS:
+        with _STORE_CACHE_LOCK:
+            _store_cache = (key, sig, now, state)
+    return state
+
+
+def _store_for_update() -> dict[str, Any]:
+    """A private, mutable copy of the stored state for a writer to change."""
+    return copy.deepcopy(_read_store())
+
+
+def _parse_store(path: Path) -> dict[str, Any]:
     """The stored state, or an empty one for every unreadable shape."""
     try:
-        raw = _store_path().read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:  # no store yet is the first-run state
         return {"accounts": [], "active": {}}
     except OSError as exc:
@@ -319,6 +380,8 @@ def _write_store(state: Mapping[str, Any]) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         logger.warning("Agent accounts: store could not be written: {}", exc)
+    finally:
+        _invalidate_store_cache()
 
 
 def _parse_account(raw: Any) -> AgentAccount | None:
@@ -485,7 +548,7 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
         builtin=False,
     )
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         state["accounts"] = [*state["accounts"], account.to_dict()]
         _write_store(state)
     logger.info("Agent accounts: added {} account {!r}", platform, clean_label)
@@ -503,7 +566,7 @@ def rename_account(account_id: str, label: str) -> AgentAccount:
     if not clean_label:
         raise AccountError("An account needs a name.")
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         entries = []
         for entry in state["accounts"]:
             if isinstance(entry, dict) and entry.get("id") == account_id:
@@ -531,7 +594,7 @@ def set_active(platform: Platform, account_id: str) -> AgentAccount:
     if account is None or account.platform != platform:
         raise AccountError("That account no longer exists.")
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         state["active"] = {**state["active"], platform: account_id}
         _write_store(state)
     logger.info("Agent accounts: {} now defaults to {!r}", platform, account.label)
@@ -550,7 +613,7 @@ def delete_account(account_id: str, *, remove_files: bool = False) -> AgentAccou
     if account.builtin:
         raise AccountError("The default login cannot be removed.")
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         state["accounts"] = [
             entry
             for entry in state["accounts"]
@@ -631,7 +694,7 @@ def auto_switch() -> AutoSwitch:
 def set_auto_switch(*, enabled: bool | None = None, at_percent: float | None = None) -> AutoSwitch:
     """Change the auto-switch choice; omitted fields keep their stored value."""
     with _WRITE_LOCK:
-        state = _read_store()
+        state = _store_for_update()
         current = state.get("auto_switch") if isinstance(state.get("auto_switch"), dict) else {}
         merged = dict(current)  # type: ignore[arg-type]
         if enabled is not None:
