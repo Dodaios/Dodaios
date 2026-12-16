@@ -47,7 +47,14 @@ button. One click sends exactly the shown commit to the merge queue. The
 service first checks that the head is unchanged, the required checks are
 green and, for a UI change, that the agent's evidence exists. A personal test
 is optional: the reviewer can first open a browser or desktop test from the
-same row. Alternatively, the person can tell the agent to merge in chat.
+same row. A click on the agent's name opens the coding thread that opened
+the pull request in the person's own Dodaios window. The app finds that
+thread from its own record of each thread's pull requests, for every runner;
+a pull request from a terminal pane or another machine has none. The page
+follows GitHub: on start, every two minutes and whenever it is opened, a pull
+request merged or closed anywhere else moves to Finished. A link with
+`#<number>-<full SHA>` marks that row and scrolls to it.
+Alternatively, the person can tell the agent to merge in chat.
 That instruction does not require opening the review center or recording a
 personal test. It carries across same-scope repairs as described in
 [the pipeline guide](ci-pipeline.md). The reserved fourth slot remains theirs until they end the test.

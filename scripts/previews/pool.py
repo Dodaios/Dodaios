@@ -40,6 +40,8 @@ class Pool:
         self.rows = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else {}
         self.jobs: dict[str, dict] = {}
         self.taken: set[int] = set()
+        self.refreshing = threading.Lock()
+        self.refreshed = 0.0
         self.queues = [ThreadPoolExecutor(AGENTS), ThreadPoolExecutor(1)]
 
     def register(self, number: int, head: str, agent: str, view: str) -> str:
@@ -64,6 +66,7 @@ class Pool:
                     feedback="",
                     evidence="",
                     branch=facts["head"]["ref"],
+                    created=facts.get("created_at", ""),
                 ),
             )
             record.update(title=facts["title"][:160], ui=ui)
@@ -264,7 +267,29 @@ class Pool:
                     job["cancel"].set()
         return {}
 
-    def refresh(self) -> None:
+    def created(self, key: str) -> str:
+        """GitHub's creation time of the PR. The app finds the agent's thread by it."""
+        row = self.rows[key]
+        if not row.get("created"):
+            facts = self.repo.read(["api", f"repos/{self.repo.slug}/pulls/{row['number']}"])
+            with self.lock:
+                row["created"] = facts["created_at"]
+                save(self.file, self.rows)
+        return row["created"]
+
+    def refresh(self, spacing: float = 0) -> None:
+        """Follow GitHub: a merge or close made anywhere else leaves the open list."""
+        # One pass at a time: two passes would race on the same fast-forward.
+        if not self.refreshing.acquire(blocking=False):
+            return
+        try:
+            if time.monotonic() - self.refreshed >= spacing:
+                self.refreshed = time.monotonic()
+                self._refresh()
+        finally:
+            self.refreshing.release()
+
+    def _refresh(self) -> None:
         """Observe external pushes and track the merge without touching open previews."""
         for key, row in self.snapshot()["rows"].items():
             if row["stage"] in {"closed", "stale", "merged", "submitting", "blocked"}:
@@ -281,7 +306,9 @@ class Pool:
                     continue
                 with self.lock:
                     if self.rows[key]["stage"] == row["stage"]:
-                        self.rows[key].update(stage=stage, accepted=False)
+                        self.rows[key].update(
+                            stage=stage, accepted=False, merged=bool(facts["merged"])
+                        )
                         save(self.file, self.rows)
             except Exception:
                 LOG.exception("Cannot refresh PR %s", row["number"])

@@ -1,13 +1,15 @@
 "use strict";
 const $=id=>document.getElementById(id);
-let labels={},state={rows:{},jobs:{}},selected=new Set(),unfolded=new Set(),rowError={},busy=false,previous="",onConfirm;
+let labels={},state={rows:{},jobs:{}},selected=new Set(),unfolded=new Set(),rowError={},busy=false,previous="",shown="",onConfirm;
 const t=k=>labels[k]||labels.failed;
 const node=(tag,text="",cls="")=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el};
 const button=(text,action,cls="")=>{const b=node("button",text,cls);b.onclick=action;return b};
 const link=(text,url)=>{const a=node("a",text,"btn");a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a};
 const embedded=location.hash.startsWith("#embedded/");
 const target=()=>embedded?"":location.hash.slice(1);
-const group=stage=>stage==="ready"?"ready":["merged","closed","stale"].includes(stage)?"done":"active";
+// A PR merged or closed anywhere, also by an agent in chat, leaves the open groups.
+const group=r=>r.merged||["merged","closed","stale"].includes(r.stage)?"done":r.stage==="ready"?"ready":"active";
+const sync=()=>void fetch("/user",{method:"POST",headers:{"X-Dodaios":"review","Content-Type":"application/json"},body:'{"action":"sync"}'}).then(r=>r.text()).catch(()=>{});
 function dialog(action,row,fn){
   $("heading").textContent=t(action);
   $("subject").textContent="#"+row.number+" · "+row.title;
@@ -26,7 +28,7 @@ async function act(action,extra){
   const fail=code=>{if(at)rowError[at]=code;else $("error").textContent=t(code)};
   try{
     const r=await fetch("/user",{method:"POST",headers:{"X-Dodaios":"review","Content-Type":"application/json"},body:JSON.stringify({action,...extra})});
-    const result=await r.json();if(!r.ok)fail(result.error);
+    const result=await r.json();if(!r.ok){fail(result.error);sync()}
     else if(action==="test")selected.clear();
   }catch{fail("failed")}
   finally{busy=false;previous="";draw();await update()}
@@ -94,12 +96,13 @@ function rowView([key,r]){
     pick.append(box);
   }
   const stage=r.stage==="feedback"?"requested":r.stage;
-  meta.append(node("span",t(stage),"stage "+stage),node("span",r.agent),node("span","#"+r.number),node("code",r.head.slice(0,7)));
+  const agent=button(r.agent,()=>act("agent",{key}),"agent");agent.title=t("openAgent");
+  meta.append(node("span",t(stage),"stage "+stage),agent,node("span","#"+r.number),node("code",r.head.slice(0,7)));
   const job=state.jobs[key];
   if(job && job.state!=="stopped")meta.append(node("span",t("agent")+" "+(job.slot||"")+" · "+t(job.error||job.state)));
   main.append(node("h3",r.title),meta);el.append(pick,main);
   if(ready)el.append(merge(key,r));
-  if(group(r.stage)==="done")return el;
+  if(group(r)==="done"){if(rowError[key])el.append(node("p",t(rowError[key]),"error body"));return el}
   const body=node("div","","body"),links=node("div","","links");
   if(r.photos?.length)body.append(pictures(key,r.photos));
   if(r.feedback)body.append(node("p",r.feedback,"note"));
@@ -138,7 +141,7 @@ function draw(){
   const n=Object.values(state.jobs).filter(j=>j.slot>0).length;
   $("stats").textContent=n?n+"/3 "+t("agents"):"";
   const sections=["ready","active","done"].map(name=>{
-    const list=rows.filter(([,r])=>group(r.stage)===name),section=node("section","","group "+name);
+    const list=rows.filter(([,r])=>group(r)===name),section=node("section","","group "+name);
     if(!list.length)return null;
     const title=t(name)+" · "+list.length,items=list.map(rowView);
     if(name!=="done"){section.append(node("h2",title),...items);return section}
@@ -148,6 +151,8 @@ function draw(){
     return section
   }).filter(Boolean);
   $("rows").replaceChildren(...(sections.length?sections:[node("p",t("empty"),"empty")]));
+  // A link an agent sent names one revision: bring that row into view once.
+  if(target()!==shown){shown=target();document.querySelector("article.focus")?.scrollIntoView({block:"center"})}
 }
 async function update(){
   try{
@@ -165,5 +170,6 @@ async function init(){
   function change(){const code=$("lang").value;document.documentElement.lang=code;labels=locales[code];previous="";void update()}
   $("lang").onchange=()=>{localStorage.setItem("preview-language",$("lang").value);change()};
   window.onhashchange=()=>{previous="";void update()};change();setInterval(update,4000);
+  sync();document.onvisibilitychange=()=>{if(!document.hidden)sync()};
 }
 void init();

@@ -194,3 +194,33 @@ def test_files_omit_external_urls_and_handle_missing_patches(
     file = client.get(ROOT + "/files", params=REF).json()["rows"][0]
     assert file["patch"] is None and "raw_url" not in file
     assert client.get(ROOT + "/files", params={**REF, "head": BASE}).status_code == 409
+
+
+def test_open_thread_shows_the_thread_that_opened_the_pull_request(client: TestClient) -> None:
+    from dodaios.core.events import NavigateSidebar
+
+    published: list[Any] = []
+
+    class Bus:
+        async def publish(self, event: Any) -> None:
+            published.append(event)
+
+    client.app.state.bus = Bus()
+    store = client.app.state.agent_chat.store
+    session = thread(store)
+    row = {**REF, "state": "open", "owned": True, "published": True, "url": "x"}
+    store.save_thread_prs(session.session_id, [row])
+    body = {"repo": "Org/Project", "number": 7, "created": "2026-12-15T10:00:00Z"}
+    assert client.post(f"{ROOT}/open-thread", json=body).json() == {"thread": session.session_id}
+    assert all(isinstance(event, NavigateSidebar) for event in published)
+    assert [(e.section, e.target, e.target_id) for e in published] == [
+        ("agentic-ide", "thread", session.session_id)
+    ]
+    published.clear()
+    assert client.post(f"{ROOT}/open-thread", json={**body, "number": 8}).json() == {"thread": ""}
+    assert (
+        client.post(f"{ROOT}/open-thread", json={**body, "created": "not a time"}).status_code
+        == 422
+    )
+    assert client.post(f"{ROOT}/open-thread", json={**body, "number": 0}).status_code == 422
+    assert not published

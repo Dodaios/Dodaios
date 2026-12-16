@@ -416,3 +416,90 @@ def test_publish_and_resume_are_passive_even_before_evidence(monkeypatch):
     monkeypatch.setattr(center, "request", report)
     assert agent_land._wait_for_head("agent/task") == 7
     assert actions == ["verified"]
+
+
+def test_a_merge_made_elsewhere_leaves_the_open_list(pool, monkeypatch):
+    pulls = {
+        1: {"head": {"sha": HEAD}, "merged": True, "merge_commit_sha": "c" * 40, "state": "closed"},
+        2: {"head": {"sha": HEAD}, "merged": False, "state": "closed"},
+        3: {"head": {"sha": HEAD}, "merged": False, "state": "open"},
+        4: {"head": {"sha": "b" * 40}, "merged": False, "state": "open"},
+    }
+    asked = []
+
+    def read(args):
+        number = int(args[1].rsplit("/", 1)[1])
+        asked.append(number)
+        return {**pulls[number], "created_at": "2026-12-15T10:00:00Z"}
+
+    pool.repo.read = read
+    monkeypatch.setattr(pool, "follow_main", lambda sha: "syncing")
+    keys = {n: pool.register(n, HEAD, str(n), "chats") for n in pulls}
+    for key in keys.values():
+        pool.checked(key)
+    center.user_call(pool, dict(action="sync"))
+    wait(lambda: pool.rows[keys[4]]["stage"] == "stale")
+    stages = {n: (pool.rows[k]["stage"], bool(pool.rows[k].get("merged"))) for n, k in keys.items()}
+    assert stages == {
+        1: ("syncing", True),
+        2: ("closed", False),
+        3: ("ready", False),
+        4: ("stale", False),
+    }
+    with pytest.raises(ValueError, match="changed"):
+        center.user_call(pool, dict(action="merge", key=keys[2], body=HEAD))
+    asked.clear()
+    pool.refresh(spacing=3600)
+    assert asked == []
+    pool.refreshing.acquire()
+    try:
+        pool.refresh()
+        assert asked == []
+    finally:
+        pool.refreshing.release()
+    pool.refresh()
+    assert sorted(asked) == [1, 3]
+
+
+def test_agent_link_asks_the_app_for_the_thread_and_raises_its_window(pool, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from scripts import dev_preview
+
+    seen = []
+    answers = [{"thread": "session-1"}, {"thread": ""}]
+
+    class App(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append((self.path, json.loads(body) if body else None))
+            data = json.dumps(answers.pop(0) if self.path == center.OPEN_THREAD else {}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            return
+
+    app = ThreadingHTTPServer(("127.0.0.1", 0), App)
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    try:
+        pool.repo.read = lambda args: {"created_at": "2026-12-15T10:00:00Z"}
+        key = pool.register(9, HEAD, "Agent", "chats")
+        monkeypatch.setattr(dev_preview, "_read_meta", lambda path: {})
+        with pytest.raises(ValueError, match="noapp"):
+            center.user_call(pool, dict(action="agent", key=key))
+        monkeypatch.setattr(dev_preview, "_read_meta", lambda path: {"port": app.server_port})
+        assert center.user_call(pool, dict(action="agent", key=key)) == {}
+        pull = {"repo": "org/repo", "number": 9, "created": "2026-12-15T10:00:00Z"}
+        assert seen == [(center.OPEN_THREAD, pull), ("/api/window/focus", None)]
+        with pytest.raises(ValueError, match="nothread"):
+            center.user_call(pool, dict(action="agent", key=key))
+        assert len(seen) == 3
+        with pytest.raises(ValueError, match="invalid"):
+            center.agent_call(pool, dict(action="agent", key=key))
+    finally:
+        app.shutdown()
+        app.server_close()

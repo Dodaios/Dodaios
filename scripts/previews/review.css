@@ -93,6 +93,7 @@ article.focus {
   border-radius: 10px;
   border-top-color: transparent;
   background: var(--surface);
+  box-shadow: inset 2px 0 var(--accent), 0 0 0 1px var(--line-strong);
 }
 article.focus + article { border-top-color: transparent }
 .pick { display: flex; height: 20px; align-items: center }
@@ -101,6 +102,9 @@ input[type=checkbox]:hover, input[type=checkbox]:checked, input[type=checkbox]:f
 .meta { display: flex; flex-wrap: wrap; align-items: baseline; margin-top: 3px }
 .meta > * + *::before { content: "·"; margin-inline: 7px; color: var(--faint); font-family: system-ui, sans-serif }
 .meta code { color: var(--faint) }
+.agent { color: inherit; font-size: inherit }
+.meta > .agent::before { display: inline-block }
+.agent:hover:enabled { color: var(--text); text-decoration: underline; text-underline-offset: 3px }
 .stage { color: var(--accent) }
 .stage::before {
   content: "";

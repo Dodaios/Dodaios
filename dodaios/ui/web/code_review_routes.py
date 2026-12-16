@@ -101,6 +101,40 @@ def preview_center() -> dict[str, bool]:
         conn.close()
 
 
+class Pull(BaseModel):
+    repo: str = Field(min_length=3, max_length=140)
+    number: int = Field(ge=1, le=2147483647)
+    created: str = Field(min_length=10, max_length=40)
+
+
+@router.post("/open-thread")
+async def open_thread(request: Request, body: Pull) -> dict[str, str]:
+    """Show the coding thread that opened this PR in the main window, for every runner.
+
+    The local review page calls it for a click on the agent. An empty ``thread``
+    says no thread of this app opened the PR.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    from dodaios.agent_chat.store_reviews import review_threads
+    from dodaios.core.events import NavigateSidebar
+    from dodaios.ui.web.agent_chat_routes import _service
+
+    try:
+        at = int(datetime.fromisoformat(body.created.replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        raise HTTPException(422, "invalid") from None
+    store = _service(request).store
+    pulls = {(body.repo.casefold(), body.number): at}
+    links = await run_in_threadpool(review_threads, store, pulls, investigate=True)
+    bus = getattr(request.app.state, "bus", None)
+    if not links or bus is None:
+        return {"thread": ""}
+    thread = str(links[0]["session_id"])
+    await bus.publish(NavigateSidebar(section="agentic-ide", target="thread", target_id=thread))
+    return {"thread": thread}
+
+
 @router.get("/threads")
 def threads(
     request: Request,
