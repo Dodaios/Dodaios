@@ -34,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("renders the streamlined unified sidebar order: Dodaios at top, then New, Search, Voice, Nodes, Code Review, Plugins", () => {
@@ -59,7 +60,8 @@ it("renders the streamlined unified sidebar order: Dodaios at top, then New, Sea
   expect(useThreadSearchStore.getState().open).toBe(true);
 });
 
-it("only contacts Canopy on a deliberate click and leaves the workspace intact on close", async () => {
+it("falls back to the in-app player only after a click when popups are blocked", async () => {
+  const popup = vi.spyOn(window, "open").mockReturnValue(null);
   const request = vi.fn().mockResolvedValue(Response.json({ app: "dodaios-canopy", installed: true, version: "1.0.0" }));
   vi.stubGlobal("fetch", request);
   render(<SidebarHead />);
@@ -71,6 +73,7 @@ it("only contacts Canopy on a deliberate click and leaves the workspace intact o
   expect(document.querySelector("iframe")).toBeNull();
 
   fireEvent.click(button);
+  expect(popup).toHaveBeenCalledTimes(1);
   const dialog = await screen.findByRole("dialog", { name: "Canopy" });
   expect(await screen.findByTitle("Canopy")).toBe(dialog.querySelector("iframe"));
   expect(request).toHaveBeenCalledTimes(1);

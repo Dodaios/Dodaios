@@ -93,7 +93,8 @@ async function saveInstaller(signal: AbortSignal): Promise<SaveStatus> {
   return await revealInFolder(path) ? "saved" : "reveal_failed";
 }
 
-function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, separate }: {
+function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, separate, here }: {
+  here: boolean;
   retry?: () => void;
   retryDisabled: boolean;
   windows: boolean;
@@ -112,12 +113,21 @@ function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, sepa
         <Trees aria-hidden className="h-9 w-9 text-muted-foreground" strokeWidth={1.5} />
         <h2 className="text-title font-semibold">{t("sidebar.canopy.tip")}</h2>
         <p role="status" className="text-reading text-muted-foreground">
-          {separate ? t("sidebar.canopy.separate") : retry ? instructions : t("sidebar.canopy.local_only")}
+          {here ? t("sidebar.canopy.continue_hint") : separate ? t("sidebar.canopy.separate")
+            : retry ? instructions : t("sidebar.canopy.local_only")}
         </p>
         {retry && (
           <div className="mt-2 flex flex-wrap justify-center gap-2">
             {action}
-            {separate && (
+            {separate && here ? (
+              <Button asChild>
+                <a href={separate} target="_self" rel="noreferrer" referrerPolicy="no-referrer"
+                  onClick={(event) => event.stopPropagation()}>
+                  <Trees aria-hidden />
+                  {t("sidebar.canopy.continue")}
+                </a>
+              </Button>
+            ) : separate && (
               <Button asChild>
                 <a {...browserTab(separate)}>
                   <ExternalLink aria-hidden />
@@ -138,7 +148,7 @@ function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, sepa
 }
 
 /** The optional extension owns installation and launch. Only a click mounts it. */
-export default function CanopyDialog({ onClose }: { onClose: () => void }) {
+export default function CanopyDialog({ onClose, detached = false }: { onClose: () => void; detached?: boolean }) {
   const t = useT();
   const lang = useUiLanguage();
   const origin = canopyOrigin(window.location.hostname, window.location.port);
@@ -247,8 +257,8 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
   // navigate automatically, include credentials or trust a response URL.
   const separate = status === "unreachable" && origin && !embedded
     ? `${origin}/?lang=${encodeURIComponent(lang)}` : null;
-  const desk = useCanopyDesk(origin, frameUrl);
-  const threadLabel = desk.resolve ? t(OPEN_THREAD) : "";
+  const desk = useCanopyDesk(origin, frameUrl, detached);
+  const threadLabel = desk.resolve || desk.openInHost ? t(OPEN_THREAD) : "";
   const title = t("sidebar.canopy.title");
   const browser = t("sidebar.canopy.browser");
   const busy = saveStatus === "saving" || launch === "starting";
@@ -288,15 +298,7 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
     </p>
   );
 
-  return (
-    <OverlayModal
-      title={title}
-      onClose={onClose}
-      testId="canopy-dialog"
-      openerSelector='[data-testid="sidebar-canopy"]'
-      dataAttributes={{ "data-hides-native-browser": "", "data-own-wheel-zoom": "" }}
-      className="h-full w-full sm:w-full"
-      headerActions={ready && url && (
+  const actions = ready && url && (
         <div className="mr-2 flex items-center gap-3">
           {threadLabel && threadLabel !== OPEN_THREAD && (
             <Button
@@ -305,6 +307,10 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
               variant="secondary"
               aria-label={threadLabel}
               onClick={() => {
+                if (desk.openInHost) {
+                  desk.openInHost();
+                  return;
+                }
                 const id = desk.resolve?.();
                 if (!id) return;
                 openCodingThread(id);
@@ -350,9 +356,8 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
             </Button>
           </QuickTooltip>
         </div>
-      )}
-    >
-      {ready && frameUrl ? (
+      );
+  const body = ready && frameUrl ? (
         <>
           {notice}
           {showAddress && <p role="status" className="select-text px-5 py-2 text-sm">{url}</p>}
@@ -379,6 +384,7 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
           action={action}
           notice={notice}
           separate={separate}
+          here={Boolean(detached && separate)}
           retryDisabled={busy}
           retry={origin ? () => {
             if (launch === "starting") return;
@@ -386,7 +392,35 @@ export default function CanopyDialog({ onClose }: { onClose: () => void }) {
             setStatus("checking");
           } : undefined}
         />
-      )}
+      );
+  if (detached) {
+    return (
+      <main
+        data-testid="canopy-window"
+        data-own-wheel-zoom=""
+        aria-label={title}
+        className="fixed inset-0 flex min-h-0 flex-col overflow-hidden bg-background text-foreground"
+      >
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-popover px-4">
+          <Trees aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <h1 className="mr-auto truncate text-sm font-medium">{title}</h1>
+          {actions}
+        </header>
+        {body}
+      </main>
+    );
+  }
+  return (
+    <OverlayModal
+      title={title}
+      onClose={onClose}
+      testId="canopy-dialog"
+      openerSelector='[data-testid="sidebar-canopy"]'
+      dataAttributes={{ "data-hides-native-browser": "", "data-own-wheel-zoom": "" }}
+      className="h-full w-full sm:w-full"
+      headerActions={actions}
+    >
+      {body}
     </OverlayModal>
   );
 }

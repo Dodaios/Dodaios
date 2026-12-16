@@ -7,6 +7,7 @@ import { QuickTooltip } from "@/components/ui/tooltip";
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { openCanopyWindow } from "@/lib/canopyWindow";
 import { useEventStore, type SectionId } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import type { LucideIcon } from "lucide-react";
@@ -121,9 +122,13 @@ export function SidebarHead() {
             type="button"
             data-testid="sidebar-canopy"
             aria-label={t("sidebar.canopy.title")}
-            aria-haspopup="dialog"
+            aria-description={t("sidebar.canopy.window")}
             aria-expanded={canopyOpen}
-            onClick={() => setCanopyOpen(true)}
+            onClick={() => {
+              void openCanopyWindow().then((opened) => {
+                if (!opened) setCanopyOpen(true);
+              });
+            }}
             className={cn(
               "grid h-9 w-9 place-items-center rounded-lg border border-border/65 bg-secondary/70 text-foreground/90 transition-colors hover:bg-secondary hover:text-foreground-strong",
               FOCUS_RING,

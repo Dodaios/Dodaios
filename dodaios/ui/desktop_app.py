@@ -105,6 +105,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 # wake-word brand — the window title is a compatibility contract (see
 # ``dodaios/core/branding.py``).
 DETACHABLE_VIEWS: dict[str, str] = {
+    "canopy": "Canopy",
     "appshot-editor": "Appshot Editor",
     "call-transcript": "Call Transcript",
     "quick-chat": "Chat",
@@ -3666,10 +3667,10 @@ class DesktopApp:
 
                     logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
                     return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-            if sys.platform == "darwin" or view == "quick-chat":
+            if sys.platform == "darwin" or view in {"quick-chat", "canopy"}:
                 try:
-                    # The title-based foreground helper is Windows-only. Cocoa
-                    # needs both show and deminiaturize to reopen a Dock window.
+                    # The player keeps its own title, so restore the existing
+                    # window object without depending on a Windows title lookup.
                     existing.show()
                     existing.restore()
                 except Exception as exc:  # noqa: BLE001
@@ -3700,7 +3701,7 @@ class DesktopApp:
                 f"{self._url()}{fallback}",
                 **detached_window_options(view, _primary_screen_size(webview), anchor),
                 resizable=True,
-                frameless=sys.platform != "darwin" and view != "call-transcript",
+                frameless=sys.platform != "darwin" and view not in ("call-transcript", "canopy"),
                 easy_drag=False,
                 confirm_close=False,
                 background_color=self._window_background(),

@@ -991,6 +991,9 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "window": "Abrir o campus em uma janela separada",
+      "continue": "Abrir o Canopy nesta janela",
+      "continue_hint": "A prévia pode abrir o campus diretamente nesta janela. Verifique se o Canopy está em execução neste computador.",
       "separate": "Esta janela não consegue mostrar o Canopy. Se já estiver em execução, abre o campus num novo separador. Caso contrário, inicia primeiro o Canopy neste computador.",
       "manual": "Transfere o instalador no ecrã de boas-vindas do Canopy no navegador.",
       "tip": "Canopy · Campus 3D",

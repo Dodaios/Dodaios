@@ -139,7 +139,7 @@ def test_open_detached_creates_titled_solo_window(monkeypatch, platform, view) -
     assert result == {"ok": True, "already_open": False, "view": owner}
     assert len(created) == 1
     window = created[0]
-    assert window.frameless is (platform != "darwin" and view != "call-transcript")
+    assert window.frameless is (platform != "darwin" and view not in ("call-transcript", "canopy"))
     assert window.resizable is True
     # Distinct title: FindWindowW-exact focus and the icon setter key on it.
     assert window.title == app._detached_title(owner)
@@ -149,6 +149,29 @@ def test_open_detached_creates_titled_solo_window(monkeypatch, platform, view) -
     assert len(window.events.loaded) == (2 if view == "quick-chat" else 1)
     assert len(window.events.closed) == 1  # deregistration hook
     assert app.published == [(owner, True)]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_canopy_focus_preserves_the_player_and_main_workspace(monkeypatch, platform):
+    import sys
+
+    app = _app(monkeypatch)
+    monkeypatch.setattr(sys, "platform", platform)
+    created: list[_FakeWindow] = []
+    monkeypatch.setitem(sys.modules, "webview", _fake_webview(created))
+    main = app._window
+    assert app.open_detached_window("canopy")["already_open"] is False
+    player = created[0]
+    original = player.url
+    assert original.endswith("/?view=canopy&solo=1")
+    assert not player.frameless and player.resizable
+    assert app.open_detached_window("canopy") == {
+        "ok": True, "view": "canopy", "already_open": True,
+    }
+    assert created == [player] and player.url == original
+    assert player.restored and player.shown
+    assert app._window is main
+    assert app.published == [("canopy", True)]
 
 
 @pytest.mark.asyncio

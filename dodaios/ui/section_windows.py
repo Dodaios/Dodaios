@@ -41,6 +41,10 @@ def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int
     """The chat sits above the bar. The editor takes about 40% of the screen width."""
     if view == "quick-chat":
         return 424, 476
+    if view == "canopy":
+        # Leave room for the desktop frame and taskbar on small displays.
+        w, h = screen or (1440, 900)
+        return max(800, min(1440, w - 80)), max(520, min(858, h - 100))
     if view != "appshot-editor" or not screen:
         return 1100, 750
     screen_w, screen_h = screen

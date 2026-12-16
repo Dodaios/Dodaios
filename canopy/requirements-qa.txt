@@ -1,0 +1,6 @@
+-r requirements.txt
+aiortc>=1.14,<2
+av>=14,<18
+ifaddr>=0.2,<1
+psutil>=5.9,<8
+ruff>=0.12

@@ -991,6 +991,9 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "window": "在独立窗口中打开园区",
+      "continue": "在此窗口打开 Canopy",
+      "continue_hint": "此预览可直接在此窗口打开园区。请确保 Canopy 已在此计算机上运行。",
       "separate": "此窗口无法显示 Canopy。如果 Canopy 已在运行，请在新标签页中打开园区。否则，请先在这台电脑上启动 Canopy。",
       "manual": "请在浏览器的 Canopy 欢迎页下载安装程序。",
       "tip": "Canopy · 3D 园区",

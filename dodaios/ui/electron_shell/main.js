@@ -580,6 +580,7 @@ function openDetachedWindow(view, title, urlPath, anchor) {
   if (!view || typeof view !== "string") {
     return { ok: false, reason: "unknown_view" };
   }
+  if (view === "canopy") urlPath = "/?view=canopy&solo=1";
   const fullUrl = new URL(urlPath || `/?view=${encodeURIComponent(view)}&solo=1`, APP_URL).href;
   if (view === "quick-chat") {
     const { openBarChat } = require("./bar_chat");
@@ -591,7 +592,8 @@ function openDetachedWindow(view, title, urlPath, anchor) {
   }
   const existing = detachedWindows.get(view);
   if (existing && !existing.isDestroyed()) {
-    if (urlPath) {
+    // Refocusing the live campus must preserve its WebRTC connection and camera.
+    if (urlPath && view !== "canopy") {
       existing.loadURL(fullUrl).catch(() => {});
     }
     if (existing.isMinimized()) existing.restore();
@@ -600,8 +602,9 @@ function openDetachedWindow(view, title, urlPath, anchor) {
     return { ok: true, already_open: true, view };
   }
   const childOpts = {
-    width: 1120,
-    height: 760,
+    width: view === "canopy" ? 1360 : 1120,
+    height: view === "canopy" ? 813 : 760,
+    ...(view === "canopy" ? { minWidth: 720, minHeight: 480 } : {}),
     title: title || `${WINDOW_TITLE} — ${view}`,
     backgroundColor: THEME_BG,
     autoHideMenuBar: true,
@@ -620,6 +623,13 @@ function openDetachedWindow(view, title, urlPath, anchor) {
   }
   const child = new BrowserWindow(childOpts);
   applyWindowIdentity(child, APP_IDENTITY);
+  if (view === "canopy") {
+    // A media frame must never navigate the privileged shell or spawn a second host.
+    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    child.webContents.on("will-navigate", (event, url) => {
+      if (!sameAppOrigin(url)) event.preventDefault();
+    });
+  }
   detachedWindows.set(view, child);
   let childRevealed = false;
   let childRevealTimer = null;
@@ -926,6 +936,7 @@ module.exports = {
   INITIAL_LOAD_RETRY_WINDOW_MS,
   TRANSIENT_LOAD_ERROR_CODES,
   createMainWindow,
+  openDetachedWindow,
   sameAppOrigin,
   shouldRetryInitialLoad,
 };

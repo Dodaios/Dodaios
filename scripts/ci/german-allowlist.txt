@@ -44,6 +44,10 @@ scripts/ci/german-allowlist.txt
 tests/unit/ci/test_check_no_new_german.py
 
 # --- i18n / locale source files (German IS the point here) ---
+# Canopy player, in-world workstation and setup translation catalogs.
+canopy/Portal/locale.js
+canopy/Portal/words.json
+canopy/Tools/Setup/messages.json
 */i18n/*
 */locales/*
 *.de.json
