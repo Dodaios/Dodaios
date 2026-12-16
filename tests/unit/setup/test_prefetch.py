@@ -1,6 +1,14 @@
 """prefetch_all: resolves the same models the runtime uses; degrades cleanly."""
 
+import pytest
+
 from dodaios.setup import prefetch
+
+
+@pytest.fixture(autouse=True)
+def _no_real_compile(monkeypatch) -> None:
+    """Compiling the package starts worker processes; these tests only read the report."""
+    monkeypatch.setattr(prefetch, "_compile_app_modules", lambda: True)
 
 
 def test_reports_bundled_wakeword(monkeypatch) -> None:
@@ -61,3 +69,19 @@ def test_broken_config_or_missing_asset_never_downloads_a_fallback(monkeypatch) 
     monkeypatch.setattr(prefetch, "_download_whisper_model", downloaded.append)
     assert prefetch.prefetch_all() == 1
     assert not downloaded
+
+
+def test_app_modules_are_compiled_first_and_a_failure_is_not_an_install_failure(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(prefetch, "_wakeword_bundle_present", lambda: True)
+    monkeypatch.setattr(prefetch, "_faster_whisper_available", lambda: False)
+
+    lines: list[str] = []
+    assert prefetch.prefetch_all(echo=lines.append) == 0
+    assert lines[0] == "app modules: compiled for a fast first start"
+
+    monkeypatch.setattr(prefetch, "_compile_app_modules", lambda: False)
+    lines.clear()
+    assert prefetch.prefetch_all(echo=lines.append) == 0
+    assert "first start compiles them instead" in lines[0]

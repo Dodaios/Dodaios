@@ -74,6 +74,7 @@ _GIT_TIMEOUT_S = 120.0
 GIT_WRITE_TIMEOUT_S = 30 * 60.0
 _BUILD_TIMEOUT_S = 20 * 60.0
 _INSTALL_TIMEOUT_S = 15 * 60.0
+_COMPILE_TIMEOUT_S = 5 * 60.0
 
 #: The package folder this module lives in, as git names it ("jarvis" or a later name).
 PACKAGE = Path(__file__).resolve().parents[1].name
@@ -551,8 +552,34 @@ class MainFollower:
         if frontend and not self._build(npm_install=any(path in _NPM_INPUTS for path in changed)):
             return False
         if backend:
+            self._compile(changed)
             status.restart_pending = True
         return True
+
+    def _compile(self, changed: list[str]) -> None:
+        """Compile the changed modules now, so the restart that loads them does not.
+
+        In another process: compiling holds this interpreter's lock, and the
+        app is in use while the update comes in. A failure changes nothing,
+        the modules then compile at import as they always did.
+        """
+        from dodaios.core.bytecode import compile_commands
+
+        files = [
+            path
+            for path in changed
+            if path.endswith(".py")
+            and not path.startswith(_NOT_APP_CODE)
+            and (self.root / path).is_file()
+        ]
+        for command in compile_commands(self._python, files):
+            compiled = _run(command, self.root, timeout=_COMPILE_TIMEOUT_S)
+            if compiled.returncode != 0:
+                logger.debug(
+                    "Follow main: {} changed module(s) not compiled ahead: {}",
+                    len(command) - 4,
+                    _last_line(compiled),
+                )
 
     def _update(self, status: FollowStatus) -> None:
         if self._locked(status):

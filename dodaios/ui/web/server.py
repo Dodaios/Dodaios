@@ -618,6 +618,13 @@ class WebServer(
         """Complete the route graph before ASGI publication or service startup."""
         await self._feature_setup.prepare()
         self._publish_app()
+        # The window asks for the same route groups at every start. Import them
+        # now, one after the other, instead of all at once under its requests.
+        lazy_routes = getattr(self, "_lazy_route_manager", None)
+        if lazy_routes is not None and getattr(self, "_first_screen_routes_task", None) is None:
+            self._first_screen_routes_task = asyncio.create_task(
+                lazy_routes.prewarm_first_screen(), name="first-screen-routes"
+            )
 
 
 

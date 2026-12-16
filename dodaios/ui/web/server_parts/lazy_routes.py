@@ -17,7 +17,12 @@ total) for the remaining ~102 routers + ``/api/control/mcp`` mount:
 - Calling ``app.openapi()`` materializes every remaining group first so OpenAPI
   and ``jarvis api`` / ``app_actions`` always observe the complete route graph.
 - A gentle low-priority background pre-warmer materializes idle groups one by
-  one after voice readiness so subsequent tab navigation is instant.
+  one after voice readiness so subsequent tab navigation is instant: the
+  first-screen groups, then the groups this person's window asked for in
+  earlier runs (``route_usage``).
+- FastAPI builds a router's route table, with every response schema, at the
+  first request that walks it. That happens here on the worker thread, before
+  the routes are published, never on the serving loop (``_build_route_tables``).
 """
 
 from __future__ import annotations
@@ -25,7 +30,8 @@ from __future__ import annotations
 import asyncio
 import importlib
 import threading
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +41,8 @@ from loguru import logger
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import BaseRoute, Match, Mount
 from starlette.types import Receive, Scope, Send
+
+from . import route_usage
 
 
 def _prefix_matches(path: str, prefixes: tuple[str, ...]) -> bool:
@@ -46,6 +54,40 @@ def _prefix_matches(path: str, prefixes: tuple[str, ...]) -> bool:
 
 def _is_local_models_path(path: str) -> bool:
     return path.startswith("/api/providers/") and "/local-models" in path
+
+
+#: How often a group's import is run when a lock cycle with another thread ended it.
+_IMPORT_ATTEMPTS = 3
+
+#: A request this long after the manager was built still belongs to the first
+#: screen: the window's own start comes between the two.
+_FIRST_SCREEN_WINDOW_S = 20.0
+
+#: A path no route has. Matching it walks a router to its end, which is what
+#: makes FastAPI build the route table.
+_NO_SUCH_PATH = "/\x00route-table"
+
+
+def _build_route_tables(entries: Sequence[BaseRoute]) -> None:
+    """Make every included router build its route table now, on this thread.
+
+    ``app.include_router`` only notes the router. The table of effective
+    routes, with a compiled schema per response model, is built by the first
+    ``matches`` call, which is the first request to reach the router: measured
+    2026-12-15, 20 to 100 ms per router and 0.9 s over all of them, on the
+    serving loop, each at the first click on its view. One call with a path
+    that matches nothing builds it all; a second call took 0.1 ms.
+    """
+    for kind in ("http", "websocket"):
+        scope: Scope = {
+            "type": kind,
+            "path": _NO_SUCH_PATH,
+            "method": "GET",
+            "root_path": "",
+            "headers": [],
+        }
+        for entry in entries:
+            entry.matches(scope)
 
 
 @dataclass(frozen=True)
@@ -82,6 +124,7 @@ class LazyRouterGroup(BaseRoute):
         self._async_lock: asyncio.Lock | None = None
         self._async_lock_loop: asyncio.AbstractEventLoop | None = None
         self._imported: list[Any] | None = None
+        self._entries: list[BaseRoute] | None = None
         self._routes: tuple[BaseRoute, ...] | None = None
 
     @property
@@ -122,32 +165,55 @@ class LazyRouterGroup(BaseRoute):
         with self._import_lock:
             if self._imported is not None:
                 return self._imported
-            loaded: list[Any] = []
-            if self.spec.on_load is not None:
-                self._manager.run_hook(self.spec.on_load, self._server, self._app)
-            if self.spec.is_mcp_mount:
-                mod = importlib.import_module("dodaios.ui.web.mcp_server_routes")
-                loaded.append(Mount("/api/control/mcp", app=mod.build_mcp_asgi_app()))
-            else:
-                for mod_name, attr in self.spec.modules:
-                    try:
-                        mod = importlib.import_module(mod_name)
-                    except ImportError as exc:
-                        if self.spec.optional:
-                            logger.warning(
-                                "Optional route module {} not available: {}", mod_name, exc
-                            )
-                            continue
-                        raise
-                    loaded.append(getattr(mod, attr))
+            # One group at a time. Two threads importing route modules that
+            # reach each other's packages can each hold a module the other
+            # needs; Python then ends one of the imports with an error, which
+            # reached a window as a failed first-screen read (seen 2026-12-15).
+            with self._manager.import_lock:
+                loaded = self._import_with_retry()
             self._imported = loaded
             return loaded
 
-    def _attach_loaded(self, loaded: Sequence[Any]) -> tuple[BaseRoute, ...]:
-        """Splice real FastAPI route entries into ``app.router.routes`` at our slot."""
+    def _import_with_retry(self) -> list[Any]:
+        """Import the group; an import ended by a lock cycle with another thread is run again."""
+        for attempt in range(_IMPORT_ATTEMPTS):
+            try:
+                return self._import_modules()
+            except RuntimeError as exc:
+                # Threads outside this manager import too (boot stacks, ambient loops).
+                if type(exc).__name__ != "_DeadlockError" or attempt == _IMPORT_ATTEMPTS - 1:
+                    raise
+                logger.warning(
+                    "Route group {} met another thread's import; importing it again.",
+                    self.spec.name,
+                )
+                time.sleep(0.05 * (attempt + 1))
+        raise AssertionError("unreachable: the loop returns or raises")
+
+    def _import_modules(self) -> list[Any]:
+        loaded: list[Any] = []
+        if self.spec.on_load is not None:
+            self._manager.run_hook(self.spec.on_load, self._server, self._app)
+        if self.spec.is_mcp_mount:
+            mod = importlib.import_module("dodaios.ui.web.mcp_server_routes")
+            loaded.append(Mount("/api/control/mcp", app=mod.build_mcp_asgi_app()))
+        else:
+            for mod_name, attr in self.spec.modules:
+                try:
+                    mod = importlib.import_module(mod_name)
+                except ImportError as exc:
+                    if self.spec.optional:
+                        logger.warning("Optional route module {} not available: {}", mod_name, exc)
+                        continue
+                    raise
+                loaded.append(getattr(mod, attr))
+        return loaded
+
+    def _include_loaded(self, loaded: Sequence[Any]) -> list[BaseRoute]:
+        """The route entries of this group, included once and not yet published."""
         with self._manager.attach_lock:
-            if self._routes is not None:
-                return self._routes
+            if self._entries is not None:
+                return self._entries
             app = self._app
             new_entries: list[BaseRoute] = []
             for item in loaded:
@@ -159,6 +225,15 @@ class LazyRouterGroup(BaseRoute):
                     new_entries.extend(added)
                 elif isinstance(item, BaseRoute):
                     new_entries.append(item)
+            self._entries = new_entries
+            return new_entries
+
+    def _publish(self, new_entries: Sequence[BaseRoute]) -> tuple[BaseRoute, ...]:
+        """Splice the entries into ``app.router.routes`` at our slot."""
+        with self._manager.attach_lock:
+            if self._routes is not None:
+                return self._routes
+            app = self._app
             routes = list(app.router.routes)
             try:
                 idx = routes.index(self)
@@ -176,8 +251,9 @@ class LazyRouterGroup(BaseRoute):
         """Synchronously import and mount this group (used by ``app.openapi()``)."""
         if self._routes is not None:
             return self._routes
-        loaded = self._import_once()
-        return self._attach_loaded(loaded)
+        entries = self._include_loaded(self._import_once())
+        _build_route_tables(entries)
+        return self._publish(entries)
 
     def _get_async_lock(self) -> asyncio.Lock:
         loop = asyncio.get_running_loop()
@@ -194,9 +270,15 @@ class LazyRouterGroup(BaseRoute):
             if self._routes is not None:
                 return self._routes
             loaded = await asyncio.to_thread(self._import_once)
-            return self._attach_loaded(loaded)
+            # Noting the routers is a list append and stays on the loop, where
+            # the app's route list is read; building their tables is the slow
+            # part and runs on the worker before anyone can reach the entries.
+            entries = self._include_loaded(loaded)
+            await asyncio.to_thread(_build_route_tables, entries)
+            return self._publish(entries)
 
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self._manager.note_used(self.spec.name)
         routes = await self.ensure_materialized()
         partial: BaseRoute | None = None
         partial_scope: Scope | None = None
@@ -611,43 +693,98 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
 class LazyRouteManager:
     """Owns all :class:`LazyRouterGroup` instances, OpenAPI hook, and gentle pre-warmer."""
 
-    def __init__(self, server: Any, app: FastAPI) -> None:
+    def __init__(self, server: Any, app: FastAPI, *, usage_dir: Path | None = None) -> None:
         self._server = server
         self._app = app
         self.attach_lock = threading.Lock()
+        #: Held while a group's modules are imported: one group at a time.
+        self.import_lock = threading.Lock()
         self._hook_lock = threading.Lock()
         self._hooks_done: set[str] = set()
         self.groups: list[LazyRouterGroup] = []
+        # Groups a request asked for (``route_usage``). ``None``: nothing is kept.
+        self._usage_dir = usage_dir
+        self._created = time.monotonic()
+        self._first_screen: dict[str, None] = {}
+        self._later: dict[str, None] = {}
+        self._usage_loaded = False
+        self._usage_save: asyncio.TimerHandle | None = None
+        self._usage_writes: set[asyncio.Task[None]] = set()
+        #: Awaited before each group a pre-warm imports; returns when the app
+        #: is not answering a request, or after a bounded wait. ``None``: no wait.
+        self.requests_first: Callable[[], Awaitable[None]] | None = None
 
-    def run_hook(self, name: str, server: Any, app: FastAPI) -> None:
-        with self._hook_lock:
-            if name in self._hooks_done:
-                return
-            self._hooks_done.add(name)
-        _run_group_hook(name, server, app)
+    def note_used(self, name: str) -> None:
+        """A request reached the lazy shim of ``name``. Called on the serving loop."""
+        if self._usage_dir is None or name in self._first_screen or name in self._later:
+            return
+        if time.monotonic() - self._created <= _FIRST_SCREEN_WINDOW_S:
+            self._first_screen[name] = None
+        else:
+            self._later[name] = None
+        if self._usage_save is None:
+            # One write for the burst of first requests of a start.
+            self._usage_save = asyncio.get_running_loop().call_later(2.0, self._save_usage)
 
-    def materialize_all_sync(self) -> None:
-        for group in self.groups:
-            if not group.materialized:
-                group.materialize_sync()
-
-    async def prewarm_background(self) -> None:
-        """Gently materialize high-priority UI route groups after first-paint settles.
-
-        Only priority <= 2 groups (first-screen chat, providers, pets, tasks,
-        updates, voice-call) are pre-warmed; the remaining ~85 long-tail route
-        groups stay truly lazy until first accessed so we never hold the GIL
-        during initial navigation or inflate idle RSS by hundreds of MB.
-        """
-        from dodaios.core import runtime_refs as _rr
-
-        await _rr.await_wake_model_ready(timeout=12.0)
-        await asyncio.sleep(3.5)
-        ordered = sorted(
-            (g for g in self.groups if g.spec.priority <= 2),
-            key=lambda g: g.spec.priority,
+    def _usage(self) -> route_usage.Usage:
+        known = {group.spec.name for group in self.groups}
+        return route_usage.Usage(
+            first_screen=tuple(name for name in self._first_screen if name in known),
+            later=tuple(
+                name for name in self._later if name in known and name not in self._first_screen
+            ),
         )
-        for group in ordered:
+
+    def _save_usage(self) -> None:
+        self._usage_save = None
+        if self._usage_dir is None:
+            return
+        task = asyncio.get_running_loop().create_task(self._write_usage(), name="route-usage")
+        self._usage_writes.add(task)
+        task.add_done_callback(self._usage_writes.discard)
+
+    async def _write_usage(self) -> None:
+        """Read and write on a worker; the lists themselves change on the loop only.
+
+        What earlier runs noted is kept: a warmed group is not asked for
+        through its shim again, so this run cannot confirm it.
+        """
+        folder = self._usage_dir
+        if folder is None:
+            return
+        usage = await self._noted()
+        await asyncio.to_thread(route_usage.save, folder, usage)
+
+    def _adopt(self, earlier: route_usage.Usage) -> None:
+        for name in earlier.first_screen:
+            self._later.pop(name, None)
+            self._first_screen.setdefault(name, None)
+        for name in earlier.later:
+            if name not in self._first_screen:
+                self._later.setdefault(name, None)
+        self._usage_loaded = True
+
+    async def _noted(self) -> route_usage.Usage:
+        folder = self._usage_dir
+        if folder is None:
+            return route_usage.Usage()
+        if not self._usage_loaded:
+            self._adopt(await asyncio.to_thread(route_usage.load, folder))
+        return self._usage()
+
+    def _groups(self, names: Sequence[str]) -> list[LazyRouterGroup]:
+        wanted = set(names)
+        return sorted(
+            (g for g in self.groups if g.spec.name in wanted), key=lambda g: g.spec.priority
+        )
+
+    async def _materialize(self, groups: Sequence[LazyRouterGroup], *, pause_s: float) -> None:
+        for group in groups:
+            if group.materialized:
+                continue
+            if self.requests_first is not None:
+                # An import holds the lock an answer needs: the window goes first.
+                await self.requests_first()
             if group.materialized:
                 continue
             try:
@@ -658,7 +795,60 @@ class LazyRouteManager:
                 logger.opt(exception=exc).warning(
                     "Background lazy-route pre-warm failed for {}", group.spec.name
                 )
-            await asyncio.sleep(0.15)
+            if pause_s:
+                await asyncio.sleep(pause_s)
+
+    async def prewarm_first_screen(self) -> None:
+        """Import what the first screen asked for in earlier starts, now, one by one.
+
+        Started the moment the app can answer. Not gated on the wake model and
+        not paced: the window is about to ask for exactly these, and a request
+        that arrives first simply waits for the import already running.
+        """
+        usage = await self._noted()
+        await self._materialize(self._groups(usage.first_screen), pause_s=0.0)
+
+    def run_hook(self, name: str, server: Any, app: FastAPI) -> None:
+        with self._hook_lock:
+            if name in self._hooks_done:
+                return
+            self._hooks_done.add(name)
+        ran = False
+        try:
+            _run_group_hook(name, server, app)
+            ran = True
+        finally:
+            if not ran:
+                # Not done after all: the import that runs again must run the hook again.
+                with self._hook_lock:
+                    self._hooks_done.discard(name)
+
+    def materialize_all_sync(self) -> None:
+        for group in self.groups:
+            if not group.materialized:
+                group.materialize_sync()
+
+    async def prewarm_background(self) -> None:
+        """Gently materialize the route groups this window will ask for later.
+
+        First the priority <= 2 groups (first-screen chat, providers, pets,
+        tasks, updates, voice-call), then the groups a later click asked for in
+        earlier runs, so the views this person opens answer the first click of
+        every start. Groups nobody asked for stay lazy: loading all of them was
+        measured at 3.4 s of imports and about 110 MB (2026-12-15).
+        """
+        from dodaios.core import runtime_refs as _rr
+
+        await _rr.await_wake_model_ready(timeout=12.0)
+        await asyncio.sleep(3.5)
+        ordered = sorted(
+            (g for g in self.groups if g.spec.priority <= 2),
+            key=lambda g: g.spec.priority,
+        )
+        usage = await self._noted()
+        noted = self._groups((*usage.first_screen, *usage.later))
+        ordered.extend(g for g in noted if g not in ordered)
+        await self._materialize(ordered, pause_s=0.15)
 
 
 def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:
@@ -744,6 +934,12 @@ def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
         logger.opt(exception=exc).debug("set_society_factory deferred: {}", exc)
 
 
+def _usage_dir() -> Path:
+    from dodaios.core.config import DATA_DIR
+
+    return DATA_DIR / "state"
+
+
 def install_lazy_feature_routes(server: Any, app: FastAPI) -> LazyRouteManager:
     """Mount lightweight first-paint routers + lazy prefix shims for desktop boot."""
     _seed_app_state_defaults(server, app)
@@ -751,7 +947,7 @@ def install_lazy_feature_routes(server: Any, app: FastAPI) -> LazyRouteManager:
         mod = importlib.import_module(mod_name)
         app.include_router(getattr(mod, attr))
 
-    manager = LazyRouteManager(server, app)
+    manager = LazyRouteManager(server, app, usage_dir=_usage_dir())
     for spec in _LAZY_GROUP_SPECS:
         group = LazyRouterGroup(spec, server=server, app=app, manager=manager)
         manager.groups.append(group)
@@ -768,4 +964,9 @@ def install_lazy_feature_routes(server: Any, app: FastAPI) -> LazyRouteManager:
     app.openapi = _openapi_with_lazy  # type: ignore[method-assign]
     server._lazy_route_manager = manager
     server._register_static_or_spa(app)
+    # The routers mounted eagerly above get their tables here, on the setup
+    # worker, before the app is published. Otherwise the first request builds
+    # them on the serving loop, and the first request is the window's document:
+    # it matches no API route, so it walks every router to the end.
+    _build_route_tables([r for r in app.router.routes if not isinstance(r, LazyRouterGroup)])
     return manager

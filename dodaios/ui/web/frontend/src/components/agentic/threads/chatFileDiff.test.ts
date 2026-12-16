@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { TimelineItem, ToolBlock, TurnBlock, TurnItem } from "@/components/agentchat/reduce";
 import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, matchFileStat } from "./chatFileDiff";
@@ -154,5 +154,81 @@ describe("chatFileDiff", () => {
     expect(matchFileStat("src/", "C:/Repo", [], stats)).toBeNull();
     expect(matchFileStat("empty.ts", "C:/Repo", [], stats)).toBeNull();
     expect(matchFileStat("README.md", "C:/Repo", [], stats)).toBeNull();
+  });
+
+  describe("one scan per state of a thread", () => {
+    const editTurn = (id: string, file: string, startedMs: number): TurnItem =>
+      turnItem(id, [
+        toolBlock(`${id}-edit`, "Edit", { file_path: file, old_string: "a", new_string: "b" }, { startedMs }),
+        { kind: "text", id: `${id}-text`, text: `Changed \`${file}\` in commit \`abc1234567\`.` },
+      ], startedMs);
+
+    /** How many regex passes over text a call makes: the scan's unit of work. */
+    const passes = (run: () => void): number => {
+      const spy = vi.spyOn(String.prototype, "matchAll");
+      try {
+        run();
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it("answers every file reference of a rendered thread from the same scan", () => {
+      const items: TimelineItem[] = Array.from({ length: 40 }, (_, index) =>
+        editTurn(`t${index}`, `src/file${index}.ts`, 1_700_000_000_000 + index * 1000));
+
+      let first!: ReturnType<typeof collectThreadChanges>;
+      const scanning = passes(() => { first = collectThreadChanges(items); });
+      // What a render does: one lookup per reference drawn, here 200 of them.
+      let same = true;
+      const reading = passes(() => {
+        for (let reference = 0; reference < 200; reference += 1) {
+          same = same && collectThreadChanges(items) === first;
+        }
+      });
+
+      expect(scanning).toBeGreaterThan(0);
+      expect(reading).toBe(0);
+      expect(same).toBe(true);
+      expect(first.edits).toHaveLength(40);
+    });
+
+    it("scans again when the thread has changed, and only then", () => {
+      const items: TimelineItem[] = [editTurn("t1", "src/one.ts", 1_700_000_000_000)];
+      const before = collectThreadChanges(items);
+      // The reducer answers an event with a new list; the old one is never changed in place.
+      const grown: TimelineItem[] = [...items, editTurn("t2", "src/two.ts", 1_700_000_005_000)];
+
+      const after = collectThreadChanges(grown);
+
+      expect(after).not.toBe(before);
+      expect(before.edits.map((file) => file.path)).toEqual(["src/one.ts"]);
+      expect(after.edits.map((file) => file.path)).toEqual(["src/two.ts", "src/one.ts"]);
+      expect(collectThreadChanges(items)).toBe(before);
+    });
+
+    it("keeps one answer per turn and start time", () => {
+      const blocks = editTurn("t1", "src/one.ts", 1_700_000_000_000).blocks;
+
+      const plain = collectTurnChanges(blocks);
+      const started = collectTurnChanges(blocks, 1_699_999_990_000);
+
+      expect(collectTurnChanges(blocks)).toBe(plain);
+      expect(collectTurnChanges(blocks, 1_699_999_990_000)).toBe(started);
+      expect(started).not.toBe(plain);
+      expect(plain.sinceMs).toBe(1_700_000_000_000);
+      expect(started.sinceMs).toBe(1_699_999_990_000);
+      expect(passes(() => { collectTurnChanges(blocks); })).toBe(0);
+    });
+
+    it("hands out an answer that no caller can change for the others", () => {
+      const changes = collectThreadChanges([editTurn("t1", "src/one.ts", 1_700_000_000_000)]);
+
+      expect(() => { changes.edits.push(changes.edits[0]); }).toThrow(TypeError);
+      expect(() => { changes.commits.push("deadbeef00"); }).toThrow(TypeError);
+      expect(() => { changes.touched.push("src/other.ts"); }).toThrow(TypeError);
+      expect(() => { changes.sinceMs = 0; }).toThrow(TypeError);
+    });
   });
 });

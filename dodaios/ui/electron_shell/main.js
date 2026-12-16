@@ -25,6 +25,7 @@ const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { isAllowedWebUrl } = require("./user_agent");
+const { closeHiddenWindows } = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
   const value = process.env[name];
@@ -298,6 +299,9 @@ function createMainWindow() {
     },
   });
   mainWindow.contentView.addChildView(mainView);
+  // The view is on screen before the page drew its first frame (see the
+  // "did-navigate" reveal below): without this it would show white until then.
+  mainView.setBackgroundColor?.(THEME_BG);
   layoutMainView();
 
   const wc = mainView.webContents;
@@ -344,6 +348,14 @@ function createMainWindow() {
   if (typeof revealTimer.unref === "function") {
     revealTimer.unref();
   }
+  // The app's document has arrived: its inline start screen draws on the next
+  // frame. "dom-ready" comes only after the whole module graph of the entry
+  // script ran, which kept the window off screen until then or for the full
+  // REVEAL_FALLBACK_MS. An error page is not the app's origin and stays hidden.
+  wc.on("did-navigate", (_event, url) => {
+    if (revealed || !sameAppOrigin(url)) return;
+    revealMainWindow();
+  });
   wc.on("dom-ready", () => {
     if (revealed) return;
     if (initialLoadRetryTimer && !sameAppOrigin(wc.getURL())) return;
@@ -504,6 +516,8 @@ function createMainWindow() {
     }
     mainWindow = null;
     mainView = null;
+    // Last: with no hidden helper left, Electron reports "window-all-closed".
+    closeHiddenWindows(detachedWindows);
   });
 
   loadMainAppUrl();

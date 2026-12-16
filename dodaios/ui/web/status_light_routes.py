@@ -185,7 +185,11 @@ async def compute(request: Request) -> dict[str, Any]:
 
     board, cards, prepared = await asyncio.gather(_board(), _attention_cards(request), _prepared())
     try:
-        open_jobs = jobs.get_ledger().recent(limit=50, open_only=True)
+        # On a worker: the first read opens the ledger's database (124 ms of
+        # loop standstill measured), and every read is a query.
+        open_jobs = await asyncio.to_thread(
+            lambda: jobs.get_ledger().recent(limit=50, open_only=True)
+        )
     except Exception:  # noqa: BLE001
         log.warning("status light: jobs unavailable", exc_info=True)
         open_jobs = []

@@ -40,6 +40,10 @@ it("bounds snapshots by size, age and the number of workspaces", async () => {
   for (let i = 0; i < 10; i++) await recent.load(String(i), "/");
   expect(recent.peek("0", "/")).toBeUndefined();
   expect(recent.peek("9", "/")).toBe("9");
-  now.mockReturnValue(16_000);
+  // Back after a look elsewhere: the last listing is painted while the new one is read.
+  now.mockReturnValue(5 * 60_000);
+  expect(recent.peek("9", "/")).toBe("9");
+  // A listing from long ago is not passed off as the folder's content.
+  now.mockReturnValue(10 * 60_000 + 1);
   expect(recent.peek("9", "/")).toBeUndefined();
 });

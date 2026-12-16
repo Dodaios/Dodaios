@@ -307,7 +307,10 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   );
 
   const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
-  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd, !compact);
+  // Older rows are mounted when the reader scrolls up to them, in the main
+  // window as in the bar: mounting a long conversation whole at every start
+  // kept the main thread busy for seconds after the window was usable.
+  const { shown, pending, showAll } = useHistoryRows(ordered, activeSessionId, opening, columnRef, atEnd, false);
   const [replyTo, setReplyTo] = useState<ReplyReference | null>(null);
   const [focusSignal, setFocusSignal] = useState(0);
   const [reactions, setReactions] = useState<ReactionMap>(() => loadStoredReactions(activeSessionId));
@@ -460,7 +463,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
           ref={columnRef}
           data-select-all
           data-history-pending={pending || undefined}
-          aria-busy={opening || pending || undefined}
+          aria-busy={opening || undefined}
           className="dodaios-chat-column flex flex-col gap-4 px-6 pb-8 pt-8"
         >
           {shown.map((row) => {

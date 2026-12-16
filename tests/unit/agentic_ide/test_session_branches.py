@@ -876,3 +876,60 @@ def test_transcript_stamp_covers_antigravity_grok_and_kimi(tmp_path):
     kimi.parent.mkdir(parents=True)
     kimi.write_text("{}\n", encoding="utf-8")
     assert agent_transcript.stamp("kimi", "k-1", home=tmp_path) is not None
+
+
+def test_the_checked_out_branch_of_a_folder_is_asked_of_git_once_for_all_its_threads(
+    tmp_path, monkeypatch
+):
+    branches._heads.clear()
+    asked = []
+
+    def out(args, cwd):
+        asked.append((args, cwd))
+        return "claude/topic\n"
+
+    monkeypatch.setattr(branches.git_overview, "_out", out)
+    records = [
+        branches.PaneBranchRecord("thread", f"h{i}", str(tmp_path), "claude")
+        for i in range(40)
+    ]
+
+    found = [branches._checked_out(record) for record in records]
+
+    assert all(branch is not None and branch.branch == "claude/topic" for branch in found)
+    assert all(branch.checked_out for branch in found)
+    assert len(asked) == 1
+
+
+def test_a_detached_or_unreadable_checkout_is_asked_again(tmp_path, monkeypatch):
+    branches._heads.clear()
+    answers = [None, "", "main\n"]
+    monkeypatch.setattr(branches.git_overview, "_out", lambda args, cwd: answers.pop(0))
+    record = branches.PaneBranchRecord("thread", "h", str(tmp_path), "claude")
+
+    assert branches._checked_out(record) is None
+    assert branches._checked_out(record) is None
+    assert branches._checked_out(record).branch == "main"
+    assert not answers
+
+
+def test_a_switched_branch_is_seen_after_the_few_seconds(tmp_path, monkeypatch):
+    branches._heads.clear()
+    answers = iter(["main\n", "claude/next\n"])
+    monkeypatch.setattr(branches.git_overview, "_out", lambda args, cwd: next(answers))
+    record = branches.PaneBranchRecord("thread", "h", str(tmp_path), "claude")
+
+    assert branches._checked_out(record).branch == "main"
+    assert branches._checked_out(record).branch == "main"
+    monkeypatch.setattr(branches, "_HEAD_TTL", 0)
+    assert branches._checked_out(record).branch == "claude/next"
+
+
+def test_a_folder_that_is_gone_has_no_branch_and_starts_no_process(tmp_path, monkeypatch):
+    branches._heads.clear()
+    asked = []
+    monkeypatch.setattr(branches.git_overview, "_out", lambda args, cwd: asked.append(args))
+    record = branches.PaneBranchRecord("thread", "h", str(tmp_path / "removed-worktree"), "claude")
+
+    assert branches._checked_out(record) is None
+    assert asked == []

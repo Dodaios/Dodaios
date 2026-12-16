@@ -754,16 +754,43 @@ def _own_branch(record: PaneBranchRecord) -> PaneBranch | None:
     return None
 
 
-def _checked_out(record: PaneBranchRecord) -> PaneBranch | None:
-    if not record.folder:
-        return None  # an empty path would be this process's own directory
-    path = Path(record.folder)
+# The threads of one folder ask for its checked-out branch one after the other
+# (the sidebar asks about every thread on its own). Kept for a few seconds per
+# folder: 142 of the 460 git processes of a measured start were this call.
+_HEAD_TTL = 5
+_heads: dict[str, tuple[float, str]] = {}
+
+
+def _head_branch(folder: str) -> str:
+    """The branch checked out in ``folder``; "" for a detached HEAD or no answer.
+
+    Only a branch git named is kept. A detached HEAD and a failed call look
+    the same here, and neither may stand for a checkout that got a branch since.
+    """
+    now = time.monotonic()
+    with _cache_lock:
+        known = _heads.get(folder)
+    if known is not None and now - known[0] < _HEAD_TTL:
+        return known[1]
+    path = Path(folder)
     head = (
         git_overview._out(["symbolic-ref", "--quiet", "--short", "HEAD"], path)
         if path.is_dir()
         else None
     )
     branch = (head or "").strip()
+    if branch:
+        with _cache_lock:
+            if len(_heads) >= 512:
+                _heads.clear()
+            _heads[folder] = (now, branch)
+    return branch
+
+
+def _checked_out(record: PaneBranchRecord) -> PaneBranch | None:
+    if not record.folder:
+        return None  # an empty path would be this process's own directory
+    branch = _head_branch(record.folder)
     return PaneBranch(branch, record.folder, checked_out=True) if branch else None
 
 
