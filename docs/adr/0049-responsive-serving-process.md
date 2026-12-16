@@ -101,6 +101,40 @@ request never waits on work it did not ask for. The work list, in order:
     "move background work out of the serving process"; items 1–5 make that
     move smaller because the work they leave is already incremental.
 
+### 7. Measured after items 1-18 (follow-up)
+
+A profile of the live backend after PR #2599 (idle, 30 s, interpreter-lock
+samples) and a code audit found the remaining work. Each item is one change
+with its own measurement.
+
+20. **Native audio polling.** The wake echo reference read loopback audio
+    through a library that polls the device about every millisecond and takes
+    the interpreter lock on each poll: 67% of lock samples at idle. Sleep most
+    of a block between reads and read on at once when a block is already
+    waiting (device polls 627/s -> 25/s).
+21. **Global hotkey polling.** The hotkey checker rebuilds every chord and a
+    138-key exclusion list in Python on every 50 ms tick (about 5%). Sample
+    the union of chord keys once per tick and run the full matcher only while
+    a chord key is down.
+22. **Title path resolution.** `cli_title` still globs CLI folders when it
+    resolves a record's path (about 6%), on misses and on records that name no
+    title yet. Resolve again only when the search root changed; a path that
+    embeds the session id never moves once found.
+23. **CLI registry at boot.** Every restart probes about forty CLIs in
+    subprocesses (up to 44 s), outside the boot queue, with results kept only
+    in memory. Persist the last results (status only, no secrets), show them at
+    once, and re-probe late through the boot queue.
+24. **First-screen JavaScript.** The window is served over HTTP/1.1, six
+    requests at a time, and a start loads about 190 JS files in a dynamic
+    import waterfall. Bundle what every start needs into a few preloaded
+    chunks; keep heavy, rarely used views lazy.
+25. **Chat store growth.** The chat store is 973 MB; tool results are 683 MB
+    of it, and 1,638 outputs over 64 KB hold 369 MB. Store large outputs as
+    compressed files referenced from the row, read them back transparently,
+    and migrate old rows in small batches. Nothing is deleted or truncated.
+26. **Clocks.** `time.monotonic()` ticks in 15.6 ms steps on Windows. Short
+    waits and latency checks use `time.perf_counter()`.
+
 ## Consequences
 
 - Idle agents cost close to nothing; the cost of a busy agent is the bytes it
