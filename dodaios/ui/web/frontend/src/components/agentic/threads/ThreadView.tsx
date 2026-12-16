@@ -1,3 +1,4 @@
+import { useQuestionPreview } from "./useQuestionPreview";
 import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, FolderPlus, Loader2 } from "lucide-react";
@@ -306,7 +307,9 @@ export function ThreadView({ onScreen, column }: {
   }, [isDraft, activeSessionId, lastError]);
 
   // A thread switch can precede the store switching to the new timeline.
-  const visibleItems = chatStore(visibleChatItems);
+  const excerpt = chatStore(visibleChatItems);
+  const preview = useQuestionPreview();
+  const visibleItems = preview?.items ?? excerpt;
   const showingExcerpt = activeSessionId === selection.sessionId && visibleItems !== timeline.items;
   const timelineItems = selection.sessionId && activeSessionId !== selection.sessionId ? NO_ITEMS : timeline.items;
   const running = timelineItems.some((item) => item.type === "turn" && item.status === "running");

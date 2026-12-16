@@ -1,3 +1,4 @@
+import { useQuestionPreview } from "./useQuestionPreview";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, MessageCircleQuestion } from "lucide-react";
 import type { QuestionState, Timeline, ToolBlock } from "@/components/agentchat/reduce";
@@ -32,7 +33,7 @@ const QUESTION_TOUCH_EVERY_MS = 20_000;
 export function QuestionPanel({ timeline }: { timeline: Timeline }) {
   const t = useT();
   const chat = useThreadChat();
-  const open = openQuestion(timeline);
+  const open = openQuestion(useQuestionPreview() ?? timeline);
   const questionId = open?.question.questionId ?? null;
   const [drafts, setDrafts] = useState<Record<number, QuestionPanelDraft>>({});
   const [cursor, setCursor] = useState<number | null>(null);

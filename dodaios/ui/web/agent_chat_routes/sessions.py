@@ -69,7 +69,13 @@ def list_sessions(
             # An open question card: the sidebar marks the thread as waiting for the person.
             d["pending_questions"] = svc.pending_questions(s.session_id)
             # What the agent waits for, what it needs the person for, how it ended.
-            d.update(states[s.session_id].to_dict())
+            state = states[s.session_id]
+            d.update(state.to_dict())
+            if state.preview:
+                card = next(e for e in state.preview if e["kind"] == "question_required")
+                live = card["payload"].get("question_id") in d["pending_questions"]
+                if state.needs == "question" or live:
+                    d["question_preview"] = state.preview
             cli_title = _r._cli_title(svc, s)
             d["cli_title"] = cli_title
             d["title_pending"] = _title_pending(
