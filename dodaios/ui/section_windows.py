@@ -56,7 +56,8 @@ def canopy_display(webview: Any, main: Any) -> Any | None:
                 and screen.y <= y < screen.y + screen.height
             ):
                 return screen
-    except Exception:  # noqa: BLE001 - display changes must not prevent opening a window
+    except (AttributeError, IndexError, OSError, RuntimeError, TypeError, ValueError):
+        # A display may disappear between enumeration and window creation.
         return None
     return None
 
