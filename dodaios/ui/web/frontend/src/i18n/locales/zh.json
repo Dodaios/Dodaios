@@ -3861,6 +3861,24 @@
       "disabled_toast": "已关闭保持唤醒。",
       "unsupported": "此主机不支持保持唤醒功能。"
     },
+    "links": {
+      "title": "打开链接",
+      "description": "点击网页链接时在哪里打开。应用内浏览器位于对话旁边。",
+      "ask": "每次询问",
+      "app": "应用内",
+      "browser": "浏览器",
+      "dialog_title": "链接要在哪里打开？",
+      "dialog_description": "选择点击链接时的处理方式。",
+      "in_app": "在应用中打开",
+      "in_app_hint": "在对话旁边，用应用自带的浏览器打开。",
+      "in_browser": "在{browser}中打开",
+      "your_browser": "你的浏览器",
+      "in_browser_hint": "在应用外部，用你的默认浏览器打开。",
+      "remember": "始终以这种方式打开链接",
+      "remember_hint": "可随时在“设置”的{section}中更改。",
+      "cancel": "取消",
+      "open": "打开"
+    },
     "remote_tunnel": {
       "title": "远程访问",
       "description": "通过本地隧道以 HTTPS 方式公开此 Dodaios 实例，无厂商锁定。",

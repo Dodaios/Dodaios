@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { openLocalPath } from "@/lib/openLocalPath";
 import { readFence, visualFenceLanguage } from "@/lib/visualFence";
 import { CHART_FENCE, endsInOpenFence, parseChartSpec } from "@/lib/chartSpec";
@@ -144,7 +144,7 @@ function onChatLinkClick(event: { preventDefault(): void }, href: string, label 
   if (action.type === "allow") return;
   event.preventDefault();
   if (action.type === "local") void openLocalPath(action.path);
-  else if (action.type === "external") void openExternalUrl(action.url);
+  else if (action.type === "external") void openLink(action.url);
 }
 
 /** A local link opens beside the conversation when a thread offers that, else on the computer. */

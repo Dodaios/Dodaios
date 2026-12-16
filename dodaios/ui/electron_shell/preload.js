@@ -161,6 +161,7 @@ contextBridge.exposeInMainWorld("dodaiosDesktop", {
     ipcRenderer.invoke("dodaios:desktop:set-zoom", { factor, view }),
   openExternal: (url) =>
     ipcRenderer.invoke("dodaios:desktop:open-external", { url }),
+  defaultBrowserName: () => ipcRenderer.invoke("dodaios:desktop:default-browser"),
   getWindowActivity: () =>
     ipcRenderer.invoke("dodaios:desktop:get-window-activity"),
   setAccessibility: (enabled) =>

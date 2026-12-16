@@ -3861,6 +3861,24 @@
       "disabled_toast": "Modo despierto desactivado.",
       "unsupported": "El modo despierto no está disponible en este host."
     },
+    "links": {
+      "title": "Abrir enlaces",
+      "description": "Dónde se abre un enlace web al hacer clic. El navegador de la app está junto al chat.",
+      "ask": "Preguntar",
+      "app": "App",
+      "browser": "Navegador",
+      "dialog_title": "¿Dónde deben abrirse los enlaces?",
+      "dialog_description": "Elige qué ocurre al hacer clic en un enlace.",
+      "in_app": "Abrir en la app",
+      "in_app_hint": "Se abre junto al chat, en el navegador de la app.",
+      "in_browser": "Abrir en {browser}",
+      "your_browser": "tu navegador",
+      "in_browser_hint": "Se abre fuera de la app, en tu navegador predeterminado.",
+      "remember": "Abrir siempre los enlaces así",
+      "remember_hint": "Puedes cambiarlo cuando quieras en Ajustes, en {section}.",
+      "cancel": "Cancelar",
+      "open": "Abrir"
+    },
     "remote_tunnel": {
       "title": "Acceso remoto",
       "description": "Expón esta instancia de Dodaios por HTTPS mediante un túnel local, sin dependencia de proveedor.",

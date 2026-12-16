@@ -7,7 +7,7 @@ import { GitHubIcon } from "@/components/agentic/GitHubIcon";
 import { cn } from "@/lib/utils";
 import { splitMagicWords } from "@/lib/magicWords";
 import type { FileMention, FileMentionSpan } from "./fileMentions";
-import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { PULL_REQUEST_LOOK } from "./ThreadPullRequests";
 import { splitPullRequestLinks, type PullRequestMention, type PullRequestMentionSpan } from "./prMentions";
 import type { MentionSpan } from "./threadMentions";
@@ -125,7 +125,7 @@ export function MagicWordText({ text, magic = true, commands = [], mentions = []
 export function SentTextWithPullRequests({ text, magic }: { text: string; magic: boolean }) {
   return <>{splitPullRequestLinks(text).map((chunk, i) => "url" in chunk
     ? <button key={i} type="button" data-testid={`sent-pr-link-${chunk.number}`}
-        onClick={() => void openLinkInIdeBrowser(chunk.url)} title={`${chunk.repo} #${chunk.number}`}
+        onClick={() => void openLink(chunk.url)} title={`${chunk.repo} #${chunk.number}`}
         className="mx-0.5 inline-flex items-center gap-1 rounded-md bg-foreground/[0.07] px-1.5 py-0.5 align-baseline text-[0.92em] text-foreground ring-1 ring-inset ring-foreground/15 transition-colors hover:bg-foreground/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <GitHubIcon name="git-pull-request" width={12} height={12} className="shrink-0 text-accent" />
         <span>{chunk.label}</span>

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BrowserTab } from "./BrowserTab";
-import { openLinkInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
+import { showInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
 
 const view = vi.hoisted(() => ({
   control: vi.fn(),
@@ -29,7 +29,7 @@ afterEach(() => {
 it("opens a queued IDE link exactly once in the dedicated browser without Chrome setup", async () => {
   localStorage.setItem("jarvis.agenticIde.browserBuiltin.v1", "1");
   vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
-  await openLinkInIdeBrowser("https://example.com/");
+  showInIdeBrowser("https://example.com/");
   render(<BrowserTab />);
   expect(view.hook).toHaveBeenCalledWith("ide-browser-panel", true, true);
   expect(view.control.mock.calls.filter(([op]) => op === "navigate")).toEqual([

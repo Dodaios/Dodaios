@@ -3861,6 +3861,24 @@
       "disabled_toast": "Keep awake disabled.",
       "unsupported": "Keep awake is not available on this host."
     },
+    "links": {
+      "title": "Open links",
+      "description": "Where a web link you click opens. The app's browser sits beside the chat.",
+      "ask": "Ask",
+      "app": "App",
+      "browser": "Browser",
+      "dialog_title": "Where should links open?",
+      "dialog_description": "Choose what happens when you click a link.",
+      "in_app": "Open in app",
+      "in_app_hint": "Opens beside the chat, in the app's own browser.",
+      "in_browser": "Open in {browser}",
+      "your_browser": "your browser",
+      "in_browser_hint": "Opens outside the app, in your default browser.",
+      "remember": "Always open links this way",
+      "remember_hint": "You can change this any time in Settings, under {section}.",
+      "cancel": "Cancel",
+      "open": "Open"
+    },
     "remote_tunnel": {
       "title": "Remote access",
       "description": "Expose this Dodaios instance over HTTPS using a local tunnel — no account lock-in.",
