@@ -236,6 +236,8 @@ def _apply_coding_harness(
         d.update(
             harness="Dodaios" if runner == "api" else row.label,
             model_source_id="ollama",
+            harness_agent=row.harness_agent,
+            default_harness=row.default_harness,
             models_source="curated",
             curated_models=[],
             label="Ollama",

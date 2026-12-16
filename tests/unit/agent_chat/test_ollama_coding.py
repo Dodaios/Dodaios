@@ -21,6 +21,12 @@ def test_coding_seats_share_one_inventory_and_keep_runner_permissions() -> None:
     rows = [r for r in _catalog_rows("agent", {}) if r.get("harness")]
     assert {r["id"] for r in rows} == OLLAMA_IDS
     assert {r["runner"] for r in rows} == {"api", "codex-cli", "opencode-cli", "claude-cli"}
+    assert [r["harness_agent"] for r in rows if r["default_harness"]] == ["claude"]
+    assert [r["harness_agent"] for r in rows if r["harness_agent"]] == [
+        "claude",
+        "codex",
+        "opencode",
+    ]
     for row in rows:
         assert row["model_source_id"] == "ollama" and row["keyless"]
         assert row["permission_modes"] and not row["speed_picker"]

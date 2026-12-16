@@ -284,6 +284,13 @@ export function threadAgents(options: readonly ProviderOption[]): ProviderOption
     .sort((a, b) => Number(b.connected) - Number(a.connected));
 }
 
+/** Prefer the catalog default, keeping an unavailable choice visible if none are installed. */
+export function defaultHarness(options: readonly ProviderOption[], source: string): ProviderOption | undefined {
+  const choices = options.filter((row) => row.model_source_id === source && row.harness_agent);
+  return choices.find((row) => row.default_harness && row.connected)
+    ?? choices.find((row) => row.connected) ?? choices[0];
+}
+
 /** "now", "5m", "3h", "2d", "4w" — how long ago, the way a dense list says it. */
 export function shortAge(ms: number, now = Date.now()): string {
   const seconds = Math.max(0, Math.round((now - ms) / 1000));

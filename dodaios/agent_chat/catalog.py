@@ -144,6 +144,8 @@ class ProviderRow:
     #: The row this CLI's vendor merged it into. Pickers keep such a row only
     #: for someone who still has the CLI or a thread on it.
     successor: str = ""
+    harness_agent: str = ""
+    default_harness: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -469,6 +471,8 @@ OLLAMA_SEATS: Final = tuple(
         models_source="curated",
         keyless=True,
         native_resume=row.native_resume,
+        harness_agent=row.agent,
+        default_harness=row.runner == "claude-cli",
     )
     for row in PROVIDER_ROWS
     if row.runner in {"codex-cli", "claude-cli", "opencode-cli"}
