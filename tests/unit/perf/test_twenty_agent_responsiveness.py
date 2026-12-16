@@ -66,7 +66,6 @@ def test_an_idle_tick_with_twenty_agents_reads_no_transcript(env: bench.Environm
     assert stats.dir_scans_per_tick == 0
 
 
-@pytest.mark.xfail(strict=False, reason="ADR-0049 items 1-2 pending")
 def test_a_busy_tick_reads_about_what_the_agents_wrote(env: bench.Environment) -> None:
     stats = _ticks(env, busy=True)
 
