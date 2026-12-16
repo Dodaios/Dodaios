@@ -659,13 +659,9 @@ export async function editQueuedMessage(sessionId: string, queueId: string, text
 }
 
 export async function discardQueuedMessage(sessionId: string, queueId: string): Promise<boolean> {
-  const result = await json<{ removed: boolean }>(
-    await fetch(
-      `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}`,
-      { method: "DELETE" },
-    ),
-    "queue-failed",
-  );
+  const url = `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}`;
+  const response = await fetch(url, { method: "DELETE" });
+  const result = await json<{ removed: boolean }>(response, "queue-failed");
   return Boolean(result.removed);
 }
 
