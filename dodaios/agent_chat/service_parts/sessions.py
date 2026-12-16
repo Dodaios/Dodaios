@@ -109,6 +109,12 @@ class SessionsMixin(_HostBase):
             )
         runner = _s.resolve_runner(provider, surface=surface, account_id=account_id)
         ladder = _s.ladder_key(surface, runner)
+        if surface == "agent" and not permission_mode:
+            from dodaios.agent_chat.catalog import OLLAMA_IDS
+            from dodaios.agent_chat.permissions import safest_mode
+
+            if provider in OLLAMA_IDS:
+                permission_mode = safest_mode(ladder)
         permission_mode = _s.normalize_permission(ladder, permission_mode)
         # A thread that starts in Plan: the mode its permission pill showed, so
         # an approved plan builds in the mode the person picked.
