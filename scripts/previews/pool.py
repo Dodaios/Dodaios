@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from scripts import merge_consent
-from scripts.previews import runtime, screens
+from scripts.previews import desk, runtime, screens
 from scripts.previews.repository import Repository, command
 
 LOG = logging.getLogger(__name__)
@@ -23,6 +23,11 @@ def identity(number: int, sha: str) -> str:
     if number < 1 or not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("invalid")
     return f"{number}-{sha}"
+
+
+def size(facts: dict) -> list[int]:
+    """Files changed, lines added and lines removed, as GitHub counts them."""
+    return [int(facts.get(name) or 0) for name in ("changed_files", "additions", "deletions")]
 
 
 def save(path: Path, data: dict) -> None:
@@ -66,10 +71,9 @@ class Pool:
                     feedback="",
                     evidence="",
                     branch=facts["head"]["ref"],
-                    created=facts.get("created_at", ""),
                 ),
             )
-            record.update(title=facts["title"][:160], ui=ui)
+            record.update(title=facts["title"][:160], ui=ui, size=size(facts))
             if record["stage"] == "stale":
                 record.update(stage="checking", evidence="", accepted=False, photos=[])
             save(self.file, self.rows)
@@ -192,6 +196,7 @@ class Pool:
     def snapshot(self) -> dict:
         with self.lock:
             return dict(
+                repo=self.repo.slug,
                 rows={k: dict(r) for k, r in self.rows.items()},
                 jobs={
                     k: {field: v for field, v in j.items() if field != "cancel"}
@@ -267,15 +272,31 @@ class Pool:
                     job["cancel"].set()
         return {}
 
-    def created(self, key: str) -> str:
-        """GitHub's creation time of the PR. The app finds the agent's thread by it."""
+    def attribute(self, key: str, spacing: float = 600) -> list[dict]:
+        """Ask the person's app which coding threads opened this PR; keep its answer.
+
+        An empty answer is asked again later: the app records a PR after its thread opened it.
+        """
         row = self.rows[key]
-        if not row.get("created"):
-            facts = self.repo.read(["api", f"repos/{self.repo.slug}/pulls/{row['number']}"])
+        if not row.get("by") and time.time() - row.get("asked", 0) >= spacing:
+            found = desk.agents(self.repo.path, self.repo.slug, row["number"])
             with self.lock:
-                row["created"] = facts["created_at"]
+                row.update(by=found, asked=time.time())
                 save(self.file, self.rows)
-        return row["created"]
+        return row.get("by") or []
+
+    def describe(self, key: str, facts: dict) -> None:
+        """Keep an open row's title, size and agent current."""
+        with self.lock:
+            row = self.rows[key]
+            fresh = dict(title=facts["title"][:160], size=size(facts))
+            if any(row.get(name) != value for name, value in fresh.items()):
+                row.update(fresh)
+                save(self.file, self.rows)
+        try:
+            self.attribute(key)
+        except ValueError:
+            LOG.info("The app did not name an agent for PR %s", facts.get("number"))
 
     def refresh(self, spacing: float = 0) -> None:
         """Follow GitHub: a merge or close made anywhere else leaves the open list."""
@@ -303,6 +324,7 @@ class Pool:
                 elif facts["state"] != "open":
                     stage = "closed"
                 else:
+                    self.describe(key, facts)
                     continue
                 with self.lock:
                     if self.rows[key]["stage"] == row["stage"]:

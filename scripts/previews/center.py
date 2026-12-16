@@ -10,20 +10,19 @@ import subprocess
 import sys
 import threading
 import time
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from scripts.previews import screens
+from scripts.previews import desk, screens
 from scripts.previews.pool import Pool
 from scripts.previews.repository import Repository
 from scripts.previews.runtime import HOST, cache_root
 
 PORT = 48970
 URL = f"http://{HOST}:{PORT}"
-OPEN_THREAD = "/api/agentic-ide/git/github/review/open-thread"
 ASSETS = Path(__file__).parent
 LOG = logging.getLogger(__name__)
 
@@ -70,30 +69,13 @@ def agent_call(pool: Pool, payload: dict) -> dict:
     return dict(row=snap["rows"][key], job=snap["jobs"].get(key))
 
 
-def open_agent(pool: Pool, key: str) -> dict:
-    """Ask the person's own app to show the coding thread that opened this PR."""
-    from scripts.dev_preview import _read_meta
-
-    row = pool.rows[key]
-    port = _read_meta(pool.repo.path / "data").get("port")
-    if not isinstance(port, int) or not 0 < port < 65536:
-        raise ValueError("noapp")
-    body = json.dumps(dict(repo=pool.repo.slug, number=row["number"], created=pool.created(key)))
-    conn = HTTPConnection(HOST, port, timeout=20)
-    try:
-        conn.request("POST", OPEN_THREAD, body, {"Content-Type": "application/json"})
-        answer = conn.getresponse()
-        found = json.loads(answer.read()) if answer.status == 200 else None
-        if not isinstance(found, dict):
-            raise ValueError("noapp")
-        if not found.get("thread"):
-            raise ValueError("nothread")
-        conn.request("POST", "/api/window/focus")
-        conn.getresponse().read()
-    except (OSError, HTTPException, json.JSONDecodeError) as exc:
-        raise ValueError("noapp") from exc
-    finally:
-        conn.close()
+def open_agent(pool: Pool, key: str, thread: str) -> dict:
+    """Show the coding thread that opened this PR in the person's own app."""
+    known = [agent["thread"] for agent in pool.attribute(key, spacing=0)]
+    if not known:
+        raise ValueError("nothread")
+    # Only a thread the app itself named for this PR is ever opened.
+    desk.show(pool.repo.path, thread if thread in known else known[0])
     return {}
 
 
@@ -103,7 +85,9 @@ def user_call(pool: Pool, payload: dict) -> dict:
         threading.Thread(target=pool.refresh, args=(15,), daemon=True).start()
         return {}
     if action == "agent":
-        return open_agent(pool, payload["key"])
+        return open_agent(pool, payload["key"], str(payload.get("thread") or ""))
+    if action == "who":
+        return dict(by=pool.attribute(payload["key"], spacing=30))
     if action == "test":
         return dict(id=pool.launch(payload["keys"], True, mode=payload.get("mode")))
     if action == "stop" and payload["key"] != "personal":

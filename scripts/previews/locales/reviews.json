@@ -48,9 +48,18 @@
     "launchDesktop": "Start Dev app",
     "explicit": "Choose a preview mode.",
     "display": "No desktop available. Try the browser.",
-    "openAgent": "Open this agent's thread in Dodaios",
-    "noapp": "The Dodaios app did not answer. Start it and try again.",
-    "nothread": "No agent thread was found for this pull request."
+    "openAgent": "Open in Dodaios",
+    "noapp": "Dodaios did not answer. Start the app, connect GitHub in it and try again.",
+    "nothread": "No coding thread of this app opened this pull request.",
+    "agentHead": "Coding agent",
+    "asking": "Looking up the agent in Dodaios…",
+    "shots": "Screenshots",
+    "github": "View on GitHub",
+    "original": "Open original",
+    "files": "{n} files",
+    "back": "All reviews",
+    "yourRequest": "Your change request",
+    "together": "Test together"
   },
   "de": {
     "language": "Deutsch",
@@ -101,9 +110,18 @@
     "launchDesktop": "Dev-App starten",
     "explicit": "Wähle die Art der Vorschau.",
     "display": "Kein Desktop verfügbar. Nutze den Browser.",
-    "openAgent": "Thread dieses Agenten in Dodaios öffnen",
-    "noapp": "Die Dodaios-App antwortet nicht. Starte sie und versuche es erneut.",
-    "nothread": "Zu diesem PR wurde kein Agenten-Thread gefunden."
+    "openAgent": "In Dodaios öffnen",
+    "noapp": "Dodaios antwortet nicht. Starte die App, verbinde GitHub darin und versuche es erneut.",
+    "nothread": "Kein Coding-Thread dieser App hat diesen PR erstellt.",
+    "agentHead": "Coding-Agent",
+    "asking": "Agent wird in Dodaios nachgeschlagen …",
+    "shots": "Screenshots",
+    "github": "Auf GitHub ansehen",
+    "original": "Original öffnen",
+    "files": "{n} Dateien",
+    "back": "Alle Reviews",
+    "yourRequest": "Dein Änderungswunsch",
+    "together": "Gemeinsam testen"
   },
   "es": {
     "language": "Español",
@@ -154,9 +172,18 @@
     "launchDesktop": "Abrir aplicación Dev",
     "explicit": "Elige la vista previa.",
     "display": "Sin escritorio. Usa el navegador.",
-    "openAgent": "Abrir el hilo de este agente en Dodaios",
-    "noapp": "La aplicación Dodaios no responde. Iníciala e inténtalo de nuevo.",
-    "nothread": "No se encontró ningún hilo de agente para este PR."
+    "openAgent": "Abrir en Dodaios",
+    "noapp": "Dodaios no responde. Inicia la aplicación, conecta GitHub en ella e inténtalo de nuevo.",
+    "nothread": "Ningún hilo de esta aplicación abrió este PR.",
+    "agentHead": "Agente de código",
+    "asking": "Buscando el agente en Dodaios…",
+    "shots": "Capturas",
+    "github": "Ver en GitHub",
+    "original": "Abrir original",
+    "files": "{n} archivos",
+    "back": "Todas las revisiones",
+    "yourRequest": "Tu petición de cambios",
+    "together": "Probar juntos"
   },
   "pt": {
     "language": "Português",
@@ -207,9 +234,18 @@
     "launchDesktop": "Abrir aplicativo Dev",
     "explicit": "Escolha a prévia.",
     "display": "Sem área de trabalho. Use o navegador.",
-    "openAgent": "Abrir a conversa deste agente no Dodaios",
-    "noapp": "O aplicativo Dodaios não respondeu. Inicie-o e tente de novo.",
-    "nothread": "Nenhuma conversa de agente foi encontrada para este PR."
+    "openAgent": "Abrir no Dodaios",
+    "noapp": "O Dodaios não respondeu. Inicie o aplicativo, conecte o GitHub nele e tente de novo.",
+    "nothread": "Nenhuma conversa deste aplicativo abriu este PR.",
+    "agentHead": "Agente de código",
+    "asking": "Procurando o agente no Dodaios…",
+    "shots": "Capturas de tela",
+    "github": "Ver no GitHub",
+    "original": "Abrir original",
+    "files": "{n} arquivos",
+    "back": "Todas as revisões",
+    "yourRequest": "Seu pedido de alteração",
+    "together": "Testar juntos"
   },
   "zh": {
     "language": "中文",
@@ -260,8 +296,17 @@
     "launchDesktop": "启动开发应用",
     "explicit": "请选择预览模式。",
     "display": "没有可用桌面，请使用浏览器。",
-    "openAgent": "在 Dodaios 中打开此智能体的会话",
-    "noapp": "Dodaios 应用没有响应。请启动后重试。",
-    "nothread": "未找到此 PR 对应的智能体会话。"
+    "openAgent": "在 Dodaios 中打开",
+    "noapp": "Dodaios 没有响应。请启动应用并在其中连接 GitHub 后重试。",
+    "nothread": "此应用中没有会话创建过这个 PR。",
+    "agentHead": "编码智能体",
+    "asking": "正在 Dodaios 中查找智能体…",
+    "shots": "截图",
+    "github": "在 GitHub 上查看",
+    "original": "打开原图",
+    "files": "{n} 个文件",
+    "back": "全部验收",
+    "yourRequest": "你的修改要求",
+    "together": "一起测试"
   }
 }

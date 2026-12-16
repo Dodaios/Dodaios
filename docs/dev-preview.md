@@ -41,19 +41,27 @@ walkthrough notes free of private information. The notes go to the GitHub PR.
 
 For the person, send the local review link ending in `#<number>-<full SHA>`.
 The link identifies the revision. The local Code Review view opens the
-center inside the desktop app when the service is available. The list has
-three groups: Ready, In progress and Finished. A ready row has one **Merge**
-button. One click sends exactly the shown commit to the merge queue. The
-service first checks that the head is unchanged, the required checks are
-green and, for a UI change, that the agent's evidence exists. A personal test
-is optional: the reviewer can first open a browser or desktop test from the
-same row. A click on the agent's name opens the coding thread that opened
-the pull request in the person's own Dodaios window. The app finds that
-thread from its own record of each thread's pull requests, for every runner;
-a pull request from a terminal pane or another machine has none. The page
-follows GitHub: on start, every two minutes and whenever it is opened, a pull
-request merged or closed anywhere else moves to Finished. A link with
-`#<number>-<full SHA>` marks that row and scrolls to it.
+center inside the desktop app when the service is available. The page has
+two panes. The left one lists every review in three groups: Ready, In
+progress and Finished. The right one shows the chosen review: its state,
+the coding agent, the screenshots in a large viewer and the agent's notes.
+A ready review has one **Merge** button. One click sends exactly the shown
+commit to the merge queue. The service first checks that the head is
+unchanged, the required checks are green and, for a UI change, that the
+agent's evidence exists. A personal test is optional: the reviewer can first
+open a browser or desktop test from the same toolbar.
+
+The coding agent comes from the person's own running app, which keeps a
+record of the pull requests each coding thread opened, for every runner.
+**Open in Dodaios** shows that thread in the app's main window and brings
+the window forward. The service only uses routes the app already serves on
+loopback and opens only a thread the app named for that pull request. A
+pull request from a terminal pane or another machine has no thread. The app
+must run and have GitHub connected.
+
+The page follows GitHub: on start, every two minutes and whenever it is
+opened, a pull request merged or closed anywhere else moves to Finished. A
+link with `#<number>-<full SHA>` opens that review.
 Alternatively, the person can tell the agent to merge in chat.
 That instruction does not require opening the review center or recording a
 personal test. It carries across same-scope repairs as described in

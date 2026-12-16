@@ -430,10 +430,11 @@ def test_a_merge_made_elsewhere_leaves_the_open_list(pool, monkeypatch):
     def read(args):
         number = int(args[1].rsplit("/", 1)[1])
         asked.append(number)
-        return {**pulls[number], "created_at": "2026-12-15T10:00:00Z"}
+        return {**pulls[number], "title": f"Renamed {number}", "changed_files": 3, "additions": 9}
 
     pool.repo.read = read
     monkeypatch.setattr(pool, "follow_main", lambda sha: "syncing")
+    monkeypatch.setattr("scripts.previews.pool.desk.agents", lambda *args: [])
     keys = {n: pool.register(n, HEAD, str(n), "chats") for n in pulls}
     for key in keys.values():
         pool.checked(key)
@@ -446,6 +447,11 @@ def test_a_merge_made_elsewhere_leaves_the_open_list(pool, monkeypatch):
         3: ("ready", False),
         4: ("stale", False),
     }
+    described = pool.snapshot()
+    assert described["repo"] == "org/repo"
+    assert described["rows"][keys[3]]["title"] == "Renamed 3"
+    assert described["rows"][keys[3]]["size"] == [3, 9, 0]
+    assert described["rows"][keys[3]]["by"] == []
     with pytest.raises(ValueError, match="changed"):
         center.user_call(pool, dict(action="merge", key=keys[2], body=HEAD))
     asked.clear()
@@ -461,24 +467,34 @@ def test_a_merge_made_elsewhere_leaves_the_open_list(pool, monkeypatch):
     assert sorted(asked) == [1, 3]
 
 
-def test_agent_link_asks_the_app_for_the_thread_and_raises_its_window(pool, monkeypatch):
+def test_agent_link_shows_only_a_thread_the_app_named_for_the_pull_request(pool, monkeypatch):
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     from scripts import dev_preview
 
     seen = []
-    answers = [{"thread": "session-1"}, {"thread": ""}]
+    agent = {"thread": "session-1", "title": "Fix it", "name": "Runner", "model": "m-1"}
+    named = [[], [], [agent]]
 
     class App(BaseHTTPRequestHandler):
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            seen.append((self.path, json.loads(body) if body else None))
-            data = json.dumps(answers.pop(0) if self.path == center.OPEN_THREAD else {}).encode()
+        def answer(self, data):
+            body = json.dumps(data).encode()
             self.send_response(200)
-            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(data)
+            self.wfile.write(body)
+
+        def do_GET(self):
+            seen.append(("GET", self.path, None))
+            self.answer({"agents": named.pop(0), "body": "not kept"})
+
+        def do_POST(self):
+            # The app refuses a write that does not carry its own origin.
+            assert self.headers["Origin"] == f"http://127.0.0.1:{app.server_port}"
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append(("POST", self.path, json.loads(body) if body else None))
+            self.answer({"ok": True})
 
         def log_message(self, *args):
             return
@@ -486,18 +502,31 @@ def test_agent_link_asks_the_app_for_the_thread_and_raises_its_window(pool, monk
     app = ThreadingHTTPServer(("127.0.0.1", 0), App)
     threading.Thread(target=app.serve_forever, daemon=True).start()
     try:
-        pool.repo.read = lambda args: {"created_at": "2026-12-15T10:00:00Z"}
         key = pool.register(9, HEAD, "Agent", "chats")
         monkeypatch.setattr(dev_preview, "_read_meta", lambda path: {})
         with pytest.raises(ValueError, match="noapp"):
             center.user_call(pool, dict(action="agent", key=key))
         monkeypatch.setattr(dev_preview, "_read_meta", lambda path: {"port": app.server_port})
-        assert center.user_call(pool, dict(action="agent", key=key)) == {}
-        pull = {"repo": "org/repo", "number": 9, "created": "2026-12-15T10:00:00Z"}
-        assert seen == [(center.OPEN_THREAD, pull), ("/api/window/focus", None)]
+        assert center.user_call(pool, dict(action="who", key=key)) == {"by": []}
         with pytest.raises(ValueError, match="nothread"):
-            center.user_call(pool, dict(action="agent", key=key))
-        assert len(seen) == 3
+            center.user_call(pool, dict(action="agent", key=key, thread="session-1"))
+        lookup = "/api/agentic-ide/git/github/review/detail?repo=org%2Frepo&number=9"
+        assert seen == [("GET", lookup, None)] * 2
+        seen.clear()
+        assert center.user_call(pool, dict(action="agent", key=key, thread="someone-else")) == {}
+        show = dict(section="agentic-ide", target="thread", target_id="session-1")
+        assert seen == [
+            ("GET", lookup, None),
+            ("POST", "/api/v1/invoke", dict(action="ui.navigate", params=show)),
+            ("POST", "/api/window/focus", None),
+        ]
+        assert pool.snapshot()["rows"][key]["by"] == [agent]
+        seen.clear()
+        center.user_call(pool, dict(action="agent", key=key, thread="session-1"))
+        assert [call[:2] for call in seen] == [
+            ("POST", "/api/v1/invoke"),
+            ("POST", "/api/window/focus"),
+        ]
         with pytest.raises(ValueError, match="invalid"):
             center.agent_call(pool, dict(action="agent", key=key))
     finally:
