@@ -3636,6 +3636,50 @@ class DesktopApp:
         with lock:
             return self._open_detached_window(view, query)
 
+    def _refocus_detached_window(
+        self, existing: Any, view: str, query: str, fallback: str
+    ) -> dict[str, Any]:
+        if view == "appshot-editor":
+            # The editor window is kept warm and hidden between uses: point it
+            # at the appshot in place and show it — no reload, no boot screen.
+            return self._show_warm_editor(existing, query, fallback)
+        if query:
+            # Same window, new content: navigate it rather than open a
+            # second one (the title is the window's identity on Windows).
+            try:
+                existing.load_url(f"{self._url()}{fallback}")
+            except Exception as exc:  # noqa: BLE001
+                from loguru import logger
+
+                logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
+                return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+        if sys.platform == "darwin" or view in {"quick-chat", "canopy"}:
+            try:
+                # The player keeps its own title, so restore the existing
+                # window object without depending on a Windows title lookup.
+                existing.show()
+                if view == "canopy" and sys.platform == "win32":
+                    from dodaios.ui.window_frame import native_hwnd, window_is_maximized
+
+                    if not window_is_maximized(native_hwnd(existing) or 0):
+                        existing.restore()
+                else:
+                    existing.restore()
+            except Exception as exc:  # noqa: BLE001
+                from loguru import logger
+
+                logger.opt(exception=exc).warning("Detached '{}' could not be shown", view)
+                return {
+                    "ok": False,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                    "fallback_url": fallback,
+                }
+        else:
+            _bring_window_to_front_by_title(self._detached_title(view))
+        if view == "quick-chat":
+            set_chat_expanded(self, True)
+        return {"ok": True, "already_open": True, "view": view}
+
     def _open_detached_window(self, view: str, query: str) -> dict[str, Any]:
         requested = view
         view = section_window(view)
@@ -3655,47 +3699,8 @@ class DesktopApp:
                 **({"anchor": anchor} if anchor else {}),
             )
         existing = self._detached_windows.get(view)
-        if existing is not None and view == "appshot-editor":
-            # The editor window is kept warm and hidden between uses: point it
-            # at the appshot in place and show it — no reload, no boot screen.
-            return self._show_warm_editor(existing, query, fallback)
         if existing is not None:
-            if query:
-                # Same window, new content: navigate it rather than open a
-                # second one (the title is the window's identity on Windows).
-                try:
-                    existing.load_url(f"{self._url()}{fallback}")
-                except Exception as exc:  # noqa: BLE001
-                    from loguru import logger
-
-                    logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
-                    return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-            if sys.platform == "darwin" or view in {"quick-chat", "canopy"}:
-                try:
-                    # The player keeps its own title, so restore the existing
-                    # window object without depending on a Windows title lookup.
-                    existing.show()
-                    if view == "canopy" and sys.platform == "win32":
-                        from dodaios.ui.window_frame import native_hwnd, window_is_maximized
-
-                        if not window_is_maximized(native_hwnd(existing) or 0):
-                            existing.restore()
-                    else:
-                        existing.restore()
-                except Exception as exc:  # noqa: BLE001
-                    from loguru import logger
-
-                    logger.opt(exception=exc).warning("Detached '{}' could not be shown", view)
-                    return {
-                        "ok": False,
-                        "reason": f"{type(exc).__name__}: {exc}",
-                        "fallback_url": fallback,
-                    }
-            else:
-                _bring_window_to_front_by_title(self._detached_title(view))
-            if view == "quick-chat":
-                set_chat_expanded(self, True)
-            return {"ok": True, "already_open": True, "view": view}
+            return self._refocus_detached_window(existing, view, query, fallback)
         if self._window is None and not self._detached_windows:
             # No live window means no running GUI loop to attach to —
             # pywebview's runtime create marshals onto an existing window's
