@@ -11,7 +11,8 @@ This probe asks the loop, from a thread of its own, to run a callback twice a
 second, and keeps how long each one waited. The wait is what any request that
 is ready to run waits too. The last two minutes give a p50, a p95 and a
 maximum; a p95 above :data:`SLOW_P95_MS` is logged at most every five minutes.
-``GET /api/diagnostics/event-loop-lag`` shows the same numbers.
+``GET /api/diagnostics/event-loop-lag`` shows the same numbers. The
+WebServer starts it for every serving mode: desktop, headless and browser.
 
 A probe that has not run yet counts with its age so far: a loop that stops
 answering shows its lag growing instead of no samples at all.
@@ -174,6 +175,19 @@ def install(probe: LoopLagProbe | None) -> None:
     _current = probe
 
 
+def start(loop: asyncio.AbstractEventLoop) -> None:
+    """Measure ``loop`` from now on, once per process; the diagnostics route reports it.
+
+    The probe's thread ends by itself when the loop closes.
+    """
+    probe = _current
+    if probe is not None and not probe._loop.is_closed():
+        return
+    probe = LoopLagProbe(loop)
+    probe.start()
+    install(probe)
+
+
 def current_snapshot() -> dict[str, Any] | None:
     """The serving loop's recent lag, or None when no probe runs in this process."""
     probe = _current
@@ -187,4 +201,5 @@ __all__ = [
     "current_snapshot",
     "install",
     "percentile",
+    "start",
 ]

@@ -68,7 +68,8 @@ the interpreter for their whole call; those are the spikes.
 ## Decision
 
 1. **Measure the loop all the time.** `dodaios.core.loop_lag.LoopLagProbe`
-   runs beside the stall watchdog in the desktop backend. Twice a second it
+   runs in every serving process (desktop, headless, browser), started by
+   the WebServer startup beside its other background helpers. Twice a second it
    asks the loop to run a callback from another thread and keeps how long the
    callback waited. The last two minutes give p50, p95 and maximum;
    `GET /api/diagnostics/event-loop-lag` returns them under `recent`, and a p95

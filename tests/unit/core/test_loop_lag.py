@@ -88,3 +88,17 @@ def test_a_closed_loop_ends_the_probe():
     thread = probe._thread
     assert thread is None or not thread.is_alive()
     probe.stop()
+
+
+def test_start_installs_one_probe_per_loop():
+    loop = asyncio.new_event_loop()
+    try:
+        loop_lag.start(loop)
+        first = loop_lag._current
+        loop_lag.start(loop)
+        assert loop_lag._current is first is not None
+    finally:
+        if loop_lag._current is not None:
+            loop_lag._current.stop()
+        loop_lag.install(None)
+        loop.close()
