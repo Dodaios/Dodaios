@@ -128,6 +128,7 @@ from .folders import ProjectProfile, probe_project
 from .names import free_positions, normalize, position_of, resolve
 from .pane_state import PaneViewer, Terminal, account_label, account_labels
 from .pane_state import PendingPromptAttachmentBatch as PendingPromptAttachmentBatch
+from .screen_settle import settle_soon
 from .terminal_input import (
     THEME_COLOURS,
     classify_terminal_input,
@@ -2502,6 +2503,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
+            settle_soon(term)
             for viewer in _viewers(term):
                 await viewer(text)
 
@@ -4442,6 +4444,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
+            settle_soon(term)
             term.output_seen.set()
             # Every viewer must receive the output, including secondary windows.
             for viewer in _viewers(term):
