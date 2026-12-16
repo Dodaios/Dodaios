@@ -733,9 +733,9 @@ class ChatControls:
                     control_owned=True,
                 )
                 await self.service.wait_turn(sid)
-                finished = [
-                    e for e in self.service.store.list_events(sid) if e["kind"] == "turn_finished"
-                ]
+                finished = await asyncio.to_thread(
+                    self.service.store.list_events_of, sid, ("turn_finished",)
+                )
                 if not finished or finished[-1]["payload"].get("status") != "done":
                     raise ValueError("Attachments could not be read; they were kept for /continue")
                 self.store.save_inputs(sid, [])
@@ -768,8 +768,8 @@ class ChatControls:
                 if self.service.is_running(sid):
                     await self.service.wait_turn(sid)
                     continue
-                events = self.service.store.list_events(sid)
-                after = events[-1]["seq"] if events else 0
+                # One indexed seek on a read connection, not the whole history.
+                after = self.service.store.last_seq(sid)
                 task = (
                     "Work toward this goal and show verifiable evidence of progress:\n"
                     + state.goal.objective
@@ -783,7 +783,9 @@ class ChatControls:
                     background_update = ""
                 await self._send(sid, task, direct_user=False, control_owned=True)
                 await self.service.wait_turn(sid)
-                events = self.service.store.list_events(sid, after_seq=after)
+                events = await asyncio.to_thread(
+                    self.service.store.list_events, sid, after_seq=after
+                )
                 state = self.state(sid)
                 if state.goal is None or state.goal.id != goal_id or state.goal.status != "active":
                     return
@@ -858,7 +860,12 @@ class ChatControls:
         try:
             ready = [
                 event
-                for event in self.service.store.list_events(sid, after_seq=after)
+                for event in await asyncio.to_thread(
+                    self.service.store.list_events_of,
+                    sid,
+                    ("agent_message", "notice"),
+                    after_seq=after,
+                )
                 if relevant(event)
             ]
             if ready:

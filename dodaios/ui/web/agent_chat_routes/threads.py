@@ -105,7 +105,9 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     if up_to_turn:
         try:
             await asyncio.to_thread(
-                select_fork_events, svc.store.list_events(session_id), up_to_turn_id=up_to_turn
+                lambda: select_fork_events(
+                    svc.store.list_events(session_id), up_to_turn_id=up_to_turn
+                )
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
