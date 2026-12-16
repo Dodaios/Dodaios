@@ -332,6 +332,26 @@ function precompressAssets(): Plugin {
   };
 }
 
+const STARTUP_MODULES = /[\\/]src[\\/]components[\\/](?:agentic[\\/]threads[\\/]ThreadTree|home[\\/]AssistantPanel|dodaiosChat[\\/]DodaiosChatView|onboarding[\\/]OnboardingGate)\.tsx$/;
+
+/** `<link rel="modulepreload">` for the startup views and everything they import statically. */
+function startupPreloads(bundle: Record<string, any>, html: string): string {
+  const seen = new Set<string>();
+  const visit = (name: string) => {
+    const chunk = bundle[name];
+    if (!chunk || chunk.type !== "chunk" || seen.has(name)) return;
+    seen.add(name);
+    for (const dep of chunk.imports) visit(dep);
+  };
+  for (const [name, chunk] of Object.entries<any>(bundle)) {
+    if (chunk.type === "chunk" && chunk.moduleIds.some((id: string) => STARTUP_MODULES.test(id))) visit(name);
+  }
+  return Array.from(seen)
+    .filter((name) => !html.includes("/" + name))
+    .map((name) => `    <link rel="modulepreload" crossorigin href="/${name}" />\n`)
+    .join("");
+}
+
 /**
  * Preload the primary Latin UI font (`Inter Variable`) in the built `index.html`
  * so the browser fetches it in parallel with the entry script instead of waiting
@@ -357,6 +377,14 @@ function optimizeIndexHtml(): Plugin {
               const urls = editor.map((name) => "/" + name).join(" ");
               out = out.replace("</head>", '    <meta name="ide-editor-modules" content="' + urls + '" />\n  </head>');
             }
+          }
+          if (ctx.path === "/index.html") {
+            // Every start mounts the same shell: the thread sidebar, the
+            // assistant panel and the chat. Their chunks are lazy imports, so
+            // the browser found them one wave at a time (each wave waits for
+            // the one before). Preload their whole static closure up front so
+            // all of it downloads in one pass.
+            out = out.replace("</head>", startupPreloads(bundle, out) + "  </head>");
           }
           const interLatin = Object.keys(bundle).find((name) =>
             /^assets\/inter-latin-wght-normal-[A-Za-z0-9_-]+\.woff2$/.test(name),
@@ -444,7 +472,7 @@ export default defineConfig({
         // parse of its own. A chunk below this size is folded into a chunk
         // that is loaded in the same situations anyway, when that changes no
         // side effect.
-        experimentalMinChunkSize: 24_000,
+        experimentalMinChunkSize: 60_000,
         // An icon is some 400 bytes, and each one a lazy view used was a
         // file of its own: 68 of the 212 scripts a start still asked for
         // after the fold above. All icons the app uses travel as one file.
