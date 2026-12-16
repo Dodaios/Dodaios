@@ -107,7 +107,7 @@ def idle(svc: Any, session: Any) -> None:
         raise Refused("permissions")
 
 
-def _workspace(folder: str, mode: str) -> tuple[Workspace, str]:
+def _workspace(folder: str, mode: str, new_files: bool = True) -> tuple[Workspace, str]:
     """What travels, and from where the destination starts.
 
     ``github``: the destination starts from the commit already published on
@@ -116,24 +116,24 @@ def _workspace(folder: str, mode: str) -> tuple[Workspace, str]:
     because a large project never fits an upload; otherwise it uploads.
     """
     if mode == "environment":
-        return collect(folder, delta=True), "github"
+        return collect(folder, delta=True, new_files=new_files), "github"
     if mode == "computer":
         # A copy works for any project and needs nothing on the computer but
         # Git; a project too large for it starts from GitHub there instead.
         try:
-            return collect(folder, delta=False), "upload"
+            return collect(folder, delta=False, new_files=new_files), "upload"
         except Refused as upload:
             if str(upload) != "size":
                 raise
             try:
-                return collect(folder, delta=True), "github"
+                return collect(folder, delta=True, new_files=new_files), "github"
             except Refused as published:
                 raise published from upload
     try:
-        return collect(folder, delta=True), "github"
+        return collect(folder, delta=True, new_files=new_files), "github"
     except Refused as published:
         try:
-            return collect(folder, delta=False), "upload"
+            return collect(folder, delta=False, new_files=new_files), "upload"
         except Refused as upload:
             # Too large to upload: what keeps the GitHub start from working is
             # the thing the person can fix (publish, commit, remove a file).
@@ -150,6 +150,7 @@ def prepare(
     text: str,
     environment: str,
     job_id: str,
+    new_files: bool = True,
 ) -> tuple[dict[str, Any], Workspace, str]:
     row = next((v for v in destinations(session) if v["target"] == target), None)
     if row is None or not row.get("available", True):
@@ -158,7 +159,7 @@ def prepare(
         raise Refused("environment")
     if not text.strip() or sensitive(text) or "\x00" in text:
         raise Refused("unsafe")
-    work, source = _workspace(folder, row["mode"])
+    work, source = _workspace(folder, row["mode"], new_files)
     job = {
         **row,
         "id": job_id or uuid.uuid4().hex,
@@ -166,6 +167,7 @@ def prepare(
         "seq": seq,
         "source": source,
         "folder": folder,
+        "new_files": new_files,
     }
     prompt = handoff_cloud.instruction(
         work, job["id"], text, applied=row["mode"] == "computer" and source == "github"

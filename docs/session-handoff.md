@@ -50,6 +50,9 @@ with no staging metadata. Limits are 25,000 paths, 2 MiB per file and 32 MiB tot
 A project over the total is refused before any file is read, with its largest
 folders named. The patch path takes at most 80 new files. A refusal lists the
 files to commit, ignore or remove.
+Clear **Include new files that are not committed yet** (or choose **Leave new
+files here and review again** on such a refusal) to send only tracked changes:
+files Git does not track stay on this computer.
 Review the omitted files, especially binary assets, symlinks and potential secrets.
 A missing dependency can prevent the remote build. For the patch path, local
 commits must already be published. No automatic push or environment creation occurs.

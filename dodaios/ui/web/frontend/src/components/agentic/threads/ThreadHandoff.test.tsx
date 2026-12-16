@@ -171,4 +171,30 @@ describe("Continue in Cloud", () => {
     expect(screen.getByText(/already published on GitHub/)).toBeTruthy();
     expect(screen.queryByTestId("thread-handoff-files")).toBeNull();
   });
+  it("reviews again without new files when they block the transfer", async () => {
+    fixture();
+    const base = fetch as unknown as (url: string, init: RequestInit) => Promise<unknown>;
+    const previews: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const data = JSON.parse(String(init.body ?? "{}"));
+      if (data.action === "preview") {
+        previews.push(data.new_files);
+        if (data.new_files) return { ok: false, status: 409, json: async () => ({ detail: "untracked", files: ["Lib/ (569 files)"] }) };
+        return { ok: true, json: async () => ({
+          target: "session", label: "Cloud session", mode: "bundle", source: "github", folder: "C:/work",
+          repo: "example/app", branch: "main", id, digest: "a".repeat(64), prompt: "Go", files: [], omitted: [], bytes: 0,
+        }) };
+      }
+      return base(url, init);
+    }));
+    render(<ThreadHandoff sid="sample" running={false}><ThreadCloudShortcut /></ThreadHandoff>);
+    fireEvent.click(screen.getByTestId("thread-handoff"));
+    fireEvent.click(await screen.findByText("Cloud session"));
+    expect((screen.getByTestId("thread-handoff-new-files") as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(screen.getByText("Review transfer").closest("button")?.disabled).toBe(false));
+    fireEvent.click(screen.getByText("Review transfer"));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave new files here and review again" }));
+    expect(await screen.findByTestId("thread-handoff-source")).toBeTruthy();
+    expect(previews).toEqual([true, false]);
+  });
 });

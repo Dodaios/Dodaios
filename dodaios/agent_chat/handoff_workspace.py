@@ -268,7 +268,7 @@ def published_checkout(source: str, work: Workspace, root: Path) -> Path:
     return project
 
 
-def _cloud_delta(root: Path, head: str) -> Workspace:
+def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
     origin = git(root, "config", "--get", "remote.origin.url").decode().strip()
     match = re.fullmatch(
         r"(?:https://github\.com/|git@github\.com:)"
@@ -286,7 +286,7 @@ def _cloud_delta(root: Path, head: str) -> Workspace:
         raise Refused("publish")
     flags = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
     names = _names(git(root, "diff", *flags, "--name-only", "-z", head, "--"))
-    new = _names(git(root, "ls-files", "-oz", "--exclude-standard"))
+    new = _names(git(root, "ls-files", "-oz", "--exclude-standard")) if new_files else []
     if len(new) > MAX_NEW_FILES:
         raise Refused("untracked", _by_folder(new))
     unsafe = [name for name in names + new if not safe_name(name)]
@@ -347,8 +347,9 @@ def _readable(root: Path, name: str) -> bytes | None:
     return None if "\x00" in content or sensitive(content) else data
 
 
-def _snapshot(root: Path, head: str) -> Workspace:
-    paths = _names(git(root, "ls-files", "-coz", "--exclude-standard"))
+def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
+    listed = "-coz" if new_files else "-cz"
+    paths = _names(git(root, "ls-files", listed, "--exclude-standard"))
     if len(paths) > 25000:
         raise Refused("size")
     likely = _likely_text(root, paths)
@@ -373,7 +374,8 @@ def _snapshot(root: Path, head: str) -> Workspace:
     return result
 
 
-def collect(folder: str, *, delta: bool) -> Workspace:
+def collect(folder: str, *, delta: bool, new_files: bool = True) -> Workspace:
+    """The export. ``new_files`` False leaves files Git does not track yet here."""
     root = Path(folder).resolve(strict=True)
     if (
         not folder
@@ -383,4 +385,4 @@ def collect(folder: str, *, delta: bool) -> Workspace:
     head = git(root, "rev-parse", "--verify", "HEAD").decode().strip()
     if git(root, "ls-files", "-u"):
         raise Refused("repository")
-    return _cloud_delta(root, head) if delta else _snapshot(root, head)
+    return _cloud_delta(root, head, new_files) if delta else _snapshot(root, head, new_files)
