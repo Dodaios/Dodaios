@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 import threading
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -78,6 +80,21 @@ _FULL_CLEAR_SCAN_TAIL = 128
 #: (:mod:`.screen_settle`); this bounds the backlog of a pane nobody reads and
 #: whose settle has not run yet.
 SETTLE_BACKLOG_CHARS = 64 * 1024
+
+
+@contextmanager
+def screen_of(transcript: Any) -> Iterator[Any]:
+    """A pane's screen held still for one read; None when it keeps none.
+
+    :meth:`Transcript.reading` when there is one, the plain ``screen``
+    attribute otherwise (a stand-in in a test, an older extension).
+    """
+    reading = getattr(transcript, "reading", None)
+    if callable(reading):
+        with reading() as screen:
+            yield screen
+    else:
+        yield getattr(transcript, "screen", None)
 
 
 #: Queued in a :class:`ReplayBuffer` backlog where a rebase took place: the
@@ -215,9 +232,25 @@ class Transcript:
 
     @property
     def screen(self) -> ScreenBuffer:
-        """The replayed screen, caught up with every chunk fed so far."""
+        """The replayed screen, caught up with every chunk fed so far.
+
+        For one quick look at one attribute. A reader that looks at more than
+        one thing (the rows AND the cursor, say) uses :meth:`reading`, or a
+        batch landing between its two looks hands it two different screens.
+        """
         self.settle()
         return self._screen
+
+    @contextmanager
+    def reading(self) -> Iterator[ScreenBuffer]:
+        """The screen, caught up and held still for as long as the block runs.
+
+        The settle worker replays queued output on its own thread; holding the
+        lock keeps it from changing the screen halfway through a read.
+        """
+        with self._backlog.lock:
+            self.settle()
+            yield self._screen
 
     @property
     def generation(self) -> int:
@@ -226,8 +259,9 @@ class Transcript:
         A reader that keeps what it derived from this pane's output, keyed by
         this number, does no work for a pane that printed nothing since.
         """
-        self.settle()
-        return self._revision
+        with self._backlog.lock:
+            self.settle()
+            return self._revision
 
     # ------------------------------------------------------------------ input
     def feed(self, chunk: str) -> None:
@@ -239,10 +273,13 @@ class Transcript:
             self.settle()
 
     def settle(self) -> None:
-        """Replay every queued chunk onto the screen, in one batch."""
+        """Replay every queued chunk onto the screen, in one batch.
+
+        Always through the lock, even with nothing queued: the settle worker
+        may have taken the last batch and still be replaying it, and returning
+        then would hand the caller a screen without it.
+        """
         backlog = self._backlog
-        if not backlog.items:
-            return
         with backlog.lock:
             pending = backlog.take()
             if not pending:
@@ -503,10 +540,12 @@ class ReplayBuffer:
             self._open_escape = _ends_mid_escape(dropped)
 
     def settle(self) -> None:
-        """Replay the queued output onto the mirror, in as few calls as it takes."""
+        """Replay the queued output onto the mirror, in as few calls as it takes.
+
+        Through the lock even with nothing queued, for the reason
+        :meth:`Transcript.settle` gives.
+        """
         backlog = self._backlog
-        if not backlog.items:
-            return
         with backlog.lock:
             run: list[str] = []
             for item in backlog.take():
@@ -577,27 +616,28 @@ class ReplayBuffer:
         tail of relative cursor moves draws on rows it cannot rebuild, and the
         mirror holds exactly those rows.
         """
-        self.settle()
-        text = "".join(self._chunks)
-        if not self.holds_screen and not self._mirror_failed:
-            if self.truncated:
-                return self._rebuilt()
-            history = self._mirror.history_text(upto=self._history_mark)
-            if not history:
+        with self._backlog.lock:
+            self.settle()
+            text = "".join(self._chunks)
+            if not self.holds_screen and not self._mirror_failed:
+                if self.truncated:
+                    return self._rebuilt()
+                history = self._mirror.history_text(upto=self._history_mark)
+                if not history:
+                    return text
+                # One line feed per row of the screen pushes every history row out
+                # of the viewport, whether they filled it or not. The stream that
+                # follows starts at the top left, as it always has after a rebase,
+                # and so draws on an empty screen instead of over the newest rows
+                # of the history.
+                return "\x1b[0m" + history + "\r\n" * self._mirror.rows + "\x1b[H" + text
+            if not self.truncated or not text:
                 return text
-            # One line feed per row of the screen pushes every history row out
-            # of the viewport, whether they filled it or not. The stream that
-            # follows starts at the top left, as it always has after a rebase,
-            # and so draws on an empty screen instead of over the newest rows
-            # of the history.
-            return "\x1b[0m" + history + "\r\n" * self._mirror.rows + "\x1b[H" + text
-        if not self.truncated or not text:
-            return text
-        if self._open_escape:
-            remnant = _CSI_TAIL_RE.match(text)
-            if remnant is not None:
-                text = text[remnant.end() :]
-        return self._mode_prologue() + "\x1b[0m" + text
+            if self._open_escape:
+                remnant = _CSI_TAIL_RE.match(text)
+                if remnant is not None:
+                    text = text[remnant.end() :]
+            return self._mode_prologue() + "\x1b[0m" + text
 
     def _rebuilt(self) -> str:
         """History, screen, modes and cursor, written from the mirror.
@@ -616,14 +656,15 @@ class ReplayBuffer:
         Not the one-row repaint nudge: the viewer's terminal does not change
         size for it, and neither should the grid that stands in for it.
         """
-        # What was printed before the resize scrolled at the old size.
-        self.settle()
-        if self._mirror_failed:
-            return
-        try:
-            self._mirror.resize(cols, rows)
-        except Exception as exc:  # noqa: BLE001 - see ``_mirror_failed``
-            self._give_up_on_history("a resize", exc)
+        with self._backlog.lock:
+            # What was printed before the resize scrolled at the old size.
+            self.settle()
+            if self._mirror_failed:
+                return
+            try:
+                self._mirror.resize(cols, rows)
+            except Exception as exc:  # noqa: BLE001 - see ``_mirror_failed``
+                self._give_up_on_history("a resize", exc)
 
     def _give_up_on_history(self, during: str, exc: Exception) -> None:
         """Stop feeding the mirror for this process, and say so once.
@@ -643,8 +684,9 @@ class ReplayBuffer:
     @property
     def history_rows(self) -> int:
         """How many scrolled-off rows are kept for the next viewer."""
-        self.settle()
-        return 0 if self._mirror_failed else self._mirror.history_rows
+        with self._backlog.lock:
+            self.settle()
+            return 0 if self._mirror_failed else self._mirror.history_rows
 
     def rebase_for_resize(self) -> str:
         """Start a new replay epoch for a new terminal size; return the replay.
@@ -681,12 +723,13 @@ class ReplayBuffer:
         that have scrolled off are kept in the mirror and go in front of the
         new epoch.
         """
-        self.settle()
-        if self.holds_screen and self._paints_frames:
-            self.awaiting_frame = True
-            return self.text()
-        prologue = self._rebase("")
-        return prologue if self.holds_screen or self._mirror_failed else self.text()
+        with self._backlog.lock:
+            self.settle()
+            if self.holds_screen and self._paints_frames:
+                self.awaiting_frame = True
+                return self.text()
+            prologue = self._rebase("")
+            return prologue if self.holds_screen or self._mirror_failed else self.text()
 
     def _rebase(self, frame: str, *, mark_later: bool = False) -> str:
         """Start a fresh replay epoch: the negotiated modes, then ``frame``.
@@ -728,6 +771,10 @@ class ReplayBuffer:
         with self._backlog.lock:
             # The mirror is reset below; what it had not replayed yet goes too.
             self._backlog.take()
+            self._forget()
+
+    def _forget(self) -> None:
+        """:meth:`clear`, with the lock held."""
         self._chunks.clear()
         self._size = 0
         self.truncated = False
@@ -749,5 +796,6 @@ __all__ = [
     "ReplayBuffer",
     "Transcript",
     "is_noise",
+    "screen_of",
     "strip_ansi",
 ]

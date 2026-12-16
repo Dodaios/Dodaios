@@ -57,6 +57,7 @@ from dodaios.core.native_title import (
 )
 
 from . import agent_sessions
+from .transcript import screen_of
 
 #: How often a pane's record is looked at again. A CLI names a session once,
 #: shortly after the first message, and renames it rarely; a few seconds of
@@ -201,10 +202,10 @@ def title_for(term: Any) -> str:
 
 def window_title(term: Any) -> str:
     """The pane's live window title, cleaned — "" when it names no session."""
-    transcript = getattr(term, "transcript", None)
-    screen = getattr(transcript, "screen", None)
+    with screen_of(getattr(term, "transcript", None)) as screen:
+        raw = str(getattr(screen, "title", "") or "")
     return clean_window_title(
-        str(getattr(screen, "title", "") or ""),
+        raw,
         names=(
             str(getattr(term, "agent", "") or ""),
             str(getattr(term, "display_name", "") or ""),

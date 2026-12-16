@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from typing import Any
+
+import pytest
 
 from dodaios.agentic_ide.pane_state import Terminal
+from dodaios.agentic_ide.screen import ScreenBuffer
 from dodaios.agentic_ide.screen_settle import SETTLE_DELAY_S, settle_soon
+from dodaios.agentic_ide.scrollback import ScrollbackMirror
 from dodaios.agentic_ide.transcript import SETTLE_BACKLOG_CHARS, ReplayBuffer, Transcript
 
 # Normal-buffer rows that scroll, an escape cut across reads, then a full-screen
@@ -139,3 +145,129 @@ def test_a_live_pane_is_replayed_in_the_background_shortly_after() -> None:
     term = asyncio.run(scenario())
     assert not term.settle_scheduled
     assert term.transcript.tail(1) == ["row 4"]
+
+
+class _PausedFeed:
+    """Hold the first replay of a batch mid-way until the test lets it go."""
+
+    def __init__(self, original: Any) -> None:
+        self.original = original
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def as_method(self) -> Any:
+        def feed(emulator: Any, chunk: str) -> None:
+            self(emulator, chunk)
+
+        return feed
+
+    def __call__(self, emulator: Any, chunk: str) -> None:
+        if not self.started.is_set():
+            self.started.set()
+            assert self.release.wait(5.0), "the test never let the batch go"
+        self.original(emulator, chunk)
+
+
+def _while_a_batch_is_replayed(paused: _PausedFeed, settle: Any, read: Any) -> Any:
+    """Run ``read`` on another thread while ``settle`` is stuck inside its batch."""
+    worker = threading.Thread(target=settle)
+    worker.start()
+    assert paused.started.wait(5.0)
+    result: list[Any] = []
+    reader = threading.Thread(target=lambda: result.append(read()))
+    reader.start()
+    reader.join(0.1)  # A reader that does not wait for the batch is done by now.
+    paused.release.set()
+    worker.join(5.0)
+    reader.join(5.0)
+    return result[0]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda t: t.screen.display(),
+        lambda t: _rows_while_reading(t),
+        lambda t: t.lines(),
+    ],
+    ids=["screen", "reading", "lines"],
+)
+def test_a_read_waits_for_the_batch_the_worker_is_replaying(
+    monkeypatch: pytest.MonkeyPatch, read: Any
+) -> None:
+    """The settle worker took the last batch: nothing is queued, the screen is not done."""
+    paused = _PausedFeed(ScreenBuffer.feed)
+    monkeypatch.setattr(ScreenBuffer, "feed", paused.as_method())
+    transcript = Transcript(cols=40, rows=5)
+    transcript.feed("".join(f"line {n}\r\n" for n in range(20)) + "FINAL")
+
+    rows = _while_a_batch_is_replayed(paused, transcript.settle, lambda: read(transcript))
+
+    assert any("FINAL" in row for row in rows)
+
+
+def _rows_while_reading(transcript: Transcript) -> list[str]:
+    with transcript.reading() as screen:
+        return screen.display()
+
+
+def test_the_generation_is_not_read_before_the_batch_lands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paused = _PausedFeed(ScreenBuffer.feed)
+    monkeypatch.setattr(ScreenBuffer, "feed", paused.as_method())
+    transcript = Transcript(cols=40, rows=5)
+    before = transcript.generation
+    transcript.feed("new output")
+
+    seen = _while_a_batch_is_replayed(paused, transcript.settle, lambda: transcript.generation)
+
+    assert seen == before + 1
+
+
+def test_a_resize_waits_for_the_output_printed_at_the_old_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Rows wider than the new size: laid out after the resize, they would wrap.
+    stream = "".join(f"{n:03d}" + "x" * 60 + "\r\n" for n in range(200))
+    reference = ReplayBuffer()
+    reference.resize(80, 24)
+    reference.feed(stream)
+    reference.settle()
+    reference.resize(40, 10)
+
+    paused = _PausedFeed(ScrollbackMirror.feed)
+    monkeypatch.setattr(ScrollbackMirror, "feed", paused.as_method())
+    replay = ReplayBuffer()
+    replay.resize(80, 24)
+    replay.feed(stream)
+
+    _while_a_batch_is_replayed(paused, replay.settle, lambda: replay.resize(40, 10))
+
+    assert replay.history_rows == reference.history_rows
+    assert replay.text() == reference.text()
+
+
+@pytest.mark.parametrize("read", ["text", "history_rows", "rebase_for_resize"])
+def test_a_replay_read_waits_for_the_batch_the_worker_is_replaying(
+    monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    stream = "".join(f"y{n}\r\n" for n in range(200))
+    reference = ReplayBuffer()
+    reference.resize(80, 24)
+    reference.feed(stream)
+    reference.settle()
+    expected = getattr(reference, read)
+    expected = expected() if callable(expected) else expected
+
+    paused = _PausedFeed(ScrollbackMirror.feed)
+    monkeypatch.setattr(ScrollbackMirror, "feed", paused.as_method())
+    replay = ReplayBuffer()
+    replay.resize(80, 24)
+    replay.feed(stream)
+
+    def look() -> Any:
+        value = getattr(replay, read)
+        return value() if callable(value) else value
+
+    assert _while_a_batch_is_replayed(paused, replay.settle, look) == expected
