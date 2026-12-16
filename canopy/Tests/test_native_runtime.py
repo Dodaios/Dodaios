@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 from station import installer, process, server
 from station.installer import EXECUTABLES, Installer, InstallError, machine_type
-from Tools.bundle import build, build_package
+from Tools.bundle import build, build_package, cooked_root
 from Tools.verify_release import LIBRARIES, verify
 
 
@@ -63,6 +63,24 @@ class NativePackageTests(unittest.TestCase):
         self.work = Path(temp.name).resolve()
         self.base = self.work / "User" / "Canopy"
         self.station = self.base / "Station"
+
+    def test_native_archives_resolve_flat_and_nested_layouts_without_guessing(self):
+        for platform, binaries in EXECUTABLES.items():
+            with self.subTest(platform=platform):
+                folder = self.work / platform / "Game"
+                with self.assertRaises(ValueError):
+                    cooked_root(folder, platform)
+                executable = Path(binaries[0]).relative_to(platform)
+                nested = folder / platform / executable
+                nested.parent.mkdir(parents=True)
+                nested.write_bytes(native_fixture(platform))
+                self.assertEqual(cooked_root(folder, platform), folder / platform)
+                self.assertEqual(cooked_root(folder / platform, platform), folder / platform)
+                direct = folder / executable
+                direct.parent.mkdir(parents=True, exist_ok=True)
+                direct.write_bytes(native_fixture(platform))
+                with self.assertRaises(ValueError):
+                    cooked_root(folder, platform)
 
     def test_platform_detection_has_no_unknown_fallback(self):
         for os_id, cpu, expected in (

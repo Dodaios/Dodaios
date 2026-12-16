@@ -1051,6 +1051,9 @@ i[data-icon="up"] {
   display: flex;
   align-items: center;
   overflow: hidden;
+  /* The rotating engraving extends beyond the window. It must not create
+     a scrollable surface when focus moves during a resize. */
+  overflow: clip;
   background: radial-gradient(ellipse at 76% 43%, #283329 0%, #1a221c 35%, #101512 73%);
   isolation: isolate;
   z-index: 5;

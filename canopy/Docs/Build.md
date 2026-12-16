@@ -5,6 +5,15 @@ Unreal Engine or Blender. All commands below start at the Dodaios repository
 root and use the local checkout's `dodaios/ui/web/frontend` unless explicitly
 overridden with `--frontend` or `DODAIOS_FRONTEND`.
 
+## Editable Blender workspaces
+
+Run `python canopy/Tools/restore_masters.py` from the repository root.
+It assembles the four local workspaces from the checked-in geometry sources
+and keeps existing files under `canopy/Art/Masters`. Use `--site Redwood`
+for a single district or `--out <new-directory>` to compare a clean rebuild
+with local edits. No second checkout, render farm or network access is needed.
+The Unreal build consumes the same procedural sources directly.
+
 ## Native targets
 
 | Build host | Unreal target | Staged game folder | Output |

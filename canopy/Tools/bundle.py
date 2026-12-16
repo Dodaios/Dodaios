@@ -50,6 +50,19 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def cooked_root(folder: Path, target: str) -> Path:
+    """Unreal may omit the extra platform directory for a single target."""
+    relative = [Path(name).relative_to(target) for name in EXECUTABLES[target]]
+    matches = [
+        root
+        for root in (folder, folder / target)
+        if any((root / entry).is_file() for entry in relative)
+    ]
+    if len(matches) != 1 or folder.is_symlink() or matches[0].is_symlink():
+        raise ValueError(f"Expected one native {target} cook under {folder}")
+    return matches[0]
+
+
 def sources(
     directory: Path, *, runtime: str | None = None, aliases: dict[str, str] | None = None
 ) -> Iterator[Path]:
@@ -385,6 +398,7 @@ def build(
             if len(selections) != 1 or scene is None:
                 raise ValueError("Specify one cooked platform and --scene, or --reuse-package")
             target, cooked = selections[0]
+            cooked = cooked_root(cooked, target)
             metadata = build_package(cooked, scene, station, version or "1.0.0", target=target)
         if metadata.get("platform", "Windows") != "Windows" and not (portable or archive_only):
             raise ValueError("A native Unix release requires --portable or --archive-only")

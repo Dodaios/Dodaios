@@ -15,11 +15,23 @@ const route = "/?view=canopy&solo=1";
 if (!process.versions.electron) {
   const electron = createRequire(path.join(shell, "package.json"))("electron");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "canopy-window-"));
+  // Keep the platform's display and loader settings. The test must not inherit
+  // any signed-in session, shell overrides, debugging flags or Node hooks.
+  const allowed = new Set([
+    "PATH", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT",
+    "LOCALAPPDATA", "APPDATA", "USERPROFILE", "PROGRAMFILES", "COMMONPROGRAMFILES",
+    "HOME", "USER", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "DISPLAY", "XAUTHORITY",
+    "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY",
+    "LD_LIBRARY_PATH", "XDG_DATA_DIRS",
+  ]);
+  const platformEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => allowed.has(key.toUpperCase())),
+  );
   const child = spawnSync(electron, [__filename], {
     stdio: "inherit",
     windowsHide: true,
     timeout: 90000,
-    env: { ...process.env, DODAIOS_ELECTRON_USER_DATA: home, DODAIOS_SHELL_TEST_IMPORT_ONLY: "1" },
+    env: { ...platformEnv, DODAIOS_ELECTRON_USER_DATA: home, DODAIOS_SHELL_TEST_IMPORT_ONLY: "1" },
   });
   if (child.error) throw child.error;
   assert.equal(child.status, 0);
@@ -50,11 +62,15 @@ if (!process.versions.electron) {
     const [child] = children();
     assert.equal(child.getParentWindow(), null);
     assert.equal(child.isResizable(), true);
+    const prefs = child.webContents.getLastWebPreferences();
+    assert.equal(prefs.sandbox, true);
+    assert.equal(prefs.contextIsolation, true);
+    assert.equal(prefs.nodeIntegration, false);
     await once(child.webContents, "did-finish-load");
     assert.equal(child.webContents.getURL(), origin + route);
     assert.equal(child.isVisible(), true);
     const isolated = await child.webContents.executeJavaScript(
-      "window.__witness = 421; typeof require === 'undefined' && window.opener === null",
+      "window.__witness = 421; typeof require === 'undefined' && window.opener === null && window.__DODAIOS_SHELL === 'electron'",
     );
     assert.equal(isolated, true);
     let reloads = 0;

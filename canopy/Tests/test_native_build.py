@@ -96,7 +96,7 @@ class NativeBuildTests(unittest.TestCase):
                 self.assertIn("-map=/Engine/Maps/Entry", plan["cook"])
                 package = plan["package"]
                 index = package.index(f"--{target.lower()}")
-                self.assertEqual(package[index + 1], str(job.out / "Game" / target))
+                self.assertEqual(package[index + 1], str(job.out / "Game"))
                 self.assertIn("--portable", package)
                 self.assertIn("--portable", plan["verify"])
                 self.assertEqual(list(plan)[-4:], ["cook", "package", "verify", "freeze"])

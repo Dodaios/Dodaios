@@ -791,10 +791,13 @@ class ObservationTests(unittest.TestCase):
         uid = self.start(runner="secret-hidden")
         self.assertEqual(self.agent()["project"], "")
         self.assertEqual(self.agent()["runner"], "unknown")
+        # Build a non-key fixture in memory. Keep the same multiline boundaries
+        # that the observer must withhold from every public projection.
+        label = "PRIVATE KEY"
         for text in (
             "const passphrase = `\nhidden()\n`",
             "password = ( # multiline\nhidden()\n)",
-            "-----BEGIN PRIVATE KEY-----\nhidden()\n-----END PRIVATE KEY-----",
+            f"-----BEGIN {label}-----\nhidden()\n-----END {label}-----",
         ):
             self.write("write_file", {"path": "src/test.ts", "content": text})
             self.assertIsNone(self.feed.excerpt(uid))

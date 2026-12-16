@@ -233,7 +233,7 @@ class Build:
             *python,
             "Tools/bundle.py",
             f"--{self.target.lower()}",
-            str(game / self.target),
+            str(game),
             "--scene",
             scene,
             "--version",
@@ -302,13 +302,21 @@ def execute(config: Build) -> None:
     config.check()
     if config.target == "Win64":
         # The existing Windows entry point owns its output directory and checks.
-        subprocess.run(
-            config.windows_command(),
-            cwd=config.root,
-            check=True,
-            encoding="utf-8",
-            creationflags=NO_WINDOW_CREATIONFLAGS,
-        )
+        # A detached Windows child can have no inherited console streams.
+        # Pass real file handles so a packaging error survives the subprocess.
+        config.out.parent.mkdir(parents=True, exist_ok=True)
+        log = config.out.with_name(config.out.name + ".build.log")
+        print(f"Running Windows build ({log})", flush=True)
+        with log.open("x", encoding="utf-8") as output:
+            subprocess.run(
+                config.windows_command(),
+                cwd=config.root,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=True,
+                encoding="utf-8",
+                creationflags=NO_WINDOW_CREATIONFLAGS,
+            )
         return
     config.out.mkdir(parents=True, exist_ok=False)
     for name, command in config.plan().items():

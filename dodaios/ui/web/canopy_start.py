@@ -17,7 +17,9 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "b363fffb50489768c369e5e74f3c882d0f55a8bbfda99555259d2eaca89a7922"
+CANOPY_ACTIVE_SHA256 = "3d8f57b16efa8a8ef525270e18f39d28d5c7de22a33d19da1b0effa1cfe43731"
+# Keep an already-installed 0.5.4 usable until the owner chooses to upgrade.
+_PREVIOUS_STATION = "b363fffb50489768c369e5e74f3c882d0f55a8bbfda99555259d2eaca89a7922"
 _LAUNCHER = "Canopy-Station.exe"
 _PAGES = (
     "audio.js",
@@ -109,7 +111,9 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
             rows.append(name + " " + checksum.hexdigest())
         if not os.path.samestat(before, path.lstat()):
             raise ValueError("Studio component replaced")
-    if hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest() != CANOPY_ACTIVE_SHA256:
+    if hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest() not in {
+        CANOPY_ACTIVE_SHA256, _PREVIOUS_STATION,
+    }:
         raise ValueError("Unrecognized studio release")
     _require_directory(root)
     return root / _LAUNCHER

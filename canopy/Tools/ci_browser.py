@@ -50,9 +50,12 @@ async def check_controls(page: Page, station: Station) -> None:
         await expect(quality).to_have_text(text)
         assert station.game.resolution == mode
 
-    await page.set_viewport_size({"width": 840, "height": 720})
-    for element in (start, language, quality, maps.first, maps.last):
-        await expect(element).to_be_in_viewport(ratio=0.95)
+    for width, height in ((840, 720), (1280, 800), (840, 720)):
+        await page.set_viewport_size({"width": width, "height": height})
+        await quality.focus()
+        await page.locator("#entrance").evaluate("el => el.scrollTo(200, 200)")
+        for element in (start, language, quality, maps.first, maps.last):
+            await expect(element).to_be_in_viewport(ratio=0.95)
     await page.locator("#quit").click()
     await expect(page.locator("#quitPanel")).to_be_visible()
     await page.locator("#cancelQuit").click()

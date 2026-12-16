@@ -77,7 +77,7 @@ try {
         throw "Cook incomplete or a shader was replaced. See $CookLog."
     }
     if (!$SkipPackage) {
-        & $Python Tools/bundle.py --windows "$Cooked\Windows" --scene $Data --version $Version --out "$Output\Release"
+        & $Python Tools/bundle.py --windows "$Cooked" --scene $Data --version $Version --out "$Output\Release"
         Assert-CanopyBuildStep 'Canopy packaging'
         & $Python -B Tools/verify_release.py "$Output\Release" --out "$Output\verification.json"
         Assert-CanopyBuildStep 'Offline game verification'
