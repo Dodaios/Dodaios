@@ -17,7 +17,8 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "fd3cf1914367be43b30678f87af2d63c30c584b27c5b08aad3d965c2b12913ab"
+CANOPY_ACTIVE_SHA256 = "4fbd6d3103851116c6e64b40343f8faf7cb34dcaa736063c14fd147e1a2949bd"
+_ARRIVAL_SHA256 = "fd3cf1914367be43b30678f87af2d63c30c584b27c5b08aad3d965c2b12913ab"
 # Releases 0.5.4 and 0.5.5 shipped without the loading artwork.
 _PREVIOUS_STATIONS = {
     "b363fffb50489768c369e5e74f3c882d0f55a8bbfda99555259d2eaca89a7922",
@@ -91,7 +92,7 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
         raise ValueError("Unexpected file beside studio launcher")
     pages = {item.name for item in (root / "Portal").iterdir()}
     if pages == set(_PAGES):
-        files, pins = _FILES, {CANOPY_ACTIVE_SHA256}
+        files, pins = _FILES, {CANOPY_ACTIVE_SHA256, _ARRIVAL_SHA256}
     elif pages == set(_PAGES) - {"redwood.jpg"}:
         files, pins = _PREVIOUS_FILES, _PREVIOUS_STATIONS
     else:
