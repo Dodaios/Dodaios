@@ -431,11 +431,11 @@ class LifecycleMixin(_HostBase):
         self._schedule_distribution_check()
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             # Session evidence is read in a worker process, not on this
-            # process's interpreter (ADR 0049). Starts nothing until the
+            # process's interpreter (ADR 0050). Starts nothing until the
             # first status read, which runs in a background thread; even the
             # import happens off the loop.
             asyncio.get_running_loop().run_in_executor(None, _enable_evidence_worker)
-            # How long ready requests wait on this loop (ADR 0049); one thread.
+            # How long ready requests wait on this loop (ADR 0050); one thread.
             from dodaios.core import loop_lag
 
             loop_lag.start(asyncio.get_running_loop())
@@ -1197,7 +1197,7 @@ class LifecycleMixin(_HostBase):
 
 
 def _enable_evidence_worker() -> None:
-    """Session evidence is read in a worker process from now on (ADR 0049)."""
+    """Session evidence is read in a worker process from now on (ADR 0050)."""
     try:
         from dodaios.agentic_ide import evidence_worker_client
 

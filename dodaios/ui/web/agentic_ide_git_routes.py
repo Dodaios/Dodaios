@@ -593,7 +593,7 @@ def thread_branch_record(request: Request, session_id: str) -> PaneBranchRecord:
         # CLI whose transcript is not read still has its work in its own record.
         events=lambda: store.list_events(session.session_id),
         events_stamp=lambda: store.last_seq(session.session_id),
-        # Only the new rows, for the evidence worker (ADR 0049).
+        # Only the new rows, for the evidence worker (ADR 0050).
         events_after=lambda seq: store.list_events(session.session_id, after_seq=seq),
         # Verified pull requests persist in SQLite so icons survive restarts,
         # cache eviction, deleted branches and rotated CLI transcripts.

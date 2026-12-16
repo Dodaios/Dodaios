@@ -1,4 +1,4 @@
-"""Clicks stay quick while twenty busy agents' pull request status is read (ADR 0049).
+"""Clicks stay quick while twenty busy agents' pull request status is read (ADR 0050).
 
 The serving loop and every background thread of the backend share one
 interpreter lock. On 2026-12-16 the status reader, run in background threads,
@@ -196,7 +196,7 @@ def test_reading_here_misses_the_budget(repository: Path, quiet_reader: None) ->
     """The guard bites: the same load with the evidence read in this process.
 
     Run by hand (``pytest -m slow -k reading_here``) to see the budget fail
-    as it did before ADR 0049. Not in CI: how far it misses depends on the
+    as it did before ADR 0050. Not in CI: how far it misses depends on the
     machine.
     """
     threads = busy_threads(repository, AGENTS, calls=CALLS)

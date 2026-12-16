@@ -1,4 +1,4 @@
-# ADR-0049: Heavy background reads leave the serving process
+# ADR-0050: Heavy background reads leave the serving process
 
 - **Status:** Accepted
 - **Date:** 2026-12-16
@@ -64,6 +64,14 @@ thread for six seconds while the probe measured the loop:
 Wake-word scoring spends its time in NumPy, which releases the interpreter,
 so it does not hurt the loop. Regular-expression scans and deep copies hold
 the interpreter for their whole call; those are the spikes.
+
+### Relation to ADR-0049
+
+ADR-0049 (merged the same day) makes background work scale with change:
+reading by offset, asking once per window instead of once per row, and an
+empty boot path. This ADR covers what is left once the work is small but
+still runs on the serving process's interpreter: measuring that, guarding it
+in CI, and moving the CPU-heavy reads into a worker process. Both apply.
 
 ## Decision
 
