@@ -11242,7 +11242,9 @@
       "restart": "Dodaios se actualizó, pero esta ventana aún habla con la versión anterior. Reinicia Dodaios para usar Continuar en la nube.",
       "restart_now": "Reiniciar Dodaios",
       "restart_blocked": "Una misión en curso se detendría. Reinicia Dodaios cuando termine.",
-      "restart_failed": "Dodaios no pudo reiniciarse. Ciérralo y ábrelo de nuevo."
+      "restart_failed": "Dodaios no pudo reiniciarse. Ciérralo y ábrelo de nuevo.",
+      "new_files": "Incluir archivos nuevos que aún no tienen commit",
+      "leave_new": "Dejar aquí los archivos nuevos y revisar de nuevo"
     },
     "toolbar": {
       "review": "Confirmar cambios",

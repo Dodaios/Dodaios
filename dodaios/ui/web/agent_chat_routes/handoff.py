@@ -50,6 +50,8 @@ class Action(BaseModel):
     id: str = Field("", pattern=r"^(?:[0-9a-f]{32})?$")
     digest: str = Field("", pattern=r"^(?:[0-9a-f]{64})?$")
     confirm: bool = Field(False, strict=True)
+    #: False leaves files Git does not track yet out of the export.
+    new_files: bool = Field(True, strict=True)
 
 
 async def _thread(request: Request, sid: str) -> tuple[Any, Any]:
@@ -155,6 +157,7 @@ async def _transfer(
         body.text,
         body.environment,
         body.id if body.action == "start" else "",
+        body.new_files,
     )
     if body.action == "preview":
         return {**draft, **work.describe(), "prompt": prompt}

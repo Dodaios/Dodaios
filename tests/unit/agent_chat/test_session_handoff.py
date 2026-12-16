@@ -488,12 +488,30 @@ def test_computer_prompt_says_the_patch_is_applied(
     assert client.post(path, json=body).json()["source"] == "upload"
     copy = handoff.collect
 
-    def too_large(folder: str, *, delta: bool) -> Any:
+    def too_large(folder: str, *, delta: bool, new_files: bool = True) -> Any:
         if not delta:
             raise Refused("size", ["src/ (40 MiB)"])
-        return copy(folder, delta=delta)
+        return copy(folder, delta=delta, new_files=new_files)
 
     monkeypatch.setattr(handoff, "collect", too_large)
     preview = client.post(path, json=body).json()
     assert preview["source"] == "github" and preview["files"] == []
     assert "already applied" in preview["prompt"] and "git apply" not in preview["prompt"]
+
+
+def test_new_files_can_stay_here(api: Any, repo: Path) -> None:
+    """A checkout full of unrelated new files still sends its tracked edits."""
+    client, _, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    (repo / "private").mkdir()
+    for index in range(81):
+        (repo / "private" / f"draft{index:02}.txt").write_text("x", encoding="utf-8")
+    (repo / ".env.local").write_text("private", encoding="utf-8")
+    body = {"action": "preview", "target": "codex-cli", "text": "Go on", "environment": "env1"}
+    assert client.post(path, json=body).json()["detail"] == "untracked"
+    preview = client.post(path, json={**body, "new_files": False}).json()
+    assert preview["new_files"] is False
+    assert "+working" in preview["patch"] and "extra.txt" not in preview["patch"]
+    assert "draft" not in preview["patch"] and ".env" not in preview["patch"]
+    copy_body = {"action": "preview", "target": "codex-cli@pc", "text": "Go on", "new_files": False}
+    assert client.post(path, json=copy_body).json()["files"] == ["app.txt"]
