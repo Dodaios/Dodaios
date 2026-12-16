@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { absoluteFilePath, useSideFileStore, type SideFile } from "@/store/sideFile";
 import { editHunks, expandFullFileHunks, fileEditHunks } from "./editHunks";
 import { discardDraft } from "./fileDrafts";
+import { QuickFileView } from "./QuickFileView";
 import { useSideFileWorkspace } from "./sideFileWorkspace";
 import type { SavedFile } from "./FileEditor";
 
@@ -468,10 +469,8 @@ export function FileTab() {
       {persistentEditor && (
         <div className={cn("h-full w-full", !showLiveEditor && "hidden")}>
           <Suspense fallback={
-            <pre data-testid="side-file-preview" aria-busy="true" aria-label={t("ide_side_panel.file.loading")}
-              className="h-full overflow-auto whitespace-pre px-3 py-2 font-mono text-xs text-foreground">
-              {persistentEditor.text}
-            </pre>
+            <QuickFileView text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
+              line={activeEditTarget?.line ?? file.line} label={t("ide_side_panel.file.loading")} />
           }>
             <FileEditor
               workspaceId={persistentEditor.workspaceId}
