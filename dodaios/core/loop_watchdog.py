@@ -25,13 +25,25 @@ on the loop and a sampler thread off it catch every block over
 ``BLOCK_REPORT_S``: the sampler takes the loop thread's stack while the block
 is still running, and reports it once the loop is back, with its length. Reports
 are rate limited; the blocks in between are counted into the next one.
+
+How late the loop answers, not only when it stops (ADR-0049, item 19): with
+about twenty agents at work, background threads held the interpreter so often
+that ready requests waited hundreds of milliseconds without any single block.
+The same sampler thread asks the loop twice a second to run a callback and
+keeps how long it waited, measured with ``perf_counter`` across threads, so
+Windows' 15.6 ms timer steps do not round it. The last two minutes give p50,
+p95 and the maximum (:func:`lag_snapshot`, shown by
+``GET /api/diagnostics/event-loop-lag`` under ``recent``). One watchdog runs per
+serving loop (:func:`ensure_watching`), in every serving mode.
 """
 from __future__ import annotations
 
+import math
 import sys
 import threading
 import time
 import traceback
+from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -69,6 +81,12 @@ BLOCK_SAMPLE_S = 0.025
 #: At most one short-block report per this many seconds; the blocks in
 #: between are counted and summarized in the next report.
 BLOCK_REPORT_EVERY_S = 10.0
+
+#: How often the sampler asks the loop how long a ready callback waits.
+LAG_PROBE_S = 0.5
+
+#: Lag samples kept: two minutes at :data:`LAG_PROBE_S`.
+LAG_WINDOW = 240
 
 
 class EventLoopWatchdog:
@@ -135,6 +153,10 @@ class EventLoopWatchdog:
         # generation that retires a chain started before the last stop().
         self._heartbeat_handle: asyncio.TimerHandle | None = None
         self._generation = 0
+        # How long ready callbacks waited (ms), and the probe the loop has not
+        # run yet (its perf_counter when sent).
+        self._lags_ms: deque[float] = deque(maxlen=LAG_WINDOW)
+        self._lag_sent: float | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -236,9 +258,13 @@ class EventLoopWatchdog:
         last_report = float("-inf")
         skipped = 0
         was_running = True
+        next_probe = time.monotonic()
         while not self._stop.wait(BLOCK_SAMPLE_S):
             now = time.monotonic()
             running = self._loop.is_running()
+            if running and now >= next_probe:
+                next_probe = now + LAG_PROBE_S
+                self._probe_lag()
             if not (running and was_running):
                 # Paused (stop / run_until_complete at shutdown), or resumed
                 # since the last sample: the heartbeat is late because the
@@ -271,6 +297,44 @@ class EventLoopWatchdog:
                 self._report_block(late, stack, skipped)
                 skipped = 0
             stack = None
+
+    def _probe_lag(self) -> None:
+        """Off the loop: ask it to run a callback now, unless the last one still waits."""
+        with self._lock:
+            if self._lag_sent is not None:
+                return
+            sent = self._lag_sent = time.perf_counter()
+        try:
+            self._loop.call_soon_threadsafe(self._lag_landed, sent)
+        except RuntimeError:  # closed: a shutdown, so no lag to measure
+            with self._lock:
+                self._lag_sent = None
+
+    def _lag_landed(self, sent: float) -> None:
+        """Runs ON the loop: the probe's wait ends here."""
+        waited_ms = (time.perf_counter() - sent) * 1000
+        with self._lock:
+            self._lags_ms.append(waited_ms)
+            self._lag_sent = None
+
+    def lag_snapshot(self) -> dict[str, float]:
+        """p50, p95 and maximum wait of a ready callback (ms) and the sample count.
+
+        A probe the loop has not run yet counts with its age so far, so a loop
+        that stops shows its lag growing instead of no new samples.
+        """
+        with self._lock:
+            lags = list(self._lags_ms)
+            sent = self._lag_sent
+        if sent is not None:
+            lags.append((time.perf_counter() - sent) * 1000)
+        return {
+            "samples": len(lags),
+            "p50_ms": round(percentile(lags, 0.50), 2),
+            "p95_ms": round(percentile(lags, 0.95), 2),
+            "max_ms": round(max(lags, default=0.0), 2),
+            "interval_s": LAG_PROBE_S,
+        }
 
     def _report_block(self, late: float, stack: str, skipped: int) -> None:
         try:
@@ -328,6 +392,49 @@ class EventLoopWatchdog:
         if frame is None:
             return f"<no frame for loop thread {thread_id}>"
         return "".join(traceback.format_stack(frame))
+
+
+def percentile(values: list[float], share: float) -> float:
+    """The nearest-rank percentile of ``values`` (``share`` in 0..1); 0 for none."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(1, math.ceil(share * len(ordered)))
+    return ordered[min(rank, len(ordered)) - 1]
+
+
+_current: EventLoopWatchdog | None = None
+_current_lock = threading.Lock()
+
+
+def ensure_watching(loop: asyncio.AbstractEventLoop) -> EventLoopWatchdog:
+    """The one watchdog of ``loop``, made and started on first call.
+
+    The desktop backend arms it before its loop runs; the WebServer startup
+    asks again for every serving mode, and gets the same watchdog back.
+    """
+    global _current
+    with _current_lock:
+        watchdog = _current
+        if watchdog is None or watchdog._loop is not loop or loop.is_closed():
+            watchdog = _current = EventLoopWatchdog(loop)
+        watchdog.start()
+        return watchdog
+
+
+def forget(watchdog: EventLoopWatchdog) -> None:
+    """Stop ``watchdog`` and drop it as this process's one, if it is."""
+    global _current
+    with _current_lock:
+        if _current is watchdog:
+            _current = None
+    watchdog.stop()
+
+
+def lag_snapshot() -> dict[str, float] | None:
+    """The serving loop's recent lag, or None while no watchdog runs here."""
+    watchdog = _current
+    return None if watchdog is None else watchdog.lag_snapshot()
 
 
 def _log_block(blocked_s: float, stack_text: str, skipped: int) -> None:
@@ -392,7 +499,12 @@ __all__ = [
     "BLOCK_REPORT_EVERY_S",
     "BLOCK_REPORT_S",
     "DEFAULT_INTERVAL_S",
+    "LAG_PROBE_S",
     "DEFAULT_REPEAT_S",
     "DEFAULT_STALL_S",
     "EventLoopWatchdog",
+    "ensure_watching",
+    "forget",
+    "lag_snapshot",
+    "percentile",
 ]

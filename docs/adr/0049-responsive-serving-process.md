@@ -94,12 +94,70 @@ request never waits on work it did not ask for. The work list, in order:
     when the background work per tick grows with idle agents.
 18. The loop watchdog reports any blocking call over 100 ms with its stack.
 
-### 6. Out of process (follow-up)
+### 6. Out of process
 
-19. Transcript and title tailing move into one helper process that watches
-    the CLI folders and sends small events. This is tracked by the task
-    "move background work out of the serving process"; items 1–5 make that
-    move smaller because the work they leave is already incremental.
+19. **CPU-heavy reads leave the serving process.** Items 1–5 make the work
+    small; what stays pure Python still holds the interpreter lock, and a
+    thread does not free it for the loop. With twenty busy agents the pull
+    request status reader (`session_branches`) walked every thread record
+    from its first event on each read. Even with the parse memo of PR #2585
+    a ready request then waited 338 ms at p95 (1.7 s at worst) on a Windows
+    machine. Three parts:
+
+    - **Measured all the time.** `core/loop_watchdog.py` also asks the loop,
+      twice a second from its sampler thread, to run a callback, and keeps how
+      long it waited (`perf_counter`, so Windows timer steps do not round it).
+      `GET /api/diagnostics/event-loop-lag` shows the last two minutes under
+      `recent` (p50, p95, maximum). One watchdog runs per serving loop, in
+      desktop, headless and browser mode (`ensure_watching`).
+    - **Guarded in CI.** `tests/unit/agentic_ide/test_busy_agents_keep_clicks_quick.py`
+      drives twenty fake threads of 1,500 recorded shell calls each, growing
+      by three calls a second, through the real status reader and worker. It
+      fails when loop lag or a click exceeds 100 ms at p95, or when fewer
+      than half the boards were read again. The same load with the reader in
+      process is a `slow` test that is expected to miss the budget.
+    - **The status evidence reader runs in a worker process**
+      (`agentic_ide/evidence_worker.py`, `evidence_worker_client.py`). It
+      follows the PTY and turn host pattern (`python -m <module>`, a private
+      flag in a frozen build) but lives exactly as long as the app: it talks
+      over its standard pipes and ends when its input closes. The worker runs
+      the unchanged `session_branches.local_evidence` with its caches and
+      answers the small evidence record; CLI transcripts, sub-agent records
+      and folder lookups are read there. Git and GitHub calls stay in the app:
+      they wait on processes and sockets, not the lock. For a thread's own
+      record the app sends only rows after the last sequence number it sent
+      (`PaneBranchRecord.events_after`), tool calls and results only; a
+      `conversation_cleared` row drops what came before, and a cursor the
+      worker does not hold is answered with `resend`. Whenever the worker
+      cannot answer, the app reads in process as before; after three failed
+      starts it stops trying until the next app start. The WebServer enables
+      it from a pool thread; the process starts on the first status read.
+
+    | Twenty busy agents, 12 s | Loop lag p95 | Max | Boards read again |
+    |---|---|---|---|
+    | Reader in process, with the #2585 memo | 338 ms | 1,713 ms | 20 of 20 |
+    | Reader in process, without the memo | 4 ms | 89 ms | 0 of 20 |
+    | Reader in the worker | 18 ms | 37 ms | 20 of 20 |
+
+    Without the memo the loop looks quiet on Windows because folder
+    resolution waits on the file system without the lock, and the reads never
+    finish; the guard fails on its freshness check then.
+
+    Still in the serving process, measured with one thread each while the
+    watchdog measured the loop (loop lag p95 / max while it runs): a kept
+    transcript log is deep-copied on every read (`transcript_rows._log_copy`,
+    72 ms per 12,000 events, 48 / 78 ms); a handoff snapshot scans every file
+    for secrets with regular expressions (`handoff_workspace.sensitive`,
+    658 ms per 2 MB, 221 / 617 ms; a whole `collect` blocked up to 1.5 s);
+    voice-call marks walk the lead conversation each time it opens
+    (`archived_speech.mark_archived_speech`, 122 ms per 18,300 events,
+    46 / 72 ms). Wake-word scoring costs 11 ms per second of audio in NumPy,
+    which releases the lock (0.4 ms p95), and stays. Next, in this order:
+    parse only new events in the worker too (fold each into the previous
+    evidence; `tool_runs` keeps open calls as state), stop deep-copying kept
+    transcript logs, move handoff snapshots to the worker pattern, and read
+    only the voice turns for call marks. Title and transcript tailing join the
+    worker once items 1–5 and 22 no longer leave them cheap enough.
 
 ### 7. Measured after items 1-18 (follow-up)
 

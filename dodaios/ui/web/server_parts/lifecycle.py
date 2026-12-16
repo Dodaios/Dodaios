@@ -430,6 +430,16 @@ class LifecycleMixin(_HostBase):
         self._schedule_credential_migration()
         self._schedule_distribution_check()
         if not os.environ.get("PYTEST_CURRENT_TEST"):
+            # Session evidence is read in a worker process, not on this
+            # process's interpreter (ADR-0049, item 19). Starts nothing until the
+            # first status read, which runs in a background thread; even the
+            # import happens off the loop.
+            asyncio.get_running_loop().run_in_executor(None, _enable_evidence_worker)
+            # Stalls, short blocks and how long ready requests wait, in every
+            # serving mode; the desktop backend has armed the same one already.
+            from dodaios.core import loop_watchdog
+
+            loop_watchdog.ensure_watching(asyncio.get_running_loop())
             self._swr_prewarm_task = asyncio.create_task(
                 self._prewarm_swr_caches(), name="swr-prewarm"
             )
@@ -1185,3 +1195,13 @@ class LifecycleMixin(_HostBase):
             raise RuntimeError(f"society_runtime_shutdown_incomplete ({society_shutdown_failure})")
         if not registry_bootstraps_stopped:
             raise RuntimeError("registry_bootstrap_shutdown_incomplete")
+
+
+def _enable_evidence_worker() -> None:
+    """Session evidence is read in a worker process from now on (ADR-0049, item 19)."""
+    try:
+        from dodaios.agentic_ide import evidence_worker_client
+
+        evidence_worker_client.enable()
+    except Exception:  # noqa: BLE001  # broad-except: the in-process read stays, as before
+        logger.opt(exception=True).warning("Evidence worker not enabled; reading in process")
