@@ -126,7 +126,7 @@ def test_a_coding_agent_turn_has_no_wall_clock_limit():
     assert default is None
 
 
-async def _drive_fake_claude(
+async def _drive_fake_cli(
     tmp_path: Path,
     source: str,
     *,
@@ -137,7 +137,10 @@ async def _drive_fake_claude(
 ) -> tuple[object, object]:
     store = AgentChatStore(":memory:")
     session = store.create_session(
-        provider="claude-api", model="fake", effort="", cwd=str(tmp_path)
+        provider="openai-codex" if runner == "codex-cli" else "claude-api",
+        model="fake",
+        effort="",
+        cwd=str(tmp_path),
     )
 
     async def emit(event):
@@ -167,7 +170,7 @@ async def _drive_fake_claude(
                     argv=[],
                     env={},
                     stdin_text="prompt\n",
-                    shape="claude",
+                    shape="codex" if runner == "codex-cli" else "claude",
                     vendor_session=None,
                     keep_stdin=keep_stdin,
                 ),
@@ -198,7 +201,7 @@ async def test_a_long_silent_turn_is_not_cut_off(tmp_path: Path, monkeypatch):
     """Silent work before the final answer is never stopped by a clock."""
     monkeypatch.setattr(runner_cli, "_ACP_WATCH_TICK_S", 0.05)
     source = f"import time\ntime.sleep(1.5)\nprint({_RESULT_LINE!r}, flush=True)\n"
-    outcome, _proc = await _drive_fake_claude(tmp_path, source)
+    outcome, _proc = await _drive_fake_cli(tmp_path, source)
     assert outcome.status == "done", outcome.error
 
 
@@ -220,13 +223,37 @@ async def test_a_cli_lingering_after_its_answer_ends_the_turn_promptly(
     monkeypatch.setattr(runner_cli, "_REAP_GRACE_S", 0.3)
     source = f"import os, time\nprint({_RESULT_LINE!r}, flush=True)\n{ending}\n"
     t0 = time.monotonic()
-    outcome, proc = await _drive_fake_claude(tmp_path, source, reap=False)
+    outcome, proc = await _drive_fake_cli(tmp_path, source, reap=False)
     assert outcome.status == "done", outcome.error
     assert outcome.error is None
     assert outcome.usage["output_tokens"] == 1
     # Far below the 60 s the process would linger (generous for a loaded box).
     assert time.monotonic() - t0 < 20.0
     await _settle_lingering()
+    assert proc.returncode is not None
+
+
+@pytest.mark.parametrize(
+    ("terminal", "status", "error"),
+    [
+        ({"type": "turn.completed", "usage": {"output_tokens": 12}}, "done", None),
+        ({"type": "turn.failed", "error": {"message": "disconnected"}}, "error", "disconnected"),
+    ],
+)
+async def test_codex_terminal_event_settles_before_process_exit(
+    tmp_path: Path, monkeypatch, terminal, status, error
+):
+    monkeypatch.setattr(runner_cli, "_RESULT_EXIT_GRACE_S", 0.05)
+    monkeypatch.setattr(runner_cli, "_REAP_GRACE_S", 0.3)
+    source = f"import time\nprint({json.dumps(terminal)!r}, flush=True)\ntime.sleep(5)"
+    outcome, proc = await _drive_fake_cli(tmp_path, source, runner="codex-cli", reap=False)
+    try:
+        assert proc.returncode is None
+        assert (outcome.status, outcome.error) == (status, error)
+        if status == "done":
+            assert outcome.usage["output_tokens"] == 12
+    finally:
+        await _settle_lingering()
     assert proc.returncode is not None
 
 
@@ -300,7 +327,7 @@ async def test_a_late_answer_after_a_background_task_is_part_of_the_turn(
         f"print({_RESULT_LINE!r}, flush=True)\n"
     )
     events: list = []
-    outcome, proc = await _drive_fake_claude(tmp_path, source, events=events)
+    outcome, proc = await _drive_fake_cli(tmp_path, source, events=events)
     assert outcome.status == "done", outcome.error
     texts = [e["payload"]["text"] for e in events if e["kind"] == "assistant_text"]
     assert "Late: tests pass." in texts
@@ -318,7 +345,7 @@ async def test_a_cli_still_writing_after_its_answer_is_not_killed(tmp_path: Path
         "    time.sleep(0.25)\n"
         "    print('hook output', i, file=sys.stderr, flush=True)\n"
     )
-    outcome, proc = await _drive_fake_claude(tmp_path, source, reap=False)
+    outcome, proc = await _drive_fake_cli(tmp_path, source, reap=False)
     assert outcome.status == "done", outcome.error
     await _settle_lingering()
     assert proc.returncode == 0
@@ -414,7 +441,7 @@ async def test_open_background_tasks_keep_the_turn_open_without_a_clock(
         f"print({_RESULT_LINE!r}, flush=True)\n"
     )
     t0 = time.monotonic()
-    outcome, _proc = await _drive_fake_claude(tmp_path, source)
+    outcome, _proc = await _drive_fake_cli(tmp_path, source)
     assert outcome.status == "done", outcome.error
     assert time.monotonic() - t0 >= 1.4
 
@@ -572,7 +599,7 @@ async def test_an_idle_grok_turn_says_it_waits_on_background_work(
         f"print({_RESULT_LINE!r}, flush=True)\n"
     )
     events: list = []
-    outcome, _proc = await _drive_fake_claude(
+    outcome, _proc = await _drive_fake_cli(
         tmp_path, source, runner="grok-cli", events=events
     )
     assert outcome.status == "done", outcome.error
@@ -621,7 +648,7 @@ async def test_the_empty_result_for_a_resumed_task_notice_does_not_end_the_turn(
         "sys.stdin.read()\n"
     )
     events: list = []
-    outcome, proc = await _drive_fake_claude(tmp_path, source, events=events, keep_stdin=True)
+    outcome, proc = await _drive_fake_cli(tmp_path, source, events=events, keep_stdin=True)
     assert outcome.status == "done", outcome.error
     texts = [e["payload"]["text"] for e in events if e["kind"] == "assistant_text"]
     assert texts == ["The questions."]
@@ -896,7 +923,7 @@ async def test_two_resumed_task_notices_each_get_an_empty_result_and_the_turn_go
         + "sys.stdin.read()\n"
     )
     events: list = []
-    outcome, _proc = await _drive_fake_claude(tmp_path, source, events=events, keep_stdin=True)
+    outcome, _proc = await _drive_fake_cli(tmp_path, source, events=events, keep_stdin=True)
     assert outcome.status == "done", outcome.error
     texts = [e["payload"]["text"] for e in events if e["kind"] == "assistant_text"]
     assert texts == ["Carrying on."]
