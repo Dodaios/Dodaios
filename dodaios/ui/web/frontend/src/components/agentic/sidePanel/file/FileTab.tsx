@@ -1,4 +1,3 @@
-import { usePanelWorkspace } from "@/store/ideChat";
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
@@ -28,10 +27,11 @@ import { DiffStat } from "@/components/agentic/threads/ThreadDiff";
 import { fill, useT } from "@/i18n";
 import { openLocalPath } from "@/lib/openLocalPath";
 import { cn } from "@/lib/utils";
-import { useIdeProjectsStore } from "@/store/ideProjects";
 import { absoluteFilePath, useSideFileStore, type SideFile } from "@/store/sideFile";
 import { editHunks, expandFullFileHunks, fileEditHunks } from "./editHunks";
 import { discardDraft } from "./fileDrafts";
+import { QuickFileView } from "./QuickFileView";
+import { useSideFileWorkspace } from "./sideFileWorkspace";
 import type { SavedFile } from "./FileEditor";
 
 // The editor engine is several megabytes: it loads lazily (and prewarms on hover/idle).
@@ -134,17 +134,8 @@ export function FileTab() {
   const t = useT();
   const file = useSideFileStore((state) => state.file);
   const nonce = useSideFileStore((state) => state.nonce);
-  const panelWorkspace = usePanelWorkspace();
-  const activeWorkspace = useIdeProjectsStore((state) => state.activeWorkspaceId);
-  const activeWorkspacePath = useIdeProjectsStore((state) => {
-    for (const project of state.projects) {
-      const ws = project.workspaces.find((entry) => entry.id === state.activeWorkspaceId);
-      if (ws) return ws.folder;
-    }
-    return null;
-  });
-  const workspaceId = panelWorkspace?.id ?? activeWorkspace;
-  const workspacePath = panelWorkspace?.path ?? activeWorkspacePath;
+  // One choice of workspace for the tab and every prefetch, so they share a cache.
+  const { id: workspaceId, path: workspacePath } = useSideFileWorkspace();
   const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
   const [editTarget, setEditTarget] = useState<{ nonce: number; line: number; focusSeq: number } | null>(null);
   const [reloadRequest, setReloadRequest] = useState<{ nonce: number; workspaceId: string | null; count: number } | null>(null);
@@ -478,10 +469,8 @@ export function FileTab() {
       {persistentEditor && (
         <div className={cn("h-full w-full", !showLiveEditor && "hidden")}>
           <Suspense fallback={
-            <pre data-testid="side-file-preview" aria-busy="true" aria-label={t("ide_side_panel.file.loading")}
-              className="h-full overflow-auto whitespace-pre px-3 py-2 font-mono text-xs text-foreground">
-              {persistentEditor.text}
-            </pre>
+            <QuickFileView text={persistentEditor.text} hunks={showLiveEditor ? editorDiffHunks : null}
+              line={activeEditTarget?.line ?? file.line} label={t("ide_side_panel.file.loading")} />
           }>
             <FileEditor
               workspaceId={persistentEditor.workspaceId}

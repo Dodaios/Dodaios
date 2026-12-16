@@ -29,7 +29,8 @@ import { readProjectFeed } from "@/components/agentic/threads/useIdeProjectsFeed
 import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { openProject } from "@/lib/chatLibraryApi";
-import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
+import { isWindowPaused } from "@/lib/windowActivity";
+import { IDE_VIEW_EVENTS, IDE_VIEW_TOPICS, READ_SKIPPED, useSocketAwarePoll } from "@/lib/socketAwarePoll";
 import {
   activateWorkspace, addTerminal, closeTerminal, closeWorkspace, fetchIdeAgents, fetchIdeProjects, fetchIdeState, renameWorkspace,
   reorderIdeTerminals, restoreIdeWorkspace, startIdeSession, syncAgenticIdeSurface,
@@ -233,11 +234,15 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const lastProjectsSnapshot = useRef("");
 
   const pendingRead = useRef<number | null>(null);
-  const refresh = useCallback(async (mode: "poll" | "requested" | "recovery" = "requested") => {
+  const readAgain = useRef(false); // a poll that stood down for a read under way (or a notice, a switch): one more read after
+  const refresh = useCallback(async (mode: "poll" | "requested" | "recovery" = "requested"): Promise<void> => {
     const blocked = () => mode !== "recovery" && (activationRunning.current || gridMutations.current > 0);
     // A slow read must still get to publish when a poll or focus event fires.
     // Mutations and explicit refreshes keep their own newer epoch.
-    if (blocked() || (mode === "poll" && pendingRead.current === refreshEpoch.current)) return;
+    if (blocked()) return;
+    if (mode === "poll" && pendingRead.current === refreshEpoch.current) { readAgain.current = true; return; }
+    readAgain.current = false;
+    let answered = false;
     const epoch = ++refreshEpoch.current;
     pendingRead.current = epoch;
     const superseded = () => epoch !== refreshEpoch.current || pendingActivation.current || blocked();
@@ -253,6 +258,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     };
     try {
       let [nextState, listing] = await Promise.all([fetchIdeState(), readListing()]);
+      answered = true;
       if (superseded()) return;
       // A workspace switch can fall between the two reads. Never publish a tree
       // whose active row disagrees with the grid it is paired with.
@@ -279,6 +285,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       }
     } finally {
       if (pendingRead.current === epoch) pendingRead.current = null;
+      if (answered && readAgain.current && pendingRead.current === null && !blocked()) await refresh("poll");
     }
   }, [publishProjects]);
 
@@ -452,8 +459,8 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     } finally {
       activationRunning.current = false;
       if (useIdeProjectsStore.getState().pendingWorkspaceId === lastAttempt) useIdeProjectsStore.getState().setPendingWorkspaceId(null);
-      // Its own read after the change stood down while the switch ran.
-      if (changedDuringSwitch.current) {
+      // Its own read after the change, or a notice, stood down while the switch ran.
+      if (changedDuringSwitch.current || readAgain.current) {
         changedDuringSwitch.current = false;
         void refresh().catch((error) => pushToast("error", (error as Error).message));
       }
@@ -506,20 +513,13 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     return () => useIdeProjectsStore.getState().setViewLive(false);
   }, [onScreen]);
 
-  useEffect(() => {
-    if (!onScreen) return;
-    const poll = () => {
-      if (isWindowPaused() || document.hidden) return;
-      void refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
-    };
-    poll();
-    const timer = window.setInterval(poll, 4000);
-    const unsub = subscribeWindowActivity(poll);
-    return () => {
-      window.clearInterval(timer);
-      unsub();
-    };
-  }, [onScreen, refresh]);
+  // 4 s with the socket down; live: a read per notice or workspace change elsewhere, a slow fallback
+  // (ADR-0049, item 7). A skipped read is owed: replayed after a switch (`readAgain`) or on return (the hook).
+  useSocketAwarePoll((reason) => {
+    if (isWindowPaused() || document.hidden) return READ_SKIPPED;
+    if (activationRunning.current || gridMutations.current > 0) { if (reason === "notice") readAgain.current = true; return READ_SKIPPED; }
+    return refresh("poll").catch((error) => console.warn("Agentic IDE state refresh failed:", error));
+  }, { fastMs: 4000, enabled: onScreen, topics: IDE_VIEW_TOPICS, events: IDE_VIEW_EVENTS, readOnActivity: true });
 
   const connect = async (projectPath: string, projectName?: string) => {
     if (!projectPath) throw new Error(t("ide_view.choose_folder"));

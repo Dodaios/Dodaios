@@ -49,6 +49,7 @@ import { cn } from "@/lib/utils";
 import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 import { resumeOpeningChats } from "@/store/agentChatPeers";
+import { takeBootstrap } from "@/lib/bootSnapshot";
 
 /*
  * Lazy shell chrome & overlays — kept out of the startup entry chunk so
@@ -157,7 +158,8 @@ export default function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/ui/bootstrap", {
+        // Usually already on its way since main.tsx loaded (lib/bootSnapshot.ts).
+        const res = (await takeBootstrap()) ?? await fetch("/api/ui/bootstrap", {
           cache: "no-store",
           credentials: "same-origin",
         });

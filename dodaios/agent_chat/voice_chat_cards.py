@@ -370,7 +370,7 @@ async def _emit_standalone_draft_card(
     session = svc.store.get_session(chat_id)
     turn_id = f"{VOICE_DRAFT_TURN_PREFIX}{uuid4().hex[:12]}"
     draft_id = uuid4().hex
-    existing_events = svc.store.list_events(chat_id, tail=200)
+    existing_events = await asyncio.to_thread(svc.store.list_events, chat_id, tail=200)
     for prior_id in draft_mod.open_draft_ids(existing_events):
         await svc._emit(  # noqa: SLF001 — internal service emitter for call cards
             chat_id,

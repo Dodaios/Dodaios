@@ -41,6 +41,8 @@ import { useAgentChatStore } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { PANE_ACTIVITY_EVENT } from "@/store/workspacePanes";
+import { VIEW_INVALIDATED_EVENT } from "@/lib/socketAwarePoll";
+import { dropBootSnapshot } from "@/lib/bootSnapshot";
 import { WSEventEnvelope, WSWelcome } from "@/schema/ws";
 import {
   useI18nStore,
@@ -195,6 +197,9 @@ export function useWebSocket(): void {
         }
 
         if (frame.type !== "event") return;
+        // The backend has news: a read made from here on must not be answered
+        // from the first-screen snapshot, which may predate it.
+        dropBootSnapshot();
 
         // Old dictation frames may omit the stamp. Keep all other envelope
         // validation, including rejecting malformed timestamps.
@@ -662,6 +667,15 @@ export function useWebSocket(): void {
           // badge keeping up with the pane.
           window.dispatchEvent(
             new CustomEvent(PANE_ACTIVITY_EVENT, { detail: env.payload }),
+          );
+        }
+
+        if (env.event_name === "UiViewInvalidated") {
+          // A view's data changed on the backend (ADR-0049, item 7). Views
+          // that poll slowly while this socket is live read once on it; the
+          // notice carries only a topic, never the state.
+          window.dispatchEvent(
+            new CustomEvent(VIEW_INVALIDATED_EVENT, { detail: env.payload }),
           );
         }
 

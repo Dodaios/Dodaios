@@ -6,6 +6,9 @@ seconds) and the whole of ``server.start``; until then each pane was told
 "not ready". The same held for missions, sessions and tasks, which
 ``server.start`` brings up: they come before the gate too. What is heavy on
 the processor and shows nothing (the ambient loops, the brain) still waits.
+
+Once the gate opens, the brain is handed in at once: it does not wait for the
+ambient loops, which queue behind route imports, scans and file-index walks.
 """
 
 from __future__ import annotations
@@ -19,7 +22,9 @@ import pytest
 from dodaios.ui import desktop_boot
 
 
-def _boot(order: list[str], *, wake_loaded: bool) -> desktop_boot.BackendBoot:
+def _boot(
+    order: list[str], *, wake_loaded: bool, ambient_s: float = 0.0
+) -> desktop_boot.BackendBoot:
     wake = asyncio.Event()
     if wake_loaded:
         wake.set()
@@ -34,7 +39,13 @@ def _boot(order: list[str], *, wake_loaded: bool) -> desktop_boot.BackendBoot:
             assert ambient_loops_in_background, "the window's stores waited for the ambient loops"
             order.append("server.start")
 
+        async def wait_ambient_subscribers(self) -> None:
+            order.append("subscribers")
+
         async def wait_ambient_loops(self) -> None:
+            # The real loops are five boot-queue items that each rejoin the
+            # queue behind whatever else waits there: they take a while.
+            await asyncio.sleep(ambient_s)
             order.append("ambient_loops")
 
     async def _idle() -> None:
@@ -83,7 +94,7 @@ def test_the_window_is_served_before_the_wake_gate_and_the_heavy_work_after_it(
     served = ["prepare_app", "set_app", "restore", "server.start", "turn_reattach"]
 
     async def run() -> None:
-        boot = _boot(order, wake_loaded=False)
+        boot = _boot(order, wake_loaded=False, ambient_s=0.3)
         task: asyncio.Task[Any] = asyncio.create_task(boot.heavy_backend())
         for _ in range(200):
             if order == served:
@@ -100,7 +111,9 @@ def test_the_window_is_served_before_the_wake_gate_and_the_heavy_work_after_it(
             await asyncio.sleep(0)
 
     asyncio.run(run())
-    assert order == [*served, "ambient_loops", "brain"]
+    # The brain was built while the ambient loops were still coming up, but
+    # only once learning, notify and triggers listened to the bus.
+    assert order == [*served, "subscribers", "brain", "ambient_loops"]
 
 
 def test_a_restore_that_cannot_be_scheduled_does_not_stop_the_backend(
@@ -115,4 +128,4 @@ def test_a_restore_that_cannot_be_scheduled_does_not_stop_the_backend(
         await _boot(order, wake_loaded=True).heavy_backend()
 
     asyncio.run(run())
-    assert order[:5] == ["prepare_app", "set_app", "server.start", "turn_reattach", "ambient_loops"]
+    assert order[:5] == ["prepare_app", "set_app", "server.start", "turn_reattach", "subscribers"]

@@ -9066,7 +9066,14 @@
         "event_limit": "{time} · {tool}: {from} hit its limit, work continued on {to}",
         "event_threshold": "{time} · {tool}: {from} nearly used up, work moved to {to}",
         "event_no_seat": "{time} · {tool}: {from} is used up and no other subscription has budget left",
-        "event_refilled": "{time} · {tool}: {from} refilled, interrupted work continued"
+        "event_refilled": "{time} · {tool}: {from} refilled, interrupted work continued",
+        "provider_failover": "Switch providers at a limit",
+        "provider_failover_tip": "When a coding thread reaches a provider reserve threshold or usage limit, hand over context automatically to another signed-in subscription provider.",
+        "provider_threshold": "Reserve threshold for {provider}",
+        "return_policy": "After quota resets",
+        "return_stay": "Stay on fallback",
+        "return_on_reset": "Return to original",
+        "provider_event": "{time} · Handed over {from} → {to}"
       }
     },
     "git": {
@@ -11258,7 +11265,9 @@
       "restart": "Dodaios was updated, but this window still talks to the previous version. Restart Dodaios to use Continue in Cloud.",
       "restart_now": "Restart Dodaios",
       "restart_blocked": "A running mission would stop. Restart Dodaios when it is finished.",
-      "restart_failed": "Dodaios could not restart itself. Close and open it again."
+      "restart_failed": "Dodaios could not restart itself. Close and open it again.",
+      "new_files": "Include new files that are not committed yet",
+      "leave_new": "Leave new files here and review again"
     },
     "toolbar": {
       "review": "Commit changes",

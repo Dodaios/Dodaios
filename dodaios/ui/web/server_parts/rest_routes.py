@@ -10,9 +10,9 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import Response
 from loguru import logger
 from pydantic import BaseModel
@@ -370,6 +370,37 @@ class RestRoutesMixin(_HostBase):
             """Consolidated first-paint payload for the desktop shell."""
             response.headers["Cache-Control"] = "no-store, max-age=0"
             return await _build_ui_bootstrap(request, self, cfg, _instance_name())
+
+        @app.get("/api/ui/first-screen", response_model=None)
+        async def ui_first_screen(
+            request: Request,
+            response: Response,
+            read: Annotated[list[str] | None, Query()] = None,
+        ) -> dict[str, Any]:
+            """The named first-screen reads in one answer (ADR-0049, item 8).
+
+            Sent beside ``/api/ui/bootstrap``, never instead of it, so the
+            shell's first paint does not wait for the slowest part. See
+            ``dodaios/ui/web/first_screen_snapshot.py``.
+            """
+            from dodaios.ui.web.first_screen_snapshot import build_snapshot
+
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+            return await build_snapshot(request, read or [])
+
+        @app.get("/api/ui/first-screen/part", response_model=None)
+        async def ui_first_screen_part(request: Request, read: str = "") -> Response:
+            """A part that was still running when ``/api/ui/first-screen`` answered."""
+            from dodaios.ui.web.first_screen_snapshot import join_part
+
+            found, answer = await join_part(request, read)
+            if not found:
+                return Response(status_code=404, headers={"Cache-Control": "no-store"})
+            return Response(
+                content=json.dumps(answer),
+                media_type="application/json",
+                headers={"Cache-Control": "no-store"},
+            )
 
         @app.get("/api/config", response_model=None)
         async def get_config(request: Request) -> Response:

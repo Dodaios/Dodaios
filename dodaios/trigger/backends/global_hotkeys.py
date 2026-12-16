@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import sys
 import threading
 import time
 
@@ -153,20 +154,183 @@ class _PacedTime:
         return getattr(self._real, name)
 
 
-def _pace_checker_poll(gh) -> None:
-    """Slow the library's checker loop to :data:`HOTKEY_POLL_S` — idempotent.
+def _checker_module(checker):
+    """The module holding the library's checker loop globals (``time`` etc.).
 
-    The loop lives in ``global_hotkeys.hotkey_checker`` and reads ``time`` as a
-    module global, so swapping that one name is the whole change. A library
-    build without that module (or without a ``time`` global) is left alone.
+    ``global_hotkeys.hotkey_checker`` is the INSTANCE once the package is
+    imported (``__init__`` rebinds the name), so the module comes from
+    ``sys.modules`` via the instance's class.
+    """
+    if hasattr(checker, "time"):
+        return checker
+    return sys.modules.get(getattr(type(checker), "__module__", ""))
+
+
+def _pace_checker_poll(gh) -> None:
+    """Slow the library's own checker loop to :data:`HOTKEY_POLL_S` — idempotent.
+
+    Only the fallback path uses this; the fast loop below paces itself. A
+    library build without that module (or without a ``time`` global) is left
+    alone.
     """
     checker = getattr(gh, "hotkey_checker", None)
     if checker is None:
         return
-    current = getattr(checker, "time", None)
+    target = _checker_module(checker)
+    current = getattr(target, "time", None)
     if current is None or isinstance(current, _PacedTime):
         return
-    checker.time = _PacedTime(current)
+    target.time = _PacedTime(current)
+
+
+_FAST_LOOP_NAMES = (
+    "_to_virtualkey",
+    "full_modifier_list",
+    "vk_non_modifier_codes",
+    "win32api",
+    "win32con",
+)
+_CHECKER_METHODS = (
+    "_are_all_keys_pressed_in_chord",
+    "_are_any_keys_pressed_in_chord",
+    "_are_all_keys_not_pressed_in_chord",
+    "_find_index_of_first_item_not_matching_in_list",
+)
+
+
+def _build_stage_plan(mod, stage) -> tuple[list, list, list, set[int]]:
+    """Per-chord data the matcher recomputed on every tick: the virtual-key
+    chord, the keys/modifiers it must NOT see, and the keys to sample."""
+    chord = [mod._to_virtualkey(k) if k != "window" else "window" for k in stage]
+    non_allowed_keys = [k for k in mod.vk_non_modifier_codes if k not in chord]
+    non_allowed_modifiers = []
+    lwin = mod._to_virtualkey("left_window")
+    rwin = mod._to_virtualkey("right_window")
+    for key in mod.full_modifier_list:
+        if key in chord:
+            continue
+        if key == "window" and (lwin in chord or rwin in chord):
+            continue
+        if key == lwin and "window" in chord:
+            continue
+        if key == rwin and "window" in chord:
+            continue
+        non_allowed_modifiers.append(key)
+    sampled: set[int] = set()
+    for key in chord:
+        if key == "window":
+            sampled.update((mod.win32con.VK_LWIN, mod.win32con.VK_RWIN))
+        else:
+            sampled.add(int(key))
+    return chord, non_allowed_keys, non_allowed_modifiers, sampled
+
+
+def _fast_checker_run(checker, mod) -> None:
+    """The library's ``HotkeyChecker.run`` with the idle tick made cheap.
+
+    Same matcher (press/release edges, modifier exclusion, hold and partial
+    release semantics), two differences: the chords are resolved ONCE when the
+    loop starts (every registry write restarts the loop, so that is exactly
+    when they change), and a tick where no binding is mid-chord and no chord
+    key is down returns after one ``GetAsyncKeyState`` per distinct chord key.
+    """
+    state = checker.state
+    plan = []
+    sampled: set[int] = set()
+    for hotkey_id in list(checker.hotkeys):
+        hotkey = checker.hotkeys[hotkey_id]
+        actions = checker.hotkey_actions[hotkey_id]
+        stages = [_build_stage_plan(mod, stage) for stage in hotkey]
+        for stage_plan in stages:
+            sampled |= stage_plan[3]
+        plan.append((hotkey, actions, stages))
+    sampled_keys = tuple(sorted(sampled))
+    async_state = mod.win32api.GetAsyncKeyState
+
+    while state.active:
+        time.sleep(HOTKEY_POLL_S)
+        if not state.active or not threading.main_thread().is_alive():
+            break
+        if not any(any(actions[2]) for _, actions, _ in plan) and not any(
+            async_state(key) < 0 for key in sampled_keys
+        ):
+            continue
+        for hotkey, actions, stages in plan:
+            _match_binding(checker, hotkey, actions, stages)
+
+
+def _match_binding(checker, hotkey, actions, stages) -> None:
+    """One binding's slice of the library's tick (verbatim semantics)."""
+    (
+        press_callback,
+        release_callback,
+        binding_press_state,
+        actuate_on_partial_release,
+        press_callback_params,
+        release_callback_params,
+    ) = actions
+    stage_id = checker._find_index_of_first_item_not_matching_in_list(binding_press_state, 2)
+    if stage_id is None:
+        raise RuntimeError("binding_press_state was not reset after completion!")
+    key_state = binding_press_state[stage_id]
+    chord, non_allowed_keys, non_allowed_modifiers, _ = stages[stage_id]
+
+    if stage_id > 0 and checker._are_any_keys_pressed_in_chord(non_allowed_keys):
+        _reset_state(binding_press_state)
+        return
+    pressed = checker._are_all_keys_pressed_in_chord(chord)
+    fully_not_pressed = checker._are_all_keys_not_pressed_in_chord(chord)
+    if pressed:
+        pressed = checker._are_all_keys_not_pressed_in_chord(non_allowed_modifiers)
+    is_last = stage_id == len(hotkey) - 1
+    if pressed:
+        binding_press_state[stage_id] = 1
+        if key_state != 1 and is_last and press_callback is not None:
+            if press_callback_params is not None:
+                press_callback(press_callback_params)
+            else:
+                press_callback()
+    elif key_state == 1:
+        if is_last:
+            if fully_not_pressed or actuate_on_partial_release:
+                _reset_state(binding_press_state)
+                if release_callback is not None:
+                    if release_callback_params is not None:
+                        release_callback(release_callback_params)
+                    else:
+                        release_callback()
+        else:
+            binding_press_state[stage_id] = 2
+
+
+def _reset_state(binding_press_state: list) -> None:
+    for i in range(len(binding_press_state)):
+        binding_press_state[i] = 0
+
+
+def _install_fast_loop(gh) -> bool:
+    """Point the shared checker's ``run`` at :func:`_fast_checker_run`.
+
+    Returns ``False`` (after a logged warning) when the installed package no
+    longer has the internals the loop leans on, so the caller keeps the
+    package's own loop.
+    """
+    checker = getattr(gh, "hotkey_checker", None)
+    if checker is None:
+        return False
+    mod = _checker_module(checker)
+    missing = [n for n in _FAST_LOOP_NAMES if not hasattr(mod, n)]
+    missing += [n for n in _CHECKER_METHODS if not hasattr(checker, n)]
+    missing += [n for n in ("hotkeys", "hotkey_actions", "state") if not hasattr(checker, n)]
+    if missing:
+        log.warning(
+            "global_hotkeys internals changed (missing %s) — keeping the "
+            "package's own checker loop, which costs more CPU while idle.",
+            ", ".join(missing),
+        )
+        return False
+    checker.run = lambda: _fast_checker_run(checker, mod)
+    return True
 
 
 def _start_checker_once(gh) -> None:
@@ -178,7 +342,8 @@ def _start_checker_once(gh) -> None:
     global _CHECKER_REFCOUNT
     with _CHECKER_LOCK:
         if _CHECKER_REFCOUNT == 0:
-            _pace_checker_poll(gh)
+            if not _install_fast_loop(gh):
+                _pace_checker_poll(gh)
             gh.start_checking_hotkeys()
         _CHECKER_REFCOUNT += 1
 

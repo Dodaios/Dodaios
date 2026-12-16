@@ -630,6 +630,39 @@ class ModelFallbackRequest(BaseModel):
     )
 
 
+class ProviderFailoverRequest(BaseModel):
+    """Cross-provider automatic failover settings for Agentic IDE coding threads."""
+
+    enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Automatically switch between signed-in subscription providers via context handover."
+        ),
+    )
+    order: list[str] | None = Field(
+        default=None,
+        description="Preferred failover order of platforms or runners.",
+    )
+    thresholds: dict[str, float] | None = Field(
+        default=None,
+        description="Per-platform usage thresholds in percent (50-100).",
+    )
+    weekly_thresholds: dict[str, float] | None = Field(
+        default=None,
+        description="Optional per-platform 7-day weekly usage thresholds in percent (50-100).",
+    )
+    return_policy: str | None = Field(
+        default=None,
+        description="Either 'stay' or 'return_on_reset'.",
+    )
+    wait_if_reset_under_s: int | None = Field(
+        default=None,
+        ge=0,
+        le=1800,
+        description="Wait natively if quota resets within this many seconds (0 disables).",
+    )
+
+
 class AutoSwitchRequest(BaseModel):
     """When running work moves off a subscription that is running out."""
 
@@ -3570,6 +3603,47 @@ async def set_model_fallback(req: ModelFallbackRequest) -> dict:
 
     await asyncio.to_thread(config_writer.set_agentic_ide_model_fallback, req.enabled)
     return await asyncio.to_thread(_model_fallback_status)
+
+
+def _provider_failover_status() -> dict:
+    from dodaios.agent_chat import provider_failover
+
+    return {"ok": True, **provider_failover.status()}
+
+
+@router.get(
+    "/accounts/provider-failover",
+    summary="Automatic cross-provider failover for coding threads",
+)
+async def get_provider_failover() -> dict:
+    """Per-provider thresholds, routing preview, and recent cross-provider failovers."""
+    return await asyncio.to_thread(_provider_failover_status)
+
+
+@router.put(
+    "/accounts/provider-failover",
+    summary="Update automatic cross-provider failover settings",
+)
+async def set_provider_failover(req: ProviderFailoverRequest) -> dict:
+    """Persist ``[agentic_ide] provider_failover*`` settings and return updated state."""
+    from dodaios.core import config_writer
+
+    if req.return_policy is not None and req.return_policy not in {"stay", "return_on_reset"}:
+        raise HTTPException(
+            status_code=422,
+            detail="return_policy must be 'stay' or 'return_on_reset'.",
+        )
+    await asyncio.to_thread(
+        lambda: config_writer.set_agentic_ide_provider_failover(
+            enabled=req.enabled,
+            order=req.order,
+            thresholds=req.thresholds,
+            weekly_thresholds=req.weekly_thresholds,
+            return_policy=req.return_policy,
+            wait_if_reset_under_s=req.wait_if_reset_under_s,
+        )
+    )
+    return await asyncio.to_thread(_provider_failover_status)
 
 
 @router.post(

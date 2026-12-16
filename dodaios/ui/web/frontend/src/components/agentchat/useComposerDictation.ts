@@ -49,7 +49,7 @@ export function sendDictate(mode: "start" | "stop" | "cancel"): boolean {
   return !!client && client.send({ type: "command", action: "stt_dictate", payload: { mode } }) !== false;
 }
 
-export function useComposerDictation(setValue: Setter, onSend?: () => void, field?: DictationField) {
+export function useComposerDictation(setValue: Setter, onSend?: () => void, field?: DictationField, ownedOnly = false) {
   const id = useId();
   const dictating = useEventStore(
     (s) => s.dictationOwner === id && s.dictationPhase === "recording",
@@ -112,7 +112,7 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void, fiel
     if (resultSeq === lastResultSeqRef.current) return;
     lastResultSeqRef.current = resultSeq;
     const result = useEventStore.getState().dictationResult;
-    if (result.owner !== null && result.owner !== id) return; // another composer's dictation
+    if (result.owner !== id && (ownedOnly || result.owner !== null)) return; // another composer's dictation
 
     landedRef.current = false;
     holdsTextRef.current = false;
@@ -161,7 +161,7 @@ export function useComposerDictation(setValue: Setter, onSend?: () => void, fiel
       text: result.owner === id ? result.text : "",
       send: !queued ? null : result.outcome === "text" ? "landed" : "holds_text",
     });
-  }, [resultSeq, id]);
+  }, [resultSeq, id, ownedOnly]);
 
   useEffect(() => {
     if (settle === null) return;

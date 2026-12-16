@@ -813,6 +813,7 @@ export function ThreadComposer({
     {tray}
     <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
+    <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
     <div className="relative rounded-[20px]">
       <div ref={cardRef} data-thread-mention-drop=""
         onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
@@ -827,8 +828,6 @@ export function ThreadComposer({
           carrying && mentionDrag && "bg-accent/[0.05] ring-accent/50",
         )}>
       <ApprovalPanel timeline={timeline} />
-      {/* Keyed by thread: a half-typed answer or an old error never carries over to another thread's card. */}
-      <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
       {browserAnnotations.length > 0 && <ComposerBrowserAnnotationsStrip
         bundles={browserAnnotations}

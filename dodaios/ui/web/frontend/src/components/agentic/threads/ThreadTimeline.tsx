@@ -9,7 +9,7 @@ import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown"
 import { PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
-import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener, ChatPathPrefetch } from "@/components/agentchat/chatPaths";
 import { pictureUrls } from "./threadPictures";
 export { pictureUrls } from "./threadPictures";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
@@ -38,8 +38,9 @@ import { CurrentSubagents, SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
-import { collectThreadChanges } from "./chatFileDiff";
-import { openThreadChatPath, resolveThreadChatDrag } from "./chatPathDrag";
+import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
+import { useSideFileWarmup } from "./useSideFileWarmup";
+import { openThreadChatPath, prefetchThreadChatPath, resolveThreadChatDrag, threadStepSideFile } from "./chatPathDrag";
 import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
@@ -342,13 +343,19 @@ function StepRow({ icon, words, trailing, live = false, title, ariaLabel, testId
  * underlined. A file the step names opens in the side panel on a click; the
  * rest of the line still opens the step.
  */
-function Target({ text, file = false, onOpen }: { text: string; file?: boolean; onOpen?: () => void }) {
+function Target({ text, file = false, onOpen, onIntent }: {
+  text: string; file?: boolean; onOpen?: () => void;
+  /** Start reading what `onOpen` shows: on hover, or at once on a press. */
+  onIntent?: (opening: boolean) => void;
+}) {
   const t = useT();
   const look = cn("text-foreground-secondary", file && "underline decoration-muted-foreground/50 decoration-1 underline-offset-[3px]");
   if (!onOpen) return <span className={look}>{text}</span>;
   // Inside the step's own button, where a nested button is not allowed: the
   // keyboard reaches the same file through the opened step's path button.
   return <span title={t("thread_turn.open_beside")} data-testid="thread-file-target"
+    onPointerEnter={onIntent ? () => onIntent(false) : undefined}
+    onPointerDown={onIntent ? (event) => { if (event.button === 0) onIntent(true); } : undefined}
     onClick={(event) => { event.stopPropagation(); event.preventDefault(); onOpen(); }}
     className={cn(look, "cursor-pointer hover:text-foreground hover:decoration-foreground/60")}>{text}</span>;
 }
@@ -376,13 +383,13 @@ export function callFilePath(call: Call): string {
 }
 
 /** A call's words with what it acted on lifted out: "Read " + "src/app.ts". */
-function callLine(call: Call, t: (key: string) => string, onOpenFile?: () => void): ReactNode {
+function callLine(call: Call, t: (key: string) => string, onOpenFile?: () => void, onIntentFile?: (opening: boolean) => void): ReactNode {
   if (call.kind === "command") return <>{t("thread_turn.ran")} <Target text={call.text} /></>;
   const target = call.target ?? "";
   const at = target ? call.text.indexOf(target) : -1;
   if (at >= 0) {
     const file = call.kind === "read" || call.kind === "edit" || call.kind === "write" || call.kind === "list" || (call.kind === "skill" && Boolean(onOpenFile));
-    return <>{call.text.slice(0, at)}<Target text={target} file={file} onOpen={file ? onOpenFile : undefined} />{call.text.slice(at + target.length)}</>;
+    return <>{call.text.slice(0, at)}<Target text={target} file={file} onOpen={file ? onOpenFile : undefined} onIntent={file ? onIntentFile : undefined} />{call.text.slice(at + target.length)}</>;
   }
   const detail = call.detail || call.result;
   return detail ? <>{call.text} <Target text={detail} /></> : call.text;
@@ -415,27 +422,13 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
   // A step that brought pictures back shows them small at its end, so the reader finds it.
   const pictures = pictureUrls(media.get(call.block.callId) ?? []);
   const filePath = callFilePath(call);
-  const openFile = filePath ? () => {
-    const block = call.block;
-    const diff = block.isError ? null : toolDiff(block.name, block.input, block.output);
-    const isEdit = (call.kind === "edit" || call.kind === "write") && !block.isError;
-    if (!diff?.length && isEdit) {
-      const commits = getThreadItems ? collectThreadChanges(getThreadItems()).commits : [];
-      useSideFileStore.getState().show({
-        path: filePath,
-        folder,
-        diff: null,
-        lookupGitDiff: true,
-        ...(commits.length ? { commits } : {}),
-        ...(block.startedMs > 0 ? { sinceMs: block.startedMs } : {}),
-      });
-      return;
-    }
-    useSideFileStore.getState().show({ path: filePath, folder, diff: diff?.length ? diff : null });
-  } : undefined;
+  // The click and its hover read the same file with the same change, so the hover fills the click's cache.
+  const stepFile = () => threadStepSideFile(call.block, call.kind, filePath, folder, getThreadItems?.() ?? null);
+  const openFile = filePath ? () => useSideFileStore.getState().show(stepFile()) : undefined;
+  const intendFile = filePath ? (opening: boolean) => prefetchBesideFile(stepFile(), { opening }) : undefined;
   return <StepRow
     icon={stepIcon(item)}
-    words={callLine(call, t, openFile)}
+    words={callLine(call, t, openFile, intendFile)}
     // The agent's own words for a command stay one hover away.
     title={callPurpose(call) || undefined}
     live={call.status === "running"}
@@ -868,7 +861,13 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       resolveThreadChatDrag(path, folder, folders, turnRef.current, getThreadItems?.() ?? null),
     [folder, getThreadItems],
   );
+  const prefetchTurnPath = useCallback(
+    (path: string, opening: boolean, folders?: string[]) =>
+      prefetchThreadChatPath(path, folder, folders, turnRef.current, getThreadItems?.() ?? null, opening),
+    [folder, getThreadItems],
+  );
   const turnOpener = parentOpener ? openTurnPath : null;
+  const turnPrefetch = parentOpener ? prefetchTurnPath : null;
   const turnDrag = parentOpener ? resolveTurnDrag : null;
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
@@ -984,7 +983,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
         : !hasAnswer ? timed("no_answer") : "";
-    return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
+    return <ChatPathOpener.Provider value={turnOpener}><ChatPathPrefetch.Provider value={turnPrefetch}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {images.strip}
       {textRows.map(renderRow)}
@@ -1005,7 +1004,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           )}
         </div>
       </>}
-    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>;
+    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
   }
   const extraNodes = extraRows.map((extra) => <div key={`extra:${extra.key}`} className="min-w-0">{extra.node}</div>);
   // A running turn's streaming answer is its tail; extra steps go above it.
@@ -1014,7 +1013,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <ChatPathOpener.Provider value={turnOpener}><ChatPathPrefetch.Provider value={turnPrefetch}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1064,7 +1063,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           )}
         </div>
       </>}
-  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>;
+  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
 });
 
 function ErrorLine({ text }: { text: string }) {
@@ -1231,10 +1230,16 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
       resolveThreadChatDrag(path, folder, folders, null, itemsRef.current),
     [folder],
   );
+  const prefetchPath = useCallback(
+    (path: string, opening: boolean, folders?: string[]) =>
+      prefetchThreadChatPath(path, folder, folders, null, itemsRef.current, opening),
+    [folder],
+  );
 
+  useSideFileWarmup(scroller, shown.length);
   const scrollNewestLabel = t("ide_threads.scroll_newest");
 
-  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathPrefetch.Provider value={prefetchPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={handleScroll}
       // Positioned, so every absolute piece inside (a screen-reader-only
@@ -1267,5 +1272,5 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-float transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
       <ArrowDown aria-hidden className="h-4 w-4" />
     </button>}
-  </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
+  </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });

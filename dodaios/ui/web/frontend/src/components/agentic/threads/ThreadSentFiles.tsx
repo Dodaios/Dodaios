@@ -1,4 +1,4 @@
-import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
+import { ChatThumbnail, prefetchViewerImage } from "@/components/agentchat/ChatThumbnail";
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { FileText, Image as ImageIcon } from "lucide-react";
@@ -52,6 +52,8 @@ function SentPicture({
           type="button"
           aria-label={fill(t("chat_media.expand"), { file: name })}
           data-testid="thread-sent-picture"
+          onPointerEnter={() => prefetchViewerImage(displaySrc)}
+          onFocus={() => prefetchViewerImage(displaySrc)}
           className="block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChatThumbnail

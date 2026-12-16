@@ -518,9 +518,12 @@ class JarvisBarOverlay:
     def show(self, mode: str = "listen") -> None:
         if mode not in renderer.MODES:
             return
-        self._shortcut = None
+        if (resolved := shortcut_feedback.resolve_show(self, mode)) is None:
+            return
+        mode = resolved
         self._timeline().note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
+        self._shortcut = None
         if self._root is None:
             return
         # A reveal is the moment the user is looking: if the Tk thread has

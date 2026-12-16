@@ -34,6 +34,39 @@ export interface SideFile {
   preferGitDiff?: boolean;
 }
 
+/** What a thread knows about a named file's changes when it opens it beside the conversation. */
+export interface BesideDiffContext {
+  diff?: DiffFile[] | null;
+  commits?: string[];
+  sinceMs?: number;
+  preferGitDiff?: boolean;
+}
+
+/**
+ * The side file a path named in a chat answer opens. A click and its hover
+ * prefetch both build it here, so the prefetch fills exactly the cache
+ * entries the File tab reads on the click.
+ */
+export function chatSideFile(
+  path: string,
+  folder: string,
+  line?: number,
+  folders?: string[],
+  context?: BesideDiffContext,
+): SideFile {
+  return {
+    path,
+    folder,
+    diff: context?.diff?.length ? context.diff : null,
+    fromChat: true,
+    line,
+    folders,
+    ...(context?.commits?.length ? { commits: context.commits } : {}),
+    ...(context?.sinceMs ? { sinceMs: context.sinceMs } : {}),
+    ...(context?.preferGitDiff ? { preferGitDiff: true } : {}),
+  };
+}
+
 interface SideFileState {
   file: SideFile | null;
   /** Counts the clicks, so a second click on the same file reads it again. */

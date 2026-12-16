@@ -15,12 +15,10 @@ output follows the one language resolver, never a hard-coded language.
 If `git config --bool dodaios.localOnly` returns `true`, work and land **locally**
 until GitHub is restored. Otherwise use the normal landing flow below.
 - Never call `gh`, never run `git fetch origin`, and never run `git push`.
-- Still keep the shared checkout on `main`; create your worktree from local `main`:
-  `git worktree add -b <agent>/<topic> <path> main`.
-- Land finished work locally with `python scripts/agent_land.py` (rebases onto local
-  `main`, runs static gates and tests, and fast-forwards local `main`).
-- `python scripts/agent_done_gate.py` reports HOLD until GitHub verification.
-- When GitHub is unflagged, run `git config --local --unset dodaios.localOnly` to resume.
+- Worktree from local `main` (`git worktree add -b <agent>/<topic> <path> main`); land
+  with `python scripts/agent_land.py` (rebase, gates, tests, fast-forward local `main`).
+- The done gate reports HOLD until GitHub verifies; resume with
+  `git config --local --unset dodaios.localOnly` once GitHub is back.
 
 ## Commands
 
@@ -62,6 +60,13 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   and reads stdout as UTF-8 (Windows defaults to cp1252).
 - **No new work on the boot critical path.** Nothing initializes there; heavy engines
   load lazily. Never share a native inference engine between callers.
+- **The serving process stays responsive (ADR-0049, the default architecture).**
+  Work scales with change, never with agent count: read by offset or behind a size/mtime
+  gate, push over `/ws` instead of polling, batch per-row requests, start-up work goes
+  through `core/boot_queue.py`, nothing blocks the loop. Keep `tests/unit/perf/` and
+  `scripts/bench/responsiveness.py` green; checklist in docs/performance.md.
+- **Lean changes, no slop.** Smallest diff that fixes the cause; reuse before adding; no
+  speculative layers, dead code or comments restating code. Measure before "faster".
 - **Never swallow an exception** without logging, re-raising or saying why silence is
   right. Never add a config field nothing reads. Both are gated.
 - **Secrets only through `get_secret`.** Never in code, config or a commit; voice and
@@ -94,24 +99,20 @@ to record evidence and release your slot. See docs/dev-preview.md. Never use
 the person's app or acceptance controls. Report concrete blockers.
 
 ## Landing
-`python scripts/agent_land.py` updates from origin/main, checks the worktree and
-pushes a draft. CI starts before approval. Diagnose and fix failures. Push
-corrections to the same PR and repeat the walkthrough for each new head.
-Use `--resume` after verification. Send the **personal test link** printed
-by the done gate, agent name, PR, short commit and test steps in your reply.
-Check local feedback with `python scripts/dev_preview.py <PR> --status`.
-A clear user instruction in chat to merge this PR counts as approval. Use
-`--approve` without requiring a personal test click. Feature reviews is optional.
-A fix request alone is not consent. After approval, fix failures on the same PR
-with `--repair "reason"` and `--resume`. Recheck every head. Never weaken tests.
-If behavior, scope, contracts, permissions or data handling change materially,
-use `--new-review` and get fresh consent. See docs/ci-pipeline.md. No skip flags.
+`python scripts/agent_land.py` updates from origin/main, checks the worktree and pushes
+a draft. CI starts before approval. Diagnose and fix failures. Push corrections to the
+same PR and repeat the walkthrough for each new head. Use `--resume` after verification.
+Send the **personal test link** printed by the done gate, agent name, PR, short commit
+and test steps in your reply. Check local feedback with `python scripts/dev_preview.py
+<PR> --status`. A clear user instruction in chat to merge this PR counts as approval. Use
+`--approve` without requiring a personal test click. Feature reviews is optional. A fix
+request alone is not consent. After approval, fix failures on the same PR with `--repair
+"reason"` and `--resume`. Recheck every head. Never weaken tests. If behavior, scope,
+contracts, permissions or data handling change materially, use `--new-review` and get
+fresh consent. See docs/ci-pipeline.md. No skip flags.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
-
-A pull request that fixes an issue says `Fixes #<n>` in its body, so the merge closes
-the issue; one that only touches it says `Refs #<n>`. The done gate checks both
-(docs/agent-done-gate.md, "Issues").
+A PR that fixes an issue says `Fixes #<n>`, one that touches it `Refs #<n>` (gate-checked).
 
 ## Ending a turn
 

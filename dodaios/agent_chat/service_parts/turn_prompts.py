@@ -21,6 +21,16 @@ else:
     _HostBase = object
 
 
+#: What :func:`turn_prompts.open_plan` and :func:`turn_prompts.turn_reply` read
+#: of one turn; the ``turn_started`` events that close a plan come on their own.
+_PLAN_KINDS: Final[tuple[str, ...]] = (
+    "plan_ready",
+    "plan_resolved",
+    "assistant_text",
+    "turn_finished",
+)
+
+
 class TurnPromptsMixin(_HostBase):
     """End-of-turn question and plan cards."""
 
@@ -38,6 +48,20 @@ class TurnPromptsMixin(_HostBase):
             self._prompt_lock = lock
         return lock
 
+    async def _open_ask_events(self, session_id: str, question_id: str) -> list[dict[str, Any]]:
+        """Only what :func:`turn_prompts.open_ask` folds, read off the event loop.
+
+        The card's own events, and every ``turn_started`` that may close it.
+        """
+        return await asyncio.to_thread(
+            self.store.list_events_matching,
+            session_id,
+            ("question_required", "question_resolved", "question_progress"),
+            field="question_id",
+            value=question_id,
+            every=("turn_started",),
+        )
+
     async def _open_turn_prompts(self, session_id: str, turn_id: str, runner: str) -> None:
         """After a coding agent's turn: its question card, else its plan card.
 
@@ -45,7 +69,9 @@ class TurnPromptsMixin(_HostBase):
         card; a finished turn while the session is still in plan mode opens a
         plan card. Nothing waits on either — the answer is the next message.
         """
-        events = self.store.list_events(session_id, tail=self._TURN_PROMPT_TAIL)
+        events = await asyncio.to_thread(
+            self.store.list_events, session_id, tail=self._TURN_PROMPT_TAIL
+        )
         status, text = _s.turn_prompts.turn_reply(events, turn_id)
         if status != "done":
             return
@@ -98,7 +124,9 @@ class TurnPromptsMixin(_HostBase):
         answers to the agent as the next message.
         """
         async with self._turn_prompt_lock():
-            card = _s.turn_prompts.open_ask(self.store.list_events(session_id), question_id)
+            card = _s.turn_prompts.open_ask(
+                await self._open_ask_events(session_id, question_id), question_id
+            )
             if card is None:
                 return False
             try:
@@ -134,7 +162,9 @@ class TurnPromptsMixin(_HostBase):
         agent decides on); the card sends once its last question is settled.
         """
         async with self._turn_prompt_lock():
-            card = _s.turn_prompts.open_ask(self.store.list_events(session_id), question_id)
+            card = _s.turn_prompts.open_ask(
+                await self._open_ask_events(session_id, question_id), question_id
+            )
             if card is None:
                 return False
             if index is None:
@@ -163,7 +193,9 @@ class TurnPromptsMixin(_HostBase):
         """The person's reviewed answers to a whole end-of-turn card, sent as
         the next message. Same contract as :meth:`submit_questions`."""
         async with self._turn_prompt_lock():
-            card = _s.turn_prompts.open_ask(self.store.list_events(session_id), question_id)
+            card = _s.turn_prompts.open_ask(
+                await self._open_ask_events(session_id, question_id), question_id
+            )
             if card is None:
                 return False
             if len(answers) != len(card.specs):
@@ -281,7 +313,14 @@ class TurnPromptsMixin(_HostBase):
         if decision not in _s.turn_prompts.PLAN_DECISIONS:
             raise ValueError(f"decision must be one of {_s.turn_prompts.PLAN_DECISIONS}")
         async with self._turn_prompt_lock():
-            events = self.store.list_events(session_id)
+            events = await asyncio.to_thread(
+                self.store.list_events_matching,
+                session_id,
+                _PLAN_KINDS,
+                field="turn_id",
+                value=turn_id,
+                every=("turn_started",),
+            )
             card = _s.turn_prompts.open_plan(events, turn_id)
             if card is None:
                 return False

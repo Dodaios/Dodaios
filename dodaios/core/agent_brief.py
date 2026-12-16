@@ -59,9 +59,16 @@ REAL_LIMITS: Final[str] = (
 
 #: Name the thing by its term in the person's field of work, next to their words.
 FIELD_TERMS: Final[str] = (
-    "Where the person describes a thing in everyday words, also name it by the precise "
-    "term of their field (e.g. 'keyframe interpolation' for 'the animation jumps between "
-    "the points') when the term surely fits."
+    "Pair clear descriptions with field terms (visible app controls → UI). Prefer project "
+    "names, then standards or specialist glossaries. Preserve ambiguity. Never invent "
+    "causes or citations."
+)
+
+CHANGE_EVIDENCE: Final[str] = (
+    "For changes, state observable success and what must still work. Have the agent "
+    "investigate, implement and test autonomously, reporting changes, evidence and limits. "
+    "For optimization, profile first and compare the relevant metric under identical "
+    "conditions before and after. Never invent targets."
 )
 
 #: Appended to every tool description / instruction that makes Jarvis write a
@@ -71,8 +78,9 @@ AGENT_BRIEF_RULE: Final[str] = (
     "The agent sees only this brief, never this chat. State the outcome, non-obvious "
     "context, and only the limits the person set. It is a work order: find the cause and "
     "make the change; 'check' or 'deep dive' include fixing; never add read-only limits "
-    "unless the user explicitly asked for analysis only. " + FIELD_TERMS + " " + SHIP_DEFAULT
+    "unless the user explicitly asked for analysis only. " + FIELD_TERMS + " " + CHANGE_EVIDENCE
+    + " " + SHIP_DEFAULT
     + " " + REAL_LIMITS
 )
 
-__all__ = ["AGENT_BRIEF_RULE", "FIELD_TERMS", "REAL_LIMITS", "SHIP_DEFAULT"]
+__all__ = ["AGENT_BRIEF_RULE", "CHANGE_EVIDENCE", "FIELD_TERMS", "REAL_LIMITS", "SHIP_DEFAULT"]
