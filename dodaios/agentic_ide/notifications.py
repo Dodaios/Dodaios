@@ -764,6 +764,11 @@ async def _run(registry: Registry) -> None:
                 if _WATCHER.take_resume_dirty():
                     await registry.persist_resume_activity()
                 await _publish_changes(registry)
+                # A pane's recap line changed: windows re-read the state once
+                # instead of polling it every 4 s (ADR-0049, item 7).
+                from .recap_feed import announce_changes
+
+                await announce_changes(registry)
             except Exception as exc:  # noqa: BLE001 - one bad pane must not end the sweep
                 logger.warning("Agentic IDE: pane notification sweep failed: {}", exc)
     except asyncio.CancelledError:  # pragma: no cover - shutdown

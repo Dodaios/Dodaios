@@ -234,11 +234,16 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   const lastProjectsSnapshot = useRef("");
 
   const pendingRead = useRef<number | null>(null);
-  const refresh = useCallback(async (mode: "poll" | "requested" | "recovery" = "requested") => {
+  // A poll that stood down for a read under way gets exactly one more read after it.
+  const readAgain = useRef(false);
+  const refresh = useCallback(async (mode: "poll" | "requested" | "recovery" = "requested"): Promise<void> => {
     const blocked = () => mode !== "recovery" && (activationRunning.current || gridMutations.current > 0);
     // A slow read must still get to publish when a poll or focus event fires.
     // Mutations and explicit refreshes keep their own newer epoch.
-    if (blocked() || (mode === "poll" && pendingRead.current === refreshEpoch.current)) return;
+    if (blocked()) return;
+    if (mode === "poll" && pendingRead.current === refreshEpoch.current) { readAgain.current = true; return; }
+    readAgain.current = false;
+    let answered = false;
     const epoch = ++refreshEpoch.current;
     pendingRead.current = epoch;
     const superseded = () => epoch !== refreshEpoch.current || pendingActivation.current || blocked();
@@ -254,6 +259,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     };
     try {
       let [nextState, listing] = await Promise.all([fetchIdeState(), readListing()]);
+      answered = true;
       if (superseded()) return;
       // A workspace switch can fall between the two reads. Never publish a tree
       // whose active row disagrees with the grid it is paired with.
@@ -280,6 +286,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       }
     } finally {
       if (pendingRead.current === epoch) pendingRead.current = null;
+      if (answered && readAgain.current && pendingRead.current === null && !blocked()) await refresh("poll");
     }
   }, [publishProjects]);
 
