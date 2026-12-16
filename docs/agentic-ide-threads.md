@@ -414,11 +414,8 @@ omit cloud targets from the picker. Selecting a different cloud repository
 or branch starts a new conversation. Reopening the same thread keeps its
 cloud task.
 
-For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
-renders a compact action bar above the composer to open the session in the
-provider portal, refresh status, inspect a unified diff (where `supports_diff`
-is true), and apply the finished result locally or copy the CLI teleport
-command. The backing routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
+For async cloud threads (`mode` `"session"` or `"task"`), the backing cloud
+routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
 
 - `GET /api/agent-chat/cloud/environments?provider=...&surface=...&account_id=...`
 - `GET /api/agent-chat/sessions/{session_id}/cloud/status`
@@ -466,7 +463,7 @@ works at any time:
   next local turn runs with `--teleport <id>`: the CLI checks the git state,
   fetches the cloud session, checks out its branch and continues the same
   conversation; the stream's first line names the local id, which replaces
-  the marker. `ThreadCloudBar.tsx` offers this as "Continue here".
+  the marker.
   Teleport needs a clean working tree in the same repository and the
   subscription sign-in the cloud session ran under.
 - **Every other move** (into a provider cloud, or a runner without a
