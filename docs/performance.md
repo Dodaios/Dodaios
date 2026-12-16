@@ -54,3 +54,16 @@ fixes the cause, it does not raise the budget.
 - Does new start-up work bypass the boot queue?
 - Does a new loop poll a device, file or lock faster than the data can change?
 - Was "faster" measured with the benchmark, before and after?
+
+## Chat database: large tool output lives in files
+
+`dodaios/agent_chat/blob_offload.py` keeps any tool result or tool-call string over 64 KB
+out of `agent_chat.db`: the full text is a zlib file under `data/agent_chat_blobs/`
+(content-addressed), and the row keeps a 4 KB preview plus a reference. Readers that
+return the whole event restore it; preview-only readers (voice history, sidebar
+excerpts) never open the file. A file that is gone shows the preview and a marker.
+Old rows move in small paced batches on the boot queue (`LATER`), resumable from a
+cursor in `agent_chat_blob_migration`. SQLite reuses the freed pages but does not shrink
+the file. To give the space back, stop the app and run once:
+`sqlite3 data/agent_chat.db "VACUUM;"` (needs free disk of about the database size).
+Deleting a thread leaves its blob files; they are shared by content.
