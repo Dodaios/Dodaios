@@ -71,7 +71,7 @@ def review_threads(
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
                     "WHERE session_id=? AND seq>? AND ts_ms BETWEEN ? AND ? "
                     "AND (kind='tool_call' OR (kind='tool_result' "
-                    "AND instr(lower(payload),?)>0)) "
+                    "AND (instr(lower(payload),?)>0 OR instr(payload,'\"_blobs\"')>0))) "
                     "ORDER BY seq DESC LIMIT 300",
                     (
                         session["session_id"],

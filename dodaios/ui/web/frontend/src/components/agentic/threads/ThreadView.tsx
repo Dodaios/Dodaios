@@ -18,7 +18,6 @@ import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/st
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
-import { ThreadCloudBar } from "./ThreadCloudBar";
 import { ThreadHandoff } from "./ThreadHandoff";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadHandoverChip } from "./ThreadHandoverChip";
@@ -558,10 +557,6 @@ export function ThreadView({ onScreen, column }: {
         <div ref={composerBox} style={overviewInset ? { paddingRight: `calc(1.25rem + ${overviewInset}px)` } : undefined}
           className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
-            {session && isCloud && activeProvider?.cloud && (
-              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running}
-                onContinueHere={() => void chatStore.getState().setDraft({ computerId: "" })} />
-            )}
             <ThreadHandoff key={threadKey} sid={session?.computer_id ? "" : selection.sessionId ?? ""} running={running}>
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
