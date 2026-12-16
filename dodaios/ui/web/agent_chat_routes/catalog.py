@@ -227,6 +227,27 @@ def _enrich_model_defaults(
     return enriched
 
 
+def _apply_coding_harness(
+    d: dict[str, Any], surface: str, row: Any, runner: str, ladder: str, prefs: Any
+) -> None:
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if surface == "agent" and row.id in OLLAMA_IDS:
+        d.update(
+            harness="Dodaios" if runner == "api" else row.label,
+            model_source_id="ollama",
+            models_source="curated",
+            curated_models=[],
+            label="Ollama",
+            default_permission_mode=safest_mode(ladder),
+            speed_picker=False,
+            cloud=None,
+            hidden_models=list(prefs.hidden("ollama")),
+            effort_levels=d["effort_levels"] if runner == "api" else [],
+            default_effort="",
+        )
+
+
 def _catalog_rows(
     surface: str, live_models: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -236,7 +257,7 @@ def _catalog_rows(
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
     prefs = agent_provider_prefs.load()
-    from dodaios.agent_chat.catalog import OLLAMA_IDS, OLLAMA_SEATS
+    from dodaios.agent_chat.catalog import OLLAMA_SEATS
 
     agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
@@ -304,20 +325,7 @@ def _catalog_rows(
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
-        if surface == "agent" and row.id in OLLAMA_IDS:
-            d.update(
-                harness="Dodaios" if runner == "api" else row.label,
-                model_source_id="ollama",
-                models_source="curated",
-                curated_models=[],
-                label="Ollama",
-                default_permission_mode=safest_mode(ladder),
-                speed_picker=False,
-                cloud=None,
-                hidden_models=list(prefs.hidden("ollama")),
-                effort_levels=d["effort_levels"] if runner == "api" else [],
-                default_effort="",
-            )
+        _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
     return rows
 

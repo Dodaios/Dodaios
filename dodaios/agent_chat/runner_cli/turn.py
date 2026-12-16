@@ -1127,7 +1127,11 @@ async def run_cli_turn(
             bridge=bridge,
             recovery=recovery,
         )
-        if not pinned and outcome.status == "error" and not handle.cancel.is_set():
+
+        def can_retry() -> bool:
+            return not pinned and outcome.status == "error" and not handle.cancel.is_set()
+
+        if can_retry():
             outcome = await _continue_on_next_seat(
                 handle,
                 outcome,
@@ -1140,7 +1144,7 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
-        if not pinned and outcome.status == "error" and not handle.cancel.is_set():
+        if can_retry():
             outcome, handle = await _continue_on_fallback_model(
                 handle,
                 outcome,
@@ -1153,7 +1157,7 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
-        if not pinned and outcome.status == "error" and not identity and not handle.cancel.is_set():
+        if not identity and can_retry():
             outcome, handle, runner = await _continue_on_fallback_provider(
                 handle,
                 outcome,

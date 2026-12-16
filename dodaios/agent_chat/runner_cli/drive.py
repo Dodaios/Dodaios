@@ -312,6 +312,14 @@ async def _maybe_run_async_cloud_turn(
 
 async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | None:
     session = handle.session
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if getattr(session, "provider", "") in OLLAMA_IDS and (
+        getattr(session, "computer_id", "") or getattr(session, "speed", "")
+    ):
+        return _Outcome(
+            "error", "Ollama requires a local thread at standard speed.", {}, None, None
+        )
     # The previous turn's CLI may still be shutting down after its answer.
     if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
         return _Outcome("cancelled", None, {}, None, None)
@@ -334,10 +342,6 @@ async def _run_cli_once(
     from dodaios.agent_chat.catalog import OLLAMA_IDS
 
     ollama = getattr(session, "provider", "") in OLLAMA_IDS
-    if ollama and (getattr(session, "computer_id", "") or getattr(session, "speed", "")):
-        return _Outcome(
-            "error", "Ollama requires a local thread at standard speed.", {}, None, None
-        )
     if blocked := await _preflight_cli_turn(handle, runner):
         return blocked
     cwd = _resolved_cwd(session.cwd or Path.home())
@@ -399,23 +403,11 @@ async def _run_cli_once(
                 or bool(getattr(handle, "gateway_only", False)),
             ),
         ):
-            from dodaios.agent_chat.runner_cli.turn_models import turn_model_ladder
+            from dodaios.agent_chat.runner_cli.turn_models import prepare_turn_model
 
-            if ollama:
-                from dodaios.agent_chat.ollama_coding import (
-                    OllamaServerError,
-                    bind_plan,
-                    checked_root,
-                )
-
-                if placement is not None or planner is None:
-                    raise CliUnavailable("Ollama requires a local harness.")
-                try:
-                    root = await checked_root(session.model, bool(getattr(handle, "images", ())))
-                except OllamaServerError as exc:
-                    raise CliUnavailable(str(exc)) from exc
-            else:
-                model_ladder = await turn_model_ladder(runner, session, placement, handle)
+            root, model_ladder = await prepare_turn_model(
+                runner, session, placement, handle, ollama
+            )
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
@@ -492,7 +484,9 @@ async def _run_cli_once(
                     standing.tell_claude_code(plan.argv, handle)
                 await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
             apply_child_env_drops(session.session_id, plan.env)
-            if ollama:
+            if root:
+                from dodaios.agent_chat.ollama_coding import bind_plan
+
                 bind_plan(plan, runner, root, session.model)
             if getattr(handle, "tools_disabled", False):
                 from dodaios.agent_chat.native_control import disable_cli_tools
