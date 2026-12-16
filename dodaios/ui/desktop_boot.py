@@ -1291,21 +1291,34 @@ class BackendBoot:
             )
         if app._shutdown_done:
             return
-        await server.wait_ambient_loops()
-        startup_log.services_up("desktop")
         # Through the boot queue (ADR-0049): one at a time, behind the
-        # window's requests. The brain goes ahead of whatever else still waits
-        # there (registry scans, route imports): the first chat waits for it.
+        # window's requests. Handed in the moment the gate opens, not after
+        # the ambient loops: those are five queue items that each rejoin the
+        # queue behind the route imports, registry scans and file-index walks
+        # already waiting, so the first chat waited for that whole backlog.
+        # The brain needs nothing the ambient loops install (it is wired to
+        # the mission manager, workflow runner and task runner, which
+        # server.start built above). It goes first; MCP and workflows, which
+        # a first chat reaches next, go ahead of the rest.
         loop.create_task(
             boot_queue.run_in_turn("brain", _build_brain_bg, priority=boot_queue.FIRST),
             name="brain-build",
         )
         # MCP autostart as a fire-and-forget task — doesn't block backend-ready.
-        loop.create_task(boot_queue.run_in_turn("mcp-autostart", _start_enabled_mcps))
         loop.create_task(
-            boot_queue.run_in_turn("workflow-bootstrap", _bootstrap_workflows),
+            boot_queue.run_in_turn(
+                "mcp-autostart", _start_enabled_mcps, priority=boot_queue.EARLY
+            ),
+            name="mcp-autostart",
+        )
+        loop.create_task(
+            boot_queue.run_in_turn(
+                "workflow-bootstrap", _bootstrap_workflows, priority=boot_queue.EARLY
+            ),
             name="workflow-bootstrap",
         )
+        await server.wait_ambient_loops()
+        startup_log.services_up("desktop")
 
     def start_voice_and_backend_tasks(self) -> None:
         """Arm the wake listener first, then the realtime warm and the heavy backend task."""

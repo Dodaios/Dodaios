@@ -378,10 +378,12 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
         f"wake must arm before the brain build; got {events}"
     )
     # The window's stores (missions, sessions, tasks) come up without waiting
-    # for the ambient loops; the brain build still follows those loops.
+    # for the ambient loops, and so does the brain build: it is handed to the
+    # boot queue once the wake-model gate opens, not behind the ambient loops
+    # (test_desktop_boot_restore_order.py pins that order with a slow loop).
     assert "ambient_loops_left_in_background" in events
     assert events.index("server_start") < events.index("ambient_loops_awaited")
-    assert events.index("ambient_loops_awaited") < events.index("build_brain")
+    assert events.index("server_start") < events.index("build_brain")
     # The orchestrator runs every phase exactly once, in boot order.
     assert phases == _BOOT_PHASES
 

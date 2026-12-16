@@ -613,7 +613,8 @@ class LifecycleMixin(_HostBase):
         Each step is one item of the boot queue (ADR-0049): nothing the window
         shows needs these, so they wait for the wake model (a no-op without
         voice) and then start one at a time, with gaps, behind the window's
-        requests. Each step keeps its own error handling.
+        requests and the brain, ahead of route imports, scans and file-index
+        walks. Each step keeps its own error handling.
         """
         await asyncio.sleep(0.05)
         from dodaios.core import boot_queue
@@ -706,7 +707,11 @@ class LifecycleMixin(_HostBase):
             ("ambient:learning", _learning_step),
             ("ambient:notify-and-triggers", _notify_step),
         ):
-            await boot_queue.run(name, step)
+            # EARLY: each step rejoins the queue only when the one before it
+            # ended; at NORMAL it waited behind every route import and scan
+            # handed in meanwhile. They install the bus subscribers (learning,
+            # notify, triggers) a first chat's events go to.
+            await boot_queue.run(name, step, priority=boot_queue.EARLY)
 
     def _start_project_loops(self, self_build: Any) -> None:
         """The loops that work in the person's coding projects: the code builder

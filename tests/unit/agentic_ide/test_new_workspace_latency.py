@@ -268,7 +268,15 @@ async def test_several_workspaces_are_walked_one_after_the_other(
     monkeypatch.setattr(file_index, "build_index_now", _slow_walk)
     monkeypatch.setattr(session_mod, "FILE_INDEX_AFTER_OPEN_S", 0.01)
     monkeypatch.setattr(boot_queue, "DEFAULT_GAP_S", 0.01)
-    await boot_queue.close_boot_queue()  # a fresh queue picks up the short gap
+    await boot_queue.reset_boot_queue_for_tests()  # a fresh queue picks up the short gap
+    priorities: list[Any] = []
+    real_submit = boot_queue.submit
+
+    def _recording_submit(name: str, work: Any, **kwargs: Any) -> Any:
+        priorities.append(kwargs.get("priority"))
+        return real_submit(name, work, **kwargs)
+
+    monkeypatch.setattr(boot_queue, "submit", _recording_submit)
     sessions = []
     for name in ("a", "b", "c"):
         (tmp_path / name).mkdir()
@@ -282,6 +290,9 @@ async def test_several_workspaces_are_walked_one_after_the_other(
 
     assert sorted(walked) == sorted(s.folder for s in sessions)
     assert peak == 1
+    # Behind everything else queued at start: the brain, the ambient loops,
+    # route imports and scans all go first (ADR-0049).
+    assert priorities == [boot_queue.LATER] * 3
 
 
 # ---------------------------------------------------- one lookup per pick

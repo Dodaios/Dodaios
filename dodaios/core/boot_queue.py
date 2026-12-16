@@ -53,7 +53,13 @@ GATE_TIMEOUT_S = 12.0
 
 # Priorities: lower runs first. Equal priorities run in the order handed in.
 FIRST = 0  # what a person's first action waits for (the brain, voice warm-up)
+# The services a first chat reaches right after the brain (the ambient loops'
+# bus subscribers, MCP servers, workflows): ahead of route imports and scans.
+EARLY = 5
 NORMAL = 10  # everything else
+# Work nobody waits for at start: a restored workspace's file-index walk is
+# built on demand when a person searches before it ran (``file_index``).
+LATER = 20
 
 
 @dataclass(order=True)
@@ -104,6 +110,9 @@ class BootQueue:
         # awaits the future must not add asyncio's "never retrieved" on top.
         future.add_done_callback(_mark_retrieved)
         if self._closed:
+            # A stopping app starts no new start-up work: a late caller (a
+            # file-index timer firing during teardown) gets a cancelled future.
+            logger.debug("Boot queue: closed; {} not queued", name)
             future.cancel()
             return future
         heapq.heappush(self._heap, _Item(priority, next(self._seq), name, work, future))
@@ -293,23 +302,35 @@ async def run_in_turn(
 
 
 async def close_boot_queue() -> None:
-    """Close the running loop's boot queue, if it has one (``WebServer.stop``)."""
+    """Close the running loop's boot queue (``WebServer.stop``).
+
+    The closed queue stays registered for the loop, so a ``submit`` that comes
+    after it (a timer that fires during teardown) gets a cancelled future
+    instead of silently opening a new queue that nobody closes.
+    """
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:  # no running loop: no queue was ever made for it, nothing to close
         return
-    queue = _QUEUES.pop(loop, None)
-    if queue is not None:
-        await queue.close()
+    await get_boot_queue().close()
+
+
+async def reset_boot_queue_for_tests() -> None:
+    """Close the running loop's queue and forget it, so the next use builds a fresh one."""
+    await close_boot_queue()
+    _QUEUES.pop(asyncio.get_running_loop(), None)
 
 
 __all__ = [
     "DEFAULT_GAP_S",
+    "EARLY",
     "FIRST",
+    "LATER",
     "NORMAL",
     "BootQueue",
     "close_boot_queue",
     "get_boot_queue",
+    "reset_boot_queue_for_tests",
     "run",
     "run_in_turn",
     "submit",

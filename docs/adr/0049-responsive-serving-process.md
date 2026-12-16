@@ -61,9 +61,12 @@ request never waits on work it did not ask for. The work list, in order:
 ### 3. Keep the boot path empty
 
 9. Boot work released by the wake-model gate runs through one queue, one item
-   at a time with gaps: brain, ambient loops, route imports, registry scans.
+   at a time with gaps, by priority: the brain first (handed in when the gate
+   opens, not after the ambient loops), then the ambient loops, MCP and
+   workflows, then route imports and registry scans, then file-index walks.
 10. The workspace file index is built when it is first needed, or queued
-    after the boot gate, never one walk per restored workspace at a fixed 2 s.
+    last after the boot gate, never one walk per restored workspace at a
+    fixed 2 s.
 11. The board aggregator and the screenshot sweep wait before their first run.
 
 ### 4. Never block the loop on shared state

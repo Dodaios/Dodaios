@@ -2859,9 +2859,13 @@ class Registry:
         try:
             from dodaios.core import boot_queue
 
+            # LATER: behind everything else queued at start (brain, ambient
+            # loops, routes, scans). A search before the walk ran builds the
+            # index on demand.
             boot_queue.submit(
                 f"file-index:{workspace_id}",
                 functools.partial(self._build_file_index, workspace_id, root),
+                priority=boot_queue.LATER,
             )
         except Exception as exc:  # broad-except: the index is a convenience
             logger.warning("Agentic IDE: file index not queued: {}", exc)

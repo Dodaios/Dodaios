@@ -227,10 +227,96 @@ async def test_the_window_s_requests_go_first_for_a_bounded_moment(
     assert await asyncio.wait_for(queue.submit("b", _recorder([], "b")), timeout=1.0) == "b"
 
 
-async def test_each_loop_has_its_own_queue_and_close_forgets_it() -> None:
+async def test_each_loop_has_its_own_queue_and_the_test_reset_forgets_it() -> None:
     first = boot_queue.get_boot_queue()
     assert boot_queue.get_boot_queue() is first
-    await boot_queue.close_boot_queue()
+    await boot_queue.reset_boot_queue_for_tests()
     assert first.closed
     assert boot_queue.get_boot_queue() is not first
+    await boot_queue.reset_boot_queue_for_tests()
+
+
+async def test_a_submit_after_close_is_cancelled_and_opens_no_new_queue() -> None:
+    """``WebServer.stop`` closes the queue; a file-index timer that fires after
+    it must not open a fresh queue that nobody closes (and run its walk)."""
+    first = boot_queue.get_boot_queue()
     await boot_queue.close_boot_queue()
+    log: list[str] = []
+
+    late = boot_queue.submit("file-index:w1", _recorder(log, "late"), priority=boot_queue.LATER)
+    await asyncio.sleep(0.02)
+
+    assert late.cancelled()
+    assert log == []
+    assert boot_queue.get_boot_queue() is first
+    assert first.closed
+    with pytest.raises(asyncio.CancelledError):
+        await boot_queue.run("late-run", _recorder(log, "late-run"))
+    assert log == []
+
+
+async def test_close_without_a_queue_still_refuses_later_work() -> None:
+    await boot_queue.close_boot_queue()
+    assert boot_queue.submit("late", _recorder([], "late")).cancelled()
+
+
+async def test_later_items_run_after_every_normal_and_early_item() -> None:
+    queue = BootQueue(gap_s=0.0, gate=_open_gate)
+    log: list[str] = []
+    futures = [
+        queue.submit("walk", _recorder(log, "walk"), priority=boot_queue.LATER),
+        queue.submit("routes", _recorder(log, "routes")),
+        queue.submit("ambient", _recorder(log, "ambient"), priority=boot_queue.EARLY),
+        queue.submit("brain", _recorder(log, "brain"), priority=boot_queue.FIRST),
+    ]
+    await asyncio.gather(*futures)
+    assert [entry for entry in log if entry.startswith("start:")] == [
+        "start:brain",
+        "start:ambient",
+        "start:routes",
+        "start:walk",
+    ]
+
+
+async def test_the_brain_starts_before_a_backlog_of_walks_routes_and_ambient_items() -> None:
+    """The start-up backlog as a restart builds it (review repro, ADR-0049).
+
+    Restored workspaces queue their file-index walks at once, route groups and
+    the ambient loops each rejoin the queue when their previous item ended, and
+    the desktop boot hands the brain in when the wake-model gate opens. The
+    first chat waits for the brain, so it must not wait for that backlog.
+    """
+    gate = asyncio.Event()
+
+    async def _wake_model_gate() -> None:
+        await gate.wait()
+
+    queue = BootQueue(gap_s=0.0, gate=_wake_model_gate)
+    log: list[str] = []
+    later, early = boot_queue.LATER, boot_queue.EARLY
+    walks = [
+        queue.submit(f"file-index:{i}", _recorder(log, f"walk{i}", hold_s=0.05), priority=later)
+        for i in range(3)
+    ]
+
+    async def _ambient() -> None:
+        for step in range(5):
+            work = _recorder(log, f"ambient{step}", hold_s=0.005)
+            await queue.submit(f"ambient:{step}", work, priority=early)
+
+    async def _routes() -> None:
+        for group in range(5):
+            await queue.submit(f"routes:{group}", _recorder(log, f"routes{group}", hold_s=0.01))
+
+    ambient = asyncio.create_task(_ambient())
+    routes = asyncio.create_task(_routes())
+    await asyncio.sleep(0.01)  # everything is queued while the wake model loads
+    # The gate opens; the desktop boot hands the brain in right away.
+    gate.set()
+    brain = queue.submit("brain", _recorder(log, "brain"), priority=boot_queue.FIRST)
+    await asyncio.gather(ambient, routes, brain, *walks)
+
+    starts = [entry.removeprefix("start:") for entry in log if entry.startswith("start:")]
+    assert starts[0] == "brain"
+    # The walks run last of all, after every ambient step and route group.
+    assert starts[-3:] == ["walk0", "walk1", "walk2"]

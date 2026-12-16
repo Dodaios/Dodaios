@@ -122,15 +122,17 @@ async def test_the_ambient_loops_start_through_the_boot_queue(monkeypatch, tmp_p
     from dodaios.core import boot_queue
 
     queued: list[str] = []
+    priorities: set[Any] = set()
     real_run = boot_queue.run
 
     async def _recording_run(name: str, work: Any, **kwargs: Any) -> Any:
         queued.append(name)
+        priorities.add(kwargs.get("priority"))
         return await real_run(name, work, **kwargs)
 
     monkeypatch.setattr(boot_queue, "run", _recording_run)
     monkeypatch.setattr(boot_queue, "DEFAULT_GAP_S", 0.0)
-    await boot_queue.close_boot_queue()
+    await boot_queue.reset_boot_queue_for_tests()
     cfg = JarvisConfig()
     cfg.memory.data_dir = str(tmp_path)
     server = WebServer(cfg, bus=EventBus())
@@ -158,6 +160,10 @@ async def test_the_ambient_loops_start_through_the_boot_queue(monkeypatch, tmp_p
         "ambient:learning",
         "ambient:notify-and-triggers",
     ]
+    # Ahead of route imports, scans and file-index walks: each step rejoins
+    # the queue when the one before it ended, and at NORMAL waited behind all
+    # of them.
+    assert priorities == {boot_queue.EARLY}
     # Nothing was installed for real; self-change came back empty, so the
     # nights step had nothing to measure.
     assert steps == [
