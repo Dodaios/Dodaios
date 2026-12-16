@@ -59,10 +59,10 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-# Twelve added route groups and twelve retired groups relative to the prior base,
-# plus the IDE debugger's group (/api/agentic-ide/debug), mounted before the IDE's own.
-EXPECTED_ROUTE_COUNT = 135
-EXPECTED_ROUTE_DIGEST = "c1a9167c7612ea6231f404bf24d17923bd7eb2b00a23903723ee5c3cd3042751"
+# The route baseline includes the Home Assistant entities endpoint and the IDE
+# debugger's group (/api/agentic-ide/debug), mounted before the IDE's own.
+EXPECTED_ROUTE_COUNT = 136
+EXPECTED_ROUTE_DIGEST = "34228a1a9b8920f2d5ab48ae01913a9a0dd10fe3c364fbec11f467e614c6024b"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:
