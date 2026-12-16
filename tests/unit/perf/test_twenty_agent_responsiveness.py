@@ -93,7 +93,6 @@ def test_a_warm_thread_list_of_two_hundred_reads_no_transcript(
     assert thread_list["warm_p50_ms"] / 1000 < WARM_LIST_BUDGET_S
 
 
-@pytest.mark.xfail(strict=False, reason="ADR-0049 item 3 pending")
 def test_a_warm_thread_list_reads_the_account_store_at_most_once(
     thread_list: dict[str, Any],
 ) -> None:

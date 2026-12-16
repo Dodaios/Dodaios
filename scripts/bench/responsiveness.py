@@ -395,6 +395,10 @@ def prepare_account_store(env: Environment) -> Path:
             f"{env.root}; refusing to touch a real one")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"version": 1, "accounts": [], "active": {}}), encoding="utf-8")
+    # A real store was written long ago. A file changed in the last moments is
+    # never cached (its contents may still be settling), so age this one.
+    hour_ago = time.time() - 3600
+    os.utime(path, (hour_ago, hour_ago))
     return path
 
 
