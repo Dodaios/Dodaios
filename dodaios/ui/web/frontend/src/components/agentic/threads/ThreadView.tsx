@@ -1,3 +1,4 @@
+import { ImageEditContext } from "@/components/agentchat/MediaPreview";
 import { useQuestionPreview } from "./useQuestionPreview";
 import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -544,13 +545,15 @@ export function ThreadView({ onScreen, column }: {
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />
-          : <ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          : <ImageEditContext.Provider value={selection.sessionId && selection.sessionId === activeSessionId && !showingExcerpt ? { store: chatStore, sessionId: selection.sessionId } : null}>
+          <ThreadTimeline items={items} opening={showingExcerpt} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
             forkDisabled={forking || showingExcerpt}
             revertDisabled={turnBusy || forking || showingExcerpt}
-            canForkWorktree={canForkWorktree} />}
+            canForkWorktree={canForkWorktree} />
+          </ImageEditContext.Provider>}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
