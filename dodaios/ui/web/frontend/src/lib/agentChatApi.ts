@@ -657,14 +657,15 @@ export async function editQueuedMessage(sessionId: string, queueId: string, text
   return result.edited;
 }
 
-export async function discardQueuedMessage(sessionId: string, queueId: string): Promise<void> {
-  await json<{ removed: boolean }>(
+export async function discardQueuedMessage(sessionId: string, queueId: string): Promise<boolean> {
+  const result = await json<{ removed: boolean }>(
     await fetch(
       `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}`,
       { method: "DELETE" },
     ),
     "queue-failed",
   );
+  return Boolean(result.removed);
 }
 
 /**

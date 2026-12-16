@@ -487,6 +487,52 @@ async def steer_waiting(svc: Any, session_id: str, queue_id: str) -> bool:
     return True
 
 
+async def _ensure_queue_item(
+    svc: Any, session_id: str, queue_id: str
+) -> tuple[_ChatQueue | None, int]:
+    """Return ``(pending, index)`` for ``queue_id``, recovering persisted entries if needed."""
+    pending = getattr(svc, "_society_send_queues", {}).get(session_id)
+    if pending is not None:
+        index = next((i for i, item in enumerate(pending.items) if item.queue_id == queue_id), -1)
+        if index >= 0:
+            return pending, index
+    if callable(getattr(getattr(svc, "store", None), "queue_notice_events", None)):
+        await close_orphans(svc, session_id)
+        pending = getattr(svc, "_society_send_queues", {}).get(session_id)
+        if pending is not None:
+            index = next(
+                (i for i, item in enumerate(pending.items) if item.queue_id == queue_id), -1
+            )
+            if index >= 0:
+                return pending, index
+    return pending, -1
+
+
+async def _is_open_queue_notice(svc: Any, session_id: str, queue_id: str) -> bool:
+    """True when ``queue_id`` still has an unclosed ``message_queued`` notice in the store."""
+    reader = getattr(getattr(svc, "store", None), "queue_notice_events", None)
+    if not callable(reader):
+        return False
+    try:
+        events = await asyncio.to_thread(reader, session_id)
+    except Exception:  # noqa: BLE001 - unreadable history leaves discard safe
+        log.warning("agent chat: waiting notices of %s not checked", session_id, exc_info=True)
+        return False
+    open_ids: set[str] = set()
+    for event in events:
+        if event.get("kind") != "notice":
+            continue
+        payload = event.get("payload") or {}
+        qid = str(payload.get("queue_id") or "")
+        if not qid:
+            continue
+        if payload.get("kind") == "message_queued":
+            open_ids.add(qid)
+        elif payload.get("kind") == "message_dequeued":
+            open_ids.discard(qid)
+    return queue_id in open_ids
+
+
 async def send_waiting_now(svc: Any, session_id: str, queue_id: str) -> str:
     """The person's "send it now" on a waiting message: ``steered``, ``next`` or ``""``.
 
@@ -495,8 +541,8 @@ async def send_waiting_now(svc: Any, session_id: str, queue_id: str) -> str:
     the message starts as the very next turn, ahead of the others (``next``);
     a stopped (paused) queue is released for it. ``""``: the message is gone.
     """
-    pending = getattr(svc, "_society_send_queues", {}).get(session_id)
-    if pending is None:
+    pending, index = await _ensure_queue_item(svc, session_id, queue_id)
+    if pending is None or index < 0:
         return ""
     if await steer_waiting(svc, session_id, queue_id):
         return "steered"
@@ -509,9 +555,9 @@ async def send_waiting_now(svc: Any, session_id: str, queue_id: str) -> str:
     pending.paused = False
     if svc.is_running(session_id):
         await svc.cancel(session_id)
-        seal = getattr(svc, "seal_stopped_turn", None)
-        if seal is not None and not svc.is_running(session_id):
-            await seal(session_id)
+    seal = getattr(svc, "seal_stopped_turn", None)
+    if seal is not None and not svc.is_running(session_id):
+        await seal(session_id)
     if pending.drain is None or pending.drain.done():
         pending.drain = asyncio.create_task(
             _drain(svc, session_id, pending), name=f"chat-queue-{session_id[-24:]}"
@@ -551,19 +597,28 @@ def queue_state(svc: Any, session_id: str) -> dict[str, Any]:
 async def discard(svc: Any, session_id: str, queue_id: str) -> bool:
     """Take one waiting message back; False when it already started or is gone."""
     pending = getattr(svc, "_society_send_queues", {}).get(session_id)
-    if pending is None:
+    if pending is not None:
+        for item in list(pending.items):
+            if item.queue_id == queue_id:
+                pending.items.remove(item)
+                _forget(svc, queue_id)
+                _notify_drop(item, "removed")
+                await _notice(
+                    svc,
+                    session_id,
+                    {"kind": "message_dequeued", "queue_id": queue_id, "status": "removed"},
+                )
+                return True
+    if pending is not None and queue_id in _live_queue_ids(pending):
         return False
-    for item in list(pending.items):
-        if item.queue_id == queue_id:
-            pending.items.remove(item)
-            _forget(svc, queue_id)
-            _notify_drop(item, "removed")
-            await _notice(
-                svc,
-                session_id,
-                {"kind": "message_dequeued", "queue_id": queue_id, "status": "removed"},
-            )
-            return True
+    if await _is_open_queue_notice(svc, session_id, queue_id):
+        _forget(svc, queue_id)
+        await _notice(
+            svc,
+            session_id,
+            {"kind": "message_dequeued", "queue_id": queue_id, "status": "removed"},
+        )
+        return True
     return False
 
 
@@ -574,11 +629,11 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     tool picks stay; only the words change. A message left with neither words
     nor files would send nothing, so that edit is refused.
     """
-    pending = getattr(svc, "_society_send_queues", {}).get(session_id)
-    if pending is None:
+    pending, index = await _ensure_queue_item(svc, session_id, queue_id)
+    if pending is None or index < 0:
         return False
-    item = next((entry for entry in pending.items if entry.queue_id == queue_id), None)
-    if item is None or not (text.strip() or item.attachments):
+    item = pending.items[index]
+    if not (text.strip() or item.attachments):
         return False
     item.text = text
     if item.on_edit is not None:

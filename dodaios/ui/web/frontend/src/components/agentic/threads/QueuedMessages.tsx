@@ -1,7 +1,7 @@
 import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowUp, ChevronUp, FileText, Film, Image as ImageIcon, Maximize2, Play, X } from "lucide-react";
+import { ArrowUp, ChevronUp, FileText, Film, Image as ImageIcon, Loader2, Maximize2, Play, X } from "lucide-react";
 import { MediaViewerContent, mediaKind, localMediaUrl, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import type { UserAttachment } from "@/components/agentchat/userAttachment";
 import { fill, useT } from "@/i18n";
@@ -212,10 +212,24 @@ export function QueuedMessages({
   /** The words the open message had when it was opened (or last saved). */
   const [original, setOriginal] = useState("");
   const [saving, setSaving] = useState(false);
+  const [busyById, setBusyById] = useState<Record<string, "send" | "remove">>({});
   const [broken, setBroken] = useState<Record<string, boolean>>({});
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
   const fail = (error: unknown) => onProblem(error instanceof Error ? error.message : String(error));
   const markBroken = (key: string) => setBroken((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+
+  useEffect(() => {
+    setBusyById((prev) => {
+      const ids = new Set(entries.map((entry) => entry.id));
+      let changed = false;
+      const next: Record<string, "send" | "remove"> = {};
+      for (const [id, kind] of Object.entries(prev)) {
+        if (ids.has(id)) next[id] = kind;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [entries]);
 
   const open = entries.find((entry) => entry.id === openId) ?? null;
   const openHasAttachments = (open?.attachments?.length ?? 0) > 0;
@@ -277,16 +291,42 @@ export function QueuedMessages({
   };
 
   const sendNow = async (entry: QueuedEntry) => {
-    if (!sessionId) return;
+    if (!sessionId || busyById[entry.id]) return;
+    setBusyById((prev) => ({ ...prev, [entry.id]: "send" }));
     onPausedChange(false);
     const hasAttachments = (entry.attachments?.length ?? 0) > 0;
     try {
       // Unsaved words go with it: what the person reads is what is sent.
       if (openId === entry.id && dirty && (edit.trim() || hasAttachments)) await editQueuedMessage(sessionId, entry.id, edit);
       if (openId === entry.id) setOpenId(null);
-      await sendQueuedNow(sessionId, entry.id);
+      const outcome = await sendQueuedNow(sessionId, entry.id);
+      if (outcome === "gone") onProblem(t("ide_threads.queue_edit_started"));
     } catch (error) {
       fail(error);
+    } finally {
+      setBusyById((prev) => {
+        if (!prev[entry.id]) return prev;
+        const next = { ...prev };
+        delete next[entry.id];
+        return next;
+      });
+    }
+  };
+
+  const removeEntry = async (entry: QueuedEntry) => {
+    if (!sessionId || busyById[entry.id]) return;
+    setBusyById((prev) => ({ ...prev, [entry.id]: "remove" }));
+    try {
+      await discardQueuedMessage(sessionId, entry.id);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusyById((prev) => {
+        if (!prev[entry.id]) return prev;
+        const next = { ...prev };
+        delete next[entry.id];
+        return next;
+      });
     }
   };
 
@@ -312,9 +352,10 @@ export function QueuedMessages({
         onClick={() => { onPausedChange(false); if (sessionId) void resumeAgentChatQueue(sessionId).catch(() => onPausedChange(true)); }}
         className="rounded px-1.5 py-0.5 text-foreground hover:bg-secondary">{t("ide_threads.send_next")}</button>}
     </div>
-    <ul className="flex max-h-[50vh] flex-col overflow-y-auto px-1.5 pb-0.5">
+    <ul className="flex max-h-[50vh] flex-col overflow-y-auto px-1.5 pb-1">
       {entries.map((entry) => {
         const expanded = entry.id === openId;
+        const rowBusy = busyById[entry.id] ?? null;
         const attachments = entry.attachments ?? [];
         return <li key={entry.id} data-testid="thread-queue-item" data-open={expanded || undefined}
           className={cn("group rounded-xl transition-colors", expanded ? "bg-card" : "hover:bg-card/70")}>
@@ -330,12 +371,17 @@ export function QueuedMessages({
                 {expanded ? t("ide_threads.queue_edit_label") : entry.text}
               </span>
             </button>
-            <button type="button" data-testid="thread-queue-send-now" title={sendTitle} onClick={() => void sendNow(entry)}
-              className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <ArrowUp className="h-3 w-3" />{t("ide_threads.send_now")}</button>
-            <button type="button" aria-label={t("ide_threads.remove_queued")} title={t("ide_threads.remove_queued")}
-              onClick={() => { if (sessionId) void discardQueuedMessage(sessionId, entry.id).catch(fail); }}
-              className="rounded-full p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+            <button type="button" data-testid="thread-queue-send-now" title={sendTitle}
+              disabled={rowBusy !== null} aria-busy={rowBusy === "send" || undefined}
+              onClick={() => void sendNow(entry)}
+              className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-secondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {rowBusy === "send" ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowUp className="h-3 w-3" />}{t("ide_threads.send_now")}</button>
+            <button type="button" data-testid="thread-queue-remove"
+              aria-label={t("ide_threads.remove_queued")} title={t("ide_threads.remove_queued")}
+              disabled={rowBusy !== null} aria-busy={rowBusy === "remove" || undefined}
+              onClick={() => void removeEntry(entry)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {rowBusy === "remove" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}</button>
           </div>
           {expanded && <div className="px-2.5 pb-2">
             <QueuedAttachmentStrip attachments={attachments} broken={broken} onBroken={markBroken} />
