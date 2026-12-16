@@ -249,6 +249,8 @@ def test_runner_reports_failures_and_passes(tmp_path, monkeypatch):
     repo = run_tests_parallel.REPO_ROOT
     rel = Path(f"tests/unit/ci/_runner_probe_{tmp_path.name}")
     probe = repo / rel
+    # A run that was killed inside this test leaves its folder behind.
+    shutil.rmtree(probe, ignore_errors=True)
     probe.mkdir()
     try:
         (probe / "test_probe_ok.py").write_text("def test_ok():\n    assert True\n")
