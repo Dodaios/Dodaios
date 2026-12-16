@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 from collections import deque
 from dataclasses import dataclass, field
+from typing import Any
 
 from loguru import logger
 
@@ -146,9 +147,21 @@ class Transcript:
     _cleaned: tuple[int, list[str]] | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    # What a reader derived from the rows of one generation (see
+    # ``recap._line_facts``), kept beside them so it goes when they do.
+    derived: Any = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.screen = ScreenBuffer(self.cols, self.rows, scrollback=self.max_lines)
+
+    @property
+    def generation(self) -> int:
+        """Bumped by every change to the screen: equal numbers, equal output.
+
+        A reader that keeps what it derived from this pane's output, keyed by
+        this number, does no work for a pane that printed nothing since.
+        """
+        return self._revision
 
     # ------------------------------------------------------------------ input
     def feed(self, chunk: str) -> None:

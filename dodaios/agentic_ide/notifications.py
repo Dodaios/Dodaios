@@ -218,9 +218,30 @@ class _PaneWatch:
     #: Screen fingerprint at the previous sweep and when it last CHANGED (the detector).
     digest: str = ""
     changed_at: float = 0.0
+    #: The transcript and output generation ``digest`` was taken at.
+    output: tuple[Any, int] | None = None
     process_generation: int = 0
     moving_since: float | None = None
     stamped_working_at: float = 0.0
+
+
+def _output(term: Any) -> tuple[Any, int] | None:
+    """The pane's transcript and its output generation; None when it keeps none."""
+    transcript = getattr(term, "transcript", None)
+    generation = getattr(transcript, "generation", None)
+    return (transcript, generation) if isinstance(generation, int) else None
+
+
+def _same_output(before: tuple[Any, int] | None, now: tuple[Any, int] | None) -> bool:
+    """The same transcript object at the same generation: nothing was printed."""
+    return before is not None and now is not None and before[0] is now[0] and before[1] == now[1]
+
+
+def _digest(term: Any, watch: _PaneWatch | None, output: tuple[Any, int] | None) -> str:
+    """The pane's screen fingerprint, hashed again only once it printed something."""
+    if watch is not None and _same_output(watch.output, output):
+        return watch.digest
+    return screen_digest(term)
 
 
 def _stopped_at(term: Any, watch: _PaneWatch) -> float:
@@ -321,7 +342,8 @@ class ActivityWatcher:
     ) -> Notification | None:
         watch = self._panes.get(ident)
         process_generation = int(getattr(term, "process_generation", 0))
-        digest = screen_digest(term)
+        output = _output(term)
+        digest = _digest(term, watch, output)
         if watch is None or watch.process_generation != process_generation:
             # First sight: nothing is filed. The screen is recorded as still for a
             # LONG time; assuming movement would "stop" and ring for every quiet
@@ -342,6 +364,7 @@ class ActivityWatcher:
                 resume_needed=bool(getattr(term, "resume_continuation_needed", False)),
                 digest=digest,
                 changed_at=settled_at,
+                output=output,
                 process_generation=process_generation,
             )
             self._panes[ident] = watch
@@ -354,6 +377,7 @@ class ActivityWatcher:
             self._checkpoint_resume_state(term, activity, watch, now)
             return None
 
+        watch.output = output
         if digest != watch.digest:
             watch.digest = digest
             # A changed picture is movement unless it is a resize redraw (shadow
