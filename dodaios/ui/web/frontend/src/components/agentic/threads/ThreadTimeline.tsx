@@ -39,6 +39,7 @@ import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
 import { prefetchBesideFile } from "@/components/agentic/sidePanel/file/sideFileWorkspace";
+import { useSideFileWarmup } from "./useSideFileWarmup";
 import { openThreadChatPath, prefetchThreadChatPath, resolveThreadChatDrag, threadStepSideFile } from "./chatPathDrag";
 import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
@@ -1235,6 +1236,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
     [folder],
   );
 
+  useSideFileWarmup(scroller, shown.length);
   const scrollNewestLabel = t("ide_threads.scroll_newest");
 
   return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathPrefetch.Provider value={prefetchPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>

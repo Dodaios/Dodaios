@@ -373,8 +373,11 @@ export function startEditorReads(workspaceId: string, path: string, base?: { ref
  * interval to initialize its editor, and cancel the job if the panel closes.
  * Rapid chat switches, wheel gestures and typing keep the interval moving.
  */
-export function scheduleExplorerWarmup(prepare = warmCodeEditor): () => void {
-  if (codeEditorWarmed || typeof window === "undefined") return () => {};
+export function scheduleExplorerWarmup(
+  prepare = warmCodeEditor,
+  warmed: () => boolean = () => codeEditorWarmed,
+): () => void {
+  if (warmed() || typeof window === "undefined") return () => {};
   const signals = ["pointerdown", "click", "keydown", "wheel", "input"] as const;
   let timer: number | undefined;
   let idle: number | undefined;
@@ -405,6 +408,15 @@ export function scheduleExplorerWarmup(prepare = warmCodeEditor): () => void {
   document.addEventListener("visibilitychange", arm);
   arm();
   return dispose;
+}
+
+/**
+ * A thread that names files is a reading context: its first file click opens
+ * the side editor. Prepare that editor in the first quiet interval, as the
+ * file tree does, so even the first click after a start shows the editor at once.
+ */
+export function scheduleSideFileWarmup(): () => void {
+  return scheduleExplorerWarmup(warmSideFileEditor, () => sideEditorWarmed || isTestEnv);
 }
 
 /** Hover-prefetch a workspace file (Explorer Folder / Changes) into RAM before the click lands. */
