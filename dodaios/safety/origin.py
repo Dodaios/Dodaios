@@ -87,6 +87,7 @@ _DECLARED: Final[dict[str, dict[str, tuple[tuple[str, ...], str]]]] = {
         "*": ((), "read"),
     },
     "slack": {"post_message": (("channel",), "outbound"), "*": ((), "read")},
+    "backtest": {"*": ((), "read")},
     "google_drive": {
         "share_file": (("email_address",), "outbound"),
         "delete_file": ((), "destructive"),

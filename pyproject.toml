@@ -758,6 +758,11 @@ youtube_music = "dodaios.plugins.tool.youtube_music_rest:YouTubeMusicRestTool"
 # spawn (AP-5/AP-14). Entry-point name matches the catalog native_tool +
 # token-store key "slack".
 slack = "dodaios.plugins.tool.slack_rest:SlackRestTool"
+# Backtest (offline engine) — deterministic long-only backtests over a price
+# series the user supplies (dodaios.plugins.tool.backtest_engine). Pure
+# computation, no network or writes; risk_tier "safe". Router-tier so
+# "backtest this strategy" is answerable by voice/chat. Never a spawn.
+backtest = "dodaios.plugins.tool.backtest:BacktestTool"
 screen-snapshot = "dodaios.plugins.tool.screen_snapshot:ScreenSnapshotTool"
 move-mouse = "dodaios.plugins.tool.move_mouse:MoveMouseTool"
 switch-window = "dodaios.plugins.tool.switch_window:SwitchWindowTool"

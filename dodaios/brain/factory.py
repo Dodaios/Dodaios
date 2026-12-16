@@ -242,6 +242,7 @@ ROUTER_TOOLS = frozenset({
     # directly. Reads are "safe"; post_message keeps "ask" (echo-confirm).
     # Never a spawn (AP-5/AP-14).
     "slack",
+    "backtest",  # offline backtesting engine: safe, deterministic compute, never a spawn
     # Computer-Use (Wave 1, 2026-05-29): first-class, clearly-described tool to
     # drive the user's LIVE desktop (open apps, click, type, scroll, operate
     # any GUI). The router previously had no honest desktop path — spawn-worker
@@ -287,10 +288,9 @@ ROUTER_TOOLS = frozenset({
     # deterministic write) saves a contact by voice ("merk dir Christophs
     # Nummer …"); call-contact (ask, echo-confirm before dialing a real person)
     # places a real outbound call via the telephony engine. All three are
-    # direct safe/monitor/ask-gated actions, NEVER a spawn — so they never enter
-    # a worker tool-set (AP-5/AP-14). The contact tools degrade gracefully when
-    # Chunk A's ContactStore / Chunk C's telephony engine is absent (cloud-first
-    # no-op). See ADR-0011 amendment "Contacts Tools".
+    # direct safe/monitor/ask-gated actions, NEVER a spawn (AP-5/AP-14), and
+    # degrade gracefully when Chunk A's ContactStore / Chunk C's telephony
+    # engine is absent. See ADR-0011 amendment "Contacts Tools".
     "contact-lookup",
     "contact-upsert",
     "call-contact",
