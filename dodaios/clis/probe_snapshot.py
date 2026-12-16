@@ -30,7 +30,8 @@ def snapshot_path(data_dir: Path) -> Path:
 def _signature(path: str) -> tuple[int, int] | None:
     try:
         st = os.stat(path)
-    except OSError:
+    except OSError as exc:
+        log.debug("cli snapshot: stat unavailable for %s (%s)", path, exc)
         return None
     return int(st.st_size), int(st.st_mtime_ns)
 
@@ -75,7 +76,8 @@ def load(path: Path) -> dict[str, tuple[CliStatus, float]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         entries = raw["entries"] if raw.get("version") == SNAPSHOT_VERSION else {}
-    except FileNotFoundError:
+    except FileNotFoundError:  # first start: nothing was saved yet
+        log.debug("cli snapshot: none yet")
         return {}
     except (OSError, ValueError, KeyError, AttributeError) as exc:
         log.warning("cli snapshot: unreadable, probing from scratch (%s)", exc)
@@ -102,6 +104,7 @@ def load(path: Path) -> dict[str, tuple[CliStatus, float]]:
                 ),
                 float(entry["probed_at"]),
             )
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            log.debug("cli snapshot: skipped malformed entry %s (%s)", name, exc)
             continue
     return result
