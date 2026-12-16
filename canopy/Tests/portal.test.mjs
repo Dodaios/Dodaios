@@ -156,7 +156,10 @@ test("only an eligible selected edit offers a transfer to the related workroom",
 
 let launches = 0;
 async function shell(context, options = {}) {
-  const dom = new JSDOM(page, { url: "http://127.0.0.1:7820/?lang=de", pretendToBeVisual: true });
+  const dom = new JSDOM(page, {
+    url: "http://127.0.0.1:7820/?lang=de" + (options.entry ?? "&join=0"),
+    pretendToBeVisual: true,
+  });
   const window = dom.window,
     document = window.document;
   const by = (id) => document.getElementById(id);
@@ -317,6 +320,63 @@ async function shell(context, options = {}) {
     getPeer: () => peer,
     advance: (ms) => (elapsed += ms),
   };
+}
+
+for (const entry of ["", "&join=1", "&host=desktop&join=1"]) {
+  test("installed campus joins once and reveals only a decoded frame " + entry, async (context) => {
+    const { by, channels, until, requested, describe, getPeer } = await shell(context, {
+      entry,
+      status: { installed: true },
+    });
+    await until(() => channels.length === 2);
+    const [control, video] = channels;
+    assert.equal(video.url.pathname, "/screen");
+    assert.equal(by("call").hidden, true);
+    assert.equal(by("sites").hidden, true);
+    assert.equal(by("loading").hidden, false);
+    assert.equal(by("hud").hidden, true);
+    assert.equal(by("chapter").textContent, lexicon.de.west);
+    assert.equal(by("progress").parentElement.hasAttribute("aria-valuenow"), false);
+    control.deliver({ ...describe, phase_game: "verifying" });
+    assert.equal(by("step").textContent, lexicon.de.check);
+    control.deliver({ ...describe, phase_game: "playing" });
+    const frame = { type: "stats", map: 0, selected: -1, view: "home", time: 12, pins: [] };
+    control.deliver({ ...frame, ready: false, travelTotal: 4, travelLoaded: 2 });
+    assert.match(by("step").textContent, /2 \/ 4/);
+    control.deliver({ ...frame, ready: true });
+    assert.equal(by("entrance").hidden, false);
+    assert.equal(by("hud").hidden, true);
+    video.deliver({ type: "offer", sdp: "test" });
+    await until(() => getPeer()?.ontrack);
+    getPeer().ontrack({ track: { kind: "video" } });
+    by("screen").frame(300, { width: 3840, height: 2160, presentedFrames: 1 });
+    await until(() => by("entrance").hidden && !by("hud").hidden);
+    control.deliver({ ...describe, phase_game: "idle" });
+    await until(() => !by("call").hidden);
+    control.deliver({ ...describe, phase: "installed" });
+    assert.equal(channels.length, 2);
+    assert.equal(by("sites").hidden, false);
+    assert.equal(by("loading").hidden, true);
+    assert.ok(!requested.some(([path]) => path.startsWith("/manage/")));
+  });
+}
+
+for (const [label, entry, status] of [
+  ["fresh install", "&join=1", { installed: false }],
+  ["repair", "&join=1", { installed: true, phase_game: "damaged" }],
+  ["other window installing", "&join=1", { installed: true, phase: "extracting" }],
+  ["download link", "#setupLink", { installed: true, download: true }],
+]) {
+  test("automatic entry preserves the " + label + " flow", async (context) => {
+    const { channels, by, requested, describe } = await shell(context, { entry, status });
+    if (status.phase === "extracting") {
+      assert.equal(by("loading").hidden, false);
+      channels[0].deliver({ ...describe, phase: "installed" });
+    }
+    assert.equal(by("call").hidden, false);
+    assert.equal(channels.length, 1);
+    assert.ok(!requested.some(([path]) => path.startsWith("/manage/")));
+  });
 }
 
 test("isolated shell state from installation through a video frame, navigation and exit", async (context) => {

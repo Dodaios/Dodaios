@@ -1,14 +1,18 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useI18nStore } from "@/i18n";
 import CanopyWindow from "./CanopyWindow";
 
+const initialUrl = window.location.href;
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn());
   useI18nStore.getState().setUi("de", { push: false });
 });
 afterEach(() => {
   cleanup();
+  document.querySelector("meta#preview-identity")?.remove();
+  jsdom.reconfigure({ url: initialUrl });
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   useI18nStore.getState().setUi("en", { push: false });
@@ -20,11 +24,70 @@ it("renders a full window and preserves the verified player across a refocus", a
   const frame = await screen.findByTitle("Canopy");
   expect(screen.getByTestId("canopy-window").contains(frame)).toBe(true);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(frame.getAttribute("src")).toBe("http://127.0.0.1:7820/?lang=de");
+  expect(frame.getAttribute("src")).toBe("http://127.0.0.1:7820/?lang=de&join=1");
   expect(frame.getAttribute("sandbox")).not.toMatch(/allow-(popups|top-navigation)/);
   rerender(<CanopyWindow />);
   expect(screen.getByTitle("Canopy")).toBe(frame);
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+const installed = { app: "dodaios-canopy", installed: true, version: "0.5.6" };
+
+function nativeWindows() {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+}
+
+it("wakes the verified desktop installation once and joins without a second click", async () => {
+  nativeWindows();
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(Response.json({ started: true, url: "https://example.invalid" }))
+    .mockResolvedValueOnce(Response.json(installed));
+  const { rerender } = render(<CanopyWindow />);
+  const frame = await screen.findByTitle("Canopy");
+  expect(frame.getAttribute("src")).toBe("http://127.0.0.1:7820/?lang=de&host=desktop&join=1");
+  rerender(<CanopyWindow />);
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+    "http://127.0.0.1:7820/ready", "/api/downloads/canopy/start", "http://127.0.0.1:7820/ready",
+  ]);
+  expect(fetch).toHaveBeenNthCalledWith(2, "/api/downloads/canopy/start", expect.objectContaining({
+    method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
+  }));
+  expect(screen.getByTitle("Canopy")).toBe(frame);
+});
+
+it("does not automatically download a missing installation or launch it on every retry", async () => {
+  nativeWindows();
+  useI18nStore.getState().setUi("en", { push: false });
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    .mockRejectedValueOnce(new TypeError("offline"));
+  render(<CanopyWindow />);
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+    "http://127.0.0.1:7820/ready", "/api/downloads/canopy/start", "http://127.0.0.1:7820/ready",
+  ]);
+  expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("never sends a join request to an uninstalled studio", async () => {
+  nativeWindows();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, installed: false }));
+  render(<CanopyWindow />);
+  await screen.findByText(installed.version);
+  expect(document.querySelector("iframe")?.src).toBe("http://127.0.0.1:7820/?lang=de&host=desktop");
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it("leaves a conflicting local service untouched in the desktop window", async () => {
+  nativeWindows();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "other" }));
+  render(<CanopyWindow />);
+  await screen.findByRole("button", { name: "Canopy starten" });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(document.querySelector("iframe")).toBeNull();
 });
 
 it("offers an explicit same-window handoff on an unrecognized local browser port", async () => {
@@ -46,4 +109,82 @@ it("does not offer an unverified player when a different application answers", a
   await screen.findByRole("button");
   expect(document.querySelector("iframe")).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+function preview() {
+  jsdom.reconfigure({ url: "http://127.0.0.1:61002/?view=canopy&solo=1" });
+  const badge = document.createElement("meta");
+  badge.id = "preview-identity";
+  document.head.appendChild(badge);
+  return vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+}
+
+it("joins only a verified local player in the same detached review window", async () => {
+  const navigate = preview();
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked"))
+    .mockResolvedValueOnce(Response.json({ ...installed, url: "https://example.invalid" }));
+  const { rerender } = render(<CanopyWindow />);
+  await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
+  const link = navigate.mock.contexts[0] as HTMLAnchorElement;
+  expect(link.target).toBe("_self");
+  expect(link.rel).toBe("noreferrer");
+  expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(link.href).toBe("http://localhost:7820/?lang=de&join=1");
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(fetch).toHaveBeenNthCalledWith(2, "http://localhost:7820/join-ready", {
+    cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+    signal: expect.any(AbortSignal),
+  });
+  rerender(<CanopyWindow />);
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(document.querySelector("iframe")).toBeNull();
+});
+
+it("offers an explicit retry if browser policy blocks the verified handoff", async () => {
+  vi.useFakeTimers();
+  const navigate = preview();
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked"))
+    .mockResolvedValueOnce(Response.json(installed));
+  await act(async () => { render(<CanopyWindow />); });
+  expect(navigate).toHaveBeenCalledOnce();
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByRole("link").getAttribute("target")).toBe("_self");
+  expect(screen.getByRole("button")).toBeTruthy();
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  Response.json({ ...installed, installed: false }), new Response(null, { status: 404 }),
+])("preserves manual entry on an older or uninstalled preview station", async (response) => {
+  const navigate = preview();
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked")).mockResolvedValueOnce(response);
+  render(<CanopyWindow />);
+  const link = await screen.findByRole("link");
+  expect(link.getAttribute("href")).toBe("http://localhost:7820/?lang=de");
+  expect(navigate).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("rejects malformed or unrelated review services before navigation", async () => {
+  const navigate = preview();
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked"))
+    .mockResolvedValueOnce(Response.json({ ...installed, app: "unrelated" }));
+  render(<CanopyWindow />);
+  await screen.findByRole("button");
+  expect(navigate).not.toHaveBeenCalled();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("cannot trigger a review handoff when a page opens the window with an opener", async () => {
+  const navigate = preview();
+  vi.stubGlobal("opener", {});
+  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
+  render(<CanopyWindow />);
+  await screen.findByRole("link");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(navigate).not.toHaveBeenCalled();
 });

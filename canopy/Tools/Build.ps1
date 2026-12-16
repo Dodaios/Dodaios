@@ -6,7 +6,7 @@ param(
     [string]$Python = "python",
     [string]$Frontend = $env:DODAIOS_FRONTEND,
     [string]$Output = "",
-    [string]$Version = "0.5.5",
+    [string]$Version = "0.5.6",
     [int]$Parallel = 3,
     [switch]$SkipArt,
     [switch]$RegenerateMaterials,

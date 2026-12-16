@@ -174,6 +174,49 @@ def test_canopy_focus_preserves_the_player_and_main_workspace(monkeypatch, platf
     assert app.published == [("canopy", True)]
 
 
+@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+@pytest.mark.parametrize("main_on_left", [False, True])
+def test_canopy_opens_on_the_other_monitor_with_native_caption(
+    monkeypatch, platform, main_on_left
+):
+    import sys
+
+    app = _app(monkeypatch)
+    monkeypatch.setattr(sys, "platform", platform)
+    created: list[_FakeWindow] = []
+    webview = _fake_webview(created)
+    right = SimpleNamespace(x=0, y=0, width=1920, height=1080)
+    left = SimpleNamespace(x=-1280, y=0, width=1280, height=720)
+    webview.screens = [right, left]
+    monkeypatch.setitem(sys.modules, "webview", webview)
+    monkeypatch.setattr(app, "_arm_window_frame", lambda _: pytest.fail("native caption stripped"))
+    app._window.x = -1220 if main_on_left else 30
+    app._window.y, app._window.width, app._window.height = (15, 1120, 670)
+    assert app.open_detached_window("canopy")["ok"]
+    options = created[0].options
+    target = right if main_on_left else left
+    assert options["screen"] is target
+    assert options["width"] < target.width and options["height"] < target.height
+    assert not options.get("on_top") and not options.get("fullscreen")
+    assert not options["frameless"] and options["resizable"]
+
+
+def test_canopy_refocus_keeps_maximized_window_and_ignores_navigation(monkeypatch):
+    import sys
+
+    app = _app(monkeypatch)
+    created: list[_FakeWindow] = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "webview", _fake_webview(created))
+    monkeypatch.setattr("dodaios.ui.window_frame.native_hwnd", lambda _: 91)
+    monkeypatch.setattr("dodaios.ui.window_frame.window_is_maximized", lambda h: h == 91)
+    assert app.open_detached_window("canopy", "extra=1")["ok"]
+    assert created[0].url.endswith("/?view=canopy&solo=1")
+    assert app.open_detached_window("canopy", "extra=2")["already_open"]
+    assert len(created) == 1 and created[0].shown == 1
+    assert not created[0].restored
+
+
 @pytest.mark.asyncio
 async def test_bar_chat_reuses_one_compact_window_off_loop(monkeypatch) -> None:
     import sys

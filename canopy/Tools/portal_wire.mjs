@@ -108,7 +108,7 @@ const requested = await get(origin + "/?lang=de", { redirect: "error" });
 assert.equal(requested.status, 200);
 const html = await requested.text();
 assert.ok(requested.headers.get("Content-Security-Policy").includes("frame-ancestors"));
-const dom = new JSDOM(html, { url: origin + "/?lang=de", pretendToBeVisual: true });
+const dom = new JSDOM(html, { url: origin + "/?lang=de&join=0", pretendToBeVisual: true });
 const w = dom.window,
   d = w.document;
 if (teamMode || followMode) {

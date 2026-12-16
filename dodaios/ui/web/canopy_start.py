@@ -17,9 +17,12 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "a8e310851091f13c9015183b9205052b7deb8c398e162ce8546aac0a29658e9b"
-# Keep an already-installed 0.5.4 usable until the owner chooses to upgrade.
-_PREVIOUS_STATION = "b363fffb50489768c369e5e74f3c882d0f55a8bbfda99555259d2eaca89a7922"
+CANOPY_ACTIVE_SHA256 = "fd3cf1914367be43b30678f87af2d63c30c584b27c5b08aad3d965c2b12913ab"
+# Releases 0.5.4 and 0.5.5 shipped without the loading artwork.
+_PREVIOUS_STATIONS = {
+    "b363fffb50489768c369e5e74f3c882d0f55a8bbfda99555259d2eaca89a7922",
+    "a8e310851091f13c9015183b9205052b7deb8c398e162ce8546aac0a29658e9b",
+}
 _LAUNCHER = "Canopy-Station.exe"
 _PAGES = (
     "audio.js",
@@ -29,10 +32,12 @@ _PAGES = (
     "interface.js",
     "locale.js",
     "panels.js",
+    "redwood.jpg",
     "video.js",
     "words.json",
 )
 _FILES = (_LAUNCHER, "package.json", *("Portal/" + page for page in _PAGES))
+_PREVIOUS_FILES = tuple(name for name in _FILES if name != "Portal/redwood.jpg")
 _ALLOWED = {
     _LAUNCHER,
     "package.json",
@@ -84,10 +89,15 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
     _require_directory(root / "Portal")
     if any(item.name not in _ALLOWED for item in root.iterdir()):
         raise ValueError("Unexpected file beside studio launcher")
-    if {item.name for item in (root / "Portal").iterdir()} != set(_PAGES):
+    pages = {item.name for item in (root / "Portal").iterdir()}
+    if pages == set(_PAGES):
+        files, pins = _FILES, {CANOPY_ACTIVE_SHA256}
+    elif pages == set(_PAGES) - {"redwood.jpg"}:
+        files, pins = _PREVIOUS_FILES, _PREVIOUS_STATIONS
+    else:
         raise ValueError("Unexpected studio player resources")
     rows = []
-    for name in (".canopy-station", *_FILES):
+    for name in (".canopy-station", *files):
         path = root / name
         before = path.lstat()
         limit = (32 if name == _LAUNCHER else 1) * 1024 * 1024
@@ -111,9 +121,7 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
             rows.append(name + " " + checksum.hexdigest())
         if not os.path.samestat(before, path.lstat()):
             raise ValueError("Studio component replaced")
-    if hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest() not in {
-        CANOPY_ACTIVE_SHA256, _PREVIOUS_STATION,
-    }:
+    if hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest() not in pins:
         raise ValueError("Unrecognized studio release")
     _require_directory(root)
     return root / _LAUNCHER

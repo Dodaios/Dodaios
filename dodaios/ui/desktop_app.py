@@ -38,6 +38,7 @@ from dodaios.ui.section_windows import (
     EDITOR_MIN_SIZE,
     bar_anchor,
     bind_bar_visibility,
+    canopy_display,
     detached_window_options,
     detached_window_path,
     detached_window_size,
@@ -3638,6 +3639,8 @@ class DesktopApp:
     def _open_detached_window(self, view: str, query: str) -> dict[str, Any]:
         requested = view
         view = section_window(view)
+        if view == "canopy":
+            query = ""
         fallback = detached_window_path(requested, view, query)
         if view not in DETACHABLE_VIEWS:
             return {"ok": False, "reason": "unknown_view"}
@@ -3672,7 +3675,13 @@ class DesktopApp:
                     # The player keeps its own title, so restore the existing
                     # window object without depending on a Windows title lookup.
                     existing.show()
-                    existing.restore()
+                    if view == "canopy" and sys.platform == "win32":
+                        from dodaios.ui.window_frame import native_hwnd, window_is_maximized
+
+                        if not window_is_maximized(native_hwnd(existing) or 0):
+                            existing.restore()
+                    else:
+                        existing.restore()
                 except Exception as exc:  # noqa: BLE001
                     from loguru import logger
 
@@ -3696,10 +3705,15 @@ class DesktopApp:
             import webview  # noqa: PLC0415 — [desktop] extra, never module-level
 
             title = self._detached_title(view)
+            display = canopy_display(webview, self._window) if view == "canopy" else None
+            size = (display.width, display.height) if display else _primary_screen_size(webview)
+            options = detached_window_options(view, size, anchor)
+            if display:
+                options["screen"] = display
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
-                **detached_window_options(view, _primary_screen_size(webview), anchor),
+                **options,
                 resizable=True,
                 frameless=sys.platform != "darwin" and view not in ("call-transcript", "canopy"),
                 easy_drag=False,
@@ -3720,7 +3734,9 @@ class DesktopApp:
                 "fallback_url": fallback,
             }
         self._detached_windows[view] = window
-        self._arm_window_frame(window)
+        if view != "canopy":
+            # Canopy uses the system title bar. The frameless resize hook strips it.
+            self._arm_window_frame(window)
         if view == "quick-chat":
             bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)

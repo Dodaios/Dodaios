@@ -27,6 +27,7 @@ SETUP = PROJECT / "Tools" / "Setup"
 if __name__ == "__main__":
     sys.path.insert(0, str(PROJECT))
 
+from station import PAGES  # noqa: E402
 from station.installer import (  # noqa: E402
     APP,
     CHUNK,
@@ -186,10 +187,13 @@ def _copy_station(project: Path, station: Path) -> None:
         for path in sources(project / folder):
             if folder == "station" and path.suffix != ".py":
                 continue
+            if folder == "Portal" and path.relative_to(project / folder).as_posix() not in PAGES:
+                raise ValueError(f"Unexpected player resource: {path.name}")
             target = station / path.relative_to(project)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
-    for name in ("station/server.py", "station/installer.py", "Portal/index.html"):
+    required = ("station/server.py", "station/installer.py", *("Portal/" + page for page in PAGES))
+    for name in required:
         if not (station / name).is_file():
             raise ValueError(f"Incomplete station: {name}")
 

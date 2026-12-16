@@ -1,5 +1,5 @@
 import { Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { OverlayModal } from "@/components/layout/OverlayModal";
@@ -25,7 +25,7 @@ export function canopyOrigin(hostname: string, port: string): string | null {
 }
 
 type Ready = { installed: boolean; version: string };
-type Status = "checking" | "offline" | "unreachable" | Ready;
+type Status = "checking" | "offline" | "unreachable" | "handoff" | Ready;
 
 // A local browser origin may be outside the station's embedding allowlist.
 // Distinguish that transport failure from a response from an unknown app.
@@ -46,14 +46,15 @@ function browserTab(url: string) {
   };
 }
 
-async function checkCanopy(origin: string, signal: AbortSignal): Promise<Ready> {
-  const response = await fetch(`${origin}/ready`, {
+async function checkCanopy(origin: string, signal: AbortSignal, path: "/ready" | "/join-ready" = "/ready"): Promise<Ready> {
+  const response = await fetch(origin + path, {
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
     referrerPolicy: "no-referrer",
     signal,
   }).catch(() => { throw new CanopyUnreachable(); });
+  if (path === "/join-ready" && response.status === 404) throw new CanopyUnreachable();
   if (!response.ok) throw new Error("Canopy is unavailable");
   const data = await response.json();
   if (
@@ -63,6 +64,21 @@ async function checkCanopy(origin: string, signal: AbortSignal): Promise<Ready> 
     !/^[a-z0-9][a-z0-9.+_-]{0,63}$/i.test(data.version)
   ) throw new Error("Unexpected Canopy response");
   return { installed: data.installed, version: data.version };
+}
+
+async function probe(origin: string, signal: AbortSignal, detachedBrowser: boolean): Promise<Status> {
+  try {
+    return await checkCanopy(origin, signal);
+  } catch (error) {
+    // Temporary review ports cannot frame the player. A second, read-only
+    // endpoint can verify the station for navigation in this window only.
+    if (!(error instanceof CanopyUnreachable) || signal.aborted || !detachedBrowser ||
+        window.opener || window.top !== window || window.location.protocol !== "http:" ||
+        window.location.hostname !== "127.0.0.1" || Number(window.location.port) < 1024 ||
+        !document.querySelector("meta#preview-identity")) throw error;
+    const station = await checkCanopy(origin, signal, "/join-ready");
+    return station.installed ? "handoff" : "unreachable";
+  }
 }
 
 type SaveStatus = "idle" | "saving" | "saved" | "legacy" | "manual" | "save_failed" | "reveal_failed";
@@ -160,10 +176,12 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [launch, setLaunch] = useState<"idle" | "starting" | "failed">("idle");
   const pending = useRef<AbortController | null>(null);
+  const firstProbe = useRef(true);
+  const arrival = useRef<HTMLAnchorElement>(null);
 
   useEffect(() => () => pending.current?.abort(), []);
 
-  async function startInstalled() {
+  const startInstalled = useCallback(async () => {
     if (!native || !origin || pending.current || (status !== "offline" && status !== "unreachable")) return;
     const request = new AbortController();
     pending.current = request;
@@ -205,7 +223,15 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       window.clearTimeout(timeout);
       pending.current = null;
     }
-  }
+  }, [native, origin, status]);
+
+  useLayoutEffect(() => {
+    if (!firstProbe.current || status === "checking") return;
+    firstProbe.current = false;
+    // Only the detached desktop window may wake the pinned installation.
+    // An unexpected response or a later retry is never a launch request.
+    if (detached && native && status === "unreachable") void startInstalled();
+  }, [detached, native, status, startInstalled]);
 
   async function save() {
     if (!native || pending.current) return;
@@ -236,7 +262,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       request.abort();
       setStatus("offline");
     }, 3000);
-    checkCanopy(origin, request.signal).then(
+    probe(origin, request.signal, detached && !embedded).then(
       (ready) => { if (!request.signal.aborted) setStatus(ready); },
       (error: unknown) => {
         if (!request.signal.aborted) {
@@ -248,15 +274,23 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       window.clearTimeout(timeout);
       request.abort();
     };
-  }, [origin, status]);
+  }, [origin, status, detached, embedded]);
 
   const ready = typeof status === "object" ? status : null;
   const url = ready && origin ? `${origin}/?lang=${lang}` : null;
-  const frameUrl = native && url ? `${url}&host=desktop` : url;
-  // Only an explicit link can leave the unverified browser state. Never
-  // navigate automatically, include credentials or trust a response URL.
-  const separate = status === "unreachable" && origin && !embedded
-    ? `${origin}/?lang=${encodeURIComponent(lang)}` : null;
+  const frameUrl = url && `${url}${native ? "&host=desktop" : ""}${ready?.installed ? "&join=1" : ""}`;
+  // Only verified installations receive a join request. All destinations
+  // are fixed loopback URLs, independent of any address in the response.
+  const handoff = status === "handoff";
+  const separate = (status === "unreachable" || handoff) && origin && !embedded
+    ? `${origin}/?lang=${encodeURIComponent(lang)}${handoff ? "&join=1" : ""}` : null;
+  useEffect(() => {
+    if (!handoff) return;
+    arrival.current?.click();
+    // Keep an explicit retry path if browser policy prevented navigation.
+    const timer = window.setTimeout(() => setStatus("unreachable"), 3000);
+    return () => window.clearTimeout(timer);
+  }, [handoff]);
   const desk = useCanopyDesk(origin, frameUrl, detached);
   const threadLabel = desk.resolve || desk.openInHost ? t(OPEN_THREAD) : "";
   const title = t("sidebar.canopy.title");
@@ -373,10 +407,14 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
             className="min-h-0 w-full flex-1 border-0"
           />
         </>
-      ) : origin && status === "checking" ? (
+      ) : origin && (status === "checking" || handoff || (detached && launch === "starting")) ? (
         <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+          {handoff && separate && (
+            <a hidden ref={arrival} href={separate} target="_self" rel="noreferrer" referrerPolicy="no-referrer"
+              onClick={(event) => event.stopPropagation()}>{t("sidebar.canopy.continue")}</a>
+          )}
           <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
-          {t("common.loading")}
+          {t(launch === "starting" ? "sidebar.canopy.starting" : "common.loading")}
         </div>
       ) : (
         <CanopyUnavailable

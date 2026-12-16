@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import socket
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+from station import PAGES
 from station.control import Seats, Tunnel, parse_command
 from station.delivery import Shelf, catalogue_busy
 from station.history import History
@@ -42,17 +44,6 @@ APPS = frozenset(
     f"http://{host}:{port}"
     for host in ("127.0.0.1", "localhost", "[::1]")
     for port in (47821, 47822, 47921, 5173, 5174)
-)
-FILES = (
-    "index.html",
-    "canopy.css",
-    "canopy.js",
-    "audio.js",
-    "locale.js",
-    "interface.js",
-    "video.js",
-    "panels.js",
-    "words.json",
 )
 MAX_MODEL = 64 * 1024 * 1024
 DESK_VIEWS = frozenset(("seat", "trio", "tools", "files", "face", "code", "hands"))
@@ -154,7 +145,13 @@ class Station:
         if own not in self.origins:
             raise web.HTTPForbidden()
         origin = request.headers.get("Origin")
-        if request.path == "/ready":
+        if request.path == "/join-ready":
+            # A detached preview can only identify a player. Its temporary port
+            # has no access to the frame, session, downloads or control socket.
+            preview = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{3,4})", origin or "")
+            if not preview or origin in APPS or not 1024 <= int(preview.group(1)) <= 65535:
+                raise web.HTTPForbidden()
+        elif request.path == "/ready":
             if origin and origin not in APPS and origin not in self.origins:
                 raise web.HTTPForbidden()
         elif request.path.startswith("/engine/"):
@@ -166,7 +163,7 @@ class Station:
             ticket = request.query.get("ref", "")
             if self.downloads.pop(ticket, 0) < time.monotonic() or (origin and origin != own):
                 raise web.HTTPForbidden()
-        elif request.path == "/" or request.path[1:] in FILES:
+        elif request.path == "/" or request.path[1:] in PAGES:
             if origin and origin not in APPS and origin not in self.origins:
                 raise web.HTTPForbidden()
         else:
@@ -183,7 +180,7 @@ class Station:
                 if not secrets.compare_digest(token.encode(), self.token.encode()):
                     raise web.HTTPForbidden()
         response = await handler(request)
-        if request.path == "/ready" and origin:
+        if request.path in ("/ready", "/join-ready") and origin:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Vary"] = "Origin"
         response.headers.update(
@@ -207,6 +204,7 @@ class Station:
         app.add_routes(
             [
                 web.get("/ready", self.ready),
+                web.get("/join-ready", self.ready),
                 web.get("/session", self.session),
                 web.get("/screen", self.screen),
                 web.get("/control", self.control),
@@ -263,7 +261,7 @@ class Station:
     async def file(self, request):
         # All paths originate in the application manifest. A request can only
         # select a predeclared resource and never contributes a path segment.
-        assets = {name: self.resources / name for name in FILES}
+        assets = {name: self.resources / name for name in PAGES}
         path = assets.get(request.match_info.get("resource", "index.html"))
         if path is None:
             raise web.HTTPNotFound()
@@ -276,6 +274,7 @@ class Station:
             ".css": "text/css",
             ".json": "application/json",
             ".html": "text/html",
+            ".jpg": "image/jpeg",
         }[path.suffix]
         return response
 

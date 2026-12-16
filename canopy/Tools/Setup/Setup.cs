@@ -126,7 +126,8 @@ internal static class Setup
                 Update(40);
             }
         }
-        foreach (string required in new [] {StationName, "package.json", "Portal/index.html", "station/server.py"})
+        foreach (string required in new [] {StationName, "package.json", "Portal/index.html",
+                                            "Portal/redwood.jpg", "station/server.py"})
             if (!File.Exists(Under(destination, required))) throw new InvalidDataException();
     }
 

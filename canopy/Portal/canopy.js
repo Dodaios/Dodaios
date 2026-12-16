@@ -1,5 +1,5 @@
 import { Score } from "./audio.js";
-import { icon, paintIcons, engrave } from "./interface.js";
+import { icon, paintIcons } from "./interface.js";
 import { lexicon } from "./locale.js";
 import { Channel, still } from "./video.js";
 import {
@@ -32,6 +32,10 @@ const s = {
   feed: { agents: [] },
   stats: { map: 0, view: "home", selected: -1, time: 15.8, speed: 1 },
   scene: "gate",
+  arriving:
+    !location.hash &&
+    (params.get("join") === "1" ||
+      (window.parent === window && !params.has("join") && !document.referrer)),
   active: 0,
   selected: 0,
   drawer: "",
@@ -116,7 +120,6 @@ function grow() {
         "</button>",
     )
     .join("");
-  engrave(s.selected);
 }
 function applyLanguage() {
   clearRemoval();
@@ -176,10 +179,12 @@ function districts() {
 function updateGate() {
   const m = s.status;
   const operation = packageAction();
-  const busy = !!operation || s.scene === "loading" || s.switching;
+  const busy = s.arriving || !!operation || s.scene === "loading" || s.switching;
   const problem = s.fail || m.error;
   const repair = m.error === "runtime_changed" || m.phase_game === "damaged";
   const installed = !!m.installed;
+  $("entrance").classList.toggle("preparing", busy);
+  paintText("chapter", busy ? t(ids[s.selected]) : t("edition"));
   $("call").hidden = busy || !!s.quit;
   $("loading").hidden = !busy || !!s.quit;
   $("start").disabled = !!connecting || (!s.connected && !s.fail);
@@ -195,6 +200,7 @@ function updateGate() {
             : "enter",
   );
   $("stamp").textContent = m.version ? "V " + m.version : "";
+  $("stamp").hidden = busy;
   $("options").hidden = !s.connected;
   $("options").querySelector("span").textContent = qualityName[m.quality] || "4K UHD";
   $("startLinks").hidden = busy || !s.connected || !!s.quit;
@@ -208,7 +214,8 @@ function updateGate() {
   $("quitActions").hidden = s.quit === "quitting";
   $("confirmQuit").hidden = $("cancelQuit").hidden = s.quit !== "confirmQuit";
   $("reconnect").hidden = s.quit !== "quitDone";
-  $("sites").hidden = $("explain").hidden = !!s.quit;
+  $("sites").hidden = busy || !!s.quit;
+  $("explain").hidden = !!s.quit;
   if (s.quit) paintText("quitMessage", t(s.quit));
   let tell = installed ? t("record") : m.total ? t("space") + " · " + fileSize(m.total) : "";
   const track = $("loading").querySelector(".track");
@@ -223,8 +230,9 @@ function updateGate() {
     $("progress").style.width = progress + "%";
     $("done").textContent = progress + "%";
   } else if (busy) {
-    const preparing =
-      m.phase_game === "verifying"
+    const preparing = s.arriving
+      ? "connecting"
+      : m.phase_game === "verifying"
         ? "check"
         : m.phase_game === "playing"
           ? "connecting"
@@ -237,7 +245,8 @@ function updateGate() {
     );
     track.removeAttribute("aria-valuenow");
     track.classList.add("busy");
-    $("done").textContent = Math.floor((clock() - s.boot) / 1000) + " " + t("sec");
+    const seconds = Math.floor((clock() - s.boot) / 1000);
+    paintText("done", !s.arriving && seconds > 0 ? count(seconds) + " " + t("sec") : "");
     tell = t(ids[s.selected] + "Sub");
   } else if (problem) {
     tell = t(
@@ -367,6 +376,7 @@ function finishIntro() {
   );
 }
 function gate() {
+  s.arriving = false;
   restoringVideo = allowVideoRetry = 0;
   clearTimeout(slowTimer);
   clearTimeout(openingTimer);
@@ -2119,4 +2129,24 @@ window.addEventListener("pageshow", (event) => {
 paintIcons();
 applyLanguage();
 let ticker = setInterval(tick, 420);
-connect();
+async function arrive() {
+  const online = await connect();
+  const join = s.arriving;
+  s.arriving = false;
+  // Consume the launch request once. A return to the menu, an interrupted
+  // transfer or a damaged installation must never trigger a package write.
+  if (
+    online &&
+    join &&
+    s.connected &&
+    s.status.installed &&
+    !s.status.error &&
+    !packageAction() &&
+    !["damaged", "missing", "error"].includes(s.status.phase_game)
+  ) {
+    await start();
+  } else {
+    updateGate();
+  }
+}
+arrive();
