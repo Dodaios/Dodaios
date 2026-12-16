@@ -1,0 +1,277 @@
+C:\Users\Administrator\Desktop\Personal Jarvis\scripts\art\build_city_reference.py:20: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  mat.use_nodes = True
+Info: Saved as "city-reference.blend"
+Saved editable reference collections; export using the study manifest.
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit
+00:01.031  blend            | Read blend: "C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\city-realism-study\source\city-reference.blend"
+INFO Draco mesh compression is available, use library at C:\Program Files\Blender Foundation\Blender 5.0\5.0\scripts\addons_core\io_scene_gltf2\extern_draco.dll
+10:35:32 | INFO: Starting glTF 2.0 export
+10:35:32 | INFO: Extracting primitive: Cube.001
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.002
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.003
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.004
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.005
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.006
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.007
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.008
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.009
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.010
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.011
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.012
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.013
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.014
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.015
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.016
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.017
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.018
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.019
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.020
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Extracting primitive: Cube.021
+10:35:32 | INFO: Primitives created: 1
+10:35:32 | INFO: Finished glTF 2.0 export in 0.03702664375305176 s
+
+Exported review asset station: {'bytes': 163700, 'meshes': 21, 'materials': 5, 'animations': []}
+Review export only; existing production asset gates still apply before integration.
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit
+00:01.234  blend            | Read blend: "C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\city-realism-study\source\city-reference.blend"
+INFO Draco mesh compression is available, use library at C:\Program Files\Blender Foundation\Blender 5.0\5.0\scripts\addons_core\io_scene_gltf2\extern_draco.dll
+10:35:34 | INFO: Starting glTF 2.0 export
+10:35:34 | INFO: Extracting primitive: Cube.022
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.023
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.024
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.025
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.026
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.027
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.028
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.029
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.030
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.031
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.032
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.033
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.034
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.035
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.036
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.037
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.038
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.039
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.040
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.041
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.042
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.043
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.044
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.045
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.046
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.047
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.048
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.049
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.050
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.051
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.052
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.053
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.054
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.055
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.056
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.057
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.058
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.059
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.060
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.061
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.062
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.063
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.064
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.065
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.066
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.067
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.068
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.069
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.070
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.071
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.072
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.073
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.074
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.075
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.076
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.077
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.078
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.079
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.080
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Extracting primitive: Cube.081
+10:35:34 | INFO: Primitives created: 1
+10:35:34 | INFO: Finished glTF 2.0 export in 0.13985824584960938 s
+
+Exported review asset building: {'bytes': 461480, 'meshes': 60, 'materials': 6, 'animations': []}
+Review export only; existing production asset gates still apply before integration.
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit
+00:01.094  blend            | Read blend: "C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\city-realism-study\source\city-reference.blend"
+INFO Draco mesh compression is available, use library at C:\Program Files\Blender Foundation\Blender 5.0\5.0\scripts\addons_core\io_scene_gltf2\extern_draco.dll
+10:35:36 | INFO: Starting glTF 2.0 export
+10:35:36 | INFO: Extracting primitive: Cube.082
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.083
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.084
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.085
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.086
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.087
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.088
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.089
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.090
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.091
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.092
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Extracting primitive: Cube.093
+10:35:36 | INFO: Primitives created: 1
+10:35:36 | INFO: Finished glTF 2.0 export in 0.022186994552612305 s
+
+Exported review asset train: {'bytes': 93292, 'meshes': 12, 'materials': 4, 'animations': []}
+Review export only; existing production asset gates still apply before integration.
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit
+00:01.266  blend            | Read blend: "C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\city-realism-study\source\city-reference.blend"
+INFO Draco mesh compression is available, use library at C:\Program Files\Blender Foundation\Blender 5.0\5.0\scripts\addons_core\io_scene_gltf2\extern_draco.dll
+10:35:38 | INFO: Starting glTF 2.0 export
+10:35:38 | INFO: Extracting primitive: Cube.094
+10:35:38 | INFO: Primitives created: 1
+10:35:38 | INFO: Extracting primitive: Icosphere
+10:35:38 | INFO: Primitives created: 1
+10:35:38 | INFO: Extracting primitive: Icosphere.001
+10:35:38 | INFO: Primitives created: 1
+10:35:38 | INFO: Extracting primitive: Icosphere.002
+10:35:38 | INFO: Primitives created: 1
+10:35:38 | INFO: Extracting primitive: Icosphere.003
+10:35:38 | INFO: Primitives created: 1
+10:35:38 | INFO: Finished glTF 2.0 export in 0.011117696762084961 s
+
+Exported review asset tree: {'bytes': 43236, 'meshes': 5, 'materials': 2, 'animations': []}
+Review export only; existing production asset gates still apply before integration.
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit
+00:00.937  blend            | Read blend: "C:\Users\Administrator\Desktop\Personal Jarvis\art\studies\city-realism-study\source\city-reference.blend"
+INFO Draco mesh compression is available, use library at C:\Program Files\Blender Foundation\Blender 5.0\5.0\scripts\addons_core\io_scene_gltf2\extern_draco.dll
+10:35:40 | INFO: Starting glTF 2.0 export
+10:35:40 | INFO: Extracting primitive: Cube.095
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.096
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.097
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.098
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.099
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.100
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.101
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.102
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.103
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.104
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.105
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Extracting primitive: Cube.106
+10:35:40 | INFO: Primitives created: 1
+10:35:40 | INFO: Finished glTF 2.0 export in 0.07903742790222168 s
+
+Exported review asset citizen: {'bytes': 94236, 'meshes': 12, 'materials': 4, 'animations': ['leg_lAction', 'shin_lAction', 'shoe_lAction', 'leg_rAction', 'shin_rAction', 'shoe_rAction']}
+Review export only; existing production asset gates still apply before integration.
+Blender 5.0.1 (hash a3db93c5b259 built 2025-12-16 01:32:30)
+
+Blender quit
