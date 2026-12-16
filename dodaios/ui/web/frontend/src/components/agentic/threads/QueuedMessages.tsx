@@ -1,4 +1,4 @@
-import { ChatThumbnail } from "@/components/agentchat/ChatThumbnail";
+import { ChatThumbnail, prefetchViewerImage } from "@/components/agentchat/ChatThumbnail";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUp, ChevronUp, FileText, Film, Image as ImageIcon, Maximize2, Play, X } from "lucide-react";
@@ -117,6 +117,8 @@ function QueuedAttachmentStrip({
                   data-testid={kind === "image" ? "thread-queue-attachment-image" : "thread-queue-attachment-video"}
                   aria-label={fill(t("chat_media.expand"), { file: file.name })}
                   title={file.name}
+                  onPointerEnter={kind === "image" ? () => prefetchViewerImage(safe) : undefined}
+                  onFocus={kind === "image" ? () => prefetchViewerImage(safe) : undefined}
                   className="group/thumb relative block h-16 min-w-[4rem] max-w-[10rem] shrink-0 cursor-zoom-in overflow-hidden rounded-xl border border-border bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {kind === "video" ? (

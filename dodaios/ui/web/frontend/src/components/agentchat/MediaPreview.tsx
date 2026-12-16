@@ -1,4 +1,4 @@
-import { ChatThumbnail, ViewerPicture } from "./ChatThumbnail";
+import { ChatThumbnail, prefetchViewerImage, ViewerPicture } from "./ChatThumbnail";
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Download, Image as ImageIcon, Maximize2, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -211,6 +211,12 @@ function ViewerBody({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [gallery]);
 
+  useEffect(() => {
+    if (!gallery) return;
+    if (index > 0) prefetchViewerImage(gallery[index - 1].src);
+    if (index < gallery.length - 1) prefetchViewerImage(gallery[index + 1].src);
+  }, [gallery, index]);
+
   const active = gallery ? (gallery[index] ?? { src, label }) : { src, label };
   const visibleSrc = localMediaUrl(active.src);
   if (!visibleSrc) return <Dialog.Title>{t("chat_media.unavailable")}</Dialog.Title>;
@@ -297,12 +303,14 @@ function ViewerBody({
               aria-label={item.label}
               aria-current={itemIndex === index ? "true" : undefined}
               onClick={() => setIndex(itemIndex)}
+              onPointerEnter={() => prefetchViewerImage(item.src)}
+              onFocus={() => prefetchViewerImage(item.src)}
               className={cn(
                 "flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted/30 p-0.5 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 itemIndex === index ? "border-accent opacity-100 ring-2 ring-accent/35" : "border-border/60 opacity-65 hover:opacity-100",
               )}
             >
-              <ChatThumbnail src={item.src} alt="" className="h-full w-full object-contain" />
+              <ChatThumbnail src={item.src} alt="" loading="eager" decoding="sync" className="h-full w-full object-contain" />
             </button>
           ))}
         </div>
@@ -504,6 +512,8 @@ export function MediaPreview({
               <button
                 type="button"
                 aria-label={fill(t("chat_media.expand"), { file: label })}
+                onPointerEnter={() => prefetchViewerImage(safe)}
+                onFocus={() => prefetchViewerImage(safe)}
                 className="block max-w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <ChatThumbnail
@@ -561,6 +571,8 @@ export function MediaPreview({
             <button
               type="button"
               aria-label={fill(t("chat_media.expand"), { file: label })}
+              onPointerEnter={() => prefetchViewerImage(safe!)}
+              onFocus={() => prefetchViewerImage(safe!)}
               // A thumbnail is a fixed tile, so the row never moves while the
               // picture loads, however wide or tall the picture is.
               className={cn(
