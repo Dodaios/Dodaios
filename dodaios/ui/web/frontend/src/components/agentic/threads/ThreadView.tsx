@@ -377,7 +377,7 @@ export function ThreadView({ onScreen, column }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [openAgent, onScreen, agentPath]);
 
-  const currentComputerId = session?.computer_id ?? draft.computerId ?? "";
+  const currentComputerId = (isDraft ? draft.computerId : session?.computer_id) ?? "";
   const currentIsCloud = isCloudTarget(currentComputerId);
   const [linkedRepos, setLinkedRepos] = useState<Record<string, string>>({});
   useEffect(() => {
