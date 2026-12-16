@@ -4,7 +4,7 @@ import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { chatHistory, reduceHistory, TimelineCache } from "./chatHistory";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
-import { adoptListedConversation, applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
+import { adoptListedConversation, applySessionPatch, currentPlacementRow, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bumpSessionMessageMs, isPromptEvent, patchPromptedSessions } from "./agentChatRowOrder";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/heldFiles";
@@ -896,8 +896,9 @@ export function createAgentChatStore(
             const align = (row: AgentChatSession) => mismatch !== "trust"
               ? aligned(row, state.timeline)
               : row.running === false ? row : { ...row, running: false };
+            const open = state.activeSession;
             const next = sid
-              ? sessions.map((row) => row.session_id === sid ? align(row) : row)
+              ? sessions.map((row) => row.session_id === sid ? align(currentPlacementRow(open, row)) : row)
               : sessions;
             const shared = reuseHistoryRows(state.sessions, next, (row) => row.session_id);
             // A linked thread can open before either its list row or its
@@ -909,6 +910,14 @@ export function createAgentChatStore(
               ? align(adoptListedConversation(state.activeSession, shared.find((row) => row.session_id === sid)))
               : state.activeSession;
             if (shared === state.sessions && active === state.activeSession) return state;
+            if (active && open && !patchQueues.has(active.session_id) && (
+              active.computer_id !== open.computer_id || active.cloud_repo !== open.cloud_repo ||
+              active.cloud_branch !== open.cloud_branch
+            )) {
+              const draft = { ...state.draft, computerId: active.computer_id ?? "",
+                cloudRepo: active.cloud_repo ?? "", cloudBranch: active.cloud_branch ?? "" };
+              return { sessions: shared, activeSession: active, draft };
+            }
             return { sessions: shared, activeSession: active };
           });
           // A disagreement means the socket may be behind: read it again now
@@ -1176,7 +1185,7 @@ export function createAgentChatStore(
           // A thread opened from the list already has a runner and model
           // before its transcript arrives. Never paint the previous seat.
           ...(surface === "agent" && {
-            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "" },
+            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "", computerId: "", cloudRepo: "", cloudBranch: "" },
           }),
           timeline, recent: undefined,
           opening: known === null,
