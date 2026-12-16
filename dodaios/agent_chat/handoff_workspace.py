@@ -268,7 +268,8 @@ def published_checkout(source: str, work: Workspace, root: Path) -> Path:
     return project
 
 
-def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
+def _published(root: Path, head: str) -> tuple[str, str]:
+    """The GitHub repository and branch whose published tip is ``head``."""
     origin = git(root, "config", "--get", "remote.origin.url").decode().strip()
     match = re.fullmatch(
         r"(?:https://github\.com/|git@github\.com:)"
@@ -284,9 +285,11 @@ def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
         raise Refused("publish") from exc
     if published.decode().strip() != head:
         raise Refused("publish")
-    flags = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
-    names = _names(git(root, "diff", *flags, "--name-only", "-z", head, "--"))
-    new = _names(git(root, "ls-files", "-oz", "--exclude-standard")) if new_files else []
+    return match[1], branch
+
+
+def _check_changed(root: Path, names: list[str], new: list[str]) -> None:
+    """Refuse links, folders, secrets and oversized files among the changed paths."""
     if len(new) > MAX_NEW_FILES:
         raise Refused("untracked", _by_folder(new))
     unsafe = [name for name in names + new if not safe_name(name)]
@@ -300,13 +303,18 @@ def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
             unsafe.append(name)
     if unsafe:
         raise Refused("unsafe", sorted(set(unsafe)))
-    body = git(root, "diff", *flags, "--full-index", head, "--")
+
+
+_DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
+
+
+def _patch(root: Path, head: str, names: list[str], new: list[str]) -> str:
+    body = git(root, "diff", *_DIFF_FLAGS, "--full-index", head, "--")
     for name in new:
         if (root / name).stat().st_size > MAX_PATCH:
             raise Refused("size", [name])
-        body += git(
-            root, "diff", "--no-index", *flags, "--full-index", "--", "/dev/null", name, diff=True
-        )
+        added = ("--full-index", "--", "/dev/null", name)
+        body += git(root, "diff", "--no-index", *_DIFF_FLAGS, *added, diff=True)
     if len(body) > MAX_PATCH:
         raise Refused("size", sorted(names + new))
     patch = body.decode("utf-8")
@@ -314,7 +322,15 @@ def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
         r"(?m)^(Binary files |Submodule |.*mode (120000|160000))", patch
     ):
         raise Refused("unsafe", sorted(names + new))
-    return Workspace(head, {}, [], match[1], branch, patch)
+    return patch
+
+
+def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
+    repo, branch = _published(root, head)
+    names = _names(git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z", head, "--"))
+    new = _names(git(root, "ls-files", "-oz", "--exclude-standard")) if new_files else []
+    _check_changed(root, names, new)
+    return Workspace(head, {}, [], repo, branch, _patch(root, head, names, new))
 
 
 def _likely_text(root: Path, paths: list[str]) -> dict[str, int]:
