@@ -662,10 +662,12 @@ class AppSetupMixin(_HostBase):
         if self._cli_registry is not None:
             return self._cli_registry
         try:
+            from dodaios.clis.probe_snapshot import snapshot_path
             from dodaios.clis.registry import CliToolRegistry
             from dodaios.clis.shared import set_active_registry
+            from dodaios.core.config import DATA_DIR
 
-            registry = CliToolRegistry(bus=self.bus)
+            registry = CliToolRegistry(bus=self.bus, snapshot_path=snapshot_path(DATA_DIR))
             self._cli_registry = registry
             self._deferred_cli_registry = False
             app.state.cli_registry = registry
@@ -721,7 +723,19 @@ class AppSetupMixin(_HostBase):
             try:
                 if registry is None and ensure_fn is not None:
                     registry = await asyncio.to_thread(ensure_fn, self.app)
-                if registry is not None:
+                if registry is not None and label == "cli":
+                    # The last probe results show the CLI list at once; the
+                    # re-probe of ~40 CLIs waits its turn behind the brain and
+                    # the ambient loops (ADR-0049).
+                    from dodaios.core import boot_queue
+
+                    seed = getattr(registry, "seed_from_snapshot", None)
+                    if seed is not None:
+                        await asyncio.to_thread(seed)
+                    await boot_queue.run(
+                        "cli-registry", registry.bootstrap, priority=boot_queue.LATER
+                    )
+                elif registry is not None:
                     await registry.bootstrap()
             except Exception as exc:  # noqa: BLE001 -- other registries remain usable
                 logger.opt(exception=exc).warning("{} registry bootstrap failed", label)
