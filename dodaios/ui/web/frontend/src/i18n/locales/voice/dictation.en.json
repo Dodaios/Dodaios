@@ -14,6 +14,7 @@
       "engine_no_key": "No key is saved for {configured}, so speech is recognized on this computer.",
       "engine_no_key_slow": "No key is saved for {configured}, so speech is recognized on this computer with Whisper, which is slow without a graphics card. The Parakeet model under API Keys (about 490 MB) is many times faster.",
       "engine_other_provider": "No key is saved for {configured}. {provider} recognizes your speech instead.",
+      "engine_provider_gone": "{configured} is not available in this version. {provider} recognizes your speech instead. You can choose another provider under API Keys.",
       "load_failed": "Dictation could not be loaded.",
       "start_failed": "Dictation could not start.",
       "stop_failed": "Dictation could not stop.",
