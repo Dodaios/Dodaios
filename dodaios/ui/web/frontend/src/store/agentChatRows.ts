@@ -35,6 +35,21 @@ export function mergeSessionRow(
   return merged;
 }
 
+/** A list read started before a move must not roll the sidebar back. */
+export function currentPlacementRow(active: AgentChatSession | null, listed: AgentChatSession): AgentChatSession {
+  if (active?.session_id !== listed.session_id || listed.updated_ms >= active.updated_ms) return listed;
+  return placementChanged(active, listed) ? active : listed;
+}
+
+function placementChanged(active: AgentChatSession, listed: AgentChatSession): boolean {
+  return listed.computer_id !== undefined && (
+    listed.computer_id !== (active.computer_id ?? "") ||
+    (listed.pending_move ?? "") !== (active.pending_move ?? "") ||
+    (listed.cloud_repo ?? "") !== (active.cloud_repo ?? "") ||
+    (listed.cloud_branch ?? "") !== (active.cloud_branch ?? "")
+  );
+}
+
 /**
  * Take the coding CLI's conversation id from a fresh list row onto the open
  * session. Nothing else tells the open session about it: no event carries the
@@ -51,11 +66,20 @@ export function adoptListedConversation(
   listed: AgentChatSession | undefined,
 ): AgentChatSession {
   if (!listed || listed.session_id !== active.session_id) return active;
-  const vendor = listed.vendor_session || "";
-  if (!vendor || vendor === active.vendor_session) return active;
   if (listed.provider !== active.provider) return active;
   if ((listed.cleared_seq ?? 0) < (active.cleared_seq ?? 0)) return active;
   if ((listed.updated_ms ?? 0) < (active.updated_ms ?? 0)) return active;
+  // A move can finish in another window or after a turn while disconnected.
+  // Its vendor id can legitimately be cleared when the conversation moves.
+  if (placementChanged(active, listed)) {
+    return {
+      ...active, computer_id: listed.computer_id, pending_move: listed.pending_move ?? "",
+      cloud_repo: listed.cloud_repo ?? "", cloud_branch: listed.cloud_branch ?? "",
+      vendor_session: listed.vendor_session, updated_ms: listed.updated_ms,
+    };
+  }
+  const vendor = listed.vendor_session || "";
+  if (!vendor || vendor === active.vendor_session) return active;
   return { ...active, vendor_session: vendor };
 }
 

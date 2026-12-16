@@ -31,7 +31,7 @@ import httpx
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_chat.questions import CANCELLED, parse_questions
+from dodaios.agent_chat.questions import CANCELLED, MAX_QUESTIONS, parse_questions
 from dodaios.agent_chat.runner_cli.claude import (
     claude_bypass_chosen,
     claude_question_rows,
@@ -868,7 +868,7 @@ class _CloudStreamSession:
                 {
                     "behavior": "deny",
                     "message": (
-                        f"Invalid questions ({exc}). Ask 1-4 questions with 2-4 options each."
+                        f"Ask 1-{MAX_QUESTIONS} questions with 2-4 options each. {exc}"
                     ),
                 },
                 False,

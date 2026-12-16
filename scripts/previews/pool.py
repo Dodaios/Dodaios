@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from scripts import merge_consent
-from scripts.previews import runtime, screens
+from scripts.previews import desk, runtime, screens
 from scripts.previews.repository import Repository, command
 
 LOG = logging.getLogger(__name__)
@@ -23,6 +23,11 @@ def identity(number: int, sha: str) -> str:
     if number < 1 or not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("invalid")
     return f"{number}-{sha}"
+
+
+def size(facts: dict) -> list[int]:
+    """Files changed, lines added and lines removed, as GitHub counts them."""
+    return [int(facts.get(name) or 0) for name in ("changed_files", "additions", "deletions")]
 
 
 def save(path: Path, data: dict) -> None:
@@ -40,6 +45,8 @@ class Pool:
         self.rows = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else {}
         self.jobs: dict[str, dict] = {}
         self.taken: set[int] = set()
+        self.refreshing = threading.Lock()
+        self.refreshed = 0.0
         self.queues = [ThreadPoolExecutor(AGENTS), ThreadPoolExecutor(1)]
 
     def register(self, number: int, head: str, agent: str, view: str) -> str:
@@ -66,7 +73,7 @@ class Pool:
                     branch=facts["head"]["ref"],
                 ),
             )
-            record.update(title=facts["title"][:160], ui=ui)
+            record.update(title=facts["title"][:160], ui=ui, size=size(facts))
             if record["stage"] == "stale":
                 record.update(stage="checking", evidence="", accepted=False, photos=[])
             save(self.file, self.rows)
@@ -189,6 +196,7 @@ class Pool:
     def snapshot(self) -> dict:
         with self.lock:
             return dict(
+                repo=self.repo.slug,
                 rows={k: dict(r) for k, r in self.rows.items()},
                 jobs={
                     k: {field: v for field, v in j.items() if field != "cancel"}
@@ -229,6 +237,11 @@ class Pool:
                 job = self.personal(key, session)
                 if not job["opened"] or body != row["head"] or not row.get("accepted"):
                     raise ValueError("missing")
+            elif action == "merge":
+                # The person's own click approves exactly this commit. submit() still
+                # demands green checks and the agent's evidence for the same head.
+                if row["stage"] != "ready" or body != row["head"]:
+                    raise ValueError("changed")
             elif action == "feedback":
                 if row["stage"] not in {"ready", "verified", "feedback"}:
                     raise ValueError("changed")
@@ -252,14 +265,52 @@ class Pool:
                     row["stage"] = previous
             raise
         with self.lock:
-            row["stage"] = "approved" if action == "approve" else "closed"
+            row["stage"] = "closed" if action == "discard" else "approved"
             save(self.file, self.rows)
             for job in self.jobs.values():
                 if key in job["keys"]:
                     job["cancel"].set()
         return {}
 
-    def refresh(self) -> None:
+    def attribute(self, key: str, spacing: float = 600) -> list[dict]:
+        """Ask the person's app which coding threads opened this PR; keep its answer.
+
+        An empty answer is asked again later: the app records a PR after its thread opened it.
+        """
+        row = self.rows[key]
+        if not row.get("by") and time.time() - row.get("asked", 0) >= spacing:
+            found = desk.agents(self.repo.path, self.repo.slug, row["number"])
+            with self.lock:
+                row.update(by=found, asked=time.time())
+                save(self.file, self.rows)
+        return row.get("by") or []
+
+    def describe(self, key: str, facts: dict) -> None:
+        """Keep an open row's title, size and agent current."""
+        with self.lock:
+            row = self.rows[key]
+            fresh = dict(title=facts["title"][:160], size=size(facts))
+            if any(row.get(name) != value for name, value in fresh.items()):
+                row.update(fresh)
+                save(self.file, self.rows)
+        try:
+            self.attribute(key)
+        except ValueError:
+            LOG.info("The app did not name an agent for PR %s", facts.get("number"))
+
+    def refresh(self, spacing: float = 0) -> None:
+        """Follow GitHub: a merge or close made anywhere else leaves the open list."""
+        # One pass at a time: two passes would race on the same fast-forward.
+        if not self.refreshing.acquire(blocking=False):
+            return
+        try:
+            if time.monotonic() - self.refreshed >= spacing:
+                self.refreshed = time.monotonic()
+                self._refresh()
+        finally:
+            self.refreshing.release()
+
+    def _refresh(self) -> None:
         """Observe external pushes and track the merge without touching open previews."""
         for key, row in self.snapshot()["rows"].items():
             if row["stage"] in {"closed", "stale", "merged", "submitting", "blocked"}:
@@ -273,10 +324,13 @@ class Pool:
                 elif facts["state"] != "open":
                     stage = "closed"
                 else:
+                    self.describe(key, facts)
                     continue
                 with self.lock:
                     if self.rows[key]["stage"] == row["stage"]:
-                        self.rows[key].update(stage=stage, accepted=False)
+                        self.rows[key].update(
+                            stage=stage, accepted=False, merged=bool(facts["merged"])
+                        )
                         save(self.file, self.rows)
             except Exception:
                 LOG.exception("Cannot refresh PR %s", row["number"])

@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, MessageCircleQuestion } from "lucide-react";
+import { useQuestionPreview } from "./useQuestionPreview";
+import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Check, MessageCircleQuestion, Pencil, X } from "lucide-react";
 import type { QuestionState, Timeline, ToolBlock } from "@/components/agentchat/reduce";
 import { fill, useT } from "@/i18n";
-import type { QuestionSubmitAnswer } from "@/lib/agentChatApi";
+import { DictationButton } from "@/components/agentchat/DictationButton";
+import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { patchQuestionDraft, useQuestionDraft } from "@/components/agentchat/questions/questionDraftStore";
+import {
+  EMPTY_ANSWER, hasAnswer, pickSingle, seriesPayload, toggleMulti, withText, type LocalAnswer,
+} from "@/components/agentchat/questions/questionModel";
+import { BrandedSelect } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { useThreadChat } from "./threadModel";
 
@@ -24,180 +31,192 @@ function openQuestion(timeline: Timeline): { block: ToolBlock; question: Questio
   return null;
 }
 
-type QuestionPanelDraft = { optionIndex: number } | { text: string };
-
-/** At most one "still answering" ping per 20 seconds while stepping through a multi-question card. */
-const QUESTION_TOUCH_EVERY_MS = 20_000;
-
 export function QuestionPanel({ timeline }: { timeline: Timeline }) {
+  const chat = useThreadChat();
+  const sessionId = chat((state) => state.activeSessionId);
+  const open = openQuestion(useQuestionPreview() ?? timeline);
+  if (!open || !sessionId || !open.question.answers.includes(null)) return null;
+  const id = JSON.stringify(["thread", sessionId, open.question.questionId]);
+  return <QuestionSeries key={id} id={id} question={open.question} />;
+}
+
+const iconButton = "inline-flex size-7 items-center justify-center rounded-full hover:bg-secondary hover:text-foreground disabled:opacity-30 disabled:pointer-events-none";
+const action = "rounded-full px-3 py-1.5 text-xs font-medium disabled:opacity-40";
+
+function QuestionSeries({ id, question }: { id: string; question: QuestionState }) {
   const t = useT();
   const chat = useThreadChat();
-  const open = openQuestion(timeline);
-  const questionId = open?.question.questionId ?? null;
-  const [drafts, setDrafts] = useState<Record<number, QuestionPanelDraft>>({});
-  const [cursor, setCursor] = useState<number | null>(null);
-  const [text, setText] = useState("");
+  const { questions, answers, questionId } = question;
+  const { step, answers: drafts } = useQuestionDraft(id);
+  const pending = questions.map((_, i) => i).filter((i) => answers[i] === null);
+  const index = pending.includes(step) ? step : pending[0];
+  const item = questions[index];
+  const local = drafts[index] ?? EMPTY_ANSWER;
+  const [collapsed, setCollapsed] = useState(false);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const lastTouch = useRef(0);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const beforeMic = useRef<LocalAnswer | null>(null);
+  const position = pending.indexOf(index);
+  const next = pending[position + 1];
+  const missing = pending.find((i) => i !== index && !hasAnswer(drafts[i]));
+  const destination = next ?? missing;
+  const label = fill(t("question_card.step"), { current: index + 1, total: questions.length });
 
-  useEffect(() => {
-    setDrafts({});
-    setCursor(null);
-    setText("");
-    setError("");
-    lastTouch.current = 0;
-  }, [questionId]);
-
-  if (!open) return null;
-  const { question } = open;
-  const firstOpen = question.answers.findIndex((answer) => answer === null);
-  if (firstOpen < 0) return null;
-  const index = cursor !== null && cursor >= 0 && cursor < question.questions.length && question.answers[cursor] === null
-    ? cursor
-    : firstOpen;
-  const item = question.questions[index];
-  const currentDraft = drafts[index];
-  const selectedOption = currentDraft && "optionIndex" in currentDraft ? currentDraft.optionIndex : null;
-
-  let prevIndex = -1;
-  for (let i = index - 1; i >= 0; i--) {
-    if (question.answers[i] === null) {
-      prevIndex = i;
-      break;
-    }
+  function touch() {
+    if (question.deferred || Date.now() - lastTouch.current < 20_000) return;
+    lastTouch.current = Date.now();
+    void chat.getState().touchQuestion?.(questionId);
   }
-  let nextIndex = -1;
-  for (let i = index + 1; i < question.questions.length; i++) {
-    if (question.answers[i] === null) {
-      nextIndex = i;
-      break;
-    }
+
+  function go(target: number) {
+    setError("");
+    patchQuestionDraft(id, (draft) => ({ ...draft, step: target }));
+    touch();
   }
-  const canGoNext = nextIndex >= 0 && currentDraft !== undefined;
 
-  const goTo = (target: number) => {
-    const targetDraft = drafts[target];
-    setCursor(target);
-    setText(targetDraft && "text" in targetDraft ? targetDraft.text : "");
+  function update(change: (answer: LocalAnswer) => LocalAnswer) {
     setError("");
-  };
+    patchQuestionDraft(id, (draft) => {
+      const updated = draft.answers.slice();
+      updated[index] = change(updated[index] ?? EMPTY_ANSWER);
+      return { ...draft, answers: updated };
+    });
+    touch();
+  }
 
-  const touchLiveCard = () => {
-    if (question.deferred || question.closed) return;
-    const now = Date.now();
-    if (now - lastTouch.current < QUESTION_TOUCH_EVERY_MS) return;
-    lastTouch.current = now;
-    void chat.getState().touchQuestion?.(question.questionId);
-  };
+  // The main composer remains mounted. Only this microphone may write into the card.
+  const mic = useComposerDictation((value) => {
+    update((current) => {
+      const text = typeof value === "function" ? value(current.text) : value;
+      const original = beforeMic.current;
+      return original && text === original.text ? original : withText(current, item, text);
+    });
+  }, undefined, { ref: input, value: local.text }, true);
+  const locked = sending || mic.awaitingText;
 
-  const answer = async (payload: QuestionPanelDraft) => {
+  async function advance() {
+    if (locked || !hasAnswer(local)) return;
+    if (destination !== undefined) return go(destination);
     setError("");
-    if (question.questions.length === 1) {
-      setSending(true);
-      try {
-        await chat.getState().answerQuestion(question.questionId, index, payload);
-        setText("");
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSending(false);
-      }
-      return;
-    }
-
-    const nextDrafts: Record<number, QuestionPanelDraft> = { ...drafts, [index]: payload };
-    let nextUnanswered = -1;
-    for (let i = index + 1; i < question.questions.length; i++) {
-      if (question.answers[i] === null && !nextDrafts[i]) {
-        nextUnanswered = i;
-        break;
-      }
-    }
-    if (nextUnanswered < 0) {
-      for (let i = 0; i < question.questions.length; i++) {
-        if (question.answers[i] === null && !nextDrafts[i]) {
-          nextUnanswered = i;
-          break;
-        }
-      }
-    }
-
-    setDrafts(nextDrafts);
-    if (nextUnanswered >= 0) {
-      setCursor(nextUnanswered);
-      setText("");
-      touchLiveCard();
-      return;
-    }
-
+    // A successful submission stays locked until the matching resolution event.
     setSending(true);
+    const state = chat.getState();
     try {
-      const state = chat.getState();
-      if (state.submitQuestion) {
-        const answers: QuestionSubmitAnswer[] = question.questions.map((_, i) => {
-          if (question.answers[i] !== null) return { skip: true };
-          const picked = nextDrafts[i];
-          if (!picked) return { skip: true };
-          return "optionIndex" in picked ? { option_index: picked.optionIndex } : { text: picked.text };
-        });
-        await state.submitQuestion(question.questionId, answers);
+      if (questions.length > 1 && state.submitQuestion) {
+        const payload = seriesPayload(question, drafts);
+        await state.submitQuestion(questionId, payload.map((answer, i) => answers[i] ? { skip: true } : answer));
       } else {
-        for (let i = 0; i < question.questions.length; i++) {
-          if (question.answers[i] !== null) continue;
-          const picked = nextDrafts[i];
-          if (picked) await state.answerQuestion(question.questionId, i, picked);
+        for (const i of pending) {
+          const answer = drafts[i];
+          if (answer.skipped) await state.skipQuestion(questionId, i);
+          else if (questions[i].kind === "multi") {
+            await state.answerQuestion(questionId, i, { optionIndices: answer.picks, text: answer.text.trim() });
+          } else {
+            await state.answerQuestion(questionId, i, answer.picks.length
+              ? { optionIndex: answer.picks[0] } : { text: answer.text.trim() });
+          }
         }
       }
-      setText("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
+      setError(err instanceof Error ? err.message : t("question_card.failed"));
       setSending(false);
     }
-  };
-  return <div data-testid="thread-question" className="border-b border-border px-4 py-3">
-    <div className="flex items-start gap-2.5">
-      <MessageCircleQuestion aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">{fill(t("ide_threads.asks"), { asker: question.asker || t("ide_threads.the_agent") })}{question.questions.length > 1 ? ` · ${fill(t("ide_threads.n_of"), { index: index + 1, count: question.questions.length })}` : ""}</p>
-          {(prevIndex >= 0 || canGoNext) && <div className="flex items-center gap-1">
-            {prevIndex >= 0 && <button type="button" data-testid="thread-question-back" disabled={sending}
-              onClick={() => goTo(prevIndex)}
-              className="inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <ChevronLeft aria-hidden className="h-3.5 w-3.5" />{t("question_card.back")}
-            </button>}
-            {canGoNext && <button type="button" data-testid="thread-question-next" disabled={sending}
-              onClick={() => goTo(nextIndex)}
-              className="inline-flex items-center gap-0.5 rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {t("question_card.next")}<ChevronRight aria-hidden className="h-3.5 w-3.5" />
-            </button>}
-          </div>}
-        </div>
-        <p className="mt-0.5 text-sm font-medium text-foreground-strong">{item.question}</p>
-        <div className="mt-2 flex flex-col gap-1">
-          {item.options.map((option, optionIndex) => <button key={optionIndex} type="button" disabled={sending}
-            data-selected={selectedOption === optionIndex ? "true" : undefined}
-            aria-pressed={selectedOption === optionIndex ? true : undefined}
-            onClick={() => void answer({ optionIndex })}
-            className={cn(
-              "flex w-full items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm hover:bg-secondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              selectedOption === optionIndex ? "border-accent bg-accent/10" : "border-border",
-            )}>
-            <span className="min-w-0 flex-1"><span className="text-foreground">{option.label}</span>
-              {option.description && <span className="block text-xs text-muted-foreground">{option.description}</span>}</span>
-            {optionIndex < item.recommendedCount && <span className="shrink-0 text-xs text-accent">{t("ide_git.recommended")}</span>}
-          </button>)}
-        </div>
-        <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void answer({ text: text.trim() }); }}>
-          <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t("ide_threads.own_answer")} disabled={sending}
-            className="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
-          <button type="button" disabled={sending} onClick={() => void chat.getState().skipQuestion(question.questionId).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))}
-            className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary">{t("ide_threads.skip")}</button>
-        </form>
-        {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
-      </div>
+  }
+
+  if (collapsed) return <button type="button" onClick={() => setCollapsed(false)}
+    className="mb-2 flex w-full items-center gap-2 rounded-2xl border border-border bg-card px-4 py-2 text-sm">
+    <MessageCircleQuestion className="size-4 shrink-0" />
+    <span className="truncate">{item.question}</span><span className="ml-auto shrink-0 text-muted-foreground">{label}</span>
+  </button>;
+
+  return <section data-testid="thread-question" aria-label={t("question_card.aria")}
+    onKeyDown={(event) => {
+      if (event.key === "Escape" && mic.awaitingText) { event.stopPropagation(); mic.cancel(); }
+    }}
+    className="mb-2 flex max-h-[50dvh] flex-col overflow-hidden rounded-[20px] border border-border-strong/75 bg-card text-sm shadow-lg">
+    <header className="flex items-center gap-1 px-3 pt-2 text-xs text-muted-foreground">
+      <MessageCircleQuestion aria-hidden className="mx-1 size-4" />
+      <span className="mr-auto truncate">{question.asker || t("agent_attention.kind_question")}</span>
+      {questions.length > 1 && <>
+        <button type="button" className={iconButton} aria-label={t("question_card.back")}
+          data-testid={position > 0 ? "thread-question-back" : undefined} disabled={locked || position === 0}
+          onClick={() => go(pending[position - 1])}><ChevronLeft className="size-4" /></button>
+        <BrandedSelect ariaLabel={t("question_card.menu")} disabled={locked} value={String(index)}
+          className="w-auto gap-1 bg-transparent px-1.5 py-1 text-xs tabular-nums text-muted-foreground"
+          onValueChange={(value) => go(Number(value))}
+          options={questions.map((q, i) => ({
+            value: String(i), label: `${i + 1}. ${q.question}`, triggerLabel: label, disabled: answers[i] !== null,
+          }))} />
+        <button type="button" className={iconButton} aria-label={t("question_card.next")}
+          data-testid="thread-question-next" disabled={locked || next === undefined}
+          onClick={() => go(next)}><ChevronRight className="size-4" /></button>
+      </>}
+      <button type="button" aria-label={t("common.close")} className={iconButton} disabled={locked}
+        onClick={() => setCollapsed(true)}><X className="size-3.5" /></button>
+    </header>
+    <div key={index} className="min-h-0 overflow-y-auto overscroll-contain px-2 pb-1">
+      <p aria-live="polite" className="break-words px-2 py-2 font-semibold leading-5 text-foreground-strong">{item.question}</p>
+      {item.kind === "multi" && <p className="px-2 pb-1 text-xs text-muted-foreground">{t("question_card.pick_many")}</p>}
+      {item.options.map((option, i) => {
+        const picked = local.picks.includes(i);
+        return <button type="button" key={i} disabled={locked} data-selected={picked} aria-pressed={picked}
+          onClick={() => {
+            if (item.kind === "multi") update((answer) => toggleMulti(answer, i));
+            else {
+              update(() => pickSingle(i));
+              if (next !== undefined) go(next);
+            }
+          }}
+          className={cn("flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            picked && "bg-accent/10 text-accent")}>
+          <span aria-hidden className={cn("grid size-5 shrink-0 place-items-center rounded-md border border-border-strong bg-secondary text-xs tabular-nums text-muted-foreground",
+            picked && "border-accent bg-accent text-accent-foreground")}>{picked ? <Check className="size-3.5" /> : i + 1}</span>
+          <span className="min-w-0 flex-1 break-words leading-5">
+            <span className="font-medium">{option.label}</span>
+            {i < item.recommendedCount && <span className="ml-2 text-xs text-accent">{t("question_card.recommended")}</span>}
+            {option.description && <span className="block text-xs leading-5 text-muted-foreground">{option.description}</span>}
+          </span>
+        </button>;
+      })}
+      {item.recommendationReason && <details className="px-2 py-1 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">{t("question_card.why_toggle")}</summary>{item.recommendationReason}
+      </details>}
     </div>
-  </div>;
+    <form className="flex flex-wrap items-center gap-1 px-3 pb-3 pt-1" onSubmit={(event) => { event.preventDefault(); void advance(); }}>
+      {item.allowCustom && <div className="flex min-w-[9rem] flex-1 items-center gap-2 rounded-xl px-1 focus-within:bg-secondary/50">
+        <Pencil aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <textarea ref={input} rows={1} placeholder={t("ide_threads.own_answer")} aria-label={t("question_card.own_answer")}
+          value={local.text} disabled={sending} readOnly={mic.awaitingText}
+          className="max-h-24 min-w-0 flex-1 resize-none bg-transparent py-2 leading-5 outline-none [field-sizing:content]"
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void advance();
+            }
+          }}
+          onChange={(event) => { const text = event.target.value; update((answer) => withText(answer, item, text)); }} />
+        <DictationButton shape="round" dictating={mic.dictating} transcribing={mic.finishing}
+          disabled={sending || mic.micHeld} startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")}
+          onCancel={mic.cancel} onToggle={() => {
+            if (!mic.dictating) { beforeMic.current = local; input.current?.focus(); }
+            mic.toggle();
+          }} />
+      </div>}
+      {!mic.awaitingText && <div className="ml-auto flex items-center gap-2">
+        <button type="button" disabled={locked} aria-pressed={local.skipped}
+          className={cn(action, "border border-border-strong hover:bg-secondary", local.skipped && "text-accent")}
+          onClick={() => {
+            update(() => ({ ...EMPTY_ANSWER, skipped: true }));
+            if (next !== undefined) go(next);
+          }}>{t(local.skipped ? "question_card.skipped_chip" : "question_card.skip")}</button>
+        <button type="submit" disabled={locked || !hasAnswer(local)} data-testid="thread-question-continue"
+          className={cn(action, "bg-foreground text-background hover:opacity-90")}>
+          {t(sending ? "question_card.sending" : destination !== undefined ? "question_card.next" : "question_card.send")}
+        </button>
+      </div>}
+    </form>
+    {error && <p role="alert" className="px-4 pb-3 text-xs text-destructive">{error}</p>}
+  </section>;
 }

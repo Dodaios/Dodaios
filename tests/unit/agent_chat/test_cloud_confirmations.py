@@ -1766,3 +1766,14 @@ async def test_codex_cloud_wham_fallback_says_the_picked_model_was_not_used(
         assert notices[0]["model"] == "gpt-6.3-astra"
         assert "gpt-6.3-astra" in notices[0]["text"]
         assert "feature not enabled" in notices[0]["text"]
+
+
+def test_six_user_input_questions_keep_their_ids_in_order() -> None:
+    from dodaios.agent_chat.runner_cli.codex_cloud_ws import _parse_codex_user_input_specs
+
+    rows = [{"id": str(i), "question": f"Target {i}?"} for i in range(6)]
+    parsed = _parse_codex_user_input_specs(rows)
+    assert parsed is not None
+    ids, specs = parsed
+    assert ids == [row["id"] for row in rows]
+    assert [spec.question for spec in specs] == [row["question"] for row in rows]

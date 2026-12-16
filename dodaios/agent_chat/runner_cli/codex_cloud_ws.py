@@ -32,7 +32,14 @@ from typing import Any, Final
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.image_activity import native_result, operation
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_chat.questions import CANCELLED, SINGLE, TEXT, QuestionOption, QuestionSpec
+from dodaios.agent_chat.questions import (
+    CANCELLED,
+    MAX_QUESTIONS,
+    SINGLE,
+    TEXT,
+    QuestionOption,
+    QuestionSpec,
+)
 from dodaios.agent_chat.runner_cli.cloud_prompts import (
     answer_elicitation_prompt,
     ask_cloud_approval,
@@ -228,7 +235,7 @@ def _parse_codex_user_input_specs(
     """Convert Codex ``item/tool/requestUserInput`` questions into ``QuestionSpec``s."""
     ids: list[str] = []
     specs: list[QuestionSpec] = []
-    for idx, row in enumerate(raw_questions[:4]):
+    for idx, row in enumerate(raw_questions[:MAX_QUESTIONS]):
         if not isinstance(row, dict):
             continue
         qid = str(row.get("id") or f"q{idx}")

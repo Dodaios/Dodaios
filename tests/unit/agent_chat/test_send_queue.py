@@ -864,3 +864,65 @@ async def test_shutdown_owns_the_queue_when_the_wake_wins(monkeypatch):
     await asyncio.wait_for(send_queue.detach_all(chat), timeout=2)
     assert chat.sent == []
     assert not chat._society_send_queues
+
+
+async def test_send_now_seals_stopped_turn_even_when_runner_already_exited():
+    chat = BusyChat(surface="agent")
+    chat.busy.add("t1")
+    sealed: list[str] = []
+
+    async def seal_stopped_turn(session_id: str) -> bool:
+        sealed.append(session_id)
+        return True
+
+    chat.seal_stopped_turn = seal_stopped_turn  # type: ignore[attr-defined]
+    _, waiting = await send_or_queue(chat, "t1", "continue after stale turn")
+    send_queue.pause(chat, "t1")
+    chat.busy.discard("t1")  # runner exited without closing the transcript turn
+    assert await send_queue.send_waiting_now(chat, "t1", waiting) == "next"
+    assert sealed == ["t1"]
+    await _until(lambda: chat.sent == [("t1", "continue after stale turn")])
+
+
+async def test_queue_actions_recover_persisted_entry_and_discard_orphan_notice():
+    import time
+
+    chat = BusyChat(surface="agent")
+    chat.busy.add("t1")
+    saved: dict[str, dict] = {}
+    chat.store.save_queued_message = lambda qid, _sid, payload: saved.__setitem__(
+        qid, {**payload, "queued_ms": int(time.time() * 1000)}
+    )
+    chat.store.delete_queued_message = lambda qid: saved.pop(qid, None)
+    chat.store.queued_message = lambda qid: saved.get(qid)
+
+    _, qid = await send_or_queue(chat, "t1", "original follow-up")
+    assert await send_queue.detach_all(chat) == 1
+    assert send_queue.queue_state(chat, "t1")["items"] == []
+
+    # Editing before explicit recovery restores the saved item and updates it.
+    assert await send_queue.edit_waiting(chat, "t1", qid, "updated follow-up") is True
+    assert saved[qid]["text"] == "updated follow-up"
+
+    # Send now after detach recovers the saved item, cancels the turn, and sends it.
+    assert await send_queue.detach_all(chat) == 1
+
+    async def cancel(session_id: str) -> bool:
+        chat.busy.discard(session_id)
+        return True
+
+    chat.cancel = cancel  # type: ignore[attr-defined]
+    assert await send_queue.send_waiting_now(chat, "t1", qid) == "next"
+    await _until(lambda: chat.sent == [("t1", "updated follow-up")])
+
+    # An orphaned message_queued notice with no saved row can still be removed cleanly.
+    await chat.post_notice(
+        "t1", {"kind": "message_queued", "queue_id": "orphan-1", "text": "stale"}
+    )
+    assert await send_queue.discard(chat, "t1", "orphan-1") is True
+    assert chat.notices[-1][1] == {
+        "kind": "message_dequeued",
+        "queue_id": "orphan-1",
+        "status": "removed",
+    }
+    assert await send_queue.discard(chat, "t1", "orphan-1") is False

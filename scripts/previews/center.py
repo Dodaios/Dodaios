@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from scripts.previews import screens
+from scripts.previews import desk, screens
 from scripts.previews.pool import Pool
 from scripts.previews.repository import Repository
 from scripts.previews.runtime import HOST, cache_root
@@ -69,8 +69,25 @@ def agent_call(pool: Pool, payload: dict) -> dict:
     return dict(row=snap["rows"][key], job=snap["jobs"].get(key))
 
 
+def open_agent(pool: Pool, key: str, thread: str) -> dict:
+    """Show the coding thread that opened this PR in the person's own app."""
+    known = [agent["thread"] for agent in pool.attribute(key, spacing=0)]
+    if not known:
+        raise ValueError("nothread")
+    # Only a thread the app itself named for this PR is ever opened.
+    desk.show(pool.repo.path, thread if thread in known else known[0])
+    return {}
+
+
 def user_call(pool: Pool, payload: dict) -> dict:
     action = payload["action"]
+    if action == "sync":
+        threading.Thread(target=pool.refresh, args=(15,), daemon=True).start()
+        return {}
+    if action == "agent":
+        return open_agent(pool, payload["key"], str(payload.get("thread") or ""))
+    if action == "who":
+        return dict(by=pool.attribute(payload["key"], spacing=30))
     if action == "test":
         return dict(id=pool.launch(payload["keys"], True, mode=payload.get("mode")))
     if action == "stop" and payload["key"] != "personal":
@@ -88,8 +105,8 @@ class Center(ThreadingHTTPServer):
 
     def monitor(self) -> None:
         while True:
-            time.sleep(120)
             self.pool.refresh()
+            time.sleep(120)
 
 
 class Handler(BaseHTTPRequestHandler):
