@@ -585,6 +585,10 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     active_model = str(session.model or "")
 
     try:
+        if provider == "ollama" and getattr(session, "surface", "") == "agent":
+            from dodaios.agent_chat.ollama_coding import checked_root
+
+            await checked_root(session.model, bool(getattr(handle, "images", ())))
         brain = build_brain(provider, session.model)
     except Exception as exc:  # noqa: BLE001 — reported to the person, not raised
         await handle.emit(

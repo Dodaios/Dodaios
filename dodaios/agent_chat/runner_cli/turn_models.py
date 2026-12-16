@@ -14,6 +14,23 @@ from dodaios.agent_chat.speed import apply_speed
 log = logging.getLogger(__name__)
 
 
+async def prepare_turn_model(
+    runner: str, session: Any, placement: Any, handle: Any, ollama: bool
+) -> tuple[str, list[str] | tuple[str, ...] | None]:
+    """Validate only against the inventory that will actually serve this model."""
+    if not ollama:
+        return "", await turn_model_ladder(runner, session, placement, handle)
+    from dodaios.agent_chat.ollama_coding import checked_root
+    from dodaios.brain.ollama_inventory import OllamaServerError
+
+    if placement is not None or runner not in _rc._PLANNERS:
+        raise CliUnavailable("Ollama requires a local harness.")
+    try:
+        return await checked_root(session.model, bool(getattr(handle, "images", ()))), None
+    except OllamaServerError as exc:
+        raise CliUnavailable(str(exc)) from exc
+
+
 async def turn_model_ladder(
     runner: str, session: Any, placement: Any, handle: Any
 ) -> list[str] | tuple[str, ...] | None:

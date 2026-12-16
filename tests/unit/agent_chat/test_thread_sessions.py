@@ -24,6 +24,22 @@ def client(tmp_path, monkeypatch):
     return TestClient(app), app.state.agent_chat
 
 
+def test_ollama_harness_survives_reopen_with_the_advertised_permissions(client):
+    http, svc = client
+    catalog = http.get("/api/agent-chat/catalog", params={"surface": "agent"}).json()
+    seats = [row for row in catalog["providers"] if row.get("harness")]
+    assert len(seats) == 4
+    for row in seats:
+        response = http.post(
+            "/api/agent-chat/sessions",
+            json={"surface": "agent", "provider": row["id"], "model": "code:latest"},
+        )
+        assert response.status_code == 201
+        saved = svc.store.get_session(response.json()["session_id"])
+        assert (saved.provider, saved.model) == (row["id"], "code:latest")
+        assert saved.permission_mode == row["default_permission_mode"]
+
+
 def test_create_thread_on_an_existing_session(client):
     http, svc = client
     ok = http.post(
