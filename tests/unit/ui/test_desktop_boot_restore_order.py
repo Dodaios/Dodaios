@@ -1,9 +1,11 @@
-"""Workspaces are reattached the moment the app can answer, not behind the voice gate.
+"""What the window asks for is ready the moment the app can answer, not behind the voice gate.
 
 After a restart every open pane asks for its terminal at once. Their
 workspace used to be reopened only after the wake-model gate (up to twelve
 seconds) and the whole of ``server.start``; until then each pane was told
-"not ready".
+"not ready". The same held for missions, sessions and tasks, which
+``server.start`` brings up: they come before the gate too. What is heavy on
+the processor and shows nothing (the ambient loops, the brain) still waits.
 """
 
 from __future__ import annotations
@@ -28,11 +30,18 @@ def _boot(order: list[str], *, wake_loaded: bool) -> desktop_boot.BackendBoot:
         async def prepare_app(self) -> None:
             order.append("prepare_app")
 
-        async def start(self, *, start_serving: bool) -> None:
+        async def start(self, *, start_serving: bool, ambient_loops_in_background: bool) -> None:
+            assert ambient_loops_in_background, "the window's stores waited for the ambient loops"
             order.append("server.start")
+
+        async def wait_ambient_loops(self) -> None:
+            order.append("ambient_loops")
 
     async def _idle() -> None:
         return None
+
+    async def _brain() -> None:
+        order.append("brain")
 
     boot = object.__new__(desktop_boot.BackendBoot)
     boot.app = SimpleNamespace(
@@ -46,7 +55,7 @@ def _boot(order: list[str], *, wake_loaded: bool) -> desktop_boot.BackendBoot:
     boot.bp = False
     boot.bp_t0 = 0.0
     boot.db_mark = lambda name: None
-    boot.build_brain_bg = _idle
+    boot.build_brain_bg = _brain
     boot.start_enabled_mcps = _idle
     boot.bootstrap_workflows = _idle
     return boot
@@ -68,19 +77,30 @@ def order(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return seen
 
 
-def test_restore_is_scheduled_before_the_wake_gate_and_server_start(order: list[str]) -> None:
+def test_the_window_is_served_before_the_wake_gate_and_the_heavy_work_after_it(
+    order: list[str],
+) -> None:
+    served = ["prepare_app", "set_app", "restore", "server.start", "turn_reattach"]
+
     async def run() -> None:
         boot = _boot(order, wake_loaded=False)
         task: asyncio.Task[Any] = asyncio.create_task(boot.heavy_backend())
+        for _ in range(200):
+            if order == served:
+                break
+            await asyncio.sleep(0.01)
         for _ in range(20):
             await asyncio.sleep(0)
-        # Still waiting for the wake model: the panes can already be reattached.
-        assert order == ["prepare_app", "set_app", "restore"]
+        # Still waiting for the wake model: the panes are reattached and the
+        # stores the window reads are up; the ambient loops and the brain wait.
+        assert order == served
         boot.app._wake_model_loaded.set()
         await task
+        for _ in range(20):
+            await asyncio.sleep(0)
 
     asyncio.run(run())
-    assert order == ["prepare_app", "set_app", "restore", "server.start", "turn_reattach"]
+    assert order == [*served, "ambient_loops", "brain"]
 
 
 def test_a_restore_that_cannot_be_scheduled_does_not_stop_the_backend(
@@ -95,4 +115,4 @@ def test_a_restore_that_cannot_be_scheduled_does_not_stop_the_backend(
         await _boot(order, wake_loaded=True).heavy_backend()
 
     asyncio.run(run())
-    assert order == ["prepare_app", "set_app", "server.start", "turn_reattach"]
+    assert order[:5] == ["prepare_app", "set_app", "server.start", "turn_reattach", "ambient_loops"]

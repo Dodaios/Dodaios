@@ -14,7 +14,7 @@ import { GitHubStatusBadge } from "../SessionGitHubBadge";
 import { usePaneDoneGate } from "../usePaneDoneGate";
 import { THREAD_ENTRY, useThreadGitHub } from "../useSessionGitHub";
 import { PaneChangesDialog } from "../PaneChangesDialog";
-import { prefetchPaneChanges } from "../paneChangesApi";
+import { sidePanelTab } from "../sidePanel/sidePanelTabs";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
 import { forkCodingThread } from "./forkThread";
@@ -88,7 +88,6 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
   const mark = useMemo(() => (provider?.agent ? { agent: provider.agent, label: provider.label } : null), [provider]);
   // Archiving a thread mid-turn or mid-approval would hide work that needs the person.
   const busy = Boolean((listed ?? session).running) || Boolean((listed ?? session).pending_approvals?.length);
-  const target = { workspaceId: workspaceId ?? "", pane: "", folder };
 
   const rename = async (wanted: string) => {
     const clean = wanted.trim();
@@ -128,10 +127,9 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
       setExporting(false);
     }
   };
-  const reviewChanges = () => setChangesOpen(true);
+  const reviewChanges = () => useIdeSidePanelStore.getState().openTab("changes");
   const prefetchReview = () => {
-    void loadLocaleChunk("pane_review");
-    if (folder) prefetchPaneChanges(target);
+    sidePanelTab("changes")?.preload();
   };
   const showInGit = () => useIdeSidePanelStore.getState().openTab("git");
   const newThread = () => useIdeThreadsStore.getState().newThread(projectId);
@@ -210,7 +208,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
           onSelect={() => { setMenuOpen(false); void copyThreadCode(code); }} />}
         <ThreadMenuSeparator />
         <ThreadMenuItem icon={<FileDiff className="h-3.5 w-3.5" />} label={t("ide_threads.header.review_changes")} disabled={!folder}
-          onSelect={() => { setMenuOpen(false); reviewChanges(); }} />
+          onSelect={() => { setMenuOpen(false); void loadLocaleChunk("pane_review"); setChangesOpen(true); }} />
         <ThreadMenuItem icon={<FolderGit2 className="h-3.5 w-3.5" />} label={t("ide_threads.header.show_in_git")}
           onSelect={() => { setMenuOpen(false); showInGit(); }} />
         <ThreadMenuItem icon={<FileDown className="h-3.5 w-3.5" />} label={t("ide_threads.export.markdown")} disabled={exporting}

@@ -437,3 +437,83 @@ async def test_active_renderer_shortens_wait_without_faking_a_frame() -> None:
     finally:
         bs.set_app(None)
         await request
+
+
+# ---------------------------------------------------------------------------
+# Start-up work gives way to the requests the window is making
+# ---------------------------------------------------------------------------
+
+
+async def test_wait_quiet_returns_at_once_when_nothing_is_being_answered() -> None:
+    bs = FastBootstrap(session_token=_TOKEN)
+    started = asyncio.get_running_loop().time()
+
+    await bs.wait_quiet(max_wait_s=5.0)
+
+    assert asyncio.get_running_loop().time() - started < 1.0
+
+
+async def test_wait_quiet_waits_for_the_request_in_flight_and_no_longer() -> None:
+    bs = FastBootstrap(session_token=_TOKEN)
+    cookie = await _exchange(bs)
+    release = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def slow_app(scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            return
+        entered.set()
+        await release.wait()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    bs.set_app(slow_app)
+    request = asyncio.create_task(_drive(bs.app, _http("/api/sessions", cookie=cookie)))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+
+    waiter = asyncio.create_task(bs.wait_quiet(max_wait_s=30.0))
+    await asyncio.sleep(0.1)
+    assert not waiter.done(), "start-up work went ahead of a request that is being answered"
+
+    release.set()
+    await asyncio.wait_for(request, timeout=5)
+    await asyncio.wait_for(waiter, timeout=5)
+
+
+async def test_wait_quiet_is_bounded_by_a_request_that_stays_open() -> None:
+    bs = FastBootstrap(session_token=_TOKEN)
+    cookie = await _exchange(bs)
+    entered = asyncio.Event()
+    never = asyncio.Event()
+
+    async def stream(scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            return
+        entered.set()
+        await never.wait()
+
+    bs.set_app(stream)
+    request = asyncio.create_task(_drive(bs.app, _http("/api/events", cookie=cookie)))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    try:
+        # A stream must slow the work down, never stop it.
+        await asyncio.wait_for(bs.wait_quiet(max_wait_s=0.2), timeout=5)
+    finally:
+        request.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_a_request_that_fails_is_no_longer_counted() -> None:
+    bs = FastBootstrap(session_token=_TOKEN)
+    cookie = await _exchange(bs)
+
+    async def broken(scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            raise RuntimeError("handler exploded")
+
+    bs.set_app(broken)
+    with pytest.raises(RuntimeError):
+        await _drive(bs.app, _http("/api/sessions", cookie=cookie))
+
+    assert bs._http_in_flight == 0
+    await asyncio.wait_for(bs.wait_quiet(max_wait_s=30.0), timeout=2)

@@ -190,9 +190,8 @@ async def voice_call(
     ``dodaios.speech.start_refusal``, so the control can say what actually
     stopped the start. ``reason`` is ``""`` when the call was armed.
     """
-    import asyncio
-
     from dodaios.core.google_access import subscription_selected
+    from dodaios.core.voice_startup import run_startup_io
     from dodaios.ui.web.surface_security import is_loopback_request
 
     if subscription_selected(_config(request)) and not is_loopback_request(request.scope):
@@ -201,7 +200,7 @@ async def voice_call(
     if pipeline is None or not hasattr(pipeline, "start_voice_session"):
         raise HTTPException(status_code=503, detail="voice-pipeline-unavailable")
     if body is not None and body.bind:
-        await asyncio.to_thread(_bind_voice_chat_inline, request, body)
+        await run_startup_io(_bind_voice_chat_inline, request, body)
     reason = str(pipeline.start_voice_session() or "")
     return {"armed": not reason, "reason": reason}
 

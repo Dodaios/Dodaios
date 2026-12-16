@@ -5,13 +5,13 @@ import { isWindowPaused, useWindowActive } from "@/lib/windowActivity";
 import { fetchDiscoveredAgents, type DiscoveredAgent, type SubagentEntry } from "./subagents";
 
 const EMPTY: DiscoveredAgent[] = [];
-// Ten times the old poll cadence, but only for compact rows with live work.
-// Idle, hidden and non-discovery sessions must not pay that price.
-const SUMMARY_ACTIVE_MS = 400;
+// Only compact rows with live work need the short cadence.
+const SUMMARY_ACTIVE_MS = 200;
 const SUMMARY_IDLE_MS = 4000;
 const DETAIL_ACTIVE_MS = 1800;
 const REFRESH_ON_REOPEN_MS = 750;
 const CACHE_MS = 30_000;
+const SLOW_SUMMARY_MS = 24;
 
 type Source = { client: QueryClient; id: string; root: string };
 
@@ -27,6 +27,21 @@ export function reconcileAgent(previous: DiscoveredAgent | undefined, row: Disco
   return row.prompt || !previous.prompt ? row : { ...row, prompt: previous.prompt };
 }
 
+/** Publish a selected child even if its parent is still reading the initial list.
+ * The sidebar, dock, cards and open chat all consume the same compact rows. */
+function publish(source: Source, updates: DiscoveredAgent[]) {
+  if (!updates.length) return;
+  source.client.setQueryData<DiscoveredAgent[]>(summaryKey(source), (current) => {
+    const rows = new Map(current?.map((row) => [row.thread_id, row]));
+    for (const update of updates) {
+      const previous = rows.get(update.thread_id);
+      if (previous && previous.started_ms > update.started_ms) continue;
+      rows.set(update.thread_id, reconcileAgent(previous, { ...update, events: [] }));
+    }
+    return [...rows.values()];
+  });
+}
+
 /** A vendor thread id is meaningful only within its parent session and vendor root. */
 function detail(source: Source, threadId: string) {
   return {
@@ -38,11 +53,7 @@ function detail(source: Source, threadId: string) {
       if (!full || signal.aborted) return null;
       // A final result can reach this request ahead of the next summary poll.
       // Keep every status surface in sync without retaining full event lists there.
-      source.client.setQueryData<DiscoveredAgent[]>(summaryKey(source), (current) => current?.map((row) =>
-        row.thread_id === threadId && row.started_ms === full.started_ms
-          ? reconcileAgent(row, { ...full, events: row.events })
-          : row,
-      ));
+      publish(source, [full]);
       return full;
     },
     staleTime: REFRESH_ON_REOPEN_MS,
@@ -57,13 +68,18 @@ export const PrepareSubagent = createContext<PrepareAgent | undefined>(undefined
 /** Hover intent has one pending timer per visible list and never warms unrelated siblings. */
 export function useSubagentIntent(prepare: PrepareAgent | undefined) {
   const timer = useRef<number | undefined>(undefined);
-  const cancel = useCallback(() => window.clearTimeout(timer.current), []);
+  const cancel = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
   useEffect(() => cancel, [cancel, prepare]);
   return (threadId?: string) => {
     if (!prepare || !threadId) return {};
     return {
-      onPointerEnter: () => {
-        cancel();
+      // Expanding a list can move a different row under a stationary pointer.
+      // Only real movement within the row indicates interest in that transcript.
+      onPointerMove: () => {
+        if (timer.current !== undefined) return;
         timer.current = window.setTimeout(() => prepare(threadId), 100);
       },
       onPointerLeave: cancel,
@@ -106,11 +122,21 @@ export function useSubagentDiscovery(
     // of aborting it on unmount and immediately repeating the disk scan.
     // These small responses are scoped to the parent and its current root.
     queryFn: async () => {
+      const before = client.getQueryData<DiscoveredAgent[]>(summaryKey(source));
       const rows = await fetchDiscoveredAgents(id, undefined, "summary");
       const previous = client.getQueryData<DiscoveredAgent[]>(summaryKey(source));
       if (!previous?.length) return rows;
       const byThread = new Map(previous.map((row) => [row.thread_id, row]));
-      return rows.map((row) => reconcileAgent(byThread.get(row.thread_id), row));
+      const merged = rows.map((row) => reconcileAgent(byThread.get(row.thread_id), row));
+      if (previous !== before) {
+        // A launch or detail finished after this scan took its snapshot.
+        const old = new Map(before?.map((row) => [row.thread_id, row]));
+        const received = new Set(rows.map((row) => row.thread_id));
+        for (const row of previous) {
+          if (!received.has(row.thread_id) && old.get(row.thread_id) !== row) merged.push(row);
+        }
+      }
+      return merged;
     },
     // Never hold back a new launch or a final update. The lifecycle effect
     // below refreshes those even when a recent snapshot is still fresh.
@@ -124,6 +150,25 @@ export function useSubagentDiscovery(
       return spawns.some((key) => !rows?.some((row) => row.thread_id === key)) ? SUMMARY_ACTIVE_MS : SUMMARY_IDLE_MS;
     },
   }, client);
+  useEffect(() => {
+    if (!enabled || !spawnKey) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const state = client.getQueryState<DiscoveredAgent[]>(summaryKey(source));
+      if (state?.fetchStatus !== "fetching" || isWindowPaused() || document.hidden) return;
+      const seen = new Set(state.data?.map((row) => row.thread_id));
+      const known = (JSON.parse(spawnKey) as string[]).filter((key) => !seen.has(key) &&
+        key.length <= 120 && !key.includes(",")).slice(-32);
+      if (!known.length) return;
+      try {
+        const rows = await fetchDiscoveredAgents(id, controller.signal, { known });
+        if (!controller.signal.aborted) publish(source, rows.filter((row) => known.includes(row.thread_id)));
+      } catch {
+        // Optional acceleration only. The authoritative summary owns retries.
+      }
+    }, SLOW_SUMMARY_MS);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [client, source, enabled, id, spawnKey]);
   const last = useRef({ source, running, spawnKey });
   const refresh = summary.refetch;
   useEffect(() => {
@@ -171,21 +216,23 @@ export function useSubagentTranscript(
   // If a terminal status overtakes the first read, refetching immediately
   // would only join that stale request. Wait for it, then check once per
   // final revision. Never let a provisional last line hide the final answer.
-  const finalRevision = watching && !live && (stale || full === null) && !result.isFetching && !result.isError
+  const advanced = row && (full === null || (full && row.updated_ms > full.updated_ms));
+  const revision = watching && (advanced || wrongRun || (!live && (stale || full === null))) && !result.isFetching && !result.isError
     ? JSON.stringify([source.id, source.root, threadId, row?.started_ms, row?.updated_ms, selected?.status])
     : null;
   const checked = useRef<string | null>(null);
   const refetch = result.refetch;
   useEffect(() => {
-    if (finalRevision && checked.current !== finalRevision) {
-      checked.current = finalRevision;
+    if (revision && checked.current !== revision) {
+      checked.current = revision;
       void refetch();
     }
-  }, [finalRevision, refetch]);
+  }, [revision, refetch]);
+  const unavailable = !full || stale;
   return {
     data: stale ? null : full,
-    pending: watching && (result.isPending || (stale && result.isFetching)),
-    failed: watching && result.isError && (!full || stale),
+    pending: watching && unavailable && (result.isPending || result.isFetching),
+    failed: watching && unavailable && !result.isPending && !result.isFetching,
     retry: refetch,
   };
 }

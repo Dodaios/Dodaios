@@ -637,10 +637,10 @@ _DICTATION_DROPPED_AUDIO_NOTICE_S = 0.5
 # Queue depth for a dictation that opens its own microphone. The capture queue
 # drops the OLDEST chunk when it overflows — correct for wake/VAD, where stale
 # audio is worse than missing audio, and exactly wrong here: for a dictation
-# every frame is the user's words. ~10 s of slack absorbs a provider stall
+# every frame is the user's words. 30 s of slack absorbs a desktop stall
 # without deleting speech. Express it as time so capture-block tuning never
 # silently shrinks the safety margin.
-_DICTATION_CAPTURE_QUEUE_CHUNKS = capture_chunks_for_duration(10.0)
+_DICTATION_CAPTURE_QUEUE_CHUNKS = capture_chunks_for_duration(30.0)
 
 
 # Dictation notifications update UI state; they must not inherit the bus's

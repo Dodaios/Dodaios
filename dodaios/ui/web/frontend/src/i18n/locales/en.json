@@ -1195,7 +1195,12 @@
       "ended": "Call ended",
       "settings": "Voice settings",
       "mute": "Turn the microphone off",
-      "unmute": "Turn the microphone on"
+      "unmute": "Turn the microphone on",
+      "step_failed": "Failed",
+      "step_denied": "Not approved",
+      "steps": "{count} steps",
+      "steps_show": "Show the steps",
+      "steps_hide": "Hide the steps"
     },
     "greeting_morning": "Good morning{name_part}",
     "greeting_afternoon": "Good afternoon{name_part}",
@@ -8098,6 +8103,10 @@
     "read_aloud_failed": "Could not read aloud: {error}",
     "fork_chat": "Fork chat",
     "forking_chat": "Forking chat…",
+    "fork_here": "Fork in same folder",
+    "fork_here_hint": "Keeps current files on disk",
+    "fork_worktree_checkpoint_hint": "Restores this turn's Git state on a new branch",
+    "fork_worktree_head_hint": "New branch from HEAD",
     "revert_turn": "Revert to this turn",
     "revert_title": "Revert to this turn?",
     "revert_checking_files": "Checking workspace changes…",
@@ -8550,7 +8559,9 @@
     "previous": "Previous image",
     "next": "Next image",
     "more_images": "Show {count} more images",
-    "gallery_position": "{current} of {total}"
+    "gallery_position": "{current} of {total}",
+    "zoom_in": "Zoom in to read",
+    "zoom_fit": "Show the whole picture"
   },
   "slash": {
     "locale": "en",
@@ -8693,6 +8704,31 @@
     }
   },
   "ide_side_panel": {
+    "changes_review": {
+      "scope": "Compare",
+      "latest": "Last turn",
+      "selected": "Selected turn",
+      "thread": "Entire thread",
+      "working": "Uncommitted",
+      "repository": "Project",
+      "projects": "All projects",
+      "outside": "Other folders",
+      "files": "All files",
+      "navigator": "Toggle file tree",
+      "expand": "Expand all diffs",
+      "fold": "Collapse all diffs",
+      "split": "Side by side",
+      "wrap": "Wrap lines",
+      "compact": "Compact file list",
+      "pr": "Open PR",
+      "empty": "No recorded edits in this selection.",
+      "missing": "No line preview available.",
+      "shortened": "Only part of this diff is shown.",
+      "stale": "Could not refresh. Showing the previous result.",
+      "open": "Open file",
+      "unchanged": "{count} unchanged lines",
+      "one_line": "1 unchanged line"
+    },
     "aria": "Side panel",
     "tabs_aria": "Side panel tabs",
     "split": "Split: show two tabs side by side",
@@ -11215,7 +11251,14 @@
       "publish": "This destination needs a GitHub branch already published at the current commit.",
       "login": "Sign in to the selected cloud account first.",
       "setup": "Check Git, the CLI and write access on the destination.",
-      "unavailable": "Check the connection and reopen this panel before retrying."
+      "unavailable": "Check the connection and reopen this panel before retrying.",
+      "project": "Project:",
+      "github": "Starts from the commit already published on GitHub. Local edits travel only as the patch shown in the prompt. No other files are uploaded. Review the result in the cloud.",
+      "untracked": "Too many new files are not committed. Commit them, add them to .gitignore or delete them, then review again.",
+      "restart": "Dodaios was updated, but this window still talks to the previous version. Restart Dodaios to use Continue in Cloud.",
+      "restart_now": "Restart Dodaios",
+      "restart_blocked": "A running mission would stop. Restart Dodaios when it is finished.",
+      "restart_failed": "Dodaios could not restart itself. Close and open it again."
     },
     "toolbar": {
       "review": "Commit changes",

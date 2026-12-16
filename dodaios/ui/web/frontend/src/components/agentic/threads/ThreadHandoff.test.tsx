@@ -125,4 +125,50 @@ describe("Continue in Cloud", () => {
     await screen.findByText("Offline report");
     expect(calls).toEqual(["options", "read"]);
   });
+  it("asks for a restart when the window is newer than the running backend", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      urls.push(url);
+      if (url === "/api/settings/restart-app") return { ok: true, status: 200, json: async () => ({}) };
+      return { ok: false, status: 404, json: async () => ({ detail: "Not Found" }) };
+    }));
+    render(<ThreadHandoff sid="sample" running={false}><ThreadCloudShortcut /></ThreadHandoff>);
+    fireEvent.click(screen.getByTestId("thread-handoff"));
+    expect(await screen.findByText(/still talks to the previous version/)).toBeTruthy();
+    expect(screen.queryByText(/Check the connection/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restart Dodaios" }));
+    await waitFor(() => expect(urls).toContain("/api/settings/restart-app"));
+  });
+
+  it("names the files that block a transfer and the folder and source it reviews", async () => {
+    fixture();
+    const base = fetch as unknown as (url: string, init: RequestInit) => Promise<unknown>;
+    let refuse = true;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      const data = JSON.parse(String(init.body ?? "{}"));
+      if (data.action === "preview" && refuse) {
+        return { ok: false, status: 409, json: async () => ({ detail: "untracked", files: ["Lib/one.py", "notes.md"] }) };
+      }
+      if (data.action === "preview") {
+        return { ok: true, json: async () => ({
+          target: "session", label: "Cloud session", mode: "bundle", source: "github", folder: "C:/work/feature",
+          repo: "example/app", branch: "feature", id, digest: "a".repeat(64), prompt: "Go", files: [], omitted: [], bytes: 0,
+        }) };
+      }
+      return base(url, init);
+    }));
+    render(<ThreadHandoff sid="sample" running={false}><ThreadCloudShortcut /></ThreadHandoff>);
+    fireEvent.click(screen.getByTestId("thread-handoff"));
+    fireEvent.click(await screen.findByText("Cloud session"));
+    await waitFor(() => expect(screen.getByText("Review transfer").closest("button")?.disabled).toBe(false));
+    fireEvent.click(screen.getByText("Review transfer"));
+    expect(await screen.findByText(/Too many new files/)).toBeTruthy();
+    expect(screen.getByTestId("thread-handoff-files").textContent).toBe("Lib/one.py\nnotes.md");
+    refuse = false;
+    fireEvent.click(screen.getByText("Review transfer"));
+    expect((await screen.findByTestId("thread-handoff-source")).textContent).toContain("C:/work/feature");
+    expect(screen.getByTestId("thread-handoff-source").textContent).toContain("example/app feature");
+    expect(screen.getByText(/already published on GitHub/)).toBeTruthy();
+    expect(screen.queryByTestId("thread-handoff-files")).toBeNull();
+  });
 });

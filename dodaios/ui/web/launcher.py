@@ -32,6 +32,7 @@ from dodaios.core.process_utils import (
     ensure_standard_streams,
 )
 from dodaios.core.win32_dpi import ensure_dpi_awareness as _ensure_dpi_awareness
+from dodaios.ui.web import service_handover as _handover
 
 # Boot-profiling anchor (opt-in via JARVIS_BOOT_PROFILE=1). ``main()`` stamps the
 # earliest in-process moment our code runs; ``_run_headless`` emits one
@@ -2038,10 +2039,12 @@ def _desktop_backend_main(
     asyncio.set_event_loop(loop)
     bootstrap = None
     try:
-        bootstrap = _serve_bootstrap_with_retry(
+        # A background service on the port is asked to hand back before the bind.
+        _bind = lambda: _serve_bootstrap_with_retry(  # noqa: E731 - one expression, used once
             loop, "127.0.0.1", port, session_token=token,
             vite_dev_url=_fast_vite_dev_url(bool(args.dev)), desktop_chrome=True,
         )
+        bootstrap, handover = _handover.bind(not args.no_lock, port, _bind)
         if bootstrap is None:
             holder["already_running"] = True
             app_ready.set()
@@ -2079,9 +2082,9 @@ def _desktop_backend_main(
             )
             if not args.no_lock:
                 try:
-                    holder["lock"] = (
+                    holder["lock"] = _handover.finish(handover, lambda: (
                         _take_over_from_background_service() or acquire_single_instance_lock()
-                    )
+                    ))
                     os.environ["JARVIS_PRIMARY_INSTANCE"] = "1"
                 except SingleInstanceError:
                     return None

@@ -708,10 +708,16 @@ describe("ThreadView", () => {
       }
     });
     await waitFor(() => expect(useThreadSubagentsStore.getState().rows.map((r) => r.status)).toEqual(["done", "done"]));
+    const run = screen.getByTestId("thread-subagent-run");
+    expect(run.hasAttribute("data-busy")).toBe(false);
+    fireEvent.click(within(run).getByRole("button"));
+    expect(within(run).getAllByTestId("thread-subagent-row").map((row) => row.dataset.status)).toEqual(["done", "done"]);
+    fireEvent.click(within(run).getByTestId("thread-subagent-run-toggle"));
     expect(requests.every((path) => path === "?summary=true")).toBe(true);
     fireEvent.click(screen.getByTestId("thread-subagent-dock-toggle"));
     const buttons = screen.getAllByTestId("thread-subagent-row");
     fireEvent.pointerEnter(buttons[0]);
+    fireEvent.pointerMove(buttons[0]);
     await waitFor(() => expect(replies.has("one")).toBe(true));
     fireEvent.click(buttons[0]);
     const text = () => within(screen.getByTestId("thread-timeline"));
@@ -1131,10 +1137,55 @@ describe("ThreadView switching smoothness", () => {
 
     const forkBtn = await screen.findByTestId("thread-fork-turn");
     fireEvent.click(forkBtn);
+    const forkHere = await screen.findByTestId("thread-fork-here");
+    fireEvent.click(forkHere);
 
     await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s-fork" }));
-    expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { title: "Login work", up_to_turn_id: "t1" } }]);
+    expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { worktree: false, title: "Login work", up_to_turn_id: "t1" } }]);
     expect(useIdeThreadsStore.getState().projectOf["s-fork"]).toBe("p1");
     expect(useThreadChatStore.getState().sessions.find((row) => row.session_id === "s-fork")?.forked_from).toBe("s1");
+  });
+
+  it("allows forking an earlier completed turn into a new worktree while a newer turn is running", async () => {
+    const src = sessionRow({ session_id: "s1", title: "Login work", running: true });
+    const forked = sessionRow({ session_id: "s-fork", title: "Login work", forked_from: "s1", cwd: "C:/repo/.worktrees/login-work" });
+    api.fetchAgentChatSessions.mockResolvedValue([forked, src]);
+    const origFetch = globalThis.fetch;
+    const forkCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/agent-chat/sessions/s1/fork" && init?.method === "POST") {
+        forkCalls.push({ url, body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
+        return Promise.resolve(new Response(JSON.stringify(forked), { status: 201, headers: { "Content-Type": "application/json" } }));
+      }
+      return origFetch(input, init);
+    }));
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, projectOf: {} });
+    useThreadChatStore.setState({ activeSessionId: "s1", activeSession: src, sessions: [src] });
+    render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "Setup repo" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      store.ingest({ seq: 3, ts_ms: 1500, kind: "assistant_text", payload: { turn_id: "t1", message_id: "m1", text: "Repo ready." } });
+      store.ingest({ seq: 4, ts_ms: 2000, kind: "turn_finished", payload: { turn_id: "t1", status: "done", duration_ms: 1000, usage: null, error: null } });
+      store.ingest({ seq: 5, ts_ms: 2010, kind: "checkpoint_created", payload: { turn_id: "t1", ref: "refs/dodaios/checkpoints/s1/turn-t1", commit: "abc123", files_changed: 2 } });
+      store.ingest({ seq: 6, ts_ms: 3000, kind: "user_message", payload: { text: "Do marketing" } });
+      store.ingest({ seq: 7, ts_ms: 3000, kind: "turn_started", payload: { turn_id: "t2", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+    });
+
+    const forkBtn = (await screen.findByTestId("thread-fork-turn")) as HTMLButtonElement;
+    const revertBtn = (await screen.findByTestId("thread-revert-turn")) as HTMLButtonElement;
+    // Earlier completed turn can be forked while t2 runs, while destructive revert stays locked.
+    expect(forkBtn.disabled).toBe(false);
+    expect(revertBtn.disabled).toBe(true);
+
+    fireEvent.click(forkBtn);
+    const items = await screen.findAllByRole("menuitem");
+    expect(items[0]?.getAttribute("data-testid")).toBe("thread-fork-worktree");
+    fireEvent.click(items[0]!);
+
+    await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s-fork" }));
+    expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { worktree: true, title: "Login work", up_to_turn_id: "t1" } }]);
   });
 });

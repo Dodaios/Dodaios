@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import sys
 import time
@@ -28,6 +29,7 @@ _BG_TASKS_TO_CANCEL = (
     "_anyio_pool_warm_task",
     "_deferred_reload_task",
     "_ambient_loops_task",
+    "_first_screen_routes_task",
     "_lazy_route_prewarm_task",
     "_swr_prewarm_task",
 )
@@ -59,11 +61,18 @@ class LifecycleMixin(_HostBase):
         port: int | None = None,
         *,
         start_serving: bool = True,
+        ambient_loops_in_background: bool = False,
     ) -> None:
         """Run the boot init chain. When ``start_serving`` is False the uvicorn
         server is NOT started — the caller already serves this app's ASGI
         callable (the fast-boot bootstrap in launcher.py serves a holding app on
         the port and delegates to ``self.app`` once this init chain completes).
+
+        ``ambient_loops_in_background``: do not wait here for the ambient loops
+        (self-change, self-build, learning, notify, triggers). The desktop
+        window is already asking for missions, sessions and tasks when this
+        runs, so those come up first and the caller waits for the loops itself
+        (:meth:`wait_ambient_loops`).
         """
         # Just-in-time permissions: the service publishes PermissionNeeded /
         # PermissionResolved through this bus, from any thread, onto this loop.
@@ -225,12 +234,15 @@ class LifecycleMixin(_HostBase):
         self._ambient_loops_task = asyncio.create_task(
             self._init_ambient_loops_bg(), name="ambient-loops-init"
         )
-        if not start_serving:
+        if not start_serving and not ambient_loops_in_background:
             await self._ambient_loops_task
 
-        # Voice-session recorder + store for the transcription view.
+        # Voice-session recorder + store for the transcription view. On a
+        # worker: it imports the stack, opens the database, prunes old sessions
+        # and repairs crash seals, 0.7 to 2.1 s measured on an empty profile
+        # (2026-12-15), while the window is already being answered.
         try:
-            self._init_session_stack()
+            await asyncio.to_thread(self._init_session_stack)
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — sessions
             module_health.report_failure("sessions", exc)
             logger.opt(exception=exc).warning(
@@ -251,7 +263,10 @@ class LifecycleMixin(_HostBase):
         # Start the skill hot-reload watcher once the loop is stable.
         if self._skill_registry is not None:
             try:
-                self._skill_registry.start_watcher(asyncio.get_running_loop())
+                # On a worker: it walks the skill folder and starts the observer.
+                await asyncio.to_thread(
+                    self._skill_registry.start_watcher, asyncio.get_running_loop()
+                )
             except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — skill-watcher
                 module_health.report_failure("skill-watcher", exc)
                 logger.opt(exception=exc).warning(
@@ -262,7 +277,9 @@ class LifecycleMixin(_HostBase):
         # observer thread per root.
         if self._doc_registry is not None:
             try:
-                self._doc_registry.start_watcher(asyncio.get_running_loop())
+                await asyncio.to_thread(
+                    self._doc_registry.start_watcher, asyncio.get_running_loop()
+                )
             except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — doc-watcher
                 module_health.report_failure("doc-watcher", exc)
                 logger.opt(exception=exc).warning(
@@ -450,18 +467,24 @@ class LifecycleMixin(_HostBase):
 
     def _prewarm_mission_imports(self) -> None:
         """Import mission, session, and task stack modules off the event loop."""
-        try:
-            if getattr(self.app.state, "missions_ws_manager", None) is None:
-                from dodaios.ui.web.missions_ws_routes import ConnectionManager
+        # In turn with the route groups (``lazy_routes``): both import on worker
+        # threads right after the app answers, their modules reach each other,
+        # and an import met halfway by the other thread is ended with an error.
+        lazy_routes = getattr(self, "_lazy_route_manager", None)
+        with lazy_routes.import_lock if lazy_routes is not None else contextlib.nullcontext():
+            try:
+                if getattr(self.app.state, "missions_ws_manager", None) is None:
+                    from dodaios.ui.web.missions_ws_routes import ConnectionManager
 
-                self.app.state.missions_ws_manager = ConnectionManager()
-            import dodaios.missions.init  # noqa: F401
-            import dodaios.sessions.init  # noqa: F401
-            import dodaios.tasks.runner  # noqa: F401
-            import dodaios.tasks.scheduler  # noqa: F401
-            import dodaios.tasks.store  # noqa: F401
-        except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
-            logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)
+                    self.app.state.missions_ws_manager = ConnectionManager()
+                import dodaios.missions.init  # noqa: F401
+                import dodaios.sessions.init  # noqa: F401
+                import dodaios.tasks.runner  # noqa: F401
+                import dodaios.tasks.scheduler  # noqa: F401
+                import dodaios.tasks.source_runtime  # noqa: F401 — the scheduler imports it
+                import dodaios.tasks.store  # noqa: F401
+            except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
+                logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)
 
     def _install_self_change_sync(self, boot_loop: asyncio.AbstractEventLoop) -> tuple[Any, Any]:
         from dodaios.self_change import wiring as sc_wiring
@@ -549,9 +572,21 @@ class LifecycleMixin(_HostBase):
                 out.append(None)
         return out[0], out[1], out[2]
 
+    async def wait_ambient_loops(self) -> None:
+        """Wait until the ambient loops are installed. Their failures are theirs to report."""
+        task = getattr(self, "_ambient_loops_task", None)
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+
     async def _init_ambient_loops_bg(self) -> None:
         """Start ambient self-change/improvement/build/folio/learning/notify loops off-loop."""
         await asyncio.sleep(0.05)
+        # Nothing the window shows needs these. Where a wake model is loading
+        # they let it finish first (a no-op without voice), as they did while
+        # the whole of ``start`` waited for it.
+        from dodaios.core import runtime_refs as _rr
+
+        await _rr.await_wake_model_ready(timeout=12.0)
         boot_loop = asyncio.get_running_loop()
         self_change = sc_wiring = None
         try:

@@ -1195,7 +1195,12 @@
       "ended": "Anruf beendet",
       "settings": "Spracheinstellungen",
       "mute": "Mikrofon ausschalten",
-      "unmute": "Mikrofon einschalten"
+      "unmute": "Mikrofon einschalten",
+      "step_failed": "Fehlgeschlagen",
+      "step_denied": "Nicht genehmigt",
+      "steps": "{count} Schritte",
+      "steps_show": "Schritte anzeigen",
+      "steps_hide": "Schritte ausblenden"
     },
     "greeting_morning": "Guten Morgen{name_part}",
     "greeting_afternoon": "Guten Tag{name_part}",
@@ -8098,6 +8103,10 @@
     "read_aloud_failed": "Vorlesen fehlgeschlagen: {error}",
     "fork_chat": "Chat forken",
     "forking_chat": "Chat wird geforkt…",
+    "fork_here": "Im gleichen Ordner forken",
+    "fork_here_hint": "Behält aktuelle Dateien",
+    "fork_worktree_checkpoint_hint": "Stellt den Git-Stand dieses Turns auf neuem Branch her",
+    "fork_worktree_head_hint": "Neuer Branch ab HEAD",
     "revert_turn": "Auf diesen Zug zurücksetzen",
     "revert_title": "Auf diesen Zug zurücksetzen?",
     "revert_checking_files": "Änderungen im Arbeitsbereich werden geprüft…",
@@ -8550,7 +8559,9 @@
     "previous": "Vorheriges Bild",
     "next": "Nächstes Bild",
     "more_images": "{count} weitere Bilder anzeigen",
-    "gallery_position": "{current} von {total}"
+    "gallery_position": "{current} von {total}",
+    "zoom_in": "Vergrößern zum Lesen",
+    "zoom_fit": "Ganzes Bild zeigen"
   },
   "slash": {
     "locale": "de",
@@ -8693,6 +8704,31 @@
     }
   },
   "ide_side_panel": {
+    "changes_review": {
+      "scope": "Vergleichen",
+      "latest": "Letzte Antwort",
+      "selected": "Gewählte Antwort",
+      "thread": "Ganzer Chat",
+      "working": "Nicht committet",
+      "repository": "Projekt",
+      "projects": "Alle Projekte",
+      "outside": "Andere Ordner",
+      "files": "Alle Dateien",
+      "navigator": "Dateibaum umschalten",
+      "expand": "Alle Diffs ausklappen",
+      "fold": "Alle Diffs einklappen",
+      "split": "Nebeneinander",
+      "wrap": "Zeilen umbrechen",
+      "compact": "Kompakte Dateiliste",
+      "pr": "PR öffnen",
+      "empty": "Für diese Auswahl sind keine Bearbeitungen aufgezeichnet.",
+      "missing": "Keine Zeilenvorschau verfügbar.",
+      "shortened": "Dieser Diff wird nur teilweise angezeigt.",
+      "stale": "Aktualisierung fehlgeschlagen. Der vorherige Stand bleibt sichtbar.",
+      "open": "Datei öffnen",
+      "unchanged": "{count} unveränderte Zeilen",
+      "one_line": "1 unveränderte Zeile"
+    },
     "aria": "Seitenleiste",
     "tabs_aria": "Tabs der Seitenleiste",
     "split": "Teilen: zwei Tabs nebeneinander zeigen",
@@ -11215,7 +11251,14 @@
       "publish": "Das Ziel braucht einen bereits auf GitHub veröffentlichten Branch mit dem aktuellen Commit.",
       "login": "Melde dich zuerst beim gewählten Cloud-Konto an.",
       "setup": "Prüfe Git, CLI und Schreibrechte am Ziel.",
-      "unavailable": "Prüfe die Verbindung und öffne diesen Dialog vor einem neuen Versuch erneut."
+      "unavailable": "Prüfe die Verbindung und öffne diesen Dialog vor einem neuen Versuch erneut.",
+      "project": "Projekt:",
+      "github": "Startet vom Commit, der bereits auf GitHub veröffentlicht ist. Lokale Änderungen gehen nur als der im Prompt gezeigte Patch mit. Sonst werden keine Dateien hochgeladen. Prüfe das Ergebnis in der Cloud.",
+      "untracked": "Zu viele neue Dateien sind nicht committet. Committe sie, trage sie in .gitignore ein oder lösche sie und prüfe dann erneut.",
+      "restart": "Dodaios wurde aktualisiert, aber dieses Fenster spricht noch mit der vorherigen Version. Starte Dodaios neu, um „In der Cloud fortsetzen“ zu nutzen.",
+      "restart_now": "Dodaios neu starten",
+      "restart_blocked": "Eine laufende Mission würde abbrechen. Starte Dodaios neu, wenn sie fertig ist.",
+      "restart_failed": "Dodaios konnte sich nicht selbst neu starten. Schließe es und öffne es erneut."
     },
     "toolbar": {
       "review": "Änderungen committen",

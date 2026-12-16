@@ -1195,7 +1195,12 @@
       "ended": "Llamada finalizada",
       "settings": "Ajustes de voz",
       "mute": "Apagar el micrófono",
-      "unmute": "Encender el micrófono"
+      "unmute": "Encender el micrófono",
+      "step_failed": "Falló",
+      "step_denied": "No aprobado",
+      "steps": "{count} pasos",
+      "steps_show": "Mostrar los pasos",
+      "steps_hide": "Ocultar los pasos"
     },
     "greeting_morning": "Buenos días{name_part}",
     "greeting_afternoon": "Buenas tardes{name_part}",
@@ -8098,6 +8103,10 @@
     "read_aloud_failed": "No se pudo leer en voz alta: {error}",
     "fork_chat": "Bifurcar chat",
     "forking_chat": "Bifurcando chat…",
+    "fork_here": "Bifurcar en la misma carpeta",
+    "fork_here_hint": "Mantiene los archivos actuales",
+    "fork_worktree_checkpoint_hint": "Restaura el estado Git de este turno en una nueva rama",
+    "fork_worktree_head_hint": "Nueva rama desde HEAD",
     "revert_turn": "Revertir a este turno",
     "revert_title": "¿Revertir a este turno?",
     "revert_checking_files": "Comprobando cambios en el espacio de trabajo…",
@@ -8550,7 +8559,9 @@
     "previous": "Imagen anterior",
     "next": "Siguiente imagen",
     "more_images": "Mostrar {count} imágenes más",
-    "gallery_position": "{current} de {total}"
+    "gallery_position": "{current} de {total}",
+    "zoom_in": "Ampliar para leer",
+    "zoom_fit": "Mostrar la imagen completa"
   },
   "slash": {
     "locale": "es",
@@ -8693,6 +8704,31 @@
     }
   },
   "ide_side_panel": {
+    "changes_review": {
+      "scope": "Comparar",
+      "latest": "Última respuesta",
+      "selected": "Respuesta elegida",
+      "thread": "Toda la conversación",
+      "working": "Sin confirmar",
+      "repository": "Proyecto",
+      "projects": "Todos los proyectos",
+      "outside": "Otras carpetas",
+      "files": "Todos los archivos",
+      "navigator": "Mostrar u ocultar árbol",
+      "expand": "Expandir diferencias",
+      "fold": "Contraer diferencias",
+      "split": "En paralelo",
+      "wrap": "Ajustar líneas",
+      "compact": "Lista compacta",
+      "pr": "Abrir PR",
+      "empty": "No se registraron ediciones en esta selección.",
+      "missing": "Vista previa no disponible.",
+      "shortened": "Solo se muestra parte de estas diferencias.",
+      "stale": "No se pudo actualizar. Se muestra el resultado anterior.",
+      "open": "Abrir archivo",
+      "unchanged": "{count} líneas sin cambios",
+      "one_line": "1 línea sin cambios"
+    },
     "aria": "Panel lateral",
     "tabs_aria": "Pestañas del panel lateral",
     "split": "Dividir: mostrar dos pestañas lado a lado",
@@ -11215,7 +11251,14 @@
       "publish": "Se necesita una rama publicada en GitHub con el commit actual.",
       "login": "Inicia sesión en la cuenta elegida.",
       "setup": "Comprueba Git, la CLI y el acceso de escritura en destino.",
-      "unavailable": "Comprueba la conexión y vuelve a abrir este panel antes de reintentar."
+      "unavailable": "Comprueba la conexión y vuelve a abrir este panel antes de reintentar.",
+      "project": "Proyecto:",
+      "github": "Empieza desde el commit ya publicado en GitHub. Los cambios locales viajan solo como el parche que se muestra en el prompt. No se sube ningún otro archivo. Revisa el resultado en la nube.",
+      "untracked": "Hay demasiados archivos nuevos sin commit. Haz commit, añádelos a .gitignore o bórralos y vuelve a revisar.",
+      "restart": "Dodaios se actualizó, pero esta ventana aún habla con la versión anterior. Reinicia Dodaios para usar Continuar en la nube.",
+      "restart_now": "Reiniciar Dodaios",
+      "restart_blocked": "Una misión en curso se detendría. Reinicia Dodaios cuando termine.",
+      "restart_failed": "Dodaios no pudo reiniciarse. Ciérralo y ábrelo de nuevo."
     },
     "toolbar": {
       "review": "Confirmar cambios",

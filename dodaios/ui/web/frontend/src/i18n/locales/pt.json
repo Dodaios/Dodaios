@@ -1195,7 +1195,12 @@
       "ended": "Chamada terminada",
       "settings": "Configurações de voz",
       "mute": "Desligar o microfone",
-      "unmute": "Ligar o microfone"
+      "unmute": "Ligar o microfone",
+      "step_failed": "Falhou",
+      "step_denied": "Não aprovado",
+      "steps": "{count} passos",
+      "steps_show": "Mostrar os passos",
+      "steps_hide": "Ocultar os passos"
     },
     "greeting_morning": "Bom dia{name_part}",
     "greeting_afternoon": "Boa tarde{name_part}",
@@ -8098,6 +8103,10 @@
     "read_aloud_failed": "Não foi possível ler em voz alta: {error}",
     "fork_chat": "Bifurcar chat",
     "forking_chat": "Bifurcando chat…",
+    "fork_here": "Bifurcar na mesma pasta",
+    "fork_here_hint": "Mantém os ficheiros atuais",
+    "fork_worktree_checkpoint_hint": "Restaura o estado Git deste turno num novo branch",
+    "fork_worktree_head_hint": "Novo branch a partir de HEAD",
     "revert_turn": "Reverter para este turno",
     "revert_title": "Reverter para este turno?",
     "revert_checking_files": "A verificar alterações no espaço de trabalho…",
@@ -8550,7 +8559,9 @@
     "previous": "Imagem anterior",
     "next": "Próxima imagem",
     "more_images": "Mostrar mais {count} imagens",
-    "gallery_position": "{current} de {total}"
+    "gallery_position": "{current} de {total}",
+    "zoom_in": "Ampliar para ler",
+    "zoom_fit": "Mostrar a imagem inteira"
   },
   "slash": {
     "locale": "pt",
@@ -8693,6 +8704,31 @@
     }
   },
   "ide_side_panel": {
+    "changes_review": {
+      "scope": "Comparar",
+      "latest": "Última resposta",
+      "selected": "Resposta selecionada",
+      "thread": "Toda a conversa",
+      "working": "Sem commit",
+      "repository": "Projeto",
+      "projects": "Todos os projetos",
+      "outside": "Outras pastas",
+      "files": "Todos os arquivos",
+      "navigator": "Alternar árvore de arquivos",
+      "expand": "Expandir diferenças",
+      "fold": "Recolher diferenças",
+      "split": "Lado a lado",
+      "wrap": "Quebrar linhas",
+      "compact": "Lista compacta",
+      "pr": "Abrir PR",
+      "empty": "Nenhuma edição registrada nesta seleção.",
+      "missing": "Prévia indisponível.",
+      "shortened": "Apenas parte das diferenças é exibida.",
+      "stale": "Falha ao atualizar. Exibindo o resultado anterior.",
+      "open": "Abrir arquivo",
+      "unchanged": "{count} linhas inalteradas",
+      "one_line": "1 linha inalterada"
+    },
     "aria": "Painel lateral",
     "tabs_aria": "Separadores do painel lateral",
     "split": "Dividir: mostrar duas abas lado a lado",
@@ -11215,7 +11251,14 @@
       "publish": "É preciso um branch publicado no GitHub com o commit atual.",
       "login": "Entre na conta de nuvem escolhida.",
       "setup": "Verifique Git, CLI e acesso de escrita no destino.",
-      "unavailable": "Confira a conexão e reabra o painel antes de tentar novamente."
+      "unavailable": "Confira a conexão e reabra o painel antes de tentar novamente.",
+      "project": "Projeto:",
+      "github": "Começa pelo commit já publicado no GitHub. As alterações locais vão apenas como o patch mostrado no prompt. Nenhum outro arquivo é enviado. Revise o resultado na nuvem.",
+      "untracked": "Há muitos arquivos novos sem commit. Faça commit, adicione-os ao .gitignore ou apague-os e revise de novo.",
+      "restart": "O Dodaios foi atualizado, mas esta janela ainda fala com a versão anterior. Reinicie o Dodaios para usar Continuar na nuvem.",
+      "restart_now": "Reiniciar o Dodaios",
+      "restart_blocked": "Uma missão em andamento seria interrompida. Reinicie o Dodaios quando ela terminar.",
+      "restart_failed": "O Dodaios não conseguiu reiniciar sozinho. Feche-o e abra-o novamente."
     },
     "toolbar": {
       "review": "Fazer commit das alterações",

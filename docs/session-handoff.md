@@ -5,7 +5,9 @@ composer actions or from the **This computer** menu. On narrow screens the
 button shows a cloud with an up arrow. Choose **Cloud** for a provider or
 **Computers** for a paired host. Opening this picker does not change placement.
 Wait for the active turn and its queue to finish, or stop them and review the last
-completed work. Plan and read-only sessions cannot dispatch. Use a connected project
+completed work. When the agent worked in its own Git worktree of the same
+repository, that worktree is exported, not the folder the thread was opened in.
+The review shows the folder and branch that travel. Plan and read-only sessions cannot dispatch. Use a connected project
 at the root of a Git repository with a commit and no unresolved conflicts.
 
 Choose the destination account or paired computer. Review the recent messages,
@@ -39,12 +41,15 @@ computer running the original session to stay awake.
 
 | Destination | Requirements and transfer | Result |
 | --- | --- | --- |
-| Cloud session | Sign in to the subscription CLI and enable cloud sessions and repository bundles. The CLI runs with `--cloud` and `CCR_FORCE_BUNDLE=1` in a temporary project with one reviewed commit, no original remote or history. | Confirmed by finding this request in the cloud history. Reopen the session with the same account. Review changes in the portal. |
+| Cloud session | Sign in to the subscription CLI. When the branch is published on GitHub at the current commit, the CLI runs with `--cloud` in a clean temporary checkout of that commit (shared objects, no project files, the GitHub remote) and local edits travel only as the reviewed patch in the prompt, as for a cloud task. Otherwise it uploads: `CCR_FORCE_BUNDLE=1` in a temporary project with one reviewed commit, no original remote or history. Large projects only work the GitHub way. | Confirmed by finding this request in the cloud history. Reopen the session with the same account. Review changes in the portal. |
 | Cloud task | Sign in and select a published environment with access to the matching GitHub repository. The local branch and its origin tracking ref must agree. A text patch up to 48 KiB includes staged, unstaged, deleted and up to 80 new files. | The existing experimental cloud adapter submits once. The agent must verify the base SHA and apply the patch. Receipt proves admission only. Check the applied patch and result in the portal. |
 | Paired computer | In Computers, connect and verify the host key. Install Git, a POSIX shell and a supported noninteractive CLI, then sign in there. Windows needs Git Bash and a process that survives the login session. | An isolated checkout in `~/jarvis-agents/.handoffs/<code>/project` runs in the background. A second SSH connection checks the worker or its exit record after the first connection closes. Keep the target awake. |
 
 Both snapshot paths export the working tree including eligible untracked files,
 with no staging metadata. Limits are 25,000 paths, 2 MiB per file and 32 MiB total.
+A project over the total is refused before any file is read, with its largest
+folders named. The patch path takes at most 80 new files. A refusal lists the
+files to commit, ignore or remove.
 Review the omitted files, especially binary assets, symlinks and potential secrets.
 A missing dependency can prevent the remote build. For the patch path, local
 commits must already be published. No automatic push or environment creation occurs.
@@ -61,6 +66,9 @@ computer uses its own login, with default edit approvals or workspace-write
 sandboxing. It cannot answer an interactive question through a sleeping laptop.
 Cloud permissions and questions remain in the provider portal. Usage counts
 against the destination plan, and a computer's own CLI may bill its configured API.
+
+When the window was updated before the app restarted, the panel says so and
+offers **Restart Dodaios** instead of a connection error.
 
 ## Recovery and review
 

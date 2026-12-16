@@ -30,6 +30,10 @@ describe("boot request gate", () => {
     expect(isFirstScreenRead("/api/agent-chat/sessions")).toBe(true);
     expect(isFirstScreenRead("/api/agent-chat/lead")).toBe(true);
     expect(isFirstScreenRead("/api/agentic-ide/projects")).toBe(true);
+    expect(isFirstScreenRead("/api/agentic-ide/workspaces")).toBe(true);
+    // One badge read per sidebar row is not what the first screen is drawn from.
+    expect(isFirstScreenRead("/api/agentic-ide/git/thread-status")).toBe(false);
+    expect(isFirstScreenRead("/api/agentic-ide/git/session-status")).toBe(false);
     expect(isFirstScreenRead("/api/agent-chat/provider-health")).toBe(false);
     expect(isFirstScreenRead("/api/agent-chat/lead/files")).toBe(false);
     expect(isFirstScreenRead("/api/pets")).toBe(false);
@@ -54,6 +58,18 @@ describe("boot request gate", () => {
     net.sent[1].answer();
     await tick();
     expect(net.urls()).toContain("/api/skills");
+    expect(gate.waiting()).toBe(1);
+  });
+
+  it("sends selected children and known launches past the boot backlog, leaving the full scan queued", () => {
+    const net = fakeNetwork();
+    const gate = createBootRequestGate(net.native, ORIGIN);
+    for (const url of ["/api/config", "/api/pets", "/api/profile"]) void gate.fetch(url);
+    const path = "/api/agent-chat/sessions/main/subagents";
+    void gate.fetch(path + "?summary=true");
+    void gate.fetch(path + "?thread_id=one");
+    void gate.fetch(path + "?summary=true&known=one%2Ctwo");
+    expect(net.urls().slice(3)).toEqual([path + "?thread_id=one", path + "?summary=true&known=one%2Ctwo"]);
     expect(gate.waiting()).toBe(1);
   });
 
@@ -176,4 +192,54 @@ describe("boot request gate", () => {
       vi.useRealTimers();
     }
   });
+
+  it("stops gating at the person's first click or key press", () => {
+    for (const kind of ["pointerdown", "keydown"]) {
+      const net = fakeNetwork();
+      const listeners = new Map<string, () => void>();
+      const target = {
+        fetch: net.native,
+        location: { origin: ORIGIN },
+        setTimeout: () => 0,
+        addEventListener: (name: string, run: () => void, options: AddEventListenerOptions) => {
+          expect(options).toMatchObject({ capture: true, once: true });
+          listeners.set(name, run);
+        },
+      } as unknown as Window & typeof globalThis;
+      installBootRequestGate(target);
+      const gated = target.fetch;
+      void target.fetch("/api/config");
+      for (const path of ["/api/pets", "/api/profile", "/api/skills", "/api/nodes", "/api/soul"]) {
+        void target.fetch(path);
+      }
+      // The first-screen read and two of the five others; three wait their turn.
+      expect(net.sent).toHaveLength(3);
+
+      listeners.get(kind)!();
+
+      // Everything that waited is on its way, and what the click asks for is not queued.
+      expect(net.sent).toHaveLength(6);
+      void target.fetch("/api/settings/keybindings");
+      void target.fetch("/api/costs");
+      void target.fetch("/api/update/status");
+      expect(net.sent).toHaveLength(9);
+      expect(target.fetch).not.toBe(gated);
+    }
+  });
+
+  it("keeps the badge reads of the sidebar from holding the other reads at two at a time", async () => {
+    const net = fakeNetwork();
+    const gate = createBootRequestGate(net.native, ORIGIN);
+    for (let row = 0; row < 10; row += 1) {
+      void gate.fetch(`/api/agentic-ide/git/thread-status?session_id=s${row}&instant=1`);
+    }
+    for (const path of ["/api/pets", "/api/profile", "/api/skills"]) void gate.fetch(path);
+    await tick();
+
+    // No first-screen read is in flight, so six reads go at once, in the order asked.
+    expect(net.sent).toHaveLength(6);
+    expect(net.urls().every((url) => url.includes("thread-status"))).toBe(true);
+    expect(gate.waiting()).toBe(7);
+  });
 });
+

@@ -90,6 +90,7 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     from dodaios.agent_chat.thread_sessions import fork_session as make_fork
     from dodaios.agent_chat.thread_sessions import select_fork_events
     from dodaios.agentic_ide import fork as worktree_fork
+    from dodaios.agentic_ide.turn_checkpoints import resolve_checkpoint_for_turn
 
     svc = await _r._async_service(request)
     source = svc.store.get_session(session_id)
@@ -97,9 +98,10 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         raise HTTPException(404, "session not found")
     if source.surface != "agent":
         raise HTTPException(400, "Only coding threads can be forked.")
-    if svc.is_running(session_id):
-        raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
     up_to_turn = body.up_to_turn_id.strip()
+    source_running = svc.is_running(session_id)
+    if source_running and not up_to_turn:
+        raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
     if up_to_turn:
         try:
             await asyncio.to_thread(
@@ -111,16 +113,34 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         source.provider, surface=source.surface, account_id=source.account_id
     )
     cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, source.cwd)
+    checkpoint_restored = False
+    worktree_branch = ""
     if body.worktree:
         await _check_fork_root(cwd)
         name = body.name.strip() or await asyncio.to_thread(
             worktree_fork.suggest_name, cwd, source.title or "thread"
         )
+        checkpoint_ref = ""
+        checkpoint_head = ""
+        if up_to_turn:
+            resolved = await asyncio.to_thread(
+                resolve_checkpoint_for_turn, cwd, source.session_id, up_to_turn
+            )
+            if resolved is not None:
+                checkpoint_ref, checkpoint_head = resolved
         try:
-            created = await asyncio.to_thread(worktree_fork.create_worktree, cwd, name)
+            created = await asyncio.to_thread(
+                worktree_fork.create_worktree,
+                cwd,
+                name,
+                start_point=checkpoint_head,
+                checkpoint_ref=checkpoint_ref,
+            )
         except worktree_fork.ForkError as exc:
             raise HTTPException(409, str(exc)) from exc
         cwd = str(created.folder)
+        worktree_branch = created.branch
+        checkpoint_restored = bool(checkpoint_ref)
     try:
         copy = await asyncio.to_thread(
             make_fork,
@@ -130,11 +150,15 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
             cwd=cwd,
             title=body.title.strip() or source.title,
             up_to_turn_id=up_to_turn,
+            source_running=source_running,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     d = copy.to_dict()
     d["running"] = False
+    if worktree_branch:
+        d["worktree_branch"] = worktree_branch
+        d["checkpoint_restored"] = checkpoint_restored
     await asyncio.to_thread(_r._decorate_session_title, svc, copy, d)
     return d
 
@@ -352,7 +376,7 @@ async def get_session(
 
 
 _SUBAGENT_DISCOVERY_INFLIGHT: dict[
-    tuple[str, str, str, str, bool, str], asyncio.Task[list[dict[str, Any]]]
+    tuple[str, str, str, str, bool, str, tuple[str, ...]], asyncio.Task[list[dict[str, Any]]]
 ] = {}
 
 
@@ -362,7 +386,8 @@ _SUBAGENT_DISCOVERY_INFLIGHT: dict[
     openapi_extra={"x-jarvis-readonly": True},
 )
 async def list_subagents(
-    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None
+    session_id: str, request: Request, summary: bool = False, thread_id: str | None = None,
+    known: str = "",
 ) -> dict[str, Any]:
     """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
@@ -386,14 +411,18 @@ async def list_subagents(
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id or ""
     target = (thread_id or "").strip()
-    key = (session_id, runner, parent, account, summary, target)
+    # Optional fast path while the normal summary is still reading older turns.
+    launches = tuple(dict.fromkeys(known.split(","))) if known else ()
+    if launches and (not summary or target or len(launches) > 32 or len(known) > 4096):
+        raise HTTPException(status_code=400, detail="invalid sub-agent summary selection")
+    key = (session_id, runner, parent, account, summary, target, launches)
     task = _SUBAGENT_DISCOVERY_INFLIGHT.get(key)
     if task is None or task.done():
 
         def _run_discovery() -> list[dict[str, Any]]:
             discovered = discover_subagents(
                 runner, parent, since_ms=since, account_id=account or None,
-                include_events=not summary, thread_id=target or None,
+                include_events=not summary, thread_id=target or None, known_threads=launches,
             )
             return [agent.to_dict() for agent in discovered]
 

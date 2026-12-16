@@ -27,7 +27,7 @@ import { ThreadOverview } from "./ThreadOverview";
 import { overviewFit } from "./threadOverviewModel";
 import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
-import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
+import { CurrentSubagents, OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { listSubagents, mergeDiscovered, subagentPath, subagentTimeline, withTranscript } from "./subagents";
 import { PrepareSubagent, useSubagentDiscovery, useSubagentTranscript } from "./useSubagentDiscovery";
@@ -319,11 +319,15 @@ export function ThreadView({ onScreen, column }: {
   );
   // Excerpts have synthetic completed turns. Attaching live children to
   // those turns would briefly mark the children as stopped.
-  const items = useMemo(() => showingExcerpt
-    ? withoutRecalled(visibleItems, recalled)
-    : mergeDiscovered(withoutRecalled(timelineItems, recalled), discovery.rows, rootThread),
-  [showingExcerpt, visibleItems, timelineItems, recalled, discovery.rows, rootThread]);
-  const agents = useMemo(() => listSubagents(items), [items]);
+  const parentItems = useMemo(() => withoutRecalled(showingExcerpt ? visibleItems : timelineItems, recalled),
+    [showingExcerpt, visibleItems, timelineItems, recalled]);
+  const announced = useMemo(() => listSubagents(parentItems), [parentItems]);
+  const merged = useMemo(() => showingExcerpt ? parentItems : mergeDiscovered(parentItems, discovery.rows, rootThread),
+    [showingExcerpt, parentItems, discovery.rows, rootThread]);
+  const agents = useMemo(() => merged === parentItems ? announced : listSubagents(merged), [merged, parentItems, announced]);
+  // Only a new card changes the parent timeline. Existing cards consume their
+  // current status directly, independently of the size of the conversation.
+  const items = agents.length === announced.length ? parentItems : merged;
   const agentPath = useMemo(() => (openAgent ? subagentPath(agents, openAgent) : []), [agents, openAgent]);
   const selected = agentPath.at(-1) ?? null;
   const transcript = useSubagentTranscript(discovery, selected);
@@ -394,8 +398,9 @@ export function ThreadView({ onScreen, column }: {
   }, []);
   const [forking, setForking] = useState(false);
   const canForkThread = Boolean(project && session && (sessionRow?.thread_fork?.supported ?? true));
-  const forkBusy = running || forking || Boolean((listedSession ?? session)?.pending_approvals?.length);
-  const handleForkTurn = useCallback(async (turnId: string) => {
+  const canForkWorktree = Boolean(folder && !currentIsCloud);
+  const turnBusy = running || Boolean((listedSession ?? session)?.pending_approvals?.length);
+  const handleForkTurn = useCallback(async (turnId: string, options?: { worktree?: boolean }) => {
     if (!session || !project || forking) return;
     setForking(true);
     try {
@@ -403,6 +408,7 @@ export function ThreadView({ onScreen, column }: {
         sessionId: session.session_id,
         projectId: project.id,
         title: threadTitle(listedSession ?? session),
+        worktree: options?.worktree,
         upToTurnId: turnId,
       });
     } catch (error) {
@@ -530,8 +536,9 @@ export function ThreadView({ onScreen, column }: {
         </div>
       </div>
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>
+      <CurrentSubagents.Provider value={agent ? null : agents}>
         {agent
-          ? <ThreadTimeline items={agentItems} showTaskFirst={!!agent.prompt} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          ? <ThreadTimeline key="subagent" items={agentItems} showTaskFirst={!!agent.prompt} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />
@@ -539,7 +546,9 @@ export function ThreadView({ onScreen, column }: {
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             onFork={canForkThread ? handleForkTurn : undefined}
-            forkDisabled={forkBusy || showingExcerpt} />}
+            forkDisabled={forking || showingExcerpt}
+            revertDisabled={turnBusy || forking || showingExcerpt}
+            canForkWorktree={canForkWorktree} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
@@ -558,6 +567,7 @@ export function ThreadView({ onScreen, column }: {
             </ThreadHandoff>
           </div>
         </div>
+      </CurrentSubagents.Provider>
       </PrepareSubagent.Provider></OpenSubagent.Provider></SlashCommands.Provider></MagicWords.Provider>}
   </div>;
 }

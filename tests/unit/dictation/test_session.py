@@ -303,6 +303,78 @@ async def test_button_forwards_first_frames_while_provider_is_blocked(
     assert sum(isinstance(e, DictationCompleted) for e in events) == 1
 
 
+@pytest.mark.parametrize("stop", ["dictate_release", "dictate", "dictate_toggle"])
+@pytest.mark.parametrize("outcome", ["inserted", "cancelled", "failed"])
+async def test_hotkey_stop_precedes_tail_and_delivers_at_most_once(monkeypatch, stop, outcome):
+    from dodaios.dictation.insert import InsertResult
+
+    frames = asyncio.Event()
+    drain = asyncio.Event()
+    reading = asyncio.Event()
+    resume = asyncio.Event()
+    inserted = []
+    levels = []
+
+    class Delayed(_Recognizer):
+        async def transcribe_pcm(self, pcm, language=None):
+            reading.set()
+            await resume.wait()
+            if outcome == "failed":
+                raise RuntimeError("recognizer unavailable")
+            return await super().transcribe_pcm(pcm, language)
+
+    class Tail(_Mic):
+        async def stream(self):
+            yield SimpleNamespace(pcm=_loud(0.35))
+            frames.set()
+            await drain.wait()
+            yield SimpleNamespace(
+                pcm=_loud(0.032), timestamp_ns=pipe._dictation_stopped_ns + 16_000_000,
+                sample_rate=RATE,
+            )
+
+    pipe, events = _pipeline(Delayed("Final words.", "en"))
+    pipe._dictation_target = "insert"
+    pipe._dictate_key_down = stop == "dictate_release"
+    pipe._dictation_cfg.sound = False
+    pipe._dictation_cfg.keep_failed_audio = False
+    monkeypatch.setattr(pipeline_mod, "MicrophoneCapture", lambda **kw: Tail(b"", frames))
+    monkeypatch.setattr(
+        pipe, "_insert_dictation",
+        lambda text: inserted.append(text) or InsertResult("inserted", "", False),
+    )
+    unsubscribe = pipeline_mod.mic_level.subscribe(levels.append)
+    task = pipe._dictation_task = asyncio.create_task(pipe._dictation_session())
+    try:
+        async with asyncio.timeout(5):
+            await frames.wait()
+            assert levels[-1] > 0
+            pipe._dispatch_hotkey_event(stop)
+            assert pipe.dictation_capture_phase() == "transcribing"
+            assert levels[-1] == 0 and not pipeline_mod.mic_level.dictation_levels()
+            levels.clear()
+            assert pipe.stop_dictation()
+            await pipe._dictation_indicator
+            assert [type(e) for e in events] == [DictationCaptureReady, DictationTranscribing]
+            assert not reading.is_set()
+            drain.set()
+            await reading.wait()
+            assert not inserted and not levels
+            if outcome == "cancelled":
+                pipe.request_dictation_stop(discard=True)
+            else:
+                resume.set()
+            await asyncio.gather(task, return_exceptions=True)
+        assert inserted == (["Final words."] if outcome == "inserted" else [])
+        assert [e.outcome for e in events if isinstance(e, DictationCompleted)] == [outcome]
+        assert pipe.dictation_capture_phase() == "idle"
+        assert pipe._dictation_indicator is None
+    finally:
+        unsubscribe()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_stop_drains_queued_words_only_up_to_the_stop_timestamp() -> None:
     from dodaios.dictation.audio_preprocessing import AudioQualityAccumulator
     from dodaios.dictation.take import Take
@@ -499,7 +571,9 @@ async def test_release_reads_the_last_piece_during_teardown_but_waits_to_deliver
         await asyncio.wait_for(closing.wait(), 3)
         await asyncio.wait_for(reading.wait(), 3)
         assert not task.done()
-        assert [type(event) for event in events] == [DictationCaptureReady]
+        assert [type(event) for event in events] == [
+            DictationCaptureReady, DictationTranscribing
+        ]
     finally:
         closed.set()
         await asyncio.wait_for(task, 5)
@@ -541,7 +615,10 @@ async def test_cancelling_a_release_retires_recognition_and_never_delivers(
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 3)
     assert retired.is_set()
-    assert [type(event) for event in events] == [DictationCaptureReady, DictationCompleted]
+    assert [type(event) for event in events] == [
+        DictationCaptureReady, DictationTranscribing, DictationCompleted
+    ]
+    assert events[-1].outcome == "cancelled"
 
 
 async def test_optional_voice_activity_model_never_holds_the_final_words(monkeypatch):
@@ -609,15 +686,16 @@ async def test_released_before_start_does_not_open_a_new_device(monkeypatch):
     assert [e.outcome for e in events if isinstance(e, DictationCompleted)] == ["empty"]
 
 
-async def test_final_callback_after_release_only_feeds_the_owned_prefix():
-    pipe, _ = _pipeline(_Recognizer("unused"))
+@pytest.mark.parametrize("delay", [0.01, 0.12])
+async def test_final_callback_after_release_only_feeds_the_owned_prefix(delay):
+    pipe, events = _pipeline(_Recognizer("unused"))
     pipe._dictation_stop_event.set()
     pipe._dictation_stopped_ns = 1_000_000_000
     frames = []
     wanted = _loud(0.016)
 
     async def delayed():
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(delay)
         yield SimpleNamespace(
             pcm=wanted + _silent(0.016), timestamp_ns=1_016_000_000, sample_rate=RATE
         )
@@ -630,6 +708,7 @@ async def test_final_callback_after_release_only_feeds_the_owned_prefix():
     try:
         await pipe._flush_dictation_callbacks("stop", reader)
         assert frames == [wanted] and reader.done()
+        assert events == []  # A delayed first block cannot reopen the mic display.
     finally:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)

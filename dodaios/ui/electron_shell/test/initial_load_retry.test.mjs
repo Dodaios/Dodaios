@@ -89,10 +89,14 @@ function loadMainWithFakeElectron(envOverrides = {}) {
     constructor() {
       this.webContents = new FakeWebContents();
       this.bounds = null;
+      this.backgroundColor = null;
       state.views.push(this);
     }
     setBounds(b) {
       this.bounds = b;
+    }
+    setBackgroundColor(color) {
+      this.backgroundColor = color;
     }
   }
 
@@ -326,6 +330,38 @@ test("createMainWindow cancels pending retry timer when window closes", async ()
 
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(state.loadCalls.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the window is shown when the app's document arrives, before its scripts have run", () => {
+  const { mod, state, cleanup } = loadMainWithFakeElectron({ DODAIOS_THEME_BG: "#101418" });
+  try {
+    mod.createMainWindow();
+    const win = state.windows[0];
+    const view = state.views[0];
+    const wc = view.webContents;
+    assert.equal(win.showCount, 0);
+    assert.equal(view.backgroundColor, "#101418", "the view must not show white before the first frame");
+
+    // An error page of a refused first load is not the app: stay hidden.
+    wc.emit("did-navigate", {}, "chrome-error://chromewebdata/");
+    assert.equal(win.showCount, 0);
+
+    wc.emit("did-navigate", {}, "http://127.0.0.1:47821/");
+    assert.equal(win.showCount, 1);
+
+    // The later signals do not show it a second time.
+    wc._url = "http://127.0.0.1:47821/";
+    wc.emit("dom-ready");
+    assert.equal(win.showCount, 1);
+
+    // Close it as the app does. On Windows the start-up paint helper checks
+    // the renderer's priority on a timer until the contents are gone.
+    win.emit("closed");
+    wc._destroyed = true;
+    wc.emit("destroyed");
   } finally {
     cleanup();
   }

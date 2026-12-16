@@ -34,7 +34,7 @@ import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
 import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
-import { SubagentRun } from "./ThreadSubagents";
+import { CurrentSubagents, SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
@@ -693,14 +693,15 @@ function WorkingFor({ since }: { since: number }) {
  * still connecting) the pet says it gets ready instead of claiming work.
  * Screen readers hear "Working for 12s".
  */
-function WorkingLine({ since, starting, agents, usage }: {
-  since: number; starting: boolean; agents: number;
+function WorkingLine({ since, starting, turn, usage }: {
+  since: number; starting: boolean; turn: TurnItem;
   /** Tokens so far (`usage_delta`): new input up, output down, as a coding CLI shows them. */
   usage?: Record<string, number> | null;
 }) {
   const t = useT();
   const lang = t("trace_report.locale");
   const sent = inputTokens(usage);
+  const agents = (useContext(CurrentSubagents) ?? listSubagents([turn])).filter((entry) => entry.turnId === turn.id && entry.status === "running").length;
   const made = outputTokens(usage);
   const tokens = sent || made != null ? fill(t("thread_turn.tokens_hint"), {
     input: formatTokens(sent?.fresh ?? 0), cached: formatTokens(sent?.cached ?? 0), output: formatTokens(made ?? 0),
@@ -840,9 +841,8 @@ export interface ThreadTurnProps {
    */
   plans?: ReadonlyMap<string, PlanView>;
   /** Fork the conversation at this finished turn into a new thread. */
-  onFork?: (turnId: string) => Promise<void> | void;
-  /** Disable the fork action while the thread is busy or a fork is already running. */
-  forkDisabled?: boolean;
+  onFork?: (turnId: string, options?: { worktree?: boolean }) => Promise<void> | void;
+  forkDisabled?: boolean; revertDisabled?: boolean; canForkWorktree?: boolean; isEarlierTurn?: boolean;
 }
 
 /**
@@ -850,7 +850,7 @@ export interface ThreadTurnProps {
  * threads and every agent chat draw their turns with it, so a turn looks and
  * behaves the same wherever it is read — streaming, finished or reloaded.
  */
-export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared, onFork, forkDisabled }: ThreadTurnProps) {
+export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared, onFork, forkDisabled, revertDisabled, canForkWorktree, isEarlierTurn }: ThreadTurnProps) {
   const t = useT();
   const lang = t("trace_report.locale");
   const parentOpener = useContext(ChatPathOpener);
@@ -890,7 +890,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const answer = useMemo(() => answerText(tone === "chat" ? rows : tail), [tone, rows, tail]);
   const sessionId = useContext(ThreadSessionId);
   const forkThisTurn = onFork && !forkDisabled ? () => onFork(turn.id) : undefined;
-  const menuRef = useAnswerMenu(turn.id, answer, running, forkThisTurn, sessionId);
+  const forkThisTurnWorktree = onFork && !forkDisabled && canForkWorktree ? () => onFork(turn.id, { worktree: true }) : undefined;
+  const menuRef = useAnswerMenu(turn.id, answer, running, forkThisTurn, sessionId, forkThisTurnWorktree);
   const [workOpen, setWorkOpen] = useState(false);
   // The sub-agents it spawned stay in view under the fold: each opens its own conversation.
   const agents = useMemo(() => work.filter((row) => row.kind === "agent"), [work]);
@@ -902,7 +903,6 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     () => work.filter((row) => row.kind !== "agent" && !isSteerRow(row) && !waiting.includes(row)),
     [work, waiting],
   );
-  const agentsWorking = useMemo(() => running ? listSubagents([turn]).filter((entry) => entry.status === "running").length : 0, [turn, running]);
   // The agent ended its message and waits for its background tasks: the answer
   // above reads finished, so the live line says what it still waits for.
   const waitingOn = running ? turn.waitingOn ?? [] : [];
@@ -996,11 +996,11 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {ending && <span>{ending}</span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
-          {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
+          {onFork && <ForkButton onFork={(options) => (options ? onFork(turn.id, options) : onFork(turn.id))} disabled={forkDisabled} canForkWorktree={canForkWorktree} hasCheckpoint={Boolean(turn.checkpoint)} isEarlierTurn={isEarlierTurn} />}
           {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
             <>
               <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
-              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={forkDisabled} />
+              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={revertDisabled ?? forkDisabled} />
             </>
           )}
         </div>
@@ -1042,10 +1042,10 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
         : turn.blocks.length === 0 && (turn.setup?.length ?? 0) > 0
         ? <SetupLine steps={turn.setup!} since={turn.startedMs} />
-        : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} agents={agentsWorking} usage={turn.liveUsage} />
+        : <WorkingLine since={turn.startedMs} starting={turn.blocks.length === 0} turn={turn} usage={turn.liveUsage} />
       : <>
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
-        <ChangedFiles turn={turn} />
+        <ChangedFiles turn={turn} sessionId={sessionId} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
           {folded && !hasAnswer && <span>{t("thread_turn.no_answer")}</span>}
@@ -1055,11 +1055,11 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           </span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
-          {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
+          {onFork && <ForkButton onFork={(options) => (options ? onFork(turn.id, options) : onFork(turn.id))} disabled={forkDisabled} canForkWorktree={canForkWorktree} hasCheckpoint={Boolean(turn.checkpoint)} isEarlierTurn={isEarlierTurn} />}
           {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
             <>
               <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
-              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={forkDisabled} />
+              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={revertDisabled ?? forkDisabled} />
             </>
           )}
         </div>
@@ -1129,9 +1129,9 @@ const FailedQueuedBubble = memo(function FailedQueuedBubble({ item }: { item: No
 });
 
 /** One item of the conversation, drawn by its kind. */
-const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled">) {
+const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled, revertDisabled, canForkWorktree, isEarlierTurn }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled" | "revertDisabled" | "canForkWorktree" | "isEarlierTurn">) {
   if (item.type === "user") return <UserBubble item={item} />;
-  if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />;
+  if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} revertDisabled={revertDisabled} canForkWorktree={canForkWorktree} isEarlierTurn={isEarlierTurn} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     if (item.inWorkLog) return null;
@@ -1170,7 +1170,7 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, sessionId, showTaskFirst = false, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
+export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, sessionId, showTaskFirst = false, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled, revertDisabled, canForkWorktree }: {
   items: TimelineItem[]; opening?: boolean; sessionId: string | null; bottomInset: number;
   showTaskFirst?: boolean;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
@@ -1186,9 +1186,8 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
   /** Open the IDE Side Chat tab with a selected passage from this timeline. */
   onAskSideChat?: (text: string) => void;
   /** Fork the conversation at a completed turn into a new thread. */
-  onFork?: (turnId: string) => Promise<void> | void;
-  /** Disable forking while the thread is busy or a fork is already running. */
-  forkDisabled?: boolean;
+  onFork?: (turnId: string, options?: { worktree?: boolean }) => Promise<void> | void;
+  forkDisabled?: boolean; revertDisabled?: boolean; canForkWorktree?: boolean;
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -1203,6 +1202,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
     }
     return null;
   }, [timelineItems]);
+  const lastTurnId = useMemo(() => [...timelineItems].reverse().find((e) => e.type === "turn")?.id ?? null, [timelineItems]);
   const { shown, hiddenCount, expandEarlier, revealIndex, deferThreshold, handleScroll, jumpToEnd } = useThreadTimelineWindow({
     items: timelineItems,
     opening,
@@ -1252,7 +1252,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
               data-timeline-item-id={item.id}
               className={index < deferThreshold ? "[content-visibility:auto] [contain-intrinsic-size:auto_140px]" : undefined}
             >
-              <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+              <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} revertDisabled={revertDisabled} canForkWorktree={canForkWorktree} isEarlierTurn={item.type === "turn" && lastTurnId !== null && item.id !== lastTurnId} />
             </div>
           ))}
         </ThreadSessionId.Provider>

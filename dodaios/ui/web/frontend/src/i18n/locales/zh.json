@@ -1195,7 +1195,12 @@
       "ended": "通话已结束",
       "settings": "语音设置",
       "mute": "关闭麦克风",
-      "unmute": "打开麦克风"
+      "unmute": "打开麦克风",
+      "step_failed": "失败",
+      "step_denied": "未批准",
+      "steps": "{count} 个步骤",
+      "steps_show": "显示步骤",
+      "steps_hide": "隐藏步骤"
     },
     "greeting_morning": "早上好{name_part}",
     "greeting_afternoon": "下午好{name_part}",
@@ -8098,6 +8103,10 @@
     "read_aloud_failed": "无法朗读：{error}",
     "fork_chat": "分叉对话",
     "forking_chat": "正在分叉对话…",
+    "fork_here": "在当前文件夹中分叉",
+    "fork_here_hint": "保留磁盘上的当前文件",
+    "fork_worktree_checkpoint_hint": "在新分支中恢复此轮的 Git 状态",
+    "fork_worktree_head_hint": "从 HEAD 创建新分支",
     "revert_turn": "回退到此轮对话",
     "revert_title": "回退到此轮对话？",
     "revert_checking_files": "正在检查工作区变更…",
@@ -8550,7 +8559,9 @@
     "previous": "上一张图片",
     "next": "下一张图片",
     "more_images": "再显示 {count} 张图片",
-    "gallery_position": "{current} / {total}"
+    "gallery_position": "{current} / {total}",
+    "zoom_in": "放大查看",
+    "zoom_fit": "显示完整图片"
   },
   "slash": {
     "locale": "zh",
@@ -8693,6 +8704,31 @@
     }
   },
   "ide_side_panel": {
+    "changes_review": {
+      "scope": "比较",
+      "latest": "最近一轮",
+      "selected": "所选轮次",
+      "thread": "整个对话",
+      "working": "未提交",
+      "repository": "项目",
+      "projects": "所有项目",
+      "outside": "其他文件夹",
+      "files": "所有文件",
+      "navigator": "切换文件树",
+      "expand": "展开所有差异",
+      "fold": "折叠所有差异",
+      "split": "并排显示",
+      "wrap": "自动换行",
+      "compact": "紧凑文件列表",
+      "pr": "打开 PR",
+      "empty": "此范围没有编辑记录。",
+      "missing": "无可用行预览。",
+      "shortened": "仅显示部分差异。",
+      "stale": "刷新失败，显示上次的结果。",
+      "open": "打开文件",
+      "unchanged": "{count} 行未更改",
+      "one_line": "1 行未更改"
+    },
     "aria": "侧边面板",
     "tabs_aria": "侧边面板标签页",
     "split": "分屏：并排显示两个标签页",
@@ -11215,7 +11251,14 @@
       "publish": "此目标要求当前提交已发布至 GitHub 分支。",
       "login": "请先登录所选云账户。",
       "setup": "请检查目标的 Git、CLI 和写入权限。",
-      "unavailable": "请检查连接，重试前重新打开面板。"
+      "unavailable": "请检查连接，重试前重新打开面板。",
+      "project": "项目：",
+      "github": "从已发布到 GitHub 的提交开始。本地修改仅以提示中显示的补丁形式发送，不会上传其他文件。请在云端查看结果。",
+      "untracked": "未提交的新文件太多。请提交它们、加入 .gitignore 或删除，然后重新检查。",
+      "restart": "Dodaios 已更新，但此窗口仍在与旧版本通信。请重启 Dodaios 以使用“在云端继续”。",
+      "restart_now": "重启 Dodaios",
+      "restart_blocked": "正在运行的任务会被中断。请在其完成后重启 Dodaios。",
+      "restart_failed": "Dodaios 无法自行重启。请关闭后重新打开。"
     },
     "toolbar": {
       "review": "提交更改",

@@ -750,7 +750,8 @@ class HotkeyTrigger:
                     ...
 
     A binding named in ``push_to_talk`` emits ``<name>_press`` / ``<name>_release``
-    on the two key edges; every other binding emits its bare name on release.
+    on the two key edges. Windows dictation toggles fire on press. Other
+    toggle bindings emit their bare name on release.
     """
 
     def __init__(
@@ -997,23 +998,26 @@ class HotkeyTrigger:
         except Exception:  # noqa: BLE001 - the plain chord still works
             log.warning("Hold-key shortcut guard could not be armed.", exc_info=True)
 
-    def _build_bindings(self) -> tuple[list[list], list[str]]:
+    def _build_bindings(self, backend: HotkeyBackend | None = None) -> tuple[list[list], list[str]]:
         """Build the normalized ``[combo, on_press, on_release]`` rows.
 
-        Backend-agnostic: the combo is normalized to the ``global-hotkeys`` form
-        (the Windows path stays byte-identical, AD-7); the ``pynput`` backend
-        translates that form to its own key tokens.
+        The Windows poller accepts a fourth flag for first-key release.
+        Keep the three-column protocol for every other listener.
         """
         bindings: list[list] = []
         combo_strings: list[str] = []
         for event_name, combos in self._bindings_cfg.items():
+            windows_dictation = isinstance(backend, _gh_backend.GlobalHotkeysBackend) and (
+                event_name in {"dictate", "dictate_toggle"}
+            )
             if event_name in self._ptt_events:
-                # Push-to-talk: observe BOTH edges. The down edge starts the
-                # recording, the up edge submits it. on_press fires repeatedly
-                # while the chord is held down (key-repeat polling), so the
-                # consumer of ``<name>_press`` must be idempotent.
                 on_press = self._make_handler(f"{event_name}_press")
                 on_release = self._make_handler(f"{event_name}_release")
+            elif windows_dictation:
+                # HotkeyChecker fires once per down transition. Waiting for
+                # key-up adds the entire second hold to the recorded audio.
+                on_press = self._make_handler(event_name)
+                on_release = None
             else:
                 # Toggle binding: the handler goes on on_release so a held key
                 # fires exactly once (no key-repeat storm).
@@ -1021,7 +1025,10 @@ class HotkeyTrigger:
                 on_release = self._make_handler(event_name)
             for combo in combos:
                 normalized = _normalize_combo(combo)
-                bindings.append([normalized, on_press, on_release])
+                row = [normalized, on_press, on_release]
+                if windows_dictation:
+                    row.append(True)
+                bindings.append(row)
                 combo_strings.append(normalized)
         return bindings, combo_strings
 
@@ -1043,7 +1050,7 @@ class HotkeyTrigger:
             self._backend = None
             return self
 
-        bindings, combo_strings = self._build_bindings()
+        bindings, combo_strings = self._build_bindings(backend)
 
         # ``register`` degrades internally (logs + leaves the backend inert) on a
         # missing package or an unrecoverable registration failure — it never
@@ -1290,7 +1297,7 @@ class HotkeyTrigger:
         if backend is None:
             return  # entered degraded (no package) — nothing to re-arm
 
-        new_bindings, combo_strings = self._build_bindings()
+        new_bindings, combo_strings = self._build_bindings(backend)
         grant_task = self._grant_task
         if grant_task is not None and not grant_task.done():
             # A grant-driven start is in a worker thread: let it finish before the

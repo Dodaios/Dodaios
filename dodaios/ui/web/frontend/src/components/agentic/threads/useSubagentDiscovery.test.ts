@@ -14,6 +14,13 @@ const child: DiscoveredAgent = {
   prompt: "Check the plan", started_ms: 100, updated_ms: 102, status: "running", summary: "", events: [],
 };
 
+const launched = reduceEvents(EMPTY_TIMELINE, [
+  { seq: 1, ts_ms: 10, kind: "turn_started", payload: { turn_id: "main" } },
+  { seq: 2, ts_ms: 100, kind: "subagent_started", payload: {
+    turn_id: "main", agent_id: "launch", thread_id: child.thread_id, background: true,
+  } },
+]).items;
+
 const answer = (text: string): AgentChatEvent => ({
   seq: 1, ts_ms: 102, kind: "assistant_text", payload: { text, message_id: "answer" },
 } as AgentChatEvent);
@@ -25,6 +32,55 @@ function response(row: DiscoveredAgent) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it("publishes the clicked child's finish and steps before the first parent scan returns", async () => {
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", (url: string) => url.includes("?thread_id=")
+    ? Promise.resolve(response({ ...child, status: "done", updated_ms: 105, events: [answer("Ready")] }))
+    : pending);
+  const { result } = renderHook(() => {
+    const discovery = useSubagentDiscovery("parent", "root", true, true, launched);
+    const [entry] = listSubagents(mergeDiscovered(launched, discovery.rows, "root"));
+    const detail = useSubagentTranscript(discovery, entry);
+    return { rows: discovery.rows, selected: withTranscript(entry, detail.data) };
+  });
+  await waitFor(() => expect(result.current.selected).toMatchObject({
+    status: "done", prompt: child.prompt, blocks: [{ text: "Ready" }],
+  }));
+  expect(result.current.rows).toMatchObject([{ status: "done", events: [] }]);
+  await act(async () => release(response(child)));
+  expect(result.current.selected?.status).toBe("done");
+});
+
+it("resolves pending launches together without loading sibling steps or waiting for history", async () => {
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { release = resolve; });
+  const request = vi.fn((url: string) => url.includes("&known=")
+    ? Promise.resolve(response({ ...child, status: "failed", updated_ms: 103 }))
+    : pending);
+  vi.stubGlobal("fetch", request);
+  const { result, rerender } = renderHook(() => useSubagentDiscovery("parent", "root", true, true, launched));
+  await waitFor(() => expect(result.current.rows[0]?.status).toBe("failed"));
+  rerender();
+  expect(request.mock.calls.map(([url]) => url.split("?")[1])).toEqual([
+    "summary=true", "summary=true&known=worker%2F1",
+  ]);
+  await act(async () => release({ ok: true, json: async () => ({ agents: [] }) } as Response));
+  expect(result.current.rows[0]?.status).toBe("failed");
+});
+
+it("makes missing history retryable instead of showing an empty working turn forever", async () => {
+  vi.stubGlobal("fetch", async (url: string) => url.includes("?thread_id=")
+    ? { ok: true, json: async () => ({ agents: [] }) }
+    : response(child));
+  const { result } = renderHook(() => {
+    const discovery = useSubagentDiscovery("parent", "root", true, true, launched);
+    return useSubagentTranscript(discovery, listSubagents(launched)[0]);
+  });
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.pending).toBe(false);
 });
 
 it("revalidates once if the parent finishes while the child's first detailed read is still pending", async () => {

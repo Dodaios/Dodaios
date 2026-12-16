@@ -21,7 +21,8 @@
  *
  * Writes, requests for other origins, and requests made with a `Request`
  * object or with their own headers pass through untouched. After the window
- * closes everything waiting is released and `fetch` is the browser's again.
+ * closes, or at the person's first click or key press if that comes sooner,
+ * everything waiting is released and `fetch` is the browser's again.
  *
  * `bootSettled()` (bootStagger.ts) stays what it is: the four lookups that can
  * wait four seconds wait there, by their own choice. This gate orders what
@@ -43,7 +44,10 @@ const FIRST_SCREEN: readonly RegExp[] = [
   /^\/api\/onboarding\//,
   /^\/api\/window\//,
   /^\/api\/jarvis-agent\/status$/,
-  /^\/api\/agentic-ide\//,
+  // Not the per-thread GitHub badges: the sidebar asks for one per row (100
+  // in a measured start), and counted as first-screen reads they kept every
+  // other read at two at a time for as long as they came.
+  /^\/api\/agentic-ide\/(?!git\/)/,
   /^\/api\/team-threads$/,
   /^\/api\/agent-chat\/(lead|voice-chat|catalog|sessions|attention)(\/focus)?$/,
   /^\/api\/agent-chat\/sessions\/[^/]+$/,
@@ -154,7 +158,11 @@ export function createBootRequestGate(native: Fetch, origin: string): BootReques
         return;
       }
       inFlight.set(key, [{ resolve, reject }]);
-      const first = isFirstScreenRead(target.pathname);
+      // The selected conversation and its visible launches must not queue
+      // behind unrelated boot reads. Keep the full history scan in the queue.
+      const focusedChild = /^\/api\/agent-chat\/sessions\/[^/]+\/subagents$/.test(target.pathname)
+        && /[?&](thread_id|known)=[^&]+/.test(target.key);
+      const first = focusedChild || isFirstScreenRead(target.pathname);
       if (first) {
         firstScreenInFlight += 1;
         send(key, String(input), rest, true);
@@ -195,5 +203,12 @@ export function installBootRequestGate(target: Window & typeof globalThis = wind
     if (target.fetch === gated) target.fetch = native;
   };
   target.setTimeout(end, BOOT_WINDOW_MS);
+  // The person has started to use the window. What their click asks for must
+  // not wait its turn behind reads for views nobody is looking at: measured
+  // 2026-12-15, Settings pressed 1.5 s after the page loaded showed its
+  // content after 2.9 s with the gate and after 1.4 s without it.
+  for (const kind of ["pointerdown", "keydown"] as const) {
+    target.addEventListener?.(kind, end, { capture: true, once: true, passive: true });
+  }
   return end;
 }

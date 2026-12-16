@@ -176,12 +176,78 @@ def _exclude_worktree_dir(root: Path) -> None:
         logger.warning("Agentic IDE: could not exclude {} in {}: {}", line, exclude, exc)
 
 
-def create_worktree(folder: str | Path, name: str) -> Worktree:
-    """Create ``<repo>/.worktrees/<name>`` on a new branch ``name`` off HEAD.
+def _resolve_worktree_base(root: Path, start_point: str, checkpoint_ref: str) -> tuple[str, str]:
+    """Validate and resolve ``(base_commit, checkpoint_ref)`` for a new worktree."""
+    cp_ref = (checkpoint_ref or "").strip()
+    base = (start_point or "").strip()
+    if cp_ref:
+        if _git(["rev-parse", "--verify", "--quiet", f"{cp_ref}^{{commit}}"], root).returncode != 0:
+            raise ForkError("The saved checkpoint for that turn is no longer available.")
+        if not base:
+            parent_probe = _git(["rev-parse", "--verify", "--quiet", f"{cp_ref}^"], root)
+            if parent_probe.returncode == 0:
+                base = parent_probe.stdout.strip()
+        return base, cp_ref
+    base = base or "HEAD"
+    if _git(["rev-parse", "--verify", "--quiet", base], root).returncode != 0:
+        if base == "HEAD":
+            raise ForkError(
+                "This repository has no commit yet, so there is nothing to branch from."
+            )
+        raise ForkError(f"Git could not find commit {base!r} to branch from.")
+    return base, ""
 
-    Only committed work is in the new checkout — git worktrees start from a
-    commit, and uncommitted changes stay in the original folder. Raises
-    :class:`ForkError` with a sentence fit for the UI on every failure.
+
+def _add_and_populate_worktree(
+    root: Path, branch: str, target: Path, base: str, cp_ref: str
+) -> None:
+    """Create the git worktree at ``target`` and restore ``cp_ref`` when requested."""
+    _exclude_worktree_dir(root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if cp_ref and not base:
+        # Unborn repository at checkpoint time: prefer a clean orphan branch +
+        # working-tree restore; fall back to checking out the checkpoint commit
+        # directly on older Git versions that lack `worktree add --orphan`.
+        result = _git(["worktree", "add", "--orphan", "-b", branch, str(target)], root)
+        restore_from_cp = result.returncode == 0
+        if not restore_from_cp:
+            result = _git(["worktree", "add", "-b", branch, str(target), cp_ref], root)
+    else:
+        result = _git(["worktree", "add", "-b", branch, str(target), base], root)
+        restore_from_cp = bool(cp_ref)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        reason = detail[-1] if detail else f"git exited with {result.returncode}"
+        raise ForkError(f"Git could not create the worktree: {reason}")
+    if restore_from_cp:
+        from dodaios.agentic_ide.git_ops import GitError
+        from dodaios.agentic_ide.turn_checkpoints import restore_checkpoint
+
+        try:
+            restore_checkpoint(target, cp_ref, create_safety_ref=False)
+        except GitError as exc:
+            _git(["worktree", "remove", "--force", str(target)], root)
+            _git(["branch", "-D", branch], root)
+            raise ForkError(
+                f"Could not restore the turn checkpoint into the worktree: {exc}"
+            ) from exc
+
+
+def create_worktree(
+    folder: str | Path,
+    name: str,
+    *,
+    start_point: str = "",
+    checkpoint_ref: str = "",
+) -> Worktree:
+    """Create ``<repo>/.worktrees/<name>`` on a new branch ``name``.
+
+    By default branches off ``HEAD`` (committed work only). When ``checkpoint_ref``
+    is provided, the worktree branches off ``start_point`` (or the checkpoint's
+    parent commit, or an orphan branch for an unborn repo) and restores the
+    checkpoint's exact tracked + untracked working tree without polluting the
+    branch history with an internal checkpoint commit. Raises :class:`ForkError`
+    with a sentence fit for the UI on every failure.
     """
     source = Path(folder).expanduser()
     root = repo_root(source)
@@ -190,8 +256,7 @@ def create_worktree(folder: str | Path, name: str) -> Worktree:
     branch = normalize_name(name)
     if not branch:
         raise ForkError("The worktree needs a name.")
-    check = _git(["check-ref-format", "--branch", branch], root)
-    if check.returncode != 0:
+    if _git(["check-ref-format", "--branch", branch], root).returncode != 0:
         raise ForkError(f"{branch!r} is not a valid git branch name.")
     if _branch_exists(root, branch):
         raise ForkError(f"A branch called {branch!r} already exists — pick another name.")
@@ -203,17 +268,9 @@ def create_worktree(folder: str | Path, name: str) -> Worktree:
         raise ForkError("Cannot resolve the worktree folder.") from exc
     if target.exists():
         raise ForkError(f"The folder {target} already exists — pick another name.")
-    head = _git(["rev-parse", "--verify", "--quiet", "HEAD"], root)
-    if head.returncode != 0:
-        raise ForkError("This repository has no commit yet, so there is nothing to branch from.")
 
-    _exclude_worktree_dir(root)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    result = _git(["worktree", "add", "-b", branch, str(target), "HEAD"], root)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip().splitlines()
-        reason = detail[-1] if detail else f"git exited with {result.returncode}"
-        raise ForkError(f"Git could not create the worktree: {reason}")
+    base, cp_ref = _resolve_worktree_base(root, start_point, checkpoint_ref)
+    _add_and_populate_worktree(root, branch, target, base, cp_ref)
 
     # Same place inside the project as the workspace the pane came from.
     try:

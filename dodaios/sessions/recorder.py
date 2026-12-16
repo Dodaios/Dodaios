@@ -318,7 +318,12 @@ class SessionRecorder:
             return
         try:
             async with self._dispatch_lock:
-                await asyncio.to_thread(self._dispatch_serialized, event)
+                if isinstance(event, (VoiceSessionStarted, VoiceTurnStarted)):
+                    from dodaios.core.voice_startup import run_startup_io
+
+                    await run_startup_io(self._dispatch_serialized, event)
+                else:
+                    await asyncio.to_thread(self._dispatch_serialized, event)
         except Exception as exc:  # noqa: BLE001
             log.warning(
                 "SessionRecorder dispatch failed",
