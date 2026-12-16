@@ -108,6 +108,10 @@ class _Source:
     offset: int = 0
     ai_title: str = ""
     custom_title: str = ""
+    #: The search roots' signature and the time of the last resolve: a glob
+    #: runs again only when the roots changed, or after RESOLVE_FALLBACK_S.
+    root_sig: tuple[Any, ...] | None = None
+    resolved_at: float = 0.0
     #: Negative cache: no lookup of a missing record before ``retry_at``.
     backoff: float = 0.0
     retry_at: float = 0.0
@@ -182,6 +186,9 @@ SUBMISSION_WATCH_S = 600.0
 #: A record unchanged by size and mtime is still read again this often, for a
 #: rewrite that kept both.
 SIG_TTL_S = 600.0
+#: A resolver that globs runs again only when its search roots changed (see
+#: :func:`_root_sig`) or, for a change the roots cannot show, this long after the last run.
+RESOLVE_FALLBACK_S = 60.0
 #: A file modified this recently may change again within the filesystem's
 #: timestamp granularity without its signature moving, so it is not trusted.
 _RACY_NS = 2_000_000_000
@@ -385,9 +392,7 @@ def _is_racy(sig: tuple[tuple[int, int] | None, ...]) -> bool:
 
 
 def _miss(source: _Source, now: float) -> None:
-    watching = (
-        source.epoch_seen_at is not None and now - source.epoch_seen_at < SUBMISSION_WATCH_S
-    )
+    watching = source.epoch_seen_at is not None and now - source.epoch_seen_at < SUBMISSION_WATCH_S
     cap = MISS_BACKOFF_S if watching else MISS_BACKOFF_MAX_S
     source.backoff = MISS_BACKOFF_S if source.backoff <= 0 else min(source.backoff * 2, cap)
     source.retry_at = now + source.backoff
@@ -405,6 +410,7 @@ def _note_submission(source: _Source, epoch: object, now: float) -> None:
     source.epoch_seen_at = now
     source.backoff = 0.0
     source.retry_at = now
+    source.root_sig = None  # the CLI just got a prompt: search once, whatever the roots say
 
 
 def _refresh(
@@ -436,7 +442,7 @@ def _refresh(
         and source.retry_at > 0
         and now >= source.retry_at
     )
-    paths = _resolved_paths(source, resolver, session_id, home, now, force, stale_lookup)
+    paths = _resolved_paths(source, agent, session_id, home, now, force, stale_lookup)
     if paths is None:
         return
     sig = _signature(paths)
@@ -461,7 +467,7 @@ def _refresh(
 
 def _resolved_paths(
     source: _Source,
-    resolver: _Resolver,
+    agent: str,
     session_id: str,
     home: Path | None,
     now: float,
@@ -469,11 +475,18 @@ def _resolved_paths(
     stale_lookup: bool,
 ) -> tuple[Path, ...] | None:
     """The record's files, cached or found again; ``None`` in the backoff or when none exist."""
-    if source.paths is not None and not stale_lookup:
-        return source.paths
+    if source.paths is not None and (not stale_lookup or agent in _PATH_HAS_SESSION_ID):
+        return source.paths  # a path with the session id in it cannot move to another file
     if source.paths is None and not force and now < source.retry_at:
         return None
-    paths = resolver(session_id, home)
+    sig = _root_sig(agent, home) if agent in _SEARCH_ROOTS and not force else None
+    if sig is not None and sig == source.root_sig and now - source.resolved_at < RESOLVE_FALLBACK_S:
+        # Nothing was added where the record could appear: searching again finds nothing new.
+        if source.paths is None:
+            _miss(source, now)
+        return source.paths
+    source.root_sig, source.resolved_at = sig, now
+    paths = _AGENT_IO[agent][0](session_id, home)
     if not paths:
         source.paths = source.sig = None
         _miss(source, now)
@@ -481,6 +494,27 @@ def _resolved_paths(
     if paths != source.paths:
         source.paths, source.sig = paths, None
     return paths
+
+
+def _root_sig(agent: str, home: Path | None) -> tuple[Any, ...]:
+    """What a directory listing of the resolver's search roots would show, without the glob.
+
+    A directory's mtime moves when an entry is added to it, not when a nested
+    one gains a file, so the roots that nest the record one level down
+    (``<project>/<id>.jsonl``) add their children's mtimes too.
+    """
+    sig: list[Any] = []
+    for root in _SEARCH_ROOTS[agent](home):
+        sig.append(_stat(root))
+        if agent in _NESTED_RECORD:
+            try:
+                with os.scandir(root) as entries:
+                    sig.extend(
+                        sorted((e.name, e.stat().st_mtime_ns) for e in entries if e.is_dir())
+                    )
+            except OSError:  # no such root yet: the plain stat above says so
+                continue
+    return tuple(sig)
 
 
 def _cached_title(
@@ -829,8 +863,7 @@ def _agy_summary_db_title(db: Path, session_id: str) -> str:
     return str(row[0] or "").strip() if row else ""
 
 
-def _resolve_kimi(session_id: str, home: Path | None) -> tuple[Path, ...]:
-    """The session's ``state.json`` under whichever Kimi data root holds it."""
+def _kimi_roots(home: Path | None) -> list[Path]:
     roots: list[Path] = []
     if home is not None:
         roots.append(Path(home).expanduser())
@@ -841,6 +874,12 @@ def _resolve_kimi(session_id: str, home: Path | None) -> tuple[Path, ...]:
         for fallback in (Path.home() / ".kimi-code", Path.home() / ".kimi"):
             if fallback not in roots:
                 roots.append(fallback)
+    return roots
+
+
+def _resolve_kimi(session_id: str, home: Path | None) -> tuple[Path, ...]:
+    """The session's ``state.json`` under whichever Kimi data root holds it."""
+    roots = _kimi_roots(home)
     for root in roots:
         sessions = root / "sessions"
         if not sessions.is_dir():
@@ -988,6 +1027,24 @@ def _cursor_name(value: Any) -> str:
         return ""
     return name
 
+
+_SearchRoots = Callable[[Path | None], tuple[Path, ...]]
+
+#: The directories each globbing resolver searches; a new record appears in or under one.
+_SEARCH_ROOTS: dict[str, _SearchRoots] = {
+    "claude": lambda home: (agent_sessions._claude_home(home) / "projects",),
+    "glm": lambda home: (agent_sessions._claude_home(home) / "projects",),
+    "codex": lambda home: (agent_sessions._codex_home(home),),
+    "grok-build": lambda home: (agent_sessions._grok_home(home) / "sessions",),
+    "kimi": lambda home: tuple(r / "sessions" for r in _kimi_roots(home)),
+    "cursor": lambda home: (
+        (Path(home).expanduser() if home is not None else Path.home() / ".cursor") / "chats",
+    ),
+}
+#: Records at ``<root>/<folder>/...``: the folder may exist before the record does.
+_NESTED_RECORD = frozenset({"claude", "glm", "grok-build", "kimi", "cursor"})
+#: Records whose path names the session, so a found one never moves to another file.
+_PATH_HAS_SESSION_ID = _NESTED_RECORD
 
 _Resolver = Callable[[str, Path | None], tuple[Path, ...]]
 _Reader = Callable[[_Source, str, Path | None], None]
