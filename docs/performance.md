@@ -26,7 +26,11 @@ is the architecture that keeps it fast; it is the default for new code.
    loading a whole history.
 5. **Start-up work waits its turn.** Anything that starts after the window answers
    goes through `dodaios/core/boot_queue.py`, one item at a time.
-6. **Blocking is visible.** `core/loop_watchdog.py` logs any loop block over 100 ms
+6. **No busy waiting.** A loop that waits for a device, a file or a lock sleeps for
+   most of the expected wait; a library that polls every millisecond is paced by
+   its caller. Short waits and latency checks use `time.perf_counter()`:
+   `time.monotonic()` ticks in 15.6 ms steps on Windows.
+7. **Blocking is visible.** `core/loop_watchdog.py` logs any loop block over 100 ms
    with its stack. A new warning there is a bug.
 
 ## Proof
@@ -48,4 +52,5 @@ fixes the cause, it does not raise the budget.
 - Does an `async def` call `open`, `glob`, `sqlite3`, `subprocess` or a
   whole-history query directly?
 - Does new start-up work bypass the boot queue?
+- Does a new loop poll a device, file or lock faster than the data can change?
 - Was "faster" measured with the benchmark, before and after?
