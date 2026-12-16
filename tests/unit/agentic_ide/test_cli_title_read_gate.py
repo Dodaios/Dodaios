@@ -14,7 +14,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -269,3 +269,113 @@ def test_a_synchronous_read_waits_for_the_one_in_flight(tmp_path, monkeypatch) -
 
     assert results == ["Read once", "Read once"]
     assert reads == 1
+
+
+def _idle_then_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+    session_id: str,
+    home: Path,
+    write_record: Callable[[], None],
+) -> float:
+    """A pane idle for twenty minutes, then a prompt; when its title showed.
+
+    The pane knows its session id from launch, but the CLI writes its record
+    only after the first prompt. The pane is polled every ``RECHECK_S`` the
+    way ``title_for`` polls it; it never forces a read.
+    """
+    clock = _Clock()
+    clock.now = 0.0
+    monkeypatch.setattr(cli_title, "_clock", clock)
+    source = cli_title._source_for(agent, session_id, home)
+
+    def check(epoch: float | None) -> None:
+        with source.lock:
+            cli_title._refresh(source, agent, session_id, home, epoch=epoch)
+
+    for step in range(0, 1200, 15):
+        clock.now = float(step)
+        check(None)
+    assert source.backoff == cli_title.MISS_BACKOFF_MAX_S  # the idle misses backed off
+
+    write_record()  # the CLI writes its record in answer to the prompt
+    for step in range(1200, 1900, 15):
+        clock.now = float(step)
+        check(1_700_000_000.0)  # the pane's last_submit_at since the prompt
+        if source.title:
+            return clock.now - 1200
+    raise AssertionError("the title never showed")
+
+
+def test_a_prompt_ends_the_idle_backoff_for_claude(tmp_path, monkeypatch) -> None:
+    project = cli_title.agent_sessions._claude_home(tmp_path) / "projects" / "f"
+    project.mkdir(parents=True)
+
+    def _write() -> None:
+        _write_old(
+            project / f"{SID}.jsonl",
+            json.dumps({"type": "ai-title", "aiTitle": "Fix login"}) + "\n",
+        )
+
+    delay = _idle_then_prompt(monkeypatch, "claude", SID, tmp_path, _write)
+    assert delay <= cli_title.MISS_BACKOFF_S  # one poll, not the 600 s idle backoff
+
+
+def test_a_prompt_ends_the_idle_backoff_for_antigravity(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "antigravity-cli"
+
+    def _write() -> None:
+        _write_old(root / "annotations" / "agy-1.pbtxt", 'title: "Plan the release"\n')
+
+    delay = _idle_then_prompt(monkeypatch, "antigravity", "agy-1", tmp_path, _write)
+    assert delay <= cli_title.MISS_BACKOFF_S
+
+
+def test_after_a_prompt_misses_stay_on_the_short_backoff(tmp_path, monkeypatch) -> None:
+    """A CLI may write its record a while after the prompt: no doubling meanwhile."""
+    summary = _grok(tmp_path, monkeypatch)
+    (tmp_path / "sessions").mkdir()
+    clock = _Clock()
+    monkeypatch.setattr(cli_title, "_clock", clock)
+    source = cli_title._source_for("grok-build", SID, None)
+
+    def check() -> None:
+        with source.lock:
+            cli_title._refresh(source, "grok-build", SID, None, epoch=42.0)
+
+    while clock.now < 1000.0 + cli_title.SUBMISSION_WATCH_S - cli_title.MISS_BACKOFF_S:
+        check()
+        assert source.backoff == cli_title.MISS_BACKOFF_S
+        clock.now += cli_title.MISS_BACKOFF_S
+
+    # Long after the prompt, a pane whose CLI wrote nothing backs off again.
+    for _ in range(4):
+        clock.now += source.backoff + 1
+        check()
+    assert source.backoff > cli_title.MISS_BACKOFF_S
+
+    _write_old(summary, json.dumps({"session_summary": "Named after a while"}))
+    clock.now += source.backoff + 1
+    check()
+    assert source.title == "Named after a while"
+
+
+def test_a_pane_passes_its_last_submission_to_the_title_read(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_title, "_home", lambda term: tmp_path)
+    clock = _Clock()
+    monkeypatch.setattr(cli_title, "_clock", clock)
+    term = Terminal(
+        key="t1", name="T1", agent="claude", display_name="Claude Code", index=0, status="live"
+    )
+    term.resume = ResumeHandle(kind="claude_session", id=SID, captured_at=0.0)
+    (tmp_path / "projects").mkdir()
+    for _ in range(80):  # idle: the misses back off
+        assert cli_title.title_for(term) == ""
+        clock.now += 15.0
+
+    _write_old(
+        tmp_path / "projects" / "proj" / f"{SID}.jsonl",
+        json.dumps({"type": "ai-title", "aiTitle": "After the prompt"}) + "\n",
+    )
+    term.last_submit_at = time.time()
+    assert cli_title.title_for(term) == "After the prompt"

@@ -110,6 +110,10 @@ class _Source:
     #: Negative cache: no lookup of a missing record before ``retry_at``.
     backoff: float = 0.0
     retry_at: float = 0.0
+    #: The last submission a pane reported (its ``last_submit_at``) and when
+    #: it was first seen: a CLI writes or names its record after a prompt.
+    epoch: object = None
+    epoch_seen_at: float | None = None
 
     @property
     def title(self) -> str:
@@ -170,6 +174,10 @@ _agy_lock = threading.Lock()
 #: next lookup waits this long, doubling per miss up to :data:`MISS_BACKOFF_MAX_S`.
 MISS_BACKOFF_S = 15.0
 MISS_BACKOFF_MAX_S = 600.0
+#: After a pane submits a prompt, its CLI writes the record and names the
+#: session within minutes; for this long a miss is looked up again after
+#: :data:`MISS_BACKOFF_S`, not on the doubled backoff an idle pane earned.
+SUBMISSION_WATCH_S = 600.0
 #: A record unchanged by size and mtime is still read again this often, for a
 #: rewrite that kept both.
 SIG_TTL_S = 600.0
@@ -253,8 +261,16 @@ def _recorded(term: Any) -> str:
     # reader's thread: finding it reads the account store, and asking for it on
     # every state read put a file read per pane on the event loop to answer
     # from a cache that almost never needed it.
+    # The pane's last submission: a CLI writes its record after the first
+    # prompt, so a new one ends the backoff that an idle pane ran up.
     return _cached_title(
-        _records, MAX_ENTRIES, (pane, session_id), agent, session_id, lambda: _home(term)
+        _records,
+        MAX_ENTRIES,
+        (pane, session_id),
+        agent,
+        session_id,
+        lambda: _home(term),
+        epoch=getattr(term, "last_submit_at", None),
     )
 
 
@@ -368,23 +384,49 @@ def _is_racy(sig: tuple[tuple[int, int] | None, ...]) -> bool:
 
 
 def _miss(source: _Source, now: float) -> None:
-    source.backoff = (
-        MISS_BACKOFF_S if source.backoff <= 0 else min(source.backoff * 2, MISS_BACKOFF_MAX_S)
+    watching = (
+        source.epoch_seen_at is not None and now - source.epoch_seen_at < SUBMISSION_WATCH_S
     )
+    cap = MISS_BACKOFF_S if watching else MISS_BACKOFF_MAX_S
+    source.backoff = MISS_BACKOFF_S if source.backoff <= 0 else min(source.backoff * 2, cap)
     source.retry_at = now + source.backoff
 
 
+def _note_submission(source: _Source, epoch: object, now: float) -> None:
+    """A pane submitted a prompt: forget the misses, look again at once.
+
+    A pane learns its session id at launch, but its CLI writes the record (and
+    later its title) only after the first prompt. Misses while the pane sat
+    idle doubled the backoff up to :data:`MISS_BACKOFF_MAX_S`; without this the
+    title showed up to that long after the prompt.
+    """
+    source.epoch = epoch
+    source.epoch_seen_at = now
+    source.backoff = 0.0
+    source.retry_at = now
+
+
 def _refresh(
-    source: _Source, agent: str, session_id: str, home: Path | None, *, force: bool = False
+    source: _Source,
+    agent: str,
+    session_id: str,
+    home: Path | None,
+    *,
+    force: bool = False,
+    epoch: object = None,
 ) -> None:
     """Bring ``source`` up to date with the CLI's record — only when it changed.
 
     Called with ``source.lock`` held. A record that is not there is looked up
     again only after a backoff (``force`` skips the wait); a record whose files
     kept their size and mtime is not read again until :data:`SIG_TTL_S`.
+    ``epoch`` is the pane's last submission (``None`` for a caller without
+    one): a new one ends the backoff (:func:`_note_submission`).
     """
     resolver, reader = _AGENT_IO[agent]
     now = _clock()
+    if epoch is not None and epoch != source.epoch:
+        _note_submission(source, epoch, now)
     # Found, but naming no title, and the backoff is over: the session may
     # since have landed in another file (a newer database), so resolve again.
     stale_lookup = (
@@ -449,10 +491,12 @@ def _cached_title(
     home: Path | None | Callable[[], Path | None],
     *,
     background: bool = False,
+    epoch: object = None,
 ) -> str:
     """The title cached under ``key``, refreshed from the CLI's record on a slow clock.
 
-    ``home`` may be a callable, resolved only by the read itself.
+    ``home`` may be a callable, resolved only by the read itself. ``epoch`` is
+    the pane's last submission, passed on to :func:`_refresh`.
     """
     entry = records.get(key)
     if entry is None:
@@ -469,7 +513,7 @@ def _cached_title(
             resolved_home = home() if callable(home) else home
             source = entry.source = _source_for(agent, session_id, resolved_home)
             with source.lock:
-                _refresh(source, agent, session_id, resolved_home)
+                _refresh(source, agent, session_id, resolved_home, epoch=epoch)
             if background:
                 resolved = clean_native_title(entry.title)
                 if resolved:
