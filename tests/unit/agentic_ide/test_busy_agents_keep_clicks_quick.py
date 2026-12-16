@@ -1,4 +1,4 @@
-"""Clicks stay quick while twenty busy agents' pull request status is read (ADR 0050).
+"""Clicks stay quick while twenty busy agents' pull request status is read (ADR-0049, item 19).
 
 The serving loop and every background thread of the backend share one
 interpreter lock. On 2026-12-16 the status reader, run in background threads,
@@ -8,7 +8,7 @@ status board asked for every second from a worker thread, as the route does)
 while twenty threads' own records grow, and measures two things on the loop:
 
 * lag: how long a ready callback waited, measured by the app's own probe
-  (:class:`dodaios.core.loop_lag.LoopLagProbe`), and
+  (:meth:`dodaios.core.loop_watchdog.EventLoopWatchdog.lag_snapshot`), and
 * a click: a ready request plus a small JSON answer, from the moment it was
   ready until it was answered.
 
@@ -38,7 +38,8 @@ import pytest
 
 from dodaios.agentic_ide import evidence_worker_client, github_link, github_status
 from dodaios.agentic_ide import session_branches as branches
-from dodaios.core.loop_lag import LoopLagProbe, percentile
+from dodaios.core import loop_watchdog
+from dodaios.core.loop_watchdog import EventLoopWatchdog, percentile
 from tests.fakes.busy_agent_threads import BusyThread, busy_threads
 
 #: Milliseconds a ready request may wait, and a click may take, at the 95th percentile.
@@ -108,13 +109,18 @@ def _read_since(threads: list[BusyThread], since: float) -> int:
     return sum(1 for e in entries if e is not None and (e.read_at or 0) >= since)
 
 
-def _drive(threads: list[BusyThread], seconds: float) -> tuple[dict[str, float], list[float]]:
+def _drive(
+    threads: list[BusyThread], seconds: float, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, float], list[float]]:
     """Grow the records and read their boards; the loop's lag and the clicks' times."""
     clicks: list[float] = []
+    # Twenty lag probes a second, all of them kept, for the whole run.
+    monkeypatch.setattr(loop_watchdog, "LAG_PROBE_S", 0.05)
+    monkeypatch.setattr(loop_watchdog, "LAG_WINDOW", 100_000)
 
     async def main() -> dict[str, float]:
         loop = asyncio.get_running_loop()
-        probe = LoopLagProbe(loop, interval_s=0.05, window=100_000, on_slow=lambda _: None)
+        probe = EventLoopWatchdog(loop, on_block=lambda *_: None, on_stall=lambda *_: None)
         pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="route")
         deadline = time.monotonic() + seconds
         stop = threading.Event()
@@ -155,7 +161,7 @@ def _drive(threads: list[BusyThread], seconds: float) -> tuple[dict[str, float],
             stop.set()
             probe.stop()
             pool.shutdown(wait=False, cancel_futures=True)
-        return probe.snapshot()
+        return probe.lag_snapshot()
 
     lag = asyncio.run(main())
     return lag, clicks
@@ -171,7 +177,7 @@ def _verdict(lag: dict[str, float], clicks: list[float]) -> str:
 
 @pytest.mark.timeout(120)
 def test_clicks_stay_quick_while_twenty_agents_work(
-    repository: Path, quiet_reader: None, tmp_path: Path
+    repository: Path, quiet_reader: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     evidence_worker_client.enable(
         [sys.executable, "-c", _WORKER], log_path=tmp_path / "evidence_worker.log"
@@ -180,7 +186,7 @@ def test_clicks_stay_quick_while_twenty_agents_work(
     _warm(threads)
     measured_from = time.time()
 
-    lag, clicks = _drive(threads, SECONDS)
+    lag, clicks = _drive(threads, SECONDS, monkeypatch)
 
     verdict = _verdict(lag, clicks)
     assert lag["samples"] >= 50, verdict
@@ -192,16 +198,18 @@ def test_clicks_stay_quick_while_twenty_agents_work(
 
 @pytest.mark.slow
 @pytest.mark.timeout(120)
-def test_reading_here_misses_the_budget(repository: Path, quiet_reader: None) -> None:
+def test_reading_here_misses_the_budget(
+    repository: Path, quiet_reader: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The guard bites: the same load with the evidence read in this process.
 
     Run by hand (``pytest -m slow -k reading_here``) to see the budget fail
-    as it did before ADR 0050. Not in CI: how far it misses depends on the
+    as it did before ADR-0049, item 19. Not in CI: how far it misses depends on the
     machine.
     """
     threads = busy_threads(repository, AGENTS, calls=CALLS)
     _warm(threads)
 
-    lag, clicks = _drive(threads, SECONDS)
+    lag, clicks = _drive(threads, SECONDS, monkeypatch)
 
     assert lag["p95_ms"] > BUDGET_MS, _verdict(lag, clicks)

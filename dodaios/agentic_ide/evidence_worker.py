@@ -1,4 +1,4 @@
-"""Read what coding sessions did, in a process of its own (see ADR 0050).
+"""Read what coding sessions did, in a process of its own (see ADR-0049, item 19).
 
 The status reader finds a thread's branches and pull requests in the session's
 records: the coding CLI's transcript, the thread's own stored tool calls and

@@ -79,7 +79,7 @@ class PaneBranchRecord:
         default=None, compare=False, hash=False, repr=False
     )
     # The same record from after a stored sequence number on, each event with
-    # its ``seq``: lets a worker process be sent only what is new (ADR 0050).
+    # its ``seq``: lets a worker process be sent only what is new (ADR-0049, item 19).
     events_after: Callable[[int], list[dict[str, Any]]] | None = field(
         default=None, compare=False, hash=False, repr=False
     )
@@ -452,7 +452,7 @@ def _delegated(record: PaneBranchRecord) -> list[_Found] | None:
 
 
 #: Set in the serving process: reads a record's evidence in a worker process and
-#: answers None when it cannot, which leaves the read to this process (ADR 0050).
+#: answers None when it cannot, which leaves the read to this process (ADR-0049, item 19).
 offload: Callable[[PaneBranchRecord], _Found | None] | None = None
 
 

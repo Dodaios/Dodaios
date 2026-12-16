@@ -20,7 +20,9 @@ is the architecture that keeps it fast; it is the default for new code.
    connected, views take socket events; HTTP polling is a slow fallback.
 3. **Nothing blocks the event loop.** File, SQLite and subprocess work runs off the
    loop. Moving pure-Python CPU to a thread does not free the interpreter lock:
-   make the work smaller first. Git and GitHub work has its own capacity limiter.
+   make the work smaller first, and move what stays heavy into a worker process
+   (`agentic_ide/evidence_worker.py` is the pattern). Git and GitHub work has its
+   own capacity limiter.
 4. **The chat store never makes a reader wait on a writer.** Reads use the pooled
    read connections in `agent_chat/session_reader.py`; filter in SQL instead of
    loading a whole history.
@@ -31,13 +33,15 @@ is the architecture that keeps it fast; it is the default for new code.
    its caller. Short waits and latency checks use `time.perf_counter()`:
    `time.monotonic()` ticks in 15.6 ms steps on Windows.
 7. **Blocking is visible.** `core/loop_watchdog.py` logs any loop block over 100 ms
-   with its stack. A new warning there is a bug.
+   with its stack. A new warning there is a bug. It also keeps how long ready
+   requests waited: `GET /api/diagnostics/event-loop-lag`, under `recent`.
 
 ## Proof
 
 ```bash
 python scripts/bench/responsiveness.py          # twenty agents, two hundred threads
 python -m pytest tests/unit/perf -q             # IO budgets, run in normal CI
+python -m pytest tests/unit/agentic_ide/test_busy_agents_keep_clicks_quick.py -q  # loop lag, twenty agents
 ```
 
 The perf tests count opens, directory scans and bytes read, so they are
