@@ -412,6 +412,10 @@ class LifecycleMixin(_HostBase):
             # first status read, which runs in a background thread; even the
             # import happens off the loop.
             asyncio.get_running_loop().run_in_executor(None, _enable_evidence_worker)
+            # How long ready requests wait on this loop (ADR 0049); one thread.
+            from dodaios.core import loop_lag
+
+            loop_lag.start(asyncio.get_running_loop())
             self._swr_prewarm_task = asyncio.create_task(
                 self._prewarm_swr_caches(), name="swr-prewarm"
             )
