@@ -26,6 +26,7 @@ import {
 } from "@/views/plugins/pluginCatalog";
 import type { CatalogResponse, Plugin, PluginStatus } from "@/views/plugins/pluginTypes";
 import { AttentionBanner } from "@/views/plugins/reauthNotes";
+import { HomeAssistantPanel } from "@/views/plugins/HomeAssistantPanel";
 
 // What other files import from this path keeps working.
 export type { Plugin } from "@/views/plugins/pluginTypes";
@@ -748,21 +749,26 @@ export function PluginsView({
     const back = () => setSelectedId(null);
     return shell(
       selectedPlugin ? (
-        <PluginDetail
-          key={selectedPlugin.id}
-          plugin={selectedPlugin}
-          onBack={back}
-          onConnect={handleConnect}
-          onDisconnect={handleDisconnect}
-          onRemove={setRemovingPlugin}
-          onOwnClient={handleOwnClient}
-          onToggleReadOnly={(plugin, readOnly) =>
-            readOnlyMutation.mutate({ pluginId: plugin.id, readOnly })
-          }
-          readOnlyBusy={readOnlyMutation.isPending}
-          onPrepareConnect={prepareConnect}
-          connecting={pendingBrowserIds.has(selectedPlugin.id)}
-        />
+        <>
+          <PluginDetail
+            key={selectedPlugin.id}
+            plugin={selectedPlugin}
+            onBack={back}
+            onConnect={handleConnect}
+            onDisconnect={handleDisconnect}
+            onRemove={setRemovingPlugin}
+            onOwnClient={handleOwnClient}
+            onToggleReadOnly={(plugin, readOnly) =>
+              readOnlyMutation.mutate({ pluginId: plugin.id, readOnly })
+            }
+            readOnlyBusy={readOnlyMutation.isPending}
+            onPrepareConnect={prepareConnect}
+            connecting={pendingBrowserIds.has(selectedPlugin.id)}
+          />
+          {selectedPlugin.id === "home_assistant" && (
+            <HomeAssistantPanel connected={selectedPlugin.status === "connected"} />
+          )}
+        </>
       ) : (
         <>
           <BackLink label={translate("common.back")} onClick={back} />

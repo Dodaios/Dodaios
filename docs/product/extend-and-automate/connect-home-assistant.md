@@ -8,7 +8,7 @@ order: 10
 diataxis: howto
 status: active
 owner: maintainers
-last_reviewed: 2026-07-30
+last_reviewed: 2026-12-16
 phase: "-"
 audience: end-user
 tags: [home-assistant, plugins, smart-home, access-token, safety, self-hosting]
@@ -58,6 +58,15 @@ in Home Assistant for complete revocation. Remove and reconnect to replace the
 address, account, or token.
 
 ## Read and Control Your Home
+
+### Open the Read-Only Dashboard
+
+Open **Plugins**, select **Home Assistant**, then scroll to **Home dashboard**.
+It does not query Home Assistant when the page opens. Select **Load entities**
+to request the current states; optionally enter a domain such as `light` to
+filter the list. Results are paged in groups of 60. This panel only reads
+states and cannot operate devices. If the plugin is disconnected, connect it
+from the plugin detail before loading anything.
 
 Name the room or device clearly. The connector can:
 

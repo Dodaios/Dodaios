@@ -370,7 +370,10 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec(
         "marketplace",
         ("/api/marketplace",),
-        (("dodaios.ui.web.marketplace_routes", "router"),),
+        (
+            ("dodaios.ui.web.marketplace_routes", "router"),
+            ("dodaios.ui.web.home_assistant_routes", "router"),
+        ),
         on_load="marketplace",
     ),
     _GroupSpec(

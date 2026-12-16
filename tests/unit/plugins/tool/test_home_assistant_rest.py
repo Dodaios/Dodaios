@@ -111,6 +111,25 @@ async def test_filters_by_domain() -> None:
 
 
 @pytest.mark.asyncio
+async def test_pages_entities_with_a_validated_offset() -> None:
+    result = await _tool(_states_handler()).list_entities(offset=1, limit=1)
+
+    assert result["total"] == 3
+    assert result["returned"] == 1
+    assert result["entities"][0]["entity_id"] == "cover.garage_door"
+
+
+@pytest.mark.asyncio
+async def test_rejects_invalid_entity_offsets() -> None:
+    tool = _tool(_states_handler())
+    for offset in (-1, True, "1"):
+        result = await tool.execute({"action": "list_entities", "offset": offset}, ctx=None)
+
+        assert not result.success
+        assert result.error == "offset must be a non-negative integer"
+
+
+@pytest.mark.asyncio
 async def test_reads_one_entity() -> None:
     result = await _tool(_states_handler()).get_state(entity_id="climate.bedroom")
     assert result["state"] == "heat"

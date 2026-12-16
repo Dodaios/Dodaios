@@ -96,6 +96,11 @@ class HomeAssistantRestTool:
                     "climate, cover, sensor, lock"
                 ),
             },
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "number of matching entities to skip when listing",
+            },
             "entity_id": {
                 "type": "string",
                 "description": "e.g. light.living_room (get_state, call_service)",
@@ -144,8 +149,10 @@ class HomeAssistantRestTool:
     # -- public actions (also directly unit-testable) -----------------------
 
     async def list_entities(
-        self, *, domain_filter: str | None = None, limit: int = 60
+        self, *, domain_filter: str | None = None, limit: int = 60, offset: int = 0
     ) -> dict[str, Any]:
+        if type(offset) is not int or offset < 0:
+            return {"error": "offset must be a non-negative integer"}
         resolved = self._resolve()
         if resolved is None:
             return {"error": _NOT_CONNECTED}
@@ -161,10 +168,11 @@ class HomeAssistantRestTool:
             states = [s for s in states if str(s.get("entity_id", "")).startswith(prefix)]
         # A real home has hundreds of entities. Sending them all would blow the
         # prompt budget and bury the ones the user meant.
+        page = states[offset:offset + limit]
         return {
             "total": len(states),
-            "returned": min(len(states), limit),
-            "entities": [_summarize(s) for s in states[:limit]],
+            "returned": len(page),
+            "entities": [_summarize(s) for s in page],
         }
 
     async def get_state(self, *, entity_id: str) -> dict[str, Any]:
@@ -216,7 +224,9 @@ class HomeAssistantRestTool:
         action = (args.get("action") or "list_entities").strip()
         try:
             if action == "list_entities":
-                out = await self.list_entities(domain_filter=args.get("domain_filter"))
+                out = await self.list_entities(
+                    domain_filter=args.get("domain_filter"), offset=args.get("offset", 0)
+                )
             elif action == "get_state":
                 entity_id = args.get("entity_id")
                 if not entity_id:

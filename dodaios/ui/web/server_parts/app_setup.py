@@ -123,6 +123,7 @@ class AppSetupMixin(_HostBase):
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
         from ..grok_build_routes import router as grok_build_router
+        from ..home_assistant_routes import router as home_assistant_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
         from ..keep_awake_routes import router as keep_awake_router
@@ -264,6 +265,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(commands_router)
         app.include_router(friends_router)
         app.include_router(marketplace_router)
+        app.include_router(home_assistant_router)
         app.include_router(custom_api_router)
         app.include_router(marketplace_publish_router)
         app.state.friend_registry = None
