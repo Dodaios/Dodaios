@@ -36,11 +36,21 @@ function rememberSize(map: Map<string, PictureSize>, key: string, size: PictureS
 
 // Only a previously painted thumbnail may stand in while zooming. Opening
 // an ordinary full-size picture must never trigger a second request.
-const paintedSizes = new Map<string, PictureSize>();
+const paintedSizes = new Map<string, PictureSize | null>();
 // Natural dimensions of full-resolution images already decoded in this session,
 // so reopening or hovering before clicking paints at final size on frame 0.
 const loadedSizes = new Map<string, PictureSize>();
 const prefetched = new Set<string>();
+
+function rememberPainted(key: string, size: PictureSize | null): void {
+  if (paintedSizes.has(key)) paintedSizes.delete(key);
+  paintedSizes.set(key, size);
+  while (paintedSizes.size > MAX_TRACKED_IMAGES) {
+    const oldest = paintedSizes.keys().next().value;
+    if (oldest === undefined) break;
+    paintedSizes.delete(oldest);
+  }
+}
 
 /** Warm the browser cache for a full-size picture on hover/focus or gallery navigation. */
 export function prefetchViewerImage(src: string): void {
@@ -92,14 +102,16 @@ export function ChatThumbnail({
       alt={alt}
       onLoad={(event) => {
         const { naturalWidth, naturalHeight } = event.currentTarget;
-        if (naturalWidth > 0 && naturalHeight > 0) {
-          const size = { width: naturalWidth, height: naturalHeight };
-          if (useSent) {
+        const size = naturalWidth > 0 && naturalHeight > 0
+          ? { width: naturalWidth, height: naturalHeight }
+          : null;
+        if (useSent) {
+          if (size) {
             rememberSize(loadedSizes, display, size);
             rememberSize(loadedSizes, src, size);
-          } else if (display !== src) {
-            rememberSize(paintedSizes, display, size);
           }
+        } else if (display !== src) {
+          rememberPainted(display, size);
         }
         onLoad?.(event);
       }}
@@ -197,8 +209,9 @@ export function ViewerPicture({ src, alt, className, area }: { src: string; alt:
   const isZoomed = canZoom && (zoomed ?? scale.startZoomed);
   const factor = scale ? (isZoomed ? scale.zoom : scale.fit) : null;
   const preview = !useSent ? thumbnailUrl(src) : effectiveSrc;
-  const tileSize = preview !== effectiveSrc ? paintedSizes.get(preview) : undefined;
-  const showTile = !complete && tileSize !== undefined;
+  const hasTile = preview !== effectiveSrc && paintedSizes.has(preview);
+  const tileSize = hasTile ? (paintedSizes.get(preview) ?? null) : null;
+  const showTile = !complete && hasTile;
   const showSkeleton = !complete && !showTile;
 
   const size: CSSProperties = natural && factor
