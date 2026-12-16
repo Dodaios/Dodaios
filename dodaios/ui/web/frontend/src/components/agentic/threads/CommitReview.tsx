@@ -30,9 +30,30 @@ function CopyValue({ value }: { value: string }) {
   </button>;
 }
 
+function changeTone({ letter }: CommitFile) {
+  if (letter === "D") return "text-destructive";
+  if (["A", "M", "C", "R", "T"].includes(letter)) return "text-success";
+  return "";
+}
+
 function Status({ file }: { file: CommitFile }) {
-  return <code className={cn("ml-auto text-xs", file.letter === "A" ? "text-success" :
-    file.letter === "D" ? "text-destructive" : "text-muted-foreground")}>{file.letter}</code>;
+  return <code className={cn("ml-auto text-xs", changeTone(file))}>{file.letter}</code>;
+}
+
+function Directory({ name, files }: { name: string; files: CommitFile[] }) {
+  const green = files.some(file => changeTone(file) === "text-success");
+  const red = files.some(file => file.letter === "D");
+  return <summary className={cn(
+    "flex cursor-pointer items-center gap-1.5 rounded px-1 py-1.5 hover:bg-secondary [&::-webkit-details-marker]:hidden",
+    green && !red && "text-success", red && !green && "text-destructive",
+  )}>
+    <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+    <Folder className="size-4 shrink-0 fill-current fill-opacity-20" />
+    <span className="truncate">{name}</span>
+    {green && red && <span className="ml-auto flex gap-1 font-mono text-xs font-semibold">
+      <span className="text-success">+</span><span className="text-destructive">−</span>
+    </span>}
+  </summary>;
 }
 
 function Tree({ files, active, jump, prefix = "" }: {
@@ -50,19 +71,16 @@ function Tree({ files, active, jump, prefix = "" }: {
   }
   return <>
     {[...groups].map(([dir, children]) => <details open key={dir} className="[&[open]>summary>svg:first-child]:rotate-90">
-      <summary className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-1.5 hover:bg-secondary [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-3 shrink-0" />
-        <Folder className="size-4 shrink-0 fill-muted-foreground/30 text-muted-foreground" />
-        <span className="truncate">{dir}</span>
-      </summary>
+      <Directory name={dir} files={children} />
       <div className="ml-2 border-l border-border pl-2">
         <Tree files={children} active={active} jump={jump} prefix={prefix + dir + "/"} />
       </div>
     </details>)}
     {leaves.map(file => <button key={file.path} type="button" title={file.path} aria-current={file.path === active}
-      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-secondary aria-[current=true]:bg-accent/15 aria-[current=true]:text-accent"
+      className={cn("flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-secondary aria-[current=true]:bg-accent/15",
+        changeTone(file))}
       onClick={() => jump(file.path)}>
-      <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+      <FileCode2 className="size-3.5 shrink-0" />
       <span className="truncate">{file.path.slice(prefix.length)}</span><Status file={file} />
     </button>)}
   </>;

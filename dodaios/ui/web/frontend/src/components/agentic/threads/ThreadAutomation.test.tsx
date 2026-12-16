@@ -41,6 +41,40 @@ it("reads only the active thread and opens the selected commit", async () => {
   expect(details).toHaveBeenCalledWith(folderViewId("/checkout"), id);
 });
 
+it("shows additions and deletions through nested folders and preserves color on selection", async () => {
+  const commit = { id: "abcdef12", parents: [], author: "A", email: "", date: 1, refs: [], subject: "Move files" };
+  vi.spyOn(scmApi, "threadCommits").mockResolvedValue([commit]);
+  vi.spyOn(scmApi, "commit").mockResolvedValue({
+    ...commit, committer: "A", committer_date: 1, message: commit.subject, stat: "",
+    files: [
+      { path: "src/old/obsolete.py", original: "", letter: "D" },
+      { path: "src/new/start.py", original: "", letter: "A" },
+      { path: "src/new/edit.py", original: "", letter: "M" },
+    ],
+  });
+  vi.spyOn(scmApi, "commitFile").mockResolvedValue({
+    path: "", original_path: "", before: "", after: "", binary: true,
+  });
+  render(<ThreadCommits sessionId="alpha" folder="/checkout" visible row="" revision={1} />);
+  fireEvent.click(await screen.findByTestId("overview-commits"));
+  fireEvent.click(await screen.findByText("Move files"));
+  const mixed = (await screen.findByText("src")).closest("summary")!;
+  expect(mixed.querySelector(".text-success")?.textContent).toBe("+");
+  expect(mixed.querySelector(".text-destructive")?.textContent).toBe("−");
+  expect(screen.getByText("old").closest("summary")?.className).toContain("text-destructive");
+  expect(screen.getByText("new").closest("summary")?.className).toContain("text-success");
+  for (const name of ["start.py", "edit.py"]) {
+    expect(screen.getByText(name).closest("button")?.className).toContain("text-success");
+  }
+  const deleted = screen.getByText("obsolete.py").closest("button")!;
+  const scroll = vi.fn();
+  screen.getByText("src/old/obsolete.py").closest("article")!.scrollIntoView = scroll;
+  fireEvent.click(deleted);
+  expect(scroll).toHaveBeenCalled();
+  expect(deleted.getAttribute("aria-current")).toBe("true");
+  expect(deleted.className).toContain("text-destructive");
+});
+
 it("refreshes the collapsed count and distinguishes an empty history from a missing one", async () => {
   const count = vi.spyOn(scmApi, "threadCommits").mockResolvedValueOnce([])
     .mockResolvedValueOnce(Array.from({ length: 12 }, (_, i) => ({
