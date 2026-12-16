@@ -181,7 +181,7 @@ function detail(rows){
   }
   if(["ready","verified","feedback"].includes(r.stage))tools.append(btn(t("feedback"),"btn",()=>ask("feedback",r,body=>act("feedback",{key,body},key))));
   if(group(r)!=="done"&&!["approved","submitting","blocked","syncing"].includes(r.stage))
-    tools.append(el("span","spacer"),btn(t("discard"),"btn danger",()=>ask("discard",r,()=>act("discard",{key},key))));
+    tools.append(el("span",tools.childElementCount?"spacer":""),btn(t("discard"),"btn danger",()=>ask("discard",r,()=>act("discard",{key},key))));
   head.append(el("span","chip "+stage(r),t(stage(r))),el("h2","",r.title),meta);
   if(tools.childElementCount)head.append(tools);
   if(errors[key])head.append(el("p","error",t(errors[key])));
