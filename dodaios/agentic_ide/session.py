@@ -488,9 +488,11 @@ COLD_START_LIMIT = max(2, (os.cpu_count() or 4) // 4)
 COLD_START_SETTLE_S = 1.2
 COLD_START_HOLD_MAX_S = 15.0
 
-# How long after a workspace opens its codebase index starts building. Past the
-# first paint and the first wave of agent starts, which a walk competing for the
-# interpreter lock slowed several-fold (see ``Registry._open_locked``).
+# How long after a workspace opens its codebase index is queued for building.
+# Past the first paint and the first wave of agent starts, which a walk
+# competing for the interpreter lock slowed several-fold (see
+# ``Registry._open_locked``). The walk itself then waits its turn in the boot
+# queue, so the workspaces a start restores are walked one after the other.
 FILE_INDEX_AFTER_OPEN_S = 2.0
 
 # How long the other panes of one login wait while the first one renews it.
@@ -2777,9 +2779,12 @@ class Registry:
         # from 0.14 s to 0.8 s. A spoken instruction comes later than this, and
         # a look-up that needs the index sooner primes it itself
         # (`briefs.repo_facts`). Still fire-and-forget: a workspace whose walk
-        # is unfinished gets a prompt without file references (AP-26).
+        # is unfinished gets a prompt without file references (AP-26). The
+        # walk runs through the boot queue (ADR-0049): a start that restores
+        # several workspaces walks them one at a time, after the wake-model
+        # gate and behind the window's requests, instead of all at once.
         asyncio.get_running_loop().call_later(
-            FILE_INDEX_AFTER_OPEN_S, self._prime_file_index, session.id, str(root)
+            FILE_INDEX_AFTER_OPEN_S, self._queue_file_index, session.id, str(root)
         )
         # Start watching the panes for the moment they stop working. Here rather
         # than at boot (AP-26): an install whose user never opens the IDE never
@@ -2845,16 +2850,30 @@ class Registry:
             except Exception as exc:  # broad-except: trust is a convenience
                 logger.warning("Agentic IDE: pre-trust failed: {}", exc)
 
-    def _prime_file_index(self, workspace_id: str, root: str) -> None:
-        """Start the workspace's file index, unless it closed again meanwhile."""
+    def _queue_file_index(self, workspace_id: str, root: str) -> None:
+        """Queue the workspace's file index walk on the boot queue."""
+        if workspace_id not in self._sessions:
+            return
+        try:
+            from dodaios.core import boot_queue
+
+            boot_queue.submit(
+                f"file-index:{workspace_id}",
+                functools.partial(self._build_file_index, workspace_id, root),
+            )
+        except Exception as exc:  # broad-except: the index is a convenience
+            logger.warning("Agentic IDE: file index not queued: {}", exc)
+
+    async def _build_file_index(self, workspace_id: str, root: str) -> None:
+        """Walk the workspace's files, unless it closed again while the walk waited."""
         if workspace_id not in self._sessions:
             return
         try:
             from . import file_index
 
-            file_index.prime_index(root)
+            await asyncio.to_thread(file_index.build_index_now, root)
         except Exception as exc:  # broad-except: the index is a convenience
-            logger.warning("Agentic IDE: file index not primed: {}", exc)
+            logger.warning("Agentic IDE: file index not built: {}", exc)
 
     def _persist_soon(self) -> None:
         """Write the restore point right after a reopen has answered.

@@ -1218,6 +1218,10 @@ class BackendBoot:
         lazy_routes = getattr(server, "_lazy_route_manager", None)
         if lazy_routes is not None:
             lazy_routes.requests_first = bootstrap.wait_quiet
+        # So does the start-up work queued behind the wake-model gate.
+        from dodaios.core import boot_queue
+
+        boot_queue.get_boot_queue().requests_first = getattr(bootstrap, "wait_quiet", None)
         bootstrap.set_app(server.app)
         _db_mark("app_interactive")
         from dodaios.core import startup_log
@@ -1289,10 +1293,19 @@ class BackendBoot:
             return
         await server.wait_ambient_loops()
         startup_log.services_up("desktop")
-        loop.create_task(_build_brain_bg(), name="brain-build")
+        # Through the boot queue (ADR-0049): one at a time, behind the
+        # window's requests. The brain goes ahead of whatever else still waits
+        # there (registry scans, route imports): the first chat waits for it.
+        loop.create_task(
+            boot_queue.run_in_turn("brain", _build_brain_bg, priority=boot_queue.FIRST),
+            name="brain-build",
+        )
         # MCP autostart as a fire-and-forget task — doesn't block backend-ready.
-        loop.create_task(_start_enabled_mcps())
-        loop.create_task(_bootstrap_workflows(), name="workflow-bootstrap")
+        loop.create_task(boot_queue.run_in_turn("mcp-autostart", _start_enabled_mcps))
+        loop.create_task(
+            boot_queue.run_in_turn("workflow-bootstrap", _bootstrap_workflows),
+            name="workflow-bootstrap",
+        )
 
     def start_voice_and_backend_tasks(self) -> None:
         """Arm the wake listener first, then the realtime warm and the heavy backend task."""

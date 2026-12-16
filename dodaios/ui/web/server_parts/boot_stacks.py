@@ -22,6 +22,12 @@ else:
     _HostBase = object
 
 
+# How long the screenshot sweep waits before its first run. It lists a blob
+# folder that can hold 90,000 files, and a start has better things to do with
+# the disk and the interpreter lock in its first minute (ADR-0049).
+SCREENSHOT_SWEEP_FIRST_RUN_DELAY_S = 60.0
+
+
 class BootStacksMixin(_HostBase):
     """The boot-time service stacks (missions, tasks, sessions, channels, society, chat)."""
 
@@ -65,7 +71,9 @@ class BootStacksMixin(_HostBase):
         # on the boot path before the voice pipeline could start. Fold it into
         # the front of the (already background) retention task so _init returns
         # immediately; the same task reference is still cancelled on shutdown.
+        # It waits a minute first, so the start's own work goes ahead of it.
         async def _boot_sweep_then_retain() -> None:
+            await asyncio.sleep(SCREENSHOT_SWEEP_FIRST_RUN_DELAY_S)
             try:
                 stats = await sweep_old_blobs(
                     flight_recorder_dir=flight_recorder_dir,

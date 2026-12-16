@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import os
 import sys
 import time
@@ -50,6 +51,19 @@ async def _flush_ide_restore_point() -> None:
         await asyncio.wait_for(ide_session.flush_pending_saves(), timeout=5.0)
     except Exception as exc:  # broad-except: the rest of shutdown must still run
         logger.opt(exception=exc).warning("Agentic IDE restore point not flushed")
+
+
+# How long the board aggregator and the screenshot sweep wait before their
+# first run. Both read a lot from disk (the event history; a blob folder that
+# can hold 90,000 files) and nothing on the first screen needs them
+# (ADR-0049, "Keep the boot path empty").
+BOARD_FIRST_RUN_DELAY_S = 60.0
+
+
+async def _after_delay(delay_s: float, start: Any) -> None:
+    """Wait ``delay_s``, then run ``start()`` (a coroutine function) to its end."""
+    await asyncio.sleep(delay_s)
+    await start()
 
 
 class LifecycleMixin(_HostBase):
@@ -299,11 +313,16 @@ class LifecycleMixin(_HostBase):
                 lazy_mgr.prewarm_background(), name="lazy-route-prewarm"
             )
 
-        # Board aggregator as a never-ending task. run_forever() does an
-        # on-startup run first and then sleeps 6h (Plan §5-A Decision #2).
+        # Board aggregator as a never-ending task. run_forever() does a run
+        # first and then sleeps 6h (Plan §5-A Decision #2). That first run
+        # waits a minute: it reads the event history and nothing on the first
+        # screen needs fresh board numbers (ADR-0049).
         if self._board_aggregator is not None:
             self._board_aggregator_task = asyncio.create_task(
-                self._board_aggregator.run_forever(interval_s=6 * 3600),
+                _after_delay(
+                    BOARD_FIRST_RUN_DELAY_S,
+                    functools.partial(self._board_aggregator.run_forever, interval_s=6 * 3600),
+                ),
                 name="board-aggregator",
             )
 
@@ -358,33 +377,36 @@ class LifecycleMixin(_HostBase):
             # the authoring-only skill catalog once the wake gate releases.
             pending.sort(key=lambda item: item[0] != "DocRegistry")
 
-            async def _run_deferred_reloads() -> None:
-                # Yield until the wake model is loaded before these blocking disk
-                # scans start their worker thread —
-                # otherwise they steal CPU/disk from the custom-wake base/cpu
-                # model load and can extend its time. NO-OP on headless / voice-off
-                # (returns immediately); bounded so a stuck wake load never blocks
-                # the scans. The Docs view can request the same load immediately.
-                from dodaios.core import runtime_refs as _rr
+            async def _scan(label: str, registry: Any) -> None:
+                try:
+                    if label == "DocRegistry":
+                        # Shares the on-demand route lock: if the user
+                        # already opened Docs this becomes an instant no-op.
+                        await registry.ensure_loaded()
+                    else:
+                        await asyncio.to_thread(registry.reload_sync)
+                    logger.info(
+                        "{} deferred scan complete ({} entries)",
+                        label,
+                        len(registry.list()),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.opt(exception=exc).warning(
+                        "{} deferred reload failed — view stays empty", label
+                    )
 
-                await _rr.await_wake_model_ready(timeout=12.0)
+            async def _run_deferred_reloads() -> None:
+                # Through the boot queue: after the wake model loaded (the
+                # scans would steal CPU and disk from its load; a no-op on
+                # headless / voice-off, bounded otherwise), one scan at a time
+                # and behind the window's requests (ADR-0049). The Docs view
+                # can request the same load immediately.
+                from dodaios.core import boot_queue
+
                 for label, registry in pending:
-                    try:
-                        if label == "DocRegistry":
-                            # Shares the on-demand route lock: if the user
-                            # already opened Docs this becomes an instant no-op.
-                            await registry.ensure_loaded()
-                        else:
-                            await asyncio.to_thread(registry.reload_sync)
-                        logger.info(
-                            "{} deferred scan complete ({} entries)",
-                            label,
-                            len(registry.list()),
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        logger.opt(exception=exc).warning(
-                            "{} deferred reload failed — view stays empty", label
-                        )
+                    await boot_queue.run(
+                        f"registry-scan:{label}", functools.partial(_scan, label, registry)
+                    )
 
             self._deferred_reload_task = asyncio.create_task(
                 _run_deferred_reloads(), name="deferred-registry-reload"
@@ -446,21 +468,28 @@ class LifecycleMixin(_HostBase):
                 mkt_mod._build_plugins_payload(catalog, cli_registry, self.cfg)
 
     async def _prewarm_swr_caches(self) -> None:
-        """Gently warm hot SWR caches after APP_INTERACTIVE without competing with first paint."""
+        """Gently warm hot SWR caches after APP_INTERACTIVE without competing with first paint.
+
+        One boot-queue item per cache (ADR-0049): after the wake-model gate,
+        one at a time, behind the window's requests.
+        """
+        from dodaios.core import boot_queue
+
+        async def _warm(step: str) -> None:
+            if getattr(self, "_shutting_down", False) or getattr(
+                self.app.state, "society_stopping", False
+            ):
+                return
+            try:
+                await asyncio.to_thread(self._prewarm_mounted_route_caches, step)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: best-effort post-interactive prewarm
+                logger.debug("SWR prewarm step '{}' skipped: {}", step, exc)
+
         try:
-            await asyncio.sleep(2.5)
             for step in ("plugins", "chat_catalog", "provider_families", "marketplace"):
-                if getattr(self, "_shutting_down", False) or getattr(
-                    self.app.state, "society_stopping", False
-                ):
-                    return
-                try:
-                    await asyncio.to_thread(self._prewarm_mounted_route_caches, step)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001  # broad-except: best-effort post-interactive prewarm
-                    logger.debug("SWR prewarm step '{}' skipped: {}", step, exc)
-                await asyncio.sleep(0.15)
+                await boot_queue.run(f"swr-prewarm:{step}", functools.partial(_warm, step))
         except asyncio.CancelledError:
             logger.debug("SWR post-interactive prewarm cancelled during shutdown")
             return
@@ -579,30 +608,38 @@ class LifecycleMixin(_HostBase):
             await asyncio.gather(task, return_exceptions=True)
 
     async def _init_ambient_loops_bg(self) -> None:
-        """Start ambient self-change/improvement/build/folio/learning/notify loops off-loop."""
-        await asyncio.sleep(0.05)
-        # Nothing the window shows needs these. Where a wake model is loading
-        # they let it finish first (a no-op without voice), as they did while
-        # the whole of ``start`` waited for it.
-        from dodaios.core import runtime_refs as _rr
+        """Start ambient self-change/improvement/build/folio/learning/notify loops off-loop.
 
-        await _rr.await_wake_model_ready(timeout=12.0)
+        Each step is one item of the boot queue (ADR-0049): nothing the window
+        shows needs these, so they wait for the wake model (a no-op without
+        voice) and then start one at a time, with gaps, behind the window's
+        requests. Each step keeps its own error handling.
+        """
+        await asyncio.sleep(0.05)
+        from dodaios.core import boot_queue
+
         boot_loop = asyncio.get_running_loop()
-        self_change = sc_wiring = None
-        try:
-            self_change, sc_wiring = await asyncio.to_thread(
-                self._install_self_change_sync, boot_loop
-            )
-            self.app.state.self_change = self_change
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-change
-            module_health.report_failure("self-change", exc)
-            logger.opt(exception=exc).warning(
-                "self-change registry init failed — self-changes are not gated this run"
-            )
-        await asyncio.sleep(0)
-        if self_change is not None:
+        installed: dict[str, Any] = {"self_change": None, "sc_wiring": None}
+
+        async def _self_change_step() -> None:
+            try:
+                self_change, sc_wiring = await asyncio.to_thread(
+                    self._install_self_change_sync, boot_loop
+                )
+                installed["self_change"], installed["sc_wiring"] = self_change, sc_wiring
+                self.app.state.self_change = self_change
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-change
+                module_health.report_failure("self-change", exc)
+                logger.opt(exception=exc).warning(
+                    "self-change registry init failed — self-changes are not gated this run"
+                )
+
+        async def _nights_step() -> None:
+            self_change = installed["self_change"]
+            if self_change is None:
+                return
             try:
                 def _build_nights() -> Any:
                     from dodaios.rsi import night as _night
@@ -624,38 +661,52 @@ class LifecycleMixin(_HostBase):
                 logger.opt(exception=exc).warning(
                     "self-improvement nights not started — nothing is measured this run"
                 )
-        await asyncio.sleep(0)
-        try:
-            self_build = await asyncio.to_thread(
-                self._install_self_build_sync, self_change, sc_wiring
-            )
-            self_build.start_sweeper()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-build
-            module_health.report_failure("self-build", exc)
-            logger.opt(exception=exc).warning(
-                "self-build ledger init failed — nothing will be self-built this run"
-            )
-        await asyncio.sleep(0)
-        try:
-            def _import_learning() -> Any:
-                from dodaios.memory.learning.loop import start_learning
 
-                return start_learning
+        async def _self_build_step() -> None:
+            try:
+                self_build = await asyncio.to_thread(
+                    self._install_self_build_sync,
+                    installed["self_change"],
+                    installed["sc_wiring"],
+                )
+                self_build.start_sweeper()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-build
+                module_health.report_failure("self-build", exc)
+                logger.opt(exception=exc).warning(
+                    "self-build ledger init failed — nothing will be self-built this run"
+                )
 
-            start_learning = await asyncio.to_thread(_import_learning)
-            start_learning(self.cfg, self.bus)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — learning-loop
-            module_health.report_failure("learning-loop", exc)
-            logger.opt(exception=exc).warning(
-                "Learning loop init failed — the assistant will not learn this run"
-            )
-        await asyncio.sleep(0)
-        mods = await asyncio.to_thread(self._import_notify_and_triggers)
-        self._install_notify_and_triggers_on_loop(mods)
+        async def _learning_step() -> None:
+            try:
+                def _import_learning() -> Any:
+                    from dodaios.memory.learning.loop import start_learning
+
+                    return start_learning
+
+                start_learning = await asyncio.to_thread(_import_learning)
+                start_learning(self.cfg, self.bus)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — learning-loop
+                module_health.report_failure("learning-loop", exc)
+                logger.opt(exception=exc).warning(
+                    "Learning loop init failed — the assistant will not learn this run"
+                )
+
+        async def _notify_step() -> None:
+            mods = await asyncio.to_thread(self._import_notify_and_triggers)
+            self._install_notify_and_triggers_on_loop(mods)
+
+        for name, step in (
+            ("ambient:self-change", _self_change_step),
+            ("ambient:self-improvement", _nights_step),
+            ("ambient:self-build", _self_build_step),
+            ("ambient:learning", _learning_step),
+            ("ambient:notify-and-triggers", _notify_step),
+        ):
+            await boot_queue.run(name, step)
 
     def _start_project_loops(self, self_build: Any) -> None:
         """The loops that work in the person's coding projects: the code builder
@@ -676,6 +727,22 @@ class LifecycleMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — folio
             module_health.report_failure("folio", exc)
             logger.opt(exception=exc).warning("Folio not started — no project is looked after")
+
+    async def _cancel_boot_tasks(self) -> None:
+        """Cancel the delayed boot helpers, then close the boot queue.
+
+        What still waits in the boot queue (or runs there) stops with the
+        tasks that handed it in; nobody is left waiting for an item.
+        """
+        for attr in _BG_TASKS_TO_CANCEL:
+            task = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        from dodaios.core.boot_queue import close_boot_queue
+
+        await close_boot_queue()
 
     async def stop(self) -> None:
         from dodaios.core import runtime_refs
@@ -708,12 +775,7 @@ class LifecycleMixin(_HostBase):
         # Own and drain them here instead of leaving asyncio.run()/pytest to
         # discover them during loop teardown. Stop the deferred registry reload
         # before its registries are closed below so shutdown cannot race a scan.
-        for attr in _BG_TASKS_TO_CANCEL:
-            task = getattr(self, attr, None)
-            setattr(self, attr, None)
-            if task is not None and not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+        await self._cancel_boot_tasks()
         society = getattr(self.app.state, "society", None)
         society_shutdown_failure: str | None = None
         if society is not None:

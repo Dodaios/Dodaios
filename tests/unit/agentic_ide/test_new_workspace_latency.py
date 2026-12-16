@@ -228,7 +228,7 @@ async def test_the_codebase_walk_waits_until_the_workspace_is_on_screen(
     registry: Registry, trusted: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     primed: list[str] = []
-    monkeypatch.setattr(file_index, "prime_index", primed.append)
+    monkeypatch.setattr(file_index, "build_index_now", primed.append)
     monkeypatch.setattr(session_mod, "FILE_INDEX_AFTER_OPEN_S", 0.05)
     (tmp_path / "kept").mkdir()
     (tmp_path / "closed").mkdir()
@@ -241,6 +241,47 @@ async def test_the_codebase_walk_waits_until_the_workspace_is_on_screen(
     await asyncio.sleep(0.2)
     # Started for the workspace still open; not for the one closed meanwhile.
     assert primed == [kept.folder]
+
+
+async def test_several_workspaces_are_walked_one_after_the_other(
+    registry: Registry, trusted: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that restores several workspaces walks them through the boot queue
+    one at a time (ADR-0049), not one walk per workspace at the same moment."""
+    from dodaios.core import boot_queue
+
+    inside = 0
+    peak = 0
+    walked: list[str] = []
+    lock = threading.Lock()
+
+    def _slow_walk(root: str) -> None:
+        nonlocal inside, peak
+        with lock:
+            inside += 1
+            peak = max(peak, inside)
+        threading.Event().wait(0.03)
+        with lock:
+            inside -= 1
+            walked.append(root)
+
+    monkeypatch.setattr(file_index, "build_index_now", _slow_walk)
+    monkeypatch.setattr(session_mod, "FILE_INDEX_AFTER_OPEN_S", 0.01)
+    monkeypatch.setattr(boot_queue, "DEFAULT_GAP_S", 0.01)
+    await boot_queue.close_boot_queue()  # a fresh queue picks up the short gap
+    sessions = []
+    for name in ("a", "b", "c"):
+        (tmp_path / name).mkdir()
+        sessions.append(await registry.start(str(tmp_path / name), [{"agent": "claude"}]))
+
+    for _ in range(200):
+        if len(walked) == 3:
+            break
+        await asyncio.sleep(0.01)
+    await boot_queue.close_boot_queue()
+
+    assert sorted(walked) == sorted(s.folder for s in sessions)
+    assert peak == 1
 
 
 # ---------------------------------------------------- one lookup per pick
