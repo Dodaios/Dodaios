@@ -65,7 +65,7 @@ describe("thread sub-agents", () => {
       <ThreadTimeline items={[turn([spawn("a1"), spawn("a2", { description: "Write tests", status: "done", summary: "Added 4 tests." }), spawn("a3", { description: "Check docs", status: "failed" })])]} sessionId="s1" bottomInset={0} />
     </OpenSubagent.Provider>);
     expect(screen.getAllByTestId("thread-subagent-run")).toHaveLength(1);
-    expect(screen.getByTestId("thread-subagent-run-label").textContent).toBe("Running 3 sub-agents");
+    expect(screen.getByTestId("thread-subagent-run-label").textContent).toBe("3 sub-agents · 1 working · 1 failed · 1 done");
     expect(screen.getByTestId("thread-subagent-run").textContent).toContain("1 failed");
     fireEvent.click(screen.getByTestId("thread-subagent-run-toggle"));
     const rows = screen.getAllByTestId("thread-subagent-row");

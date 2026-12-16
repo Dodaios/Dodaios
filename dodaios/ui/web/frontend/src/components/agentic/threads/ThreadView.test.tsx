@@ -708,10 +708,16 @@ describe("ThreadView", () => {
       }
     });
     await waitFor(() => expect(useThreadSubagentsStore.getState().rows.map((r) => r.status)).toEqual(["done", "done"]));
+    const run = screen.getByTestId("thread-subagent-run");
+    expect(run.hasAttribute("data-busy")).toBe(false);
+    fireEvent.click(within(run).getByRole("button"));
+    expect(within(run).getAllByTestId("thread-subagent-row").map((row) => row.dataset.status)).toEqual(["done", "done"]);
+    fireEvent.click(within(run).getByTestId("thread-subagent-run-toggle"));
     expect(requests.every((path) => path === "?summary=true")).toBe(true);
     fireEvent.click(screen.getByTestId("thread-subagent-dock-toggle"));
     const buttons = screen.getAllByTestId("thread-subagent-row");
     fireEvent.pointerEnter(buttons[0]);
+    fireEvent.pointerMove(buttons[0]);
     await waitFor(() => expect(replies.has("one")).toBe(true));
     fireEvent.click(buttons[0]);
     const text = () => within(screen.getByTestId("thread-timeline"));

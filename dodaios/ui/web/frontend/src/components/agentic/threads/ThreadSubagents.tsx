@@ -21,6 +21,17 @@ import { shortCount, subagentCounts, subagentEntry, type SubagentEntry } from ".
  */
 export const OpenSubagent = createContext<((id: string) => void) | null>(null);
 
+/** Only the small status readers subscribe. A finish must not re-render all
+ * the messages, images and tool results of a long parent turn. */
+export const CurrentSubagents = createContext<readonly SubagentEntry[] | null>(null);
+
+function useEntries(blocks: readonly ToolBlock[], turn: TurnItem) {
+  const live = useContext(CurrentSubagents);
+  return useMemo(() => blocks.map((block) =>
+    live?.find((entry) => entry.turnId === turn.id && entry.id === block.callId) ?? subagentEntry(block, turn)
+  ), [blocks, turn, live]);
+}
+
 /** Locale keys of each state's word, translated where rendered. */
 const STATUS_WORD: Record<SubagentStatus, string> = {
   running: "ide_threads.sub_status_running",
@@ -253,12 +264,14 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
   const t = useT();
   const lang = t("trace_report.locale");
   const open = useContext(OpenSubagent);
-  const entries = useMemo(() => blocks.map((block) => subagentEntry(block, turn)), [blocks, turn]);
+  const entries = useEntries(blocks, turn);
   const [expanded, setExpanded] = useState(false);
   const [all, setAll] = useState(false);
   const busy = entries.some(active);
   const failed = entries.filter((entry) => entry.status === "failed").length;
-  const label = fill(t(`thread_turn.${busy ? "agents_running" : "agents_ran"}_${plural(lang, entries.length)}`), { count: entries.length });
+  const mixed = busy && entries.some((entry) => !active(entry) || entry.waiting);
+  const label = mixed ? subagentSummary(entries)
+    : fill(t(`thread_turn.${busy ? "agents_running" : "agents_ran"}_${plural(lang, entries.length)}`), { count: entries.length });
   const shown = foldedEntries(entries, null, all);
   const hidden = entries.length - shown.length;
   return <div className="min-w-0" data-testid="thread-subagent-run" data-busy={busy || undefined}>
@@ -266,7 +279,7 @@ export function SubagentRun({ blocks, turn }: { blocks: readonly ToolBlock[]; tu
       className="group/row relative block w-full min-w-0 rounded-md py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
       <span className="flex min-h-6 min-w-0 items-center gap-2.5 text-base leading-6">
         <span data-testid="thread-subagent-run-label" className={cn("min-w-0 truncate text-muted-foreground transition-colors", busy ? "live-tool-shine" : "group-hover/row:text-foreground")}>{label}</span>
-        {failed > 0 && <span className="shrink-0 text-sm text-destructive/80">{fill(t("ide_threads.count_failed"), { count: failed })}</span>}
+        {!mixed && failed > 0 && <span className="shrink-0 text-sm text-destructive/80">{fill(t("ide_threads.count_failed"), { count: failed })}</span>}
         <span aria-hidden className="-ml-1.5 flex h-4 w-4 shrink-0 items-center justify-center">
           <ChevronRight className={cn("h-3.5 w-3.5 text-muted-foreground opacity-60 transition duration-200 group-hover/row:opacity-100", expanded && "rotate-90 opacity-70")} />
         </span>
