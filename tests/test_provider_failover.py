@@ -430,3 +430,31 @@ async def test_provider_failover_http_routes(monkeypatch: pytest.MonkeyPatch) ->
     assert captured["enabled"] is True
     assert captured["thresholds"] == {"codex": 90.0, "claude": 95.0}
     assert captured["return_policy"] == "return_on_reset"
+
+
+def test_config_writer_persists_provider_failover_toml(tmp_path: Any) -> None:
+    import tomllib
+
+    from dodaios.core import config_writer
+
+    cfg_path = tmp_path / "jarvis.toml"
+    cfg_path.write_text("[agentic_ide]\nmodel_fallback = true\n", encoding="utf-8")
+
+    config_writer.set_agentic_ide_provider_failover(
+        enabled=True,
+        order=["codex", "claude"],
+        thresholds={"codex": 90.0, "claude": 95.0},
+        weekly_thresholds={"codex": 80.0},
+        return_policy="return_on_reset",
+        wait_if_reset_under_s=120,
+        path=cfg_path,
+    )
+
+    parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    ide = parsed["agentic_ide"]
+    assert ide["provider_failover"] is True
+    assert ide["provider_failover_order"] == ["codex", "claude"]
+    assert ide["provider_failover_thresholds"] == {"codex": 90.0, "claude": 95.0}
+    assert ide["provider_failover_weekly_thresholds"] == {"codex": 80.0}
+    assert ide["provider_failover_return_policy"] == "return_on_reset"
+    assert ide["provider_failover_wait_if_reset_under_s"] == 120
