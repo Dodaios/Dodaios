@@ -66,6 +66,8 @@ export interface AgentChatProvider {
    * picker and the IDE's pane picker draw one CLI the same way.
    */
   agent?: string;
+  harness?: string;
+  model_source_id?: string;
   /** The provider id of the product this CLI was merged into; "" or absent = still current. */
   successor?: string;
   /**

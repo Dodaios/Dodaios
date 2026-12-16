@@ -420,15 +420,14 @@ export function ThreadComposer({
   const free = running && steers && live !== null && waitsInBackground(live);
   const working = running && !free;
 
-  // A coding thread only runs on a coding agent: an API row left in the draft
-  // from elsewhere moves to the first connected CLI.
+  // Keep explicit harness picks even while offline. Never replace a local model on reload.
   useEffect(() => {
     if (activeSessionId || providers.length === 0) return;
-    if (providers.some((option) => option.id === draft.provider && option.connected)) return;
+    if (providers.some((option) => option.id === draft.provider && (option.connected || option.harness))) return;
     const seat = rememberedSeat();
     const remembered = seat && providers.find((option) => option.id === seat.provider && option.connected);
     if (remembered && seat) { void chat.getState().setDraft(seat); return; }
-    const first = providers.find((option) => option.connected) ?? providers[0];
+    const first = providers.find((option) => option.connected && !option.harness);
     if (first && first.id !== draft.provider) void chat.getState().setDraft({ provider: first.id });
   }, [chat, activeSessionId, providers, draft.provider]);
 

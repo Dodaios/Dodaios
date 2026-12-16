@@ -199,7 +199,7 @@ export function ThreadView({ onScreen, column }: {
     setBase("");
     // Never picked here yet: the seat of the newest thread is the last choice made.
     const store = chatStore.getState();
-    const cli = new Set((store.catalog?.providers ?? []).filter((row) => row.agent).map((row) => row.id));
+    const cli = new Set((store.catalog?.providers ?? []).filter((row) => row.agent || row.harness).map((row) => row.id));
     const newest = [...store.sessions].filter((row) => cli.has(row.provider)).sort((x, y) => y.created_ms - x.created_ms)[0];
     const seat = rememberedSeat() ?? (newest
       ? { provider: newest.provider, model: newest.model, effort: newest.effort, permissionMode: newest.permission_mode }

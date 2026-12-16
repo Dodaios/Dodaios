@@ -277,10 +277,10 @@ export function asksPerson(state: ThreadRowState): state is ThreadAsk {
   return (THREAD_ASKS as readonly ThreadRowState[]).includes(state);
 }
 
-/** The CLIs a thread can run on: the catalog's coding-agent rows, installed ones first. */
+/** Coding agents and selectable model harnesses, connected ones first. */
 export function threadAgents(options: readonly ProviderOption[]): ProviderOption[] {
   return options
-    .filter((option) => Boolean(option.agent))
+    .filter((option) => Boolean(option.agent || option.harness))
     .sort((a, b) => Number(b.connected) - Number(a.connected));
 }
 
