@@ -109,7 +109,7 @@ class ShortcutCapture:
             if samples.size:
                 rms = float(np.sqrt(np.mean(np.square(samples)))) / 32768
                 self.meter(observed, self._level.push(rms))
-        except Exception:  # noqa: BLE001 - a broken visual sink must not stop audio
+        except Exception:  # broad-except: a broken UI callback must not kill the mic reader
             log.debug("Dictation shortcut meter unavailable", exc_info=True)
 
 

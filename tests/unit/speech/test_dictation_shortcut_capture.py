@@ -100,6 +100,17 @@ async def test_handoff_deduplicates_replayed_frames_and_keeps_following_live_blo
     assert not source.shortcut_stop_ns
 
 
+def test_failed_ui_callback_cannot_interrupt_the_audio_reader():
+    def offline(*_args):
+        raise RuntimeError("bar host closed")
+
+    tap = shortcut_capture.ShortcutCapture(lambda *_: None, offline, lambda: True, 10)
+    tap.edge(_TimedEdge("dictate_press", 1), time.monotonic())
+    tap(block(2))
+    tap(block(3))
+    assert tap.claim(1) == (block(2), block(3))
+
+
 def test_unowned_expired_or_cancelled_press_cannot_supply_a_later_recording():
     enabled = False
     levels = []
