@@ -119,10 +119,20 @@ function preview() {
   return vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 }
 
+it.each([47821, 47822, 47921, 5173, 5174])("keeps the normal player embedded on port %s", async (port) => {
+  const navigate = preview();
+  jsdom.reconfigure({ url: `http://127.0.0.1:${port}/?view=canopy&solo=1` });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
+  render(<CanopyWindow />);
+  expect((await screen.findByTitle("Canopy")).getAttribute("src")).toBe("http://localhost:7820/?lang=de&join=1");
+  expect(navigate).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith("http://localhost:7820/ready", expect.anything());
+});
+
 it("joins only a verified local player in the same detached review window", async () => {
   const navigate = preview();
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked"))
-    .mockResolvedValueOnce(Response.json({ ...installed, url: "https://example.invalid" }));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, url: "https://example.invalid" }));
   const { rerender } = render(<CanopyWindow />);
   await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
   const link = navigate.mock.contexts[0] as HTMLAnchorElement;
@@ -132,7 +142,8 @@ it("joins only a verified local player in the same detached review window", asyn
   expect(link.href).toBe("http://localhost:7820/?lang=de&join=1");
   expect(screen.queryByRole("link")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
-  expect(fetch).toHaveBeenNthCalledWith(2, "http://localhost:7820/join-ready", {
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith("http://localhost:7820/join-ready", {
     cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
     signal: expect.any(AbortSignal),
   });
@@ -144,39 +155,40 @@ it("joins only a verified local player in the same detached review window", asyn
 it("offers an explicit retry if browser policy blocks the verified handoff", async () => {
   vi.useFakeTimers();
   const navigate = preview();
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked"))
-    .mockResolvedValueOnce(Response.json(installed));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
   await act(async () => { render(<CanopyWindow />); });
   expect(navigate).toHaveBeenCalledOnce();
   act(() => vi.advanceTimersByTime(3000));
   expect(screen.getByRole("link").getAttribute("target")).toBe("_self");
   expect(screen.getByRole("button")).toBeTruthy();
   expect(navigate).toHaveBeenCalledOnce();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith("http://localhost:7820/join-ready", expect.anything());
 });
 
 it.each([
   Response.json({ ...installed, installed: false }), new Response(null, { status: 404 }),
 ])("preserves manual entry on an older or uninstalled preview station", async (response) => {
   const navigate = preview();
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked")).mockResolvedValueOnce(response);
+  vi.mocked(fetch).mockResolvedValueOnce(response);
   render(<CanopyWindow />);
   const link = await screen.findByRole("link");
   expect(link.getAttribute("href")).toBe("http://localhost:7820/?lang=de");
   expect(navigate).not.toHaveBeenCalled();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith("http://localhost:7820/join-ready", expect.anything());
 });
 
 it("rejects malformed or unrelated review services before navigation", async () => {
   const navigate = preview();
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError("frame blocked"))
-    .mockResolvedValueOnce(Response.json({ ...installed, app: "unrelated" }));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "unrelated" }));
   render(<CanopyWindow />);
   await screen.findByRole("button");
   expect(navigate).not.toHaveBeenCalled();
   expect(screen.queryByRole("link")).toBeNull();
   expect(document.querySelector("iframe")).toBeNull();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledWith("http://localhost:7820/join-ready", expect.anything());
 });
 
 it("cannot trigger a review handoff when a page opens the window with an opener", async () => {

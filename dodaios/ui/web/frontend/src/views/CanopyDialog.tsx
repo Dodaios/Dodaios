@@ -66,19 +66,18 @@ async function checkCanopy(origin: string, signal: AbortSignal, path: "/ready" |
   return { installed: data.installed, version: data.version };
 }
 
+// Only the station's fixed desktop and development ports may embed the player.
+// Temporary previews use the identity-only route without a rejected frame probe.
+const FRAME_PORTS = new Set(["47821", "47822", "47921", "5173", "5174"]);
+
 async function probe(origin: string, signal: AbortSignal, detachedBrowser: boolean): Promise<Status> {
-  try {
-    return await checkCanopy(origin, signal);
-  } catch (error) {
-    // Temporary review ports cannot frame the player. A second, read-only
-    // endpoint can verify the station for navigation in this window only.
-    if (!(error instanceof CanopyUnreachable) || signal.aborted || !detachedBrowser ||
-        window.opener || window.top !== window || window.location.protocol !== "http:" ||
-        window.location.hostname !== "127.0.0.1" || Number(window.location.port) < 1024 ||
-        !document.querySelector("meta#preview-identity")) throw error;
-    const station = await checkCanopy(origin, signal, "/join-ready");
-    return station.installed ? "handoff" : "unreachable";
-  }
+  const { protocol, hostname, port } = window.location;
+  const review = detachedBrowser && !window.opener && window.top === window &&
+    protocol === "http:" && hostname === "127.0.0.1" && Number(port) >= 1024 &&
+    !FRAME_PORTS.has(port) && document.querySelector("meta#preview-identity");
+  if (!review) return checkCanopy(origin, signal);
+  const station = await checkCanopy(origin, signal, "/join-ready");
+  return station.installed ? "handoff" : "unreachable";
 }
 
 type SaveStatus = "idle" | "saving" | "saved" | "legacy" | "manual" | "save_failed" | "reveal_failed";
