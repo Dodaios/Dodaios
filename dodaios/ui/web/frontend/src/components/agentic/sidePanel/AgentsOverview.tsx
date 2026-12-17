@@ -20,7 +20,7 @@ import { GitHubIcon } from "../GitHubIcon";
 import { gitHubTargetId, peekGitHubReading, threadGitHubTarget, useGitHubReadings, type GitHubTarget } from "../useSessionGitHub";
 import { PULL_REQUEST_LOOK, type ThreadPullRequest } from "../threads/ThreadPullRequests";
 import { isInside, projectIdFor, shortAge, threadActivity, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
-import { openLinkInIdeBrowser } from "./browser/ideBrowserLinks";
+import { openLink } from "./browser/ideBrowserLinks";
 import { agentSearchDocument, type AgentSearchDocument } from "./agentSearch";
 import { useAgentSearch } from "./useAgentSearch";
 import { dotKindFor, folderAgents, stateKeyFor } from "./agentStatus";
@@ -179,7 +179,7 @@ function RequestChip({ request }: { request: ThreadPullRequest }) {
     aria-label={`#${request.number} · ${t(look.label)}${request.title ? ` · ${request.title}` : ""}`}
     data-testid={`ide-agent-pr-${request.number}`} data-state={request.state}
     // WebView2 drops target=_blank: the IDE's Browser tab opens it.
-    onClick={() => { if (request.url) void openLinkInIdeBrowser(request.url); }}
+    onClick={() => { if (request.url) void openLink(request.url); }}
     className={cn(
       "relative z-10 -mx-1 flex items-center gap-1 rounded px-1 text-xs font-medium tabular-nums text-foreground-secondary transition-colors",
       "hover:bg-muted hover:text-foreground disabled:cursor-default", FOCUS_RING,

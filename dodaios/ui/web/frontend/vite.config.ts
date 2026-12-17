@@ -1,8 +1,8 @@
 /// <reference types="vitest/config" />
 import fs from "node:fs";
 import zlib from "node:zlib";
-import { defineConfig } from "vite";
-import type { Plugin } from "vite";
+import { defineConfig, normalizePath } from "vite";
+import type { Plugin, Rollup } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
@@ -372,6 +372,80 @@ function optimizeIndexHtml(): Plugin {
   };
 }
 
+/**
+ * The lazy parts every desktop start renders, grouped by use. Each group and
+ * everything it imports statically (that the entry does not already carry)
+ * travels as one file. Rollup's own split made a file per set of importers:
+ * a start asked for some 130 of them in a seven-step import waterfall, and
+ * the API calls of the start queued behind them for one of the six
+ * connections HTTP/1.1 gives a host (measured 2026-12-16, ADR-0049 item 24).
+ * A module two groups reach goes to the first. The chat comes first, so a
+ * window that shows only the chat does not load the rest of the shell.
+ * Views a start does not show stay lazy and split as before.
+ */
+const START_GROUPS: Record<string, string[]> = {
+  "start-chat": [
+    "src/components/dodaiosChat/DodaiosChatView.tsx",
+    "src/components/home/AssistantPanel.tsx",
+    "src/components/home/chatBrowser/ChatBrowserStage.tsx",
+  ],
+  start: [
+    "src/components/EditContextMenu.tsx",
+    "src/components/PluginReconnectHost.tsx",
+    "src/components/PluginReconnectNotices.tsx",
+    "src/components/ZoomIndicator.tsx",
+    "src/components/agentic/CloseAgentDialog.tsx",
+    "src/components/agentic/IdeHotkeyMenu.tsx",
+    "src/components/agentic/threads/ThreadTree.tsx",
+    "src/components/designs/DesignLayer.tsx",
+    "src/components/layout/UpdateButton.tsx",
+    "src/components/nodes/peek/NodePeekHost.tsx",
+    "src/components/onboarding/OnboardingGate.tsx",
+    "src/components/voice/BrowserRealtimeControl.tsx",
+    "src/components/voice/SubscriptionRealtimeTransportBroker.tsx",
+  ],
+  // Fetched once the start is idle, ahead of a click on a call or a node.
+  "start-warm": [
+    "src/components/home/CallWindow.tsx",
+    "src/components/home/ChatStage.tsx",
+    "src/components/nodes/NodeUpkeepBar.tsx",
+    "src/components/nodes/peek/NodePeekWindow.tsx",
+  ],
+};
+
+let startGroups: Map<string, string> | undefined;
+
+function groupStartModules({ getModuleIds, getModuleInfo }: Rollup.ManualChunkMeta): Map<string, string> {
+  const staticClosure = (roots: string[], skip: Set<string>): string[] => {
+    const seen = new Set<string>();
+    const todo = roots.slice();
+    for (let id = todo.pop(); id !== undefined; id = todo.pop()) {
+      if (seen.has(id) || skip.has(id)) continue;
+      seen.add(id);
+      todo.push(...(getModuleInfo(id)?.importedIds ?? []));
+    }
+    return Array.from(seen);
+  };
+  const entries = Array.from(getModuleIds()).filter((id) => getModuleInfo(id)?.isEntry);
+  const taken = new Set(staticClosure(entries, new Set()));
+  // The desktop entry's own modules are named too. Rollup folds a small
+  // chunk into any chunk it may join, the entry included, and a folded
+  // module that imports a start group would make the entry load that group
+  // eagerly. A named chunk is never a fold target.
+  const desktop = normalizePath(path.resolve(__dirname, "index.html"));
+  const groups = new Map(staticClosure([desktop], new Set()).map((id) => [id, "index"]));
+  for (const [name, files] of Object.entries(START_GROUPS)) {
+    const roots = files.map((file) => normalizePath(path.resolve(__dirname, file)));
+    const missing = roots.filter((id) => !getModuleInfo(id));
+    if (missing.length) throw new Error(`START_GROUPS names files the build does not contain: ${missing.join(", ")}`);
+    for (const id of staticClosure(roots, taken)) {
+      taken.add(id);
+      groups.set(id, name);
+    }
+  }
+  return groups;
+}
+
 export default defineConfig({
   plugins: [
     safePublication(__dirname),
@@ -450,11 +524,17 @@ export default defineConfig({
         // after the fold above. All icons the app uses travel as one file.
         // React gets a file too, so the icons import it from there and not
         // from the entry that imports them (no circular chunk).
-        manualChunks(id) {
+        manualChunks(id, meta) {
           if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return "icons";
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "react";
-          return undefined;
+          if (id === "\0commonjsHelpers.js") return "react";
+          startGroups ??= groupStartModules(meta);
+          return startGroups.get(id);
         },
+        // Only the modules named above go to a named chunk. Otherwise Rollup
+        // adds each one's static imports too, and code of the entry would
+        // move into a lazy start file that the entry then imports eagerly.
+        onlyExplicitManualChunks: true,
       },
     },
     // No source maps in production builds. They bloat the bundle, expose the

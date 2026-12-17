@@ -1033,7 +1033,10 @@ async def run_cli_turn(
 
     if not handle.continuation:
         _pf.clear_user_stopped(session.session_id)
-    if not identity and not handle.cancel.is_set():
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    pinned = getattr(session, "provider", "") in OLLAMA_IDS
+    if not pinned and not identity and not handle.cancel.is_set():
         handle, runner, resume = await _preemptive_provider_failover(handle, runner, resume)
         session = handle.session
 
@@ -1124,7 +1127,11 @@ async def run_cli_turn(
             bridge=bridge,
             recovery=recovery,
         )
-        if outcome.status == "error" and not handle.cancel.is_set():
+
+        def can_retry() -> bool:
+            return not pinned and outcome.status == "error" and not handle.cancel.is_set()
+
+        if can_retry():
             outcome = await _continue_on_next_seat(
                 handle,
                 outcome,
@@ -1137,7 +1144,7 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
-        if outcome.status == "error" and not handle.cancel.is_set():
+        if can_retry():
             outcome, handle = await _continue_on_fallback_model(
                 handle,
                 outcome,
@@ -1150,7 +1157,7 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
-        if outcome.status == "error" and not identity and not handle.cancel.is_set():
+        if not identity and can_retry():
             outcome, handle, runner = await _continue_on_fallback_provider(
                 handle,
                 outcome,
@@ -1326,7 +1333,13 @@ async def _hosted_failover(
     bridge: Any | None = None,
 ) -> tuple[_Outcome, TurnHandle]:
     """Run seat failover and model fallback for a failed hosted turn."""
-    if outcome.status != "error" or handle.cancel.is_set():
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if (
+        outcome.status != "error"
+        or handle.cancel.is_set()
+        or getattr(handle.session, "provider", "") in OLLAMA_IDS
+    ):
         return outcome, handle
     user_text = _hosted_user_text(handle)
 
@@ -1482,6 +1495,7 @@ def hosted_turn_meta(
         "turn_id": handle.turn_id,
         "surface": str(getattr(handle.session, "surface", "") or ""),
         "runner": runner,
+        "provider": str(getattr(handle.session, "provider", "") or ""),
         "model": str(getattr(handle.session, "model", "") or ""),
         "shape": plan.shape,
         "keep_stdin": plan.keep_stdin,
@@ -1542,12 +1556,17 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         env["CLAUDE_CONFIG_DIR"] = claude_config_dir
     native_title = None
     record_title = None
-    if acp is None and shape == "codex" and not bool(meta.get("identity")):
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if (
+        acp is None
+        and shape == "codex"
+        and not meta.get("identity")
+        and meta.get("provider") not in OLLAMA_IDS
+    ):
         from dodaios.agent_chat.runner_cli.codex import _codex_title_hooks
 
-        native_title, record_title = _codex_title_hooks(
-            env, str(meta.get("model") or ""), None
-        )
+        native_title, record_title = _codex_title_hooks(env, str(meta.get("model") or ""), None)
     return CliPlan(
         argv=[],
         env=env,

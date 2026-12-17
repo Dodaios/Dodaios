@@ -13,7 +13,7 @@ import { editedFiles, folderName } from "../../threads/threadOverviewModel";
 import { useTurnReview } from "../../threads/turnReview";
 import { pullRequestsOf } from "../../threads/ThreadPullRequests";
 import { useThreadGitHub } from "../../useSessionGitHub";
-import { openLinkInIdeBrowser } from "../browser/ideBrowserLinks";
+import { openLink } from "../browser/ideBrowserLinks";
 import { ExplorerPanel, useWorkspaceChanges } from "./ExplorerPanel";
 import { recordedRows, workingRows, type ReviewRow } from "./reviewModel";
 import { Counts, ReviewFile } from "./ReviewFile";
@@ -47,13 +47,13 @@ function PullRequests({ session }: { session: string }) {
   const first = links[0];
   return <div className="flex items-center rounded-full bg-foreground text-background">
     <button type="button" title={first.repo + " #" + first.number + " · " + first.title}
-      onClick={() => void openLinkInIdeBrowser(first.url)}
+      onClick={() => void openLink(first.url)}
       className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs font-medium hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring">
       <GitPullRequest className="h-3.5 w-3.5" />{t(key + "pr")}
     </button>
     {links.length > 1 && <Picker label={t("ide_threads.pull_requests")} value=""
       options={new Map([["", "+" + (links.length - 1)], ...links.map((pr): [string, string] => [pr.url, pr.repo + " #" + pr.number])])}
-      onChange={(url) => { if (url) void openLinkInIdeBrowser(url); }} />}
+      onChange={(url) => { if (url) void openLink(url); }} />}
   </div>;
 }
 

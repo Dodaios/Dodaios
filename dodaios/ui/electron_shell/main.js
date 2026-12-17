@@ -24,7 +24,7 @@ const { allowStartupPaint } = require("./startup_paint");
 const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
-const { isAllowedWebUrl } = require("./user_agent");
+const { browserDisplayName, isAllowedWebUrl } = require("./user_agent");
 const { canopyBounds, closeHiddenWindows } = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
@@ -735,6 +735,15 @@ function registerIpc() {
         ok: false,
         reason: String(err && err.message ? err.message : err),
       };
+    }
+  });
+  // Named on the choice between the app's browser and the person's own.
+  ipcMain.handle("dodaios:desktop:default-browser", () => {
+    try {
+      return browserDisplayName(app.getApplicationNameForProtocol("https://example.com"));
+    } catch (err) {
+      console.warn("[dodaios] default browser name unavailable:", err);
+      return "";
     }
   });
   ipcMain.handle("dodaios:desktop:get-window-activity", (event) => {

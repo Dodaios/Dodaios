@@ -238,6 +238,8 @@ export interface ElectronDesktopBridge {
   onWindowChromeChange?: (listener: (chrome: ElectronWindowChromeSnapshot) => void) => () => void;
   setZoom: (factor: number, view?: string | null) => Promise<unknown>;
   openExternal: (url: string) => Promise<{ ok: boolean }>;
+  /** The default browser's name, e.g. "Google Chrome"; "" when the system does not say. Newer shells only. */
+  defaultBrowserName?: () => Promise<string>;
 }
 
 interface ElectronHostWindow {

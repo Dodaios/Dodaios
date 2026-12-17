@@ -2094,11 +2094,10 @@ class DesktopApp:
     def _start_loop_watchdog(self, loop: asyncio.AbstractEventLoop) -> None:
         """Arm the off-loop stall reporter. Never fatal — it is a diagnostic."""
         try:
-            from dodaios.core.loop_watchdog import EventLoopWatchdog
+            from dodaios.core.loop_watchdog import ensure_watching
 
-            watchdog = EventLoopWatchdog(loop)
-            watchdog.start()
-            self._loop_watchdog = watchdog
+            # The one watchdog of this loop; the WebServer startup gets it back.
+            self._loop_watchdog = ensure_watching(loop)
         except Exception:  # noqa: BLE001 — a watchdog must never break boot
             from loguru import logger as _wd_log
 
@@ -2111,7 +2110,9 @@ class DesktopApp:
             return
         self._loop_watchdog = None
         try:
-            watchdog.stop()
+            from dodaios.core.loop_watchdog import forget
+
+            forget(watchdog)
         except Exception:  # noqa: BLE001, S110 — teardown of a diagnostic
             pass
 

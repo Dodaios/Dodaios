@@ -1,3 +1,4 @@
+import type { EditTarget } from "./imageEdits";
 import { ChatThumbnail, prefetchViewerImage, ViewerPicture } from "./ChatThumbnail";
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Download, Image as ImageIcon, Maximize2, X } from "lucide-react";
@@ -164,6 +165,9 @@ function resolveGalleryIndex(items: readonly GalleryImage[] | undefined, src: st
   return found >= 0 ? found : 0;
 }
 
+const ImageEditor = lazy(() => import("./ImageEditor"));
+export const ImageEditContext = createContext<EditTarget | null>(null);
+
 function ViewerBody({
   src,
   label,
@@ -178,6 +182,7 @@ function ViewerBody({
   initialIndex?: number;
 }) {
   const t = useT();
+  const target = useContext(ImageEditContext);
   const gallery = useMemo(() => {
     if (kind !== "image" || !items) return null;
     const local = items.flatMap((item, position) => {
@@ -199,6 +204,7 @@ function ViewerBody({
   useEffect(() => {
     if (!gallery) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLTextAreaElement) return;
       if (event.key === "ArrowLeft") {
         event.preventDefault();
         setIndex((current) => Math.max(0, current - 1));
@@ -270,13 +276,15 @@ function ViewerBody({
               <ChevronLeft aria-hidden className="h-4 w-4" />
             </button>
           ) : null}
-          <ViewerPicture
+          {target ? <Suspense fallback={<span>{t("common.loading")}</span>}>
+            <ImageEditor key={JSON.stringify([target.sessionId, visibleSrc])} target={target} src={visibleSrc} label={active.label} />
+          </Suspense> : <ViewerPicture
             key={visibleSrc}
             src={visibleSrc}
             alt={active.label}
             className="block rounded-lg object-contain"
             area={gallery ? GALLERY_AREA : SINGLE_AREA}
-          />
+          />}
           {gallery ? (
             <button
               type="button"

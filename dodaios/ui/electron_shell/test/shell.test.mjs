@@ -7,6 +7,7 @@ const {
   sanitizeChromeUserAgent,
   isAllowedWebUrl,
   shouldOpenAsAuthPopup,
+  browserDisplayName,
 } = require("../user_agent.js");
 const { createControlServer } = require("../control_server.js");
 
@@ -28,6 +29,15 @@ test("isAllowedWebUrl permits http/https and rejects unsafe schemes", () => {
   assert.equal(isAllowedWebUrl("data:text/html,<h1>x</h1>"), false);
   assert.equal(isAllowedWebUrl("chrome://settings"), false);
   assert.equal(isAllowedWebUrl(""), false);
+});
+
+test("browserDisplayName names the default browser on every platform", () => {
+  assert.equal(browserDisplayName("Google Chrome"), "Google Chrome");
+  assert.equal(browserDisplayName("google-chrome.desktop"), "Google Chrome");
+  assert.equal(browserDisplayName("org.mozilla.firefox.desktop"), "Firefox");
+  assert.equal(browserDisplayName("brave_browser.desktop"), "Brave Browser");
+  assert.equal(browserDisplayName(""), "");
+  assert.equal(browserDisplayName(undefined), "");
 });
 
 test("shouldOpenAsAuthPopup detects OAuth providers and sized popups", () => {

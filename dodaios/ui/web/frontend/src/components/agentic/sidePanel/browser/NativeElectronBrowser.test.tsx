@@ -10,7 +10,7 @@ import { useIdeThreadsStore } from "@/store/ideThreads";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { BrowserTab } from "./BrowserTab";
 import { useBrowserAnnotationsStore } from "./browserAnnotations";
-import { openLinkInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
+import { showInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
 
 function makeState(overrides: Partial<ElectronBrowserState> = {}): ElectronBrowserState {
   return {
@@ -206,7 +206,7 @@ describe("NativeElectronBrowser via BrowserTab", () => {
 
     // Queued IDE link opens in a new tab when current tab already shows a page
     await act(async () => {
-      await openLinkInIdeBrowser("https://docs.python.org/");
+      showInIdeBrowser("https://docs.python.org/");
     });
     expect(bridge.newTab).toHaveBeenCalledWith("ide-browser", "https://docs.python.org/");
   });

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from _thread import LockType
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
@@ -147,6 +147,9 @@ class SessionReader(ReadConnection):
 class HistoryReader(ReadConnection):
     """Bound speculative work and release the reader between socket frames."""
 
+    # Restores text kept in a blob file (blob_offload.py); set by the store.
+    hydrate_json: Callable[[str], str] | None = None
+
     def assistant_texts(self, session_id: str, *, limit: int = 300) -> list[tuple[int, str]]:
         """The newest ``limit`` messages the assistant wrote in a session, newest first."""
         with self.read() as conn:
@@ -251,7 +254,8 @@ class HistoryReader(ReadConnection):
             try:
                 for row in cursor:
                     payload = row["payload"]
-                    if payload is None or len(payload) > remaining:
+                    # A row with offloaded text counts as oversized, as it was.
+                    if payload is None or len(payload) > remaining or b'"_blobs"' in payload:
                         return None
                     remaining -= len(payload)
                     rows.append(row)
@@ -278,6 +282,8 @@ class HistoryReader(ReadConnection):
             )
             try:
                 for seq, event in cursor:
+                    if self.hydrate_json is not None:
+                        event = self.hydrate_json(event)
                     parts.append(event)
                     after = seq
                     size += len(event)

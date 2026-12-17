@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 from ._srv import server_module
 
+# Running chat-blob migrations; a task is held here so it is not collected mid-run.
+_MIGRATIONS: set[asyncio.Future[None]] = set()
+
 if TYPE_CHECKING:
     from dodaios.ui.web.server_parts._host_state import WebServerHostState as _HostBase
 else:
@@ -819,6 +822,28 @@ class BootStacksMixin(_HostBase):
         )
         return state.society
 
+    @staticmethod
+    def _queue_chat_blob_migration(store: Any, loop: Any) -> None:
+        """Move old oversized tool output out of the chat database, late and resumable."""
+        if loop is None or store.blobs is None:
+            return
+
+        async def start() -> None:
+            from dodaios.agent_chat import blob_offload
+
+            # The boot queue runs one item at a time: this item only starts the
+            # paced batches, so it never holds up the items behind it.
+            task = asyncio.ensure_future(blob_offload.run_migration(store))
+            _MIGRATIONS.add(task)
+            task.add_done_callback(_MIGRATIONS.discard)
+
+        def queue() -> None:
+            from dodaios.core import boot_queue
+
+            boot_queue.submit("chat-blob-migration", start, priority=boot_queue.LATER)
+
+        loop.call_soon_threadsafe(queue)
+
     def _build_agent_chat_service(self) -> Any:
         """Build the agent-chat service on first use (see agent_chat_routes)."""
         from dodaios.agent_chat.service import AgentChatService, remember_app_loop
@@ -834,6 +859,7 @@ class BootStacksMixin(_HostBase):
             remember_app_loop(app_loop)
         data_dir = Path(getattr(getattr(self.cfg, "memory", None), "data_dir", None) or "data")
         store = AgentChatStore(data_dir / "agent_chat.db")
+        self._queue_chat_blob_migration(store, app_loop)
 
         def _name() -> str:
             try:

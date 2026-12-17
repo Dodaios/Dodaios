@@ -20,7 +20,9 @@ is the architecture that keeps it fast; it is the default for new code.
    connected, views take socket events; HTTP polling is a slow fallback.
 3. **Nothing blocks the event loop.** File, SQLite and subprocess work runs off the
    loop. Moving pure-Python CPU to a thread does not free the interpreter lock:
-   make the work smaller first. Git and GitHub work has its own capacity limiter.
+   make the work smaller first, and move what stays heavy into a worker process
+   (`agentic_ide/evidence_worker.py` is the pattern). Git and GitHub work has its
+   own capacity limiter.
 4. **The chat store never makes a reader wait on a writer.** Reads use the pooled
    read connections in `agent_chat/session_reader.py`; filter in SQL instead of
    loading a whole history.
@@ -31,13 +33,15 @@ is the architecture that keeps it fast; it is the default for new code.
    its caller. Short waits and latency checks use `time.perf_counter()`:
    `time.monotonic()` ticks in 15.6 ms steps on Windows.
 7. **Blocking is visible.** `core/loop_watchdog.py` logs any loop block over 100 ms
-   with its stack. A new warning there is a bug.
+   with its stack. A new warning there is a bug. It also keeps how long ready
+   requests waited: `GET /api/diagnostics/event-loop-lag`, under `recent`.
 
 ## Proof
 
 ```bash
 python scripts/bench/responsiveness.py          # twenty agents, two hundred threads
 python -m pytest tests/unit/perf -q             # IO budgets, run in normal CI
+python -m pytest tests/unit/agentic_ide/test_busy_agents_keep_clicks_quick.py -q  # loop lag, twenty agents
 ```
 
 The perf tests count opens, directory scans and bytes read, so they are
@@ -54,3 +58,16 @@ fixes the cause, it does not raise the budget.
 - Does new start-up work bypass the boot queue?
 - Does a new loop poll a device, file or lock faster than the data can change?
 - Was "faster" measured with the benchmark, before and after?
+
+## Chat database: large tool output lives in files
+
+`dodaios/agent_chat/blob_offload.py` keeps any tool result or tool-call string over 64 KB
+out of `agent_chat.db`: the full text is a zlib file under `data/agent_chat_blobs/`
+(content-addressed), and the row keeps a 4 KB preview plus a reference. Readers that
+return the whole event restore it; preview-only readers (voice history, sidebar
+excerpts) never open the file. A file that is gone shows the preview and a marker.
+Old rows move in small paced batches on the boot queue (`LATER`), resumable from a
+cursor in `agent_chat_blob_migration`. SQLite reuses the freed pages but does not shrink
+the file. To give the space back, stop the app and run once:
+`sqlite3 data/agent_chat.db "VACUUM;"` (needs free disk of about the database size).
+Deleting a thread leaves its blob files; they are shared by content.

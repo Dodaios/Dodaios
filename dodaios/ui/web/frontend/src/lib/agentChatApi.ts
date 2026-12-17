@@ -1,6 +1,4 @@
-// Thin client for the agent-chat REST + WebSocket API
-// (dodaios/ui/web/agent_chat_routes.py). Shapes mirror dodaios/agent_chat/*
-// one-to-one; nothing here decides behaviour.
+// Thin REST and WebSocket client mirroring the agent chat routes and types.
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
@@ -659,13 +657,9 @@ export async function editQueuedMessage(sessionId: string, queueId: string, text
 }
 
 export async function discardQueuedMessage(sessionId: string, queueId: string): Promise<boolean> {
-  const result = await json<{ removed: boolean }>(
-    await fetch(
-      `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}`,
-      { method: "DELETE" },
-    ),
-    "queue-failed",
-  );
+  const url = `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}`;
+  const response = await fetch(url, { method: "DELETE" });
+  const result = await json<{ removed: boolean }>(response, "queue-failed");
   return Boolean(result.removed);
 }
 

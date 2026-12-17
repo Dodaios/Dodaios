@@ -9,7 +9,7 @@ import type {
 } from "@xterm/xterm";
 
 import { openTerminalTarget } from "@/lib/agenticIdeApi";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { translate } from "@/i18n";
 
 /**
@@ -93,7 +93,7 @@ export function activateTerminalLink(
   if (event.button !== 0) return;
   const launch = event.ctrlKey || event.metaKey;
   if (isHttpUrl(uri)) {
-    if (launch) void openExternalUrl(uri);
+    if (launch) void openLink(uri);
     return;
   }
   if (!options.workspaceId || !isTerminalPath(uri)) return;

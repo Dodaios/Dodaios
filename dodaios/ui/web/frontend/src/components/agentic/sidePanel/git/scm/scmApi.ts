@@ -140,7 +140,8 @@ export interface Stash {
   date: number;
 }
 
-const BASE = "/api/agentic-ide/git/scm";
+const GIT = "/api/agentic-ide/git";
+const BASE = GIT + "/scm";
 
 async function failure(res: Response): Promise<GitApiError> {
   if (res.status === 404) {
@@ -168,9 +169,9 @@ async function failure(res: Response): Promise<GitApiError> {
   return new GitApiError(fill(translate("shell_errors.git_request_failed"), { status: res.status }), "failed");
 }
 
-async function get<T>(path: string, params: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
+async function get<T>(path: string, params: Record<string, string | number>, signal?: AbortSignal, base = BASE): Promise<T> {
   const query = new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)])).toString();
-  const res = await fetch(`${BASE}${path}?${query}`, { signal });
+  const res = await fetch(`${base}${path}?${query}`, { signal });
   if (!res.ok) throw await failure(res);
   return (await res.json()) as T;
 }
@@ -230,6 +231,8 @@ async function commitCount(workspace_id: string, signal?: AbortSignal): Promise<
 
 export const scmApi = {
   commitCount,
+  threadCommits: (session_id: string, signal?: AbortSignal) =>
+    get<GraphCommit[]>("/thread-commits", { session_id }, signal, GIT),
   status: (workspace_id: string, signal?: AbortSignal) => get<ScmStatus>("/status", { workspace_id }, signal),
   refs: (workspace_id: string) => get<{ current: string; refs: ScmRef[] }>("/refs", { workspace_id }),
   graph: (workspace_id: string, scope: GraphScope, skip: number, limit: number, signal?: AbortSignal) =>

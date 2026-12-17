@@ -32,6 +32,8 @@ def test_terminal_and_history_keep_the_same_event_coordinates(tmp_path):
 
 def test_damaged_history_payload_keeps_the_record_identity():
     rows = [{"seq": "7", "ts_ms": "101", "kind": "notice", "payload": "{"}]
-    assert AgentChatStore._decode_event_rows(rows) == [
-        {"seq": 7, "ts_ms": 101, "kind": "notice", "payload": {}}
-    ]
+    with closing(AgentChatStore(":memory:")) as store:
+        for hydrate in (False, True):
+            assert store._decode_event_rows(rows, hydrate=hydrate) == [
+                {"seq": 7, "ts_ms": 101, "kind": "notice", "payload": {}}
+            ]

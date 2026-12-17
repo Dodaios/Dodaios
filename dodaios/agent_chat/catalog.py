@@ -144,6 +144,8 @@ class ProviderRow:
     #: The row this CLI's vendor merged it into. Pickers keep such a row only
     #: for someone who still has the CLI or a thread on it.
     successor: str = ""
+    harness_agent: str = ""
+    default_harness: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -459,7 +461,25 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
     ),
 )
 
-_BY_ID: Final[dict[str, ProviderRow]] = {row.id: row for row in PROVIDER_ROWS}
+# Thread-specific seats keep the model id intact across resume and handover.
+OLLAMA_SEATS: Final = tuple(
+    ProviderRow(
+        id=f"ollama-{row.agent}",
+        label=row.label,
+        family="ollama",
+        runner=row.runner,
+        models_source="curated",
+        keyless=True,
+        native_resume=row.native_resume,
+        harness_agent=row.agent,
+        default_harness=row.runner == "claude-cli",
+    )
+    for row in PROVIDER_ROWS
+    if row.runner in {"codex-cli", "claude-cli", "opencode-cli"}
+)
+OLLAMA_IDS: Final = frozenset({"ollama", *(row.id for row in OLLAMA_SEATS)})
+
+_BY_ID: Final[dict[str, ProviderRow]] = {row.id: row for row in (*PROVIDER_ROWS, *OLLAMA_SEATS)}
 
 
 #: The runner every user-added CLI row shares.
@@ -521,7 +541,7 @@ def records_commands(provider_id: str) -> bool:
 
 
 def known_provider_ids() -> tuple[str, ...]:
-    return tuple(row.id for row in (*PROVIDER_ROWS, *custom_rows()))
+    return tuple(row.id for row in (*PROVIDER_ROWS, *OLLAMA_SEATS, *custom_rows()))
 
 
 def rows_for(surface: str) -> tuple[ProviderRow, ...]:
@@ -583,6 +603,8 @@ def _ide_has(agent: str) -> bool:
 def offers(surface: str, provider_id: str) -> bool:
     """Whether ``provider_id`` is one of ``surface``'s rows."""
     pid = (provider_id or "").strip().lower()
+    if surface == "agent" and pid in OLLAMA_IDS:
+        return True
     return any(row.id == pid for row in rows_for(surface))
 
 
