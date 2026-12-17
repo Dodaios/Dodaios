@@ -31,7 +31,7 @@ function pathFromFileUri(value: string): string | null {
   if (/^[A-Za-z]:$/.test(host)) return decodePath(host + path) || null;
   if (host && host.toLowerCase() !== "localhost") return null;
   const decoded = decodePath(path);
-  return /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded || null;
+  return /^\/[A-Za-z]:[\\/]/.test(decoded) ? decoded.slice(1) : decoded || null;
 }
 
 function stripAngles(raw: string): string {
@@ -79,8 +79,8 @@ export function nativePathFromMarkdownUrl(raw: string): string | null {
     text = converted;
   }
   if (text.startsWith("\\\\") || text.startsWith("//")) return null;
-  if (text.startsWith("~/") || text.startsWith("~\\")) return text;
-  if (/^[A-Za-z]:[\\/]/.test(text)) return text;
+  if (/^~(?:[\\/]|%5c)/i.test(text)) return text;
+  if (/^[A-Za-z]:(?:[\\/]|%5c)/i.test(text)) return text;
   if (text.startsWith("/") && text !== "/api" && !text.startsWith("/api/")) return text;
   return null;
 }

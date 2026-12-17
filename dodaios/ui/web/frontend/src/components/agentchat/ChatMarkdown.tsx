@@ -39,6 +39,41 @@ function assetKey(raw: string): string {
   } catch { return raw; }
 }
 
+function normalizeWindowsLinkDestination(raw: string): string {
+  if (!raw.includes("\\")) return raw;
+  const angled = raw.length >= 2 && raw.startsWith("<") && raw.endsWith(">");
+  const trimmed = (angled ? raw.slice(1, -1) : raw).trim();
+  // Never rewrite UNC shares or host-confusion paths into local paths.
+  if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) return raw;
+  const isDrive = /^[A-Za-z]:[\\/]/.test(trimmed);
+  const isHome = /^~[\\/]/.test(trimmed);
+  const isFileUri = /^file:\/\/\/?[A-Za-z]:[\\/]/i.test(trimmed);
+  const isRelativeWindows =
+    !/^[a-z][a-z0-9+.-]*:/i.test(trimmed) &&
+    !trimmed.startsWith("/") &&
+    !trimmed.startsWith("#") &&
+    (/^\.\.?\\/.test(trimmed) || !trimmed.includes("/"));
+  if (!isDrive && !isHome && !isFileUri && !isRelativeWindows) return raw;
+  const normalized = trimmed.replace(/\\/g, "/");
+  return angled ? `<${normalized}>` : normalized;
+}
+
+/**
+ * Normalize Windows backslash link/image destinations before CommonMark parsing.
+ * CommonMark consumes `\` before ASCII punctuation (e.g. `\.jarvis`, `\_dir`)
+ * even inside `<...>`, and remark-rehype percent-encodes remaining `\` to `%5C`.
+ */
+function normalizeLocalBackslashLinks(prose: string): string {
+  return prose.replace(
+    /(`+)[\s\S]*?\1|(\]\(\s*)(<[^>\r\n]+>|[^\s()\r\n]+(?:\([^\s()\r\n]*\)[^\s()\r\n]*)*)((?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\))/g,
+    (whole, codeTicks: string | undefined, open: string | undefined, dest: string | undefined, close: string | undefined) => {
+      if (codeTicks || open === undefined || dest === undefined || close === undefined) return whole;
+      const normalized = normalizeWindowsLinkDestination(dest);
+      return normalized === dest ? whole : `${open}${normalized}${close}`;
+    },
+  );
+}
+
 /** Recognize media tags without executing arbitrary model-authored HTML. */
 export function normalizeMediaMarkup(text: string): string {
   const attr = (markup: string, name: string) => markup.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i"))?.[1];
@@ -61,7 +96,7 @@ export function normalizeMediaMarkup(text: string): string {
       parts[parts.length - 1] += line;
     }
   }
-  return parts.map((part, i) => i % 2 ? part : part
+  return parts.map((part, i) => i % 2 ? part : normalizeLocalBackslashLinks(part
     .replace(/<(video|audio)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (original, kind: string, head: string, body: string) => {
       const source = attr(head, "src") ?? attr(body.match(/<source\b[^>]*>/i)?.[0] ?? "", "src");
       if (!source || !safeMediaUrl(source)) return original;
@@ -73,7 +108,7 @@ export function normalizeMediaMarkup(text: string): string {
       if (!src || !safeMediaUrl(src)) return original;
       const alt = (attr(original, "alt") ?? "image").replace(/[\[\]\r\n]/g, " ");
       return `![${alt}](<${src}>)`;
-    })).join("");
+    }))).join("");
 }
 
 const ImageKeysContext = createContext<ReadonlySet<string>>(new Set());

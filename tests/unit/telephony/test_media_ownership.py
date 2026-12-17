@@ -78,6 +78,10 @@ def test_valid_socket_records_its_identity_once(monkeypatch, second_start):
             self.ended = True
             ended.append(1)
 
+        async def on_socket_closed(self, *, crashed=False):
+            # The route settles a call whose socket went away through this hook.
+            await self.end()
+
     monkeypatch.setattr(telephony_routes, "_build_call", lambda **kwargs: Call())
     with TestClient(app) as client:
         with client.websocket_connect("/api/telephony/media") as ws:

@@ -515,3 +515,39 @@ describe("a web link's logo and first word", () => {
     expect(link.textContent).toBe("Local-first open source alternative");
   });
 });
+
+describe("windows paths written with backslashes", () => {
+  const media = (container: HTMLElement) => container.querySelector("img")?.getAttribute("src");
+
+  it("draws a picture whose path uses backslashes, even before punctuation", () => {
+    const { container } = render(<ChatMarkdown text={"![A](C:\\Users\\me\\repo-wt\\docs\\shot.png)\n\n![B](C:\\Users\\me\\.jarvis\\_evidence\\-run\\shot.png)\n\n![C](<C:\\Users\\My Docs\\.jarvis\\shot.png>)"} />);
+    const sources = Array.from(container.querySelectorAll("img"), img => img.getAttribute("src"));
+    expect(sources).toEqual([
+      "/api/agent-chat/local-media?path=C%3A%2FUsers%2Fme%2Frepo-wt%2Fdocs%2Fshot.png",
+      "/api/agent-chat/local-media?path=C%3A%2FUsers%2Fme%2F.jarvis%2F_evidence%2F-run%2Fshot.png",
+      "/api/agent-chat/local-media?path=C%3A%2FUsers%2FMy+Docs%2F.jarvis%2Fshot.png",
+    ]);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("opens a linked document whose path uses backslashes", () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ChatMarkdown text={"[Report](C:\\Users\\me\\Downloads\\Report.pdf)"} />);
+    fireEvent.click(screen.getByRole("link", { name: "Report" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/settings/open-path", expect.objectContaining({
+      body: JSON.stringify({ path: "C:/Users/me/Downloads/Report.pdf" }),
+    }));
+  });
+
+  it("leaves code, shares and escaped parentheses as written", () => {
+    for (const text of [
+      "`![x](C:\\Users\\me\\shot.png)`",
+      "```\n![x](C:\\Users\\me\\shot.png)\n```",
+      "![x](\\\\server\\share\\shot.png)",
+      "![x](docs/img\\(1\\).png)",
+    ]) expect(normalizeMediaMarkup(text)).toBe(text);
+    expect(normalizeMediaMarkup("![x](C:\\Users\\me\\shot.png)")).toBe("![x](C:/Users/me/shot.png)");
+    expect(media(render(<ChatMarkdown text={"![x](\\\\server\\share\\shot.png)"} />).container) ?? "").not.toContain("local-media");
+  });
+});

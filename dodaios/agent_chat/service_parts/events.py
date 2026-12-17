@@ -193,8 +193,10 @@ class EventsMixin(_HostBase):
                         scope=session_id,
                         tool_name=tool_name,
                         # A coding agent saves what it only wants to show
-                        # outside the person's repository.
+                        # outside the person's repository, and often works in
+                        # another worktree of the thread's repository.
                         extra_roots=temp_roots() if session.surface == "agent" else (),
+                        allow_worktrees=session.surface == "agent",
                     )
                 except (OSError, ValueError):
                     _s.log.warning("agent chat: media normalization failed", exc_info=True)

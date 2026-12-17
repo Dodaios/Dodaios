@@ -96,3 +96,16 @@ describe("chat page links", () => {
     expect(pageRefFromChatHref(chatUrlTransform(raw))).toBeNull();
   });
 });
+
+describe("percent-encoded backslashes in a link", () => {
+  it.each([
+    ["C:%5CUsers%5Cme%5CClip.mp4", "C:\\Users\\me\\Clip.mp4"],
+    ["~%5CDownloads%5Cclip.mp4", "~\\Downloads\\clip.mp4"],
+  ])("reads %s as a local path", (raw, expected) => {
+    expect(chatUrlTransform(raw)).toBe("#jarvis-local=" + encodeURIComponent(expected));
+  });
+
+  it("still refuses a network share written that way", () => {
+    expect(chatUrlTransform("%5C%5Cserver%5Cshare%5Cclip.mp4").startsWith("#jarvis-local=")).toBe(false);
+  });
+});

@@ -11,6 +11,10 @@ self-contained HTML page: a local ``.html`` file linked with image syntax
 (``![title](page.html)``) is archived like a picture, and the chat draws it
 in its sandboxed visual frame. A page is never picked up from a mention, a
 plain link or a tool result, only from that explicit "show this".
+
+A coding thread also shows an explicit reference into another worktree of
+the same git repository (:func:`worktree_roots`): an agent often works in a
+sibling checkout of the thread's folder.
 """
 
 from __future__ import annotations
@@ -204,6 +208,77 @@ def temp_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
+def _gitdir_pointer(dot_git_file: Path) -> Path:
+    """The folder a ``.git`` file (``gitdir: <path>``) points at, resolved."""
+    with dot_git_file.open(encoding="utf-8", errors="replace") as handle:
+        line = handle.readline().strip()
+    if not line.startswith("gitdir:"):
+        raise ValueError("not a gitdir pointer")
+    target = Path(line[len("gitdir:") :].strip())
+    if not target.is_absolute():
+        target = dot_git_file.parent / target
+    return target.resolve(strict=True)
+
+
+def _git_common_dir(start: Path) -> Path | None:
+    """The shared ``.git`` folder of the repository ``start`` lies in, or None."""
+    for candidate in (start, *start.parents):
+        dot_git = candidate / ".git"
+        try:
+            if dot_git.is_dir():
+                return dot_git.resolve(strict=True) if (dot_git / "HEAD").is_file() else None
+            if dot_git.is_file():
+                gitdir = _gitdir_pointer(dot_git)
+                common = gitdir / "commondir"
+                if common.is_file():
+                    raw = Path(common.read_text(encoding="utf-8", errors="replace").strip())
+                    resolved = (raw if raw.is_absolute() else gitdir / raw).resolve(strict=True)
+                    return resolved if resolved.is_dir() else None
+                return gitdir if gitdir.is_dir() else None
+        except (OSError, ValueError):  # an unreadable or broken .git: no repository to widen to
+            return None
+    return None
+
+
+def worktree_roots(cwd: Path) -> tuple[Path, ...]:
+    """Every checkout of the git repository ``cwd`` belongs to, resolved.
+
+    Read from the files git keeps (no process). A linked worktree counts only
+    when its own ``.git`` file points back at the entry that names it, so a
+    forged entry cannot widen the boundary to an arbitrary folder.
+    """
+    try:
+        start = cwd.expanduser().resolve(strict=True)
+    except OSError:  # the thread's folder is gone: nothing beside it to show
+        return ()
+    common = _git_common_dir(start)
+    if common is None:
+        return ()
+    roots: list[Path] = []
+    if common.name == ".git" and (common / "HEAD").is_file():
+        roots.append(common.parent)
+    worktrees = common / "worktrees"
+    try:
+        entries = sorted(worktrees.iterdir()) if worktrees.is_dir() else []
+    except OSError:  # an unreadable worktrees folder lists no linked checkouts
+        entries = []
+    for entry in entries:
+        try:
+            pointer = entry / "gitdir"
+            raw = Path(pointer.read_text(encoding="utf-8", errors="replace").strip())
+            dot_git = (raw if raw.is_absolute() else entry / raw).resolve(strict=True)
+            if dot_git.name != ".git" or not dot_git.is_file():
+                continue
+            if _gitdir_pointer(dot_git) != entry.resolve(strict=True):
+                continue
+            root = dot_git.parent
+        except (OSError, ValueError):  # a pruned or broken worktree entry is skipped
+            continue
+        if root not in roots:
+            roots.append(root)
+    return tuple(roots)
+
+
 def display_url(url: str, mime: str) -> str:
     if media_type(url):
         return url
@@ -248,7 +323,12 @@ class MediaNormalizer:
         prose: bool = True,
         binary_only: bool = False,
         extra_roots: Sequence[Path] = (),
+        allow_worktrees: bool = False,
     ) -> None:
+        # ``allow_worktrees`` lets an explicit reference name a file in another
+        # checkout of the same repository (a coding thread's sibling worktree).
+        self.allow_worktrees = allow_worktrees
+        self._worktree_roots: tuple[Path, ...] | None = None
         # ``prose`` scans free text for mentioned files. Only the agent's own
         # words get that; tool output is full of paths and URLs it merely saw.
         self.prose = prose
@@ -311,7 +391,13 @@ class MediaNormalizer:
         )
 
     def _inside(self, file: Path) -> bool:
-        return any(file.is_relative_to(root) for root in self.roots)
+        if any(file.is_relative_to(root) for root in self.roots):
+            return True
+        if not self.allow_worktrees:
+            return False
+        if self._worktree_roots is None:
+            self._worktree_roots = worktree_roots(self.cwd)
+        return any(file.is_relative_to(root) for root in self._worktree_roots)
 
     def reference(self, raw: str, hint: str = "", *, page: bool = False) -> str:
         """``raw`` as an address the chat can load, or ``raw`` itself.
@@ -553,6 +639,7 @@ def normalize_media_event(
     scope: str,
     tool_name: str = "",
     extra_roots: Sequence[Path] = (),
+    allow_worktrees: bool = False,
 ) -> list[dict[str, Any]]:
     kind = event.get("kind")
     payload = event.get("payload") or {}
@@ -572,6 +659,7 @@ def normalize_media_event(
         prose=kind != "tool_result",
         binary_only=capture,
         extra_roots=extra_roots,
+        allow_worktrees=allow_worktrees,
     )
     if kind == "user_message":
         from dodaios.agentic_ide.drops import dereference
