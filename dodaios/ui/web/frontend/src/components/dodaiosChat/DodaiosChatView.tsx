@@ -1,7 +1,8 @@
+import { ImageEditContext } from "@/components/agentchat/MediaPreview";
 import { visibleChatItems } from "@/store/chatHistory";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
+import { useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
 import { PictureLayoutContext } from "@/components/agentchat/MediaPreview";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
@@ -244,6 +245,7 @@ export function DodaiosChatView({ compact = false }: { compact?: boolean } = {})
 function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   const surface = useAgentChat((s) => s.surface);
   const allItems = useAgentChat(visibleChatItems);
+  const chatStore = useAgentChatApi();
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const outbox = useAgentChat((s) => s.outbox);
   const catalog = useAgentChat((s) => s.catalog);
@@ -457,6 +459,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
       data-opening={opening || hydratingLead ? "true" : undefined}
     >
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
+        <ImageEditContext.Provider value={activeSessionId && !opening ? { store: chatStore, sessionId: activeSessionId } : null}>
         <PictureLayoutContext.Provider value="compact">
         <DodaiosMessageActionsProvider value={actionsContext}>
         <div
@@ -505,6 +508,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
         </div>
         </DodaiosMessageActionsProvider>
         </PictureLayoutContext.Provider>
+        </ImageEditContext.Provider>
       </ScrollArea>
 
       <div className="dodaios-chat-column relative px-6 pb-5 pt-2">

@@ -135,7 +135,6 @@ _PIPE_DRAIN_S: Final[float] = 1.5
 _GROK_IDLE_HINT_S: Final[float] = 10.0
 
 
-
 # ---------------------------------------------------------- plain-text shape
 
 
@@ -313,6 +312,14 @@ async def _maybe_run_async_cloud_turn(
 
 async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | None:
     session = handle.session
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if getattr(session, "provider", "") in OLLAMA_IDS and (
+        getattr(session, "computer_id", "") or getattr(session, "speed", "")
+    ):
+        return _Outcome(
+            "error", "Ollama requires a local thread at standard speed.", {}, None, None
+        )
     # The previous turn's CLI may still be shutting down after its answer.
     if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
         return _Outcome("cancelled", None, {}, None, None)
@@ -332,6 +339,9 @@ async def _run_cli_once(
     bridge: Any | None = None,
 ) -> _Outcome:
     session = handle.session
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    ollama = getattr(session, "provider", "") in OLLAMA_IDS
     if blocked := await _preflight_cli_turn(handle, runner):
         return blocked
     cwd = _resolved_cwd(session.cwd or Path.home())
@@ -393,9 +403,11 @@ async def _run_cli_once(
                 or bool(getattr(handle, "gateway_only", False)),
             ),
         ):
-            from dodaios.agent_chat.runner_cli.turn_models import turn_model_ladder
+            from dodaios.agent_chat.runner_cli.turn_models import prepare_turn_model
 
-            model_ladder = await turn_model_ladder(runner, session, placement, handle)
+            root, model_ladder = await prepare_turn_model(
+                runner, session, placement, handle, ollama
+            )
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
@@ -411,7 +423,7 @@ async def _run_cli_once(
             else:
                 if runner == "agy-cli":
                     model_ladder = _agy_model_ladder(session.model)
-                if runner == "custom-cli":
+                if ollama or runner == "custom-cli":
                     # No effort knob: the command line is the user's own.
                     effort = ""
                 elif identity is None and not (session.effort or "").strip():
@@ -472,6 +484,10 @@ async def _run_cli_once(
                     standing.tell_claude_code(plan.argv, handle)
                 await asyncio.to_thread(_carry_thread_conversation, runner, resume, plan.env)
             apply_child_env_drops(session.session_id, plan.env)
+            if root:
+                from dodaios.agent_chat.ollama_coding import bind_plan
+
+                bind_plan(plan, runner, root, session.model)
             if getattr(handle, "tools_disabled", False):
                 from dodaios.agent_chat.native_control import disable_cli_tools
 
@@ -682,6 +698,7 @@ async def _drain_stderr(proc: Any, reads: list[int], stderr_tail: list[str]) -> 
             stderr_tail.append(text)
             del stderr_tail[:-40]
 
+
 def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any]) -> None:
     """Hand the commands Claude Code reports to the thread's "/" picker."""
     if runner not in _CLAUDE_CODE_RUNNERS:
@@ -828,8 +845,13 @@ async def _drive_cli(
     #: The conversation id the session row already holds.
     kept_conversation = [getattr(session, "vendor_session", None)]
     title_tracker = _CliTitleTracker(
-        handle, session, plan, runner,
-        title_prompt=title_prompt, is_identity=is_identity, local=placement is None,
+        handle,
+        session,
+        plan,
+        runner,
+        title_prompt=title_prompt,
+        is_identity=is_identity,
+        local=placement is None,
     )
     title_tracker.start()
     kept_title = title_tracker.kept
@@ -1625,9 +1647,12 @@ async def _drive_cli(
     await _emit_fallback_text(handle, state, plain, plain_id)
 
     if plan.shape == "codex" and vendor_session:
-        if not await _deliver_codex_images(
-            handle, plan.env, vendor_session, started_at, state.delivered_images
-        ) and status == "done":
+        if (
+            not await _deliver_codex_images(
+                handle, plan.env, vendor_session, started_at, state.delivered_images
+            )
+            and status == "done"
+        ):
             status, error_text = "error", "A generated image could not be added to the chat."
 
     signal = getattr(state, "limit", None)

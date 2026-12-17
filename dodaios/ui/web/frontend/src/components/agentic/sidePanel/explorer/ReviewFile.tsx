@@ -67,7 +67,7 @@ function usePreview(row: ReviewRow, refresh: number) {
   return preview;
 }
 
-function useColors(hunks: DiffHunk[] | undefined, path: string) {
+export function useColors(hunks: DiffHunk[] | undefined, path: string) {
   const dark = useThemeValue() === "dark";
   const [reading, setReading] = useState<{ source: DiffHunk[]; tokens: { content: string; color?: string }[][] }>();
   useEffect(() => {

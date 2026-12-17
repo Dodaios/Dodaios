@@ -185,7 +185,11 @@ with its own measurement.
 24. **First-screen JavaScript.** The window is served over HTTP/1.1, six
     requests at a time, and a start loads about 190 JS files in a dynamic
     import waterfall. Bundle what every start needs into a few preloaded
-    chunks; keep heavy, rarely used views lazy.
+    chunks; keep heavy, rarely used views lazy. Done: `START_GROUPS` in
+    `vite.config.ts` puts the lazy parts every start renders into three
+    files by use (chat, shell, idle warm-up). A cold start asks for 15 JS
+    files instead of 133, and the start's API calls wait 181 ms instead of
+    445 ms for a connection (p90, median of five starts each).
 25. **Chat store growth.** The chat store is 973 MB; tool results are 683 MB
     of it, and 1,638 outputs over 64 KB hold 369 MB. Store large outputs as
     compressed files referenced from the row, read them back transparently,

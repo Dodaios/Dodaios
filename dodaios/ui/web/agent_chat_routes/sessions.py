@@ -15,7 +15,6 @@ from fastapi import (
 from dodaios.agent_chat.permissions import (
     is_permission_mode,
     ladder_key,
-    normalize_permission,
     permission_modes,
 )
 from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
@@ -359,7 +358,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             effort=body.effort,
             speed=body.speed,
             cwd=cwd,
-            permission_mode=normalize_permission(ladder, body.permission_mode),
+            permission_mode=body.permission_mode or "",
             build_mode=body.build_mode,
             title=body.title,
             surface=body.surface,

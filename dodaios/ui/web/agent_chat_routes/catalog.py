@@ -21,6 +21,7 @@ from dodaios.agent_chat.permissions import (
     default_permission,
     ladder_key,
     permission_modes,
+    safest_mode,
 )
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
@@ -70,9 +71,7 @@ def _catalog_rows_cached(
     from dodaios.core.config import secret_generation
 
     prefs = agent_provider_prefs.load()
-    live_sig = tuple(
-        (k, tuple(m.get("id", "") for m in v)) for k, v in sorted(live_models.items())
-    )
+    live_sig = tuple((k, tuple(m.get("id", "") for m in v)) for k, v in sorted(live_models.items()))
     cache_key = (
         surface,
         secret_generation(),
@@ -228,6 +227,29 @@ def _enrich_model_defaults(
     return enriched
 
 
+def _apply_coding_harness(
+    d: dict[str, Any], surface: str, row: Any, runner: str, ladder: str, prefs: Any
+) -> None:
+    from dodaios.agent_chat.catalog import OLLAMA_IDS
+
+    if surface == "agent" and row.id in OLLAMA_IDS:
+        d.update(
+            harness="Dodaios" if runner == "api" else row.label,
+            model_source_id="ollama",
+            harness_agent=row.harness_agent,
+            default_harness=row.default_harness,
+            models_source="curated",
+            curated_models=[],
+            label="Ollama",
+            default_permission_mode=safest_mode(ladder),
+            speed_picker=False,
+            cloud=None,
+            hidden_models=list(prefs.hidden("ollama")),
+            effort_levels=d["effort_levels"] if runner == "api" else [],
+            default_effort="",
+        )
+
+
 def _catalog_rows(
     surface: str, live_models: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -237,10 +259,13 @@ def _catalog_rows(
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
     prefs = agent_provider_prefs.load()
+    from dodaios.agent_chat.catalog import OLLAMA_SEATS
+
     agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
-    for row in rows_for(surface):
+    seats = OLLAMA_SEATS if surface == "agent" else ()
+    for row in (*rows_for(surface), *seats):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
         from dodaios.agent_chat.speed_access import PLATFORMS
@@ -302,11 +327,35 @@ def _catalog_rows(
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
+        _apply_coding_harness(d, surface, row, runner, ladder, prefs)
         rows.append(d)
     return rows
 
 
 # ----------------------------------------------------------- typeahead
+
+
+@router.get("/coding-models/ollama", openapi_extra={"x-jarvis-readonly": True})
+async def get_ollama_coding_models() -> list[dict[str, Any]]:
+
+    from dodaios.agent_chat.ollama_coding import available, coding_root
+    from dodaios.brain.ollama_inventory import OllamaServerError, coding_models
+
+    try:
+        models = await coding_models(coding_root())
+    except OllamaServerError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return [
+        dict(
+            id=m.name,
+            label=m.name,
+            cloud=m.cloud,
+            tools=available(m),
+            vision="vision" in m.capabilities,
+            thinking="thinking" in m.capabilities,
+        )
+        for m in models
+    ]
 
 
 @router.get("/tools", openapi_extra={"x-jarvis-readonly": True})
@@ -576,9 +625,7 @@ async def _sweep_after_start(cfg: Any, surface: str, seed_dir: Path) -> None:
 
     rows = await _sweep_provider_health(cfg, surface)
     _r._health_cache[surface] = (time.monotonic(), (ledger_version(), secret_generation()), rows)
-    await asyncio.to_thread(
-        health_seed.save, seed_dir, surface, [row.model_dump() for row in rows]
-    )
+    await asyncio.to_thread(health_seed.save, seed_dir, surface, [row.model_dump() for row in rows])
 
 
 @router.get("/provider-health")

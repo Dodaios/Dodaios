@@ -30,6 +30,7 @@ export interface CuratedModel {
    */
   speeds?: ModelSpeed[];
   /** Catalog capabilities; absent/null means unknown, not unsupported. */
+  cloud?: boolean;
   tools?: boolean | null;
   vision?: boolean | null;
 }

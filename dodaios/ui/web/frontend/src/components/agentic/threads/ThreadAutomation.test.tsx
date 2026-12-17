@@ -11,40 +11,87 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("reads the current checkout on demand and opens the selected commit", async () => {
+it("reads only the active thread and opens the selected commit", async () => {
   const id = "abcd1234";
   const commit = { id, parents: [], author: "A", email: "", date: 1, refs: [], subject: "Fix tests" };
-  const count = vi.spyOn(scmApi, "commitCount").mockResolvedValue({ count: 4321 });
-  const graph = vi.spyOn(scmApi, "graph").mockResolvedValue({
-    commits: [commit], more: false, head: id, incoming: [], outgoing: [], upstream: "",
+  const read = vi.spyOn(scmApi, "threadCommits").mockResolvedValue([commit]);
+  const graph = vi.spyOn(scmApi, "graph");
+  const count = vi.spyOn(scmApi, "commitCount");
+  const patch = vi.spyOn(scmApi, "commitFile").mockResolvedValue({
+    path: "test.py", original_path: "test.py", before: "old line\n", after: "new line\n", binary: false,
   });
   const details = vi.spyOn(scmApi, "commit").mockResolvedValue({
     ...commit, committer: "A", committer_date: 1, message: "Fix tests", stat: "",
     files: [{ path: "test.py", original: "", letter: "M" }],
   });
-  render(<ThreadCommits folder="/checkout" visible row="" revision={1} />);
-  expect(await screen.findByText("4,321")).toBeTruthy();
-  expect(count).toHaveBeenCalledWith(folderViewId("/checkout"), expect.any(AbortSignal));
+  render(<ThreadCommits sessionId="alpha" folder="/checkout" visible row="" revision={1} />);
+  expect(await screen.findByText("1")).toBeTruthy();
+  expect(read).toHaveBeenCalledWith("alpha", expect.any(AbortSignal));
   expect(graph).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByTestId("overview-commits"));
   fireEvent.click(await screen.findByText("Fix tests"));
-  expect(graph).toHaveBeenCalledWith(folderViewId("/checkout"), "current", 0, 5, expect.anything());
-  expect(await screen.findByText("test.py")).toBeTruthy();
+  expect(graph).not.toHaveBeenCalled();
+  expect(count).not.toHaveBeenCalled();
+  expect(await screen.findByText("old line")).toBeTruthy();
+  expect(screen.getByText("new line")).toBeTruthy();
+  expect(patch).toHaveBeenCalledWith(folderViewId("/checkout"), id, "test.py", "");
+  fireEvent.change(screen.getByPlaceholderText("Filter changed files"), { target: { value: "absent" } });
+  expect(screen.getByText("No matching files")).toBeTruthy();
+  expect(screen.queryByText("old line")).toBeNull();
   expect(details).toHaveBeenCalledWith(folderViewId("/checkout"), id);
 });
 
+it("shows additions and deletions through nested folders and preserves color on selection", async () => {
+  const commit = { id: "abcdef12", parents: [], author: "A", email: "", date: 1, refs: [], subject: "Move files" };
+  vi.spyOn(scmApi, "threadCommits").mockResolvedValue([commit]);
+  vi.spyOn(scmApi, "commit").mockResolvedValue({
+    ...commit, committer: "A", committer_date: 1, message: commit.subject, stat: "",
+    files: [
+      { path: "src/old/obsolete.py", original: "", letter: "D" },
+      { path: "src/new/start.py", original: "", letter: "A" },
+      { path: "src/new/edit.py", original: "", letter: "M" },
+    ],
+  });
+  vi.spyOn(scmApi, "commitFile").mockResolvedValue({
+    path: "", original_path: "", before: "", after: "", binary: true,
+  });
+  render(<ThreadCommits sessionId="alpha" folder="/checkout" visible row="" revision={1} />);
+  fireEvent.click(await screen.findByTestId("overview-commits"));
+  fireEvent.click(await screen.findByText("Move files"));
+  const mixed = (await screen.findByText("src")).closest("summary")!;
+  expect(mixed.querySelector(".text-success")?.textContent).toBe("+");
+  expect(mixed.querySelector(".text-destructive")?.textContent).toBe("−");
+  expect(screen.getByText("old").closest("summary")?.className).toContain("text-destructive");
+  expect(screen.getByText("new").closest("summary")?.className).toContain("text-success");
+  for (const name of ["start.py", "edit.py"]) {
+    expect(screen.getByText(name).closest("button")?.className).toContain("text-success");
+  }
+  const deleted = screen.getByText("obsolete.py").closest("button")!;
+  const scroll = vi.fn();
+  screen.getByText("src/old/obsolete.py").closest("article")!.scrollIntoView = scroll;
+  fireEvent.click(deleted);
+  expect(scroll).toHaveBeenCalled();
+  expect(deleted.getAttribute("aria-current")).toBe("true");
+  expect(deleted.className).toContain("text-destructive");
+});
+
 it("refreshes the collapsed count and distinguishes an empty history from a missing one", async () => {
-  const count = vi.spyOn(scmApi, "commitCount").mockResolvedValueOnce({ count: 0 })
-    .mockResolvedValueOnce({ count: 12 }).mockRejectedValue(new Error("not a repository"));
-  const view = (revision: number, visible = true) => <ThreadCommits folder="/checkout" visible={visible} row="" revision={revision} />;
+  const count = vi.spyOn(scmApi, "threadCommits").mockResolvedValueOnce([])
+    .mockResolvedValueOnce(Array.from({ length: 12 }, (_, i) => ({
+      id: String(i), parents: [], author: "A", email: "", date: 1, refs: [], subject: "Step " + i,
+    }))).mockRejectedValue(new Error("not a repository"));
+  const view = (revision: number, visible = true) => <ThreadCommits sessionId="alpha" folder="/checkout" visible={visible} row="" revision={revision} />;
   const { rerender } = render(view(1, false));
   expect(count).not.toHaveBeenCalled();
   rerender(view(1));
   expect(await screen.findByText("0")).toBeTruthy();
   rerender(view(2));
   expect(await screen.findByText("12")).toBeTruthy();
+  fireEvent.click(screen.getByTestId("overview-commits"));
+  expect(screen.getByText("Step 5")).toBeTruthy();
+  expect(screen.getByText("Step 11")).toBeTruthy();
   fireEvent.focus(window);
-  await waitFor(() => expect(screen.queryByText("12")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Step 5")).toBeNull());
   expect(screen.queryByText("0")).toBeNull();
 });
 

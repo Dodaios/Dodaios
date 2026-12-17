@@ -4,7 +4,7 @@ import { Brain, Check, ChevronRight, CircleAlert, CircleDashed, FilePenLine, Fil
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/i18n";
-import { openExternalUrl } from "@/lib/openExternal";
+import { openLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { PetStageContext } from "@/components/pets/petStage";
 import { PetMark } from "@/components/pets/PetMark";
 import type { PetState } from "@/lib/petStates";
@@ -369,7 +369,7 @@ function ReceiptLine({ receipt }: { receipt: ToolReceipt }) {
     <p className="[overflow-wrap:anywhere]">
       {receipt.state === "none" ? t("work_trace.receipt_none") : receipt.summary}
       {link ? <>{" "}<a href={link} className="text-primary underline"
-        onClick={(event) => { event.preventDefault(); void openExternalUrl(link); }}>{link}</a></> : null}
+        onClick={(event) => { event.preventDefault(); void openLink(link); }}>{link}</a></> : null}
     </p>
   </div>;
 }

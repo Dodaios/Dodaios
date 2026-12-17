@@ -19,7 +19,7 @@ import type { FolioOverview } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { useIdeBrowserLinkStore, useLinkChoiceStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { folioKeys } from "@/hooks/useFolio";
 import { firstVisitOverview, localDiff, readingOverview, workingOverview } from "@/views/folio/testFixtures";
 
@@ -114,6 +114,8 @@ beforeEach(() => {
   calls = [];
   failing = {};
   useEventStore.setState({ activeSection: "folio", toasts: [], assistantName: "Nova" });
+  // The person chose to open links in the app; the choice itself is tested with its dialog.
+  useLinkChoiceStore.setState({ preference: "app", asking: null });
   vi.stubGlobal("fetch", backend());
 });
 
