@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+
+from .provider_failover_config import ProviderFailoverConfigMixin
 
 
-class CodingThreadConfig(BaseModel):
+class CodingThreadConfig(ProviderFailoverConfigMixin):
     """Coding thread settings, part of ``AgenticIdeConfig``."""
 
     model_fallback: bool = Field(

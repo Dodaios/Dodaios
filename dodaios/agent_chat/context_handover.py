@@ -129,6 +129,16 @@ _SAFE_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 _ASK_FENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"```[ \t]*jarvis-ask[ \t]*\r?\n.*?\r?\n?```", re.DOTALL
 )
+_HANDOVER_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"<context_handover>.*?</context_handover>\s*", re.DOTALL
+)
+
+
+def _strip_handover_blocks(text: str) -> str:
+    """Remove any prior ``<context_handover>`` wrappers so multi-hop switches never nest."""
+    if HANDOVER_OPEN not in text:
+        return text
+    return _HANDOVER_BLOCK_RE.sub("", text).strip()
 
 
 def token_cap() -> int:
@@ -517,7 +527,7 @@ class _TurnAccumulator:
         return self._current
 
     def _on_user_message(self, payload: dict[str, Any]) -> None:
-        text = shown_text(payload).strip()
+        text = _strip_handover_blocks(shown_text(payload).strip())
         if payload.get("steered") and self._current is not None:
             if text:
                 self._current.steered.append(text)

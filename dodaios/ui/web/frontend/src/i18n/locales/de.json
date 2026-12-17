@@ -8793,7 +8793,14 @@
         "event_limit": "{time} · {tool}: {from} hat das Limit erreicht, weiter auf {to}",
         "event_threshold": "{time} · {tool}: {from} fast aufgebraucht, umgezogen auf {to}",
         "event_no_seat": "{time} · {tool}: {from} ist aufgebraucht, und kein anderes Abo hat noch Budget",
-        "event_refilled": "{time} · {tool}: {from} wieder aufgefüllt, unterbrochene Arbeit läuft weiter"
+        "event_refilled": "{time} · {tool}: {from} wieder aufgefüllt, unterbrochene Arbeit läuft weiter",
+        "provider_failover": "Provider wechseln bei Limit",
+        "provider_failover_tip": "Erreicht ein Coding-Thread den Reserve-Schwellenwert oder das Nutzungslimit eines Providers, wird der Kontext automatisch an einen anderen angemeldeten Abo-Provider übergeben.",
+        "provider_threshold": "Reserve-Schwellenwert für {provider}",
+        "return_policy": "Nach Quota-Reset",
+        "return_stay": "Auf Fallback bleiben",
+        "return_on_reset": "Zurück zum Original",
+        "provider_event": "{time} · Übergeben {from} → {to}"
       }
     },
     "git": {

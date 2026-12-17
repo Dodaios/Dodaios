@@ -412,3 +412,78 @@ export function updateAccountConnectors(enabled: boolean): Promise<{ enabled: bo
     body: JSON.stringify({ enabled }),
   });
 }
+
+export interface ProviderFailoverPlatform {
+  platform: AccountPlatform;
+  runner: string;
+  display_name: string;
+  connected_subscription: boolean;
+  spent_percent: number | null;
+  weekly_percent: number | null;
+  threshold: number;
+  weekly_threshold: number | null;
+  exhausted_until: number | null;
+  available: boolean;
+}
+
+export interface ProviderFailoverPreview {
+  from_platform: AccountPlatform;
+  from_label: string;
+  next_platform: AccountPlatform | null;
+  next_label: string | null;
+  next_model: string;
+  next_spent_percent: number | null;
+}
+
+export interface ProviderFailoverEvent {
+  at: number;
+  session_id: string;
+  from_platform: string;
+  to_platform: string;
+  from_runner: string;
+  to_runner: string;
+  from_model: string;
+  to_model: string;
+  reason: string;
+  carried_messages: number;
+  checkpoint_ref: string;
+  resets_at: number | null;
+}
+
+export interface ProviderFailoverState {
+  enabled: boolean;
+  order: AccountPlatform[];
+  thresholds: Record<string, number>;
+  weekly_thresholds: Record<string, number>;
+  return_policy: "stay" | "return_on_reset";
+  wait_if_reset_under_s: number;
+  platforms: ProviderFailoverPlatform[];
+  preview: ProviderFailoverPreview[];
+  events: ProviderFailoverEvent[];
+}
+
+export interface ProviderFailoverUpdate {
+  enabled?: boolean;
+  order?: AccountPlatform[];
+  thresholds?: Record<string, number>;
+  weekly_thresholds?: Record<string, number>;
+  return_policy?: "stay" | "return_on_reset";
+  wait_if_reset_under_s?: number;
+}
+
+export async function fetchProviderFailover(): Promise<ProviderFailoverState | null> {
+  const res = await fetch("/api/agentic-ide/accounts/provider-failover", { cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await detail(res));
+  return (await res.json()) as ProviderFailoverState;
+}
+
+export function updateProviderFailover(
+  change: ProviderFailoverUpdate,
+): Promise<ProviderFailoverState> {
+  return send<ProviderFailoverState>("/api/agentic-ide/accounts/provider-failover", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+}

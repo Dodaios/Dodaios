@@ -8793,7 +8793,14 @@
         "event_limit": "{time} · {tool}: {from} llegó a su límite, el trabajo siguió en {to}",
         "event_threshold": "{time} · {tool}: {from} casi agotada, el trabajo pasó a {to}",
         "event_no_seat": "{time} · {tool}: {from} está agotada y ninguna otra suscripción tiene presupuesto",
-        "event_refilled": "{time} · {tool}: {from} se ha recargado, el trabajo interrumpido continúa"
+        "event_refilled": "{time} · {tool}: {from} se ha recargado, el trabajo interrumpido continúa",
+        "provider_failover": "Cambiar de proveedor al límite",
+        "provider_failover_tip": "Cuando un hilo de código alcanza el umbral de reserva o el límite de uso de un proveedor, transfiere el contexto automáticamente a otro proveedor con suscripción activa.",
+        "provider_threshold": "Umbral de reserva para {provider}",
+        "return_policy": "Tras restablecer cuota",
+        "return_stay": "Quedarse en respaldo",
+        "return_on_reset": "Volver al original",
+        "provider_event": "{time} · Transferido {from} → {to}"
       }
     },
     "git": {

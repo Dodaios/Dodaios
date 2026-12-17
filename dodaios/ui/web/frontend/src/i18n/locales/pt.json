@@ -8793,7 +8793,14 @@
         "event_limit": "{time} · {tool}: {from} atingiu o limite, o trabalho continuou em {to}",
         "event_threshold": "{time} · {tool}: {from} quase esgotada, o trabalho passou para {to}",
         "event_no_seat": "{time} · {tool}: {from} está esgotada e nenhuma outra subscrição tem orçamento restante",
-        "event_refilled": "{time} · {tool}: {from} foi reposta, o trabalho interrompido continuou"
+        "event_refilled": "{time} · {tool}: {from} foi reposta, o trabalho interrompido continuou",
+        "provider_failover": "Trocar provedor no limite",
+        "provider_failover_tip": "Quando uma thread de código atinge o limite de reserva ou de uso de um provedor, transfere o contexto automaticamente para outro provedor de assinatura conectado.",
+        "provider_threshold": "Limite de reserva para {provider}",
+        "return_policy": "Após reiniciar cota",
+        "return_stay": "Manter no fallback",
+        "return_on_reset": "Voltar ao original",
+        "provider_event": "{time} · Transferido {from} → {to}"
       }
     },
     "git": {

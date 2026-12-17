@@ -23,7 +23,7 @@ export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timelin
   }
   return {
     ...base,
-    ...(notice.kind === "context_handover" ? { context: undefined } : {}),
+    ...(notice.kind === "context_handover" || notice.kind === "provider_failover" ? { context: undefined } : {}),
     items: [...base.items, notice],
   };
 }

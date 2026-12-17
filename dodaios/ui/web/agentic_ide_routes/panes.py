@@ -22,6 +22,7 @@ from dodaios.ui.web.agentic_ide_routes.models import (
     ModeRequest,
     MoveTerminalRequest,
     PlaceRequest,
+    ProviderFailoverRequest,
     RefoldRequest,
     RenameTerminalRequest,
     SurfaceContextRequest,
@@ -349,6 +350,47 @@ async def set_model_fallback(req: ModelFallbackRequest) -> dict:
 
     await asyncio.to_thread(config_writer.set_agentic_ide_flag, "model_fallback", req.enabled)
     return await asyncio.to_thread(_r._model_fallback_status)
+
+
+def _provider_failover_status() -> dict:
+    from dodaios.agent_chat import provider_failover
+
+    return {"ok": True, **provider_failover.status()}
+
+
+@router.get(
+    "/accounts/provider-failover",
+    summary="Automatic cross-provider failover for coding threads",
+)
+async def get_provider_failover() -> dict:
+    """Per-provider thresholds, routing preview, and recent cross-provider failovers."""
+    return await asyncio.to_thread(_r._provider_failover_status)
+
+
+@router.put(
+    "/accounts/provider-failover",
+    summary="Update automatic cross-provider failover settings",
+)
+async def set_provider_failover(req: ProviderFailoverRequest) -> dict:
+    """Persist ``[agentic_ide] provider_failover*`` settings and return updated state."""
+    from dodaios.core import provider_failover_config
+
+    if req.return_policy is not None and req.return_policy not in {"stay", "return_on_reset"}:
+        raise _r.HTTPException(
+            status_code=422,
+            detail="return_policy must be 'stay' or 'return_on_reset'.",
+        )
+    await asyncio.to_thread(
+        lambda: provider_failover_config.set_agentic_ide_provider_failover(
+            enabled=req.enabled,
+            order=req.order,
+            thresholds=req.thresholds,
+            weekly_thresholds=req.weekly_thresholds,
+            return_policy=req.return_policy,
+            wait_if_reset_under_s=req.wait_if_reset_under_s,
+        )
+    )
+    return await asyncio.to_thread(_r._provider_failover_status)
 
 
 @router.post(

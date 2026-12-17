@@ -357,6 +357,39 @@ class ModelFallbackRequest(BaseModel):
     )
 
 
+class ProviderFailoverRequest(BaseModel):
+    """Cross-provider automatic failover settings for Agentic IDE coding threads."""
+
+    enabled: bool | None = Field(
+        default=None,
+        description=(
+            "Automatically switch between signed-in subscription providers via context handover."
+        ),
+    )
+    order: list[str] | None = Field(
+        default=None,
+        description="Preferred failover order of platforms or runners.",
+    )
+    thresholds: dict[str, float] | None = Field(
+        default=None,
+        description="Per-platform usage thresholds in percent (50-100).",
+    )
+    weekly_thresholds: dict[str, float] | None = Field(
+        default=None,
+        description="Optional per-platform 7-day weekly usage thresholds in percent (50-100).",
+    )
+    return_policy: str | None = Field(
+        default=None,
+        description="Either 'stay' or 'return_on_reset'.",
+    )
+    wait_if_reset_under_s: int | None = Field(
+        default=None,
+        ge=0,
+        le=1800,
+        description="Wait natively if quota resets within this many seconds (0 disables).",
+    )
+
+
 class AutoSwitchRequest(BaseModel):
     """When running work moves off a subscription that is running out."""
 

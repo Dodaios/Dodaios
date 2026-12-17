@@ -541,7 +541,9 @@
       "unconfirmed": "Il servizio cloud non ha confermato la consegna. Controlla il compito nel portale del provider prima di reinviare il messaggio.",
       "stopped_waiting": "Dodaios ha smesso di aspettare. Il compito può continuare nel cloud.",
       "check_progress": "Il risultato è ancora non disponibile. Apri il compito cloud o aggiorna il suo stato.",
-      "failed": "Il turno cloud è fallito."
+      "failed": "Il turno cloud è fallito.",
+      "codex_default_model": "Codex Cloud ha eseguito questo turno con il proprio modello predefinito, non {model}: solo la sua connessione live accetta un modello, e quella connessione non era disponibile.",
+      "codex_default_model_reason": "Codex Cloud ha eseguito questo turno con il proprio modello predefinito, non {model}: la sua connessione live è stata rifiutata ({reason})."
     },
     "capability": {
       "refusal_hints": {

@@ -8793,7 +8793,14 @@
         "event_limit": "{time} · {tool}：{from} 已达上限，工作在 {to} 上继续",
         "event_threshold": "{time} · {tool}：{from} 即将用完，工作已迁移到 {to}",
         "event_no_seat": "{time} · {tool}：{from} 已用完，且没有其他订阅仍有额度",
-        "event_refilled": "{time} · {tool}：{from} 额度已恢复，中断的工作已继续"
+        "event_refilled": "{time} · {tool}：{from} 额度已恢复，中断的工作已继续",
+        "provider_failover": "达到限额时切换提供商",
+        "provider_failover_tip": "当编码线程达到提供商的保留阈值或用量限额时，自动通过上下文交接切换到另一个已登录的订阅提供商。",
+        "provider_threshold": "{provider} 的保留阈值",
+        "return_policy": "配额重置后",
+        "return_stay": "留在备用提供商",
+        "return_on_reset": "切回原提供商",
+        "provider_event": "{time} · 已交接 {from} → {to}"
       }
     },
     "git": {

@@ -2880,7 +2880,7 @@ def _patch_table(
     path: Path,
     table: str,
     key: str,
-    value: str | bool | int | float | list[str],
+    value: str | bool | int | float | list[str] | dict[str, float],
     *,
     extra: dict[str, str | bool | int | float | list[str]] | None = None,
 ) -> None:

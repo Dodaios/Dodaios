@@ -332,7 +332,12 @@ def _on_model(handle: TurnHandle, model: str) -> TurnHandle:
     except TypeError:  # not a session record (a test double): a copy with the field set
         moved = copy.copy(session)
         moved.model = model
-    return _rc.replace(handle, session=moved)
+    try:
+        return _rc.replace(handle, session=moved)
+    except TypeError:  # lightweight test double
+        copied = copy.copy(handle)
+        copied.session = moved
+        return copied
 
 
 async def _switch_thread_model(handle: TurnHandle, model: str) -> TurnHandle:
@@ -474,6 +479,334 @@ async def _continue_on_fallback_model(
         make_event("notice", {**mf.exhausted_notice(spent), "turn_id": handle.turn_id})
     )
     return _rc.replace(outcome, error=mf.exhausted_error(spent), tool_error=False), original
+
+
+async def _wait_for_reset(handle: TurnHandle, seconds: float) -> bool:
+    """Sleep up to *seconds* while returning ``False`` immediately on user cancel."""
+    if seconds <= 0:
+        return not handle.cancel.is_set()
+    try:
+        await asyncio.wait_for(handle.cancel.wait(), timeout=seconds)
+        return False
+    except TimeoutError:  # timeout elapsed without user cancel; ready to retry
+        return not handle.cancel.is_set()
+
+
+def _on_provider(
+    handle: TurnHandle,
+    *,
+    provider: str,
+    model: str,
+    runtime: str = "",
+    permission_mode: str | None = None,
+    build_mode: str | None = None,
+    pending_handover: str = "",
+) -> TurnHandle:
+    """Return a copy of *handle* whose session reflects a cross-provider switch."""
+    session = handle.session
+    updates: dict[str, Any] = {
+        "provider": provider,
+        "model": model,
+        "runtime": runtime,
+        "vendor_session": "",
+        "account_id": "",
+        "pending_handover": pending_handover,
+    }
+    if permission_mode is not None:
+        updates["permission_mode"] = permission_mode
+    if build_mode is not None:
+        updates["build_mode"] = build_mode
+    try:
+        moved = _rc.replace(session, **updates)
+    except TypeError:  # lightweight test double
+        moved = copy.copy(session)
+        for key, value in updates.items():
+            if hasattr(moved, key):
+                setattr(moved, key, value)
+    try:
+        return _rc.replace(handle, session=moved)
+    except TypeError:  # lightweight test double
+        copied = copy.copy(handle)
+        copied.session = moved
+        return copied
+
+
+async def _apply_provider_failover(
+    handle: TurnHandle,
+    decision: Any,
+    *,
+    checkpoint_ref: str = "",
+) -> tuple[TurnHandle, str, str]:
+    """Persist a cross-provider switch in place and emit timeline notices."""
+    from dodaios.agent_chat import mid_thread_switch
+    from dodaios.agent_chat import provider_failover as pf
+    from dodaios.agent_chat.catalog import PROVIDER_ROWS
+
+    session = handle.session
+    session_id = str(getattr(session, "session_id", "") or "")
+    store = getattr(handle.control_service, "store", None)
+    carried = 0
+    pending_handover = ""
+
+    if store is not None and callable(getattr(store, "get_session", None)):
+        try:
+            switched = await asyncio.to_thread(
+                mid_thread_switch.switch_session_runner_internal,
+                store,
+                session_id,
+                runner=decision.to_runner,
+                model=decision.to_model,
+                reason=decision.reason,
+                publish_event=None,
+            )
+            carried = switched.carried_messages
+            pending_handover = switched.pending_handover
+            moved = _on_provider(
+                handle,
+                provider=switched.to_provider,
+                model=switched.to_model,
+                runtime=str(getattr(switched.session, "runtime", "") or ""),
+                permission_mode=str(getattr(switched.session, "permission_mode", "") or ""),
+                build_mode=str(getattr(switched.session, "build_mode", "") or ""),
+                pending_handover=pending_handover,
+            )
+        except (OSError, ValueError, RuntimeError, LookupError) as exc:
+            log.warning("agent chat %s: mid-thread store switch failed (%s)", handle.turn_id, exc)
+            row = next((r for r in PROVIDER_ROWS if r.runner == decision.to_runner), None)
+            to_provider = row.id if row is not None else decision.to_platform
+            moved = _on_provider(
+                handle,
+                provider=to_provider,
+                model=decision.to_model,
+            )
+    else:
+        row = next((r for r in PROVIDER_ROWS if r.runner == decision.to_runner), None)
+        to_provider = row.id if row is not None else decision.to_platform
+        moved = _on_provider(
+            handle,
+            provider=to_provider,
+            model=decision.to_model,
+        )
+
+    await handle.emit(
+        make_event(
+            "session_updated",
+            {
+                "provider": moved.session.provider,
+                "model": moved.session.model,
+                "runtime": getattr(moved.session, "runtime", ""),
+                "vendor_session": "",
+            },
+        )
+    )
+    notice = pf.failover_notice(
+        decision,
+        carried_messages=carried,
+        checkpoint_ref=checkpoint_ref,
+    )
+    await handle.emit(make_event("notice", {**notice, "turn_id": handle.turn_id}))
+
+    if decision.reason == "return_on_reset":
+        pf.clear_home_runner(session_id)
+    else:
+        pf.record_home_runner(session_id, decision.from_runner)
+
+    pf.record_event(
+        pf.FailoverEvent(
+            at=time.time(),
+            session_id=session_id,
+            from_platform=decision.from_platform,
+            to_platform=decision.to_platform,
+            from_runner=decision.from_runner,
+            to_runner=decision.to_runner,
+            from_model=str(getattr(session, "model", "") or ""),
+            to_model=moved.session.model,
+            reason=decision.reason,
+            carried_messages=carried,
+            checkpoint_ref=checkpoint_ref,
+            resets_at=decision.resets_at,
+        )
+    )
+    return moved, decision.to_runner, pending_handover
+
+
+async def _preemptive_provider_failover(
+    handle: TurnHandle,
+    runner: str,
+    resume: str | None,
+) -> tuple[TurnHandle, str, str | None]:
+    """Before starting a turn, switch provider if reserve threshold or return-home applies."""
+    from dodaios.agent_chat import provider_failover as pf
+
+    decision = await asyncio.to_thread(
+        pf.check_preemptive_switch,
+        handle.session,
+        current_runner=runner,
+    )
+    if decision is None or decision.action != "switch":
+        return handle, runner, resume
+    log.info(
+        "agent chat %s: preemptive provider failover (%s) %s -> %s (%s)",
+        handle.turn_id,
+        decision.reason,
+        decision.from_runner,
+        decision.to_runner,
+        decision.to_model or "default",
+    )
+    moved, next_runner, _pending = await _apply_provider_failover(handle, decision)
+    return moved, next_runner, None
+
+
+async def _continue_on_fallback_provider(
+    handle: TurnHandle,
+    outcome: _Outcome,
+    runner: str,
+    *,
+    started_work: Callable[[], bool],
+    run_on_runner: Callable[[TurnHandle, str, str, str | None], Awaitable[_Outcome]],
+    raw_prompt: str,
+    resume: str | None,
+) -> tuple[_Outcome, TurnHandle, str]:
+    """Recover a coding turn across providers via context handover when limits hit."""
+    from dodaios.agent_chat import model_fallback as mf
+    from dodaios.agent_chat import provider_failover as pf
+
+    visited: set[str] = {runner}
+    current_handle = handle
+    current_runner = runner
+    current_resume = resume
+
+    while outcome.status == "error" and not current_handle.cancel.is_set():
+        decision = await asyncio.to_thread(
+            pf.choose_reactive_target,
+            current_handle.session,
+            current_runner=current_runner,
+            error=None if outcome.tool_error else outcome.error,
+            signal=outcome.limit,
+            visited_runners=visited,
+        )
+        if decision is None:
+            break
+        if decision.action == "wait":
+            log.info(
+                "agent chat %s: %s resets in %.0fs; waiting briefly to resume natively",
+                current_handle.turn_id,
+                decision.from_runner,
+                decision.wait_seconds,
+            )
+            await current_handle.emit(
+                make_event(
+                    "notice",
+                    {**pf.waiting_notice(decision), "turn_id": current_handle.turn_id},
+                )
+            )
+            ok = await _wait_for_reset(current_handle, decision.wait_seconds)
+            if not ok:
+                break
+            prompt = (
+                "Continue where you stopped. The usage limit has reset; "
+                "do not repeat completed work."
+                if started_work() and current_resume
+                else raw_prompt
+            )
+            again = await run_on_runner(current_handle, prompt, current_runner, current_resume)
+            outcome = _merge_cli_outcome(outcome, again)
+            current_resume = again.vendor_session or current_resume
+            if outcome.status != "error":
+                break
+            # After waiting once, fall through to switch on next loop iteration if still limited.
+            visited.add(current_runner)
+            continue
+
+        visited.add(decision.to_runner)
+        checkpoint_ref = await asyncio.to_thread(
+            pf.capture_git_checkpoint,
+            getattr(current_handle.session, "cwd", ""),
+            str(getattr(current_handle.session, "session_id", "") or ""),
+        )
+        moved, next_runner, pending_handover = await _apply_provider_failover(
+            current_handle, decision, checkpoint_ref=checkpoint_ref
+        )
+        base_prompt = (
+            pf.FAILOVER_CONTINUE_PROMPT.format(
+                from_provider=pf.display_name_for(decision.from_platform),
+                to_provider=pf.display_name_for(decision.to_platform),
+                to_model=mf.model_label(decision.to_model) if decision.to_model else next_runner,
+            )
+            if started_work()
+            else raw_prompt
+        )
+        if pending_handover:
+            prompt_body = (
+                f"{pending_handover}\n\n{base_prompt}" if base_prompt else pending_handover
+            )
+        else:
+            prompt_body = await _prepare_handover_prompt(
+                moved,
+                base_prompt,
+                next_runner,
+                resume=None,
+                identity=False,
+                reason="provider_failover",
+            )
+        framed = _frame_coding_prompt(prompt_body, next_runner, moved, new_conversation=True)
+        # Clear account override so the new provider uses its own active subscription seat.
+        acct_tok = ACCOUNT_OVERRIDE.set("")
+        try:
+            again = await run_on_runner(moved, framed, next_runner, None)
+        finally:
+            ACCOUNT_OVERRIDE.reset(acct_tok)
+        outcome = _merge_cli_outcome(outcome, again)
+        current_handle = moved
+        current_runner = next_runner
+        current_resume = again.vendor_session
+        if outcome.status != "error":
+            break
+
+    return outcome, current_handle, current_runner
+
+
+async def _failover_before_turn(
+    handle: TurnHandle, runner: str, resume: str | None, *, identity: bool
+) -> tuple[TurnHandle, str, str | None]:
+    """Clear a finished stop mark and apply a preemptive cross-provider switch."""
+    from dodaios.agent_chat import provider_failover as pf
+
+    if not handle.continuation:
+        pf.clear_user_stopped(handle.session.session_id)
+    if identity or handle.cancel.is_set():
+        return handle, runner, resume
+    return await _preemptive_provider_failover(handle, runner, resume)
+
+
+async def _failover_after_error(
+    handle: TurnHandle,
+    outcome: _Outcome,
+    runner: str,
+    *,
+    identity: bool,
+    **recover: Any,
+) -> tuple[_Outcome, TurnHandle, str]:
+    """Continue an errored coding turn on another provider when failover allows."""
+    if outcome.status != "error" or identity or handle.cancel.is_set():
+        return outcome, handle, runner
+    return await _continue_on_fallback_provider(handle, outcome, runner, **recover)
+
+
+def _note_user_stop(handle: TurnHandle) -> None:
+    """Remember that the person stopped this turn so failover never revives it."""
+    from dodaios.agent_chat import provider_failover as pf
+
+    if handle.cancel.is_set():
+        pf.mark_user_stopped(handle.session.session_id)
+
+
+def _is_assistant_output(event: dict[str, Any]) -> bool:
+    return event.get("kind") in {"text_delta", "assistant_message", "assistant_text"}
+
+
+def _started_work(recovery: Any, output_seen: list[bool]) -> bool:
+    return bool(recovery.had_tool_calls or output_seen[0])
 
 
 async def _surface_identity(session: Any) -> str | None:
@@ -647,6 +980,7 @@ async def run_cli_turn(
     from dodaios.agent_chat.task_recovery import ToolRecovery, blocks_automatic_recovery
 
     recovery = ToolRecovery()
+    output_seen = [False]
     original_emit = handle.emit
     original_ask = handle.request_approval
     # Capture the clean user query before lead framing, language notes, or
@@ -657,6 +991,7 @@ async def run_cli_turn(
     lead_record = _rc._lead_record(handle, user_text) if identity else None
 
     async def observe(event: dict[str, Any]) -> None:
+        output_seen[0] |= _is_assistant_output(event)
         recovery.observe(event)
         if lead_record is not None:
             lead_record.observe(event)
@@ -745,6 +1080,11 @@ async def run_cli_turn(
             )
     raw_prompt = user_text
     from dodaios.agent_chat import thread_moves
+
+    handle, runner, resume = await _failover_before_turn(
+        handle, runner, resume, identity=identity
+    )
+    session = handle.session
 
     # When the thread moved between machines since its last turn, its CLI's
     # conversation comes along, or the handover below starts a new one.
@@ -858,7 +1198,20 @@ async def run_cli_turn(
                 user_text=user_text,
                 resume=resume,
             )
+        outcome, handle, runner = await _failover_after_error(
+            handle,
+            outcome,
+            runner,
+            identity=identity,
+            started_work=lambda: _started_work(recovery, output_seen),
+            run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
+                moved, prompt, target_runner, conversation, identity=None, bridge=bridge
+            ),
+            raw_prompt=raw_prompt,
+            resume=resume,
+        )
     finally:
+        _note_user_stop(handle)
         _rc._LEAD_RECORD.reset(record_token)
         _TURN_SEATS.reset(seats_token)
         unregister_turn(session.session_id, tool_context)
@@ -978,7 +1331,7 @@ async def _hosted_failover(
     )
     if outcome.status != "error" or handle.cancel.is_set():
         return outcome, handle
-    return await _continue_on_fallback_model(
+    outcome, handle = await _continue_on_fallback_model(
         handle,
         outcome,
         runner,
@@ -990,6 +1343,19 @@ async def _hosted_failover(
         user_text=user_text,
         resume=resume,
     )
+    if outcome.status == "error" and not is_identity and not handle.cancel.is_set():
+        outcome, handle, _next_runner = await _continue_on_fallback_provider(
+            handle,
+            outcome,
+            runner,
+            started_work=started_work,
+            run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
+                moved, prompt, target_runner, conversation, identity=None, bridge=bridge
+            ),
+            raw_prompt=user_text,
+            resume=resume,
+        )
+    return outcome, handle
 
 
 async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:

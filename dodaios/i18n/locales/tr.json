@@ -541,7 +541,9 @@
       "unconfirmed": "Bulut hizmeti teslimatı doğrulamadı. Mesajı yeniden göndermeden önce görevi sağlayıcı portalında kontrol edin.",
       "stopped_waiting": "Dodaios beklemeyi bıraktı. Görev bulutta devam edebilir.",
       "check_progress": "Sonuç hâlâ yok. Bulut görevini açın ya da durumunu yenileyin.",
-      "failed": "Bulut turu başarısız oldu."
+      "failed": "Bulut turu başarısız oldu.",
+      "codex_default_model": "Codex Cloud bu turu {model} ile değil, kendi varsayılan modeliyle çalıştırdı: yalnızca canlı bağlantısı bir model kabul eder ve bu bağlantı kullanılamıyordu.",
+      "codex_default_model_reason": "Codex Cloud bu turu {model} ile değil, kendi varsayılan modeliyle çalıştırdı: canlı bağlantısı reddedildi ({reason})."
     },
     "capability": {
       "refusal_hints": {

@@ -8793,7 +8793,14 @@
         "event_limit": "{time} · {tool}: {from} hit its limit, work continued on {to}",
         "event_threshold": "{time} · {tool}: {from} nearly used up, work moved to {to}",
         "event_no_seat": "{time} · {tool}: {from} is used up and no other subscription has budget left",
-        "event_refilled": "{time} · {tool}: {from} refilled, interrupted work continued"
+        "event_refilled": "{time} · {tool}: {from} refilled, interrupted work continued",
+        "provider_failover": "Switch providers at a limit",
+        "provider_failover_tip": "When a coding thread reaches a provider reserve threshold or usage limit, hand over context automatically to another signed-in subscription provider.",
+        "provider_threshold": "Reserve threshold for {provider}",
+        "return_policy": "After quota resets",
+        "return_stay": "Stay on fallback",
+        "return_on_reset": "Return to original",
+        "provider_event": "{time} · Handed over {from} → {to}"
       }
     },
     "git": {

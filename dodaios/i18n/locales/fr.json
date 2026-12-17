@@ -541,7 +541,9 @@
       "unconfirmed": "Le service cloud n'a pas confirmé la livraison. Vérifie la tâche dans le portail du fournisseur avant de renvoyer le message.",
       "stopped_waiting": "Dodaios a cessé d'attendre. La tâche peut continuer dans le cloud.",
       "check_progress": "Le résultat n'est toujours pas disponible. Ouvre la tâche cloud ou actualise son statut.",
-      "failed": "Le tour cloud a échoué."
+      "failed": "Le tour cloud a échoué.",
+      "codex_default_model": "Codex Cloud a exécuté ce tour avec son propre modèle par défaut, et non {model} : seule sa connexion en direct accepte un modèle, et cette connexion n'était pas disponible.",
+      "codex_default_model_reason": "Codex Cloud a exécuté ce tour avec son propre modèle par défaut, et non {model} : sa connexion en direct a été refusée ({reason})."
     },
     "capability": {
       "refusal_hints": {
