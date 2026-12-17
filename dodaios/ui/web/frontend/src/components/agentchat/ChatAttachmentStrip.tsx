@@ -112,10 +112,10 @@ export function ChatAttachmentStrip({
   /** Optimistic previews shown immediately while dropped/pasted files upload and analyse. */
   pending?: PendingAttachment[];
   analyzing: number;
-  onRemove: (name: string) => void;
+  onRemove: (reference: string) => void;
   /** Cancel an in-flight pending attachment before the upload settles. */
   onRemovePending?: (id: string) => void;
-  /** A picture per image or video attachment, keyed by its name. */
+  /** A picture per image or video attachment, keyed by its reference. */
   previews?: Record<string, string>;
   /**
    * "thumbnail" shows the picture alone, with no name and no read receipt.
@@ -138,12 +138,12 @@ export function ChatAttachmentStrip({
       <div data-testid="chat-attachments" className="flex max-h-40 shrink-0 flex-wrap items-center gap-2 overflow-y-auto scrollbar-jarvis">
         {attachments.map((item) => {
           const media = attachmentMedia(item);
-          const preview = media && !broken[previews[item.name]] ? previews[item.name] : undefined;
+          const preview = media && !broken[previews[item.reference]] ? previews[item.reference] : undefined;
           const Icon = media === "video" ? Film : item.kind === "image" ? ImageIcon : FileText;
-          const markBroken = () => setBroken((prev) => ({ ...prev, [previews[item.name]]: true }));
+          const markBroken = () => setBroken((prev) => ({ ...prev, [previews[item.reference]]: true }));
           return (
             <span
-              key={item.name}
+              key={item.reference}
               data-testid={`chat-attachment-${item.name}`}
               data-media={preview ? media : undefined}
               title={item.name}
@@ -171,7 +171,7 @@ export function ChatAttachmentStrip({
                 type="button"
                 aria-label={fill(t("agent_chat.attach_remove"), { file: item.name })}
                 data-testid={`chat-attachment-remove-${item.name}`}
-                onClick={() => onRemove(item.name)}
+                onClick={() => onRemove(item.reference)}
                 className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover/attachment:opacity-100 [@media(hover:none)]:opacity-100"
               >
                 <X className="h-3 w-3" />
@@ -253,12 +253,12 @@ export function ChatAttachmentStrip({
       {attachments.map((item) => {
         const read = item.described_by !== "none" && item.detail.length > 0;
         const media = attachmentMedia(item);
-        const preview = media && !broken[previews[item.name]] ? previews[item.name] : undefined;
+        const preview = media && !broken[previews[item.reference]] ? previews[item.reference] : undefined;
         const Icon = media === "video" ? Film : item.kind === "image" ? ImageIcon : FileText;
-        const markBroken = () => setBroken((prev) => ({ ...prev, [previews[item.name]]: true }));
+        const markBroken = () => setBroken((prev) => ({ ...prev, [previews[item.reference]]: true }));
         return (
           <span
-            key={item.name}
+            key={item.reference}
             data-testid={`chat-attachment-${item.name}`}
             data-media={preview ? media : undefined}
             title={
@@ -314,7 +314,7 @@ export function ChatAttachmentStrip({
               type="button"
               aria-label={fill(t("agent_chat.attach_remove"), { file: item.name })}
               data-testid={`chat-attachment-remove-${item.name}`}
-              onClick={() => onRemove(item.name)}
+              onClick={() => onRemove(item.reference)}
               className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
             >
               <X className="h-3 w-3" />

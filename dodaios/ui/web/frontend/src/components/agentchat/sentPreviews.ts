@@ -44,7 +44,7 @@ function putBounded<K>(map: Map<K, string>, key: K, url: string): void {
 /** The exact objects travel with one send, even while a new chat is being created. */
 export function rememberSentPreviews(attachments: readonly ChatAttachment[], previews: Record<string, string>): void {
   for (const file of attachments) {
-    const url = Object.hasOwn(previews, file.name) ? previews[file.name] : undefined;
+    const url = Object.hasOwn(previews, file.reference) ? previews[file.reference] : undefined;
     if (url) putBounded(byAttachment, file, url);
     else {
       const previous = byAttachment.get(file);

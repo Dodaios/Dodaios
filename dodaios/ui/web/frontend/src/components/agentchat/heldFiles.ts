@@ -123,7 +123,7 @@ export function restoreHeldFiles(owner: object, key: string, files: HeldFiles): 
     return {
       attachments: [
         ...files.attachments,
-        ...current.attachments.filter((item) => !files.attachments.some((back) => back.name === item.name)),
+        ...current.attachments.filter((item) => !files.attachments.some((back) => back.reference === item.reference)),
       ],
       previews: { ...files.previews, ...current.previews },
       ...(mergedPending ? { pending: mergedPending } : {}),
