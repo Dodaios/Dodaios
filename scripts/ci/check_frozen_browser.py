@@ -83,8 +83,8 @@ def isolated_env(profile: Path, port: int, key: str) -> dict[str, str]:
     port_line = f"admin_api_port = {port - DEV_PORT_OFFSET}"
     port_re = re.compile(r"(?m)^admin_api_port\s*=.*$")
     with _WRITE_LOCK:
-        # The restart boot keeps what the first boot saved (the setup name's
-        # [trigger] section); only the port moves to this boot's free one.
+        # Keep the wake-listening preference from the first boot on restart.
+        # Only the port changes between the two launches.
         text = config.read_text(encoding="utf-8") if config.exists() else ""
         if port_re.search(text):
             text = port_re.sub(port_line, text, count=1)
@@ -131,10 +131,16 @@ class ProbeHTTPError(RuntimeError):
         super().__init__(f"Frozen probe request failed: HTTP {code}")
 
 
-def request_json(port: int, path: str, key: str, *, method: str = "GET") -> dict:
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+def request_json(
+    port: int, path: str, key: str, *, method: str = "GET", body: dict | None = None
+) -> dict:
+    headers = {"Authorization": f"Bearer {key}"}
+    if body is not None:
+        headers.update({"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"})
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=60 if body else 5)
     try:
-        connection.request(method, path, headers={"Authorization": f"Bearer {key}"})
+        payload = json.dumps(body) if body is not None else None
+        connection.request(method, path, body=payload, headers=headers)
         response = connection.getresponse()
         if response.status != 200:
             raise ProbeHTTPError(response.status)
@@ -327,33 +333,26 @@ def capture_frame(port: int, key: str, output: Path) -> dict:
     raise TimeoutError("Frozen browser did not produce a frame within 60 seconds")
 
 
-def check_setup_name_save(port: int, key: str) -> dict:
-    """The setup wizard's first step on a fresh install: save the name.
+def check_setup(port: int, key: str) -> dict:
+    """Verify the fixed identity, bundled detector and a real settings write.
 
-    The name is the wake word, so the wizard PUTs it to the wake-word route.
-    A frozen app once answered that with HTTP 500 (issue #1734); the status and
-    the body land in the report so a failure says what broke.
+    Use the wizard's current activation API. A fresh test profile must never
+    request microphone permission or start listening, even on restart.
     """
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-    try:
-        connection.request(
-            "PUT",
-            "/api/settings/wake-word",
-            body=json.dumps({"persist": True, "phrase": "Jarvis", "engine": "auto"}),
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "Origin": f"http://127.0.0.1:{port}",
-            },
-        )
-        response = connection.getresponse()
-        body = response.read().decode("utf-8", "replace")
-    finally:
-        connection.close()
-    print(f"setup name save: HTTP {response.status} {body[:600]}", flush=True)
-    if response.status != 200:
-        raise RuntimeError(f"Saving the setup name failed: HTTP {response.status} {body[:600]}")
-    return {"setup_name_save": json.loads(body).get("resolved_engine", "")}
+    identity = request_json(port, "/api/settings/assistant-name", key)
+    if identity.get("resolved") != "Dodaios" or identity.get("default") != "Dodaios":
+        raise RuntimeError("Frozen setup reported the wrong assistant identity.")
+    wake = request_json(port, "/api/settings/wake-word", key)
+    if wake.get("phrase") != "Dodaios" or wake.get("engine") != "dodaios":
+        raise RuntimeError("Frozen setup reported the wrong wake detector.")
+    if wake.get("wake_available") is not True or wake.get("enabled") is not False:
+        raise RuntimeError("Expected the bundled detector with wake listening off.")
+    saved = request_json(
+        port, "/api/settings/wake-word/activation", key, method="POST", body={"enabled": False}
+    )
+    if saved.get("enabled") is not False or not (saved.get("ok") and saved.get("persisted")):
+        raise RuntimeError("Frozen setup did not persist the disabled wake setting.")
+    return {"setup_identity": identity["resolved"], "wake_disabled_saved": True}
 
 
 def boot(
@@ -387,7 +386,8 @@ def boot(
                         if health.get("instance") != "dev":
                             raise RuntimeError("Frozen probe reached the wrong app instance")
                         report["healthy_seconds"] = round(time.monotonic() - started, 3)
-                        report.update(check_setup_name_save(port, key))
+                    if "healthy_seconds" in report and "setup_identity" not in report:
+                        report.update(check_setup(port, key))
                     if "permissions" not in report and "healthy_seconds" in report:
                         report["permissions"] = check_macos_permissions(port, key)
                     if tools and "mcp_tools" not in report and "healthy_seconds" in report:

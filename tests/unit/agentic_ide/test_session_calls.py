@@ -260,6 +260,95 @@ def test_a_thread_s_own_record_is_not_read_again_until_it_says_so(repository):
     assert reads == [1, 2]
 
 
+def test_a_grown_record_takes_apart_only_its_new_command_lines(repository, monkeypatch):
+    """A busy session's record is read again as it grows; its old lines are not split again."""
+    split: list[str] = []
+    for name in ("_unwrap", "_split_chain"):
+        original = getattr(session_calls, name)
+
+        def track(command, original=original):
+            split.append(command)
+            return original(command)
+
+        monkeypatch.setattr(session_calls, name, track)
+    parts = [run("RunCommand", {"command": "bash -lc 'git switch -c agent/one'"}, "x")]
+    record = branches.PaneBranchRecord(
+        "thread",
+        "growing",
+        str(repository),
+        events=lambda: [event for part in parts for event in part],
+        events_stamp=lambda: len(parts),
+    )
+
+    def found():
+        for entry in branches._cache.values():
+            entry.read_at -= 60
+        return {made.branch for made in branches._evidence(record).candidates}
+
+    assert found() == {"agent/one"}
+    assert any("agent/one" in command for command in split)
+    before = len(split)
+    parts.append(
+        run(
+            "RunCommand",
+            {"command": "bash -lc 'git switch -c agent/two'"},
+            "x",
+            started=2000.0,
+            ended=2010.0,
+        )
+    )
+
+    assert found() == {"agent/one", "agent/two"}
+    assert any("agent/two" in command for command in split[before:])
+    assert not any("agent/one" in command for command in split[before:])
+
+
+def test_a_record_read_asks_the_file_system_once_per_folder(repository, monkeypatch):
+    entered: list[str] = []
+    original = session_calls.enter
+
+    def track(cwd, target):
+        entered.append(target)
+        return original(cwd, target)
+
+    monkeypatch.setattr(session_calls, "enter", track)
+    folder = repository.as_posix()
+    events = [
+        event
+        for number in range(3)
+        for event in run("Bash", {"command": f"cd {folder} && git commit -m {number}"})
+    ]
+    with session_calls.remembering():
+        worked = branches.worked_folders(events, str(repository))
+
+    assert [Path(found) for found, _ in worked] == [repository] * 3
+    assert entered == [folder]
+
+
+def test_outside_a_record_read_nothing_is_remembered(monkeypatch):
+    split: list[str] = []
+    original = session_calls._split_chain
+
+    def track(command):
+        split.append(command)
+        return original(command)
+
+    monkeypatch.setattr(session_calls, "_split_chain", track)
+    chain = session_calls._simple_commands("git status && git push")
+    chain[0].append("changed by a caller")
+    assert session_calls._simple_commands("git status && git push") == [
+        ["git", "status"],
+        ["git", "push"],
+    ]
+    with session_calls.remembering() as answers:
+        session_calls._simple_commands("git status")
+        session_calls._simple_commands("git status")
+    assert split.count("git status") == 1
+    assert list(answers) == [("chain", "git status")]
+    session_calls._simple_commands("git status")
+    assert split.count("git status") == 2
+
+
 def test_a_thread_without_a_folder_never_reads_this_process_s_own(repository, monkeypatch):
     monkeypatch.chdir(repository)
     record = branches.PaneBranchRecord(

@@ -1,17 +1,17 @@
-"""Find the pull requests a session opened, from its own record and GitHub's clock.
+"""Find the pull requests a session opened or published changes to.
 
-Whatever opens a pull request prints its address: the GitHub CLI, a landing
-script, an MCP tool, a script nobody here has heard of. An address alone proves
-nothing, because a session also reads other people's pull requests. What tells
-the two apart is when GitHub says the pull request was opened: while the call
-that printed the address was running.
+Creation tools report a web address, a REST resource or a number. Match
+GitHub's creation time to the originating call because a session also reads
+other people's pull requests.
 
-That holds for every coding CLI, for any repository, and for a branch whose
-name or folder no command of the session spells out.
+A later thread can also push to an existing pull request. Its landing receipt
+must identify the actual remote, branch and number, verified against GitHub.
+Reading a pull request or approving it is not such a push.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -23,19 +23,23 @@ from typing import Any
 from loguru import logger
 
 from dodaios.agentic_ide import github_link
-from dodaios.agentic_ide.session_calls import ToolRun, commands, tool_runs
+from dodaios.agentic_ide.session_calls import ToolRun, commands, runs_landing, tool_runs
 
-_ADDRESS = re.compile(
-    r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)/pull/([1-9]\d{0,8})(?!\d)"
+_REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+"
+_NUMBER = r"[1-9]\d{0,8}"
+_ADDRESS = re.compile(rf"https://github\.com/({_REPO})/pull/({_NUMBER})(?!\d)")
+_API_ADDRESS = re.compile(rf"https://api\.github\.com/repos/({_REPO})/pulls/({_NUMBER})(?!\d)")
+_PUSH = re.compile(
+    rf"^To (?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)({_REPO})\n"
+    r"[ \t]*(?:[0-9a-f]{4,64}\.\.[0-9a-f]{4,64}|\* \[new branch\])"
+    r"[ \t]+HEAD -> (\S+)[ \t]*\n+"
+    rf"(?:Draft )?PR #({_NUMBER}) updated\b",
+    re.MULTILINE,
 )
 #: A command that opens a pull request. Reading such a script, or searching for
 #: its name, is not running it.
-_OPENING = re.compile(
-    r"""\bgh(?:\.exe)?["']?\s+pr\s+create\b"""
-    r"""|\b(?:python[\d.]*|py)(?:\.exe)?["']?\s+(?:-\S+\s+)*["']?[^\s"';&|]*agent_land\.py""",
-    re.I,
-)
-_OPENING_TOOL = re.compile(r"create_?pull_?request", re.I)
+_OPENING = re.compile(r"""\bgh(?:\.exe)?["']?\s+pr\s+create\b""", re.I)
+_OPENING_TOOL = re.compile(r"create[-_ ]?pull[-_ ]?request", re.I)
 #: How long after such a command went to the background a later call may still
 #: print its address. Tests that run first can take most of this.
 _BACKGROUND_S = 3600
@@ -49,12 +53,15 @@ _SLACK = 5
 
 @dataclass(frozen=True)
 class Mention:
-    """A pull request a session's record names, and when it must have been opened."""
+    """A pull request named by a session, with possible creation and update times."""
 
     repo: str
     number: int
     # (from, to) in seconds; opened inside any of them makes it this session's.
     spans: tuple[tuple[float, float], ...]
+    # (head branch, push receipt time). Keep these separate from creation
+    # spans so a later contributor never becomes the original author.
+    updates: tuple[tuple[str, float], ...] = ()
 
     def covers(self, opened_at: float) -> bool:
         return any(since - _SLACK <= opened_at <= until + _SLACK for since, until in self.spans)
@@ -68,11 +75,51 @@ def _named(text: str) -> set[tuple[str, int]]:
     return found if len(found) <= _MAX_NAMED else set()
 
 
+def _created_by_tool(run: ToolRun) -> set[tuple[str, int]]:
+    """Some structured tools return a REST address or just a PR number."""
+    if run.is_error or not _OPENING_TOOL.search(run.tool):
+        return set()
+    urls = {(repo, int(number)) for repo, number in _API_ADDRESS.findall(run.output)}
+    if urls:
+        return urls if len(urls) == 1 else set()
+    repo = f"{run.arguments.get('owner', '')}/{run.arguments.get('repo', '')}"
+    if not re.fullmatch(_REPO, repo) or len(run.output) > 100_000:
+        return set()
+    try:
+        result = json.loads(run.output)
+    except (ValueError, RecursionError):
+        return set()  # A plain-text tool result has no typed number.
+    number = str(result.get("number")) if isinstance(result, dict) else ""
+    return {(repo, int(number))} if re.fullmatch(_NUMBER, number) else set()
+
+
+def _landed(run: ToolRun) -> Mention | None:
+    """Keep the publishing step separate from any PR links printed by tests."""
+    _, marker, tail = run.output.rpartition("== 4/4 push PR for CI")
+    if not marker or not any(
+        runs_landing(cmd.text) for cmd in commands(run, "", looking_for="agent_land.py")
+    ):
+        return None
+    push = _PUSH.search(tail.replace("\r", ""))
+    if not push:
+        urls = _named(tail)
+        if len(urls) == 1 and "Draft PR opened (" in tail:
+            repo, number = next(iter(urls))
+            return Mention(repo, number, ((run.called_at, run.ended_at),))
+        return None
+    remote, branch, number = push.groups()
+    # A subsequent CI failure does not undo a successful push.
+    return Mention(remote.removesuffix(".git"), int(number), (), ((branch, run.ended_at),))
+
+
 def _opens(run: ToolRun) -> bool:
     """Did this call start opening a pull request?"""
     if _OPENING_TOOL.search(run.tool):
         return True
-    return any(_OPENING.search(command.text) for command in commands(run, "", looking_for="gh"))
+    return any(
+        _OPENING.search(command.text) or runs_landing(command.text)
+        for command in commands(run, "", looking_for="gh")
+    )
 
 
 def _from_calls(
@@ -80,12 +127,16 @@ def _from_calls(
     *,
     openings: list[float] | None = None,
     singles: list[_Found] | None = None,
-) -> Iterator[_Found]:
+) -> Iterator[_Found | Mention]:
     opening_since = 0.0
     for run in runs:
         if not run.called_at:
             continue
-        found = _named(run.output)
+        landed = _landed(run)
+        if landed is not None:
+            yield landed
+            continue
+        found = _named(run.output) or _created_by_tool(run)
         # A log being read or a background task being waited for: the newest
         # call that started opening a pull request is where this one began.
         # Only an output about one pull request says that much.
@@ -182,15 +233,20 @@ def combine_evidence(
 
 
 def merged(found: Iterable[_Found | Mention]) -> list[Mention]:
-    """One mention per pull request, in the order their first span ended."""
+    """One mention per pull request, ordered by the first receipt."""
     spans: dict[tuple[str, int], dict[tuple[float, float], None]] = {}
+    updates: dict[tuple[str, int], dict[tuple[str, float], None]] = {}
     for item in found:
         if isinstance(item, Mention):
-            spans.setdefault((item.repo, item.number), {}).update(dict.fromkeys(item.spans))
+            key = (item.repo, item.number)
+            spans.setdefault(key, {}).update(dict.fromkeys(item.spans))
+            updates.setdefault(key, {}).update(dict.fromkeys(item.updates))
         else:
             spans.setdefault(item[:2], {})[item[2:]] = None
-    listed = [Mention(repo, number, tuple(when)) for (repo, number), when in spans.items()]
-    return sorted(listed, key=lambda item: min(until for _, until in item.spans))
+    listed = [
+        Mention(*key, tuple(when), tuple(updates.get(key, ()))) for key, when in spans.items()
+    ]
+    return sorted(listed, key=lambda item: min(t for _, t in (*item.spans, *item.updates)))
 
 
 # ------------------------------------------------------------- GitHub's answer
@@ -210,6 +266,18 @@ class _Known:
     # 0 when GitHub knows no such pull request, or will not show it.
     opened_at: float = 0
     url: str = ""
+    head_repo: str = ""
+    branch: str = ""
+
+    def verifies(self, item: Mention) -> bool:
+        if not self.opened_at:
+            return False
+        if item.covers(self.opened_at):
+            return True
+        return self.head_repo.casefold() == item.repo.casefold() and any(
+            self.branch == branch and self.opened_at <= at + _SLACK
+            for branch, at in item.updates
+        )
 
 
 # When a pull request was opened never changes. Not being shown one can: access
@@ -236,18 +304,25 @@ def _parsed(node: Any, now: float) -> _Known:
     except ValueError:
         logger.debug("Session pull requests: malformed pull request creation time")
         return _Known(now)
-    return _Known(now, opened_at.timestamp(), str(node.get("url") or ""))
+    return _Known(
+        now,
+        opened_at.timestamp(),
+        str(node.get("url") or ""),
+        str((node.get("headRepository") or {}).get("nameWithOwner") or ""),
+        str(node.get("headRefName") or ""),
+    )
 
 
 def _ask(token: str, wanted: list[tuple[str, int]]) -> None:
     """Ask GitHub, in one call, when each of ``wanted`` was opened."""
     parts = []
     for index, (repo, number) in enumerate(wanted):
-        # Both halves matched _ADDRESS: neither can hold a quote or a brace.
+        # All receipt formats validate both halves against _REPO.
         owner, name = repo.split("/", 1)
         parts.append(
             f'r{index}: repository(owner: "{owner}", name: "{name}") '
-            f"{{ pullRequest(number: {number}) {{ url createdAt }} }}"
+            f"{{ pullRequest(number: {number}) {{ url createdAt headRefName "
+            "headRepository { nameWithOwner } } }"
         )
     try:
         data = github_link.graphql(token, f"query {{ {' '.join(parts)} }}").get("data") or {}
@@ -264,7 +339,7 @@ def _ask(token: str, wanted: list[tuple[str, int]]) -> None:
 
 
 def opened(token: str, named: list[list[Mention]]) -> list[list[OpenedPullRequest]]:
-    """Of the pull requests each session names, the ones it opened, newest first."""
+    """Return each session's verified creations and updates, newest first."""
     named = [listed[-_MAX_MENTIONS:] for listed in named]
     keys = dict.fromkeys((item.repo, item.number) for listed in named for item in listed)
     wanted = [key for key in keys if _lookup(key) is None]
@@ -275,7 +350,7 @@ def opened(token: str, named: list[list[Mention]]) -> list[list[OpenedPullReques
         found: dict[str, tuple[float, OpenedPullRequest]] = {}
         for item in listed:
             known = _lookup((item.repo, item.number))
-            if known is None or not known.opened_at or not item.covers(known.opened_at):
+            if known is None or not known.verifies(item):
                 continue
             address = _ADDRESS.fullmatch(known.url)
             if address is not None:

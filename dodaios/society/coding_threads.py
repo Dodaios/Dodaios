@@ -1046,7 +1046,9 @@ def _ensure_project(folder: str) -> Any:
     target = Path(folder)
     for project in library.list_projects():
         try:
-            if target == Path(project.path) or target.is_relative_to(Path(project.path)):
+            root = Path(project.path)
+            # The hidden scratch holder is home itself, never a project for its children.
+            if target == root or (not project.scratch and target.is_relative_to(root)):
                 return project
         except (OSError, ValueError):  # an unreadable project path is simply not a match
             continue

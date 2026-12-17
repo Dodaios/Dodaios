@@ -92,6 +92,16 @@ starts with the CLI's logo; its end shows how long ago it last moved, a spinner
 while it works, an amber dot while it waits for an approval and a blue dot for
 news since it was last opened.
 
+The pull request icon belongs to the thread that opened the pull request
+and to any later thread that published an update through the landing script.
+All runners share the same tool events. For a creation, GitHub's creation
+time must match the recorded call. For an update, the script's push and
+confirmation must name the same repository and head branch GitHub reports
+for that number. This works even after the worktree is gone. Reading a link
+or a log alone cannot prove an update. A runner that reports neither a
+receipt nor a branch can only be matched from a call-free turn's answer
+and the creation time. Verified links survive restarts.
+
 ## Thread view
 
 - **New thread:** the "New chat" row in the sidebar's head, or the pen on a hovered project row. The empty thread asks what

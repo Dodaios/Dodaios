@@ -541,7 +541,9 @@
       "unconfirmed": "The cloud service did not confirm delivery. Check the task in the provider portal before sending the message again.",
       "stopped_waiting": "Dodaios stopped waiting. The task can continue in the cloud.",
       "check_progress": "The result is still unavailable. Open the cloud task or refresh its status.",
-      "failed": "The cloud turn failed."
+      "failed": "The cloud turn failed.",
+      "codex_default_model": "Codex Cloud ran this turn on its own default model, not {model}: only its live connection takes a model, and that connection was not available.",
+      "codex_default_model_reason": "Codex Cloud ran this turn on its own default model, not {model}: its live connection was refused ({reason})."
     },
     "capability": {
       "refusal_hints": {

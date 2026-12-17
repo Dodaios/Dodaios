@@ -398,6 +398,25 @@ async def test_a_folder_names_the_place_and_becomes_a_project(rig: Rig, tmp_path
     assert result["project"] == "Brand new" and result["project_id"] == project.id
 
 
+async def test_scratch_does_not_hide_new_projects_under_home(rig: Rig, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    fresh = home / "Desktop" / "New project"
+    fresh.mkdir(parents=True)
+    monkeypatch.setattr(library, "scratch_root", lambda: home.resolve())
+    scratch = library.ensure_scratch()
+
+    result = await create(rig, folder=str(fresh))
+    await rig.settle()
+
+    assert result["status"] == "created", result
+    [thread] = rig.threads()
+    projects = rig.orchestrator.graph()["projects"]
+    assert all(p["id"] != scratch.id for p in projects)
+    [project] = [p for p in projects if p["path"] == thread.cwd]
+    assert result["project_id"] == project["id"]
+    assert result["project"] == project["name"] == fresh.name
+
+
 async def test_a_folder_inside_a_project_is_reported_under_that_project(rig: Rig, tmp_path):
     inside = tmp_path / "Website" / "docs"
     inside.mkdir(parents=True)

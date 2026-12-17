@@ -40,7 +40,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -133,9 +133,11 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_permission_mode=True,
         continues_locally=True,
     ),
-    # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
-    # accepts per-task model or reasoning-effort selection; Codex Cloud always
-    # runs the server-configured default model (reported in ``model_version``).
+    # The App-Server WebSocket (``codex_cloud_ws``) takes the thread's model on
+    # ``thread/start`` and ``turn/start`` and its reasoning effort on
+    # ``turn/start``. The WHAM ``/backend-api/wham/tasks`` fallback and
+    # ``codex cloud exec`` take neither; a turn that falls back says so in the
+    # thread. ``cloud_capability`` withdraws both when the WebSocket is off.
     "codex-cli": CloudCapability(
         label="Codex Cloud",
         mode="task",
@@ -144,8 +146,8 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         portal_url="https://chatgpt.com/codex",
         supports_apply=True,
         supports_diff=True,
-        supports_model=False,
-        supports_effort=False,
+        supports_model=True,
+        supports_effort=True,
         supports_live_reattach=True,
         supports_approvals=True,
         supports_permission_mode=True,
@@ -213,8 +215,21 @@ def validate_cloud_target(value: str, surface: str, runner: str = "") -> str:
 
 
 def cloud_capability(runner: str) -> CloudCapability | None:
-    """Return the cloud capability of ``runner``, or ``None`` when unsupported."""
-    return RUNNER_CLOUD.get(runner)
+    """Return the cloud capability of ``runner``, or ``None`` when unsupported.
+
+    Codex Cloud honours a model and an effort only over its App-Server
+    WebSocket; with that switched off (``DODAIOS_CODEX_CLOUD_WS=0``) every turn
+    goes through WHAM, so the composer shows the cloud's own default instead.
+    """
+    cap = RUNNER_CLOUD.get(runner)
+    if cap is not None and runner == "codex-cli":
+        # Imported here: codex_cloud_ws pulls in the prompt bridge, which this
+        # low-level module must not load at import time.
+        from dodaios.agent_chat.runner_cli.codex_cloud_ws import codex_cloud_ws_enabled
+
+        if not codex_cloud_ws_enabled():
+            return replace(cap, supports_model=False, supports_effort=False)
+    return cap
 
 
 def cloud_capability_dict(runner: str) -> dict[str, Any] | None:

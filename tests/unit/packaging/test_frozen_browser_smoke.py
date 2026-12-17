@@ -70,7 +70,11 @@ def test_probe_requests_optional_setup_once_and_still_requires_a_frame(
 ):
     app = FrozenBrowserApp(installed=installed, running=running)
     report = _boot_simulated_app(tmp_path, monkeypatch, app)
-    posts = [request for request in app.requests if request[0] == "POST"]
+    assert report["setup_identity"] == "Dodaios"
+    assert report["wake_disabled_saved"] is True
+    assert ("POST", "/api/settings/wake-word/activation", "test-key") in app.requests
+    posts = [request for request in app.requests if request[0] == "POST"
+             and request[1] == "/api/society/browser/install"]
     assert posts == (
         [] if installed or running else [("POST", "/api/society/browser/install", "test-key")]
     )
@@ -210,6 +214,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {{}})
         if self.path == "/api/health":
             return self.reply(200, {{"ok": True, "instance": "dev"}})
+        if self.path == "/api/settings/assistant-name":
+            return self.reply(200, {{"resolved": "Dodaios", "default": "Dodaios"}})
+        if self.path == "/api/settings/wake-word":
+            return self.reply(200, {{
+                "phrase": "Dodaios", "engine": "dodaios", "wake_available": True, "enabled": False
+            }})
         if self.path == "/api/society/browser/status":
             return self.reply(200, {{"phase": "ready", "installed": True}})
         if self.path == "/api/permissions/status" and mode != "missing-route":
@@ -221,6 +231,13 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {{}})
 
     def do_POST(self):
+        if self.path == "/api/settings/wake-word/activation":
+            length = int(self.headers.get("Content-Length") or 0)
+            if json.loads(self.rfile.read(length)) != {{"enabled": False}}:
+                return self.reply(400, {{}})
+            if mode == "activation-fails":
+                return self.reply(500, {{}})
+            return self.reply(200, {{"ok": True, "enabled": False, "persisted": True}})
         # The MCP tools surface a chat's coding CLI calls (issue #1879).
         if self.path != "/api/control/mcp/":
             return self.reply(404, {{}})
@@ -235,16 +252,6 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, {{"result": {{
             "isError": failed, "content": [{{"type": "text", "text": text}}],
         }}}})
-
-    def do_PUT(self):
-        # The setup wizard's name save (issue #1734).
-        length = int(self.headers.get("Content-Length") or 0)
-        sent = json.loads(self.rfile.read(length) or b"{{}}")
-        if self.path != "/api/settings/wake-word" or not sent.get("phrase"):
-            return self.reply(404, {{}})
-        if mode == "name-save-fails":
-            return self.reply(500, {{"detail": "Something went wrong inside Dodaios (KeyError)."}})
-        return self.reply(200, {{"ok": True, "resolved_engine": "stt_match"}})
 
     def reply(self, code, body):
         data = json.dumps(body).encode()
@@ -298,14 +305,14 @@ def test_a_mac_boot_records_the_permission_check(tmp_path, monkeypatch):
         "bundle_id": "ai.personaljarvis.desktop",
     }
     assert "healthy_seconds" in report
-    assert report["setup_name_save"] == "stt_match"
+    assert report["setup_identity"] == "Dodaios"
+    assert report["wake_disabled_saved"] is True
 
 
 @posix_only
-def test_a_boot_whose_setup_name_save_fails_names_the_answer(tmp_path, monkeypatch):
-    # Issue #1734: the setup wizard's first step answered HTTP 500.
-    with pytest.raises(RuntimeError, match=r"setup name failed: HTTP 500 .*KeyError"):
-        _boot_fake_app(tmp_path, monkeypatch, platform="linux", mode="name-save-fails")
+def test_a_boot_whose_setup_write_fails_reports_the_status(tmp_path, monkeypatch):
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        _boot_fake_app(tmp_path, monkeypatch, platform="linux", mode="activation-fails")
 
 
 @posix_only
@@ -459,3 +466,80 @@ def test_a_bare_start_that_starts_copies_of_itself_fails(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="#1880"):
         probe.check_bare_start_settles(tmp_path / "exe", tmp_path / "profile", watch_s=5)
     assert killed == [4101]
+
+
+@pytest.mark.parametrize(
+    ("route", "field", "value"),
+    [
+        ("assistant-name", "resolved", "Unexpected"),
+        ("wake-word", "phrase", "Unexpected"),
+        ("wake-word", "wake_available", False),
+        ("wake-word", "enabled", True),
+        ("wake-word/activation", "persisted", False),
+    ],
+)
+def test_setup_rejects_an_invalid_or_unpersisted_install(monkeypatch, route, field, value):
+    app = FrozenBrowserApp()
+
+    def altered(port, path, key, **kwargs):
+        result = app.request(port, path, key, **kwargs)
+        if path == "/api/settings/" + route:
+            result[field] = value
+        return result
+
+    monkeypatch.setattr(probe, "request_json", altered)
+    with pytest.raises(RuntimeError):
+        probe.check_setup(50000, "test-key")
+
+
+def test_a_warming_setup_route_must_be_rechecked(tmp_path, monkeypatch):
+    app = FrozenBrowserApp(installed=True)
+    request = app.request
+    attempted = False
+
+    def warming(port, path, key, **kwargs):
+        nonlocal attempted
+        if not attempted and path == "/api/settings/assistant-name":
+            attempted = True
+            raise probe.ProbeHTTPError(503)
+        return request(port, path, key, **kwargs)
+
+    monkeypatch.setattr(app, "request", warming)
+    report = _boot_simulated_app(tmp_path, monkeypatch, app)
+    assert attempted and report["setup_identity"] == "Dodaios"
+
+
+def test_frozen_setup_matches_real_settings_routes(tmp_path, monkeypatch):
+    """Keep the package probe aligned with the shipped wizard and settings API."""
+    import tomllib
+    from functools import partial
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dodaios.core import config_writer
+    from dodaios.core.config import JarvisConfig
+    from dodaios.ui.web.settings_routes import router
+
+    config = tmp_path / "jarvis.toml"
+    monkeypatch.setattr(
+        config_writer,
+        "set_wake_word_enabled",
+        partial(config_writer.set_wake_word_enabled, path=config),
+    )
+    app = FastAPI()
+    app.include_router(router)
+    app.state.config = JarvisConfig()
+    with TestClient(app) as client:
+
+        def request(port, path, key, *, method="GET", body=None):
+            response = client.request(method, path, json=body)
+            response.raise_for_status()
+            return response.json()
+
+        monkeypatch.setattr(probe, "request_json", request)
+        assert probe.check_setup(50000, "test-key") == {
+            "setup_identity": "Dodaios",
+            "wake_disabled_saved": True,
+        }
+        assert tomllib.loads(config.read_text("utf-8-sig"))["trigger"]["wake_word_enabled"] is False

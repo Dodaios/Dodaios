@@ -1543,3 +1543,206 @@ async def test_codex_cloud_ws_pre_admission_failure_falls_back_to_wham_cleanly(
             e["kind"] == "assistant_text" and "WHAM fallback succeeded." in e["payload"]["text"]
             for e in handle.events
         )
+
+
+# ----------------------------------------------------------------- codex cloud model pick
+
+
+def _model_recording_server(rpc_log: list[tuple[str, dict[str, Any]]]) -> Any:
+    """A Codex Cloud App-Server double that records params and ends each turn at once."""
+
+    async def _server(ws: Any) -> None:
+        async for raw in ws:
+            msg = json.loads(raw)
+            method = msg.get("method")
+            req_id = msg.get("id")
+            if method is None:
+                continue
+            params = msg.get("params") or {}
+            rpc_log.append((method, params))
+            if method == "initialize":
+                result: dict[str, Any] = {}
+            elif method == "thread/start":
+                result = {"thread": {"id": "thr-model-1"}}
+            elif method == "thread/resume":
+                result = {"thread": {"id": params["threadId"]}}
+            elif method == "turn/start":
+                result = {"turn": {"id": "turn-m"}}
+            else:
+                continue
+            await ws.send(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}))
+            if method == "turn/start":
+                await ws.send(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "item/agentMessage/delta",
+                            "params": {"delta": "Done."},
+                        }
+                    )
+                )
+                await ws.send(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "turn/completed",
+                            "params": {"turn": {"id": "turn-m", "status": "completed"}},
+                        }
+                    )
+                )
+
+    return _server
+
+
+@pytest.mark.asyncio
+async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The thread's model reaches Codex Cloud on start and again on a follow-up."""
+    from websockets.asyncio.server import serve
+
+    rpc_log: list[tuple[str, dict[str, Any]]] = []
+    async with serve(_model_recording_server(rpc_log), "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS", "1")
+        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS_URL", f"ws://127.0.0.1:{port}/")
+        monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+        monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env: ("tok", "acct"))
+        monkeypatch.setattr(
+            cloud_runner,
+            "resolve_codex_environment",
+            lambda repo, cwd, auto_provision=False: cloud_mod.CodexEnvResolution(
+                caas_environments=(
+                    {
+                        "id": "asenvcfg_1",
+                        "label": "Dodaios/Dodaios",
+                        "detail": "Dodaios/Dodaios",
+                        "provider": "caas",
+                    },
+                ),
+            ),
+        )
+
+        handle = _InteractiveHandle()
+        st, err, sid = await cloud_runner.run_async_cloud_turn(
+            handle,
+            runner="codex-cli",
+            prompt="Start",
+            cwd=tmp_path,
+            model="gpt-6.3-astra",
+            effort="high",
+            resume=None,
+            cloud_env="",
+            cloud_repo="Dodaios/Dodaios",
+            cloud_branch="main",
+        )
+        assert (st, err, sid) == ("done", None, "thr-model-1")
+        start = next(p for m, p in rpc_log if m == "thread/start")
+        assert start["model"] == "gpt-6.3-astra"
+        assert start["environments"] == [{"environmentId": "asenvcfg_1", "cwd": "/workspace"}]
+        first_turn = next(p for m, p in rpc_log if m == "turn/start")
+        assert first_turn["effort"] == "high"
+        assert not any(e["kind"] == "notice" for e in handle.events)
+
+        rpc_log.clear()
+        follow = _InteractiveHandle(turn_id="t-2")
+        st2, err2, sid2 = await cloud_runner.run_async_cloud_turn(
+            follow,
+            runner="codex-cli",
+            prompt="Follow up",
+            cwd=tmp_path,
+            model="gpt-6.3-astra-mini",
+            effort="low",
+            resume="thr-model-1",
+            cloud_env="",
+        )
+        assert (st2, err2, sid2) == ("done", None, "thr-model-1")
+        turn = next(p for m, p in rpc_log if m == "turn/start")
+        assert (turn["model"], turn["effort"]) == ("gpt-6.3-astra-mini", "low")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("model", "noticed"), [("gpt-6.3-astra", True), ("", False)])
+async def test_codex_cloud_wham_fallback_says_the_picked_model_was_not_used(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: str, noticed: bool
+) -> None:
+    """A turn that falls back to WHAM tells the thread its model pick did not apply, and why."""
+    from websockets.asyncio.server import serve
+
+    async def _rejecting_server(ws: Any) -> None:
+        async for raw in ws:
+            msg = json.loads(raw)
+            if msg.get("method") == "initialize":
+                await ws.send(
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg["id"],
+                            "error": {"code": -32001, "message": "feature not enabled"},
+                        }
+                    )
+                )
+
+    async with serve(_rejecting_server, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS", "1")
+        monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS_URL", f"ws://127.0.0.1:{port}/")
+        monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+        monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env: ("tok", "acct"))
+        monkeypatch.setattr(
+            cloud_runner,
+            "resolve_codex_environment",
+            lambda repo, cwd, auto_provision=False: cloud_mod.CodexEnvResolution(
+                env_id="env_wham_fb", label="Dodaios/Dodaios"
+            ),
+        )
+        monkeypatch.setattr(
+            cloud_runner,
+            "submit_wham_turn",
+            lambda prompt, target, env: codex_cloud_wham.WhamTurnReceipt("task_fb_2", "u1"),
+        )
+
+        async def _fast_poll(*_a: Any, **_kw: Any):
+            return (
+                codex_cloud_wham.CodexTaskDetails(
+                    task_id="task_fb_2",
+                    state="ready",
+                    turn_status="completed",
+                    title="Fallback",
+                    assistant_messages=("Ran on WHAM.",),
+                    worklog_steps=(),
+                    diff="",
+                    error="",
+                ),
+                False,
+            )
+
+        monkeypatch.setattr(cloud_runner, "poll_wham_task", _fast_poll)
+
+        handle = _InteractiveHandle()
+        handle.output_language = "en"
+        st, err, sid = await cloud_runner.run_async_cloud_turn(
+            handle,
+            runner="codex-cli",
+            prompt="Run fallback",
+            cwd=tmp_path,
+            model=model,
+            effort="",
+            resume=None,
+            cloud_env="",
+            cloud_repo="Dodaios/Dodaios",
+            cloud_branch="main",
+        )
+        assert (st, err, sid) == ("done", None, "task_fb_2")
+        notices = [
+            e["payload"]
+            for e in handle.events
+            if e["kind"] == "notice" and e["payload"].get("kind") == "cloud_model_default"
+        ]
+        if not noticed:
+            assert notices == []
+            return
+        assert len(notices) == 1
+        assert notices[0]["model"] == "gpt-6.3-astra"
+        assert "gpt-6.3-astra" in notices[0]["text"]
+        assert "feature not enabled" in notices[0]["text"]

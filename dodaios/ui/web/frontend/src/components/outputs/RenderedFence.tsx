@@ -318,7 +318,7 @@ export function InlineHtmlFrame({
   );
 }
 
-const FIGURE = "not-prose group/visual relative my-4 overflow-hidden rounded-xl border border-border bg-card";
+const FIGURE = "not-prose group/visual relative isolate my-4 overflow-hidden rounded-xl border border-border bg-card";
 const TOOL = "flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** A visual's place while its block is still being written, so no half-drawn markup flickers by. */

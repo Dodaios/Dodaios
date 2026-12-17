@@ -14,10 +14,19 @@ class FrozenBrowserApp:
     def poll(self):
         return None
 
-    def request(self, port, path, key, *, method="GET"):
+    def request(self, port, path, key, *, method="GET", body=None):
         self.requests.append((method, path, key))
         if path == "/api/health":
             return {"ok": True, "instance": "dev"}
+        if path == "/api/settings/assistant-name" and method == "GET":
+            return {"resolved": "Dodaios", "default": "Dodaios"}
+        if path == "/api/settings/wake-word" and method == "GET":
+            return {
+                "phrase": "Dodaios", "engine": "dodaios", "wake_available": True, "enabled": False
+            }
+        if path == "/api/settings/wake-word/activation" and method == "POST":
+            assert body == {"enabled": False}
+            return {"ok": True, "enabled": False, "persisted": True}
         if path == "/api/society/browser/install" and method == "POST":
             if self.refuse:
                 return {"started": False, "phase": "idle"}

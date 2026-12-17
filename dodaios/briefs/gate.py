@@ -50,6 +50,7 @@ __all__ = [
     "MODE_OFF",
     "MODE_REVISE",
     "MODES",
+    "Claim",
     "Decision",
     "Ticket",
     "forget_pending",
@@ -159,6 +160,37 @@ class Decision:
     def remarks(self) -> list[dict[str, str]]:
         """What the check still found in a brief that was sent, for its receipt."""
         return [f.as_dict() for f in self.findings]
+
+
+class Claim:
+    """A caller's hold on one pass it may stop waiting for.
+
+    The pass commits its answer (takes a waiting revision, records the order)
+    or the caller gives up on it, never both: whichever comes first wins, under
+    one lock, so a caller that gave up can run its own pass without finding the
+    revision already taken, and a pass that committed is never thrown away.
+    """
+
+    __slots__ = ("_abandoned", "_committed", "_lock")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._committed = False
+        self._abandoned = False
+
+    def commit(self) -> bool:
+        """The pass is about to commit; ``False`` when the caller already gave up."""
+        with self._lock:
+            if not self._abandoned:
+                self._committed = True
+            return self._committed
+
+    def abandon(self) -> bool:
+        """The caller gives up; ``False`` when the pass already committed."""
+        with self._lock:
+            if not self._committed:
+                self._abandoned = True
+            return self._abandoned
 
 
 @dataclass(slots=True)
@@ -281,7 +313,7 @@ def review(
     standing: bool = True,
     record: bool = True,
     read_repository: bool = True,
-    abandoned: threading.Event | None = None,
+    claim: Claim | None = None,
 ) -> Decision:
     """Look up, check and decide for one order. Blocking: run it off the event loop.
 
@@ -289,10 +321,10 @@ def review(
     order's own recipient when empty) and ``standing`` says the recipient has
     the standing rules. ``read_repository=False`` is for a writer on a spoken
     turn's clock: the brief is checked on its wording alone, without the file
-    look-up. ``abandoned`` is set by a caller that stopped waiting for this
-    pass: its result is then nobody's, so it leaves no record and no brief
-    waiting for a revision. Never raises: a fault in the look-up or the check
-    lets the brief through.
+    look-up. ``claim`` belongs to a caller that may stop waiting for this
+    pass: once it gave up, the result is nobody's, so the pass leaves no record
+    and takes or leaves no brief waiting for a revision. Never raises: a fault
+    in the look-up or the check lets the brief through.
     """
     mode = mode if mode in MODES else MODE_REVISE
     families = list(profiles) or [profile_for(order.recipient.cli, order.recipient.model)]
@@ -320,9 +352,10 @@ def review(
         log.warning("brief gate: check failed, the brief goes out unchecked", exc_info=True)
         gathered = kit_module.Kit(kind=lint.kind_of(order), profiles=families)
         findings = []
-    if abandoned is not None and abandoned.is_set():
+    if claim is not None and not claim.commit():
         # Nobody waits for this pass any more: it takes no revision off the
-        # waiting list and leaves no record.
+        # waiting list and leaves no record. Past this point the caller waits
+        # for this pass's answer instead of checking the brief again.
         return Decision(
             send=True, brief_id=log_module.new_brief_id(), order=order, kit=gathered,
             findings=findings, mode=mode,

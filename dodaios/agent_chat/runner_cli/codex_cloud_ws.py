@@ -736,6 +736,7 @@ def _build_turn_start_params(
     prompt: str,
     permission_mode: str,
     effort: str,
+    model: str = "",
 ) -> dict[str, Any]:
     approval_policy, _, _ = codex_ws_policy(permission_mode)
     params: dict[str, Any] = {
@@ -743,6 +744,10 @@ def _build_turn_start_params(
         "input": [{"type": "text", "text": prompt}],
         "approvalPolicy": approval_policy,
     }
+    # A resumed thread keeps the model it started on unless the turn names
+    # another, so a model picked mid-thread travels with the turn.
+    if model:
+        params["model"] = model
     if effort:
         params["effort"] = effort
     return params
@@ -964,6 +969,7 @@ async def _admit_ws_turn(
             prompt=prompt,
             permission_mode=permission_mode,
             effort=effort,
+            model=model if resume else "",
         )
         turn_res = await client.call("turn/start", turn_params)
         client.active_turn_id = _extract_turn_id(turn_res)

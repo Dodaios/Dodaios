@@ -541,7 +541,9 @@
       "unconfirmed": "O serviço na nuvem não confirmou a entrega. Verifica a tarefa no portal do fornecedor antes de voltares a enviar a mensagem.",
       "stopped_waiting": "O Dodaios deixou de esperar. A tarefa pode continuar na nuvem.",
       "check_progress": "O resultado ainda não está disponível. Abre a tarefa na nuvem ou atualiza o seu estado.",
-      "failed": "O turno na nuvem falhou."
+      "failed": "O turno na nuvem falhou.",
+      "codex_default_model": "O Codex Cloud executou este turno com o seu próprio modelo predefinido, não com {model}: só a ligação em direto aceita um modelo, e essa ligação não estava disponível.",
+      "codex_default_model_reason": "O Codex Cloud executou este turno com o seu próprio modelo predefinido, não com {model}: a ligação em direto foi recusada ({reason})."
     },
     "capability": {
       "refusal_hints": {

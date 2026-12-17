@@ -227,6 +227,13 @@ describe("MarkdownProse fences", () => {
     expect(within(fence).getByTestId("inline-html-frame")).toBeDefined();
   });
 
+  it("keeps the inline toolbar in its own stacking context below thread questions", () => {
+    render(<RenderedFence language="svg" code={SVG} />);
+    const fence = screen.getByTestId("rendered-fence");
+    expect(screen.getByTestId("visual-verify-badge").closest(".isolate")).toBe(fence);
+    expect(screen.getByTestId("visual-expand").closest(".isolate")).toBe(fence);
+  });
+
   it("opens the visual large on request", () => {
     render(<MarkdownProse slug="r" path="r.md" files={[]} text={"```svg\n<svg viewBox=\"0 0 4 4\"><title>Sign-in flow</title></svg>\n```\n"} />);
     expect(screen.getByText("Sign-in flow")).toBeDefined(); // the caption

@@ -44,7 +44,14 @@ from dodaios.agentic_ide import (
     git_overview,
     session_pull_requests,
 )
-from dodaios.agentic_ide.session_calls import ToolRun, commands, enter, git_calls, tool_runs
+from dodaios.agentic_ide.session_calls import (
+    ToolRun,
+    commands,
+    enter,
+    git_calls,
+    remembering,
+    tool_runs,
+)
 from dodaios.agentic_ide.session_pull_requests import Mention
 
 
@@ -340,6 +347,8 @@ class _Evidence:
     found: _Found
     # False when the record could not be read, which is not an empty record.
     readable: bool = True
+    # How its command lines were taken apart, for the next read once it grows.
+    parsed: dict[tuple[str, str], Any] = field(default_factory=dict)
 
 
 _cache: dict[tuple[str, str, str, float], _Evidence] = {}
@@ -478,7 +487,10 @@ def _transcript_evidence(record: PaneBranchRecord) -> _Found | None:
         # Not read (locked, being rotated): that is no evidence about the
         # record, so it is not kept beyond the short window either.
         events, stamp = [], None
-    found = _read_from(events, record)
+    with remembering(cached.parsed if cached is not None else None) as parsed:
+        found = _read_from(events, record)
+    if not readable and cached is not None:
+        parsed = cached.parsed
     # A lead that hands its Git work to sub-agents has none of it in its own
     # record; their records belong to this thread all the same.
     delegated = _delegated(record)
@@ -488,7 +500,7 @@ def _transcript_evidence(record: PaneBranchRecord) -> _Found | None:
         found = _together([found, *delegated])
         readable = readable or bool(delegated)
     with _cache_lock:
-        _cache[key] = _Evidence(now, now, stamp, substamp, found, readable)
+        _cache[key] = _Evidence(now, now, stamp, substamp, found, readable, parsed)
         for expired in [key for key, entry in _cache.items() if now - entry.used_at > 1800]:
             del _cache[expired]
     return found if readable else None
@@ -520,9 +532,10 @@ def _own_evidence(record: PaneBranchRecord) -> _Found:
         if cached is not None and cached.stamp == stamp:
             cached.read_at = cached.used_at = now
             return cached.found
-    found = _read_from(events, record)
+    with remembering(cached.parsed if cached is not None else None) as parsed:
+        found = _read_from(events, record)
     with _cache_lock:
-        _cache[key] = _Evidence(now, now, stamp, None, found)
+        _cache[key] = _Evidence(now, now, stamp, None, found, parsed=parsed)
     return found
 
 

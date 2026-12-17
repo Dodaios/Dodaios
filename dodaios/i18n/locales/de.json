@@ -541,7 +541,9 @@
       "unconfirmed": "Der Cloud-Dienst hat den Empfang nicht bestätigt. Prüfe den Auftrag beim Anbieter, bevor du die Nachricht erneut sendest.",
       "stopped_waiting": "Dodaios wartet nicht mehr auf die Antwort. Der Auftrag kann in der Cloud weiterlaufen.",
       "check_progress": "Das Ergebnis ist noch nicht verfügbar. Öffne den Cloud-Auftrag oder aktualisiere seinen Status.",
-      "failed": "Die Cloud-Anfrage ist fehlgeschlagen."
+      "failed": "Die Cloud-Anfrage ist fehlgeschlagen.",
+      "codex_default_model": "Codex Cloud hat diese Anfrage mit seinem eigenen Standardmodell ausgeführt, nicht mit {model}: Nur die Live-Verbindung übernimmt ein Modell, und sie war nicht verfügbar.",
+      "codex_default_model_reason": "Codex Cloud hat diese Anfrage mit seinem eigenen Standardmodell ausgeführt, nicht mit {model}: Die Live-Verbindung wurde abgelehnt ({reason})."
     },
     "capability": {
       "refusal_hints": {

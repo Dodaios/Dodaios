@@ -176,7 +176,7 @@ async def check(
     first = recipients[0] if recipients else Recipient()
     order = order_from(args, first, writer=writer, session=session)
 
-    gave_up = threading.Event()
+    claim = gate.Claim()
 
     def run(read_repository: bool) -> gate.Decision:
         return gate.review(
@@ -187,18 +187,36 @@ async def check(
             standing=config.standing_rules,
             record=config.record,
             read_repository=read_repository,
-            abandoned=gave_up if read_repository else None,
+            claim=claim if read_repository else None,
         )
 
+    if args.get("_skip_repo_lookup"):
+        # A spoken turn's clock: check the brief on its wording alone without
+        # blocking on repository indexing, git grep, or file peeks.
+        return await asyncio.to_thread(run, False)
+
+    slow = asyncio.ensure_future(asyncio.to_thread(run, True))
     try:
-        return await asyncio.wait_for(asyncio.to_thread(run, True), PASS_DEADLINE_S)
+        # Shielded: the deadline stops the waiting, not the pass, whose answer
+        # may still be the one that counts (below).
+        return await asyncio.wait_for(asyncio.shield(slow), PASS_DEADLINE_S)
     except TimeoutError:
+        if not claim.abandon():
+            # The pass already had its answer and may have taken the brief this
+            # one revises off the waiting list; only it can say so.
+            return await slow
         # The repository could not be read in time (a huge folder, a machine
         # under load). The hand-off does not wait: the brief is checked on its
         # wording alone, and the slow pass, when it ends, counts for nothing.
-        gave_up.set()
+        slow.add_done_callback(_observe_abandoned)
         log.warning("brief hand-off: repository look-up took too long; checking wording only")
         return await asyncio.to_thread(run, False)
+
+
+def _observe_abandoned(done: asyncio.Future[gate.Decision]) -> None:
+    """Log a fault of a pass nobody waits for, instead of an unretrieved-exception warning."""
+    if not done.cancelled() and (error := done.exception()) is not None:
+        log.warning("brief hand-off: an abandoned pass failed", exc_info=error)
 
 
 async def synthesize(

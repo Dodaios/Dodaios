@@ -1129,8 +1129,26 @@ def test_cloud_capabilities_publish_model_and_effort_support() -> None:
     codex_cap = cloud_mod.RUNNER_CLOUD["codex-cli"]
     devin_cap = cloud_mod.RUNNER_CLOUD["devin-cli"]
     assert (claude_cap.supports_model, claude_cap.supports_effort) == (True, True)
-    assert (codex_cap.supports_model, codex_cap.supports_effort) == (False, False)
+    assert (codex_cap.supports_model, codex_cap.supports_effort) == (True, True)
     assert (devin_cap.supports_model, devin_cap.supports_effort) == (True, False)
+
+
+def test_codex_cloud_model_pick_follows_the_live_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex Cloud offers a model only while its App-Server WebSocket is on."""
+    monkeypatch.delenv("DODAIOS_CODEX_CLOUD_WS", raising=False)
+    wire = cloud_mod.cloud_capability_dict("codex-cli")
+    assert wire is not None
+    assert (wire["supports_model"], wire["supports_effort"]) == (True, True)
+
+    monkeypatch.setenv("DODAIOS_CODEX_CLOUD_WS", "0")
+    wire = cloud_mod.cloud_capability_dict("codex-cli")
+    assert wire is not None
+    assert (wire["supports_model"], wire["supports_effort"]) == (False, False)
+    # The other clouds do not depend on the Codex switch.
+    claude = cloud_mod.cloud_capability("claude-cli")
+    assert claude is not None and claude.supports_model is True
 
 
 def test_claude_cloud_resume_preserves_model_and_effort() -> None:

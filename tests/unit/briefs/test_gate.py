@@ -255,3 +255,60 @@ async def test_a_hand_off_does_not_wait_for_a_repository_that_cannot_be_read(
         [Recipient(cli="claude", folder=str(project))],
     )
     assert after.revised is False
+
+
+async def test_a_pass_past_its_deadline_that_took_the_revision_still_answers(
+    briefs_on, project, monkeypatch, caplog
+):
+    # The deadline can strike after the slow pass took the waiting revision,
+    # while it still records the order (slow on Windows). Its answer is then
+    # the one that counts: checking the wording again would find no revision
+    # waiting and treat the person's revised brief as a new order.
+    import threading
+    import time
+
+    committed = threading.Event()
+
+    class LateDeadline(gate.Claim):
+        """The deadline fires only once the pass committed, however slow its look-up."""
+
+        def commit(self) -> bool:
+            try:
+                return super().commit()
+            finally:
+                committed.set()
+
+        def abandon(self) -> bool:
+            assert committed.wait(15)
+            return super().abandon()
+
+    recipients = [Recipient(cli="claude", folder=str(project))]
+    first = await handoff.check(
+        {"prompt": WEAK.task, "_person_words": "fix the upload"}, recipients
+    )
+    assert first.send is False
+    record = gate._record
+
+    def slow_record(*args, **kwargs):
+        time.sleep(0.4)
+        return record(*args, **kwargs)
+
+    monkeypatch.setattr(gate, "_record", slow_record)
+    monkeypatch.setattr(gate, "Claim", LateDeadline)
+    monkeypatch.setattr(handoff, "PASS_DEADLINE_S", 0.2)
+    revised = await handoff.check(
+        {"prompt": REVISED.text(), "_person_words": "fix the upload"}, recipients
+    )
+    assert revised.send is True and revised.revised is True
+    assert revised.brief_id == first.brief_id
+    assert "checking wording only" not in caplog.text
+    assert len(brief_log.get_log().rows()) == 1
+
+
+def test_a_claim_is_either_committed_or_abandoned_never_both():
+    committed = gate.Claim()
+    assert committed.commit() is True and committed.abandon() is False
+    assert committed.commit() is True
+    abandoned = gate.Claim()
+    assert abandoned.abandon() is True and abandoned.commit() is False
+    assert abandoned.abandon() is True

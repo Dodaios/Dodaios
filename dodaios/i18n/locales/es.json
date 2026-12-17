@@ -541,7 +541,9 @@
       "unconfirmed": "El servicio en la nube no confirmó la entrega. Comprueba la tarea en el portal del proveedor antes de volver a enviar el mensaje.",
       "stopped_waiting": "Dodaios dejó de esperar. La tarea puede continuar en la nube.",
       "check_progress": "El resultado aún no está disponible. Abre la tarea en la nube o actualiza su estado.",
-      "failed": "El turno en la nube falló."
+      "failed": "El turno en la nube falló.",
+      "codex_default_model": "Codex Cloud ejecutó este turno con su propio modelo predeterminado, no con {model}: solo su conexión en vivo acepta un modelo, y esa conexión no estaba disponible.",
+      "codex_default_model_reason": "Codex Cloud ejecutó este turno con su propio modelo predeterminado, no con {model}: su conexión en vivo fue rechazada ({reason})."
     },
     "capability": {
       "refusal_hints": {
