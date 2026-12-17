@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from dodaios.agent_chat import context_handover
+from dodaios.agent_chat import context_handover, thread_sessions
 from dodaios.agent_chat.catalog import PROVIDER_ROWS, provider_row
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key, normalize_permission
@@ -207,7 +207,7 @@ def switch_session_runner_internal(
     carried = _count_carried_messages(history)
 
     pending_handover = ""
-    if cross_family and history:
+    if cross_family and history and not thread_sessions.has_fork_history(session):
         packet = context_handover.build_handover(
             history,
             to_provider=to_provider,

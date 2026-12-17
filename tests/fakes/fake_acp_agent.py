@@ -207,9 +207,11 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
             frame = _read()
             if frame is None:
                 return
-            if frame.get("method") == "session/cancel" and not os.environ.get(
-                "FAKE_ACP_IGNORE_CANCEL"
-            ):
+            if frame.get("method") == "session/cancel":
+                _text(session_id, "late output")
+                if os.environ.get("FAKE_ACP_IGNORE_CANCEL"):
+                    _send({"jsonrpc": "2.0", "id": 99, "result": {"stopReason": "cancelled"}})
+                    continue
                 _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
     if "SETSID" in text:

@@ -111,9 +111,6 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-    runner = _r.resolve_runner(
-        source.provider, surface=source.surface, account_id=source.account_id
-    )
     cwd = await asyncio.to_thread(_r.chat_working_folder, svc, source.surface, source.cwd)
     checkpoint_restored = False
     worktree_branch = ""
@@ -148,11 +145,9 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
             make_fork,
             svc,
             source,
-            runner=runner,
             cwd=cwd,
             title=body.title.strip() or source.title,
             up_to_turn_id=up_to_turn,
-            source_running=source_running,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
