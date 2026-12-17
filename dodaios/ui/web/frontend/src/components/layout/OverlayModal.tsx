@@ -32,17 +32,20 @@ const NESTED_MODAL_SELECTOR = [
  */
 export function OverlayModal({
   title,
+  headerActions,
   onClose,
   children,
   testId,
   closeTestId,
   dataAttributes,
   initialFocusSelector,
+  openerSelector,
   fallbackFocusSelector,
   shouldBlockEscape,
   className,
 }: {
   title: string;
+  headerActions?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   testId: string;
@@ -51,6 +54,8 @@ export function OverlayModal({
   dataAttributes?: Record<string, string>;
   /** Optional selector inside the dialog to receive initial focus on open. */
   initialFocusSelector?: string;
+  /** Prefer the actual trigger if focus moved while a lazy dialog loaded. */
+  openerSelector?: string;
   /** Fallback element selector to focus on close if the opener is gone. */
   fallbackFocusSelector?: string;
   /** Return true when a nested control inside the modal owns Escape. */
@@ -97,7 +102,8 @@ export function OverlayModal({
   }, [initialFocusSelector]);
 
   const restoreFocus = useCallback(() => {
-    const previous = openerRef.current;
+    const previous = (openerSelector ? document.querySelector<HTMLElement>(openerSelector) : null)
+      ?? openerRef.current;
     const target =
       previous instanceof HTMLElement && previous.isConnected && previous !== document.body
         ? previous
@@ -109,7 +115,7 @@ export function OverlayModal({
     if (needsTabIndex) target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
     if (needsTabIndex) target.removeAttribute("tabindex");
-  }, [fallbackFocusSelector]);
+  }, [openerSelector, fallbackFocusSelector]);
 
   return (
     <Dialog.Root
@@ -188,9 +194,10 @@ export function OverlayModal({
               data-testid={`${testId}-header`}
               className="flex h-12 shrink-0 select-none items-center justify-between border-b border-border/80 bg-card/60 px-5"
             >
-              <Dialog.Title className="text-[15px] font-semibold tracking-[-0.01em] text-foreground-strong">
+              <Dialog.Title className="mr-auto text-[15px] font-semibold tracking-[-0.01em] text-foreground-strong">
                 {title}
               </Dialog.Title>
+              {headerActions}
               <button
                 type="button"
                 data-testid={closeTestId ?? `${testId}-close`}

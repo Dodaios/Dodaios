@@ -989,6 +989,29 @@
     "indicator_label": "Sprachstatus"
   },
   "sidebar": {
+    "canopy": {
+      "title": "Canopy",
+      "window": "Campus in einem eigenen Fenster öffnen",
+      "continue": "Canopy in diesem Fenster öffnen",
+      "continue_hint": "Die Vorschau kann den Campus direkt im eigenen Fenster öffnen. Dafür muss Canopy auf diesem Computer laufen.",
+      "separate": "Canopy lässt sich in diesem Fenster nicht einbetten. Wenn Canopy bereits läuft, öffne den Campus in einem neuen Tab. Sonst starte zuerst die Desktop-Verknüpfung.",
+      "manual": "Lade die Installationsdatei auf der Canopy-Startseite im Browser herunter.",
+      "tip": "Canopy · 3D-Campus",
+      "browser": "Im Browser öffnen",
+      "install": "Canopy installieren",
+      "offline": "Canopy ist offline. Starte Canopy auf diesem Computer und versuche es erneut.",
+      "windows": "Canopy ist offline. Öffne „Dodaios – Canopy“ auf dem Desktop und versuche es erneut. Zur Erstinstallation öffne {installer} im Ordner „Downloads“.",
+      "desktop": "Starte den installierten Campus direkt hier. Bei der ersten Einrichtung speichere die Installationsdatei und öffne die markierte Datei im Ordner „Downloads“.",
+      "start": "Canopy starten",
+      "starting": "Canopy startet …",
+      "start_failed": "Canopy konnte nicht gestartet werden. Öffne „Dodaios – Canopy“ auf dem Desktop oder installiere die aktuelle Version.",
+      "save": "Installer speichern und anzeigen",
+      "saved": "Die Installationsdatei wurde geprüft und im Ordner „Downloads“ gespeichert.",
+      "save_failed": "Die Installationsdatei konnte nicht geprüft oder gespeichert werden. Wenn Canopy läuft, versuche den Download im Browser.",
+      "reveal": "Installationsdatei anzeigen",
+      "reveal_failed": "Die Installationsdatei konnte nicht angezeigt werden. Prüfe, ob sie im Ordner „Downloads“ liegt.",
+      "local_only": "Öffne Dodaios auf dem Computer, auf dem Canopy läuft, um den 3D-Campus zu besuchen."
+    },
     "agent_state": {
       "working": "Arbeitet",
       "waiting": "Braucht dich",

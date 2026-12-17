@@ -34,12 +34,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("renders the streamlined unified sidebar order: Dodaios at top, then New, Search, Voice, Nodes, Code Review, Plugins", () => {
   render(<SidebarHead />);
   const order = [
     "sidebar-assistant",
+    "sidebar-canopy",
     "sidebar-new-chat",
     "sidebar-search",
     "sidebar-shortcut-dictation",
@@ -56,6 +58,30 @@ it("renders the streamlined unified sidebar order: Dodaios at top, then New, Sea
   expect(useEventStore.getState().activeSection).toBe("code-review");
   fireEvent.click(screen.getByTestId("sidebar-search"));
   expect(useThreadSearchStore.getState().open).toBe(true);
+});
+
+it("falls back to the in-app player only after a click when popups are blocked", async () => {
+  const popup = vi.spyOn(window, "open").mockReturnValue(null);
+  const request = vi.fn().mockResolvedValue(Response.json({ app: "dodaios-canopy", installed: true, version: "1.0.0" }));
+  vi.stubGlobal("fetch", request);
+  render(<SidebarHead />);
+  const button = screen.getByRole("button", { name: "Canopy" });
+  expect(button.closest('[data-testid="sidebar-assistant"]')).toBeNull();
+  fireEvent.mouseEnter(button);
+  fireEvent.focus(button);
+  expect(request).not.toHaveBeenCalled();
+  expect(document.querySelector("iframe")).toBeNull();
+
+  fireEvent.click(button);
+  expect(popup).toHaveBeenCalledTimes(1);
+  const dialog = await screen.findByRole("dialog", { name: "Canopy" });
+  expect(await screen.findByTitle("Canopy")).toBe(dialog.querySelector("iframe"));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByTestId("canopy-dialog-close"));
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(useEventStore.getState().activeSection).toBe("visualization");
 });
 
 it("starts a new chat from any page, in the pinned project when none is in view", () => {

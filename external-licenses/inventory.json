@@ -49,6 +49,12 @@
     "assets/readme/results-shipping.png": "699232b90256b189148070e83ea8e2c61c72aede52d48e2b0996254a29f86512",
     "assets/readme/side-by-side.png": "03241b05172001ebeca42cb37f9e3d94dda0ab259be133f8f2f8bd8259f9f1d7",
     "board-backend/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "canopy/Portal/redwood.jpg": "90e16bc1c72c274690bfac90e272d2bdbdcac17bcc4c552f9b8557b078a3fe01",
+    "canopy/package-lock.json": "0b2712aa7924ace8d2a3fba804e3b5aa578eb90834636d410a0bb0b49b9eb95a",
+    "canopy/package.json": "facc37a4920d208cdade171d832b8b327b0c526d5518f88924d73e3a25bbbdfb",
+    "canopy/requirements-qa.txt": "7bee0e6851804e6a615260be81085f349fd32880d5a49f2c5adc9e124073abff",
+    "canopy/requirements-win64.lock": "bc871bf2ec7849f6049ef7678d1389e1fb8062a9c37d3572fca5c362829024d3",
+    "canopy/requirements.txt": "9f06aed356127f1fafc10638a38fcc2eb2b1fbe5ae62e58d50c9fa367ace7e04",
     "docs/legal/LICENSE-MIT-5.7.0.txt": "e591401d6bdba6400e2987c275a07a84d1e484fcb4b1556f43e1e7ac4f36cf2d",
     "dodaios/assets/audio/outgoing-ringback.wav": "d8eb3672b7544b7e746692dc8571605348b526f72ebef3d0204f87a08aedb65a",
     "dodaios/assets/browser/LICENSE.browser-use": "135c57671b0ee957669b05a0ca00cc06f645496d351e2e732832c6e276da9a5e",
@@ -396,7 +402,7 @@
     "dodaios/ui/web/frontend/src/assets/tool-brands/stripe.svg": "130c6d957b8977f5eda2928267b9df531ca038a400a801765d263801bb1bd870",
     "dodaios/voice_engine/models.py": "9aea1fa3cf0ff682602e5bc473df574a5d3ad9c53a96b9d51dfc2171ba8258f1",
     "dodaios/voice_engine/requirements-engine.txt": "fd0416bf699b350dc1dd10a1f71fa95f60e0d89a79ca807369cd0d90568505ad",
-    "external-licenses/config.json": "c4a1cb71f2f3b7e8f63a9033b9bdc9d659011b68eb61eb010d600d231cea9aad",
+    "external-licenses/config.json": "e3cabe056aaefb88d937c1350da7e87f06a449d7915617d8cf4f7be08846ba6e",
     "external-licenses/sources/CC-BY-4.0.txt": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
     "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "600ca4e25fe11762b75a97e714707fab48bb778374e92d24c6ca068791661c11",
     "external-licenses/sources/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
@@ -589,6 +595,7 @@
     "uv.lock": "b180c7ff9efb480b83d5807b9783b85a36d7641b39f781432c1cc91c52f19c35"
   },
   "manual_review": {
+    "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
     "marks": "Confirm the redistribution basis for Cal.com, Higgsfield, Cartesia, Inworld and LiteLLM artwork.",
     "media": "Confirm rights records for demo media, original art, ringback and benchmark clips before external reuse.",
     "models": "Verify each downloaded voice, translation and stop detection model, including CC BY attribution and disabled NC entries, before caching in a release.",
@@ -625,6 +632,7 @@
       "integrity": "sha512-K1A6z8tS3XsmCMM86xoWdn7Fkdn9m6RSVtocUrJYIwZnFVkng/PvkEoWtOWmP+Scc6saYWHWZYbndEEXxl24jw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-3.2.0.tgz"
@@ -944,6 +952,7 @@
       "integrity": "sha512-S11EXWJyy0Mz5SYvRmY8nJYTFFd1LCNV+7cXyAgQtOOuzb4EsgfqDufL+9esx72/eLhsRdGZwaldu/h+E4t4BA==",
       "license": "MIT-0",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@csstools/color-helpers/-/color-helpers-5.1.0.tgz"
@@ -955,6 +964,7 @@
       "integrity": "sha512-3N8oaj+0juUw/1H3YwmDDJXCgTB1gKU6Hc/bB502u9zR0q2vd786XJH9QfrKIEgFlZmhZiq6epXl4rHqhzsIgQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@csstools/css-calc/-/css-calc-2.1.4.tgz"
@@ -966,6 +976,7 @@
       "integrity": "sha512-nbtKwh3a6xNVIp/VRuXV64yTKnb1IjTAEEh3irzS+HkKjAOYLTGNb9pmVNntZ8iVBHcWDA2Dof0QtPgFI1BaTA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@csstools/css-color-parser/-/css-color-parser-3.1.0.tgz"
@@ -977,6 +988,7 @@
       "integrity": "sha512-DaDeUkXZKjdGhgYaHNJTV9pV7Y9B3b644jCLs9Upc3VeNGg6LWARAT6O+Q+/COo+2gg/bM5rhpMAtf70WqfBdQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@csstools/css-parser-algorithms/-/css-parser-algorithms-3.0.5.tgz"
@@ -988,6 +1000,7 @@
       "integrity": "sha512-Vd/9EVDiu6PPJt9yAh6roZP6El1xHrdvIVGjyBsHR0RYwNHgL7FJPyIIW4fANJNG6FtyZfvlRPpFI4ZM/lubvw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-3.0.4.tgz"
@@ -2520,6 +2533,78 @@
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/@reduxjs/toolkit/-/toolkit-2.11.2.tgz"
+    },
+    "npm:@roamhq/wrtc-darwin-arm64@0.10.0": {
+      "documents": {
+        "npm:@roamhq/wrtc@0.10.0/package/AUTHORS": "1edd59b1ff7cc364051a89ba410d037e5626d3f95f4f24a96cb33e599364e2c7",
+        "npm:@roamhq/wrtc@0.10.0/package/LICENSE.md": "f60b9f48f13ae3244e461b650605addf2e499b290f7434cefd59c5b50f027290"
+      },
+      "integrity": "sha512-vFdi79jWuPHcnUcnuOjTvyKtmY/RI2xRQo9Y6RsIjIlYePN/7LTy00c+Ivrz4prYAPbp0oHscl7PDV64VUqGTQ==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/@roamhq/wrtc-darwin-arm64/-/wrtc-darwin-arm64-0.10.0.tgz"
+    },
+    "npm:@roamhq/wrtc-darwin-x64@0.10.0": {
+      "documents": {
+        "npm:@roamhq/wrtc@0.10.0/package/AUTHORS": "1edd59b1ff7cc364051a89ba410d037e5626d3f95f4f24a96cb33e599364e2c7",
+        "npm:@roamhq/wrtc@0.10.0/package/LICENSE.md": "f60b9f48f13ae3244e461b650605addf2e499b290f7434cefd59c5b50f027290"
+      },
+      "integrity": "sha512-H6852g2xYCuaR+/TrthpdMafs4bMfAUEpvRDhsIguzrK7Dz+MKpNI8MkwdqJN8W65J+7w7k+YqXIkTHe7Fz/cg==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/@roamhq/wrtc-darwin-x64/-/wrtc-darwin-x64-0.10.0.tgz"
+    },
+    "npm:@roamhq/wrtc-linux-arm64@0.10.0": {
+      "documents": {
+        "npm:@roamhq/wrtc@0.10.0/package/AUTHORS": "1edd59b1ff7cc364051a89ba410d037e5626d3f95f4f24a96cb33e599364e2c7",
+        "npm:@roamhq/wrtc@0.10.0/package/LICENSE.md": "f60b9f48f13ae3244e461b650605addf2e499b290f7434cefd59c5b50f027290"
+      },
+      "integrity": "sha512-fEuJbNjprxQG6QlFd2iqBW9x028RDSho6izVg7gyt8irdPiXWOxzOxNnYMs/B2fohBTd1wD4Qxfivl07/dCR8A==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/@roamhq/wrtc-linux-arm64/-/wrtc-linux-arm64-0.10.0.tgz"
+    },
+    "npm:@roamhq/wrtc-linux-x64@0.10.0": {
+      "documents": {
+        "npm:@roamhq/wrtc@0.10.0/package/AUTHORS": "1edd59b1ff7cc364051a89ba410d037e5626d3f95f4f24a96cb33e599364e2c7",
+        "npm:@roamhq/wrtc@0.10.0/package/LICENSE.md": "f60b9f48f13ae3244e461b650605addf2e499b290f7434cefd59c5b50f027290"
+      },
+      "integrity": "sha512-H32lK2eFg3sVb/9nkHIX5HIisxFoS82Gpesuea+zqAyRpRzSd5NpFXx28bVy9wQyRrNtj8k0bTUgEzWRzSbYCA==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/@roamhq/wrtc-linux-x64/-/wrtc-linux-x64-0.10.0.tgz"
+    },
+    "npm:@roamhq/wrtc-win32-x64@0.10.0": {
+      "documents": {
+        "npm:@roamhq/wrtc@0.10.0/package/AUTHORS": "1edd59b1ff7cc364051a89ba410d037e5626d3f95f4f24a96cb33e599364e2c7",
+        "npm:@roamhq/wrtc@0.10.0/package/LICENSE.md": "f60b9f48f13ae3244e461b650605addf2e499b290f7434cefd59c5b50f027290"
+      },
+      "integrity": "sha512-wEVXMvLrBizdLyrd+Zc7zb7zpwUuHUBXwrdIvI69e3i/AA8YsVYI2xo/sxk6GoQ+o8a14ONc4SStDS35TCjg+w==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/@roamhq/wrtc-win32-x64/-/wrtc-win32-x64-0.10.0.tgz"
+    },
+    "npm:@roamhq/wrtc@0.10.0": {
+      "documents": {
+        "package/AUTHORS": "1edd59b1ff7cc364051a89ba410d037e5626d3f95f4f24a96cb33e599364e2c7",
+        "package/LICENSE.md": "f60b9f48f13ae3244e461b650605addf2e499b290f7434cefd59c5b50f027290"
+      },
+      "integrity": "sha512-yFqQQ0EV1ZUHaphh3tmjoxPi2wzhW2vjmzoAVNRRLUjXYd2e1nvwi9TKfE2w4WNvNws/hBkouvOt23Xo9FkXkQ==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/@roamhq/wrtc/-/wrtc-0.10.0.tgz"
     },
     "npm:@rolldown/pluginutils@1.0.0-beta.27": {
       "documents": {
@@ -4213,6 +4298,7 @@
       "integrity": "sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/agent-base/-/agent-base-7.1.4.tgz"
@@ -4323,6 +4409,7 @@
       "integrity": "sha512-Oei9OH4tRh0YqU3GxhX79dM/mwVgvbZJaSNaRk+bshkj0S5cfHcgYakreBjrHwatXKbz+IoIdYLxrKim2MjW0Q==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/asynckit/-/asynckit-0.4.0.tgz"
@@ -4445,9 +4532,21 @@
       "integrity": "sha512-Sp1ablJ0ivDkSzjcaJdxEunN5/XvksFJ2sMBFfq6x0ryhQV/2b/KwFe21cMpmHtPOSij8K99/wSfoEuTObmuMQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz"
+    },
+    "npm:caller@1.1.0": {
+      "documents": {
+        "package/LICENSE": "435a6722c786b0a56fbe7387028f1d9d3f3a2d0fb615bb8fee118727c3f59b7b"
+      },
+      "integrity": "sha512-n+21IZC3j06YpCWaxmUy5AnVqhmCIM2bQtqQyy00HJlmStRt6kwDX5F9Z97pqwAB+G/tgSz6q/kUBbNyQzIubw==",
+      "license": "MIT",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/caller/-/caller-1.1.0.tgz"
     },
     "npm:camelcase-css@2.0.1": {
       "documents": {
@@ -4665,6 +4764,7 @@
       "integrity": "sha512-FQN4MRfuJeHf7cBbBMJFXhKSDq+2kAArBlmRBvcvFE5BB1HZKXtSFASDhdlz9zOYwxh8lDdnvmMOe/+5cdoEdg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/combined-stream/-/combined-stream-1.0.8.tgz"
@@ -4797,6 +4897,7 @@
       "integrity": "sha512-2z+rWdzbbSZv6/rhtvzvqeZQHrBaqgogqt85sqFNbabZOuFbCVFb8kPeEtZjiKkbrm395irpNKiYeFeLiQnFPg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/cssstyle/-/cssstyle-4.6.0.tgz"
@@ -5271,6 +5372,7 @@
       "integrity": "sha512-ZYP5VBHshaDAiVZxjbRVcFJpc+4xGgT0bK3vzy1HLN8jTO975HEbuYzZJcHoQEY5K1a0z8YayJkyVETa08eNTg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/data-urls/-/data-urls-5.0.0.tgz"
@@ -5293,6 +5395,7 @@
       "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/electron_shell/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json"
       ],
@@ -5316,6 +5419,7 @@
       "integrity": "sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/decimal.js/-/decimal.js-10.6.0.tgz"
@@ -5349,6 +5453,7 @@
       "integrity": "sha512-ZySD7Nf91aLB0RxL4KGrKHBXl7Eds1DAmEdcoVawXnLD7SDhpNgtuII2aAkg7a7QS41jxPSZ17p4VdGnMHk3MQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/delayed-stream/-/delayed-stream-1.0.0.tgz"
@@ -5431,6 +5536,17 @@
       ],
       "url": "https://registry.npmjs.org/dom-accessibility-api/-/dom-accessibility-api-0.5.16.tgz"
     },
+    "npm:domexception@4.0.0": {
+      "documents": {
+        "package/LICENSE.txt": "ed71a70f6fae0f721d7d1ed623e842c442b9625ed74930edff98d22257ca727c"
+      },
+      "integrity": "sha512-A2is4PLG+eeSfoTMA95/s4pvAoSo2mKtiM5jlHkAVewmiO8ISFTFKZjH7UAM1Atli/OT/7JHOrJRJiMKUZKYBw==",
+      "license": "MIT",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/domexception/-/domexception-4.0.0.tgz"
+    },
     "npm:dompurify@3.5.1": {
       "documents": {
         "package/LICENSE": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a",
@@ -5462,6 +5578,7 @@
       "integrity": "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/dunder-proto/-/dunder-proto-1.0.1.tgz"
@@ -5507,6 +5624,7 @@
       "integrity": "sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==",
       "license": "BSD-2-Clause",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/entities/-/entities-6.0.1.tgz"
@@ -5540,6 +5658,7 @@
       "integrity": "sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/es-define-property/-/es-define-property-1.0.1.tgz"
@@ -5551,6 +5670,7 @@
       "integrity": "sha512-Zf5H2Kxt2xjTvbJvP2ZWLEICxA6j+hAmMzIlypy4xcBg1vKVnx89Wy0GbS+kf5cwCVFFzdCFh2XSCFNULS6csw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/es-errors/-/es-errors-1.3.0.tgz"
@@ -5577,6 +5697,17 @@
       ],
       "url": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.1.tgz"
     },
+    "npm:es-object-atoms@1.1.2": {
+      "documents": {
+        "package/LICENSE": "5e325595b4ea8cfec3802f545b1def5d7b73e4a5b8e9ba63e32a320f67732292"
+      },
+      "integrity": "sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==",
+      "license": "MIT",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/es-object-atoms/-/es-object-atoms-1.1.2.tgz"
+    },
     "npm:es-set-tostringtag@2.1.0": {
       "documents": {
         "package/LICENSE": "1a3aeb1f1398bd697d57c3c585faadf59d825aca6e3162cd7eeb72ff76eb2466"
@@ -5584,6 +5715,7 @@
       "integrity": "sha512-j6vWzfrGVfyXxge+O0x5sh6cvxAog0a/4Rdd2K36zCMV5eJ+/+tOAngRO8cODMNWbVRdVlmGZQL2YS3yR8bIUA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/es-set-tostringtag/-/es-set-tostringtag-2.1.0.tgz"
@@ -5819,6 +5951,17 @@
       ],
       "url": "https://registry.npmjs.org/form-data/-/form-data-4.0.6.tgz"
     },
+    "npm:form-data@4.0.7": {
+      "documents": {
+        "package/License": "e5b780d4f38d1d3328e3e53186c4e62d3fa149ea6f2bacd5de5ad0c30ac85343"
+      },
+      "integrity": "sha512-ih1mhUKO67ZUiadFzRnVmvt++G5h/Cvz2+NBUrxB9ll8z89J3sTnvxRWFXPNttCUE0+XYUnWm8zrBx2xJ89J5g==",
+      "license": "MIT",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/form-data/-/form-data-4.0.7.tgz"
+    },
     "npm:fraction.js@5.3.4": {
       "documents": {
         "package/LICENSE": "ea6916b674c353de0e9b84b9c91e3b3f8c620a1000d6a65662961b8a67840f19"
@@ -5870,6 +6013,7 @@
       "integrity": "sha512-7XHNxH7qX9xG5mIwxkhumTox/MIRNcOgDrxWsMt2pAr23WHp6MrRlN7FBSFpCpr+oVO0F744iUgR82nJMfG2SA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/function-bind/-/function-bind-1.1.2.tgz"
@@ -5904,6 +6048,7 @@
       "integrity": "sha512-9fSjSaos/fRIVIp+xSJlE6lfwhES7LNtKaCBIamHsjr2na1BiABJPo0mOjjz8GJDURarmCPGqaiVg5mfjb98CQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/get-intrinsic/-/get-intrinsic-1.3.0.tgz"
@@ -5926,6 +6071,7 @@
       "integrity": "sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/get-proto/-/get-proto-1.0.1.tgz"
@@ -5993,6 +6139,7 @@
       "integrity": "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz"
@@ -6038,6 +6185,7 @@
       "integrity": "sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz"
@@ -6049,6 +6197,7 @@
       "integrity": "sha512-NqADB8VjPFLM2V0VvHUewwwsw0ZWBaIdgo+ieHtK3hasLz4qeCRjYcqfB6AQrBggRKppKF8L52/VqdVsO47Dlw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/has-tostringtag/-/has-tostringtag-1.0.2.tgz"
@@ -6060,6 +6209,7 @@
       "integrity": "sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/hasown/-/hasown-2.0.4.tgz"
@@ -6148,6 +6298,7 @@
       "integrity": "sha512-Y22oTqIU4uuPgEemfz7NDJz6OeKf12Lsu+QC+s3BVpda64lTiMYCyGwg5ki4vFxkMwQdeZDl2adZoqUgdFuTgQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-4.0.0.tgz"
@@ -6192,6 +6343,7 @@
       "integrity": "sha512-T1gkAiYYDWYx3V5Bmyu7HcfcvL7mUrTWiM6yOfa3PIphViJ/gFPbvidQ+veqSOHci/PxBcDabeUNCzpOODJZig==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/http-proxy-agent/-/http-proxy-agent-7.0.2.tgz"
@@ -6203,6 +6355,7 @@
       "integrity": "sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/https-proxy-agent/-/https-proxy-agent-7.0.6.tgz"
@@ -6214,6 +6367,7 @@
       "integrity": "sha512-4fCk79wshMdzMp2rH06qWrJE4iolqLhCUH+OiuIgU++RB0+94NlDL81atO7GX55uUKueo0txHNtvEyI6D7WdMw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.6.3.tgz"
@@ -6456,6 +6610,7 @@
       "integrity": "sha512-bCYeRA2rVibKZd+s2625gGnGF/t7DSqDs4dP7CrLA1m7jKWz6pps0LpYLJN8Q64HtmPKJ1hrN3nzPNKFEKOUiQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/is-potential-custom-element-name/-/is-potential-custom-element-name-1.0.1.tgz"
@@ -6544,6 +6699,7 @@
       "integrity": "sha512-8i7LzZj7BF8uplX+ZyOlIz86V6TAsSs+np6m1kpW9u0JWi4z/1t+FzcK1aek+ybTnAC4KhBL4uXCNT0wcUIeCw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/jsdom/-/jsdom-25.0.1.tgz"
@@ -6754,6 +6910,7 @@
       "integrity": "sha512-JNAzZcXrCt42VGLuYz0zfAzDfAvJWW6AfYlDBQyDV5DClI2m5sAmK+OIO7s59XfsRsWHp02jAJrRadPRGTt6SQ==",
       "license": "ISC",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/lru-cache/-/lru-cache-10.4.3.tgz"
@@ -6875,6 +7032,7 @@
       "integrity": "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/math-intrinsics/-/math-intrinsics-1.1.0.tgz"
@@ -7425,6 +7583,7 @@
       "integrity": "sha512-sPU4uV7dYlvtWJxwwxHD0PuihVNiE7TyAbQ5SWxDCB9mUYvOgroQOwYQQOKPJ8CIbE+1ETVlOoK1UC2nU3gYvg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/mime-db/-/mime-db-1.52.0.tgz"
@@ -7436,6 +7595,7 @@
       "integrity": "sha512-ZDY+bPm5zTTF+YpCrAU9nK0UgICYPT0QtT1NZWFv4s++TNkcgVaT0g6+4R2uI4MjQjzysHB1zxuWL50hzaeXiw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/mime-types/-/mime-types-2.1.35.tgz"
@@ -7481,6 +7641,7 @@
       "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/electron_shell/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json"
       ],
@@ -7541,6 +7702,17 @@
       ],
       "url": "https://registry.npmjs.org/node-releases/-/node-releases-2.0.57.tgz"
     },
+    "npm:node-web-audio-api@2.3.0": {
+      "documents": {
+        "package/LICENSE": "f2121dcc8ce00b36a8a93bbc3b720bb62a9e852ec730f38375aebf03a5bddd35"
+      },
+      "integrity": "sha512-pMt4Lozrg2jSiAdWpttAIFey2SH0W+dFr2o8yWWF2FjUbpc1NLyyax2W815re6vL/rfbDc9J1Y4XiLEr7144LQ==",
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/node-web-audio-api/-/node-web-audio-api-2.3.0.tgz"
+    },
     "npm:normalize-path@3.0.0": {
       "documents": {
         "package/LICENSE": "e70ff771504ba41f2be55de812a017ff46433d7a250c862e38fc419159e44500"
@@ -7562,6 +7734,17 @@
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/nwsapi/-/nwsapi-2.2.23.tgz"
+    },
+    "npm:nwsapi@2.2.28": {
+      "documents": {
+        "package/LICENSE": "2aebdf8ae67777ccb2fa66b32066c1a16bd71085011bb4085dc7408e2947d2c2"
+      },
+      "integrity": "sha512-IlVB7OS7qrOsVYlpnFIkETjMwT9jwvmocJmmM+GZU/PAB3uGi9Ezd7vcWhWBUnSc0ya4ppmQITOyP1ez9gg8cg==",
+      "license": "MIT",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/nwsapi/-/nwsapi-2.2.28.tgz"
     },
     "npm:object-assign@4.1.1": {
       "documents": {
@@ -7692,6 +7875,7 @@
       "integrity": "sha512-IInvU7fabl34qmi9gY8XOVxhYyMyuH2xUNpb2q8/Y+7552KlejkRvqvD19nMoUW/uQGGbqNpA6Tufu5FL5BZgw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/parse5/-/parse5-7.3.0.tgz"
@@ -7982,6 +8166,18 @@
       ],
       "url": "https://registry.npmjs.org/potpack/-/potpack-1.0.2.tgz"
     },
+    "npm:prettier@3.10.2": {
+      "documents": {
+        "package/LICENSE": "b0f2417199889f1c0d28ec4e0244eacf1a15de5819d61f641dd7d8f45153ac9c",
+        "package/THIRD-PARTY-NOTICES.md": "79a2c591551e3601affb3faea26a59e03f0f503e5b211504c4734c15c8e9daf7"
+      },
+      "integrity": "sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==",
+      "license": "MIT",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/prettier/-/prettier-3.10.2.tgz"
+    },
     "npm:pretty-format@27.5.1": {
       "documents": {
         "package/LICENSE": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85"
@@ -8210,6 +8406,7 @@
       "integrity": "sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz"
@@ -8650,6 +8847,7 @@
       "integrity": "sha512-TrEMa7JGdVm0UThDJSx7ddw5nVm3UJS9o9CCIZ72B1vSyEZoziDqBYP3XIoi/12lKrJR8rE3jeFHMok2F/Mnsg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/rrweb-cssom/-/rrweb-cssom-0.7.1.tgz"
@@ -8661,6 +8859,7 @@
       "integrity": "sha512-guoltQEx+9aMf2gDZ0s62EcV8lsXR+0w8915TC3ITdn2YueuNjdAYh/levpU9nFaoChh9RUS5ZdQMrKfVEN9tw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/rrweb-cssom/-/rrweb-cssom-0.8.0.tgz"
@@ -8694,6 +8893,7 @@
       "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz"
@@ -8716,6 +8916,7 @@
       "integrity": "sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==",
       "license": "ISC",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/saxes/-/saxes-6.0.0.tgz"
@@ -9004,6 +9205,7 @@
       "integrity": "sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/symbol-tree/-/symbol-tree-3.2.4.tgz"
@@ -9175,6 +9377,7 @@
       "integrity": "sha512-Je6p7pkk+KMzMv2XXKmAE3McmolOQFdxkKw0R8EYNr7sELW46JqnNeTX8ybPiQgvg1ymCoF8LXs5fzFaZvJPTA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/tldts-core/-/tldts-core-6.1.86.tgz"
@@ -9186,6 +9389,7 @@
       "integrity": "sha512-WMi/OQ2axVTf/ykqCQgXiIct+mSQDFdH2fkwhPwgEwvJ1kSzZRiinb0zF2Xb8u4+OqPChmyI6MEu4EezNJz+FQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/tldts/-/tldts-6.1.86.tgz"
@@ -9208,6 +9412,7 @@
       "integrity": "sha512-FVDYdxtnj0G6Qm/DhNPSb8Ju59ULcup3tuJxkFb5K8Bv2pUXILbf0xZWU8PX8Ov19OXljbUyveOFwRMwkXzO+A==",
       "license": "BSD-3-Clause",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/tough-cookie/-/tough-cookie-5.1.2.tgz"
@@ -9219,6 +9424,7 @@
       "integrity": "sha512-hdF5ZgjTqgAntKkklYw0R03MG2x/bSzTtkxmIRw/sTNV8YXsCJ1tfLAX23lhxhHJlEf3CRCOCGGWw3vI3GaSPw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/tr46/-/tr46-5.1.1.tgz"
@@ -9682,6 +9888,7 @@
       "integrity": "sha512-o8qghlI8NZHU1lLPrpi2+Uq7abh4GGPpYANlalzWxyWteJOCsr/P+oPBA49TOLu5FTZO4d3F9MnWJfiMo4BkmA==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/w3c-xmlserializer/-/w3c-xmlserializer-5.0.0.tgz"
@@ -9716,9 +9923,21 @@
       "integrity": "sha512-VwddBukDzu71offAQR975unBIGqfKZpM+8ZX6ySk8nYhVoo5CYaZyzt3YBvYtRtO+aoGlqxPg/B87NGVZ/fu6g==",
       "license": "BSD-2-Clause",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-7.0.0.tgz"
+    },
+    "npm:webidl-conversions@8.0.1": {
+      "documents": {
+        "package/LICENSE.md": "a889cc4dbee2ae172c179856b25d75b0b7a5a136e1b97109b9b590b2ff1a879c"
+      },
+      "integrity": "sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==",
+      "license": "BSD-2-Clause",
+      "scopes": [
+        "canopy/package-lock.json (dev)"
+      ],
+      "url": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz"
     },
     "npm:webworkify@1.5.0": {
       "documents": {
@@ -9738,6 +9957,7 @@
       "integrity": "sha512-6qN4hJdMwfYBtE3YBTTHhoeuUrDBPZmbQaxWAqSALV/MeEnR5z1xd8UKud2RAkFoPkmB+hli1TZSnyi84xz1vQ==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/whatwg-encoding/-/whatwg-encoding-3.1.1.tgz"
@@ -9749,6 +9969,7 @@
       "integrity": "sha512-QaKxh0eNIi2mE9p2vEdzfagOKHCcj1pJ56EEHGQOVxp8r9/iszLUUV7v89x9O1p/T+NlTM5W7jW6+cz4Fq1YVg==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/whatwg-mimetype/-/whatwg-mimetype-4.0.0.tgz"
@@ -9760,6 +9981,7 @@
       "integrity": "sha512-De72GdQZzNTUBBChsXueQUnPKDkg/5A5zp7pFDuQAj5UFoENpiACU0wlCvzpAGnTkj++ihpKwKyYewn/XNUbKw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-14.2.0.tgz"
@@ -9793,6 +10015,7 @@
       "integrity": "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json"
       ],
       "url": "https://registry.npmjs.org/ws/-/ws-8.23.2.tgz"
@@ -9804,6 +10027,7 @@
       "integrity": "sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==",
       "license": "Apache-2.0",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/xml-name-validator/-/xml-name-validator-5.0.0.tgz"
@@ -9815,6 +10039,7 @@
       "integrity": "sha512-JZnDKK8B0RCDw84FNdDAIpZK+JuJw+s7Lz8nksI7SIuU3UXJJslUthsi+uWBUYOwPFwW7W7PRLRfUKpxjtjFCw==",
       "license": "MIT",
       "scopes": [
+        "canopy/package-lock.json (dev)",
         "dodaios/ui/web/frontend/package-lock.json (dev)"
       ],
       "url": "https://registry.npmjs.org/xmlchars/-/xmlchars-2.2.0.tgz"
@@ -9946,6 +10171,18 @@
       "sha256": "66d2759d1921838256a05a3f80ad7e724936f083e35be5abb5e16eed6be6dc54",
       "url": "https://files.pythonhosted.org/packages/1a/99/84ba7273339d0f3dfa57901b846489d2e5c2cd731470167757f1935fffbd/aiohttp_retry-2.9.1-py3-none-any.whl"
     },
+    "pypi:aiohttp@3.13.5": {
+      "documents": {
+        "aiohttp-3.13.5.dist-info/licenses/LICENSE.txt": "fb15ea4a32d049725f9a7c7d5c05f77d7996344750cbd57b966db605e8582369",
+        "aiohttp-3.13.5.dist-info/licenses/vendor/llhttp/LICENSE": "ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277"
+      },
+      "license": "Apache-2.0 AND MIT",
+      "scopes": [
+        "canopy/requirements-win64.lock"
+      ],
+      "sha256": "110e448e02c729bcebb18c60b9214a87ba33bac4a9fa5e9a5f139938b56c6cb1",
+      "url": "https://files.pythonhosted.org/packages/aa/ca/eadf6f9c8fa5e31d40993e3db153fb5ed0b11008ad5d9de98a95045bed84/aiohttp-3.13.5-cp312-cp312-win_amd64.whl"
+    },
     "pypi:aiohttp@3.14.3": {
       "documents": {
         "aiohttp-3.14.3.dist-info/licenses/LICENSE.txt": "2e4be5fc6c4c72a466fcb665d726e049a6891981fe536c4f04b6366749461d23",
@@ -10005,6 +10242,17 @@
       ],
       "sha256": "726a8586695e863fba68cf88842065ab12348c9438dcebdfc9d0bddaf6083277",
       "url": "https://files.pythonhosted.org/packages/6c/48/1ce3773f392f02ceda37aee168fade9d725483a9592c202d06044cd093ff/aiormq-6.9.4-py3-none-any.whl"
+    },
+    "pypi:aiortc@1.15.0": {
+      "documents": {
+        "aiortc-1.15.0.dist-info/licenses/LICENSE": "bec75b5a59bbf89e979e4cb764775eb7b5d0167c5e907139e6f9953698c811b6"
+      },
+      "license": "BSD-3-Clause",
+      "scopes": [
+        "canopy/requirements-qa.txt"
+      ],
+      "sha256": "4e1e54bff31a9c2cb654c7b7edc068085a7df53365e5df24a5cb24168e3f95f7",
+      "url": "https://files.pythonhosted.org/packages/0c/5f/8435ba02c9278b6cec6f168db92e1d3280dd3af8f2225e20dc7c3be5ab22/aiortc-1.15.0-py3-none-any.whl"
     },
     "pypi:aiosignal@1.4.0": {
       "documents": {
@@ -10601,6 +10849,7 @@
       },
       "license": "Apache-2.0 OR BSD-3-Clause",
       "scopes": [
+        "canopy/requirements-qa.txt",
         "dodaios/assets/browser/requirements.lock",
         "requirements.txt",
         "uv.lock",
@@ -11263,6 +11512,17 @@
       "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
       "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl"
     },
+    "pypi:ifaddr@0.2.0": {
+      "documents": {
+        "ifaddr-0.2.0.dist-info/LICENSE.txt": "8700856576ae2bc80c63bc970250510d9213fb02fed006d5f22742c9ddde24d7"
+      },
+      "license": "MIT",
+      "scopes": [
+        "canopy/requirements-qa.txt"
+      ],
+      "sha256": "085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748",
+      "url": "https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl"
+    },
     "pypi:importlib-metadata@9.0.0": {
       "documents": {
         "importlib_metadata-9.0.0.dist-info/licenses/LICENSE": "e2f7bb0557e7a381499f15baa7c1d776d83d6616599179d71d3109b8e39f7b25"
@@ -11753,6 +12013,7 @@
       },
       "license": "BSD License",
       "scopes": [
+        "canopy/requirements-win64.lock",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] numpy>=1.26,<2.2; python_version < '3.14' and (sys_platform != 'win32' or platform_machine != 'ARM64')",
@@ -12136,6 +12397,7 @@
       },
       "license": "MIT-CMU",
       "scopes": [
+        "canopy/requirements-win64.lock",
         "requirements.txt",
         "uv.lock",
         "pyproject.toml [base] pillow>=13.0.0"
@@ -12627,6 +12889,18 @@
       ],
       "sha256": "7fae06c494ce0ebfe6bd3055c0e409def884f63af2e3705d06bd431ad9237fc7",
       "url": "https://files.pythonhosted.org/packages/c1/fa/ca1d7e5257dd8566a9dfc0dfb02f8a8075eeb53d4b2d3c579f1276759042/pyinstaller-6.21.0-py3-none-win_amd64.whl"
+    },
+    "pypi:pyinstaller@6.22.0": {
+      "documents": {
+        "pyinstaller-6.22.0.dist-info/licenses/COPYING.txt": "fabe1562445b1b5232ad7bb7618a6cf300b877edc560156bcd91f54406a19fa1"
+      },
+      "license": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "scopes": [
+        "canopy/requirements-win64.lock",
+        "pyproject.toml [dev] pyinstaller>=6.11"
+      ],
+      "sha256": "6e5f3656de100954bf5db25536c43e097e46d482843a96d03a0852bf266e4853",
+      "url": "https://files.pythonhosted.org/packages/3a/a7/0ea60e966a0da82961ecba80177627fae28fdda5127993281db479ee46fc/pyinstaller-6.22.0-py3-none-win_amd64.whl"
     },
     "pypi:pyjwt@2.15.1": {
       "documents": {
@@ -16630,6 +16904,13 @@
       ]
     },
     "pypi:pyinstaller@6.21.0": {
+      "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "reasons": [
+        "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pyinstaller@6.22.0": {
       "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
       "reasons": [
         "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
