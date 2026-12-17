@@ -432,21 +432,33 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
   const hydratingLead =
     surface === "jarvis" && (opening || (activeSessionId === null && Boolean(readLeadSessionId())));
 
-  if (!hasContent && !hydratingLead) {
+  const empty = !hasContent && !hydratingLead;
+  // Keep the same input mounted while the first history frame replaces the greeting.
+  const composer = (
+    <div key="composer" className={empty ? "dodaios-chat-column" : "dodaios-chat-column relative px-6 pb-5 pt-2"}>
+      {!empty && !atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="dodaios-scroll-end" />}
+      <CallSlot />
+      <DodaiosComposer
+        autoFocus={empty}
+        replyTo={replyTo}
+        onClearReply={handleClearReply}
+        onRestoreReply={handleRestoreReply}
+        focusSignal={focusSignal}
+      />
+    </div>
+  );
+  if (empty) {
     return (
       <div
-        className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-x-clip px-6 pb-16"
+        className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col items-center justify-center gap-7 overflow-x-clip px-6 pb-16"
         data-testid="dodaios-chat-view"
         data-empty="true"
         data-opening={opening ? "true" : undefined}
       >
-        <div className="dodaios-chat-column flex flex-col items-center gap-7">
+        <div className="dodaios-chat-column flex flex-col items-center">
           <Greeting suggestions />
-          <div className="w-full">
-            <CallSlot />
-            <DodaiosComposer autoFocus />
-          </div>
         </div>
+        {composer}
       </div>
     );
   }
@@ -511,16 +523,7 @@ function DodaiosChatContent({ compact = false }: { compact?: boolean }) {
         </ImageEditContext.Provider>
       </ScrollArea>
 
-      <div className="dodaios-chat-column relative px-6 pb-5 pt-2">
-        {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="dodaios-scroll-end" />}
-        <CallSlot />
-        <DodaiosComposer
-          replyTo={replyTo}
-          onClearReply={handleClearReply}
-          onRestoreReply={handleRestoreReply}
-          focusSignal={focusSignal}
-        />
-      </div>
+      {composer}
     </div>
   );
 }

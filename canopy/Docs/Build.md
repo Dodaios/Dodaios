@@ -10,7 +10,7 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.5.6 player enters the campus once and keeps the loading
+The installed 0.5.7 player enters the campus once and keeps the loading
 art visible until the chosen district and its first video frame are ready.
 Returning to the menu stays there. Installation and repair require a click.
 
@@ -18,8 +18,14 @@ For a direct browser check, use `http://localhost:7820/?join=1` with a
 running station. Use `?join=0` to inspect the menu or change quality before
 starting. Temporary review ports can read only the local readiness response
 and open the verified player in their existing secondary window. They cannot
-embed it or read session data. Older installations keep their own start menu
-until upgraded. The illustration ships only with the player.
+embed it or read session data. Versions before 0.5.6 keep their own start
+menu until upgraded. The illustration ships only with the player.
+
+For large HTML and OBJ writes, the station checks the event's storage
+reference against the chat database. It can read a complete body up to
+180,000 UTF-8 bytes from the local compressed chat store. It checks the
+digest, length and preview before applying the normal document filters.
+An incomplete or unverified excerpt cannot be transferred as a finished file.
 
 ## Editable Blender workspaces
 
@@ -66,7 +72,7 @@ npm ci --prefix dodaios/ui/web/frontend
 
 For the Windows x64 release builder using Python 3.11, add
 `-c canopy/requirements-win64.lock` to the Python install command.
-These constraints describe the direct build inputs used for 0.5.6.
+These constraints describe the direct build inputs used for 0.5.7.
 The host verifies both the resulting installer and the active station separately.
 Retain the per-platform notice review alongside the archived game before release.
 

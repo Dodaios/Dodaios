@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from pathlib import Path
 import unittest
+import zlib
+from pathlib import Path
 from unittest.mock import patch
 
-from Tests import test_observation as fixtures
 from station.observation import StudioFeed
+
+from Tests import test_observation as fixtures
 
 _PAGE = "<!doctype html>\r\n<html><body><h1>Café</h1></body></html>\r\n"
 _OBJ = "o Piece\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
@@ -61,6 +64,59 @@ class ObservedArtifactTests(unittest.TestCase):
         receipt, excerpt = self.selected()
         self.assertNotIn("artifact", excerpt)
         self.assertIsNone(self.feed.artifact(self.uid, receipt, at))
+
+    def stored_write(self, text, file="site.html", *, bound=True):
+        body = text.encode("utf-8")
+        sha = hashlib.sha256(body).hexdigest()
+        path = self.store.root / "agent_chat_blobs" / sha[:2] / (sha + ".z")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(zlib.compress(body))
+        preview = text[:2048] + f"\n[... {len(text) - 4096} chars not shown ...]\n" + text[-2048:]
+        call = str(self.store.seqs["main"])
+        self.emit(
+            "tool_call", name="Write", call_id=call,
+            input={"path": file, "content": preview},
+            _blobs=[{"path": ["input", "content"], "sha": sha, "chars": len(text)}],
+        )
+        self.db.execute("CREATE TABLE IF NOT EXISTS agent_chat_blob_refs(sha,session_id,seq)")
+        seq = self.store.seqs["main"]
+        self.db.execute(
+            "INSERT INTO agent_chat_blob_refs VALUES (?, 'main', ?)",
+            (sha, seq if bound else seq - 1),
+        )
+        at = self.emit("tool_result", call_id=call, is_error=False, output={"ok": True})
+        return at, path
+
+    def test_selected_large_writes_require_exact_document_bytes(self):
+        text = "<html>\n" + "<p>Café</p>\n" * 6500 + "</html>"
+        at, path = self.stored_write(text)
+        with patch("station.artifacts.read_local", side_effect=AssertionError("unselected")):
+            self.assertTrue(self.feed.roster()["online"])
+            self.assertFalse(self.feed.frame([])["excerpts"])
+        button = self.button(at)
+        with patch("station.artifacts.read_local", side_effect=AssertionError("repeat read")):
+            self.assertEqual(self.button(at), button)
+        self.assertEqual(self.feed.artifact(*button), ("html", text.encode()))
+        path.write_bytes(zlib.compress(text.replace("Café", "Cake").encode()))
+        self.assertIsNone(self.feed.artifact(*button))
+        self.denied(at)
+        model = _OBJ * 2500
+        at, _ = self.stored_write(model, "piece.obj")
+        self.assertEqual(self.feed.artifact(*self.button(at, "obj")), ("obj", model.encode()))
+
+    def test_storage_errors_never_export_a_partial_document(self):
+        text = "<html>\n" + "<p>Example</p>\n" * 5500 + "</html>"
+        at, _ = self.stored_write(text, bound=False)
+        self.denied(at)
+        at, path = self.stored_write(text)
+        for packed in (b"bad", path.read_bytes() + b"extra", zlib.compress(b"x" * 200_000)):
+            path.write_bytes(packed)
+            self.denied(at)
+        path.unlink()
+        self.denied(at)
+        self.denied(self.stored_write(text.replace("<p>", "<p>界界界界界界界"))[0])
+        self.denied(self.stored_write(text[:8000] + "<script>alert(1)</script>" + text[8000:])[0])
+        self.assertTrue(self.feed.roster()["online"])
 
     def test_explicit_selection_and_exact_identity_no_file_or_network_access(self):
         source = "<html>\n" + "<p>Example</p>\n" * 24 + "<h1>Last word</h1>\n</html>"

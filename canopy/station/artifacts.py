@@ -1,4 +1,4 @@
-"""Whole-document proof for a selected edit. Never resolves a file or renders it.
+"""Whole-document proof for a selected edit. Never opens a tool-supplied path.
 
 The event join and the visible excerpt are prerequisites. Only a whole, named
 write or a single Add File operation supplies bytes. A result diff may confirm
@@ -7,12 +7,18 @@ those exact bytes. It cannot provide missing content or reconstruct an update.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
 import sqlite3
+import zlib
 from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+from station.live_files import identity, read_local
 
 _LIMIT = 180_000
 _PATH = {
@@ -76,10 +82,12 @@ WITH pair AS (
  SELECT c,r, CASE WHEN raw IS NULL OR lower(trim(raw)) IN ('','ok','success','succeeded','done')
              THEN '{}' WHEN json_valid(raw) THEN raw END AS result FROM pair
 )
-SELECT json_extract(c,'$.name','$.input') AS invocation,
+SELECT json_extract(c,'$.name','$.input','$._blobs') AS invocation,
        json_extract(r,'$.diffs') AS direct, result
 FROM checked
 WHERE json_type(result)='object'
+ AND coalesce(json_type(c,'$._blobs'),'array')='array'
+ AND json_type(r,'$._blobs') IS NULL
  AND coalesce(json_type(r,'$.diffs'),'array')='array'
  AND NOT EXISTS (
    SELECT 1 FROM (SELECT 0 AS side,key FROM json_each(c) UNION ALL SELECT 1,key FROM json_each(r))
@@ -246,10 +254,72 @@ def _geometry(text: str) -> bool:
     return bool(faces)
 
 
+@dataclass(slots=True)
+class BodyCheck:
+    """Keep only an opaque validation stamp between polls of the selected desk."""
+
+    previous: bytes = b""
+    stamp: bytes = b""
+
+    @property
+    def unchanged(self) -> bool:
+        return bool(self.stamp and self.stamp == self.previous)
+
+
+def _stored_body(db, params, args, refs, row, check: BodyCheck | None) -> str | None:
+    """Resolve only a single write body owned by this exact chat event."""
+    if not isinstance(args, dict) or not isinstance(refs, list) or len(refs) != 1:
+        return None
+    ref = refs[0]
+    if not isinstance(ref, dict) or set(ref) != {"path", "sha", "chars"}:
+        return None
+    digest, count = ref["sha"], ref["chars"]
+    if (
+        not isinstance(digest, str)
+        or not re.fullmatch("[0-9a-f]{64}", digest)
+        or type(count) is not int
+        or not 65536 < count <= _LIMIT
+        or not any(ref["path"] == ["input", key] for key in _BODY.intersection(args))
+    ):
+        return None
+    preview = args[ref["path"][1]]
+    if not isinstance(preview, str):
+        return None
+    try:
+        owner = db.execute(
+            "SELECT 1 FROM agent_chat_blob_refs WHERE sha=? AND session_id=? AND seq=?",
+            (digest, params["sid"], params["call"]),
+        ).fetchone()
+        if not owner:
+            return None
+        root = Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
+        relative = f"agent_chat_blobs/{digest[:2]}/{digest}.z"
+        if check is not None:
+            stamp = identity((root / relative).lstat())
+            check.stamp = hashlib.sha256(repr((stamp, tuple(row))).encode()).digest()
+            if check.unchanged:
+                return None
+        packed = read_local(root, relative, _LIMIT + 1024)
+        if not packed:
+            return None
+        stream = zlib.decompressobj()
+        data = stream.decompress(packed, _LIMIT + 1)
+        if not stream.eof or stream.unused_data or len(data) > _LIMIT:
+            return None
+        if hashlib.sha256(data).hexdigest() != digest:
+            return None
+        text = data.decode("utf-8")
+    except (OSError, sqlite3.Error, UnicodeError, zlib.error):
+        return None  # Missing ownership records or corrupt bytes cannot prove a write.
+    expected = text[:2048] + f"\n[... {count - 4096} chars not shown ...]\n" + text[-2048:]
+    return text if len(text) == count and preview == expected else None
+
+
 def source(
     db: sqlite3.Connection,
     params: dict,
     matches: Callable[[str], bool],
+    check: BodyCheck | None = None,
 ) -> str | None:
     """Recheck the call, result and paths. The returned text still needs filtering."""
     if params["tool"] not in _WHOLE and params["tool"] != "applypatch":
@@ -259,7 +329,7 @@ def source(
         return None
     row = rows[0]
     try:
-        name, args = _load(row["invocation"])
+        name, args, refs = _load(row["invocation"])
         if not isinstance(name, str):
             return None
         local = re.sub(r"^(?:functions\.|fs/|acp/)", "", name.lower())
@@ -271,6 +341,13 @@ def source(
         path, text = record
         if not matches(path) or not text:
             return None
+        if refs is not None:
+            if params["tool"] not in _WHOLE:
+                return None
+            restored = _stored_body(db, params, args, refs, row, check)
+            if restored is None:
+                return None
+            text = restored
         if len(text.encode("utf-8")) > _LIMIT:
             return None
         reported = _confirmation(_load(row["result"]), row["direct"], text)
