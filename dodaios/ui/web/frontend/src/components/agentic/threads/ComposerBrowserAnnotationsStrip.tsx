@@ -27,7 +27,7 @@ import {
  */
 export function useComposerBrowserAnnotations(
   threadKey: string,
-  files: Pick<ChatAttachments, "attachments" | "analyzing" | "silentAnalyzing" | "attachFiles" | "remove">,
+  files: Pick<ChatAttachments, "attachments" | "previews" | "analyzing" | "silentAnalyzing" | "attachFiles" | "remove">,
   onFocusRequested: () => void,
 ) {
   const bundles = useBrowserAnnotationsStore((state) => state.byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS);
@@ -53,22 +53,24 @@ export function useComposerBrowserAnnotations(
     const shots = useBrowserAnnotationsStore.getState().consumePendingScreenshots(threadKey);
     const pngFiles: File[] = [];
     for (const shot of shots) {
-      if (shot.replace) files.remove(shot.filename);
+      if (shot.replace) {
+        for (const file of files.attachments) if (file.name === shot.filename) files.remove(file.reference);
+      }
       const file = dataUrlToPngFile(shot.dataUrl, shot.filename);
       if (file) pngFiles.push(file);
     }
     if (pngFiles.length > 0) {
       files.attachFiles(pngFiles, { silent: true });
     }
-  }, [pendingShots, threadKey, files.attachFiles, files.remove]);
+  }, [pendingShots, threadKey, files.attachments, files.attachFiles, files.remove]);
 
   useEffect(() => {
     if (!removedShots || removedShots.length === 0) return;
     const names = useBrowserAnnotationsStore.getState().consumeRemovedScreenshots(threadKey);
-    for (const name of names) {
-      files.remove(name);
+    for (const file of files.attachments) {
+      if (names.includes(file.name)) files.remove(file.reference);
     }
-  }, [removedShots, threadKey, files.remove]);
+  }, [removedShots, threadKey, files.attachments, files.remove]);
 
   const hiddenAttachmentNames = useMemo(() => {
     const names = new Set(browserAnnotationScreenshotNames(bundles));
@@ -85,7 +87,15 @@ export function useComposerBrowserAnnotations(
   );
   const visibleAnalyzing = Math.max(0, files.analyzing - (files.silentAnalyzing ?? 0));
 
-  return { bundles, visibleAttachments, visibleAnalyzing };
+  const screenshotPreviews = useMemo(() => {
+    const previews: Record<string, string> = {};
+    for (const file of files.attachments) {
+      if (hiddenAttachmentNames.has(file.name)) previews[file.name] = files.previews[file.reference];
+    }
+    return previews;
+  }, [files.attachments, files.previews, hiddenAttachmentNames]);
+
+  return { bundles, visibleAttachments, visibleAnalyzing, screenshotPreviews };
 }
 
 function safeScreenshotSrc(raw?: string): string {

@@ -536,6 +536,7 @@ export function ThreadComposer({
 
   const {
     bundles: browserAnnotations,
+    screenshotPreviews,
     visibleAttachments,
     visibleAnalyzing,
   } = useComposerBrowserAnnotations(threadKey, files, () => {
@@ -835,7 +836,7 @@ export function ThreadComposer({
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
       {browserAnnotations.length > 0 && <ComposerBrowserAnnotationsStrip
         bundles={browserAnnotations}
-        screenshotPreviews={files.previews}
+        screenshotPreviews={screenshotPreviews}
         onRemoveBundle={(bundleId) => useBrowserAnnotationsStore.getState().removeBundle(threadKey, bundleId)}
         onRemoveAnnotation={(bundleId, annotationId) => useBrowserAnnotationsStore.getState().removeAnnotation(threadKey, bundleId, annotationId)}
         className="px-3 pt-3 sm:px-4" />}

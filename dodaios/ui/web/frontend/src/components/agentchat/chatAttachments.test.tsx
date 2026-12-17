@@ -168,7 +168,7 @@ describe("chat composer attachments", () => {
     }))));
     expect(view.result.current.attachments).toHaveLength(0);
     view.rerender(initialProps);
-    expect(view.result.current.previews["screen.png"]).toBe(preview);
+    expect(view.result.current.previews["@screen.png"]).toBe(preview);
     view.unmount();
     forgetHeldFiles(owner);
   });
@@ -192,7 +192,7 @@ describe("chat composer attachments", () => {
     const preview = result.current.pending[0].previewUrl;
     expect(preview).toBeTruthy();
     await waitFor(() => expect(result.current.pending).toHaveLength(0));
-    const stored = result.current.previews["shot.png"];
+    const stored = result.current.previews[ATTACHMENT.reference];
     expect(stored).not.toBe(preview);
     expect(new URL(stored, window.location.origin).searchParams.get("cwd")).toBe("C:\\work");
   });
@@ -481,7 +481,7 @@ describe("the thumbnail strip", () => {
     render(
       <ChatAttachmentStrip
         look="thumbnail"
-        attachments={[{ name: "shot.png", kind: "image", described_by: "none", detail: "", note: "" } as unknown as ChatAttachment]}
+        attachments={[{ name: "shot.png", reference: "shot.png", kind: "image", described_by: "none", detail: "", note: "" } as unknown as ChatAttachment]}
         analyzing={0}
         onRemove={() => {}}
         previews={{ "shot.png": "blob:shot" }}
@@ -493,7 +493,7 @@ describe("the thumbnail strip", () => {
   });
 
   const held = (name: string, kind: string) =>
-    ({ name, kind, described_by: "none", detail: "", note: "" }) as unknown as ChatAttachment;
+    ({ name, reference: name, kind, described_by: "none", detail: "", note: "" }) as unknown as ChatAttachment;
 
   it.each(["thumbnail", "card"] as const)("opens the picture at full size when it is pressed (%s)", (look) => {
     render(
