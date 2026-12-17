@@ -1,13 +1,18 @@
-import { GitPullRequest, Plus, Search } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { GitPullRequest, Plus, Search, Trees } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
 import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
 import { ExtensionsIcon, NodesIcon, SpeechIcon } from "@/components/icons/sectionIcons";
+import { QuickTooltip } from "@/components/ui/tooltip";
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { openCanopyWindow } from "@/lib/canopyWindow";
 import { useEventStore, type SectionId } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import type { LucideIcon } from "lucide-react";
+
+const CanopyDialog = lazy(() => import("@/views/CanopyDialog"));
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -100,6 +105,7 @@ function SidebarNavRow({
  */
 export function SidebarHead() {
   const t = useT();
+  const [canopyOpen, setCanopyOpen] = useState(false);
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
   const search = t("quick_switch.sidebar_search");
@@ -109,8 +115,34 @@ export function SidebarHead() {
       {/* Clearance for the fixed TopBar caption controls (sidebar/nav + Chat/Grid toggle) */}
       <div className="mb-2.5 h-7" aria-hidden />
 
-      {/* Primary top entry: Dodaios continuous orchestrator chat */}
-      <AssistantRow prominent />
+      <div className="flex items-start gap-1.5">
+        <AssistantRow prominent />
+        <QuickTooltip content={t("sidebar.canopy.tip")} className="flex shrink-0">
+          <button
+            type="button"
+            data-testid="sidebar-canopy"
+            aria-label={t("sidebar.canopy.title")}
+            aria-description={t("sidebar.canopy.window")}
+            aria-expanded={canopyOpen}
+            onClick={() => {
+              void openCanopyWindow().then((opened) => {
+                if (!opened) setCanopyOpen(true);
+              });
+            }}
+            className={cn(
+              "grid h-9 w-9 place-items-center rounded-lg border border-border/65 bg-secondary/70 text-foreground/90 transition-colors hover:bg-secondary hover:text-foreground-strong",
+              FOCUS_RING,
+            )}
+          >
+            <Trees aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+        </QuickTooltip>
+      </div>
+      {canopyOpen && (
+        <Suspense fallback={null}>
+          <CanopyDialog onClose={() => setCanopyOpen(false)} />
+        </Suspense>
+      )}
 
       {/* Streamlined navigation list: + New coding chat, Search, Voice, Nodes, Code Review, Plugins */}
       <nav aria-label={t("sidebar.sections")} className="flex flex-col gap-0.5">

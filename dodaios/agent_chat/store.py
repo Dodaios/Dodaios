@@ -306,6 +306,16 @@ def _title_from(text: str) -> str:
     return line
 
 
+def _stored_event(row: sqlite3.Row, payload: Any) -> dict[str, Any]:
+    """Keep terminal and history records identical after each reader decodes its payload."""
+    return {
+        "seq": int(row["seq"]),
+        "ts_ms": int(row["ts_ms"]),
+        "kind": row["kind"],
+        "payload": payload,
+    }
+
+
 class AgentChatStore(SelectionMixin, ThreadPrsMixin):
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
@@ -1174,14 +1184,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 "AND json_extract(payload, '$.turn_id') = ? ORDER BY seq ASC LIMIT 1",
                 (session_id, turn_id),
             ).fetchone()
-        if row is None:
-            return None
-        return {
-            "seq": int(row["seq"]),
-            "ts_ms": int(row["ts_ms"]),
-            "kind": row["kind"],
-            "payload": json.loads(row["payload"]),
-        }
+        return _stored_event(row, json.loads(row["payload"])) if row is not None else None
 
     def finished_turns(self, prefix: str) -> list[tuple[str, str, int, str]]:
         """``(session_id, turn_id, ts_ms, status)`` of every finished turn in the
@@ -1690,14 +1693,7 @@ class AgentChatStore(SelectionMixin, ThreadPrsMixin):
                 payload = {}
             if hydrate and isinstance(payload, dict):
                 payload = blob_offload.hydrate(payload, self.blobs)
-            out.append(
-                {
-                    "seq": int(r["seq"]),
-                    "ts_ms": int(r["ts_ms"]),
-                    "kind": r["kind"],
-                    "payload": payload,
-                }
-            )
+            out.append(_stored_event(r, payload))
         return out
 
     def commit_events(self, session_id: str) -> list[dict[str, Any]]:

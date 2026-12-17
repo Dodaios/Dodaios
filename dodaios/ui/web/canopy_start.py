@@ -1,0 +1,189 @@
+"""Launch the installed local studio after an explicit desktop request."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import stat
+import subprocess
+import threading
+from contextlib import ExitStack
+from pathlib import Path
+from typing import IO
+
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.platform import user_dirs
+from dodaios.ui.web.canopy_download import _linked, _require_directory
+
+# Pin the frozen application, its game inventory and every player resource
+# independently of any local files. The frozen station verifies the game.
+CANOPY_ACTIVE_SHA256 = "578c66134bacf516ed6a73dee56fac49c12389c26d3d285a44a3dee4fcb95dc0"
+_KESTREL_SHA256 = "d0d6a2e2c38ca83abbeaf11bb066096af308f9e331a20b07659b3918a43ae8b6"
+_SHADERS_SHA256 = "4fbd6d3103851116c6e64b40343f8faf7cb34dcaa736063c14fd147e1a2949bd"
+_ARRIVAL_SHA256 = "fd3cf1914367be43b30678f87af2d63c30c584b27c5b08aad3d965c2b12913ab"
+# Releases 0.5.4 and 0.5.5 shipped without the loading artwork.
+_PREVIOUS_STATIONS = {
+    "b363fffb50489768c369e5e74f3c882d0f55a8bbfda99555259d2eaca89a7922",
+    "a8e310851091f13c9015183b9205052b7deb8c398e162ce8546aac0a29658e9b",
+}
+_LAUNCHER = "Canopy-Station.exe"
+_PAGES = (
+    "audio.js",
+    "canopy.css",
+    "canopy.js",
+    "index.html",
+    "interface.js",
+    "locale.js",
+    "panels.js",
+    "redwood.jpg",
+    "video.js",
+    "words.json",
+)
+_FILES = (_LAUNCHER, "package.json", *("Portal/" + page for page in _PAGES))
+_PREVIOUS_FILES = tuple(name for name in _FILES if name != "Portal/redwood.jpg")
+_ALLOWED = {
+    _LAUNCHER,
+    "package.json",
+    "Portal",
+    "station",
+    ".canopy-station",
+    ".canopy-setup",
+    "Canopy-Setup.exe",
+    "Canopy.zip",
+}
+_LOCK = threading.Lock()
+_process: subprocess.Popen[bytes] | None = None
+
+
+def _open_shared_read(path: Path) -> IO[bytes]:
+    """Deny replacement and writes while reading and starting the application."""
+    if os.name != "nt":
+        return path.open("rb")
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.restype = wintypes.HANDLE
+    create.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT.
+    handle = create(str(path), 0x80000000, 1, None, 3, 0x00200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+        raise
+    return os.fdopen(fd, "rb")
+
+
+def _verified_program(root: Path, locks: ExitStack) -> Path:
+    _require_directory(root)
+    _require_directory(root / "Portal")
+    if any(item.name not in _ALLOWED for item in root.iterdir()):
+        raise ValueError("Unexpected file beside studio launcher")
+    pages = {item.name for item in (root / "Portal").iterdir()}
+    if pages == set(_PAGES):
+        files, pins = _FILES, {
+            CANOPY_ACTIVE_SHA256, _KESTREL_SHA256, _SHADERS_SHA256, _ARRIVAL_SHA256
+        }
+    elif pages == set(_PAGES) - {"redwood.jpg"}:
+        files, pins = _PREVIOUS_FILES, _PREVIOUS_STATIONS
+    else:
+        raise ValueError("Unexpected studio player resources")
+    rows = []
+    for name in (".canopy-station", *files):
+        path = root / name
+        before = path.lstat()
+        limit = (32 if name == _LAUNCHER else 1) * 1024 * 1024
+        if (
+            _linked(before)
+            or not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or not 0 < before.st_size <= limit
+        ):
+            raise ValueError("Invalid studio file")
+        stream = locks.enter_context(_open_shared_read(path))
+        if not os.path.samestat(before, os.fstat(stream.fileno())):
+            raise ValueError("Studio file changed")
+        if name == ".canopy-station":
+            if stream.read(16) != b"dodaios-canopy":
+                raise ValueError("Unmanaged studio directory")
+        else:
+            checksum = hashlib.sha256()
+            while block := stream.read(1024 * 1024):
+                checksum.update(block)
+            rows.append(name + " " + checksum.hexdigest())
+        if not os.path.samestat(before, path.lstat()):
+            raise ValueError("Studio component replaced")
+    if hashlib.sha256("\n".join(rows).encode("ascii")).hexdigest() not in pins:
+        raise ValueError("Unrecognized studio release")
+    _require_directory(root)
+    return root / _LAUNCHER
+
+
+def _environment() -> dict[str, str]:
+    # Do not pass account credentials or PYTHONPATH to the independent
+    # process. It locates the per-user workspace through its own marker.
+    names = {
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "OS",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "PUBLIC",
+        "COMMONPROGRAMFILES",
+        "USERNAME",
+        "COMPUTERNAME",
+        "USERDOMAIN",
+    }
+    env = {key: value for key, value in os.environ.items() if key.upper() in names}
+    system = os.environ.get("SystemRoot")
+    if system:
+        env["PATH"] = str(Path(system) / "System32") + os.pathsep + system
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
+def start_installed_studio() -> None:
+    """Start only the pinned per-user station. Never execute an installer."""
+    global _process
+    with _LOCK, ExitStack() as locks:
+        if _process is not None and _process.poll() is None:
+            return
+        local = user_dirs.real_local_app_data()
+        if not local:
+            raise ValueError("Unavailable local app folder")
+        root = Path(local) / "Dodaios" / "Canopy" / "Station"
+        program = _verified_program(root, locks)
+        _process = subprocess.Popen(
+            [str(program), "--no-open"],
+            cwd=root,
+            env=_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )

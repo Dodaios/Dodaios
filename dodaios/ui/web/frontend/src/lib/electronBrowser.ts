@@ -270,7 +270,7 @@ export function hasElectronBrowserBridge(): boolean {
 }
 
 const DEFAULT_BROWSER_SURFACES = ["ide-browser"] as const;
-const DETACHED_TOOL_VIEWS = new Set(["appshot-editor", "call-transcript"]);
+const DETACHED_TOOL_VIEWS = new Set(["appshot-editor", "call-transcript", "canopy"]);
 
 /**
  * Returns `false` for detached tool/solo windows (which share `preload.js`

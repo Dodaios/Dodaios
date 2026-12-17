@@ -1,0 +1,154 @@
+"""Blender background audit for the assembled dry landscape, with no file writes."""
+
+from math import hypot
+from pathlib import Path
+import sys
+
+import bpy
+import numpy as np
+from mathutils.bvhtree import BVHTree
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+
+def positions(obj):
+    m = np.asarray(obj.matrix_world)
+    points = np.empty(len(obj.data.vertices) * 3, dtype="f4")
+    obj.data.vertices.foreach_get("co", points)
+    return points.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+
+
+def support(tree, x, y, z, band):
+    """First upward-facing support immediately beneath a surveyed point."""
+    point, _, _, _ = tree.ray_cast((x, y, z + band), (0, 0, -1), 2 * band)
+    if point is None:
+        raise AssertionError(f"No support near {(x, y, z)}")
+    return point.z
+
+
+def verify():
+    from redwood_blocks import BRIDGES, LOTS
+    from redwood_survey import (
+        HEIGHT_GRID,
+        RAIL,
+        SAMPLES,
+        SOUNDINGS,
+        TIDE,
+        bridge_level,
+        elevation,
+    )
+
+    bpy.context.view_layer.update()
+    deps = bpy.context.evaluated_depsgraph_get()
+    members = bpy.context.scene.objects
+
+    def tree(name):
+        return BVHTree.FromObject(members[name], deps)
+
+    ground = tree("Arroyo watershed")
+    guideway = tree("Arroyo guideway")
+    water = tree("Tidal reach")
+    transit = 0
+    roots = 0
+    planted = 0
+    beds = {}
+    max_error = 0.0
+    for obj in members:
+        x, y, z = obj.matrix_world.translation
+        label = obj.data.name if obj.type == "MESH" else obj.name
+        if label.startswith("Ground flora "):
+            if label not in beds:
+                beds[label] = [p.co.copy() for p in obj.data.vertices if p.co.z < -0.22]
+            if not beds[label]:
+                raise AssertionError(f"Missing roots for {label}")
+            for local in beds[label]:
+                p = obj.matrix_world @ local
+                if p.z > elevation(p.x, p.y) + 0.001:
+                    raise AssertionError(
+                        f"Floating plant root at {tuple(p)} in {obj.name}"
+                    )
+            if z < TIDE + 0.23:
+                raise AssertionError(f"Submerged planting bed {obj.name}")
+            planted += 1
+        if label.startswith(("Tree_", "Douglas fir ", "Bay maple ", "Ridge cedar ")):
+            actual = support(ground, x, y, z, 1)
+            error = max(abs(z - actual), abs(z - elevation(x, y)))
+            if error > 0.001:
+                raise AssertionError(
+                    f"Unrooted tree {obj.name} at {(x, y, z)} by {error:.5f} m"
+                )
+            max_error = max(max_error, error)
+            roots += 1
+        if obj.type != "MESH" or obj.parent is not None or label == "Arroyo guideway":
+            continue
+        if hypot(x, y) > 153 or label in ("Arroyo watershed", "Tidal reach"):
+            continue
+        if z + max(q[2] for q in obj.bound_box) * obj.scale.z < RAIL:
+            continue
+        pts = positions(obj)
+        px, py, pz = pts.T
+        dx, dy = abs(px) - 49.0, abs(py - 5) - 27.0
+        gap = (
+            np.hypot(np.maximum(dx, 0), np.maximum(dy, 0))
+            + np.minimum(np.maximum(dx, dy), 0)
+            - 45.0
+        )
+        # The outer front corner swings farther out than the side of a moving coach.
+        hit = np.flatnonzero(
+            (gap > -1.26) & (gap < 1.396) & (pz > RAIL + 0.025) & (pz < RAIL + 3.32)
+        )
+        if len(hit):
+            raise AssertionError(
+                f"{obj.name} enters the railway envelope at {pts[hit[0]]}"
+            )
+        transit += len(pts)
+    if planted < 2000:
+        raise AssertionError("Ground cover assembly is incomplete")
+    if roots < 8000:
+        raise AssertionError("Forest assembly is incomplete")
+    for i in range(SAMPLES):
+        p = members[f"Grove_{i:03}"].matrix_world.translation
+        q = members[f"Grove_{(i + 1) % SAMPLES:03}"].matrix_world.translation
+        mid = p.lerp(q, 0.5)
+        for side in (-0.725, 0.725):
+            at = mid + (q - p).normalized().cross((0.0, 0.0, 1.0)) * side
+            if abs(support(guideway, *at, 0.081) - RAIL) > 0.001:
+                raise AssertionError(f"Rail contact lost in segment {i}")
+    for i in range(SOUNDINGS):
+        p = members[f"Inlet_{i:03}"].matrix_world.translation
+        support(water, *p, 0.072)
+        if support(ground, *p, 10) > TIDE - 1:
+            raise AssertionError(f"Shallow ferry channel at {i}")
+    for i, (start, end, level) in enumerate(BRIDGES):
+        deck = tree("Tern footbridge" if i else "South suspension bridge")
+        length = hypot(start[0] - end[0], start[1] - end[1])
+        for j in range(300):
+            f = (j + 0.5) / 300
+            x, y = (a + (b - a) * f for a, b in zip(start, end))
+            h = bridge_level(length, level, f)
+            if abs(support(deck, x, y, h, 0.025) - h) > 0.012:
+                raise AssertionError(f"Broken deck {i} at {(x, y, h)}")
+    for i, lot in enumerate(LOTS):
+        x, y = lot.door()
+        support(tree(f"Doorstep {i}"), x, y, -0.439, 0.004)
+        if abs(support(ground, lot.x, lot.y, -0.517, 0.2) + 0.517) > 0.01:
+            raise AssertionError(f"Building {i} is not on the town terrace")
+    for i, x in enumerate(HEIGHT_GRID):
+        for j, y in enumerate(HEIGHT_GRID):
+            q = members[f"GroveHill_{i:02}_{j:02}"].matrix_world.translation
+            if abs(q.x - x) + abs(q.y - y) > 0.0001 or q.z < elevation(x, y):
+                raise AssertionError(f"Incomplete camera terrain at {(i, j)}")
+    print(
+        f"Checked {roots} tree roots, {planted} planting beds, {transit} vertices beside the railway, {SAMPLES * 2} rail contacts, {SOUNDINGS} soundings, {len(LOTS)} thresholds, 600 bridge points and {len(HEIGHT_GRID) ** 2} hill anchors. Worst root error {max_error:.6f} m."
+    )
+
+
+if __name__ == "__main__":
+    if not bpy.app.background:
+        raise RuntimeError("Run only in an empty Blender background process")
+    import redwood
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    redwood.build()
+    verify()
