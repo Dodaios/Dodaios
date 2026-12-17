@@ -11,6 +11,14 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.2.1] — 2026-12-17
+
+### Changed
+
+- Maintenance release.
+
+---
+
 ## [7.2.0] — 2026-12-17
 
 ### Added
