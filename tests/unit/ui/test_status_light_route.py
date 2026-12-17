@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from types import SimpleNamespace
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -78,3 +81,28 @@ def test_an_unknown_coding_cli_keeps_its_id_as_its_name(monkeypatch) -> None:
     }]}}
     body = _client(monkeypatch, board=board, cards=[]).get("/api/status-light").json()
     assert body["needs_you"][0]["agent_label"] == "no-such-cli"
+
+
+async def test_prepared_loads_dependencies_off_loop_and_reads_the_live_service(monkeypatch):
+    from dodaios.lead_triggers import wiring
+    from dodaios.society import runtime
+
+    owner = threading.get_ident()
+    calls = []
+
+    async def waiting():
+        return [SimpleNamespace(to_dict=lambda: {"title": "Agenda"})]
+
+    def get_service():
+        calls.append(("service", threading.get_ident()))
+        return SimpleNamespace(preparer=SimpleNamespace(waiting=waiting))
+
+    def live_runtime():
+        calls.append(("import", threading.get_ident()))
+        return object()
+
+    monkeypatch.setattr(runtime, "current_runtime", live_runtime)
+    monkeypatch.setattr(wiring, "get_service", get_service)
+    assert await routes._prepared() == [{"title": "Agenda"}]
+    assert calls[0][0] == "import" and calls[0][1] != owner
+    assert calls[1] == ("service", owner)

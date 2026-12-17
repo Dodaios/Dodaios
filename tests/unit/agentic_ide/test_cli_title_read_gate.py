@@ -386,3 +386,41 @@ def test_a_pane_passes_its_last_submission_to_the_title_read(tmp_path, monkeypat
     )
     term.last_submit_at = time.time()
     assert cli_title.title_for(term) == "After the prompt"
+
+
+def test_warm_thread_title_skips_the_account_store(tmp_path, monkeypatch) -> None:
+    summary = _grok(tmp_path, monkeypatch)
+    _write_old(summary, json.dumps({"session_summary": "First title"}))
+    assert cli_title.read_session_title_now("grok-build", SID) == "First title"
+    seats = []
+    monkeypatch.setattr(cli_title._reader, "submit", lambda read: read())
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, seat: seats.append(seat))
+    monkeypatch.setattr(cli_title, "RECHECK_S", 30.0)
+    assert cli_title.session_title("grok-build", SID, "work") == "First title"
+    assert seats == []
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    assert cli_title.session_title("grok-build", SID, "work") == "First title"
+    assert seats == ["work"]
+
+
+def test_sparse_title_scan_keeps_complete_records_in_order(tmp_path) -> None:
+    path = tmp_path / "transcript.jsonl"
+    source = cli_title._Source(paths=(path,))
+    first = (
+        b'{"type":"ai-title","aiTitle":"First -title"}\r\n'
+        b'{"text":"example ai-title"}\n'
+        b'broken-title\n'
+        b'{"type":"ai-title","aiTitle":"Second"}\r'
+        b'{"type":"custom-title","customTitle":"Mine"}\n'
+    )
+    tail = b'{"type":"ai-title","aiTitle":"Next"}'
+    path.write_bytes(first + tail)
+    cli_title._read_claude(source, SID, None)
+    assert (source.offset, source.ai_title, source.custom_title) == (len(first), "Second", "Mine")
+    with path.open("ab") as handle:
+        handle.write(b"\n")
+    cli_title._read_claude(source, SID, None)
+    assert (source.ai_title, source.custom_title) == ("Next", "Mine")
+    path.write_bytes(b'{"type":"custom-title","customTitle":""}\n')
+    cli_title._read_claude(source, SID, None)
+    assert source.custom_title == ""
