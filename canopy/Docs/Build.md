@@ -10,8 +10,10 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.5.7 player enters the campus once and keeps the loading
-art visible until the chosen district and its first video frame are ready.
+The installed 0.5.8 player enters the campus once and keeps the loading
+art visible until the chosen district, first frame and initial workstation
+paint are ready. If the workstation renderer stalls, the scene can still
+open after a 16-second wait for its first paint.
 Returning to the menu stays there. Installation and repair require a click.
 
 For a direct browser check, use `http://localhost:7820/?join=1` with a
@@ -72,7 +74,7 @@ npm ci --prefix dodaios/ui/web/frontend
 
 For the Windows x64 release builder using Python 3.11, add
 `-c canopy/requirements-win64.lock` to the Python install command.
-These constraints describe the direct build inputs used for 0.5.7.
+These constraints describe the direct build inputs used for 0.5.8.
 The host verifies both the resulting installer and the active station separately.
 Retain the per-platform notice review alongside the archived game before release.
 

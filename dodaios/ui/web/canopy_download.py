@@ -14,8 +14,8 @@ from dodaios.platform import user_dirs
 
 # These are release pins, independent of the launcher, its manifest and any
 # files it serves. Bump both when shipping a new offline installer.
-CANOPY_SETUP_SIZE = 711909234
-CANOPY_SETUP_SHA256 = "6a1ac24d10bc9de62cf934b7cb241c7a3627c210512550246dd7ee2508461fae"
+CANOPY_SETUP_SIZE = 711961597
+CANOPY_SETUP_SHA256 = "7f29bb623534af55096e0ae157728da075ee222d8f0de2672b91f469a488439f"
 _INSTALLER = "Canopy-Setup.exe"
 _SAVE_LOCK = threading.Lock()
 

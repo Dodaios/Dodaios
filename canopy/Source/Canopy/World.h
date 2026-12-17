@@ -79,6 +79,7 @@ private:
     int32 Wanted = 0;
     double SceneTime = 0., Time = 15.12, Rate = 1., Pulse = 0., FPS = 0., Average = 0., LastFrame = 0.;
     double LoadTime = 0., Cycle = 0.;
+    double FirstDisplayDeadline = 0.;
     double GameMs = 0., RenderMs = 0., GpuMs = 0.;
     int32 Frames = 0;
     int32 CameraReceipt = 0;

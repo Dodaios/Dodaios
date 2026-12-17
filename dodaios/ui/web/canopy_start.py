@@ -17,7 +17,7 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
-CANOPY_ACTIVE_SHA256 = "01dfc3986de6e922bcc037c0a0aa7eb08a4285902d92c34e9abf32c77ee24c3d"
+CANOPY_ACTIVE_SHA256 = "b4df91be9024faa35c4f4a010f921295978c9eba52b346c42a2e95a22c7b4f50"
 _ARRIVAL_STATION = "fd3cf1914367be43b30678f87af2d63c30c584b27c5b08aad3d965c2b12913ab"
 # Releases 0.5.4 and 0.5.5 shipped without the loading artwork.
 _PREVIOUS_STATIONS = {

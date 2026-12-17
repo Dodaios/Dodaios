@@ -410,6 +410,8 @@ void World::Change(int32 Id)
         Floor = MakeUnique<Setting>(Space, Camera, Id);
         if (Floor->Ready)
             PrepareTravel();
+        if (Floor->Desktop && FApp::CanEverRender())
+            FirstDisplayDeadline = FPlatformTime::Seconds() + 16.;
     }
     Ready = Floor->Ready;
     if (Latest && Floor->People)
@@ -555,7 +557,22 @@ void World::Report()
     J M = MakeShared<FJsonObject>();
     M->SetStringField(TEXT("type"), TEXT("stats"));
     M->SetNumberField(TEXT("map"), Map);
-    M->SetBoolField(TEXT("ready"), Ready);
+    // Keep ticking the scene and the browser under the loading illustration.
+    // Only the first reveal needs to wait for an authorized desk paint.
+    if (Ready && FirstDisplayDeadline > 0.)
+    {
+        if (Floor->Desktop && Floor->Desktop->Serial() > 0)
+        {
+            FirstDisplayDeadline = 0.;
+            UE_LOG(LogTemp, Display, TEXT("Canopy entry: workstation paint confirmed"));
+        }
+        else if (FPlatformTime::Seconds() >= FirstDisplayDeadline)
+        {
+            FirstDisplayDeadline = 0.;
+            UE_LOG(LogTemp, Warning, TEXT("Canopy entry: workstation paint timed out"));
+        }
+    }
+    M->SetBoolField(TEXT("ready"), Ready && FirstDisplayDeadline == 0.);
     if (TravelTotal > 0)
     {
         M->SetNumberField(TEXT("travelLoaded"), TravelLoaded);

@@ -6,7 +6,7 @@ param(
     [string]$Python = "python",
     [string]$Frontend = $env:DODAIOS_FRONTEND,
     [string]$Output = "",
-    [string]$Version = "0.5.7",
+    [string]$Version = "0.5.8",
     [int]$Parallel = 3,
     [switch]$SkipArt,
     [switch]$RegenerateMaterials,
@@ -67,7 +67,7 @@ try {
     }
     $Cooked = Join-Path $Output 'Game'
     $CookLog = Join-Path $Output 'BuildCookRun.log'
-    & "$Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog
+    & "$Engine\Build\BatchFiles\RunUAT.bat" -WaitForUATMutex BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog
     Assert-CanopyBuildStep 'Windows staging'
     # UE can return 0 after substituting its default material. Treat that
     # result as a broken package even when the archive itself is readable.
