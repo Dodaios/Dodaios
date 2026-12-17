@@ -9,6 +9,53 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Open the Canopy campus in its own resizable desktop window from the tree button, on a second display when there is one; a repeat click brings the running campus to the front. The base app still starts without an engine or art tools (#2542)
+- Choose where a web link clicked in the desktop app opens: in the app's own browser beside the chat, or in the default browser (#2620)
+- Mark numbered regions on a chat or IDE image and attach comments to the original pixels (#2618)
+- Pick a coding harness for local and cloud Ollama models (#2612)
+- Switch a coding agent to another provider automatically when its provider keeps failing, with a threshold per provider (#2587)
+- Fork an earlier turn of a coding thread into its own checkpoint worktree while newer turns keep running (#2577)
+- Review a thread's edits and working changes beside the conversation (#2576)
+- Merge a ready pull request with one button on the rebuilt Feature reviews page, with links to the agent threads and sync with GitHub (#2572)
+- Browse a coding session's commits by date, with searchable file trees, inline diffs and colors by change status (#2592)
+- Answer up to six coding thread questions in one go: move between them, dictate answers and review them before sending (#2590)
+- See the whole voice call in the call card, with the call's state on its rim (#2571)
+- Copy the edited fields of a draft in a coding chat (#2567)
+
+### Changed
+
+- Keep the app responsive with about twenty coding agents at work: background work now follows what changed instead of the number of agents, and readers that held the interpreter run in a worker process or only when their files change (ADR-0049) (#2599, #2585, #2595, #2603, #2608, #2600, #2568)
+- Show a usable window sooner: the backend starts beside the window, first clicks stay off the serving loop, and long chats mount on demand (#2581)
+- Load the first screen from 15 script files instead of 133 (#2622)
+- Show the list of coding-agent CLIs at once after a restart (#2607)
+- Keep large tool output out of the chat database, in compressed files that read back transparently (#2606)
+- Open a file named in a thread's trace, and the first file after a start, at once with its changes (#2591, #2601)
+- Open the chat image viewer at once from cached previews, and show long or wide pictures readable instead of as a thin strip (#2597, #2574)
+- Open sub-agent chats without waiting for their siblings' history, and show their status accurately on Windows (#2569)
+- Keep Windows dictation responsive while the desktop stalls: a hold ends on the first key lifted, only the captured speech is processed, and the final words are prepared at pauses (#2570, #2582, #2586)
+- Keep the call card visible and open the microphone at pickup, so the first words of a voice call are heard (#2575)
+- Count a coding session's commits from its own agents and their sub-agents, without the history a fork inherited (#2621)
+- Ground agent prompts in domain terminology and measurable outcomes (#2593)
+- Leave new, uncommitted files on this computer when a thread moves elsewhere (#2589)
+- Run one frontend build at a time on a computer (#2610)
+- Remove the cloud bar above the thread composer (#2605)
+
+### Fixed
+
+- Keep both attachments when two dropped images share a file name (#2629)
+- Stop the thinking pet when only delegated work remains, and show how many agents are still at work (#2617)
+- Finish a confirmed turn while its CLI shuts down instead of holding the composer open (#2619)
+- Start "Send now" for a queued message as soon as the agent acknowledges the prompt (#2625)
+- Recover queued actions, close stopped turns and show busy states on the queue buttons (#2588)
+- Fork a coding chat from the selected answer with its history frozen there (#2627)
+- Keep inline visualization controls from covering thread questions (#2626)
+- Show new coding projects under the home folder in the sidebar (#2609)
+- Keep the open coding chat and the sidebar in step when the execution target changes (#2594)
+- Make Continue in Cloud work for large projects and agent worktrees (#2573)
+- Build the frontend on Windows and macOS again, where two call file names differed only in case (#2578)
+
 ---
 
 ## [7.1.0] — 2026-12-14
