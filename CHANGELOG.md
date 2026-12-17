@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [7.2.0] — 2026-12-17
+
 ### Added
 
 - Open the Canopy campus in its own resizable desktop window from the tree button, on a second display when there is one; a repeat click brings the running campus to the front. The base app still starts without an engine or art tools (#2542)
