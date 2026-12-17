@@ -37,7 +37,8 @@ const DEVIN_NOTICE_KEYS: Record<string, string> = {
   devin_account_limit: "devin.notice.account_limit",
 };
 
-export const isDevinNotice = (kind: string): boolean => kind in DEVIN_NOTICE_KEYS;
+// Own keys only: `in` would also match `constructor`, `toString` and other Object.prototype names.
+export const isDevinNotice = (kind: string): boolean => Object.hasOwn(DEVIN_NOTICE_KEYS, kind);
 
 export function DevinNoticeLine({ item }: { item: NoticeItem }) {
   const t = useT();
