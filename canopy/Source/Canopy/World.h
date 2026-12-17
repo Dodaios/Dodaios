@@ -11,6 +11,8 @@ namespace Canopy
 {
 class Publication;
 class Review;
+class River;
+class Neighbors;
 class Workshop;
 struct Setting
 {
@@ -42,7 +44,9 @@ struct Setting
     void History(int32 Total, double Seconds);
     Placement Tug;
     Library* Van = nullptr;
-    Route Circuit, Rail, Ferry;
+    Route Circuit, Rail;
+    TUniquePtr<River> Water;
+    TUniquePtr<Neighbors> Residents;
     J Orders;
     bool DeskPermission = false;
     TSharedPtr<class DeskBrowser> Desktop;

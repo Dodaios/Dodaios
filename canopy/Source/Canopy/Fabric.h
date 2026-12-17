@@ -8,6 +8,10 @@ class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+namespace Estuary
+{
+struct Bed;
+}
 namespace Canopy
 {
 using J = TSharedPtr<FJsonObject>;
@@ -42,6 +46,9 @@ struct Library
     TArray<Instance> Parts;
     TMap<FString, Fixture> Marks;
     TMap<FString, TArray<T>> Luminaires;
+    TMap<FString, UStaticMesh*> Neighbors;
+    UStaticMesh* Spray = nullptr;
+    TSharedPtr<Estuary::Bed> Soundings;
 };
 struct Placement
 {
@@ -67,6 +74,7 @@ public:
     void Wind(double Seconds, float Strength);
     void Grove(Library* Trees, const TArray<T>& Positions, int32 Horizon = 28500);
     USceneComponent* Pivot(USceneComponent* Parent, const T& Rel);
+    UInstancedStaticMeshComponent* Movers(UStaticMesh* Geometry);
     AActor* Host;
     USceneComponent* Root;
     UMaterialInstanceDynamic* Finish(const FString& Type) const;
@@ -86,7 +94,7 @@ private:
         bool Settled = false;
     };
     TArray<Stand> Pines;
-    UStaticMesh* Create(const MeshSlice& Full, bool Glass, const MeshSlice* Far, bool Printable,
+    UStaticMesh* Create(const MeshSlice& Full, const TCHAR* Surface, const MeshSlice* Far, bool Printable,
                         const MeshSlice* Middle = nullptr, float TrailScreenSize = 0.f);
 };
 } // namespace Canopy

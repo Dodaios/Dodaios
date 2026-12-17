@@ -3,8 +3,9 @@
 from math import atan2, cos, pi, sin, tau
 from random import Random
 
-from redwood_blocks import LOTS, avenue
-from redwood_land import WALK, UP, heading, shade, v
+from neighbors import townspeople
+from redwood_blocks import LOTS
+from redwood_land import UP, WALK, shade, v
 from stations_kit import xf
 
 CIVIC = {
@@ -408,67 +409,6 @@ def market(b, lot, r, trim):
                     )
             b.rod((0.0, 0.29, 2.62), (0, 0.29, 3.184), 0.023, "bronze", n=5)
             b.cyl((0, 0.29, 2.493), 0.194, 0.254, "waylight", n=8)
-
-
-def worker(b, step):
-    """A street-scale courier matching the enamel and graphite studio livery."""
-    for s in (-1, 1):
-        x = s * 0.127
-        ankle = v(x, s * step, 0.149)
-        knee = v(x, s * step * 0.51 - 0.096, 0.459)
-        hip = v(x, 0, 0.784)
-        b.box(ankle - v(0, 0.044, 0.061), (0.19, 0.331, 0.172), "smoke", 0.051, n=2)
-        for q, p in ((ankle, knee), (knee, hip)):
-            b.rod(q, p, 0.073, "smoke", n=6)
-            b.rod(q.lerp(p, 0.079), p.lerp(q, 0.126), 0.091, "ivory", n=7)
-        shoulder = v(s * 0.278, 0, 1.185)
-        joint = v(0.326 * s, -s * step * 0.67, 0.933)
-        hand = v(0.316 * s, -s * step - 0.067, 0.779)
-        b.rod(shoulder, joint, 0.079, "ivory", n=7)
-        b.rod(joint, hand, 0.067, "porcelain", n=7)
-        b.cyl(hand, 0.069, 0.147, "smoke", n=6)
-    b.cyl((0, 0, 0.763), 0.201, 0.182, "bronze", n=10)
-    b.box((0, 0, 1.019), (0.448, 0.36, 0.472), "ivory", 0.113, 0.041, n=2)
-    b.box((0, 0.187, 1.022), (0.327, 0.158, 0.381), "persimmon", 0.049, n=2)
-    b.cyl((0, 0, 1.259), 0.114, 0.186, "bronze", n=8)
-    b.box((0, -0.013, 1.512), (0.524, 0.467, 0.412), "ivory", 0.139, 0.072, n=3)
-    b.panel((0, -0.218, 1.501), (0.432, 0.122, 0.242), "smoke", 0.098, n=3)
-    for s in (-1, 1):
-        b.panel(
-            (s * 0.081, -0.281, 1.519), (0.047, 0.021, 0.081), "headlight", 0.021, n=2
-        )
-
-
-def townspeople(site):
-    site.section("Station commuters")
-    r = Random(23575)
-    for j in range(4):
-        with_x, with_y = avenue(j * 80, False)
-        for k in range(6):
-            a = (-1 if k % 2 else 1) * (1.71 + 3.99 * (k // 2) + r.uniform(-0.27, 0.53))
-            turn = j * pi / 2
-            x, y = with_x + cos(turn) * a, with_y + sin(turn) * a
-            x, y = (
-                x - sin(turn) * r.uniform(0.03, 1.07),
-                y + cos(turn) * r.uniform(0.018, 1.047),
-            )
-            site.instance(
-                "Civic courier",
-                xf((x, y, -0.46), turn + r.uniform(-0.35, 0.36) + pi * (k % 2)),
-                lambda b: worker(b, 0.146),
-            )
-    for j in (27, 52, 98, 133, 187, 209, 271, 293):
-        p = v(*avenue(j, True))
-        angle = heading(v(*avenue(j + 1, True)) - p) + pi / 2
-        for k in range(1 + j % 2):
-            q = (
-                p
-                + v(-sin(angle), cos(angle)) * k * 0.903
-                + v(cos(angle), sin(angle)) * 0.511 * k
-            )
-            site.instance(
-                "Civic courier", xf(q - UP * 0.457, angle), lambda b: worker(b, 0.146)
-            )
 
 
 def town(site):

@@ -1,4 +1,5 @@
 #include "Fabric.h"
+#include "Wake.h"
 #include "Sight.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -156,8 +157,8 @@ Fabric::Fabric(UWorld* Space)
     FParse::Value(FCommandLine::Get(), TEXT("CanopyRoot="), Home);
     Host = Space->SpawnActor<AActor>();
     Root = Pivot(nullptr, T::Identity);
-    for (const TCHAR* Type :
-         {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"), TEXT("Viewport")})
+    for (const TCHAR* Type : {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"),
+                              TEXT("Viewport"), TEXT("River")})
     {
         FString Asset = FString::Printf(TEXT("/Game/Surfaces/%s.%s"), Type, Type);
         UMaterial* M = LoadObject<UMaterial>(nullptr, *Asset);
@@ -238,7 +239,7 @@ static bool Geometry(FMeshDescription& M, const MeshSlice& Slice)
     return M.Triangles().Num() > 0;
 }
 
-UStaticMesh* Fabric::Create(const MeshSlice& Full, bool Glass, const MeshSlice* Far, bool Printable,
+UStaticMesh* Fabric::Create(const MeshSlice& Full, const TCHAR* Surface, const MeshSlice* Far, bool Printable,
                             const MeshSlice* Middle, float TrailScreenSize)
 {
     FMeshDescription M;
@@ -262,7 +263,7 @@ UStaticMesh* Fabric::Create(const MeshSlice& Full, bool Glass, const MeshSlice* 
         Levels.Add(&Reduced.GetValue());
     }
     UStaticMesh* Mesh = NewObject<UStaticMesh>(Host, NAME_None, RF_Transient);
-    FStaticMaterial Mat(Finish(Glass ? TEXT("Glazing") : TEXT("Finish")), TEXT("Studio"));
+    FStaticMaterial Mat(Finish(Surface), TEXT("Studio"));
     Mat.UVChannelData = FMeshUVChannelInfo(1.f);
     Mesh->GetStaticMaterials().Add(Mat);
     UStaticMesh::FBuildMeshDescriptionsParams Params;
@@ -444,15 +445,41 @@ Library* Fabric::Load(const FString& Name)
         }
         UStaticMesh* Mesh = nullptr;
         if (Plant)
-            Mesh = Create(*Plant, false, &Primary, false, nullptr, TrailThreshold(GroupName));
+            Mesh = Create(*Plant, TEXT("Finish"), &Primary, false, nullptr, TrailThreshold(GroupName));
         else if (Crown)
-            Mesh = Create(*Crown, false, &Primary, false, Middle);
+            Mesh = Create(*Crown, TEXT("Finish"), &Primary, false, Middle);
         else
-            Mesh = Create(Primary, Glass, Far, Printable);
+        {
+            const bool EstuaryWater = Name == TEXT("redwood") && GroupName == TEXT("Tidal reach");
+            if (EstuaryWater)
+            {
+                Set->Soundings = MakeShared<Estuary::Bed>();
+                const auto* Samples = reinterpret_cast<const Vertex*>(Primary.Data);
+                for (int I = 0; I < N; ++I)
+                    Set->Soundings->Sound(.01 * Samples[I].X, .01 * Samples[I].Y, Samples[I].Emission - 8.f);
+            }
+            Mesh = Create(Primary,
+                          EstuaryWater ? TEXT("River")
+                          : Glass      ? TEXT("Glazing")
+                                       : TEXT("Finish"),
+                          Far, Printable);
+        }
         if (!Mesh)
         {
             UE_LOG(LogTemp, Error, TEXT("Canopy geometry build error in %s"), *Name);
             return nullptr;
+        }
+        if (Name == TEXT("redwood") && GroupName == TEXT("Bow spray"))
+        {
+            Set->Spray = Mesh;
+            Offset = End;
+            continue;
+        }
+        if (Name == TEXT("redwood") && GroupName.StartsWith(TEXT("Neighbor_")))
+        {
+            Set->Neighbors.Add(GroupName.RightChop(9), Mesh);
+            Offset = End;
+            continue;
         }
         const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
         if (Info->TryGetArrayField(TEXT("instances"), Items))
@@ -581,6 +608,16 @@ Placement Fabric::Place(Library* Parts, const T& At, bool Mobile, FName Head, UM
         ++DrawSets;
     }
     return Set;
+}
+
+UInstancedStaticMeshComponent* Fabric::Movers(UStaticMesh* Geometry)
+{
+    auto* Mesh = NewObject<UInstancedStaticMeshComponent>(Host);
+    Configure(Mesh, Root, Geometry, false);
+    Mesh->SetHasPerInstancePrevTransforms(true);
+    Mesh->RegisterComponent();
+    ++DrawSets;
+    return Mesh;
 }
 
 void Fabric::ClearStage()

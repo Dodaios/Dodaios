@@ -292,6 +292,12 @@ def transit(site):
             pi if j % 3 == 2 else 0,
         )
     site.section("Estuary ferry")
+    # A single instanced spray bead, stretched along the launch velocity in play.
+    site.instance(
+        "Bow spray",
+        xf((*ferry_point(0), TIDE)),
+        lambda b: b.lathe((0, 0, 0), ((-0.011, 0.002), (0.0, 0.008), (0.011, 0.002)), "ivory", n=5),
+    )
     for i in range(SOUNDINGS):
         site.anchor(f"Inlet_{i:03}", xf((*ferry_point(i), TIDE)))
     moving(site, "GroveFerry", xf((*ferry_point(0), TIDE), pi), "Solar launch", launch)

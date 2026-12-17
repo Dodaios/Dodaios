@@ -61,7 +61,7 @@ try {
     Assert-CanopyBuildStep 'Street planting continuity'
     & "$Engine\Build\BatchFiles\Build.bat" CanopyEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -NoUBA -NoUBALocal "-MaxParallelActions=$Parallel"
     Assert-CanopyBuildStep 'Editor module'
-    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset")) {
+    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
         & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=pythonscript "-script=$Root\Tools\surfaces.py"
         Assert-CanopyBuildStep 'Procedural material graph generation'
     }

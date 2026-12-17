@@ -854,7 +854,7 @@ test("leaving the player aborts an in-flight batch before the next body can be s
 
 test("Redwood transit and the three desk screens target only their current map or selected seat", async (context) => {
   const { control, by, fire, key, writes, describe } = await districtPlayer(context);
-  for (const view of ["tram", "ferry", "grove"]) {
+  for (const view of ["tram", "ferry", "neighbors", "grove"]) {
     fire("#shot");
     fire('#contents [data-view="' + view + '"]');
     assert.deepEqual(writes.at(-1), { type: "view", value: view });

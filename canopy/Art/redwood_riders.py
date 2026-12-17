@@ -2,6 +2,7 @@
 
 from math import pi
 
+from neighbors import helmet
 from redwood_land import v
 
 
@@ -19,9 +20,7 @@ def passenger(b, look, accent, reading=False):
         b.box((x, -0.419, -0.331), (0.157, 0.257, 0.107), "smoke", 0.051, n=2)
         shoulder = v(side * 0.208, -0.008, 0.433)
         elbow = v(side * 0.254, -0.094, 0.181)
-        hand = v(
-            side * (0.153 if reading else 0.224), -0.309, 0.272 if reading else 0.168
-        )
+        hand = v(side * (0.153 if reading else 0.224), -0.309, 0.272 if reading else 0.168)
         b.rod(shoulder, elbow, 0.063, "ivory", n=7)
         b.rod(elbow, hand, 0.062, "silver", n=7)
         b.cyl(shoulder, 0.089, 0.092, accent, n=9, rot=(0, pi / 2, 0))
@@ -30,19 +29,8 @@ def passenger(b, look, accent, reading=False):
     b.box((0, -0.023, 0.337), (0.361, 0.287, 0.348), "ivory", 0.103, 0.034, n=3)
     b.box((0, 0.121, 0.394), (0.227, 0.049, 0.119), accent, 0.018, n=2)
     b.cyl((0, -0.029, 0.522), 0.103, 0.115, "smoke", n=9)
-    with b.at((0, -0.052, 0.731), rot=(0.238 if reading else -0.068, 0, look)):
-        b.box((0, 0, 0), (0.451, 0.413, 0.352), "ivory", 0.152, 0.092, n=4)
-        b.panel((0, -0.184, -0.011), (0.393, 0.088, 0.212), "smoke", 0.092, n=4)
-        for s in (-1, 1):
-            b.panel(
-                (s * 0.083, -0.228, -0.017),
-                (0.036, 0.015, 0.069),
-                "headlight",
-                0.013,
-                n=2,
-            )
-            b.cyl((s * 0.222, 0, 0), 0.078, 0.047, accent, n=9, rot=(0, pi / 2, 0))
-        b.box((0, 0.01, 0.177), (0.214, 0.056, 0.031), accent, 0.019, n=2)
+    with b.at((0, -0.052, 0.731), (0.238 if reading else -0.068, 0, look), 0.86):
+        helmet(b, accent)
     if reading:
         with b.at((0, -0.322, 0.285), (-0.78, 0, 0)):
             b.box((0, 0, 0), (0.329, 0.185, 0.022), "smoke", 0.019, n=2)
@@ -77,9 +65,7 @@ def glazing(b):
         for t in (-1, 1):
             a = v(t * 1.191, s * 3.159, 1.208)
             c = v(t * 0.869, s * 3.518, 1.208)
-            b.add(
-                (a, c, c + v(0, 0, 1.431), a + v(0, 0, 1.431)), [(0, 1, 2, 3)], "smoke"
-            )
+            b.add((a, c, c + v(0, 0, 1.431), a + v(0, 0, 1.431)), [(0, 1, 2, 3)], "smoke")
 
 
 def saloon(b, cab):

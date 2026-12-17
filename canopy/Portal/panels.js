@@ -32,11 +32,12 @@ export const stations = [
   "ride",
   "tram",
   "ferry",
+  "neighbors",
   "grove",
 ];
 export function viewsFor(map) {
   // On the first map the generic ride follows the same courier as walk.
-  return stations.filter((k) => (map === 0 ? k !== "ride" : !["tram", "ferry", "grove"].includes(k)));
+  return stations.filter((k) => (map === 0 ? k !== "ride" : !["tram", "ferry", "neighbors", "grove"].includes(k)));
 }
 export function safe(value) {
   return String(value ?? "").replace(
@@ -427,6 +428,7 @@ export function panel(id, s, t, word) {
             ride: "tour",
             tram: "tour",
             ferry: "tour",
+            neighbors: "face",
             grove: "canopy",
           }[k],
         ),

@@ -306,6 +306,9 @@ def promenades(site, routes):
         pts = [v(*avenue(i, outer)) for i in range(320)]
         w = 1.64 if outer else 2.12
         level = -0.454 if outer else -0.458
+        route = "Shore" if outer else "Civic"
+        for index, pt in enumerate(pts):
+            site.anchor(f"{route}_{index:03}", xf((pt.x, pt.y, level)))
         label = "Estuary promenade" if outer else "Civic avenue"
         site.instance(
             label,

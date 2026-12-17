@@ -4,15 +4,16 @@ from collections import defaultdict
 from math import cos, hypot, sin, tau
 from random import Random
 
-from redwood_land import shade, v, UP
+from redwood_land import UP, shade, v
 from redwood_survey import (
     AXIS,
     HEIGHT_GRID,
+    SOUNDINGS,
     TIDE,
     camera_grid,
     elevation,
+    ferry_point,
     grade,
-    smooth,
 )
 from stations_kit import xf
 
@@ -106,33 +107,58 @@ def water(b):
         15000,
     )
     axis = tuple(-x for x in reversed(pos)) + (0,) + pos
-    n = len(axis)
+    # Resolve the hull track without subdividing the whole ocean. Stitch
+    # adjoining coarse cells to precisely the same edge samples.
+    fine = set()
+    for i in range(SOUNDINGS):
+        x, y = ferry_point(i)
+        for j in range(int(y // 2) - 5, int(y // 2) + 6):
+            for k in range(int(x // 2) - 5, int(x // 2) + 6):
+                if (2 * k + 1 - x) ** 2 + (2 * j + 1 - y) ** 2 <= 90:
+                    fine.add((2 * k, 2 * j))
+
     verts, normals, faces = [], [], []
-    for j, y in enumerate(axis):
-        for i, x in enumerate(axis):
-            r = hypot(x, y)
-            a, c = x * 0.33 + y * 0.73, x * 0.41 - y * 0.12
-            swell = 0.029 * (1 - smooth(298, 900, r))
-            drop = max(0, r - 2400) ** 2 * 0.000001
-            verts.append((x, y, TIDE + swell * (sin(a) + 0.52 * cos(c)) - drop))
-            normals.append(
-                (
-                    swell * (-0.33 * cos(a) + 0.213 * sin(c)),
-                    -swell * (0.73 * cos(a) + 0.062 * sin(c)),
-                    1.0,
-                )
-            )
-            if i + 1 == n or j + 1 == n:
-                continue
+    indices = {}
+
+    def point(x, y):
+        key = round(x, 5), round(y, 5)
+        if key not in indices:
+            indices[key] = len(verts)
+            drop = max(0, hypot(x, y) - 2400) ** 2 * 0.000001
+            verts.append((x, y, TIDE - drop))
+            normals.append((0, 0, 1))
+        return indices[key]
+
+    def quad(x, y, u, t):
+        a, b, c, d = point(x, y), point(u, y), point(x, t), point(u, t)
+        faces.extend(((a, b, c), (b, d, c)))
+
+    for j, y in enumerate(axis[:-1]):
+        for i, x in enumerate(axis[:-1]):
             u, t = axis[i + 1], axis[j + 1]
             if (
-                r < 1970
-                and min(grade(x, y), grade(u, y), grade(x, t), grade(u, t))
-                > TIDE + 1.15
+                hypot(x, y) < 1970
+                and min(grade(x, y), grade(u, y), grade(x, t), grade(u, t)) > TIDE + 1.15
             ):
                 continue
-            k = j * n + i
-            faces.extend(((k, k + 1, k + n), (k + 1, k + n + 1, k + n)))
+            if (x, y) in fine:
+                for a in range(3):
+                    for c in range(3):
+                        quad(x + 2 * a / 3, y + 2 * c / 3, x + 2 * (a + 1) / 3, y + 2 * (c + 1) / 3)
+                continue
+            corners = [(x, y), (u, y), (u, t), (x, t)]
+            neighbors = [(x, y - 2), (u, y), (x, t), (x - 2, y)]
+            if fine.isdisjoint(neighbors):
+                quad(x, y, u, t)
+                continue
+            rim = []
+            for side, (a, c) in enumerate(corners):
+                rim.append(point(a, c))
+                if neighbors[side] in fine:
+                    d, f = corners[(side + 1) % 4]
+                    rim.extend(point(a + (d - a) * k / 3, c + (f - c) * k / 3) for k in (1, 2))
+            center = point((x + u) / 2, (y + t) / 2)
+            faces.extend((center, rim[k - 1], v) for k, v in enumerate(rim))
     b.add(verts, faces, "estuary", normals)
 
 
@@ -157,14 +183,11 @@ def outcrop(b, seed):
         x, y = r.uniform(-0.51, 0.59), r.uniform(-0.38, 0.33)
         extent = 1.12 - 0.285 * index
         rim = [
-            v(cos(i * tau / 8), 0.54 * sin(i * tau / 8)) * r.uniform(0.82, 1.14)
-            for i in range(8)
+            v(cos(i * tau / 8), 0.54 * sin(i * tau / 8)) * r.uniform(0.82, 1.14) for i in range(8)
         ]
         rings = [
             [
-                v(x, y, z)
-                + p * (extent * radius)
-                + UP * (p.x * 0.14 + r.uniform(-0.054, 0.058))
+                v(x, y, z) + p * (extent * radius) + UP * (p.x * 0.14 + r.uniform(-0.054, 0.058))
                 for p in rim
             ]
             for z, radius in ((-0.96, 0.68), (0.07, 1), (0.42 - 0.065 * index, 0.72))
@@ -201,9 +224,7 @@ def shoreline(site, clear):
     site.section("Tide pools")
     r = Random(90171)
     for x, y in banks():
-        exposure = (
-            0.56 + 0.28 * sin(0.074 * x + 0.157 * y) + 0.19 * cos(0.304 * x - 0.095 * y)
-        )
+        exposure = 0.56 + 0.28 * sin(0.074 * x + 0.157 * y) + 0.19 * cos(0.304 * x - 0.095 * y)
         if r.random() > exposure or not clear(x, y, 2.4):
             continue
         a = r.random() * tau

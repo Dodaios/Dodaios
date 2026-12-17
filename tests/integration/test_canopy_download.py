@@ -134,10 +134,11 @@ def test_start_rejects_linked_station_even_if_bytes_match(
     assert not installed
 
 
-def test_arrival_station_keeps_its_own_game_inventory(
-    installed: list[tuple], source: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("release", ["_ARRIVAL_SHA256", "_SHADERS_SHA256"])
+def test_earlier_station_keeps_its_own_game_inventory(
+    installed: list[tuple], source: Path, monkeypatch: pytest.MonkeyPatch, release: str,
 ) -> None:
-    monkeypatch.setattr(canopy_start, "_ARRIVAL_SHA256", canopy_start.CANOPY_ACTIVE_SHA256)
+    monkeypatch.setattr(canopy_start, release, canopy_start.CANOPY_ACTIVE_SHA256)
     monkeypatch.setattr(canopy_start, "CANOPY_ACTIVE_SHA256", "0" * 64)
     assert _client().post(_PATH + "/start").status_code == 200
     monkeypatch.setattr(canopy_start, "_process", None)
