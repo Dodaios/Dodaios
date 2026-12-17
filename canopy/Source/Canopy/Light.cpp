@@ -34,7 +34,6 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Sun->SetCascadeTransitionFraction(.18f);
     Sun->SetShadowBias(.32f);
     Sun->SetShadowSlopeBias(.44f);
-    Sun->SetVolumetricScatteringIntensity(1.65f);
     Sun->LightSourceAngle = 1.31f;
     Sun->ContactShadowLength = .016f;
     Sun->RegisterComponent();
@@ -69,8 +68,7 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Fog->SetFogHeightFalloff(.16f);
     Fog->SetVolumetricFog(true);
     Fog->SetVolumetricFogDistance(28000.f);
-    Fog->SetVolumetricFogScatteringDistribution(.64f);
-    Fog->SetVolumetricFogExtinctionScale(.72f);
+    Fog->SetVolumetricFogScatteringDistribution(.42f);
     Fog->RegisterComponent();
     const auto Warm = FLinearColor(1.f, .58f, .26f);
     for (double X : {-24., -19., -14., -9.})
@@ -97,27 +95,27 @@ Light::Light(Fabric& SceneIn, UCameraComponent* Frame) : Scene(SceneIn), Lens(Fr
     Post.bOverride_AutoExposureBias = true;
     Post.AutoExposureBias = 0.f;
     Post.bOverride_BloomIntensity = true;
-    Post.BloomIntensity = .353f;
+    Post.BloomIntensity = .54f;
     Post.bOverride_BloomThreshold = true;
-    Post.BloomThreshold = .91f;
+    Post.BloomThreshold = 1.22f;
     Post.bOverride_VignetteIntensity = true;
     Post.VignetteIntensity = .226f;
     Post.bOverride_LensFlareIntensity = true;
     Post.LensFlareIntensity = 0.f;
     Post.bOverride_AmbientOcclusionIntensity = true;
-    Post.AmbientOcclusionIntensity = .89f;
+    Post.AmbientOcclusionIntensity = 1.f;
     Post.bOverride_AmbientOcclusionRadius = true;
     Post.AmbientOcclusionRadius = 103.f;
     Post.bOverride_AmbientOcclusionRadiusInWS = true;
     Post.AmbientOcclusionRadiusInWS = true;
     Post.bOverride_ScreenSpaceReflectionIntensity = true;
-    Post.ScreenSpaceReflectionIntensity = 86.f;
+    Post.ScreenSpaceReflectionIntensity = 100.f;
     Post.bOverride_ScreenSpaceReflectionQuality = true;
     Post.ScreenSpaceReflectionQuality = 86.f;
     Post.bOverride_ColorContrast = true;
-    Post.ColorContrast = FVector4(1., 1., 1., 1.037);
+    Post.ColorContrast = FVector4(1., 1., 1., 1.062);
     Post.bOverride_ColorSaturation = true;
-    Post.ColorSaturation = FVector4(1., 1., 1., 1.028);
+    Post.ColorSaturation = FVector4(1., 1., 1., .974);
     Lens->PostProcessBlendWeight = 1.f;
 }
 void Light::Lamp(V Position, float Radius, float Power, FLinearColor Hue, USceneComponent* Parent)
@@ -349,6 +347,13 @@ void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
     else
     {
         ValleyNight(*Beyond, DistrictParts);
+        // Cool grazing light from the back of each court separates the
+        // tree silhouettes from the amber reading room after sunset.
+        const auto Moon = FLinearColor(.108f, .57f, 1.f);
+        for (double X : {-16., -12., 11., 15.})
+            Beam(Point(X, 4.65, .71), Point(X, 2.3, 5.2), 1040, 112, 16, 43, Moon);
+        for (double X : {-3.245, 3.245})
+            Beam(Point(X, -30.48, .22), Point(X * .58, -30.48, -.6), 520, 20, 32, 71, Moon);
         for (double X : {-34., -22., -10., 10., 22., 34.})
             Lamp(Point(X, -25., 1.4), 505, 10, Gold);
         // Pick up the lanterns in the two bronze footbridge rails and
@@ -375,6 +380,10 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
     auto* Surface = Scene.Finish(TEXT("Finish"));
     Scene.Wind(Seconds, Map == 1 ? 1.5f : .82f);
     Surface->SetScalarParameterValue(TEXT("Seconds"), FMath::Fmod(Seconds, 21600.));
+    // The overview looks through 200 m of air. Preserve contrast there
+    // without losing the shafts between the trees at eye level.
+    const float Aerial = FMath::SmoothStep(1900., 17200., Range);
+    Fog->SetVolumetricFogExtinctionScale(FMath::Lerp(.93f, .15f, Aerial));
     double Target = Range > 10800  ? FMath::Max(23000., FMath::CeilToDouble((Range + 6900.) / 3000.) * 3000.)
                     : Range > 5000 ? 17800.
                     : Range > 1600 ? 11100.
@@ -387,6 +396,8 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
         // aisle or at a desk. Use the same distance bands for reflections.
         Sun->SetDynamicShadowCascades(Range > 10800. ? 2 : Range > 1600. ? 3 : 4);
         Lens->PostProcessSettings.ScreenSpaceReflectionQuality = Range > 10800. ? 55.f : 86.f;
+        // Spend the fog depth slices on the sunlit aisles at walking height.
+        Fog->SetVolumetricFogDistance(Range > 10800. ? 28000.f : 12600.f);
         Sun->SetCascadeDistributionExponent(Range > 10800 ? .64f : 1.75f);
         ShadowRange = Target;
     }
@@ -400,31 +411,32 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
     const double Edge = 1. - FMath::SmoothStep(.05, .69, FMath::Max(Alt, 0.));
     const bool Wet = Map == 1;
     const bool Dunes = Map == 3;
-    const double Elevation = FMath::Max(6., Alt * 69.);
+    const double Elevation = FMath::Max(6., Alt * 60.);
     // At midnight the lamp represents a low moon. Interpolate through
     // twilight so shadows cannot jump to a new elevation or azimuth.
     const double Solar = FMath::SmoothStep(-.51, .01, Alt);
-    const double Heading = 131. + FMath::Fmod(Time + 7.5, 24.) * 15.;
+    const double Heading = 147. + FMath::Fmod(Time + 7.5, 24.) * 15.;
     Sun->SetRelativeRotation(R(-FMath::Lerp(32., Elevation, Solar), Heading, 0.));
-    auto DayTone = FMath::Lerp(FLinearColor(1.f, .94f, .819f), FLinearColor(1.f, .529f, .228f), float(Edge));
+    auto DayTone = FMath::Lerp(FLinearColor(1.f, .91f, .74f), FLinearColor(1.f, .50f, .19f), float(Edge));
     if (Wet)
         DayTone = FMath::Lerp(DayTone, FLinearColor(.75f, .86f, 1.f), .63f);
     const auto Color = FMath::Lerp(FLinearColor(.43f, .58f, 1.f), DayTone, float(Day));
     Sun->SetLightColor(Color, false);
+    Sun->SetVolumetricScatteringIntensity(FMath::Lerp(1.65, Wet ? 2.4 : 4.75 + Edge * 2.8, Day));
     Sun->SetIntensity(FMath::Lerp(Dunes      ? .825
                                   : Map == 2 ? .727
                                   : Map == 0 ? .676
                                              : .54,
-                                  (Wet     ? 4.86
-                                   : Dunes ? 6.96
-                                           : 7.82) *
+                                  (Wet     ? 5.24
+                                   : Dunes ? 8.52
+                                           : 11.6) *
                                       (1. - .19 * Edge),
                                   Day));
     Sky->SetLowerHemisphereColor(
         FMath::Lerp(FLinearColor(.054f, .062f, .138f), FLinearColor(.344f, .322f, .281f), float(Day)));
-    Ground->SetIntensity(.146 + (Map == 0 ? .43 : .57) * Day);
-    Fill->SetIntensity(.232 + (Map == 0 ? .339 : .435) * Day);
-    Fill->SetLightColor(FMath::Lerp(FLinearColor(.57f, .65f, .92f), FLinearColor(.836f, .87f, 1.f), float(Day)),
+    Ground->SetIntensity(.117 + (Map == 0 ? .23 : .39) * Day);
+    Fill->SetIntensity(.211 + (Map == 0 ? .27 : .365) * Day);
+    Fill->SetLightColor(FMath::Lerp(FLinearColor(.45f, .68f, .98f), FLinearColor(.49f, .74f, 1.f), float(Day)),
                         false);
     Ground->SetLightColor(FMath::Lerp(FLinearColor(.49f, .65f, 1.f), FLinearColor(1.f, .79f, .54f), float(Day)),
                           false);
@@ -432,11 +444,12 @@ void Light::Update(double Seconds, double Time, int32 Map, double Range)
         FMath::Lerp(FLinearColor(.72f, .953f, 1.34f), FLinearColor(1.17f, .98f, .817f), float(Edge));
     Air->SetSkyLuminanceFactor(Sunlight * FMath::Lerp(1.48f, Wet ? 3.11f : 3.93f, float(Day)));
     Air->SetRayleighScatteringScale(Wet ? .044f : .038f);
-    Sky->SetIntensity(FMath::Lerp(1.42, Wet ? 1.35 : Map == 0 ? .99 : 1.12, Day));
-    Fog->SetFogDensity(Wet ? .0163f : Dunes ? .0112f : Map == 0 ? .0189f : .0125f);
+    Sky->SetIntensity(FMath::Lerp(1.31, Wet ? 1.21 : Map == 0 ? .77 : .93, Day));
+    Sky->SetLightColor(FMath::Lerp(FLinearColor(.54f, .92f, 1.f), FLinearColor(.48f, .78f, 1.f), float(Day)));
+    Fog->SetFogDensity(Wet ? .021f : Dunes ? .012f : Map == 0 ? .024f : .015f);
     Fog->SetFogInscatteringColor(
         FMath::Lerp(FLinearColor(.015f, .024f, .075f), FLinearColor(.57f, .54f, .52f), float(Day)));
-    Lens->PostProcessSettings.AutoExposureBias = FMath::Lerp(.375, -.33, Day);
+    Lens->PostProcessSettings.AutoExposureBias = FMath::Lerp(.33, Wet ? -.35 : -.51, Day);
     for (int I = 0; I < Lamps.Num(); ++I)
     {
         const double Level = I < FloorCount ? FMath::Lerp((I < 8 ? .128 : .107), (I < 8 ? .113 : .061), Day)

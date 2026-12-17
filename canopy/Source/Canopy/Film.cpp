@@ -183,7 +183,7 @@ bool Film::Take(FString Name, int Id, bool Cut)
             Destination = Shot(C + X * 93 + Y * 153 + Z * 77, C + Y * 39 - Z * 3, 59.);
     }
     else if (Name == TEXT("ride") || Name == TEXT("walk") ||
-             (Map == 0 && (Name == TEXT("tram") || Name == TEXT("ferry"))))
+             (Map == 0 && (Name == TEXT("tram") || Name == TEXT("ferry") || Name == TEXT("neighbors"))))
     {
         if (Map == 0 && Name == TEXT("ride"))
             Name = TEXT("walk");
@@ -194,7 +194,8 @@ bool Film::Take(FString Name, int Id, bool Cut)
     ShoulderToScreen = !Cut && !InTransit && !Drift && Id >= 0 && Seat == Id &&
                        (((Scene == TEXT("seat") || Scene == TEXT("trio")) && Name == TEXT("code")) ||
                         (Scene == TEXT("code") && (Name == TEXT("seat") || Name == TEXT("trio"))));
-    Following = Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") || Name == TEXT("ferry");
+    Following = Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") || Name == TEXT("ferry") ||
+                Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
     Scene = Name;
@@ -304,6 +305,11 @@ void Film::Attach(V Position, V Direction)
         const V From = Position - Front * 338. + Side * 61. + V(0., 0., 225. + StepHeight);
         Target = Shot(From, Position + Front * 17. + V(0., 0., 107.), 63.);
     }
+    else if (Scene == TEXT("neighbors"))
+    {
+        Target =
+            Shot(Position + Front * 355. + Side * 18. + V(0., 0., 203.), Position + Side * 49. + V(0., 0., 90.), 56.);
+    }
     else if (Scene == TEXT("tram"))
     {
         Target = Shot(Position - Front * 400. + Side * 1200. + V(0., 0., 1800.),
@@ -311,8 +317,8 @@ void Film::Attach(V Position, V Direction)
     }
     else if (Scene == TEXT("ferry"))
     {
-        Target = Shot(Position - Front * 1100. - Side * 800. + V(0., 0., 460.),
-                      Position + Front * 110. + V(0., 0., 122.), 56.);
+        Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
+                      Position - Front * 116. + V(0., 0., 91.), 58.);
     }
     else if (Map == 1)
         Target = Shot(Position - Front * 817. + Side * 148. + V(0., 0., 234.),

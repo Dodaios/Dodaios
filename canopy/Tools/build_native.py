@@ -31,7 +31,7 @@ ART = (
     "campus garden stations robots robots_far forest redwood cedars cedars_mid trail circuit "
     "loft harbor mesa pitlane sandstone tug apex cage frame resin instruments archive review"
 ).split()
-MATERIALS = ("Display", "Finish", "Glazing", "Pigment", "Strata", "Viewport")
+MATERIALS = ("Display", "Finish", "Glazing", "Pigment", "River", "Strata", "Viewport")
 SHADER_FAILURE = re.compile(
     r"Failed to compile Material|Default Material will be used in game|/Generated/Material.+error:",
     re.IGNORECASE,

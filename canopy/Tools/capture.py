@@ -363,6 +363,7 @@ def metrics(message: dict) -> dict[str, Any]:
         "files",
         "tram",
         "ferry",
+        "neighbors",
         "grove",
         "bay0",
         "bay1",

@@ -18,9 +18,7 @@ class Surface:
     def __init__(self, title, *, unlit=False, glass=False, mask=False):
         self.title = title
         self.mat = (
-            A.load_asset(ROOT + "/" + title)
-            if A.does_asset_exist(ROOT + "/" + title)
-            else None
+            A.load_asset(ROOT + "/" + title) if A.does_asset_exist(ROOT + "/" + title) else None
         )
         if not self.mat:
             self.mat = u.AssetToolsHelpers.get_asset_tools().create_asset(
@@ -40,13 +38,12 @@ class Surface:
             if unlit
             else u.MaterialShadingModel.MSM_DEFAULT_LIT,
         )
-        E.set_base_material_usage(
-            self.mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES
-        )
+        E.set_base_material_usage(self.mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
         self.row = 0
         if glass:
             setp(
                 self.mat,
+                screen_space_reflections=True,
                 translucency_lighting_mode=u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING,
             )
 
@@ -60,11 +57,9 @@ class Surface:
         )
 
     def param(self, label, default):
-        return self.expr(
-            "ScalarParameter", parameter_name=label, default_value=float(default)
-        )
+        return self.expr("ScalarParameter", parameter_name=label, default_value=float(default))
 
-    def shader(self, target, n, code, **inputs):
+    def function(self, target, n, code, **inputs):
         pins = [setp(u.CustomInput(), input_name=k) for k in inputs]
         expr = self.expr(
             "Custom",
@@ -76,6 +71,10 @@ class Surface:
         for key, source in inputs.items():
             if not E.connect_material_expressions(source, "", expr, key):
                 raise RuntimeError("Unconnected shader input: " + key)
+        return expr
+
+    def shader(self, target, n, code, **inputs):
+        expr = self.function(target, n, code, **inputs)
         if not E.connect_material_property(expr, "", getattr(P, "MP_" + target)):
             raise RuntimeError("Unconnected shader output: " + target)
         return expr
@@ -103,6 +102,24 @@ struct Marble {
     float band(float z) {
         return sin(z)*saturate(1.0-fwidth(z)*.26);
     }
+    // The same depressions govern diffuse absorption, gloss and ripple depth.
+    float pool(float2 p) {
+        float grade=n(p*.49)+.23*n(p*2.7)+.07*n(p*11.);
+        return smoothstep(.49,.68,grade);
+    }
+    float grain(float2 p) {
+        float2 v=p*float2(5.,.53);
+        float annual=v.x+n(v)*.84+.21*n(v*2.9);
+        return band(annual*12.)*.65+band(annual*28.)*.35;
+    }
+    float chips(float2 p, float footprint) {
+        float2 cell=floor(p);
+        float2 delta=frac(p)-.5+.43*(float2(hash(cell),hash(cell+7.))-.5);
+        float radius=.07+.21*hash(cell-13.);
+        float edge=max(.025,footprint*.5);
+        float fleck=1.-smoothstep(radius-edge,radius+edge,length(delta));
+        return (hash(cell+21.)-.57)*fleck*(1.-smoothstep(.26,.78,footprint));
+    }
 };
 Marble g;
 """
@@ -129,19 +146,30 @@ if(k==3 || k==14) {
     float knot=g.n(v*3.1)+.33*g.n(v*10.);
     float heading=v.x*.3+v.y*.17+knot*.031;
     float stripe=g.band(heading*812.+g.n(v*21.)*2.4);
-    sparkle=1.+.26*(knot-.65)+.081*stripe+.21*tooth+.12*powder;
-    pigment*=float3(1.,.992+.02*stripe,.986+.036*stripe);
+    float figure=g.grain(st);
+    sparkle=1.+.39*(knot-.65)+.18*figure+.11*stripe+.21*tooth+.12*powder;
+    pigment*=float3(1.,.965+.08*figure,.91+.11*figure);
 } else if(k==9) {
     float2 t=st*float2(11.,.43);
     float slice=g.n(t+stone*.36);
-    sparkle=.74+.48*slice+.13*g.band(st.x*134.+slice*11.)+.57*tooth;
+    float furrow=g.n(t*2.4+slice*1.6);
+    sparkle=.53+.62*slice+.29*furrow+.19*g.band(st.x*134.+slice*11.)+.57*tooth;
 } else if(k==2 || k==11 || k==13 || k==15) {
     float islands=g.n(st*.18)-.5;
     float wet=k==13?Wetness:0;
     float amount=k==11?.49:k==2?.115:.27;
     sparkle=1.+(islands+.5*stone+1.25*tooth+.74*powder)*amount;
     if(k==15)sparkle+=.058*g.band(st.y*13.+stone*2.8);
-    if(k==13)sparkle*=1.-wet*.21;
+    [branch] if(k==2) {
+        float cloud=g.n(st*.83+stone*.36);
+        float vein=abs(cloud-.47);
+        float blur=min(.18,length(foot)*.76);
+        float thread=1.-smoothstep(.0,.017+blur,vein);
+        sparkle+=.14*(cloud-.5)-.16*thread*.017/(.017+blur);
+        [branch] if(length(foot)<.04)
+            sparkle+=.73*g.chips(st*19.,length(foot)*19.)+.64*g.chips(st*54.,length(foot)*54.);
+    }
+    if(k==13)sparkle*=1.-wet*(.13+.34*g.pool(p.xy));
     [branch] if(Info.y < -7.40) {
         // A continuous wet margin across faces previously separated into
         // whole material cells. Low water uncovers shale and salt grasses.
@@ -157,7 +185,8 @@ if(k==3 || k==14) {
     }
 } else if(k==6) {
     sparkle=.975+.15*stone+.12*tooth+.08*g.band(150.*st.x+83.*st.y);
-    pigment*=float3(1.02,1.06,.96);
+    float canopy=g.n(p.xy*.34+p.z*.21);
+    pigment*=lerp(float3(.64,.83,1.13),float3(1.25,1.15,.72),canopy);
 } else if(k==5) {
     float warp=g.band(1380.*(st.x+st.y))*g.band(1510.*(st.x-st.y));
     sparkle=1.+.14*warp+.11*tooth+.22*powder;
@@ -167,29 +196,6 @@ if(k==3 || k==14) {
     float chop=g.n(q*float2(.68,1.41)+g.n(q*.22));
     pigment*=lerp(float3(.71,.91,1.05),float3(1.,1.16,1.17),bank);
     sparkle=.83+.24*chop+.14*bank;
-    [branch] if(Info.y>1. && Info.y<11.2) {
-        float depth=Info.y-8.;
-        float ripple=g.n(q*2.86+chop);
-        float bed=saturate(1.-smoothstep(-.07,2.82,depth+.12*(ripple-.5)));
-        float3 glass=lerp(float3(.029,.157,.15),float3(.108,.151,.093),bed*bed);
-        pigment=lerp(pigment,glass*(.77+.23*chop+.22*ripple),bed);
-        float run=depth-.07-.055*sin(Time*1.41+4.*bank)-.083*(chop-.52);
-        float lace=(1.-smoothstep(.009,.132,abs(run)))*smoothstep(.21,.89,ripple);
-        pigment=lerp(pigment,float3(.53,.71,.64),lace*.31);
-    }
-    float2 local=st-Launch.xy;
-    [branch] if (Launch.z<7. && dot(local,local)<676.) {
-        float2 heading=float2(cos(Launch.z),sin(Launch.z));
-        float trail=-dot(local,heading);
-        float lateral=abs(dot(local,float2(-heading.y,heading.x)));
-        float spreading=1.28+.32*max(0.,trail+2.);
-        float foam=g.n(q*4.3+float2(-.28,.84)*Time);
-        float edge=abs(lateral-spreading+.15*(foam-.5));
-        float fan=(1.-smoothstep(.055,.37+max(trail,0.)*.057,edge))*smoothstep(-3.1,-.8,trail);
-        float churn=(1.-smoothstep(.13,.74+max(0.,trail)*.066,abs(lateral-1.04)))*smoothstep(2.2,3.8,trail);
-        float wake=saturate(.6*fan+.82*churn)*(1.-smoothstep(3.2,19.5,trail));
-        pigment=lerp(pigment,float3(.61,.79,.78),wake*(.19+.78*foam));
-    }
 } else {
     sparkle=1.+(k==8?.43:.068)*powder+.023*tooth;
 }
@@ -215,8 +221,12 @@ if(k==10) {
     float2 q=float2(.82*t.x-.57*t.y,.57*t.x+.82*t.y)+bend*.8;
     float2 crossWind=float2(g.n(q*float2(1.7,4.7)+float2(.2,-.55)*Time),
                             g.n(q.yx*float2(2.3,1.5)+float2(.91,.27)*Time))-.5;
-    r=float2(g.n(broad),g.n(broad*1.26+11.))*.19-.095;
-    r+=crossWind*.20*(1.-smoothstep(.06,.68,footprint));
+    // Superimpose long swell slopes and shorter oblique capillary waves.
+    float swell=g.band(dot(t,float2(1.6,2.1))-Time*5.1+1.4*bend.x);
+    float crest=g.band(dot(t,float2(-5.3,3.8))-Time*8.+bend.y*3.);
+    r=float2(g.n(broad),g.n(broad*1.26+11.))*.12-.06;
+    r+=float2(.61,.79)*.052*swell+float2(-.81,.58)*.039*crest;
+    r+=crossWind*.14*(1.-smoothstep(.06,.68,footprint));
     float2 fine=float2(g.n(q*float2(4,17)+Time*.6),g.n(q*float2(7,22)-Time*.7))-.5;
     r+=fine*.155*(1.-smoothstep(.014,.126,footprint));
 } else {
@@ -228,7 +238,17 @@ if(k==10) {
             r=(float2(g.n(t*135.),g.n(t*185.+13.))-.5)*near*micro;
         }
     }
-    if(k==13) r+=float2(g.band(6.*t.x+Time),g.band(12.*t.y-Time))*.003;
+    if(k==13) {
+        float pool=g.pool(p.xy)*Wetness;
+        // Stagger the impacts in world space. Keep the rings inside each cell.
+        float2 cell=floor(t*2.3);
+        float age=frac(Time*1.31+g.hash(cell));
+        float2 delta=frac(t*2.3)-.5;
+        float radial=length(delta);
+        float ripple=g.band((radial-age*.39)*86.)*(1.-age)*smoothstep(.0,.06,age);
+        ripple*=1.-smoothstep(.025,.11,abs(radial-age*.39));
+        r=r*(1.-.94*pool)+delta/max(radial,.001)*ripple*pool*.051;
+    }
 }
 float3 A=normalize(cross(N,abs(N.z)<.94?float3(0,0,1):float3(0,1,0)));
 return normalize(N+A*r.x+cross(N,A)*r.y);
@@ -244,8 +264,14 @@ float2 d=fwidth(st);
 float nearby=saturate(1.-length(d)*60.);
 [branch] if(nearby>0.) r+=(g.n(st*122.)-.5)*.061*nearby;
 if (k==13) {
-    float pools=smoothstep(.15,.83,g.n(st*.43)+.16*g.n(st*4.3));
-    r=lerp(r,.065+.12*pools,Wetness);
+    r=lerp(r,lerp(.32,.059,g.pool(st)),Wetness);
+}
+if(k==2 && r<.36) r=r*.68+.071*(g.n(st*2.1)-.5);
+if(k==1) r*=.79;
+if(k==3 || k==14) {
+    float3 a=abs(Parameters.TangentToWorld[2].xyz);
+    float2 face=a.z>.64?st:(a.x>a.y?Pos.yz*.01:Pos.xz*.01);
+    r+=.072*g.grain(face)-.067;
 }
 if(k==10)r=lerp(.102,.24,smoothstep(.04,.77,length(d)));
 if(Info.y < -3.) r=lerp(.24,r,smoothstep(.02,.84,Info.y+10.));
@@ -263,11 +289,6 @@ def coat(mask=False):
     seconds = m.param("Seconds", 0)
     glow = m.param("Light", 1)
     wet = m.param("Wet", 0.3)
-    launch = m.expr(
-        "VectorParameter",
-        parameter_name="Ferry",
-        default_value=u.LinearColor(0, 0, 10, 1),
-    )
     m.shader(
         "BASE_COLOR",
         3,
@@ -277,10 +298,9 @@ def coat(mask=False):
         Pos=pos,
         Wetness=wet,
         Time=seconds,
-        Launch=launch,
     )
     m.shader("ROUGHNESS", 1, ROUGH, Stock=uv, Info=info, Pos=pos, Wetness=wet)
-    m.shader("NORMAL", 3, BUMP, Pos=pos, Info=info, Time=seconds)
+    m.shader("NORMAL", 3, BUMP, Pos=pos, Info=info, Time=seconds, Wetness=wet)
     m.shader("METALLIC", 1, "return Stock.y;", Stock=uv)
     thread = {"Bead": m.param("Bead", 0)} if mask else {}
     hot = (
@@ -343,7 +363,7 @@ def glass():
         """
         float facing=abs(dot(Look,Parameters.TangentToWorld[2].xyz));
         float highlight=pow(1.-saturate(facing),3.7);
-        return .037+.325*highlight;""",
+        return .066+.47*highlight;""",
         Look=look,
     )
     m.shader(
@@ -583,7 +603,126 @@ def publication(lit):
     m.write()
 
 
+# Crest height and slope use the same metre-space dispersive modes as the
+# buoyancy probes. The local solver supplies additional displacement and foam.
+RIVER = """
+struct SurfaceWaves {
+    float3 sample(float3 wave, float2 p, float seconds) {
+        float phase = dot(wave.xy,p) - sqrt(9.81*length(wave.xy))*seconds;
+        return wave.z * float3(sin(phase), cos(phase)*wave.xy);
+    }
+};
+SurfaceWaves ocean;
+float2 p=Pos.xy*.01;
+float3 swell=ocean.sample(SwellA,p,Time)+ocean.sample(SwellB,p,Time)
+             +ocean.sample(SwellC,p,Time)+ocean.sample(SwellD,p,Time);
+float2 uv=(p-Grid.xy)*Grid.z;
+float4 wake=0.;
+[branch] if (Grid.z>0. && all(uv>0.) && all(uv<1.)) {
+    wake=Texture2DSampleLevel(Field,FieldSampler,uv,0);
+}
+float depth=Info.y-8.;
+return float4((swell+wake.xyz)*smoothstep(-.05,.74,depth),wake.w);
+"""
+
+RIPPLES = (
+    NOISE
+    + """
+float2 p=Pos.xy*.01;
+float2 q=float2(.87*p.x+.49*p.y,-.49*p.x+.87*p.y);
+float footprint=length(fwidth(q));
+float2 drift=q+float2(-.34,.19)*Time;
+float2 bend=float2(g.n(drift*.81),g.n(drift*.68+21.))-.5;
+float2 warped=drift+.46*bend;
+float2 capillary=float2(g.n(warped*float2(17.,8.)-Time*.63),
+                        g.n(warped.yx*float2(22.,9.)+Time*.89))-.5;
+float2 wind=float2(g.n(warped*float2(4.,1.7)),g.n(warped.yx*float2(7.,2.)+18.))-.5;
+float2 slope=Flow.yz+.055*bend+.163*wind*(1.-smoothstep(.032,.42,footprint));
+slope+=capillary*(.09+.39*Flow.w)*(1.-smoothstep(.01,.12,footprint));
+return normalize(float3(-slope,1.));
+"""
+)
+
+FOAM = (
+    NOISE
+    + """
+float2 p=Pos.xy*.01;
+float2 q=p+float2(-.23,.16)*Time;
+float a=g.n(2.4*q+Flow.yz*2.7);
+float b=g.n(8.7*p+a*2.+Time*.38);
+float pores=g.n(35.*q+b*2.);
+float lace=.39*a+.36*b+.25*pores;
+float shore=1.-smoothstep(.02,.23,abs(Info.y-8.-Flow.x-.06));
+float bubbles=max(Flow.w,shore*smoothstep(.34,.8,a)*.57);
+float rim=smoothstep(.27,.53,lace)*(1.-smoothstep(.54,.65,lace));
+return saturate(bubbles*(.16+.42*lace+.59*rim)+.41*smoothstep(.34,.77,lace)*sqrt(bubbles));
+"""
+)
+
+
+def river():
+    m = Surface("River")
+    setp(m.mat, shading_model=u.MaterialShadingModel.MSM_SINGLE_LAYER_WATER, two_sided=False)
+    volume = m.expr("SingleLayerWaterMaterialOutput")
+    # UE specifies optical coefficients per centimetre.
+    for name, value in zip(
+        E.get_material_expression_input_names(volume),
+        ((0.00038, 0.00144, 0.00198), (0.0094, 0.0031, 0.0021), 0.23, (1.0, 1.0, 1.0)),
+        strict=True,
+    ):
+        node = (
+            m.expr("Constant3Vector", constant=u.LinearColor(*value, 1))
+            if isinstance(value, tuple)
+            else m.expr("Constant", r=value)
+        )
+        if not E.connect_material_expressions(node, "", volume, str(name)):
+            raise RuntimeError(f"Unconnected water input {name}")
+    pos = m.expr(
+        "WorldPosition",
+        world_position_shader_offset=u.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS,
+    )
+    info = m.expr("TextureCoordinate", coordinate_index=1)
+    seconds = m.param("Seconds", 0)
+    black = u.load_asset("/Engine/EngineResources/Black.Black")
+    sampler = u.MaterialSamplerType
+    field = m.expr(
+        "TextureObjectParameter",
+        parameter_name="Field",
+        texture=black,
+        sampler_type=sampler.SAMPLERTYPE_COLOR
+        if black.get_editor_property("srgb")
+        else sampler.SAMPLERTYPE_LINEAR_COLOR,
+    )
+    params = {
+        name: m.expr(
+            "VectorParameter", parameter_name=name, default_value=u.LinearColor(0, 0, 0, 1)
+        )
+        for name in ("Grid", "SwellA", "SwellB", "SwellC", "SwellD")
+    }
+    flow = m.function(
+        "Height, slope and entrained air",
+        4,
+        RIVER,
+        Pos=pos,
+        Info=info,
+        Time=seconds,
+        Field=field,
+        **params,
+    )
+    foam = m.function("Breaking foam", 1, FOAM, Pos=pos, Info=info, Time=seconds, Flow=flow)
+    m.shader("WORLD_POSITION_OFFSET", 3, "return float3(0.,0.,100.*Flow.x);", Flow=flow)
+    m.shader("NORMAL", 3, RIPPLES, Pos=pos, Time=seconds, Flow=flow)
+    m.shader(
+        "BASE_COLOR", 3, "return lerp(float3(.014,.093,.092),float3(.76,.88,.90),Air);", Air=foam
+    )
+    m.shader("OPACITY", 1, "return .055+.91*Air;", Air=foam)
+    m.shader("ROUGHNESS", 1, "return .094+.49*Air;", Air=foam)
+    m.shader("SPECULAR", 1, "return .255+.14*Air;", Air=foam)
+    m.write()
+
+
 if not u.SystemLibrary.parse_param(u.SystemLibrary.get_command_line(), "PrintOnly"):
+    river()
     coat()
     coat(True)
     glass()

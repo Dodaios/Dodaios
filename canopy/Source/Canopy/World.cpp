@@ -1,4 +1,6 @@
 #include "World.h"
+#include "River.h"
+#include "Neighbors.h"
 #include "DeskBrowser.h"
 #include "Workshop.h"
 #include "Publication.h"
@@ -45,6 +47,8 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     People.Reset();
     Screens.Reset();
     Daylight.Reset();
+    Water.Reset();
+    Residents.Reset();
     Draw.ClearStage();
     Landscape = Placement();
     Raceway = Placement();
@@ -57,7 +61,6 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     Fixtures = Placement();
     Circuit = Route();
     Rail = Route();
-    Ferry = Route();
     Exhibited.Reset();
     Ready = false;
     Arrived = Seconds;
@@ -74,7 +77,6 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
 {
     static const TCHAR* Environments[] = {TEXT("redwood"), TEXT("circuit"), TEXT("harbor"), TEXT("mesa")};
     Daylight = MakeUnique<Light>(Draw, Camera.Lens);
-    Draw.Finish(TEXT("Finish"))->SetVectorParameterValue(TEXT("Ferry"), FLinearColor(0.f, 0.f, 10.f, 1.f));
     Shell = Draw.Load(Id == 2 ? TEXT("loft") : TEXT("campus"));
     Desks = Draw.Load(TEXT("stations"));
     Apex = Draw.Load(TEXT("apex"));
@@ -118,7 +120,11 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     if (Id == 0)
     {
         Rail.Read(Beyond, TEXT("Grove_"), true);
-        Ferry.Read(Beyond, TEXT("Inlet_"), true);
+        if (Beyond)
+        {
+            Water = MakeUnique<River>(Draw, *Beyond);
+            Residents = MakeUnique<Neighbors>(Draw, *Beyond);
+        }
     }
     if (Id == 1)
     {
@@ -202,19 +208,9 @@ void Setting::Train(double Seconds, Film& Camera)
             if (Car == 1 && Camera.Scene == TEXT("tram"))
                 Camera.Attach(Pose.GetLocation(), Heading);
         }
-        else if (Bone.Name == TEXT("GroveFerry") && Ferry.Length > 0.)
+        else if (Bone.Name == TEXT("GroveFerry") && Water)
         {
-            auto Pose = Ferry.Travel(Local * 270.);
-            Pose.AddToTranslation(V(0., 0., 1.7 * FMath::Sin(1.37 * Local)));
-            const V Course = Pose.GetUnitAxis(EAxis::Y);
-            const V At = Pose.GetLocation();
-            Draw.Finish(TEXT("Finish"))
-                ->SetVectorParameterValue(TEXT("Ferry"), FLinearColor(float(At.X * .01), float(At.Y * .01),
-                                                                      float(FMath::Atan2(Course.Y, Course.X)), 1.f));
-            Pose.SetRotation(FQuat(Course, .012 * FMath::Sin(1.15 * Local)) * Pose.GetRotation());
-            Pivot->SetRelativeTransform(Pose);
-            if (Camera.Scene == TEXT("ferry"))
-                Camera.Attach(Pose.GetLocation(), Course);
+            Water->Advance(Local, Pivot, Camera);
         }
         else if (Bone.Name == TEXT("HarborExpress"))
         {
@@ -299,6 +295,8 @@ void Setting::Step(double Seconds, Film& Camera)
         Press->ProcessSheet(Seconds, Production.Paper);
     People->Production(Production);
     People->Update(Seconds, Camera);
+    if (Residents)
+        Residents->Update(Seconds - Arrived, Camera);
     if (Ledger && Bound >= 0. && Books.Pivots.IsValidIndex(Moved))
     {
         const double A = FMath::SmoothStep(.2, 1.8, Seconds - Bound);

@@ -22,7 +22,7 @@ VIEWS = frozenset(
     """
     home map ride walk studio atrium print line gallery garden library model
     review history edition plotter proofing nozzle seat face code hands free team
-    trio files tools bay0 bay1 bay2 output tram ferry grove
+    trio files tools bay0 bay1 bay2 output tram ferry neighbors grove
 """.split()
 )
 NUMBERS = ("fps", "ms", "game_ms", "render_ms", "gpu_ms", "load")
