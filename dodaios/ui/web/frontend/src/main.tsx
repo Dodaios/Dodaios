@@ -190,11 +190,14 @@ const toolView = new URLSearchParams(window.location.search).get("view");
 const isQuickChat = toolView === "quick-chat" && useEventStore.getState().solo;
 const QuickChatWindow = React.lazy(() => import("./views/QuickChatWindow"));
 const isEditorWindow = toolView === "appshot-editor";
+const isCampusWindow = toolView === "canopy" && useEventStore.getState().solo;
+const CanopyWindow = React.lazy(() => import("./views/CanopyWindow"));
 const CallTranscriptWindow = React.lazy(() => import("./views/CallTranscriptWindow"));
 
 // Overlap slow server startup with the visible window's static chunks.
 // Only mounted views behind AuthGate may start reading chat or project data.
 function warmChatAssets(): void {
+  if (isCampusWindow) return;
   const { solo, activeSection } = useEventStore.getState();
   if (!solo && !useNavSidebarStore.getState().collapsed && !isEditorWindow && toolView !== "call-transcript") {
     void loadThreadTree().catch(() => { /* React.lazy retries when the sidebar mounts. */ });
@@ -214,8 +217,12 @@ function renderApp(): void {
             resetKey="root"
             onRecover={() => window.location.reload()}
           >
-            <AuthGate onSlowCheck={warmChatAssets} quiet={isQuickChat || isEditorWindow || toolView === "call-transcript"}>
-              {isEditorWindow ? (
+            <AuthGate onSlowCheck={warmChatAssets} quiet={isQuickChat || isEditorWindow || isCampusWindow || toolView === "call-transcript"}>
+              {isCampusWindow ? (
+                <React.Suspense fallback={<div className="fixed inset-0 bg-background" />}>
+                  <CanopyWindow />
+                </React.Suspense>
+              ) : isEditorWindow ? (
                 <React.Suspense
                   fallback={
                     <div className="fixed inset-0 bg-popover" data-testid="appshot-editor-window" />

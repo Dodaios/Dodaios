@@ -25,7 +25,7 @@ const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { browserDisplayName, isAllowedWebUrl } = require("./user_agent");
-const { closeHiddenWindows } = require("./window_lifecycle");
+const { canopyBounds, closeHiddenWindows } = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
   const value = process.env[name];
@@ -528,7 +528,7 @@ function targetWindowForView(view) {
     const win = detachedWindows.get(view);
     if (win && !win.isDestroyed()) return win;
   }
-  return mainWindow;
+  return view === "canopy" ? null : mainWindow;
 }
 
 function targetWebContentsForView(view) {
@@ -536,6 +536,7 @@ function targetWebContentsForView(view) {
     const win = detachedWindows.get(view);
     if (win && !win.isDestroyed()) return win.webContents;
   }
+  if (view === "canopy") return null;
   return mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null;
 }
 
@@ -590,10 +591,17 @@ function setWindowZoom(factor, view = null) {
   return zoomWebContents(targetWebContentsForView(view), factor);
 }
 
+function recoverCampusWindow(win) {
+  if (win.isDestroyed() || win.isMinimized() || win.isFullScreen() || win.isMaximized()) return;
+  const bounds = canopyBounds(screen, mainWindow, win.getBounds());
+  if (bounds) win.setBounds(bounds);
+}
+
 function openDetachedWindow(view, title, urlPath, anchor) {
   if (!view || typeof view !== "string") {
     return { ok: false, reason: "unknown_view" };
   }
+  if (view === "canopy") urlPath = "/?view=canopy&solo=1";
   const fullUrl = new URL(urlPath || `/?view=${encodeURIComponent(view)}&solo=1`, APP_URL).href;
   if (view === "quick-chat") {
     const { openBarChat } = require("./bar_chat");
@@ -605,10 +613,12 @@ function openDetachedWindow(view, title, urlPath, anchor) {
   }
   const existing = detachedWindows.get(view);
   if (existing && !existing.isDestroyed()) {
-    if (urlPath) {
+    // Refocusing the live campus must preserve its WebRTC connection and camera.
+    if (urlPath && view !== "canopy") {
       existing.loadURL(fullUrl).catch(() => {});
     }
     if (existing.isMinimized()) existing.restore();
+    if (view === "canopy") recoverCampusWindow(existing);
     existing.show();
     existing.focus();
     return { ok: true, already_open: true, view };
@@ -629,11 +639,28 @@ function openDetachedWindow(view, title, urlPath, anchor) {
       backgroundThrottling: true,
     },
   };
+  if (view === "canopy") {
+    const bounds = canopyBounds(screen, mainWindow);
+    Object.assign(childOpts, bounds, {
+      minWidth: Math.min(720, bounds.width), minHeight: Math.min(480, bounds.height),
+      frame: true, skipTaskbar: false,
+    });
+  }
   if (ICON_PATH && fs.existsSync(ICON_PATH)) {
     childOpts.icon = ICON_PATH;
   }
   const child = new BrowserWindow(childOpts);
   applyWindowIdentity(child, APP_IDENTITY);
+  if (view === "canopy") {
+    const recover = () => recoverCampusWindow(child);
+    screen.on("display-removed", recover);
+    child.once("closed", () => screen.removeListener("display-removed", recover));
+    // A media frame must never navigate the privileged shell or spawn a second host.
+    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    child.webContents.on("will-navigate", (event, url) => {
+      if (!sameAppOrigin(url)) event.preventDefault();
+    });
+  }
   detachedWindows.set(view, child);
   let childRevealed = false;
   let childRevealTimer = null;
@@ -949,6 +976,7 @@ module.exports = {
   INITIAL_LOAD_RETRY_WINDOW_MS,
   TRANSIENT_LOAD_ERROR_CODES,
   createMainWindow,
+  openDetachedWindow,
   sameAppOrigin,
   shouldRetryInitialLoad,
 };

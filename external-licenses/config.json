@@ -50,6 +50,7 @@
     "MouseInfo, Al Sweigart, GPL version 3 or later. See the GPL text indexed below."
   ],
   "open": {
+    "canopy": "Check the separate native game, engine runtime, embedded browser, monitor fonts and studio assets for each platform before distributing a Canopy release.",
     "marks": "Confirm the redistribution basis for Cal.com, Higgsfield, Cartesia, Inworld and LiteLLM artwork.",
     "media": "Confirm rights records for demo media, original art, ringback and benchmark clips before external reuse.",
     "models": "Verify each downloaded voice, translation and stop detection model, including CC BY attribution and disabled NC entries, before caching in a release.",
@@ -248,6 +249,13 @@
       ]
     },
     "pypi:pyinstaller@6.21.0": {
+      "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "reasons": [
+        "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pyinstaller@6.22.0": {
       "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
       "reasons": [
         "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
@@ -654,6 +662,12 @@
         "pypi:mouseinfo@0.1.3"
       ],
       "source": "https://github.com/asweigart/mouseinfo/blob/master/LICENSE.txt"
+    },
+    {
+      "from": "npm:@roamhq/wrtc@0.10.0",
+      "packages": [
+        "npm:@roamhq/wrtc-*@0.10.0"
+      ]
     }
   ],
   "watch": [

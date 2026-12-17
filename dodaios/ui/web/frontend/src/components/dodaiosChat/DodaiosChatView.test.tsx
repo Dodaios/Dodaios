@@ -1252,6 +1252,23 @@ describe("DodaiosChatView opening layout", () => {
       expect(root.dataset.opening).toBe("true");
       expect(screen.queryByTestId("home-greeting")).toBeNull();
       expect(screen.getByTestId("dodaios-composer")).toBeTruthy();
+
+      // The first history frame can arrive after the person started typing.
+      const input = screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: "Keep my unsent draft" } });
+      input.setSelectionRange(5, 7);
+      act(() => useAgentChatStore.setState({ opening: false }));
+      expect(root.dataset.empty).toBe("true");
+      expect(screen.getByTestId("dodaios-composer-input")).toBe(input);
+      expect(input.value).toBe("Keep my unsent draft");
+      expect([input.selectionStart, input.selectionEnd]).toEqual([5, 7]);
+
+      act(() => useAgentChatStore.setState({ opening: true }));
+      expect(root.dataset.empty).toBe("false");
+      expect(screen.getByTestId("dodaios-composer-input")).toBe(input);
+      expect(input.value).toBe("Keep my unsent draft");
+      act(() => useAgentChatStore.setState({ activeSessionId: "different-thread" }));
+      expect((screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement).value).toBe("");
     } finally {
       useAgentChatStore.setState({
         activeSessionId: prev.activeSessionId,
