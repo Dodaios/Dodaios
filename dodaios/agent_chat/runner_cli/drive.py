@@ -750,6 +750,41 @@ def _init_cli_state(
     return state, translate
 
 
+async def _cancel_acp_prompt(
+    plan: CliPlan,
+    proc: Any,
+    write_stdin: Callable[[str], Awaitable[bool]],
+    prompt_ended: asyncio.Event,
+) -> None:
+    """Cancel upstream before killing the bridge. A gateway can outlive its process."""
+    if plan.provider_failure is not None:
+        # Revoke inference before waiting for the runtime to acknowledge stop.
+        plan.provider_failure.cancel()
+    if (
+        plan.acp is None
+        or proc.returncode is not None
+        or getattr(proc, "detached", False)
+        or getattr(proc, "handed_over", False)
+    ):
+        return
+    frame = plan.acp.cancel_frame()
+    if frame is None:
+        return
+    from dodaios.agent_runtimes.acp import frame_line
+
+    await write_stdin(frame_line(frame))
+    reply = asyncio.create_task(prompt_ended.wait())
+    exited = asyncio.create_task(_until_exit(proc))
+    try:
+        await asyncio.wait(
+            {reply, exited}, timeout=_rc._ACP_CANCEL_GRACE_S, return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        reply.cancel()
+        exited.cancel()
+        await asyncio.gather(reply, exited, return_exceptions=True)
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -809,6 +844,7 @@ async def _drive_cli(
     plain_id = f"plain-{handle.turn_id}"
     stderr_tail: list[str] = []
     grace_kill: asyncio.TimerHandle | None = None
+    acp_prompt_ended = asyncio.Event()
 
     def _provider_error() -> str | None:
         signal = plan.provider_failure
@@ -932,6 +968,10 @@ async def _drive_cli(
                 _kill(proc)
                 return
             if plan.acp is not None:
+                # Cancellation still needs the prompt reply, even though late
+                # output and tool requests must never reach the chat.
+                if plan.acp.is_prompt_response(obj):
+                    acp_prompt_ended.set()
                 if _provider_error() or handle.cancel.is_set():
                     # Do not present a runtime's synthetic error prose as an
                     # assistant answer, or process tools after the failure.
@@ -1246,33 +1286,7 @@ async def _drive_cli(
                 _close_stdin()
 
     async def _acp_cancel() -> None:
-        """Ask an ACP runtime to end its turn (``session/cancel``), then wait briefly.
-
-        Killing the process alone is not a stop for every runtime: an OpenClaw
-        run lives in its Gateway and keeps calling the model and running
-        tools after its bridge dies. The caller kills afterwards either way.
-        """
-        if plan.provider_failure is not None:
-            # Revoke inference before waiting for the runtime to acknowledge stop.
-            plan.provider_failure.cancel()
-        if (
-            plan.acp is None
-            or proc.returncode is not None
-            or getattr(proc, "detached", False)
-            or getattr(proc, "handed_over", False)
-        ):
-            return
-        frame = plan.acp.cancel_frame()
-        if frame is None:
-            return
-        from dodaios.agent_runtimes.acp import frame_line
-
-        await _write_stdin(frame_line(frame))
-        deadline = time.monotonic() + _rc._ACP_CANCEL_GRACE_S
-        while time.monotonic() < deadline:
-            if plan.acp.saw_result or proc.returncode is not None:
-                return
-            await asyncio.sleep(0.1)
+        await _cancel_acp_prompt(plan, proc, _write_stdin, acp_prompt_ended)
 
     async def _watch_cancel() -> None:
         await handle.cancel.wait()

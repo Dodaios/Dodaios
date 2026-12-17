@@ -516,6 +516,49 @@ async def test_send_now_stops_a_turn_that_cannot_take_it_and_starts_the_message_
     assert not send_queue.queue_state(chat, "t1")["paused"]
 
 
+async def test_send_now_starts_on_release_even_while_the_old_checkpoint_is_pending(
+    monkeypatch, tmp_path
+):
+    from tests.unit.agent_chat.send_rig import Rig
+
+    rig = Rig(monkeypatch, tmp_path)
+    sid = rig.session().session_id
+    ready = asyncio.Event()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def run(call):
+        if call.prompt == "first":
+            ready.set()
+            await call.handle.cancel.wait()
+        else:
+            started.set()
+
+    async def checkpoint(state, cwd):
+        if state.run.cancel.is_set():
+            await release.wait()
+
+    rig.on_run = run
+    monkeypatch.setattr(rig.svc, "_capture_turn_checkpoint", checkpoint)
+    monkeypatch.setattr(send_queue, "_POLL_S", 60)
+    try:
+        await rig.svc.send(sid, "first")
+        await asyncio.wait_for(ready.wait(), 2)
+        _, qid = await send_or_queue(rig.svc, sid, "second")
+        drain = rig.svc._society_send_queues[sid].drain
+        sending = asyncio.create_task(send_queue.send_waiting_now(rig.svc, sid, qid))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+        finally:
+            release.set()
+            assert await sending == "next"
+            await asyncio.wait_for(drain, 2)
+            await rig.svc.wait_turn(sid)
+        assert [call["prompt"] for call in rig.calls] == ["first", "second"]
+    finally:
+        rig.close()
+
+
 async def test_send_now_steers_when_the_cli_takes_it():
     chat = BusyChat(surface="agent")
     chat.busy.add("t1")
