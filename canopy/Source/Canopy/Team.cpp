@@ -10,11 +10,32 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/TextureRenderTargetCube.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "SceneViewExtension.h"
+#include "UnrealClient.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Algo/BinarySearch.h"
 
 namespace Canopy
 {
+// Temporal reconstruction leaves joint silhouettes behind walking passengers.
+// Use spatial AA for the close ramp shot only. The flag belongs to this frame's
+// player view family, never the reflection probe or the global renderer.
+class RampView final : public FWorldSceneViewExtension
+{
+public:
+    using FWorldSceneViewExtension::FWorldSceneViewExtension;
+    bool Crossing = false;
+
+    void SetupViewFamily(FSceneViewFamily& Family) override
+    {
+        if (Crossing && GetWorld())
+            if (const auto* Client = GetWorld()->GetGameViewport(); Client && Client->Viewport == Family.RenderTarget)
+                Family.EngineShowFlags.SetTemporalAA(false);
+    }
+};
+
 using Mode = CanopyMotion::EMode;
 using Post = CanopyMotion::EShopPost;
 using PoseFrame = CanopyMotion::FPose;
@@ -204,6 +225,7 @@ Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn,
     Aircraft = Scene.Load(TEXT("kestrel"));
     if (Aircraft)
     {
+        Ramp = FSceneViewExtensions::NewExtension<RampView>(Scene.Host->GetWorld());
         Terminal = Scene.Place(Aircraft, T(Point(-20.2, 24.7, 18.5)));
         Scene.Finish(TEXT("Airframe"))->SetScalarParameterValue(TEXT("ProbeWeight"), 0.f);
         const int Root =
@@ -468,6 +490,9 @@ void Team::Transfer(double Seconds, Film& Camera)
     const double Dt = LastTime < 0. ? 0. : Seconds - LastTime;
     Shaft = FMath::Fmod(Shaft + Dt * (1.7 + 7. * FMath::SmoothStep(.0, 5., P.Altitude)), UE_TWO_PI);
     const V Deck = Terminal.Parent->GetComponentLocation();
+    const V Walkway = Deck + Point(-.65, -4., 1.);
+    Ramp->Crossing =
+        Boarding > .5 && V::DistSquared(Camera.Eye, Walkway) < 2800. * 2800. && Camera.InFrame(Walkway, 460.);
     const V Flight = Point(P.Along, 0., P.Altitude);
     for (int32 I = 0; I < Aircraft->Nodes.Num(); ++I)
     {

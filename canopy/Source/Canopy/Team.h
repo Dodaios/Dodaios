@@ -68,6 +68,7 @@ private:
     Placement Terminal;
     Library* Aircraft = nullptr;
     USceneComponent* Fuselage = nullptr;
+    TSharedPtr<class RampView, ESPMode::ThreadSafe> Ramp;
     USceneCaptureComponentCube* Probe = nullptr;
     double ProbeHour = -100., ProbeAt = -100.;
     double Shaft = 0.;
