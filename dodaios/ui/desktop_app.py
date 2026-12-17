@@ -38,6 +38,7 @@ from dodaios.ui.section_windows import (
     EDITOR_MIN_SIZE,
     bar_anchor,
     bind_bar_visibility,
+    canopy_display,
     detached_window_options,
     detached_window_path,
     detached_window_size,
@@ -105,6 +106,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 # wake-word brand — the window title is a compatibility contract (see
 # ``dodaios/core/branding.py``).
 DETACHABLE_VIEWS: dict[str, str] = {
+    "canopy": "Canopy",
     "appshot-editor": "Appshot Editor",
     "call-transcript": "Call Transcript",
     "quick-chat": "Chat",
@@ -3635,9 +3637,55 @@ class DesktopApp:
         with lock:
             return self._open_detached_window(view, query)
 
+    def _refocus_detached_window(
+        self, existing: Any, view: str, query: str, fallback: str
+    ) -> dict[str, Any]:
+        if view == "appshot-editor":
+            # The editor window is kept warm and hidden between uses: point it
+            # at the appshot in place and show it — no reload, no boot screen.
+            return self._show_warm_editor(existing, query, fallback)
+        if query:
+            # Same window, new content: navigate it rather than open a
+            # second one (the title is the window's identity on Windows).
+            try:
+                existing.load_url(f"{self._url()}{fallback}")
+            except Exception as exc:  # noqa: BLE001
+                from loguru import logger
+
+                logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
+                return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+        if sys.platform == "darwin" or view in {"quick-chat", "canopy"}:
+            try:
+                # The player keeps its own title, so restore the existing
+                # window object without depending on a Windows title lookup.
+                existing.show()
+                if view == "canopy" and sys.platform == "win32":
+                    from dodaios.ui.window_frame import native_hwnd, window_is_maximized
+
+                    if not window_is_maximized(native_hwnd(existing) or 0):
+                        existing.restore()
+                else:
+                    existing.restore()
+            except Exception as exc:  # noqa: BLE001
+                from loguru import logger
+
+                logger.opt(exception=exc).warning("Detached '{}' could not be shown", view)
+                return {
+                    "ok": False,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                    "fallback_url": fallback,
+                }
+        else:
+            _bring_window_to_front_by_title(self._detached_title(view))
+        if view == "quick-chat":
+            set_chat_expanded(self, True)
+        return {"ok": True, "already_open": True, "view": view}
+
     def _open_detached_window(self, view: str, query: str) -> dict[str, Any]:
         requested = view
         view = section_window(view)
+        if view == "canopy":
+            query = ""
         fallback = detached_window_path(requested, view, query)
         if view not in DETACHABLE_VIEWS:
             return {"ok": False, "reason": "unknown_view"}
@@ -3652,41 +3700,8 @@ class DesktopApp:
                 **({"anchor": anchor} if anchor else {}),
             )
         existing = self._detached_windows.get(view)
-        if existing is not None and view == "appshot-editor":
-            # The editor window is kept warm and hidden between uses: point it
-            # at the appshot in place and show it — no reload, no boot screen.
-            return self._show_warm_editor(existing, query, fallback)
         if existing is not None:
-            if query:
-                # Same window, new content: navigate it rather than open a
-                # second one (the title is the window's identity on Windows).
-                try:
-                    existing.load_url(f"{self._url()}{fallback}")
-                except Exception as exc:  # noqa: BLE001
-                    from loguru import logger
-
-                    logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
-                    return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-            if sys.platform == "darwin" or view == "quick-chat":
-                try:
-                    # The title-based foreground helper is Windows-only. Cocoa
-                    # needs both show and deminiaturize to reopen a Dock window.
-                    existing.show()
-                    existing.restore()
-                except Exception as exc:  # noqa: BLE001
-                    from loguru import logger
-
-                    logger.opt(exception=exc).warning("Detached '{}' could not be shown", view)
-                    return {
-                        "ok": False,
-                        "reason": f"{type(exc).__name__}: {exc}",
-                        "fallback_url": fallback,
-                    }
-            else:
-                _bring_window_to_front_by_title(self._detached_title(view))
-            if view == "quick-chat":
-                set_chat_expanded(self, True)
-            return {"ok": True, "already_open": True, "view": view}
+            return self._refocus_detached_window(existing, view, query, fallback)
         if self._window is None and not self._detached_windows:
             # No live window means no running GUI loop to attach to —
             # pywebview's runtime create marshals onto an existing window's
@@ -3696,12 +3711,17 @@ class DesktopApp:
             import webview  # noqa: PLC0415 — [desktop] extra, never module-level
 
             title = self._detached_title(view)
+            display = canopy_display(webview, self._window) if view == "canopy" else None
+            size = (display.width, display.height) if display else _primary_screen_size(webview)
+            options = detached_window_options(view, size, anchor)
+            if display:
+                options["screen"] = display
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
-                **detached_window_options(view, _primary_screen_size(webview), anchor),
+                **options,
                 resizable=True,
-                frameless=sys.platform != "darwin" and view != "call-transcript",
+                frameless=sys.platform != "darwin" and view not in ("call-transcript", "canopy"),
                 easy_drag=False,
                 confirm_close=False,
                 background_color=self._window_background(),
@@ -3720,7 +3740,9 @@ class DesktopApp:
                 "fallback_url": fallback,
             }
         self._detached_windows[view] = window
-        self._arm_window_frame(window)
+        if view != "canopy":
+            # Canopy uses the system title bar. The frameless resize hook strips it.
+            self._arm_window_frame(window)
         if view == "quick-chat":
             bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)

@@ -2,7 +2,7 @@
 
 Sections never get their own window; they are tiled side by side inside the
 main window (the frontend's tiling layout). The routes below open and close
-the shell's TOOL windows only — the appshot editor and the Dodaios X editor.
+the shell's tool windows, including the independent Canopy player.
 The window itself is created by the desktop shell (pywebview) because
 ``window.open`` is silently dropped inside WebView2.
 
