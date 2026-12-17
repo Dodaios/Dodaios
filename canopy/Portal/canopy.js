@@ -1344,6 +1344,7 @@ function currentTeam() {
 function drawPins(team = currentTeam()) {
   const enabled =
     s.pins &&
+    s.stats.view !== "review" &&
     !s.hidden &&
     !s.changing &&
     !document.hidden &&
