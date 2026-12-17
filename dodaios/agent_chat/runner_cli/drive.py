@@ -1765,8 +1765,8 @@ def _answer_settled(state: Any) -> bool:
     Claude-shaped CLIs (Claude Code, Grok, GLM) keep ``answered``: their
     latest ``result`` with no task ended and no message started since. A
     task that ends after a result wakes Claude Code again, and its next
-    answer is part of this turn. ACP runtimes know only their ``result``;
-    the other shapes end with their process, as before.
+    answer is part of this turn. ACP and Codex set ``saw_result`` on a
+    terminal turn event. Other shapes end with their process.
     """
     answered = getattr(state, "answered", None)
     if answered is None:

@@ -295,6 +295,7 @@ class _CodexState:
     turn_id: str
     vendor_session: str | None = None
     status: str = "done"
+    saw_result: bool = False
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     emitted_text: bool = False
@@ -607,14 +608,19 @@ def _codex_turn_completed_events(obj: dict[str, Any], st: _CodexState) -> list[d
 def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     kind = str(obj.get("type") or "")
+    if kind == "turn.started":
+        st.saw_result = False
+        return out
     if kind == "thread.started":
         tid = obj.get("thread_id")
         if tid:
             st.vendor_session = str(tid)
         return out
     if kind == "turn.completed":
+        st.saw_result = True
         return _codex_turn_completed_events(obj, st)
     if kind == "turn.failed":
+        st.saw_result = True
         st.status = "error"
         err = obj.get("error")
         limit_from_codex_error(st.limit, err)
