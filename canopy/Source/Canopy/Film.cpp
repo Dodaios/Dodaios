@@ -182,7 +182,7 @@ bool Film::Take(FString Name, int Id, bool Cut)
         else
             Destination = Shot(C + X * 93 + Y * 153 + Z * 77, C + Y * 39 - Z * 3, 59.);
     }
-    else if (Name == TEXT("ride") || Name == TEXT("walk") ||
+    else if (Name == TEXT("kestrel") || Name == TEXT("ride") || Name == TEXT("walk") ||
              (Map == 0 && (Name == TEXT("tram") || Name == TEXT("ferry") || Name == TEXT("neighbors"))))
     {
         if (Map == 0 && Name == TEXT("ride"))
@@ -194,8 +194,8 @@ bool Film::Take(FString Name, int Id, bool Cut)
     ShoulderToScreen = !Cut && !InTransit && !Drift && Id >= 0 && Seat == Id &&
                        (((Scene == TEXT("seat") || Scene == TEXT("trio")) && Name == TEXT("code")) ||
                         (Scene == TEXT("code") && (Name == TEXT("seat") || Name == TEXT("trio"))));
-    Following = Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") || Name == TEXT("ferry") ||
-                Name == TEXT("neighbors");
+    Following = Name == TEXT("kestrel") || Name == TEXT("ride") || Name == TEXT("walk") || Name == TEXT("tram") ||
+                Name == TEXT("ferry") || Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
     Scene = Name;
@@ -292,7 +292,7 @@ void Film::Steer(const J& Event)
     Ease = 17.;
     Scene = TEXT("free");
 }
-void Film::Attach(V Position, V Direction)
+void Film::Attach(V Position, V Direction, double Boarding)
 {
     if (!Following)
         return;
@@ -304,6 +304,11 @@ void Film::Attach(V Position, V Direction)
         const double StepHeight = FMath::Clamp(StairLift, -46., 240.);
         const V From = Position - Front * 338. + Side * 61. + V(0., 0., 225. + StepHeight);
         Target = Shot(From, Position + Front * 17. + V(0., 0., 107.), 63.);
+    }
+    else if (Scene == TEXT("kestrel"))
+    {
+        Target = Shot(Position + FMath::Lerp(Point(-14., -15., 10.6), Point(8.7, -6.4, 9.2), Boarding),
+                      Position + Point(-.45, -.7 - 3.4 * Boarding, 1.1), 53. - 2. * Boarding);
     }
     else if (Scene == TEXT("neighbors"))
     {

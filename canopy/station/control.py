@@ -12,7 +12,7 @@ from typing import Any
 
 VIEWS = frozenset(
     "home map atrium studio model nozzle print proofing plotter edition library garden line ride walk history review "
-    "seat code face hands trio tools files bay0 bay1 bay2 output tram ferry neighbors grove".split()
+    "seat code face hands trio tools files bay0 bay1 bay2 output kestrel tram ferry neighbors grove".split()
 )
 SEATS = 38
 DISPLAY = 0

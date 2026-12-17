@@ -33,7 +33,7 @@ from Tools.bundle import bound_installer  # noqa: E402
 LIBRARIES = set(
     """
     campus garden stations robots robots_far forest redwood cedars cedars_mid trail circuit
-    loft harbor mesa pitlane sandstone tug apex cage frame resin instruments archive review
+    loft harbor mesa pitlane sandstone tug kestrel apex cage frame resin instruments archive review
 """.split()
 )
 BLOCKED = {

@@ -1,5 +1,6 @@
 #pragma once
 #include "Fabric.h"
+#include "Kestrel.h"
 #include "RobotMotion.h"
 #include "ShopMotion.h"
 
@@ -19,9 +20,18 @@ struct Route
 
 class Monitors;
 class Film;
+struct Passenger
+{
+    FString Id;
+    FName Badge;
+    bool operator==(const Passenger& Other) const { return Id == Other.Id; }
+};
+using Flights = Kestrel::Service<Passenger>;
 struct Body
 {
     T Mount;
+    bool Visible = true;
+    FString Occupant;
     FName Badge;
     CanopyMotion::EMode Mode = CanopyMotion::EMode::Desk;
     CanopyMotion::EShopPost Post = CanopyMotion::EShopPost::None;
@@ -32,7 +42,7 @@ struct Body
 class Team
 {
 public:
-    Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& Screens, Library* Studio);
+    Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& Screens, Library* Studio, Flights& Service);
     void Update(double Seconds, Film& Camera);
     void Production(const CanopyMotion::FShopInput& Input) { Machines = Input; }
     void Frame(const J& Message);
@@ -51,6 +61,12 @@ private:
     void Add(T Mount, FName Badge, CanopyMotion::EMode Mode,
              CanopyMotion::EShopPost Post = CanopyMotion::EShopPost::None);
     void Pose(Body& Person, int32 Index, double Clock);
+    void Transfer(double Seconds, Film& Camera);
+    Flights& Service;
+    Placement Terminal;
+    Library* Aircraft = nullptr;
+    int32 Riders = INDEX_NONE;
+    bool SeatingChanged = true;
     Monitors& Screens;
     CanopyMotion::FShopInput Machines;
     CanopyMotion::FShopMotion FloorMotion;

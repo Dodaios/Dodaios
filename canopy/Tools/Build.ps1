@@ -24,7 +24,7 @@ $Output = [IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $Output) { throw 'A new output path is required.' }
 [IO.Directory]::CreateDirectory($Output) | Out-Null
 $Art = @('campus','garden','stations','robots','robots_far','forest','redwood','cedars','cedars_mid','trail','circuit','loft','harbor','mesa',
-    'pitlane','sandstone','tug','apex','cage','frame','resin','instruments','archive','review')
+    'pitlane','sandstone','tug','kestrel','apex','cage','frame','resin','instruments','archive','review')
 $cfg = Get-Content -Raw -LiteralPath (Join-Path $Engine 'Build\Build.version') | ConvertFrom-Json
 if ($cfg.MajorVersion -ne 5 -or $cfg.MinorVersion -ne 9) { throw 'This checkout targets Unreal Engine 5.9.' }
 if ($Parallel -lt 1 -or $Parallel -gt 32) { throw 'Use 1 through 32 parallel build actions.' }

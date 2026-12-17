@@ -138,7 +138,7 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     auto* Studio = Draw.Load(TEXT("review"));
     Draw.Place(Studio);
     Conference = MakeUnique<Review>(Draw, Studio);
-    People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio);
+    People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio, AirService);
     Press = MakeUnique<Publication>(*this);
     Line = MakeUnique<Workshop>(*this);
     Camera.Site(Id, Desks);

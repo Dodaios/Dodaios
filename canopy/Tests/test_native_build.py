@@ -86,7 +86,7 @@ class NativeBuildTests(unittest.TestCase):
                 plan = job.plan()
                 self.assertEqual(native.ROOT.parent / "dodaios/ui/web/frontend", job.frontend)
                 self.assertIn(str(job.frontend), plan["desktop"])
-                self.assertEqual(plan["export"][-24:], native.ART)
+                self.assertEqual(plan["export"][-len(native.ART) :], native.ART)
                 self.assertIn(str(job.scripts / target / "Build.sh"), plan["editor"])
                 self.assertIn(target, plan["editor"])
                 self.assertIn("-MaxParallelActions=2", plan["editor"])
@@ -209,10 +209,15 @@ class NativeBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing Blender exports"):
             native.verify_scene(scene, complete=True)
         scene.mkdir()
-        self.assertEqual(len(set(native.ART)), 24)
+        self.assertEqual(len(set(native.ART)), 25)
+        self.assertIn("kestrel", native.ART)
         for part in native.ART:
             (scene / f"{part}.cny").touch()
         native.verify_scene(scene, complete=True)
+        (scene / "kestrel.cny").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing Blender exports"):
+            native.verify_scene(scene, complete=True)
+        (scene / "kestrel.cny").touch()
         (scene / "private.cny").touch()
         with self.assertRaisesRegex(ValueError, "Unexpected scene input"):
             native.verify_scene(scene, complete=False)

@@ -136,7 +136,8 @@ T Route::Travel(double S, double Lane) const
     return T(FRotationMatrix::MakeFromYZ(Forward, V::UpVector).ToQuat(), At(S) + Side * Lane);
 }
 
-Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn, Library* Studio) : Screens(ScreensIn)
+Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn, Library* Studio, Flights& InService)
+    : Service(InService), Screens(ScreensIn)
 {
     Template = Scene.Load(TEXT("robots"));
     if (!Template || !Stations)
@@ -195,6 +196,14 @@ Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn,
         Add(West->Location, TEXT("agy-cli"), Mode::Match, Post::West);
     if (const auto* East = Stations->Marks.Find(TEXT("ProofEast")))
         Add(East->Location, TEXT("codex-cli"), Mode::Compare, Post::East);
+    Aircraft = Scene.Load(TEXT("kestrel"));
+    if (Aircraft)
+    {
+        Terminal = Scene.Place(Aircraft, T(Point(-20.2, 24.7, 18.5)));
+        Riders = Cast.Num();
+        for (int I = 0; I < Kestrel::Seats; ++I)
+            Add(T::Identity, TEXT("generic"), Mode::Walk);
+    }
     for (int I = 0; I < Groups.Num(); ++I)
     {
         const auto& G = Groups[I];
@@ -219,6 +228,11 @@ void Team::Frame(const J& Message)
     const J* Lang = nullptr;
     if (Message->TryGetObjectField(TEXT("words"), Lang))
         Screens.Language(*Lang);
+    Service.Connected = Flag(Message, TEXT("online"));
+    Service.Changed = true;
+    SeatingChanged = true;
+    if (Service.Connected)
+        Service.Wanted.clear();
     const FDateTime Now = FDateTime::UtcNow();
     const int64 WallMs = Now.ToUnixTimestamp() * 1000 + Now.GetMillisecond();
     for (int32 I = 0; I < 38; ++I)
@@ -237,6 +251,9 @@ void Team::Frame(const J& Message)
         const auto Replay = Worker.Desk.Observe(Task, DeskEvent(Worker.Job), Same, FMath::Max(LastTime, 0.), WallMs);
         if (!Shapes.Contains(Badge))
             Badge = TEXT("generic");
+        Worker.Occupant = Valid ? Actor : FString();
+        if (Service.Connected && Valid && Flag(Worker.Job, TEXT("active")))
+            Service.Wanted.push_back({Actor, Badge});
         if (Badge != Worker.Badge)
         {
             Worker.Badge = Badge;
@@ -351,15 +368,85 @@ void Team::Pose(Body& Worker, int I, double Clock)
         Worker.Bones[B] = Local * (Bone.Parent < 0 ? Worker.Mount : Worker.Bones[Bone.Parent]);
     }
 }
+void Team::Transfer(double Seconds, Film& Camera)
+{
+    if (!Aircraft)
+        return;
+    const auto Prior = Service.State;
+    const auto P = Service.Step(Seconds);
+    if (SeatingChanged || Prior != Service.State)
+    {
+        // Desk screens remain live. A passenger has just one visible body.
+        for (int I = 0; I < Spots.Num(); ++I)
+        {
+            auto& Desk = Cast[I];
+            const bool Present =
+                Desk.Occupant.IsEmpty() ||
+                (Flag(Desk.Job, TEXT("active")) && !Flights::Has(Service.Cabin, {Desk.Occupant, Desk.Badge}));
+            Dirty |= Desk.Visible != Present;
+            Desk.Visible = Present;
+        }
+        SeatingChanged = false;
+    }
+    const bool Still = Prior == Service.State && (Prior == Flights::Phase::Parked || Prior == Flights::Phase::Away) &&
+                       LastTime >= 0.;
+    const double Boarding =
+        Service.State == Flights::Phase::Unload || Service.State == Flights::Phase::Load
+            ? Kestrel::Ease(FMath::Min(Seconds - Service.Start, Service.Stop() - (Seconds - Service.Start)) / 2.4)
+            : 0.;
+    const V Deck = Terminal.Parent->GetComponentLocation();
+    const V Flight = Point(P.Along, 0., P.Altitude);
+    for (int32 I = 0; !Still && I < Aircraft->Nodes.Num(); ++I)
+    {
+        const auto& Node = Aircraft->Nodes[I];
+        auto* Pivot = Terminal.Pivots[I];
+        if (Node.Name == TEXT("Kestrel"))
+        {
+            const bool Visible = Service.State != Flights::Phase::Away;
+            if (Pivot->IsVisible() != Visible)
+                Pivot->SetVisibility(Visible, true);
+            Pivot->SetRelativeLocation(Node.Rest.GetLocation() + Flight);
+        }
+        else if (Node.Name == TEXT("Hatch"))
+            Pivot->SetRelativeLocation(Point(1.41 * P.Hatch, -.19 * FMath::Min(1., P.Hatch * 4.), 0.));
+        else if (Node.Name == TEXT("Ramp"))
+            Pivot->SetRelativeScale3D(V(1., FMath::Max(.001, P.Ramp), FMath::Max(.001, P.Ramp)));
+        else if (Node.Name == TEXT("LiftLeft") || Node.Name == TEXT("LiftRight"))
+        {
+            const double Travel = Node.Name == TEXT("LiftLeft") ? -98. : 98.;
+            Pivot->SetRelativeLocation(Node.Rest.GetLocation() + V(Travel * P.Hatch, 0., 0.));
+        }
+        else
+            Pivot->SetRelativeRotation(FQuat(V::RightVector, UE_HALF_PI * P.Tilt));
+    }
+    for (int I = 0; I < Kestrel::Seats; ++I)
+    {
+        auto& Rider = Cast[Riders + I];
+        const double D = P.Walk[I];
+        const bool Show = D > 0.;
+        Dirty |= Show != Rider.Visible;
+        Rider.Visible = Show;
+        if (!Show)
+            continue;
+        Rider.Badge = Service.Cabin[I].Badge;
+        const double Height = .034 + .8 * FMath::Clamp((3.16 - D) / 2.44, 0., 1.);
+        const V Place = Deck + Point(-.65, -D, Height);
+        Rider.Mount = T(FQuat(V::UpVector, P.Boarding ? UE_PI : 0.), Place);
+    }
+    if (Camera.Scene == TEXT("kestrel"))
+        Camera.Attach(Deck + Flight.GetClampedToMaxSize(1700.), V::ForwardVector, Boarding);
+}
 void Team::Update(double Seconds, Film& Camera)
 {
     if (Cast.Num() < 48)
         return;
+    Transfer(Seconds, Camera);
     FloorMotion.Observe(Machines, Seconds);
     if (Dirty || Seconds != LastTime)
     {
         for (int I = 0; I < Cast.Num(); ++I)
-            Pose(Cast[I], I, Seconds);
+            if (Cast[I].Visible)
+                Pose(Cast[I], I, Seconds);
         for (int Index = 0; Index < Groups.Num(); ++Index)
         {
             auto& Group = Groups[Index];
@@ -368,7 +455,7 @@ void Team::Update(double Seconds, Film& Camera)
             Poses.Reset();
             for (auto& Person : Cast)
             {
-                if (!Group.Filter.IsNone() && Group.Filter != Person.Badge)
+                if (!Person.Visible || (!Group.Filter.IsNone() && Group.Filter != Person.Badge))
                     continue;
                 Poses.Add(Piece.Relative * (Piece.Node >= 0 ? Person.Bones[Piece.Node] : Person.Mount));
             }

@@ -700,6 +700,15 @@ def assemble(variant="redwood"):
     pose_transit(variant, apex, stage)
     tug, _ = build_layer("tug", "07 | Delivery vehicle")
     place_tug(tug)
+    airfield, _ = build_layer("kestrel", "07b | Kestrel 06")
+    for obj in airfield.all_objects:
+        if obj.parent is None:
+            obj.location += Vector((-20.2, 24.7, 18.5))
+        elif obj.get("cp_move", "").startswith("Jet"):
+            obj.rotation_euler.y = pi / 2
+        elif obj.get("cp_move") == "Ramp":
+            obj.hide_render = True
+            obj.hide_set(True)
     inspection(apex)
     rig, hips = build_layer("robots", "99 | Rig library • rest pose")
     crew_count = staff(rig, hips, variant, review_layer)

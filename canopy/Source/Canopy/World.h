@@ -51,6 +51,7 @@ struct Setting
     bool DeskPermission = false;
     TSharedPtr<class DeskBrowser> Desktop;
     TUniquePtr<Monitors> Screens;
+    Flights AirService;
     TUniquePtr<Team> People;
     TUniquePtr<Light> Daylight;
     TUniquePtr<Publication> Press;
