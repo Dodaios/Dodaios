@@ -247,7 +247,7 @@ def test_thread_commits_include_only_own_descendants(
             "payload": {"turn_id": "done"},
         },
     )
-    fork = thread_sessions.fork_session(svc, session, runner="test")
+    fork = thread_sessions.fork_session(svc, session)
     assert store.commit_events(fork.session_id)
     assert commits(fork.session_id) == set()
 

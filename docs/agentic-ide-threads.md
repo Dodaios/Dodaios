@@ -27,6 +27,23 @@ second harness sits in between.
 A thread belongs to a project: the one it was started in, else the deepest
 connected project folder that holds the thread's folder.
 
+## Forking at an answer
+
+A fork stores its own event log through the selected completed answer, even
+when the parent is still running a later turn. Its first send never loads
+the parent's mutable provider session. The last copied `turn_finished`
+marks the boundary between inherited history and the branch's own work.
+
+API runners receive the inherited user and assistant messages in their
+original roles. CLI and ACP runners that accept a single prompt receive the
+same text as quoted JSON before the new question when opening a session.
+Subsequent sends resume the branch's own session when supported. A runner
+without resume receives the conversation again. No historical tool calls,
+approvals, or handover packets are sent. The provider's context window and
+the system command length limit for argument-based runners still apply.
+A same-folder fork shares files on disk. A worktree fork can restore the
+selected checkpoint when one exists.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the

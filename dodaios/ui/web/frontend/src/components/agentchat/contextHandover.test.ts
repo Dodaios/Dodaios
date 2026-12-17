@@ -143,6 +143,15 @@ describe("contextHandover helpers", () => {
     );
   });
 
+  it("never arms Continue for an independent fork, even across providers", () => {
+    const fork = makeSession({ forked_from: "parent", vendor_session: "" });
+    for (const provider of [fork.provider, "claude-api"]) {
+      const timeline = { ...EMPTY_TIMELINE, items: [makeTurn(provider, "")] };
+      expect(pendingHandover(fork, timeline, PROVIDERS, {})).toBeNull();
+      expect(pendingHandover({ ...fork, cleared_seq: 10 }, timeline, PROVIDERS, {})).toBeTruthy();
+    }
+  });
+
   it("detects armed cross-provider and fresh-session handovers accurately", () => {
     const timeline: Timeline = {
       ...EMPTY_TIMELINE,

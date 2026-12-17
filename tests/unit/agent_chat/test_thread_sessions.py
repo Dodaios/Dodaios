@@ -55,7 +55,7 @@ def test_create_thread_on_an_existing_session(client):
     assert other.status_code == 400
 
 
-def test_fork_copies_whole_turns_and_marks_the_claude_conversation(client):
+def test_fork_copies_whole_turns_without_pointing_at_a_mutable_conversation(client):
     http, svc = client
     src = svc.store.create_session(
         provider="claude-api", model="m", effort="", cwd="", title="Plan", surface="agent"
@@ -73,12 +73,15 @@ def test_fork_copies_whole_turns_and_marks_the_claude_conversation(client):
     assert res.status_code == 201
     copy = svc.store.get_session(res.json()["session_id"])
     assert copy.title == "Copy"
-    assert copy.vendor_session == thread_sessions.FORK_PREFIX + UUID
+    assert not copy.vendor_session
     kinds = [e["kind"] for e in svc.store.list_events(copy.session_id)]
     assert kinds == ["user_message", "turn_started", "assistant_text", "turn_finished"]
-    # A fork of a pending fork still points at the real conversation.
+    # Even advancing the parent before the first send cannot affect a nested fork.
+    svc.store.append_event(src.session_id, make_event("turn_finished", {"turn_id": "t2"}))
     again = http.post(f"/api/agent-chat/sessions/{copy.session_id}/fork", json={})
-    assert svc.store.get_session(again.json()["session_id"]).vendor_session == copy.vendor_session
+    nested = svc.store.get_session(again.json()["session_id"])
+    assert not nested.vendor_session
+    assert svc.store.list_events(nested.session_id) == svc.store.list_events(copy.session_id)
 
 
 def test_codex_fork_starts_a_fresh_cli_conversation(client):
@@ -187,7 +190,10 @@ def test_fork_up_to_earlier_turn_slices_history_and_skips_native_fork(client):
     assert latest.status_code == 201
     latest_session = svc.store.get_session(latest.json()["session_id"])
     assert latest_session is not None
-    assert latest_session.vendor_session == thread_sessions.FORK_PREFIX + UUID
+    assert not latest_session.vendor_session
+    assert [m.content for m in thread_sessions.fork_messages(
+        svc.store.list_events(latest_session.session_id)
+    )] == ["turn one", "answer one", "turn two", "answer two"]
 
     count_before = len(svc.store.list_sessions(surface="agent"))
     bad = http.post(
@@ -205,12 +211,8 @@ def test_fork_capability_covers_all_cli_acp_and_api_runners(client):
         cap = thread_sessions.fork_capability_for_runner(runner)
         assert cap["supported"] is True
         assert cap["at_turn"] is True
-        if runner in {"claude-cli", "glm-cli"}:
-            assert cap["mode"] == "native" and cap["native"] is True
-        elif runner == "api":
-            assert cap["mode"] == "replay" and cap["native"] is False
-        else:
-            assert cap["mode"] == "handover" and cap["native"] is False
+        assert cap["native"] is False
+        assert cap["mode"] == ("replay" if runner == "api" else "transcript")
 
     http, _ = client
     providers = http.get("/api/agent-chat/catalog", params={"surface": "agent"}).json()["providers"]

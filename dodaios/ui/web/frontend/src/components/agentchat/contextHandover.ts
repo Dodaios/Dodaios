@@ -125,6 +125,7 @@ export function pendingHandover(
   liveModels: Record<string, CuratedModel[]>,
 ): PendingHandover | null {
   if (!session || session.surface !== "agent") return null;
+  if (session.forked_from && !session.cleared_seq) return null;
   if (session.running || runningTurn(timeline) !== null) return null;
 
   // Ignore anything before the newest `/clear`.
