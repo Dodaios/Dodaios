@@ -20,6 +20,7 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 CANOPY_ACTIVE_SHA256 = "4f252791aca1d1eae42c2fa8875d99c3fd2249d8037dcd2032291745ebaf9aa2"
 _STUDIO_SHA256 = "d20bb7d377bb476998d7da63c5f10cf663ab4a424f34aecb9debde4953401965"
 _ESTUARY_SHA256 = "578c66134bacf516ed6a73dee56fac49c12389c26d3d285a44a3dee4fcb95dc0"
+_KESTREL_UHD_SHA256 = "4749e5a06d678b48274a0ee213072ab7b6da8456389ccea8d15837db4c09069a"
 _KESTREL_SHA256 = "d0d6a2e2c38ca83abbeaf11bb066096af308f9e331a20b07659b3918a43ae8b6"
 _SHADERS_SHA256 = "4fbd6d3103851116c6e64b40343f8faf7cb34dcaa736063c14fd147e1a2949bd"
 _ARRIVAL_SHA256 = "fd3cf1914367be43b30678f87af2d63c30c584b27c5b08aad3d965c2b12913ab"
@@ -98,8 +99,13 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
     if pages == set(_PAGES):
         files = _FILES
         pins = {
-            CANOPY_ACTIVE_SHA256, _STUDIO_SHA256, _ESTUARY_SHA256,
-            _KESTREL_SHA256, _SHADERS_SHA256, _ARRIVAL_SHA256
+            CANOPY_ACTIVE_SHA256,
+            _KESTREL_UHD_SHA256,
+            _KESTREL_SHA256,
+            _STUDIO_SHA256,
+            _ESTUARY_SHA256,
+            _SHADERS_SHA256,
+            _ARRIVAL_SHA256,
         }
     elif pages == set(_PAGES) - {"redwood.jpg"}:
         files, pins = _PREVIOUS_FILES, _PREVIOUS_STATIONS
