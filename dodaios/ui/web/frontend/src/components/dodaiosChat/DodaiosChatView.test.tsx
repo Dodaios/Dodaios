@@ -43,6 +43,33 @@ afterEach(() => {
 });
 
 describe("current work in a long-lived chat", () => {
+  it("ends the thinking animation when a reply finishes with an earlier delegation still pending", () => {
+    let timeline = EMPTY_TIMELINE;
+    function send(kind: string, turn_id: string, data = {}) {
+      const seq = timeline.lastSeq + 1;
+      timeline = reduceEvent(timeline, { seq, ts_ms: seq * 100, kind, payload: { turn_id, ...data } });
+    }
+    send("turn_started", "earlier");
+    send("turn_finished", "earlier", {
+      status: "done", background: ["Private task"], background_agents: [{ id: "job", name: "Private task" }],
+    });
+    const status = (liveId: string | null, awaiting = false) =>
+      liveWorkingStatus(chronological(timeline.items), liveId, awaiting);
+    expect(status(null, true)?.testId).toBe("dodaios-awaiting-turn");
+    send("turn_started", "image");
+    const view = render(<DodaiosWorkingStatus {...status("image")} />);
+    expect(screen.getByTestId("pet-mark")).toBeTruthy();
+
+    send("turn_finished", "image", { status: "done" });
+    view.rerender(<DodaiosWorkingStatus {...status(null)} />);
+    expect(screen.queryByTestId("pet-mark")).toBeNull();
+    expect(screen.queryByTestId("dodaios-turn-thinking")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Waiting for agents (1)");
+
+    send("background_wait", "earlier", { tasks: [], agents: [] });
+    expect(status(null)).toBeNull();
+  });
+
   it.each(["done", "cancelled", "error"])("ignores an older orphan after the latest turn is %s", (status) => {
     const prior = reduceEvent(EMPTY_TIMELINE, {
       seq: 1, ts_ms: 100, kind: "turn_started", payload: { turn_id: "lost" },
@@ -1225,6 +1252,23 @@ describe("DodaiosChatView opening layout", () => {
       expect(root.dataset.opening).toBe("true");
       expect(screen.queryByTestId("home-greeting")).toBeNull();
       expect(screen.getByTestId("dodaios-composer")).toBeTruthy();
+
+      // The first history frame can arrive after the person started typing.
+      const input = screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: "Keep my unsent draft" } });
+      input.setSelectionRange(5, 7);
+      act(() => useAgentChatStore.setState({ opening: false }));
+      expect(root.dataset.empty).toBe("true");
+      expect(screen.getByTestId("dodaios-composer-input")).toBe(input);
+      expect(input.value).toBe("Keep my unsent draft");
+      expect([input.selectionStart, input.selectionEnd]).toEqual([5, 7]);
+
+      act(() => useAgentChatStore.setState({ opening: true }));
+      expect(root.dataset.empty).toBe("false");
+      expect(screen.getByTestId("dodaios-composer-input")).toBe(input);
+      expect(input.value).toBe("Keep my unsent draft");
+      act(() => useAgentChatStore.setState({ activeSessionId: "different-thread" }));
+      expect((screen.getByTestId("dodaios-composer-input") as HTMLTextAreaElement).value).toBe("");
     } finally {
       useAgentChatStore.setState({
         activeSessionId: prev.activeSessionId,

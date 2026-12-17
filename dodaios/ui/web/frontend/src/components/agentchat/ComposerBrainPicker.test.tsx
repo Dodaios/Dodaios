@@ -266,8 +266,8 @@ describe("matchPreviews", () => {
 
   it("pairs by name, and a lone image on both sides by being alone", () => {
     const shot = new File(["x"], "shot.png", { type: "image/png" });
-    expect(matchPreviews([image("shot.png")], [shot])).toEqual({ "shot.png": "blob:1" });
-    expect(matchPreviews([image("chat-20261005.png")], [shot])).toEqual({ "chat-20261005.png": "blob:2" });
+    expect(matchPreviews([image("shot.png")], [shot])).toEqual({ "@shot.png": "blob:1" });
+    expect(matchPreviews([image("chat-20261005.png")], [shot])).toEqual({ "@chat-20261005.png": "blob:2" });
   });
 
   it("gives no picture when the pairing is ambiguous or there are no bytes", () => {

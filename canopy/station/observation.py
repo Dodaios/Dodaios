@@ -1082,6 +1082,7 @@ class _Offer:
     receipt: str
     at_ms: int
     fingerprint: bytes
+    storage: bytes = field(default=b"", compare=False)
 
 
 @dataclass(slots=True)
@@ -1151,10 +1152,6 @@ class _Selection:
             return name.replace("\\", "/") == relative or _absolute(name) == target
 
         kind = "obj" if suffix == ".obj" else "html"
-        text = artifacts.source(db, params, matches)
-        if not text:
-            return ""
-        body = text.encode("utf-8")
         identity = _key(
             target,
             actor.last_call,
@@ -1162,9 +1159,19 @@ class _Selection:
             str(params["call"]),
             str(params["receipt"]),
         )
-        fingerprint = hashlib.sha256(identity.encode("ascii") + body).digest()
-        offer = _Offer(actor.receipt, at, fingerprint)
         prior = self.prior.get(actor.uid)
+        check = artifacts.BodyCheck()
+        if not self.wanted and prior and (prior.receipt, prior.at_ms) == (actor.receipt, at):
+            check.previous = prior.storage
+        text = artifacts.source(db, params, matches, check)
+        if check.unchanged and prior:
+            self.offers[actor.uid] = prior
+            return kind
+        if not text:
+            return ""
+        body = text.encode("utf-8")
+        fingerprint = hashlib.sha256(identity.encode("ascii") + body).digest()
+        offer = _Offer(actor.receipt, at, fingerprint, check.stamp)
         if (
             prior
             and (prior.receipt, prior.at_ms) == (actor.receipt, at)
@@ -1174,8 +1181,7 @@ class _Selection:
             # under the same public button identity, even on a later poll.
             self.offers[actor.uid] = _Offer(actor.receipt, at, b"")
             return ""
-        # A regular poll still verifies the receipt and hashes the exact bytes.
-        # Repeat content filtering on every click, and whenever the offer changes.
+        # A click always rereads and filters the exact document, even on a cache hit.
         if (self.wanted or prior != offer) and not artifacts.suitable(
             kind, text, _safe
         ):

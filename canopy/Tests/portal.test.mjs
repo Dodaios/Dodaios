@@ -1202,6 +1202,20 @@ async function teamPlayer(context, extra = false) {
   return { ...player, key, feed, select, control, agents, group, pins, links };
 }
 
+test("the web review camera keeps agents behind the displays out of the page", async (context) => {
+  const { control, group, pins, links, feed } = await teamPlayer(context);
+  const overview = { ...group, view: "home", selected: -1 };
+  control.deliver(overview);
+  const active = pins();
+  assert.ok(active.length > 0);
+  control.deliver({ ...overview, view: "review" });
+  feed();
+  assert.deepEqual(pins(), []);
+  assert.equal(links(), "");
+  control.deliver(overview);
+  assert.deepEqual(pins(), active);
+});
+
 test("a delegate can explicitly focus its real team, including a completed nested desk", async (context) => {
   const { by, fire, document, writes, control, feed, select, agents, group, pins, links } =
     await teamPlayer(context);

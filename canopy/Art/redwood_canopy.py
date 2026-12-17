@@ -277,7 +277,9 @@ def headland(b, r, j, tier):
             tone(key),
             [UP - d, -side + UP * 0.45, d + UP * 0.49, side + UP * 0.33, UP],
         )
-        if i % 3 == 1:
+        # Thin secondary buds on the distant ridges without affecting the
+        # main crown, stem, random sequence or placement of any tree.
+        if tier == 2 and i % 5 == 1:
             bud = tip.lerp(left, 0.31) + UP * (reach * 0.358)
             b.add(
                 (mid, tip, left, bud), [(0, 1, 3), (1, 2, 3), (2, 0, 3)], tone(key + 1)

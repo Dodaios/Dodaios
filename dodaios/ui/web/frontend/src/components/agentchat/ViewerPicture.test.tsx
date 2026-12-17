@@ -73,7 +73,7 @@ it("reuses an in-memory sent blob preview immediately in both ChatThumbnail and 
     described_by: "none" as const,
     note: "",
   };
-  rememberSentPreviews([attachment], { "shot.png": "blob:http://localhost/shot-1" });
+  rememberSentPreviews([attachment], { [attachment.reference]: "blob:http://localhost/shot-1" });
   bindSentPreview(ARCHIVE_URL, "blob:http://localhost/shot-1");
 
   const { unmount } = render(<ChatThumbnail src={ARCHIVE_URL} alt="Thumb" />);

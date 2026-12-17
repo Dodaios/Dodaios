@@ -8,6 +8,7 @@ import { ThreadChatContext } from "./threadModel";
 import { useComposerQuotesStore } from "./threadQuotes";
 import { LIVE_ANNOTATION_SCREENSHOT_NAME, useBrowserAnnotationsStore } from "../sidePanel/browser/browserAnnotations";
 import { useDebugContextStore } from "../sidePanel/debug/debugContext";
+import { clearSentPreviews, pendingPreviewFor } from "@/components/agentchat/sentPreviews";
 import { restoreHeldFiles } from "@/components/agentchat/useChatAttachments";
 
 const provider: AgentChatProvider = {
@@ -67,6 +68,7 @@ function deferred<T>() {
 
 afterEach(() => {
   cleanup();
+  clearSentPreviews();
   vi.restoreAllMocks();
   useRecalledMessages.setState(useRecalledMessages.getInitialState());
   useComposerQuotesStore.setState({ byTarget: {}, focusNonce: {} });
@@ -81,6 +83,34 @@ afterEach(() => {
 });
 
 describe("ThreadComposer", () => {
+  it.each(["separate", "together"])("keeps both same-name image drops through send (%s)", async (mode) => {
+    const { box, clickSend, send } = mount({ existing: false });
+    const shots = ["plan", "boat"].map((id) => ({
+      name: "image.png", reference: "@.jarvis/drops/" + id + "-image.png", kind: "image",
+      detail: "", described_by: "none", note: "",
+    }));
+    const upload = vi.spyOn(globalThis, "fetch");
+    vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:plan").mockReturnValueOnce("blob:boat");
+    const drop = async (items: typeof shots) => {
+      upload.mockResolvedValueOnce(new Response(JSON.stringify({ cwd: "/project", attachments: items })));
+      const files = items.map((item) => new File([item.reference], item.name, { type: "image/png" }));
+      await act(async () => {
+        fireEvent.drop(box, { dataTransfer: { files, types: ["Files"], getData: () => "" } });
+      });
+    };
+    if (mode === "together") await drop(shots);
+    else for (const shot of shots) await drop([shot]);
+
+    const images = screen.getByTestId("chat-attachments").querySelectorAll("img");
+    expect(Array.from(images, (img) => img.getAttribute("src"))).toEqual(["blob:plan", "blob:boat"]);
+    if (mode === "together") fireEvent.click(screen.getAllByTestId("chat-attachment-remove-image.png")[0]);
+    clickSend();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const sent = send.mock.calls[0][1] ?? [];
+    expect(sent).toEqual(mode === "together" ? shots.slice(1) : shots);
+    expect(sent.map(pendingPreviewFor)).toEqual(mode === "together" ? ["blob:boat"] : ["blob:plan", "blob:boat"]);
+  });
+
   it("types without forcing layout when the browser sizes text fields", () => {
     vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => true });
     try {
@@ -363,7 +393,7 @@ describe("ThreadComposer", () => {
             note: "",
           },
         ],
-        previews: { "manual.png": "blob:http://localhost/manual" },
+        previews: { "@.jarvis/drops/manual.png": "blob:http://localhost/manual" },
       });
     });
 

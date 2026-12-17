@@ -31,8 +31,8 @@ describe("sentPreviews", () => {
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     const first = file();
     const second = file();
-    rememberSentPreviews([first], { "shot.png": "blob:first" });
-    rememberSentPreviews([second], { "shot.png": "blob:second" });
+    rememberSentPreviews([first], { [first.reference]: "blob:first" });
+    rememberSentPreviews([second], { [second.reference]: "blob:second" });
     const entry = outboxEntry("first", "look", [first], 1_000);
     const later = outboxEntry("second", "look", [second], 1_000);
     expect(entry.item.attachments[0].url).toBe("blob:first");
@@ -56,8 +56,8 @@ describe("sentPreviews", () => {
   it("settles rapid picture-only sends once, excluding prior and already consumed receipts", () => {
     const first = file();
     const second = file();
-    rememberSentPreviews([first], { "shot.png": "blob:1" });
-    rememberSentPreviews([second], { "shot.png": "blob:2" });
+    rememberSentPreviews([first], { [first.reference]: "blob:1" });
+    rememberSentPreviews([second], { [second.reference]: "blob:2" });
     const one = outboxEntry("s", "", [first], 1_001, undefined, 1);
     const two = outboxEntry("s", "", [second], 1_002, undefined, 1);
     const history = { ...EMPTY_TIMELINE, lastSeq: 2, items: [receipt(1), receipt(2)] };
@@ -75,7 +75,7 @@ describe("sentPreviews", () => {
   it("never substitutes mutable workspace URLs for archived originals", () => {
     const shot = file();
     const url = "/api/agent-chat/attachments/file?reference=shot.png";
-    rememberSentPreviews([shot], { "shot.png": url });
+    rememberSentPreviews([shot], { [shot.reference]: url });
     const entry = outboxEntry("s", "", [shot], 1_000);
     expect(entry.item.attachments[0].url).toBe(url);
     expect(settleOutbox([entry], "s", { ...EMPTY_TIMELINE, lastSeq: 1, items: [receipt(1)] })).toEqual([]);

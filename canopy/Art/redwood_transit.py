@@ -2,7 +2,9 @@
 
 from math import atan2, pi
 
-from redwood_land import WALK, UP, frames, heading, shade, strip, v
+from redwood_ferry import FINISHES, launch
+from redwood_land import UP, WALK, frames, heading, shade, strip, v
+from redwood_riders import saloon
 from redwood_survey import (
     PITCH,
     QUARTER,
@@ -15,7 +17,6 @@ from redwood_survey import (
     rail_point,
 )
 from stations_kit import xf
-from redwood_riders import passenger, saloon
 
 PALETTE = {
     "ivory": ((0.802, 0.769, 0.653), "paint", 0.273, 0.22),
@@ -217,47 +218,6 @@ def carriage(b, cab):
             b.box((0, y, 1.649), (1.759, 0.473, 1.978), "ink", 0.084, n=2)
 
 
-def launch(b):
-    for x in (-1.043, 1.043):
-        # Slender double hulls descend through the moving water surface.
-        b.lathe(
-            (x, 0, 0),
-            ((-0.56, 0.21), (-0.1, 0.43), (0.429, 0.477), (0.555, 0.373)),
-            "lagoon",
-            n=20,
-            oval=8.33,
-        )
-    b.box((0, 0, 0.603), (3.19, 7.37, 0.218), "ivory", 0.802, 0.038, n=5)
-    for i in range(21):
-        b.box((0, (i - 10) * 0.308, 0.731), (2.996, 0.302, 0.058), "beam")
-    b.box((0, -1.957, 1.154), (2.19, 1.209, 0.806), "ivory", 0.196, n=3)
-    b.box((0, -1.957, 1.81), (2.111, 1.164, 0.632), "glass", 0.112, n=3)
-    for s in (-1, 1):
-        for y in (-2.53, -1.37, 2.431):
-            b.rod((s * 1.093, y, 0.67), (s * 1.03, y, 2.343), 0.049, "bronze", n=7)
-        handrail(b, (s * 1.489, -2.79, 0.713), (s * 1.489, 2.763, 0.713), 6, 0.74)
-        for j in range(4):
-            y = j * 0.891 - 0.69
-            b.box((s * 0.832, y, 0.911), (0.421, 0.333, 0.314), "lagoon")
-            b.box((s * 0.832, y, 1.081), (0.728, 0.493, 0.122), "ivory", 0.081, n=2)
-            b.box(
-                (s * 0.832, y + 0.21, 1.216),
-                (0.712, 0.093, 0.37),
-                "persimmon",
-                0.036,
-                n=2,
-            )
-            if (s, j) in ((-1, 0), (-1, 2), (-1, 3), (1, 1), (1, 3)):
-                with b.at((s * 0.832, y, 1.142)):
-                    glance = (-0.17 if j == 0 else 0.19 if j == 2 else 1.18) * s
-                    passenger(b, glance, "persimmon" if j % 2 else "lagoon", j == 2)
-    b.box((0, -0.071, 2.371), (2.798, 5.437, 0.132), "ivory", 0.417, 0.031, n=4)
-    for j in range(5):
-        b.box((0, -2.06 + j * 0.994, 2.462), (2.296, 0.935, 0.056), "smoke", 0.064, n=2)
-    b.cyl((0.745, 0.742, 2.651), 0.043, 0.416, "silver", n=8)
-    b.cyl((0.745, 0.742, 2.891), 0.071, 0.102, "headlight", n=8)
-
-
 def moving(site, name, at, mesh, make, rot=0.0):
     pivot = site.anchor(name, at, move=name)
     item = site.instance(mesh, xf(rot=rot), make)
@@ -272,7 +232,7 @@ def transit(site):
         [v(*rail_point(i * 4 * QUARTER / SAMPLES), RAIL) for i in range(SAMPLES)]
     )
     site.instance("Arroyo guideway", xf(), lambda b: viaduct(b, path))
-    for i, (p, t, n) in enumerate(path):
+    for i, (p, t, _) in enumerate(path):
         site.anchor(f"Grove_{i:03}", xf(p))
         if i % 10 == 5:
             site.instance("Forked railway pier", xf((p.x, p.y, 0), heading(t)), pier)
@@ -280,7 +240,7 @@ def transit(site):
         site.instance("Forest line interchange", xf((x, y, 0), j * pi / 2), station)
     for j, c in enumerate("ABCDEF"):
         s = (1 - j % 3) * PITCH + (j // 3) * 2 * QUARTER
-        dx, dy = (a - b for a, b in zip(rail_point(s + 0.1), rail_point(s - 0.1)))
+        dx, dy = (a - b for a, b in zip(rail_point(s + 0.1), rail_point(s - 0.1), strict=True))
         at = xf((*rail_point(s), RAIL), atan2(dy, dx) + pi / 2)
         cab = j % 3 != 1
         moving(
@@ -288,10 +248,12 @@ def transit(site):
             "GroveCab" + c,
             at,
             "Arroyo cab" if cab else "Arroyo trailer",
-            lambda b: carriage(b, cab),
+            lambda b, cab=cab: carriage(b, cab),
             pi if j % 3 == 2 else 0,
         )
     site.section("Estuary ferry")
+    for key, spec in FINISHES.items():
+        site.palette[key] = shade(key, *spec)
     # A single instanced spray bead, stretched along the launch velocity in play.
     site.instance(
         "Bow spray",
@@ -300,4 +262,4 @@ def transit(site):
     )
     for i in range(SOUNDINGS):
         site.anchor(f"Inlet_{i:03}", xf((*ferry_point(i), TIDE)))
-    moving(site, "GroveFerry", xf((*ferry_point(0), TIDE), pi), "Solar launch", launch)
+    moving(site, "GroveFerry", xf((*ferry_point(0), TIDE), pi), "Horizon 01", launch)

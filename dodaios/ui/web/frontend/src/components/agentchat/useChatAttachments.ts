@@ -76,7 +76,7 @@ export interface ChatAttachments {
    */
   pending: PendingAttachment[];
   /**
-   * A picture for each held image or video, keyed by the attachment's name:
+   * A picture for each held image or video, keyed by the attachment's reference:
    * a local `blob:` URL when its bytes passed through this window (a paste,
    * the file picker, a claimed appshot), else the backend's copy of the file
    * (a drag from the Appshots gallery or Explorer arrives by path only).
@@ -98,7 +98,7 @@ export interface ChatAttachments {
   attachPaths: (paths: string[]) => void;
   /** Put on the text box: claims a pasted IMAGE, never a pasted text. */
   onPaste: (event: React.ClipboardEvent) => void;
-  remove: (name: string) => void;
+  remove: (reference: string) => void;
   /** Cancel an in-flight upload immediately and drop its optimistic preview. */
   removePending: (id: string) => void;
   clear: () => void;
@@ -222,6 +222,8 @@ export function useChatAttachments(
           const stillActive = new Set(currentPending.map((item) => item.id));
           const usedPendingIds = new Set<string>();
           const nextPreviews = { ...current.previews };
+          // Different images dragged from a chat can all be called image.png.
+          const references = new Set(current.attachments.map((item) => item.reference));
           const accepted: ChatAttachment[] = [];
 
           for (let i = 0; i < found.length; i += 1) {
@@ -231,23 +233,21 @@ export function useChatAttachments(
               // The user removed this optimistic thumbnail while the upload was in flight.
               continue;
             }
+            if (references.has(item.reference)) continue;
+            references.add(item.reference);
             accepted.push(item);
 
             let previewUrl: string | undefined;
             if (matched?.previewUrl && attachmentMedia(item) !== null && matchesPreview(matched.previewUrl, folder, item.reference)) {
               previewUrl = matched.previewUrl;
               usedPendingIds.add(matched.id);
-            } else if (silentPictures[item.name]) {
-              previewUrl = silentPictures[item.name];
+            } else if (silentPictures[item.reference]) {
+              previewUrl = silentPictures[item.reference];
             } else if (folder && attachmentMedia(item) !== null) {
               previewUrl = attachmentFileUrl(folder, item.reference);
             }
 
-            if (previewUrl) {
-              const previous = nextPreviews[item.name];
-              if (previous && previous !== previewUrl) revokePreview(previous);
-              nextPreviews[item.name] = previewUrl;
-            }
+            if (previewUrl) nextPreviews[item.reference] = previewUrl;
           }
 
           const remainingPending: PendingAttachment[] = [];
@@ -262,12 +262,7 @@ export function useChatAttachments(
           }
 
           return {
-            // Keyed by name so the same file attached twice is held once — a
-            // repeated reference has the model read it again for nothing.
-            attachments: [
-              ...current.attachments,
-              ...accepted.filter((item) => !current.attachments.some((heldItem) => heldItem.name === item.name)),
-            ],
+            attachments: [...current.attachments, ...accepted],
             previews: nextPreviews,
             ...(remainingPending.length ? { pending: remainingPending } : {}),
           };
@@ -327,13 +322,13 @@ export function useChatAttachments(
     [attach],
   );
 
-  const remove = useCallback((name: string) => {
+  const remove = useCallback((reference: string) => {
     updateHeld(owner, key, (current) => {
       const rest = { ...current.previews };
-      if (rest[name]) revokePreview(rest[name]);
-      delete rest[name];
+      if (rest[reference]) revokePreview(rest[reference]);
+      delete rest[reference];
       return {
-        attachments: current.attachments.filter((a) => a.name !== name),
+        attachments: current.attachments.filter((a) => a.reference !== reference),
         previews: rest,
         ...(current.pending?.length ? { pending: current.pending } : {}),
       };
@@ -523,11 +518,11 @@ export function matchPreviews(found: ChatAttachment[], files: File[]): Record<st
     const file = images.find((f) => f.name === item.name && !used.has(f));
     if (file) {
       used.add(file);
-      out[item.name] = URL.createObjectURL(file);
+      out[item.reference] = URL.createObjectURL(file);
     }
   }
   if (Object.keys(out).length === 0 && images.length === 1 && read.length === 1) {
-    out[read[0].name] = URL.createObjectURL(images[0]);
+    out[read[0].reference] = URL.createObjectURL(images[0]);
   }
   return out;
 }

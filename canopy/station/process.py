@@ -54,7 +54,7 @@ class Game:
     def status(self):
         if self.staging:
             return dict(
-                version="0.5.6-dev",
+                version="0.5.9-dev",
                 phase="installed",
                 installed=True,
                 progress=100,
