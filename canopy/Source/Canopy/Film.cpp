@@ -307,7 +307,7 @@ void Film::Attach(V Position, V Direction, double Boarding)
     }
     else if (Scene == TEXT("kestrel"))
     {
-        Target = Shot(Position + FMath::Lerp(Point(-14., -15., 10.6), Point(8.7, -6.4, 9.2), Boarding),
+        Target = Shot(Position + FMath::Lerp(Point(-14.6, -15.6, 8.9), Point(8.9, -5.4, 8.7), Boarding),
                       Position + Point(-.45, -.7 - 3.4 * Boarding, 1.1), 53. - 2. * Boarding);
     }
     else if (Scene == TEXT("neighbors"))

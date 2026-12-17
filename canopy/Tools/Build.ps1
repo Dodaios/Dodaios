@@ -43,6 +43,8 @@ try {
         # Pin the CPU worker count for reproducible distant-rig collapse order.
         & $Blender -b --threads 2 --factory-startup --python-exit-code 1 --python "$Root\Art\weave.py" -- @Art
         Assert-CanopyBuildStep 'Blender export'
+        & $Blender -b --factory-startup --python-exit-code 1 --python "$Root\Art\kestrel_check.py"
+        Assert-CanopyBuildStep 'Kestrel pivot and door clearance'
         & $Blender -b --factory-startup --python-exit-code 1 --python "$Root\Art\contact.py"
         Assert-CanopyBuildStep 'Interior contact shading'
     }
@@ -61,7 +63,7 @@ try {
     Assert-CanopyBuildStep 'Street planting continuity'
     & "$Engine\Build\BatchFiles\Build.bat" CanopyEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -NoUBA -NoUBALocal "-MaxParallelActions=$Parallel"
     Assert-CanopyBuildStep 'Editor module'
-    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
+    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Airframe.uasset") -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
         & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=pythonscript "-script=$Root\Tools\surfaces.py"
         Assert-CanopyBuildStep 'Procedural material graph generation'
     }

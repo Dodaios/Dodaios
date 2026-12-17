@@ -29,9 +29,10 @@ EDITORS = {
 }
 ART = (
     "campus garden stations robots robots_far forest redwood cedars cedars_mid trail circuit "
-    "loft harbor mesa pitlane sandstone tug kestrel apex cage frame resin instruments archive review"
+    "loft harbor mesa pitlane sandstone tug kestrel apex cage frame resin instruments "
+    "archive review"
 ).split()
-MATERIALS = ("Display", "Finish", "Glazing", "Pigment", "River", "Strata", "Viewport")
+MATERIALS = ("Airframe", "Display", "Finish", "Glazing", "Pigment", "River", "Strata", "Viewport")
 SHADER_FAILURE = re.compile(
     r"Failed to compile Material|Default Material will be used in game|/Generated/Material.+error:",
     re.IGNORECASE,
@@ -161,6 +162,7 @@ class Build:
                 "--",
                 *ART,
             ]
+            commands["kestrel"] = [*blender, "--python", "Art/kestrel_check.py"]
             commands["contact"] = [*blender, "--python", "Art/contact.py"]
         commands["geometry"] = [
             *python,

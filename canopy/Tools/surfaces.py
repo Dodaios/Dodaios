@@ -350,6 +350,58 @@ def coat(mask=False):
     m.write()
 
 
+def airframe():
+    """Filter the deck probe by finish and keep fine paint relief in part space."""
+    m = Surface("Airframe")
+    ink = m.expr("VertexColor")
+    stock = m.expr("TextureCoordinate", coordinate_index=0)
+    info = m.expr("TextureCoordinate", coordinate_index=1)
+    local = m.expr("LocalPosition")
+    grain = m.function(
+        "Paint stipple and turned metal",
+        1,
+        NOISE
+        + """
+        float2 st = Pos.xy + float2(.51,.83)*Pos.z;
+        float metal = step(.7, Stock.y);
+        float2 d = lerp(st*2.,st*float2(.33,6.),metal);
+        float fade = 1.-smoothstep(.24,1.35,length(fwidth(d)));
+        return fade*(g.n(d)-.5);
+        """,
+        Pos=local,
+        Stock=stock,
+    )
+    m.shader("BASE_COLOR", 3, "return Ink.rgb*Ink.rgb*(1.+.052*Grain);", Ink=ink, Grain=grain)
+    m.shader("METALLIC", 1, "return Stock.y;", Stock=stock)
+    m.shader("SPECULAR", 1, "return .58;", Stock=stock)
+    m.shader("ROUGHNESS", 1, "return clamp(Stock.x+.078*Grain,.064,.94);", Stock=stock, Grain=grain)
+    probe = m.expr("TextureSampleParameterCube", parameter_name="ApronSky")
+    if not E.connect_material_expressions(m.expr("ReflectionVectorWS"), "", probe, "UVs"):
+        raise RuntimeError("Missing aircraft reflection coordinates")
+    m.shader(
+        "EMISSIVE_COLOR",
+        3,
+        """
+        float3 tint=Ink.rgb*Ink.rgb;
+        float3 N=normalize(Parameters.TangentToWorld[2].xyz);
+        float edge=pow(1.-saturate(abs(dot(N,Look))),5.);
+        float3 F0=lerp(float3(.045,.045,.045),tint,Stock.y);
+        float3 F=lerp(F0,1.,edge);
+        float glass=1.-smoothstep(.08,.13,Stock.x);
+        float gloss=1.-smoothstep(.13,.36,Stock.x);
+        float3 highlight=min(Sky.rgb,5.)*lerp(F,float3(.34,.40,.48)+edge*.35,glass);
+        return tint*max(Info.y,0.)+highlight*gloss*Strength;
+        """,
+        Ink=ink,
+        Info=info,
+        Stock=stock,
+        Look=m.expr("CameraVectorWS"),
+        Sky=probe,
+        Strength=m.param("ProbeWeight", 0),
+    )
+    m.write()
+
+
 def glass():
     m = Surface("Glazing", glass=True)
     ink = m.expr("VertexColor")
@@ -721,11 +773,15 @@ def river():
     m.write()
 
 
-if not u.SystemLibrary.parse_param(u.SystemLibrary.get_command_line(), "PrintOnly"):
-    river()
-    coat()
-    coat(True)
-    glass()
-    display()
-publication(False)
-publication(True)
+command = u.SystemLibrary.get_command_line()
+if not u.SystemLibrary.parse_param(command, "PrintOnly"):
+    airframe()
+if not u.SystemLibrary.parse_param(command, "AirframeOnly"):
+    if not u.SystemLibrary.parse_param(command, "PrintOnly"):
+        river()
+        coat()
+        coat(True)
+        glass()
+        display()
+    publication(False)
+    publication(True)

@@ -87,6 +87,7 @@ class NativeBuildTests(unittest.TestCase):
                 self.assertEqual(native.ROOT.parent / "dodaios/ui/web/frontend", job.frontend)
                 self.assertIn(str(job.frontend), plan["desktop"])
                 self.assertEqual(plan["export"][-len(native.ART) :], native.ART)
+                self.assertEqual(plan["kestrel"][-1], "Art/kestrel_check.py")
                 self.assertIn(str(job.scripts / target / "Build.sh"), plan["editor"])
                 self.assertIn(target, plan["editor"])
                 self.assertIn("-MaxParallelActions=2", plan["editor"])
@@ -122,6 +123,7 @@ class NativeBuildTests(unittest.TestCase):
         reuse = replace(self.config, skip_art=True).plan()
         self.assertNotIn("export", reuse)
         self.assertNotIn("contact", reuse)
+        self.assertNotIn("kestrel", reuse)
         self.assertIn("geometry", reuse)
 
     def test_windows_uses_existing_installer_driver(self):

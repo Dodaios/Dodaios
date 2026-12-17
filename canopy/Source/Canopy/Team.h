@@ -5,6 +5,7 @@
 #include "ShopMotion.h"
 
 class UInstancedStaticMeshComponent;
+class USceneCaptureComponentCube;
 namespace Canopy
 {
 struct Route
@@ -44,6 +45,7 @@ class Team
 public:
     Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& Screens, Library* Studio, Flights& Service);
     void Update(double Seconds, Film& Camera);
+    void Reflect(Fabric& Scene, const V& Eye, double Time);
     void Production(const CanopyMotion::FShopInput& Input) { Machines = Input; }
     void Frame(const J& Message);
     TArray<int32> GroupFor(int32 Seat) const;
@@ -65,6 +67,10 @@ private:
     Flights& Service;
     Placement Terminal;
     Library* Aircraft = nullptr;
+    USceneComponent* Fuselage = nullptr;
+    USceneCaptureComponentCube* Probe = nullptr;
+    double ProbeHour = -100., ProbeAt = -100.;
+    double Shaft = 0.;
     int32 Riders = INDEX_NONE;
     bool SeatingChanged = true;
     Monitors& Screens;

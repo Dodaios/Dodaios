@@ -648,6 +648,7 @@ void World::Tick(float DeltaSeconds)
         Floor->Step(SceneTime, Camera);
         Camera.Move(DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
+        Floor->People->Reflect(Floor->Draw, Camera.Eye, Time);
         Floor->Screens->Tick(SceneTime, Camera);
         Floor->Press->Update(SceneTime, Camera);
         Floor->Conference->Update(SceneTime, Camera.Eye);

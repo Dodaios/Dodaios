@@ -158,7 +158,7 @@ Fabric::Fabric(UWorld* Space)
     Host = Space->SpawnActor<AActor>();
     Root = Pivot(nullptr, T::Identity);
     for (const TCHAR* Type : {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"),
-                              TEXT("Viewport"), TEXT("River")})
+                              TEXT("Viewport"), TEXT("River"), TEXT("Airframe")})
     {
         FString Asset = FString::Printf(TEXT("/Game/Surfaces/%s.%s"), Type, Type);
         UMaterial* M = LoadObject<UMaterial>(nullptr, *Asset);
@@ -458,10 +458,12 @@ Library* Fabric::Load(const FString& Name)
                 for (int I = 0; I < N; ++I)
                     Set->Soundings->Sound(.01 * Samples[I].X, .01 * Samples[I].Y, Samples[I].Emission - 8.f);
             }
+            const bool Airframe = Name == TEXT("kestrel") && GroupName.StartsWith(TEXT("CP Airframe - "));
             Mesh = Create(Primary,
-                          EstuaryWater ? TEXT("River")
-                          : Glass      ? TEXT("Glazing")
-                                       : TEXT("Finish"),
+                          Airframe       ? TEXT("Airframe")
+                          : EstuaryWater ? TEXT("River")
+                          : Glass        ? TEXT("Glazing")
+                                         : TEXT("Finish"),
                           Far, Printable);
         }
         if (!Mesh)

@@ -6,6 +6,11 @@
 #include "Sight.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Components/SceneCaptureComponentCube.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Engine/TextureRenderTargetCube.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Algo/BinarySearch.h"
 
 namespace Canopy
@@ -200,6 +205,37 @@ Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn,
     if (Aircraft)
     {
         Terminal = Scene.Place(Aircraft, T(Point(-20.2, 24.7, 18.5)));
+        Scene.Finish(TEXT("Airframe"))->SetScalarParameterValue(TEXT("ProbeWeight"), 0.f);
+        const int Root =
+            Aircraft->Nodes.IndexOfByPredicate([](const Joint& Node) { return Node.Name == TEXT("Kestrel"); });
+        if (Terminal.Pivots.IsValidIndex(Root))
+        {
+            Fuselage = Terminal.Pivots[Root];
+            auto* Cabin = NewObject<UPointLightComponent>(Scene.Host);
+            Cabin->SetupAttachment(Fuselage);
+            Cabin->SetRelativeLocation(Point(-.65, -.49, 2.4));
+            Cabin->SetLightColor(FLinearColor(1.f, .62f, .32f));
+            Cabin->SetIntensityUnits(ELightUnits::Candelas);
+            Cabin->SetIntensity(8.f);
+            Cabin->SetSourceRadius(17.f);
+            Cabin->SetAttenuationRadius(236.f);
+            Cabin->SetCastShadows(true);
+            Cabin->SetVolumetricScatteringIntensity(0.f);
+            Cabin->RegisterComponent();
+            auto* Landing = NewObject<USpotLightComponent>(Scene.Host);
+            Landing->SetupAttachment(Fuselage);
+            Landing->SetRelativeLocationAndRotation(Point(-5.08, 0., .76), R(-64., 180., 0.));
+            Landing->SetIntensityUnits(ELightUnits::Candelas);
+            Landing->SetIntensity(42.f);
+            Landing->SetLightColor(FLinearColor(.88f, .952f, 1.f));
+            Landing->SetSourceRadius(9.f);
+            Landing->SetAttenuationRadius(1120.f);
+            Landing->SetInnerConeAngle(21.f);
+            Landing->SetOuterConeAngle(45.f);
+            Landing->SetVolumetricScatteringIntensity(.25f);
+            Landing->SetCastShadows(false);
+            Landing->RegisterComponent();
+        }
         Riders = Cast.Num();
         for (int I = 0; I < Kestrel::Seats; ++I)
             Add(T::Identity, TEXT("generic"), Mode::Walk);
@@ -368,6 +404,41 @@ void Team::Pose(Body& Worker, int I, double Clock)
         Worker.Bones[B] = Local * (Bone.Parent < 0 ? Worker.Mount : Worker.Bones[Bone.Parent]);
     }
 }
+void Team::Reflect(Fabric& Scene, const V& Eye, double Time)
+{
+    if (!Fuselage || !Fuselage->IsVisible() ||
+        V::DistSquared(Eye, Terminal.Parent->GetComponentLocation()) > 49000000.)
+        return;
+    if (Probe && (FMath::Abs(Time - ProbeHour) < .75 || FPlatformTime::Seconds() - ProbeAt < 2.))
+        return;
+    // Capture only when visiting the apron or after a lighting change. Exclude
+    // the moving airframe so a parked silhouette cannot follow it into flight.
+    auto* Finish = Scene.Finish(TEXT("Airframe"));
+    if (!Probe)
+    {
+        Probe = NewObject<USceneCaptureComponentCube>(Scene.Host);
+        Probe->bCaptureEveryFrame = false;
+        Probe->bCaptureOnMovement = false;
+        Probe->LODDistanceFactor = 3.f;
+        Probe->SetupAttachment(Terminal.Parent);
+        Probe->SetRelativeLocation(V(0., 0., 235.));
+        Probe->CaptureSource = SCS_SceneColorHDR;
+        for (auto* Part : Terminal.Pieces)
+            if (Part->IsAttachedTo(Fuselage))
+                Probe->HideComponent(Part);
+        auto* Cube = NewObject<UTextureRenderTargetCube>(Probe);
+        Cube->bHDR = true;
+        Cube->bAutoGenerateMips = true;
+        Cube->InitAutoFormat(256);
+        Probe->TextureTarget = Cube;
+        Probe->RegisterComponent();
+        Finish->SetTextureParameterValue(TEXT("ApronSky"), Cube);
+    }
+    Probe->CaptureScene();
+    Finish->SetScalarParameterValue(TEXT("ProbeWeight"), .79f);
+    ProbeHour = Time;
+    ProbeAt = FPlatformTime::Seconds();
+}
 void Team::Transfer(double Seconds, Film& Camera)
 {
     if (!Aircraft)
@@ -394,21 +465,35 @@ void Team::Transfer(double Seconds, Film& Camera)
         Service.State == Flights::Phase::Unload || Service.State == Flights::Phase::Load
             ? Kestrel::Ease(FMath::Min(Seconds - Service.Start, Service.Stop() - (Seconds - Service.Start)) / 2.4)
             : 0.;
+    const double Dt = LastTime < 0. ? 0. : Seconds - LastTime;
+    Shaft = FMath::Fmod(Shaft + Dt * (1.7 + 7. * FMath::SmoothStep(.0, 5., P.Altitude)), UE_TWO_PI);
     const V Deck = Terminal.Parent->GetComponentLocation();
     const V Flight = Point(P.Along, 0., P.Altitude);
-    for (int32 I = 0; !Still && I < Aircraft->Nodes.Num(); ++I)
+    for (int32 I = 0; I < Aircraft->Nodes.Num(); ++I)
     {
         const auto& Node = Aircraft->Nodes[I];
         auto* Pivot = Terminal.Pivots[I];
+        if (Node.Name == TEXT("Fan"))
+        {
+            if (Dt > 0. && Service.State != Flights::Phase::Away)
+                Pivot->SetRelativeRotation(FQuat(V::ForwardVector, Shaft));
+            continue;
+        }
+        if (Still)
+            continue;
         if (Node.Name == TEXT("Kestrel"))
         {
             const bool Visible = Service.State != Flights::Phase::Away;
             if (Pivot->IsVisible() != Visible)
                 Pivot->SetVisibility(Visible, true);
-            Pivot->SetRelativeLocation(Node.Rest.GetLocation() + Flight);
+            const double Bank = FMath::Sin(UE_PI * P.Tilt);
+            Pivot->SetRelativeLocationAndRotation(
+                Node.Rest.GetLocation() + Flight,
+                R(-3.2 * Bank, 0., (Service.State == Flights::Phase::Landing ? -5. : 5.) * Bank));
         }
         else if (Node.Name == TEXT("Hatch"))
-            Pivot->SetRelativeLocation(Point(1.41 * P.Hatch, -.19 * FMath::Min(1., P.Hatch * 4.), 0.));
+            Pivot->SetRelativeLocation(
+                Point(1.41 * Kestrel::Ease((P.Hatch - .22) / .78), -.128 * Kestrel::Ease(P.Hatch / .22), 0.));
         else if (Node.Name == TEXT("Ramp"))
             Pivot->SetRelativeScale3D(V(1., FMath::Max(.001, P.Ramp), FMath::Max(.001, P.Ramp)));
         else if (Node.Name == TEXT("LiftLeft") || Node.Name == TEXT("LiftRight"))
@@ -434,7 +519,9 @@ void Team::Transfer(double Seconds, Film& Camera)
         Rider.Mount = T(FQuat(V::UpVector, P.Boarding ? UE_PI : 0.), Place);
     }
     if (Camera.Scene == TEXT("kestrel"))
-        Camera.Attach(Deck + Flight.GetClampedToMaxSize(1700.), V::ForwardVector, Boarding);
+        Camera.Attach(Deck +
+                          Flight.GetClampedToMaxSize(3200.) * (1. - FMath::SmoothStep(5000., 18000., Flight.Size())),
+                      V::ForwardVector, Boarding);
 }
 void Team::Update(double Seconds, Film& Camera)
 {
