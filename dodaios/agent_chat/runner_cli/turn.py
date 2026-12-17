@@ -772,6 +772,11 @@ async def _surface_identity(session: Any) -> str | None:
 async def _turn_resume(handle: TurnHandle, runner: str, identity: bool) -> str | None:
     """Resolve the conversation this CLI can actually resume before building its prompt."""
     resume = None if runner == "dsh-cli" else handle.session.vendor_session or None
+    if resume and getattr(handle.session, "forked_from", ""):
+        from dodaios.agent_chat.thread_sessions import split_fork
+
+        # A legacy pending fork references a mutable parent, never resume it.
+        resume, _ = split_fork(resume)
     if resume and runner == "custom-cli":
         from dodaios.agent_chat.runner_cli.custom import can_resume_custom
 
@@ -849,10 +854,15 @@ async def _prepare_handover_prompt(
     identity: bool,
     reason: str = "",
 ) -> str:
-    """Inject a portable ``<context_handover>`` block on a fresh coding-thread CLI turn."""
-    from dodaios.agent_chat import context_handover
+    """Choose the branch transcript or the ordinary fresh-session handover."""
+    from dodaios.agent_chat import context_handover, thread_sessions
 
     session = handle.session
+    if thread_sessions.has_fork_history(session):
+        if resume or identity or raw_prompt.lstrip().startswith("/"):
+            return raw_prompt
+        return await asyncio.to_thread(thread_sessions.fork_prompt, handle.history, raw_prompt)
+
     pending = str(getattr(session, "pending_handover", "") or "").strip()
     if (
         pending

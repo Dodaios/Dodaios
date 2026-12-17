@@ -1,9 +1,7 @@
 """Portable context handover across coding-agent runners and models.
 
-When a coding thread switches provider or runner mid-conversation (for example,
-moving from Claude Code on Fable 5.2 to Antigravity on Gemini 4 Neon), forks on
-a CLI without headless native fork support, starts a fresh context window, or
-recovers from a lost native CLI session, the target runner starts a brand-new
+When a coding thread switches provider or runner, starts a fresh context
+window, or recovers from a lost native CLI session, the target starts a new
 native conversation. Without a handover packet, that new session has no memory
 of what happened earlier in the thread.
 

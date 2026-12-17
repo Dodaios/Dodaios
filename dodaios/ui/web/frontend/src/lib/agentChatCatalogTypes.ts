@@ -23,7 +23,7 @@ export interface ContextWindowCapability {
 
 export interface ThreadForkCapability {
   supported: boolean;
-  mode: "native" | "replay" | "handover";
+  mode: "replay" | "transcript";
   native: boolean;
   at_turn: boolean;
 }
@@ -89,7 +89,7 @@ export interface AgentChatProvider {
   context_handover?: ContextHandoverCapability;
   /** Context-window telemetry capability for this runner (live/record + optional breakdown). */
   context_window?: ContextWindowCapability;
-  /** Thread forking capability for this runner (native CLI fork, event replay, or context handover). */
+  /** Thread forking capability for this runner (role messages or a quoted transcript). */
   thread_fork?: ThreadForkCapability | null;
   /**
    * The agents' surface only (`surface=society`): whether the API Keys page

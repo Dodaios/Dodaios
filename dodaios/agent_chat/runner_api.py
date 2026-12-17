@@ -606,8 +606,17 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         return
     brain_window, active_model = _api_window_and_model(brain, session)
 
-    await _maybe_emit_api_handover(handle, provider, cwd, user_text)
-    messages = messages_from_events(handle.history, target_provider=provider, target_runner="api")
+    from dodaios.agent_chat import thread_sessions
+
+    history = handle.history
+    messages: list[BrainMessage] = []
+    if thread_sessions.has_fork_history(session):
+        boundary = thread_sessions.fork_boundary(history)
+        messages = thread_sessions.fork_messages(history[:boundary])
+        history = history[boundary:]
+    else:
+        await _maybe_emit_api_handover(handle, provider, cwd, user_text)
+    messages.extend(messages_from_events(history, target_provider=provider, target_runner="api"))
     used_call_ids = _stored_tool_call_ids(handle.history) | history_tool_call_ids(messages)
     messages.append(
         BrainMessage(role="user", content=user_text, images=await _plain_images(handle, brain))
