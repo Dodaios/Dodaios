@@ -18,7 +18,7 @@ def test_percentile_is_nearest_rank():
     assert percentile(values, 0.50) == 50.0
 
 
-def _measured(work_s: float, rounds: int, monkeypatch) -> dict[str, Any]:
+def _measured(work_s: float, rounds: int, monkeypatch, *, min_samples: int = 0) -> dict[str, Any]:
     monkeypatch.setattr(loop_watchdog, "LAG_PROBE_S", 0.01)
 
     async def main() -> dict[str, Any]:
@@ -31,6 +31,13 @@ def _measured(work_s: float, rounds: int, monkeypatch) -> dict[str, Any]:
                 # The loop is held, as by a thread that has the interpreter.
                 time.sleep(work_s)  # noqa: ASYNC251
             await asyncio.sleep(0.01)
+        # A busy CI host wakes the sampler thread late (macOS runners: one
+        # probe per 60-120 ms), so the probe count follows the clock, not the
+        # rounds. Idle on until enough probes landed, for at most ten seconds.
+        for _ in range(1000):
+            if watchdog.lag_snapshot()["samples"] >= min_samples:
+                break
+            await asyncio.sleep(0.01)
         watchdog.stop()
         return watchdog.lag_snapshot()
 
@@ -38,7 +45,7 @@ def _measured(work_s: float, rounds: int, monkeypatch) -> dict[str, Any]:
 
 
 def test_an_idle_loop_answers_quickly(monkeypatch):
-    snapshot = _measured(0, 50, monkeypatch)
+    snapshot = _measured(0, 50, monkeypatch, min_samples=10)
     assert snapshot["samples"] >= 10
     assert snapshot["p95_ms"] < 100
 
