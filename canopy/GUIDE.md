@@ -50,6 +50,8 @@ Pausing or changing simulation speed affects the world clock and motion. The und
 
 In Redwood Grove, open the camera menu and select **Ride the ferry** to follow the two hulls into the inlet. The launch slows down at the landing, rests for eight seconds and accelerates away. A moving surface grid simulates the wake and foam around the boat. Six points on the hulls sample the same swells as the water material. The boat follows a fixed navigation route.
 
+The [HORIZON 01 design notes](Docs/Horizon-01.md) include the river illustration and four-view blueprint for the catamaran.
+
 Select **Follow the neighborhood couriers** to watch the town's parcel relay. The 38 residents walk the two promenades, turn towards an approaching partner, pass a parcel and continue on foot. Their routes and parcels are simulated independently of coding sessions. The space bar pauses the ferry, water and couriers together.
 
 The districts share an operational floor plan so a live seat stays in a consistent place. Each has a separate environment and camera route. C++ assembles them from Blender geometry on the Unreal entry map. The game does not require the editor.
