@@ -74,7 +74,7 @@ static void Bank()
         if ((I / Wake::Size + W.Bottom) * Wake::Cell >= 4.)
             assert(P.Height == 0.f && P.Air == 0.f);
         else
-            Energy += P.Height * P.Height;
+            Energy += double(P.Height) * P.Height;
     }
     assert(Energy > 0.);
 }
