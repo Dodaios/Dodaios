@@ -28,6 +28,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("which rituals do i have",),
                 "es": ("qué rituales tengo",),  # i18n-allow: input vocab
                 "pt": ("que rituais tenho",),  # i18n-allow: input vocab
+                "it": ("quali rituali ho",),  # i18n-allow: input vocab
+                "fr": ("quels rituels ai-je",),  # i18n-allow: input vocab
+                "ru": ("какие у меня ритуалы",),  # i18n-allow: input vocab
+                "tr": ("hangi ritüellerim var",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -48,6 +52,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("set up a ritual for good morning",),
                 "es": ("crea un ritual para buenos días",),  # i18n-allow: input vocab
                 "pt": ("cria um ritual para bom dia",),  # i18n-allow: input vocab
+                "it": ("crea un rituale per il buongiorno",),  # i18n-allow: input vocab
+                "fr": ("crée un rituel pour le bonjour",),  # i18n-allow: input vocab
+                "ru": ("создай ритуал для доброго утра",),  # i18n-allow: input vocab
+                "tr": ("günaydın için bir ritüel oluştur",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -69,6 +77,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("take the news out of my morning ritual",),
                 "es": ("quita las noticias de mi ritual de la mañana",),  # i18n-allow: input vocab
                 "pt": ("tira as notícias do meu ritual da manhã",),  # i18n-allow: input vocab
+                "it": ("togli le notizie dal mio rituale del mattino",),  # i18n-allow: input vocab
+                "fr": ("enlève les infos de mon rituel du matin",),  # i18n-allow: input vocab
+                "ru": ("убери новости из моего утреннего ритуала",),  # i18n-allow: input vocab
+                "tr": ("sabah ritüelimden haberleri çıkar",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -84,6 +96,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("delete my morning ritual",),
                 "es": ("borra mi ritual de la mañana",),  # i18n-allow: input vocab
                 "pt": ("apaga o meu ritual da manhã",),  # i18n-allow: input vocab
+                "it": ("elimina il mio rituale del mattino",),  # i18n-allow: input vocab
+                "fr": ("supprime mon rituel du matin",),  # i18n-allow: input vocab
+                "ru": ("удали мой утренний ритуал",),  # i18n-allow: input vocab
+                "tr": ("sabah ritüelimi sil",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -103,6 +119,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("start my morning ritual",),
                 "es": ("empieza mi ritual de la mañana",),  # i18n-allow: input vocab
                 "pt": ("começa o meu ritual da manhã",),  # i18n-allow: input vocab
+                "it": ("avvia il mio rituale del mattino",),  # i18n-allow: input vocab
+                "fr": ("démarre mon rituel du matin",),  # i18n-allow: input vocab
+                "ru": ("запусти мой утренний ритуал",),  # i18n-allow: input vocab
+                "tr": ("sabah ritüelimi başlat",),  # i18n-allow: input vocab
             },
         ),
     )

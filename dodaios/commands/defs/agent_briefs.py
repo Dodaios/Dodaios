@@ -35,6 +35,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("how do you brief my agents",),
                 "es": ("cómo instruyes a mis agentes",),  # i18n-allow: input vocab
                 "pt": ("como instruis os meus agentes",),  # i18n-allow: input vocab
+                "it": ("come istruisci i miei agenti",),  # i18n-allow: input vocab
+                "fr": ("comment briefs-tu mes agents",),  # i18n-allow: input vocab
+                "ru": ("как ты инструктируешь моих агентов",),  # i18n-allow: input vocab
+                "tr": ("ajanlarıma nasıl brif veriyorsun",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -68,6 +72,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("let agents merge on their own", "i want to approve every pr myself"),
                 "es": ("deja que los agentes hagan merge solos",),  # i18n-allow: input vocab
                 "pt": ("deixa os agentes fazer merge sozinhos",),  # i18n-allow: input vocab
+                "it": ("lascia che gli agenti facciano merge da soli", "voglio approvare ogni pr io stesso"),  # i18n-allow: input vocab
+                "fr": ("laisse les agents merger seuls", "je veux approuver chaque pr moi-même"),  # i18n-allow: input vocab
+                "ru": ("пусть агенты сами мержат", "я хочу сам одобрять каждый pr"),  # i18n-allow: input vocab
+                "tr": ("ajanlar kendi başına birleştirsin", "her pr'ı kendim onaylamak istiyorum"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -97,6 +105,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("forget what that word means",),
                 "es": ("olvida lo que significa esa palabra",),  # i18n-allow: input vocab
                 "pt": ("esquece o que essa palavra significa",),  # i18n-allow: input vocab
+                "it": ("dimentica cosa significa quella parola",),  # i18n-allow: input vocab
+                "fr": ("oublie ce que ce mot signifie",),  # i18n-allow: input vocab
+                "ru": ("забудь, что значит это слово",),  # i18n-allow: input vocab
+                "tr": ("o kelimenin ne anlama geldiğini unut",),  # i18n-allow: input vocab
             },
         ),
     )

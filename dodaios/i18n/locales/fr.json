@@ -1,0 +1,766 @@
+{
+  "google_voice": {
+    "sign_in": "Reconnecte-toi à ton compte Google personnel dans Antigravity, puis réessaie.",
+    "plan_required": "Ce compte n'a pas d'abonnement Google AI personnel éligible.",
+    "quota_exhausted": "Ton quota Gemini inclus est épuisé. Attends son rétablissement.",
+    "unavailable": "Antigravity n'a pas pu ouvrir la voix. Vérifie la disponibilité vocale, le micro et les haut-parleurs dans le client officiel.",
+    "update_cli": "Mets à jour Antigravity CLI vers une version avec voix en direct et réglages de session.",
+    "missing_cli": "Installe Antigravity CLI sur cet ordinateur pour utiliser la voix par abonnement.",
+    "audio_unavailable": "Antigravity a besoin d'un micro et de haut-parleurs sur cet ordinateur.",
+    "local_only": "Ouvre Dodaios sur l'ordinateur équipé du micro et des haut-parleurs.",
+    "busy": "Un autre appel Antigravity est déjà ouvert.",
+    "greeting": "Salut, ici {assistant}. Que puis-je faire pour toi ?"
+  },
+  "brain": {
+    "cli_failure": {
+      "cause": "La commande a échoué : {cause}",
+      "code": "La commande a échoué avec le code de sortie {code}.",
+      "bare": "La commande a échoué."
+    },
+    "nothing_found": "Je n'ai rien trouvé là-dessus.",
+    "navigation_ack": "J'ouvre {label}.",
+    "evidence_unfulfilled": "Je n'ai pas pu le récupérer pour l'instant — l'appel d'outil n'a pas abouti. Dis-le-moi et je réessaie.",
+    "evidence_domain_labels": {
+      "calendar": "ton calendrier",
+      "email": "ta boîte de réception",
+      "tasks": "tes tâches",
+      "repos": "tes dépôts",
+      "deployments": "tes déploiements",
+      "cloud": "ta facturation cloud",
+      "activity": "ton historique d'activité"
+    },
+    "evidence_unfulfilled_domain": "Je n'ai pas pu récupérer {label} pour l'instant — l'accès n'a pas abouti. Dis-le-moi et je réessaie.",
+    "action_unfulfilled": {
+      "society_propose_change": "La routine n'a pas été créée. L'action d'enregistrement ne s'est pas exécutée.",
+      "society-create-routine": "La routine n'a pas été créée. L'action d'enregistrement ne s'est pas exécutée.",
+      "contact-upsert": "Je n'ai pas encore vraiment enregistré ce contact — redonne-moi les détails et je l'ajoute.",
+      "wiki-ingest": "Je ne l'ai pas encore vraiment noté dans ton wiki — répète-le et je l'écris.",
+      "run_shell": "Je ne l'ai pas encore vraiment fait — la commande n'a jamais tourné. Répète-la et je la fais tout de suite."
+    },
+    "lang_switch_confirm_session": "Pour cette session, je répondrai en anglais — l'enregistrement permanent n'a pas fonctionné.",
+    "subagent_switch_confirm": "C'est fait — ton sous-agent tournera sur {p} dès ta prochaine mission.",
+    "subagent_switch_fail": {
+      "missing_credential": "{p} n'est pas connecté — configure-le d'abord, puis je bascule.",
+      "other": "Je n'ai pas pu basculer le sous-agent sur {p}."
+    },
+    "provider_switch_confirm": "C'est fait — ton cerveau principal tourne maintenant sur {p}.",
+    "provider_switch_fail": {
+      "missing_credential": "{p} n'est pas configuré — ajoute d'abord sa clé, puis je bascule.",
+      "subagent_only": "{p} ne fonctionne qu'en sous-agent, pas comme cerveau principal.",
+      "other": "Je n'ai pas pu basculer le cerveau principal sur {p}."
+    },
+    "cancel_confirm": "C'est fait — j'ai arrêté {n} tâche(s) en cours.",
+    "cancel_none": "Rien ne tournait à arrêter.",
+    "depth_confirm": {
+      "deep": "Compris — je réfléchirai plus profondément désormais.",
+      "fast": "Compris — je réfléchirai plus vite désormais."
+    },
+    "provider_down": [
+      "Désolé, je n'arrive pas à joindre mon modèle de langage pour l'instant. Un instant, s'il te plaît.",
+      "Je crains que mon modèle de langage ne soit indisponible pour le moment. Je réessaie bientôt.",
+      "Je ne peux pas répondre pour l'instant — ma connexion au modèle échoue. Donne-moi une seconde."
+    ],
+    "provider_down_cause": {
+      "missing_key": "Désolé — aucune clé API n'est définie pour mon modèle de langage pour l'instant. Ouvre les clés API dans la barre latérale et ajoute-en une, et je peux continuer tout de suite.",
+      "bad_key": "Désolé — ma clé API enregistrée est rejetée ; elle semble invalide ou expirée. Remplace-la sous Clés API dans la barre latérale.",
+      "account_blocked": "Désolé — le compte de mon modèle de langage bloque en ce moment, très probablement le crédit est épuisé ou une limite a été atteinte. Jette un œil au compte du fournisseur.",
+      "rate_limit": "Désolé — mon fournisseur me bride pour trop de requêtes. Attends un instant et redemande-moi.",
+      "invalid_model": "Désolé — le modèle configuré n'est pas accepté par le fournisseur. Vérifie la sélection du modèle dans les réglages.",
+      "context_overflow": "Désolé — cette requête est trop grande pour le modèle configuré ; sa fenêtre de contexte est trop petite. Choisis un modèle à plus grande fenêtre ou démarre une nouvelle conversation.",
+      "local_context": "Désolé — ton modèle local tourne avec une fenêtre de contexte trop petite pour cette requête. Augmente la longueur de contexte sur ton serveur de modèles local et recharge le modèle ; pour les modèles sous Modèles locaux, utilise Tune. Le journal indique la taille requise.",
+      "unreachable": "Désolé — je n'arrive pas à joindre mon fournisseur pour l'instant, probablement un problème réseau ou fournisseur. Réessaie dans un moment.",
+      "vision_unsupported": "Désolé — aucun des assistants connectés ne peut inspecter d'images pour l'instant. La clé est là ; la vision non. Choisis un fournisseur compatible vision sous Clés API."
+    },
+    "mid_answer_error": "J'ai exécuté les étapes, mais quelque chose s'est mal passé pendant la composition de la réponse. Redemande-moi dans un moment.",
+    "action_failed": "J'ai reconnu l'action mais je n'ai pas pu l'exécuter.",
+    "lang_switch_confirm": "C'est fait — je répondrai en anglais désormais.",
+    "lang_switch_confirm_auto": "C'est fait — je suivrai désormais la langue que tu utilises.",
+    "ack": {
+      "final_markers": "C'est fait.",
+      "generic_ack": [
+        "D'accord, un instant.",
+        "Juste une seconde.",
+        "J'y suis, donne-moi un moment.",
+        "Une seconde, je m'en occupe.",
+        "Bon, attends."
+      ],
+      "shell_ack": [
+        "Un instant, je vérifie.",
+        "Laisse-moi jeter un coup d'œil rapide.",
+        "Je regarde ça maintenant.",
+        "Donne-moi une seconde pour regarder.",
+        "Je jette un œil rapide."
+      ],
+      "cli_service_ack": [
+        "Je jette un œil rapide à {service}.",
+        "Un instant, je vérifie {service}.",
+        "Laisse-moi le prendre depuis {service}.",
+        "Je vérifie {service} maintenant.",
+        "Je regarde vite dans {service}."
+      ],
+      "harness_ack": [
+        "Compris, j'y suis.",
+        "Bon, je m'en charge.",
+        "Compris, je travaille dessus.",
+        "D'accord, je m'y mets.",
+        "Bien sûr, donne-moi un moment."
+      ],
+      "search_topic_ack": [
+        "D'accord, je cherche {topic}.",
+        "Je cherche {topic} rapidement.",
+        "Un instant, je creuse {topic}.",
+        "Voyons ce que je trouve sur {topic}."
+      ],
+      "search_generic_ack": [
+        "D'accord, je fais des recherches.",
+        "Laisse-moi dénicher ça.",
+        "Un instant, je regarde autour.",
+        "Donne-moi un moment pour rassembler les faits."
+      ],
+      "multi_spawn_ack": [
+        "D'accord, j'exécute {n} tâches en parallèle.",
+        "Je prends ces {n} chantiers en même temps.",
+        "{n} choses en parallèle — j'y suis."
+      ],
+      "open_app_ack": [
+        "D'accord, j'ouvre {app}.",
+        "Une seconde, je lance {app}.",
+        "Je démarre {app}."
+      ],
+      "run_skill_ack": [
+        "D'accord, je lance {skill}.",
+        "Un instant, je démarre {skill}.",
+        "Je lance {skill} maintenant."
+      ],
+      "gmail_read_ack": [
+        "D'accord, je vérifie ta messagerie.",
+        "Un instant, j'ouvre ta boîte.",
+        "Je jette un œil rapide à tes e-mails.",
+        "Je jette un œil dans ta boîte."
+      ],
+      "calendar_ack": [
+        "D'accord, je vérifie ton calendrier.",
+        "Un instant, je regarde ton emploi du temps.",
+        "Laisse-moi vérifier tes rendez-vous.",
+        "Coup d'œil rapide à ton calendrier."
+      ],
+      "remember_ack": [
+        "D'accord, je le note.",
+        "Compris, je m'en souviendrai.",
+        "Je l'écris."
+      ],
+      "verify_ack": [
+        "D'accord, je vérifie.",
+        "Un instant, je teste ça.",
+        "Laisse-moi vérifier."
+      ],
+      "server_ack": [
+        "D'accord, je démarre le serveur.",
+        "Un instant, je mets le serveur en route.",
+        "Je fais monter le serveur."
+      ],
+      "set_config_ack": [
+        "D'accord, je mets à jour.",
+        "Un instant, je change ça.",
+        "J'ajuste maintenant."
+      ]
+    },
+    "action_honesty": {
+      "action_not_started_phrases": "Je n'ai pas démarré d'action pour ça, donc je n'ai pas encore de résultat. Redemande-moi."
+    },
+    "local_action_gate": {
+      "unsupported_response": "Je ne peux pas encore faire ça. Je n'ai pas d'outil enregistré pour. Dis-moi quel MCP ou quelle intégration devrait s'en charger et je peux apprendre."
+    },
+    "unsupported_intent": "Je ne peux pas encore faire ça. Je n'ai pas d'outil enregistré pour. Dis-moi quel MCP ou quelle intégration devrait s'en charger et je peux apprendre.",
+    "lang_switch_confirm_auto_session": "Pour cette session, je suivrai automatiquement ta langue — l'enregistrement permanent n'a pas fonctionné.",
+    "lang_switch_confirm_named": "C'est fait — je répondrai en {language} désormais.",
+    "lang_switch_confirm_named_session": "Pour cette session, je répondrai en {language} — l'enregistrement permanent n'a pas fonctionné."
+  },
+  "tool_loop": {
+    "anti_silence": "Je ne peux pas faire ça pour l'instant — il me manque le bon outil.",
+    "meta_debug_ack": "Compris. Qu'est-ce qui aurait dû être différent exactement ?"
+  },
+  "output_filter": {
+    "fallback": "Une erreur s'est produite."
+  },
+  "speech": {
+    "brain_unavailable": "Désolé — je n'arrive à joindre aucun de mes modèles de langage pour l'instant. Vérifie que tes fournisseurs ont encore du crédit.",
+    "stt_unavailable": "Désolé, je n'ai pas bien saisi. Peux-tu répéter ?",
+    "realtime_unavailable": "La voix ne peut pas démarrer pour l'instant : aucun fournisseur vocal temps réel n'est prêt. Vérifie le fournisseur vocal sous Clés API.",
+    "timeout_tool_stall": "Je n'ai pas pu obtenir de réponse à temps. Un outil que j'attendais n'a pas répondu.",
+    "timeout_no_answer": "Je n'ai pas pu le découvrir pour l'instant.",
+    "provider_refused": {
+      "plan": "Ton compte {provider} n'offre pas cette connexion vocale avec son forfait actuel.",
+      "key": "La clé {provider} pour la voix a été rejetée. Vérifie-la dans les réglages Voix.",
+      "credit": "Le crédit pour la voix {provider} est épuisé. Recharge-le auprès du fournisseur et ça remarchera.",
+      "busy": "La voix {provider} est occupée pour l'instant et a refusé l'appel.",
+      "unreachable": "Impossible de joindre la voix {provider}.",
+      "rejected": "{provider} a rejeté les réglages vocaux. Vérifie la voix et le modèle dans les réglages Voix.",
+      "continued_realtime": "Je continue cet appel sur une autre connexion vocale.",
+      "ended": "Cet appel ne peut pas continuer pour l'instant."
+    },
+    "brief": {
+      "today": "Aujourd'hui : {items}.",
+      "item_at": "à {time}, {text}",
+      "more": "et {count} autres.",
+      "open": "Encore ouverts : {items}.",
+      "nothing": "Rien n'est prévu aujourd'hui, pour autant que je sache."
+    },
+    "ritual": {
+      "started": "J'y suis.",
+      "pending": "J'y suis. Le reste arrive."
+    }
+  },
+  "missions": {
+    "announcer": {
+      "failed_prefix": "La mission a échoué.",
+      "reason_label": "Raison",
+      "cancelled": "Mission annulée.",
+      "timed_out": "La mission a expiré."
+    },
+    "readback": {
+      "failure_reason": {
+        "critic_loop_exhausted": "Trois tentatives n'ont pas suffi.",
+        "critic_rejected": "La relecture n'était pas satisfaite.",
+        "task_error": "Le worker s'est interrompu.",
+        "attempts_timed_out": "La limite de temps a été atteinte.",
+        "review_time_budget_exhausted": "Le budget temps de relecture a été atteint ; une sortie partielle est disponible.",
+        "budget_exceeded": "La limite de coût a été atteinte.",
+        "decompose_failed": "Je n'ai pas pu décomposer la tâche.",
+        "crash_recovery": "Une vieille mission a été nettoyée.",
+        "interrupted": "Une mission en cours a été interrompue ; les résultats partiels sont disponibles.",
+        "empty_diff": "Aucun fichier n'a été écrit.",
+        "critic_unavailable": "Le relecteur a planté ; le travail est conservé dans le worktree.",
+        "worktree_setup_failed": "Je n'ai pas pu créer un espace de travail.",
+        "checkpoint_missing": "La progression enregistrée manque, donc je ne peux pas continuer.",
+        "git_missing": "{agents} exige git installé et dans le PATH.",
+        "git_not_a_repository": "{agents} exige un checkout git (installe via l'installateur basé sur git, pas un téléchargement ZIP).",
+        "source_checkout_unavailable": "Cette tâche {agent} exige le checkout des sources, indisponible dans cette installation.",
+        "provider_auth": "La connexion au fournisseur IA est invalide ou expirée.",
+        "provider_quota": "Le quota du fournisseur IA est épuisé.",
+        "provider_unreachable": "Le fournisseur IA est actuellement injoignable.",
+        "worker_timeout": "Le worker a atteint sa limite de temps."
+      },
+      "empty_summary": "Tâche terminée.",
+      "unknown_reason": "erreur inconnue",
+      "no_tool_call": "Je n'ai pas pu le faire — aucun appel d'outil n'a été effectué.",
+      "capacity_wait_phrases": {
+        "provider_quota": "La capacité de {provider} est épuisée pour l'instant.",
+        "provider_auth": "La connexion à {provider} a expiré.",
+        "provider_unavailable": "{provider} ne peut pas être utilisé pour l'instant.",
+        "paid_cap_reached": "La limite de coût de cette mission pour {provider} est atteinte.",
+        "paid_daily_cap_reached": "La limite quotidienne d'utilisation automatique de {provider} est atteinte.",
+        "paid_consent_revoked": "L'utilisation automatique de {provider} a été désactivée.",
+        "saved": "La progression jusqu'ici a été enregistrée.",
+        "progress": "{done} étapes sur {total} terminées, {open} ouvertes.",
+        "progress_single": "La tâche elle-même est encore ouverte.",
+        "file": "1 fichier enregistré.",
+        "files": "{files} fichiers enregistrés.",
+        "wait": "La mission attend que la capacité redevienne disponible.",
+        "wait_auth": "La mission attend que tu te reconnectes.",
+        "paid": "Utilisation payante uniquement avec ton approbation explicite dans Nodes."
+      },
+      "provider_fallback_name": "Fournisseur IA",
+      "default_target": "cette action"
+    },
+    "deliverable": {
+      "deliverable_templates": {
+        "one": "C'est fait. J'ai enregistré {name} comme artefact.",
+        "few": "C'est fait. J'ai enregistré {count} fichiers comme artefacts : {joined}.",
+        "many": "C'est fait. J'ai enregistré {count} fichiers comme artefacts."
+      },
+      "mission_completed_phrases": "Mission terminée.",
+      "delivered_templates": {
+        "one": "C'est fait. J'ai enregistré {name} comme artefact.",
+        "few": "C'est fait. J'ai enregistré {count} fichiers comme artefacts : {joined}.",
+        "many": "C'est fait. J'ai enregistré {count} fichiers comme artefacts."
+      }
+    }
+  },
+  "realtime": {
+    "local_output_failure": "Je n'ai pas pu le lire pour l'instant. Le haut-parleur a disparu.",
+    "output_language_failure": "Je n'ai pas pu produire de réponse sûre en anglais pour l'instant.",
+    "handshake_failure": {
+      "timeout": "La connexion vocale n'est pas montée à temps, donc je me suis arrêté.",
+      "unavailable": "Je n'ai pas pu établir la connexion vocale pour l'instant.",
+      "rate_limited": "La connexion vocale est occupée pour l'instant. Réessaie dans un moment.",
+      "no_credits": "Le crédit pour la connexion vocale est épuisé. Recharge-le auprès du fournisseur et ça remarchera.",
+      "not_offered": "Ton compte n'offre pas cette connexion vocale pour l'instant. Vérifie son forfait ou choisis un autre compte.",
+      "dropped": "La connexion vocale a lâché."
+    },
+    "public_fact_uncertainty": "Je n'ai pas pu le vérifier de façon fiable avec une source publique pour l'instant.",
+    "delegate_bridge_texts": [
+      "Je travaille encore dessus.",
+      "Un instant, j'y suis presque.",
+      "Toujours en cours, donne-moi un moment.",
+      "Attends, ça prend un moment."
+    ],
+    "interrupt_ack_texts": [
+      "D'accord, j'ai arrêté.",
+      "Bon, j'annule.",
+      "D'accord, je laisse tomber."
+    ],
+    "local_voice": {
+      "refusals": {
+        "not_set_up": "La voix locale n'est pas encore configurée sur cette machine. Lance sa configuration sur la carte Voix locale dans Réglages.",
+        "loading": "La voix locale charge encore ({percent} %). La carte Voix locale dans Réglages montre sa progression.",
+        "failed": "La voix locale n'a pas pu démarrer. La carte Voix locale dans Réglages indique pourquoi."
+      }
+    }
+  },
+  "self_mod": {
+    "short_error": {
+      "pre_validate": "le pré-contrôle a rejeté la valeur",
+      "reload": "le test de rechargement a rejeté la nouvelle valeur",
+      "rollback": "le rollback lui-même a échoué — une restauration manuelle est nécessaire",
+      "unexpected": "une erreur inattendue pendant la modification du réglage"
+    }
+  },
+  "voice": {
+    "action": {
+      "phrases": {
+        "cu_done": "C'est fait.",
+        "lookup_unspoken": "J'ai l'information mais je n'ai pas pu la lire à voix haute. Veux-tu que je réessaie ?",
+        "lookup_empty": "Je n'ai rien trouvé là-dessus.",
+        "cu_done_detail": "C'est fait. {detail}",
+        "cu_failed": "Ça n'a pas marché à l'écran.",
+        "cu_failed_reason": "Ça n'a pas marché à l'écran : {error}",
+        "cu_crashed": "Quelque chose s'est mal passé pendant que je le faisais à l'écran.",
+        "cu_exit_gave_up": "J'ai essayé à l'écran mais je n'ai pas réussi à le faire.",
+        "cu_exit_no_view": "Je ne voyais pas bien l'écran, donc je me suis arrêté.",
+        "cu_exit_confused": "Je n'ai pas obtenu de réponse valide de contrôle d'écran, donc je me suis arrêté.",
+        "cu_exit_no_provider": "Je n'ai pas de modèle IA capable de voir l'écran pour l'instant. Vérifie les clés API ou ton crédit dans les réglages.",
+        "cu_exit_too_many_steps": "Ça a pris trop d'étapes à l'écran, donc je me suis arrêté.",
+        "cu_exit_action_failed": "Une action à l'écran a échoué, donc je me suis arrêté.",
+        "cu_exit_cancelled": "L'action à l'écran a été annulée.",
+        "cu_exit_needs_elevation": "J'ai attendu la confirmation administrateur, mais elle n'est pas arrivée, donc je me suis arrêté.",
+        "cu_blocked_permission": "J'ai dû m'arrêter. {sentence}",
+        "cu_blocked_restart_hint": "J'ai dû m'arrêter : la permission {permission} ne peut prendre effet qu'après fermeture et réouverture de Dodaios. Rouvre l'app, puis réessaie.",
+        "cu_blocked_unavailable": "J'ai dû m'arrêter : Dodaios ne peut pas demander la permission {permission} dans cette session.",
+        "cu_blocked_waiting": "J'ai dû m'arrêter car macOS demande la permission {permission}. Réponds à la boîte de dialogue, puis réessaie.",
+        "cu_blocked_dialog": "J'ai dû m'arrêter car une boîte de dialogue système macOS est ouverte. Réponds-y toi-même, puis réessaie.",
+        "cu_blocked_restricted": "J'ai dû m'arrêter : une permission nécessaire est restreinte sur ce Mac par un profil ou un contrôle parental. Ça ne peut pas être changé depuis l'app.",
+        "cu_blocked_generic": "J'ai dû m'arrêter car macOS demande une permission pour Dodaios. Autorise-la dans Réglages Système sous Confidentialité et sécurité, puis réessaie.",
+        "cu_timeout": "Ça a pris trop de temps à l'écran (plus de {secs} secondes) et a été annulé.",
+        "open_app_launched": "Lancée : {app}",
+        "open_app_launched_raised": "Lancée et mise au premier plan : {app}",
+        "open_app_not_found": "Application '{app}' introuvable.",
+        "cu_not_wired": "Le contrôle d'écran est désactivé sur cette machine. Active-le dans la config avec computer_use.enabled, puis redémarre-moi une fois.",
+        "cu_dispatch_ack": "J'y suis. Je m'en occupe à l'écran et je te tiens au courant.",
+        "cu_awaiting_elevation": "Il faut des droits administrateur. Confirme l'invite de sécurité une fois, puis je continue.",
+        "cu_awaiting_human": "Cette étape a besoin de toi, connecte-toi ou termine la vérification, puis je continue.",
+        "cost_cooldown": "Pause de coût active, le budget quotidien est épuisé. Les nouvelles requêtes reprendront à la fin de la pause.",
+        "task_budget": "Le budget de tâches pour cette conversation est dépassé.",
+        "daily_budget": "Le budget quotidien est dépassé.",
+        "tool_failed": "{tool} a échoué.",
+        "action_failed_generic": "Ça n'a pas marché pour l'instant.",
+        "stale_repeat_clarify": "Je viens de répondre à ça. Que veux-tu savoir exactement ?",
+        "action_failed_reason": "Ça n'a pas marché : {reason}",
+        "delegate_no_brain": "Aucun de mes modèles n'a répondu à cette requête.",
+        "delegate_no_result": "Je n'ai pas reçu de résultat étayé pour ça.",
+        "delegate_failed_internal": "Quelque chose s'est mal passé en interne, donc je me suis arrêté proprement.",
+        "actions_unavailable": "Je ne peux pas exécuter d'actions pour l'instant, mais on peut continuer à parler.",
+        "actions_not_requested": "Je n'ai rien exécuté pour ça. Dis-moi ce que tu veux que je fasse.",
+        "skill_loaded_not_run": "J'ai chargé les instructions pour ça, mais je ne les ai pas encore exécutées.",
+        "action_timeout": "Ça a pris trop de temps, donc je me suis arrêté.",
+        "spawn_failed_generic": "Je n'ai pas pu démarrer l'auxiliaire en arrière-plan pour l'instant.",
+        "spawn_failed_reason": "Je n'ai pas pu démarrer l'auxiliaire en arrière-plan : {reason}",
+        "spawn_no_runner": "Je ne peux pas démarrer la tâche pour l'instant. Redémarre-moi.",
+        "artifact_building": "Je construis « {title} » en arrière-plan et je te préviendrai quand ce sera prêt.",
+        "artifact_revising": "Je révise « {title} » en arrière-plan et je te préviendrai quand ce sera prêt.",
+        "workflow_trigger_failed": "La routine {name} n'a pas pu démarrer. Je réessaierai au prochain horaire prévu.",
+        "workflow_scheduler_stalled": "Tes routines planifiées ne tournent pas pour l'instant. Je continuerai d'essayer.",
+        "workflow_step_failed": "La routine {name} s'est bloquée à l'étape {step}, donc je l'ai arrêtée.",
+        "workflow_step_failed_reason": "La routine {name} s'est bloquée à l'étape {step}, donc je l'ai arrêtée. La raison : {reason}",
+        "workflow_step_ordinal": "étape {n}",
+        "workflow_unnamed": "sans nom",
+        "wiki_saving": "J'écris ça dans le wiki maintenant.",
+        "wiki_saved": "Enregistré dans le wiki.",
+        "wiki_saved_detail": "Enregistré dans le wiki : {detail}.",
+        "wiki_save_failed": "L'enregistrement dans le wiki n'a pas fonctionné.",
+        "wiki_save_failed_reason": "L'enregistrement dans le wiki n'a pas fonctionné : {reason}",
+        "wiki_nothing_to_save": "Je ne suis pas sûr de quoi écrire dans le wiki. Redis-le avec le contenu.",
+        "ide_prompt_sent": "Envoyé à {terminal}.",
+        "ide_prompt_sent_files": "Envoyé à {terminal}, avec {count} fichiers joints.",
+        "ide_prompt_sent_one_file": "Envoyé à {terminal}, avec {file}.",
+        "ide_terminal_not_running": "{terminal} ne tourne pas pour l'instant ({status}). Je n'ai rien envoyé.",
+        "ide_prompt_sent_many": "Envoyé à {names}.",
+        "ide_prompt_sent_partial": "Envoyé à {names}. Je n'ai pas pu joindre {failed}.",
+        "ide_prompt_sent_nobody": "Je n'ai pas pu joindre {failed}, donc rien ne tourne.",
+        "ide_prompt_typed_not_started": "Sur {names}, le texte est seulement dans la zone de saisie.",
+        "ide_names_pair": "{head} et {last}",
+        "ide_terminals_spawned_one": "{names} est ouvert.",
+        "ide_terminals_spawned": "{count} nouveaux terminaux : {names}.",
+        "ide_terminals_briefing_queued": "Je leur transmettrai la tâche dès que les terminaux seront prêts.",
+        "ide_terminals_closed": "{count} terminaux fermés : {names}.",
+        "ide_terminals_none_to_close": "Il n'y a pas de terminaux ouverts correspondants.",
+        "ide_terminals_spawned_capped": "Seuls {count} ont pu être ouverts : {names}.",
+        "ide_terminals_open_failed": "Je n'ai pas pu ouvrir un terminal.",
+        "ide_terminal_kind_unclear": "J'ai entendu {spoken}. Voulais-tu dire {first} ou {second} ?",
+        "ide_terminal_kind_unclear_one": "J'ai entendu {spoken}. Voulais-tu dire {first} ?",
+        "ide_terminal_kind_unknown": "Il n'y a pas de type de terminal {name}. Disponibles : {available}.",
+        "ide_terminals_opened_workspace": "J'ai ouvert {folder} : {names}.",
+        "ide_terminal_clarify_one": "J'ai entendu {spoken}. Voulais-tu dire {name} ?",
+        "ide_terminal_clarify_many": "J'ai entendu {spoken}. Voulais-tu dire {names} ?",
+        "ide_prompt_already_delivered": "{name} a reçu la tâche à {time}. Je ne l'envoie pas deux fois.",
+        "join_or": " ou ",
+        "join_and": " et ",
+        "ide_terminal_clarify_also": "J'ai aussi entendu {spoken}. Voulais-tu dire {names} ?",
+        "ide_terminal_who_else": "Je n'ai pu placer que {names}. Qui d'autre voulais-tu dire ?",
+        "ide_terminals_nowhere": "Aucun espace de travail n'est ouvert et il n'y en a pas de récent. Choisis un dossier dans l'Agentic IDE."
+      },
+      "permission_cause_templates": "Dodaios n'a pas la permission {name} pour l'instant.",
+      "permission_cause_names": {
+        "microphone": "Microphone",
+        "accessibility": "Accessibilité",
+        "screen_recording": "Enregistrement d'écran",
+        "input_monitoring": "Surveillance des saisies",
+        "automation": "Automatisation",
+        "event_posting": "Accessibilité"
+      }
+    },
+    "tool_confirmation": {
+      "tool_questions": {
+        "gmail": "Veux-tu vraiment que j'envoie l'e-mail ? Dis oui ou non.",
+        "gmail_rest": "Veux-tu vraiment que j'envoie l'e-mail ? Dis oui ou non.",
+        "call-contact": "Veux-tu vraiment que je passe l'appel ? Dis oui ou non."
+      },
+      "generic_question": "Veux-tu vraiment que je fasse ça ? Dis oui ou non.",
+      "impact_questions": {
+        "destructive": "Attention, cette commande supprimerait quelque chose ({commands}). Veux-tu vraiment que je l'exécute ? Dis oui ou non.",
+        "modify": "Cette commande modifierait quelque chose sur l'ordinateur ({commands}). Veux-tu que je l'exécute ? Dis oui ou non.",
+        "read": "Cette commande ne fait que lire des données ({commands}). Veux-tu que je l'exécute ? Dis oui ou non."
+      },
+      "outcome": {
+        "done": "C'est fait.",
+        "vetoed": "D'accord, je laisse tomber.",
+        "timeout": "Aucune réponse entendue, je laisse tomber.",
+        "failed": "Ça n'a pas marché.",
+        "unclear": "Dis juste oui ou non.",
+        "unavailable": "Il faut ton approbation, et personne ici ne peut la donner. Donc je ne l'ai pas fait."
+      }
+    },
+    "echo_confirmation": {
+      "value_words": {
+        "on": "activé",
+        "off": "désactivé",
+        "empty": "vide"
+      },
+      "echo_templates": "Compris — {label} passe de {old} à {new}. Tu confirmes ?",
+      "echo_templates_sensitive": "Compris — {label} à une nouvelle valeur. Tu confirmes ?",
+      "outcome_words": {
+        "new_value": "la nouvelle valeur",
+        "old_value": "la valeur précédente",
+        "validation_failed": "validation échouée",
+        "unknown_error": "erreur inconnue"
+      },
+      "outcome_templates": {
+        "safe_applied": "Compris — {label} vaut maintenant {new}.",
+        "applied": "C'est fait — {label} vaut maintenant {new}.",
+        "applied_restart": "C'est fait — {label} vaut maintenant {new}. Redémarre Dodaios pour que le changement prenne effet.",
+        "validate_failed": "Impossible — {err}. Le réglage reste {old}.",
+        "rollback": "Je n'ai pas pu l'enregistrer, retour à l'état précédent. {err}",
+        "vetoed": "D'accord, je laisse tomber.",
+        "timeout": "Aucune réponse entendue, j'annule. Le réglage reste {old}."
+      }
+    },
+    "parked_results": {
+      "anchor_pools": [
+        "À propos de ta demande précédente – {topic} : {result}",
+        "Retour à {topic} : {result}",
+        "Voici le résultat sur {topic} : {result}"
+      ],
+      "anchor_pools_no_topic": [
+        "À propos de ta demande précédente : {result}",
+        "Retour à ce que tu as demandé avant : {result}"
+      ]
+    },
+    "config_readback": {
+      "phrases": {
+        "applied": "C'est fait — {label} vaut maintenant {value}.",
+        "applied_restart": "C'est fait — {label} vaut maintenant {value}. Redémarre Dodaios une fois pour que ça prenne effet.",
+        "refused": "Je ne le changerai pas à la voix — fais-le délibérément dans Réglages.",
+        "unknown_setting": "Ce n'est pas un réglage que je peux changer.",
+        "invalid_value": "Ça ne marche pas — le réglage reste inchangé.",
+        "rollback": "Je n'ai pas pu l'enregistrer, j'ai restauré l'état précédent."
+      }
+    }
+  },
+  "tools": {
+    "delegate": {
+      "ack": "{name} s'en occupe, je te tiens au courant.",
+      "quiet_ack": "{name} s'en occupe.",
+      "error_ack": "{name} s'en occupe ; je te signalerai tout blocage.",
+      "queued": "La tâche pour {name} est enregistrée ; son démarrage n'est pas encore confirmé.",
+      "no_agent": "Je ne connais pas d'agent nommé {target}.",
+      "ask_agent": "Voulais-tu dire {names} ?",
+      "or": " ou ",
+      "available": "Agents disponibles : {names}.",
+      "no_fit": "Aucun de tes agents ne convient à cette tâche.",
+      "refused": "{name} ne peut pas prendre ça pour l'instant : {reason}.",
+      "not_ready": "Les agents ne sont pas encore prêts.",
+      "status_idle": "{name} n'a rien à faire pour l'instant.",
+      "status_working": "{name} travaille sur : {text}",
+      "status_last": "{name} : dernier {kind}, {text}",
+      "roster": "Tes agents : {names}.",
+      "empty_roster": "Tu n'as pas encore d'agents d'équipe."
+    },
+    "dispatch_review": {
+      "voice_holding_phrases": "Laisse-moi travailler un moment sur cette tâche.",
+      "voice_outcome_templates": {
+        "success": "C'est fait — {summary}",
+        "cap_fired": "Voici mon meilleur résultat, avec une réserve : {top_issue}",
+        "fail": "Ça ne marche pas comme ça — {summary}",
+        "precheck_fail": "La tâche est trop courte ou floue — réessaie avec plus de contexte."
+      },
+      "voice_fallback_fillers": {
+        "success": "terminé",
+        "cap_fired": "quelques remarques mineures restantes",
+        "fail": "un défaut d'architecture"
+      }
+    },
+    "spawn_worker": {
+      "init_failed": "Le worker en arrière-plan n'a pas pu s'initialiser — vérifie le journal.",
+      "not_ready": "Le worker en arrière-plan n'est pas encore prêt — il démarre encore. Attends un moment et réessaie."
+    }
+  },
+  "telephony": {
+    "default_greetings": "Bonjour, comment puis-je aider ?",
+    "named_greetings": "Ici {name}. Comment puis-je aider ?"
+  },
+  "cu": {
+    "indicator": {
+      "esc_hints": "Échap pour annuler"
+    }
+  },
+  "clis": {
+    "cloud": {
+      "no_output": "Le tour cloud s'est terminé sans réponse ni patch.",
+      "unavailable": "Dodaios n'a pas pu lire le dernier tour. Ouvre la tâche cloud pour vérifier son statut et son compte.",
+      "busy": "Le tour cloud précédent tourne encore. Attends qu'il finisse avant d'envoyer un autre message.",
+      "unconfirmed": "Le service cloud n'a pas confirmé la livraison. Vérifie la tâche dans le portail du fournisseur avant de renvoyer le message.",
+      "stopped_waiting": "Dodaios a cessé d'attendre. La tâche peut continuer dans le cloud.",
+      "check_progress": "Le résultat n'est toujours pas disponible. Ouvre la tâche cloud ou actualise son statut.",
+      "failed": "Le tour cloud a échoué."
+    },
+    "capability": {
+      "refusal_hints": {
+        "installed": " {name} est installé mais pas encore connecté — dis-le et on le configure.",
+        "catalog": " Le catalogue CLI a {name} pour ça — je peux le configurer avec toi."
+      }
+    }
+  },
+  "ui": {
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "La tâche planifiée {name} a commencé à échouer.",
+        "recovered": "La tâche planifiée {name} refonctionne."
+      }
+    },
+    "bar": {
+      "mic_mute": "Couper le micro",
+      "mic_unmute": "Rétablir le micro",
+      "talk": "Parler à {assistant}",
+      "hang_up": "Raccrocher",
+      "speaker_mute": "Couper la voix",
+      "speaker_unmute": "Rétablir la voix",
+      "compose": "Nouvelle conversation",
+      "stop_dictation": "Arrêter la dictée",
+      "prompt_pause": "Mettre le mode Prompt en pause",
+      "prompt_resume": "Reprendre le mode Prompt"
+    }
+  },
+  "harness": {
+    "step_progress": "Étape {done} sur {total} terminée."
+  },
+  "self_build": {
+    "code": {
+      "title": "Corriger le problème #{number} dans {repo} : {title}",
+      "case": "Le problème #{number} dans {repo} semble fait pour un agent non supervisé ({signal}). Un agent de codage travaillerait avec ton abonnement pendant ton absence, dans son propre worktree et sa branche, et lancerait les tests ({tests}). Le résultat est une pull request qui ferme le problème, brouillon sauf si tu autorises ce dépôt à atterrir seul. {url}"
+    }
+  },
+  "notify": {
+    "reminder_title": "Rappel",
+    "trigger_ask": "Un événement {source} correspond à ta règle \"{policy}\" : {summary}. Veux-tu que je m'en occupe ?",
+    "an_agent": "Un agent",
+    "needs_you_title": "{agent} a besoin de toi",
+    "needs_you_body": "Ouvre la conversation pour répondre.",
+    "approval_title": "{agent} attend ton approbation",
+    "approval_body": "Autorise ou refuse dans l'app.",
+    "finished_title": "{agent} a terminé",
+    "finished_body": "Le résultat est dans sa conversation.",
+    "telegram_approval": "{agent} demande à exécuter {tool} : {summary}",
+    "telegram_allow": "Autoriser",
+    "telegram_deny": "Refuser",
+    "telegram_allowed": "Autorisé depuis Telegram.",
+    "telegram_denied": "Refusé depuis Telegram.",
+    "slack_allowed": "Autorisé depuis Slack.",
+    "slack_denied": "Refusé depuis Slack.",
+    "telegram_settled": "Décidé dans l'app.",
+    "telegram_expired": "Cette demande n'est plus ouverte.",
+    "telegram_coding_agent": "Agent de codage \"{title}\"",
+    "telegram_wants_command": "{agent} veut exécuter une commande.",
+    "telegram_wants_edit": "{agent} veut modifier un fichier.",
+    "telegram_wants_create": "{agent} veut créer un fichier.",
+    "telegram_wants_delete": "{agent} veut supprimer un fichier.",
+    "telegram_wants_plan": "{agent} veut démarrer sur son plan.",
+    "telegram_wants_tool": "{agent} veut utiliser {tool}.",
+    "telegram_why": "Pourquoi : {why}",
+    "telegram_folder": "Dossier : {folder}",
+    "telegram_file": "Fichier : {path}",
+    "telegram_lines": "{added} lignes ajoutées, {removed} retirées",
+    "telegram_more_lines": "… {count} lignes de plus dans l'app",
+    "telegram_cut": "… (raccourci, le texte complet est dans l'app)",
+    "telegram_irreversible": "Ceci ne peut pas être annulé.",
+    "telegram_settled_allowed": "Autorisé dans l'app.",
+    "telegram_settled_denied": "Refusé dans l'app.",
+    "call_ring_title": "{agent} appelle pour une décision urgente",
+    "call_opening_approval": "{agent} a besoin d'une décision de ta part : {summary}. Dis oui pour autoriser, non pour refuser, ou plus tard pour laisser ouvert.",
+    "call_opening_question": "{agent} a une question qui ne peut pas attendre : {summary}. La réponse recommandée est {answer}. Dis oui pour la prendre, ou plus tard pour laisser ouvert.",
+    "call_opening_notice": "{agent} a besoin de toi pour quelque chose d'urgent : {summary}. Ouvre l'app pour répondre.",
+    "call_reprompt": "Désolé, je n'ai pas compris. Oui, non, ou plus tard ?",
+    "call_done_allowed": "C'est fait, c'est autorisé. Au revoir.",
+    "call_done_denied": "C'est fait, c'est refusé. Au revoir.",
+    "call_done_answered": "C'est fait, j'ai pris la réponse recommandée. Au revoir.",
+    "call_done_open": "D'accord, ça reste ouvert pour toi dans l'app. Au revoir.",
+    "call_done_gone": "Cette décision n'est plus ouverte. Au revoir.",
+    "test_title": "Les notifications sont activées",
+    "test_body": "C'est ainsi que Dodaios te joint quand l'app est en arrière-plan.",
+    "voice": {
+      "busy": "un créneau bloqué",
+      "reminder": "Petit rappel : {title}.",
+      "all_day": "Aujourd'hui, c'est {title}.",
+      "appointment_range": "{title} commence à {start} et dure jusqu'à {end}.",
+      "appointment_at": "{title} commence à {start}.",
+      "appointment": "{title} est prévu maintenant.",
+      "tidy": "J'ai rangé ma mémoire de toi : {changes}. Tu peux la consulter sous Mémoire.",
+      "tidy_plain": "J'ai rangé ma mémoire de toi. Tu peux la consulter sous Mémoire.",
+      "tidy_merged": "{n} doublons fusionnés",
+      "tidy_resolved": "{n} contradictions réglées",
+      "tidy_retired": "{n} entrées obsolètes retirées",
+      "tidy_reworded": "{n} leçons reformulées plus clairement",
+      "and": " et ",
+      "tidy_merged_one": "un doublon fusionné",
+      "tidy_resolved_one": "une contradiction réglée",
+      "tidy_retired_one": "une entrée obsolète retirée",
+      "tidy_reworded_one": "une leçon reformulée plus clairement",
+      "retired": "J'ai archivé les agents nommés que tu avais créés avant : {names}. Rien n'est supprimé. Dodaios travaille maintenant avec un seul assistant, et je peux reprendre ce qu'ils faisaient pour toi.",
+      "retired_routines": "J'ai archivé les agents nommés que tu avais créés avant : {names}. Leurs {n} routine(s) sont désactivées et ne tournent plus ; rien n'est supprimé. Dodaios travaille maintenant avec un seul assistant, alors dis-moi lequel je dois reprendre."
+    },
+    "telegram_connected": "Telegram est connecté. Envoie-moi un message ici pour parler à Dodaios, ou utilise /tokens pour vérifier les quotas des fournisseurs.",
+    "telegram_question_header": "❓ {agent} a une question :",
+    "telegram_question_header_multi": "❓ {agent} ({step}/{total}) :",
+    "telegram_question_why": "Pourquoi recommandé : {reason}",
+    "telegram_question_confirm": "✅ Confirmer la sélection",
+    "telegram_question_skip": "⏭ Passer (utiliser la recommandation)",
+    "telegram_question_reply_hint": "Astuce : réponds à ce message en texte ou vocal pour une réponse personnalisée.",
+    "telegram_question_pick_one": "Choisis d'abord au moins une option.",
+    "telegram_question_skipped_val": "passé",
+    "telegram_question_saved": "Réponse enregistrée.",
+    "telegram_question_answered": "✅ {agent} — répondu : {answer}",
+    "telegram_question_settled_app": "💬 {agent} — question répondue dans l'app.",
+    "telegram_limit_header": "⚠️ {agent} a atteint la limite d'utilisation sur {provider} ({model}). De retour vers {when}.",
+    "telegram_limit_soon": "bientôt",
+    "telegram_limit_retry": "🔁 Nouvelle tentative auto toutes les 30 s",
+    "telegram_limit_wait": "⏳ Attendre le rétablissement",
+    "telegram_limit_wait_when": "⏳ Attendre le rétablissement (~{when})",
+    "telegram_limit_other_account": "🔄 Autre compte : {label}{pct}",
+    "telegram_limit_stop": "❌ Arrêter (ne pas reprendre)",
+    "telegram_limit_metered": "API à l'usage",
+    "telegram_limit_metered_rate": "À l'usage (${inp}/${out} pour 1M)",
+    "telegram_limit_wk": "sem.",
+    "telegram_limit_not_reported": "usage non signalé",
+    "telegram_limit_unknown": "usage indisponible",
+    "telegram_limit_cached": "en cache",
+    "telegram_limit_step2_header": "🔀 {provider}{account}",
+    "telegram_limit_pick_model": "Choisis un modèle pour continuer :",
+    "telegram_limit_back": "⬅ Retour aux fournisseurs",
+    "telegram_limit_preview_failed": "Indisponible pour l'instant ({reason}).",
+    "telegram_limit_settled_wait": "⏳ {agent} — en attente du rétablissement des jetons.",
+    "telegram_limit_settled_stop": "❌ {agent} — arrêté (ne reprendra pas automatiquement).",
+    "telegram_limit_settled_retry": "🔁 {agent} — nouvelle tentative auto toutes les 30 s.",
+    "telegram_limit_settled_switch": "✅ Basculé sur {provider} ({model}). Reprise…",
+    "telegram_quota_back_live": "✅ {company}{account} : les jetons sont de retour ! Disponibles : {available}.",
+    "telegram_quota_back_estimated": "🔓 {company}{account} : la fenêtre de limite estimée est terminée — prêt à réessayer.",
+    "telegram_tokens_title": "📊 Quota de jetons par entreprise :",
+    "telegram_tokens_cooldown": "limite active jusqu'à ~{when}",
+    "telegram_tokens_empty": "Aucune donnée d'utilisation de fournisseur connecté trouvée."
+  },
+  "folio": {
+    "blocked": {
+      "not_git": "Ce dossier n'est pas un dépôt git, donc il n'y a rien à mettre en branche.",
+      "no_commit": "Ce dépôt n'a pas encore de commit."
+    },
+    "scout": {
+      "issue_why": "Le problème #{number} est ouvert, personne n'y travaille, et il convient à un travail non supervisé ({signal}).",
+      "untested_title": "Ajouter des tests pour {path}",
+      "untested_why": "Aucun test ne nomme {path}, et tu l'as modifié {changes} fois ces 30 derniers jours.",
+      "setup_title": "Configurer une commande de test",
+      "setup_why": "Ce projet n'a pas de commande de test. Sans elle, rien ici ne peut être vérifié, donc ça vient en premier.",
+      "todo_title": "Traiter les {count} notes ouvertes dans {path}",
+      "todo_why": "{path} contient {count} notes TODO ou FIXME, plus que tout autre fichier ici.",
+      "person_why": "Ta propre idée."
+    },
+    "journal": {
+      "worktree": "Worktree propre créé sur la branche {branch}.",
+      "coding": "{agent} a démarré la tâche.",
+      "answer_question": "L'agent a posé une question. Répondu : décide toi-même et continue.",
+      "answer_plan": "L'agent s'est arrêté à un plan. Répondu : construis tout.",
+      "nudge": "L'agent s'est arrêté tôt ; renvoyé au travail. Raison : {reason}",
+      "judge_failed": "Les vérifications ont échoué ; renvoyé à l'agent. {detail}",
+      "judge_passed": "Les vérifications ont réussi ({count} fichiers modifiés).",
+      "critic_object": "La relecture indépendante a soulevé {count} points ; renvoyé à l'agent.",
+      "critic_pass": "La relecture indépendante n'a rien trouvé à redire.",
+      "critic_none": "Aucune relecture indépendante n'a tourné : aucun modèle n'était libre.",
+      "local_review": "Le changement attend sur la branche locale {branch} pour ta relecture.",
+      "pull_opened": "Pull request #{number} ouverte.",
+      "pull_adopted": "L'agent a ouvert lui-même la pull request #{number} ; prise en charge.",
+      "pull_held": "Pull request gardée en brouillon avec auto-merge coupé, pour que rien ne fusionne sans être vu.",
+      "ci_failed": "Les vérifications sur la pull request ont échoué ({checks}) ; renvoyé à l'agent.",
+      "merge_refused": "Non fusionné : {reason}",
+      "merged": "Fusionné tel quel.",
+      "merged_corrected": "Fusionné après ta modification.",
+      "closed": "Fermé sans fusion.",
+      "approved": "Tu l'as approuvée.",
+      "rejected": "Tu l'as refusée. La branche a disparu.",
+      "changes_asked": "Tu as demandé des modifications ; envoyées à l'agent.",
+      "failed": "L'exécution a échoué : {reason}",
+      "held": "L'exécution a été remise : {reason}",
+      "declined": "L'agent n'a rien changé et a dit pourquoi : {reason}",
+      "declined_silent": "L'agent n'a rien changé et n'a pas donné de raison."
+    },
+    "choice": {
+      "sealed": "Démarré parce que tu l'as approuvé.",
+      "only": "Choisi parce que c'est la seule proposition qui peut démarrer seule pour l'instant.",
+      "new": "Choisi parce qu'aucune exécution de ce type de travail n'est encore terminée ici.",
+      "fewest": "Choisi parce que Folio en sait le moins sur ce type de travail ici. Exécutions terminées jusqu'ici : {n}.",
+      "uncertain": "Choisi parce que l'issue de ce type de travail est la moins certaine ici : {clean} exécutions sur {n} fusionnées sans modification.",
+      "unmastered": "Choisi parce que tout autre type de travail pouvant démarrer est maîtrisé ici. Exécutions terminées jusqu'ici : {n}.",
+      "mastered": "Choisi bien que ce type de travail soit maîtrisé ici ({clean} des {n} dernières exécutions fusionnées sans modification) : rien d'autre ne peut démarrer seul.",
+      "order": "Choisi dans l'ordre habituel : chaque type de travail pouvant démarrer est connu de la même façon ici. Exécutions terminées pour chacun : {n}."
+    },
+    "status": {
+      "paused": "En pause : rien de nouveau ne démarre.",
+      "holding": "En attente après une limite d'utilisation, ou parce qu'aucun agent de codage n'était libre. La prochaine tentative arrive sous une demi-heure.",
+      "idle": "Rien n'attend de démarrer."
+    },
+    "note": {
+      "refused": "Pas encore fusionné. La raison est écrite dans le journal de cette exécution.",
+      "waits_for_checks": "Approuvé. Il fusionne dès que ses vérifications passent."
+    }
+  },
+  "limit_resume": {
+    "question": "La limite d'utilisation de {provider} {model} est épuisée{when}. Attendre son retour et continuer automatiquement ?",
+    "resets_suffix": " — elle se rétablit vers {when}",
+    "option_wait": "Oui, reprendre automatiquement",
+    "option_wait_desc": "La conversation continue toute seule{when}",
+    "option_never": "Non, rester arrêté",
+    "option_never_desc": "Rien ne tourne tant que tu n'écris pas à nouveau",
+    "option_retry": "Réessayer automatiquement toutes les 30 s",
+    "option_retry_desc": "Renvoie la continuation jusqu'à ce que ça passe ; la carte montre chaque tentative",
+    "option_switch_included": "Inclus dans ton forfait · un autre fournisseur",
+    "option_switch_metered": "Facturation à l'usage · un autre fournisseur",
+    "fired": "Limite d'utilisation rétablie — la conversation a repris automatiquement sur {provider} {model}.",
+    "expired": "Impossible de reprendre automatiquement : {provider} {model} est encore limité ou indisponible."
+  }
+}

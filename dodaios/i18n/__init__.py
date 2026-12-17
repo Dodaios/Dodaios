@@ -9,6 +9,7 @@ from dodaios.i18n.locales import (
     is_supported_locale,
     language_name,
     phrase_locale,
+    phrase_locale_in,
 )
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "is_supported_locale",
     "language_name",
     "phrase_locale",
+    "phrase_locale_in",
     "pick",
     "t",
     "table",

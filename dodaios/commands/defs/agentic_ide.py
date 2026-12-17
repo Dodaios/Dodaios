@@ -41,6 +41,10 @@ def _part1() -> tuple[AppCommand, ...]:
                 "en": ("what is running in the agentic ide",),
                 "es": ("qué se está ejecutando en el ide agéntico",),  # i18n-allow: input vocab
                 "pt": ("o que está a correr no ide agêntico",),  # i18n-allow: input vocab
+                "it": ("cosa sta girando nell'agentic ide",),  # i18n-allow: input vocab
+                "fr": ("qu'est-ce qui tourne dans l'agentic ide",),  # i18n-allow: input vocab
+                "ru": ("что запущено в agentic ide",),  # i18n-allow: input vocab
+                "tr": ("agentic ide'de ne çalışıyor",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -81,6 +85,10 @@ def _part1() -> tuple[AppCommand, ...]:
                 "en": ("what is mika doing",),
                 "es": ("qué está haciendo mika",),  # i18n-allow: input vocab
                 "pt": ("o que está a mika a fazer",),  # i18n-allow: input vocab
+                "it": ("cosa sta facendo mika",),  # i18n-allow: input vocab
+                "fr": ("que fait mika",),  # i18n-allow: input vocab
+                "ru": ("что делает mika",),  # i18n-allow: input vocab
+                "tr": ("mika ne yapıyor",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -154,6 +162,10 @@ def _part1() -> tuple[AppCommand, ...]:
                 "en": ("tell mika to run the tests",),
                 "es": ("dile a mika que ejecute las pruebas",),  # i18n-allow: input vocab
                 "pt": ("diz à mika para correr os testes",),  # i18n-allow: input vocab
+                "it": ("di' a mika di eseguire i test",),  # i18n-allow: input vocab
+                "fr": ("dis à mika de lancer les tests",),  # i18n-allow: input vocab
+                "ru": ("скажи mika запустить тесты",),  # i18n-allow: input vocab
+                "tr": ("mika'ya testleri çalıştırmasını söyle",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -257,6 +269,10 @@ def _part1() -> tuple[AppCommand, ...]:
                 "pt": (  # i18n-allow: input vocab
                     "abre um terminal e põe-no a corrigir os testes",  # i18n-allow: input vocab
                 ),
+                "it": ("apri un terminale e fallo correggere i test",),  # i18n-allow: input vocab
+                "fr": ("ouvre un terminal et fais-lui corriger les tests",),  # i18n-allow: input vocab
+                "ru": ("открой терминал и пусть он починит тесты",),  # i18n-allow: input vocab
+                "tr": ("bir terminal aç ve testleri düzeltmesini sağla",),  # i18n-allow: input vocab
             },
         ),
     )
@@ -303,6 +319,10 @@ def _part2() -> tuple[AppCommand, ...]:
                 "en": ("spawn five new claude code terminals",),
                 "es": ("abre dos terminales de codex",),  # i18n-allow: input vocab
                 "pt": ("abre dois terminais de codex",),  # i18n-allow: input vocab
+                "it": ("crea cinque nuovi terminali claude code",),  # i18n-allow: input vocab
+                "fr": ("lance cinq nouveaux terminaux claude code",),  # i18n-allow: input vocab
+                "ru": ("создай пять новых терминалов claude code",),  # i18n-allow: input vocab
+                "tr": ("beş yeni claude code terminali aç",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -336,6 +356,10 @@ def _part2() -> tuple[AppCommand, ...]:
                 "en": ("rename t1 to frontend",),
                 "es": ("renombra t1 a frontend",),  # i18n-allow: input vocab
                 "pt": ("muda o nome do t1 para frontend",),  # i18n-allow: input vocab
+                "it": ("rinomina t1 in frontend",),  # i18n-allow: input vocab
+                "fr": ("renomme t1 en frontend",),  # i18n-allow: input vocab
+                "ru": ("переименуй t1 в frontend",),  # i18n-allow: input vocab
+                "tr": ("t1'i frontend yap",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -374,6 +398,10 @@ def _part2() -> tuple[AppCommand, ...]:
                 "en": ("swap mika and nova",),
                 "es": ("intercambia mika y nova",),  # i18n-allow: input vocab
                 "pt": ("troca a mika e a nova",),  # i18n-allow: input vocab
+                "it": ("scambia mika e nova",),  # i18n-allow: input vocab
+                "fr": ("inverse mika et nova",),  # i18n-allow: input vocab
+                "ru": ("поменяй mika и nova местами",),  # i18n-allow: input vocab
+                "tr": ("mika ile nova'yı değiştir",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -405,6 +433,10 @@ def _part2() -> tuple[AppCommand, ...]:
                 "en": ("close all codex terminals",),
                 "es": ("cierra todas las terminales de codex",),  # i18n-allow: input vocab
                 "pt": ("fecha todos os terminais de codex",),  # i18n-allow: input vocab
+                "it": ("chiudi tutti i terminali codex",),  # i18n-allow: input vocab
+                "fr": ("ferme tous les terminaux codex",),  # i18n-allow: input vocab
+                "ru": ("закрой все терминалы codex",),  # i18n-allow: input vocab
+                "tr": ("tüm codex terminallerini kapat",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -433,6 +465,10 @@ def _part2() -> tuple[AppCommand, ...]:
                 "en": ("switch into coding mode",),
                 "es": ("entra en el modo de programación",),  # i18n-allow: input vocab
                 "pt": ("entra no modo de programação",),  # i18n-allow: input vocab
+                "it": ("passa alla modalità coding",),  # i18n-allow: input vocab
+                "fr": ("passe en mode coding",),  # i18n-allow: input vocab
+                "ru": ("переключись в режим кода",),  # i18n-allow: input vocab
+                "tr": ("kodlama moduna geç",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -453,6 +489,10 @@ def _part2() -> tuple[AppCommand, ...]:
                 "en": ("resume all my coding sessions",),
                 "es": ("restaura mis terminales",),  # i18n-allow: input vocab
                 "pt": ("retoma os meus terminais",),  # i18n-allow: input vocab
+                "it": ("riprendi tutte le mie sessioni di coding",),  # i18n-allow: input vocab
+                "fr": ("reprends toutes mes sessions de coding",),  # i18n-allow: input vocab
+                "ru": ("возобнови все мои сессии кода",),  # i18n-allow: input vocab
+                "tr": ("tüm kodlama oturumlarımı sürdür",),  # i18n-allow: input vocab
             },
         ),
     )

@@ -37,6 +37,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("read the latest transcript",),
                 "es": ("lee la última transcripción",),  # i18n-allow: input vocab
                 "pt": ("lê a última transcrição",),  # i18n-allow: input vocab
+                "it": ("leggi la trascrizione più recente",),  # i18n-allow: input vocab
+                "fr": ("lis la dernière transcription",),  # i18n-allow: input vocab
+                "ru": ("прочитай последнюю расшифровку",),  # i18n-allow: input vocab
+                "tr": ("son transkripti oku",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -59,6 +63,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("list the connected tools mcps and clis",),
                 "es": ("lista las herramientas mcps y clis conectadas",),  # i18n-allow: input vocab
                 "pt": ("lista as ferramentas mcps e clis ligadas",),  # i18n-allow: input vocab
+                "it": ("elenca gli strumenti connessi mcps e clis",),  # i18n-allow: input vocab
+                "fr": ("liste les outils connectés mcps et clis",),  # i18n-allow: input vocab
+                "ru": ("покажи подключённые инструменты mcps и clis",),  # i18n-allow: input vocab
+                "tr": ("bağlı araçları mcps ve clis listele",),  # i18n-allow: input vocab
             },
         ),
     )

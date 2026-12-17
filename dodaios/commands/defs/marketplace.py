@@ -43,6 +43,10 @@ def build() -> tuple[AppCommand, ...]:
                     "o que há no mercado",
                     "que skills posso instalar",
                 ),
+                "it": ("cosa c'è nel marketplace", "quali skill posso installare"),  # i18n-allow: input vocab
+                "fr": ("qu'y a-t-il dans le marketplace", "quelles skills puis-je installer"),  # i18n-allow: input vocab
+                "ru": ("что есть в маркете", "какие скиллы я могу установить"),  # i18n-allow: input vocab
+                "tr": ("marketplace'te ne var", "hangi skill'leri kurabilirim"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -92,6 +96,10 @@ def build() -> tuple[AppCommand, ...]:
                     "instala essa skill",
                     "instala esse plugin do mercado",
                 ),
+                "it": ("installa quella skill", "installa quel plugin dal marketplace"),  # i18n-allow: input vocab
+                "fr": ("installe cette skill", "installe ce plugin du marketplace"),  # i18n-allow: input vocab
+                "ru": ("установи этот скилл", "установи этот плагин из маркета"),  # i18n-allow: input vocab
+                "tr": ("o skill'i kur", "marketplace'ten o plugin'i kur"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -138,6 +146,10 @@ def build() -> tuple[AppCommand, ...]:
                     "remove essa skill do mercado",
                     "desinstala esse plugin do mercado",
                 ),
+                "it": ("rimuovi quella skill del marketplace", "disinstalla quel plugin del marketplace"),  # i18n-allow: input vocab
+                "fr": ("retire cette skill du marketplace", "désinstalle ce plugin du marketplace"),  # i18n-allow: input vocab
+                "ru": ("удали этот скилл из маркета", "удали этот плагин из маркета"),  # i18n-allow: input vocab
+                "tr": ("marketplace skill'ini kaldır", "marketplace plugin'ini kaldır"),  # i18n-allow: input vocab
             },
         ),
     )

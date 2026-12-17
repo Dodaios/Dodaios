@@ -41,6 +41,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("start dictation", "turn on dictation mode"),
                 "es": ("inicia el dictado", "activa el modo dictado"),  # i18n-allow: input vocab
                 "pt": ("começa o ditado", "ativa o modo de ditado"),  # i18n-allow: input vocab
+                "it": ("avvia la dettatura", "attiva la modalità dettatura"),  # i18n-allow: input vocab
+                "fr": ("démarre la dictée", "active le mode dictée"),  # i18n-allow: input vocab
+                "ru": ("запусти диктовку", "включи режим диктовки"),  # i18n-allow: input vocab
+                "tr": ("dikteyi başlat", "dikte modunu aç"),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -55,6 +59,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("stop dictation", "turn off dictation mode"),
                 "es": ("detén el dictado", "desactiva el modo dictado"),  # i18n-allow: input vocab
                 "pt": ("para o ditado", "desativa o modo de ditado"),  # i18n-allow: input vocab
+                "it": ("ferma la dettatura", "disattiva la modalità dettatura"),  # i18n-allow: input vocab
+                "fr": ("arrête la dictée", "désactive le mode dictée"),  # i18n-allow: input vocab
+                "ru": ("останови диктовку", "выключи режим диктовки"),  # i18n-allow: input vocab
+                "tr": ("dikteyi durdur", "dikte modunu kapat"),  # i18n-allow: input vocab
             },
         ),
     )

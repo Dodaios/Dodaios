@@ -66,7 +66,7 @@ def test_catalogs_have_the_same_keys_shapes_and_placeholders(code: str) -> None:
             assert set(_PLACEHOLDER.findall(mine)) == set(_PLACEHOLDER.findall(translated)), key
 
 
-@pytest.mark.parametrize("lang", ["tr", "fr", "", None, "auto", "xx-YY"])
+@pytest.mark.parametrize("lang", ["ja", "ko", "", None, "auto", "xx-YY"])
 def test_a_language_without_translations_reads_english(lang: object) -> None:
     assert phrase_locale(lang) == "en"
     for key in keys():
@@ -134,7 +134,7 @@ def test_no_backend_phrase_falls_back_to_german() -> None:
         ("pt-PT", "pt", "European Portuguese"),
         ("pt_BR", "pt", "European Portuguese"),
         ("es-ES", "es", "Spanish"),
-        ("fr-FR", "en", "French"),
+        ("fr-FR", "fr", "French"),
         ("zh_CN", "en", "Chinese"),
         ("  EN-gb ", "en", "English"),
     ],
@@ -181,3 +181,13 @@ def test_portuguese_catalog_uses_european_portuguese() -> None:
                     bad.append(f"{key}: {marker!r} in {text!r}")
     assert not bad, "\n".join(bad)
 
+
+
+def test_phrase_locale_in_clamps_to_a_modules_own_languages() -> None:
+    from dodaios.i18n.locales import phrase_locale_in
+
+    own = ("de", "en", "es", "pt")
+    assert phrase_locale_in("pt-PT", own) == "pt"
+    assert phrase_locale_in("fr", own) == "en"
+    assert phrase_locale_in("fr", ("en", "fr")) == "fr"
+    assert phrase_locale_in(None, own) == "en"

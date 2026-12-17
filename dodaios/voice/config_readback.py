@@ -40,9 +40,9 @@ _ERROR_KIND_TO_OUTCOME: dict[str, str] = {
 
 
 def _lang(language: str | None) -> str:
-    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
+    from dodaios.i18n.locales import phrase_locale_in  # noqa: PLC0415
 
-    return phrase_locale(language)
+    return phrase_locale_in(language, ("de", "en", "es", "pt"))
 
 
 def _value_for_speech(value: Any, lang: str) -> str:

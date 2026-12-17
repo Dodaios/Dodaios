@@ -265,9 +265,9 @@ _RECENT_DEPTH = 2
 
 
 def _language_key(language: str) -> str:
-    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
+    from dodaios.i18n.locales import phrase_locale_in  # noqa: PLC0415
 
-    return phrase_locale(language)
+    return phrase_locale_in(language, _SUPPORTED_LANGUAGES)
 
 
 def instant_ack_pool(

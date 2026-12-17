@@ -19,6 +19,7 @@ from dodaios.commands.registry import (
     get_registry,
     registry_as_dicts,
 )
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 
 _KEBAB = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 _PLACEHOLDER = re.compile(r"\{([^}]+)\}")
@@ -222,7 +223,7 @@ def test_registry_dicts_are_json_serializable_and_small() -> None:
     assert len(payload.encode("utf-8")) < 100_000
 
 
-@pytest.mark.parametrize("locale", ["de", "en", "es", "pt"])
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_every_command_has_voice_aliases_for_all_supported_locales(locale) -> None:
     """Supported languages are equal — no de/en-only bias."""
     for cmd in get_registry():
@@ -231,7 +232,7 @@ def test_every_command_has_voice_aliases_for_all_supported_locales(locale) -> No
         )
 
 
-@pytest.mark.parametrize("locale", ["de", "en", "es", "pt"])
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
 def test_voice_aliases_are_unique_per_locale(locale) -> None:
     """One spoken phrase must name exactly one command in each locale."""
     owners: dict[str, str] = {}

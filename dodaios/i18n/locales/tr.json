@@ -1,0 +1,766 @@
+{
+  "google_voice": {
+    "sign_in": "Antigravity'de kişisel Google hesabına yeniden giriş yap, sonra tekrar dene.",
+    "plan_required": "Bu hesabın uygun bir kişisel Google AI aboneliği yok.",
+    "quota_exhausted": "Dahil Gemini kotan bitti. Yenilenmesini bekle.",
+    "unavailable": "Antigravity sesli aramayı açamadı. Resmî istemcide ses, mikrofon ve hoparlör kullanılabilirliğini kontrol et.",
+    "update_cli": "Antigravity CLI'yi canlı ses ve oturum ayarlarına sahip bir sürüme güncelle.",
+    "missing_cli": "Abonelikli sesi kullanmak için bu bilgisayara Antigravity CLI kur.",
+    "audio_unavailable": "Antigravity'nin bu bilgisayarda mikrofona ve hoparlörlere ihtiyacı var.",
+    "local_only": "Dodaios'u mikrofonu ve hoparlörü olan bilgisayarda aç.",
+    "busy": "Zaten açık olan bir Antigravity araması var.",
+    "greeting": "Merhaba, ben {assistant}. Sana nasıl yardımcı olabilirim?"
+  },
+  "brain": {
+    "cli_failure": {
+      "cause": "Komut başarısız oldu: {cause}",
+      "code": "Komut {code} çıkış koduyla başarısız oldu.",
+      "bare": "Komut başarısız oldu."
+    },
+    "nothing_found": "Bu konuda bir şey bulamadım.",
+    "navigation_ack": "{label} açıyorum.",
+    "evidence_unfulfilled": "Şu an alamadım — araç çağrısı başarısız oldu. Söyle, tekrar deneyeyim.",
+    "evidence_domain_labels": {
+      "calendar": "takvimini",
+      "email": "gelen kutunu",
+      "tasks": "görevlerini",
+      "repos": "depolarını",
+      "deployments": "dağıtımlarını",
+      "cloud": "bulut maliyetlerini",
+      "activity": "etkinlik geçmişini"
+    },
+    "evidence_unfulfilled_domain": "Şu an {label} alamadım — erişim başarısız oldu. Söyle, tekrar deneyeyim.",
+    "action_unfulfilled": {
+      "society_propose_change": "Rutin oluşturulmadı. Kaydetme işlemi çalıştırılmadı.",
+      "society-create-routine": "Rutin oluşturulmadı. Kaydetme işlemi çalıştırılmadı.",
+      "contact-upsert": "Bu kişiyi henüz gerçekten kaydetmedim — ayrıntıları tekrar ver, ekleyeyim.",
+      "wiki-ingest": "Bunu henüz gerçekten wikine yazmadım — tekrarla, yazayım.",
+      "run_shell": "Bunu henüz gerçekten yapmadım — komut hiç çalışmadı. Tekrarla, hemen yapayım."
+    },
+    "lang_switch_confirm_session": "Bu oturumda İngilizce yanıt vereceğim — kalıcı kaydetme başarısız oldu.",
+    "subagent_switch_confirm": "Tamam — alt ajanınız bir sonraki görevden itibaren {p} üzerinde çalışacak.",
+    "subagent_switch_fail": {
+      "missing_credential": "{p} bağlı değil — önce onu yapılandırın, sonra değiştiririm.",
+      "other": "Alt ajanı {p} üzerine geçiremedim."
+    },
+    "provider_switch_confirm": "Tamam — ana beyniniz artık {p} üzerinde çalışıyor.",
+    "provider_switch_fail": {
+      "missing_credential": "{p} yapılandırılmamış — önce anahtarını ekleyin, sonra değiştiririm.",
+      "subagent_only": "{p} yalnızca alt ajan olarak çalışır, ana beyin olamaz.",
+      "other": "Ana beyni {p} üzerine geçiremedim."
+    },
+    "cancel_confirm": "Tamam — {n} çalışan işi durdurdum.",
+    "cancel_none": "Durdurulacak çalışan bir iş yoktu.",
+    "depth_confirm": {
+      "deep": "Anlaşıldı — artık daha derin düşüneceğim.",
+      "fast": "Anlaşıldı — artık daha hızlı düşüneceğim."
+    },
+    "provider_down": [
+      "Üzgünüm, dil modelime şu an ulaşamıyorum. Bir dakika, lütfen.",
+      "Dil modelim şu an kullanılamıyor gibi görünüyor. Yakında tekrar deneyeceğim.",
+      "Şu an yanıt veremiyorum — model bağlantım hata veriyor. Bir saniye verin."
+    ],
+    "provider_down_cause": {
+      "missing_key": "Üzgünüm — dil modelim için şu an hiçbir API anahtarı ayarlı değil. Kenar çubuğundaki API anahtarlarını açıp bir tane ekleyin, hemen devam edebilirim.",
+      "bad_key": "Üzgünüm — kayıtlı API anahtarım reddediliyor; geçersiz ya da süresi dolmuş gibi görünüyor. Kenar çubuğundaki API anahtarlarından değiştirin.",
+      "account_blocked": "Üzgünüm — dil modelimin hesabı şu an engelliyor; büyük olasılıkla kredi bitmiş ya da bir sınır dolmuş. Sağlayıcı hesabına bakın.",
+      "rate_limit": "Üzgünüm — sağlayıcım çok fazla istek nedeniyle beni kısıtlıyor. Biraz bekleyip tekrar sorun.",
+      "invalid_model": "Üzgünüm — yapılandırılan model sağlayıcı tarafından kabul edilmiyor. Ayarlarda model seçimini kontrol edin.",
+      "context_overflow": "Üzgünüm — bu istek yapılandırılan model için çok büyük; bağlam penceresi küçük. Daha geniş bağlamlı bir model seçin ya da yeni bir sohbet başlatın.",
+      "local_context": "Üzgünüm — yerel modeliniz bu istek için çok küçük bir bağlam penceresiyle çalışıyor. Yerel model sunucunuzda bağlam uzunluğunu artırıp modeli yeniden yükleyin; Yerel Modeller altındakiler için Tune kullanın. Gerekli boyut günlüğe yazılıyor.",
+      "unreachable": "Üzgünüm — sağlayıcıma şu an ulaşamıyorum; muhtemelen ağ ya da sağlayıcı sorunu. Birazdan tekrar deneyin.",
+      "vision_unsupported": "Üzgünüm — bağlı asistanların hiçbiri şu an görüntü inceleyemiyor. Anahtar var; görme yok. API anahtarlarından görme destekli bir sağlayıcı seçin."
+    },
+    "mid_answer_error": "Adımları yürüttüm ama yanıtı oluştururken bir şey ters gitti. Birazdan tekrar sorun.",
+    "action_failed": "Eylemi tanıdım ama çalıştıramadım.",
+    "lang_switch_confirm": "Tamam — artık İngilizce yanıt vereceğim.",
+    "lang_switch_confirm_auto": "Tamam — artık kullandığınız dile uyacağım.",
+    "ack": {
+      "final_markers": "Tamam.",
+      "generic_ack": [
+        "Tamam, bir dakika.",
+        "Sadece bir saniye.",
+        "Bakıyorum, biraz bekleyin.",
+        "Bir saniye, çalışıyorum.",
+        "Olur, bekleyin."
+      ],
+      "shell_ack": [
+        "Bir dakika, kontrol ediyorum.",
+        "Hızlıca bakayım.",
+        "Şu an kontrol ediyorum.",
+        "Bakmak için bir saniye verin.",
+        "Hızlıca göz atıyorum."
+      ],
+      "cli_service_ack": [
+        "{service}'a hızlıca bakıyorum.",
+        "Bir dakika, {service}'ı kontrol ediyorum.",
+        "Onu {service}'tan alayım.",
+        "Şimdi {service}'ı kontrol ediyorum.",
+        "{service} içinde hızlıca bakıyorum."
+      ],
+      "harness_ack": [
+        "Anladım, bakıyorum.",
+        "Tamam, hallediyorum.",
+        "Anlaşıldı, çalışıyorum.",
+        "Olur, üzerinde çalışıyorum.",
+        "Elbette, biraz bekleyin."
+      ],
+      "search_topic_ack": [
+        "Tamam, {topic} için arıyorum.",
+        "{topic} için hızlıca arıyorum.",
+        "Bir dakika, {topic}'a dalıyorum.",
+        "{topic} hakkında ne bulurum bakalım."
+      ],
+      "search_generic_ack": [
+        "Tamam, araştırıyorum.",
+        "Bunu bulayım.",
+        "Bir dakika, etrafa bakıyorum.",
+        "Bilgileri toplamak için bir an verin."
+      ],
+      "multi_spawn_ack": [
+        "Tamam, {n} işi paralel çalıştırıyorum.",
+        "O {n} işi aynı anda üstleniyorum.",
+        "Paralelde {n} iş — hallediyorum."
+      ],
+      "open_app_ack": [
+        "Tamam, {app} açıyorum.",
+        "Bir saniye, {app} başlatıyorum.",
+        "{app} başlatıyorum."
+      ],
+      "run_skill_ack": [
+        "Tamam, {skill} çalıştırıyorum.",
+        "Bir dakika, {skill} başlatıyorum.",
+        "{skill} şimdi başlatıyorum."
+      ],
+      "gmail_read_ack": [
+        "Tamam, kutunu kontrol ediyorum.",
+        "Bir dakika, kutunu açıyorum.",
+        "E-postalarına hızlıca bakıyorum.",
+        "Kutuna göz atıyorum."
+      ],
+      "calendar_ack": [
+        "Tamam, takvimini kontrol ediyorum.",
+        "Bir dakika, programına bakıyorum.",
+        "Randevularını kontrol ediyorum.",
+        "Takvimine hızlıca bakıyorum."
+      ],
+      "remember_ack": [
+        "Tamam, not ediyorum.",
+        "Anlaşıldı, hatırlayacağım.",
+        "Yazıyorum."
+      ],
+      "verify_ack": [
+        "Tamam, kontrol ediyorum.",
+        "Bir dakika, doğruluyorum.",
+        "Kontrol edeceğim."
+      ],
+      "server_ack": [
+        "Tamam, sunucuyu başlatıyorum.",
+        "Bir dakika, sunucuyu ayağa kaldırıyorum.",
+        "Sunucuyu başlatıyorum."
+      ],
+      "set_config_ack": [
+        "Tamam, güncelliyorum.",
+        "Bir dakika, değiştiriyorum.",
+        "Şimdi ayarlıyorum."
+      ]
+    },
+    "action_honesty": {
+      "action_not_started_phrases": "Bunun için bir eylem başlatmadım, dolayısıyla henüz bir sonuç yok. Tekrar sorun."
+    },
+    "local_action_gate": {
+      "unsupported_response": "Bunu henüz yapamam. Bunun için kayıtlı bir aracım yok. Hangi MCP veya entegrasyonun bunu yapması gerektiğini söyle, öğrenebilirim."
+    },
+    "unsupported_intent": "Bunu henüz yapamam. Bunun için kayıtlı bir aracım yok. Hangi MCP veya entegrasyonun bunu yapması gerektiğini söyle, öğrenebilirim.",
+    "lang_switch_confirm_auto_session": "Bu oturumda dilinizi otomatik izleyeceğim — kalıcı kaydetme başarısız oldu.",
+    "lang_switch_confirm_named": "Tamam — artık {language} dilinde yanıt vereceğim.",
+    "lang_switch_confirm_named_session": "Bu oturumda {language} dilinde yanıt vereceğim — kalıcı kaydetme başarısız oldu."
+  },
+  "tool_loop": {
+    "anti_silence": "Bunu şu an yapamam — doğru araca ihtiyacım var.",
+    "meta_debug_ack": "Anlaşıldı. Tam olarak ne farklı olmalıydı?"
+  },
+  "output_filter": {
+    "fallback": "Bir hata oluştu."
+  },
+  "speech": {
+    "brain_unavailable": "Üzgünüm — dil modellerimden hiçbirine şu an ulaşamıyorum. Sağlayıcılarınızda hâlâ kredi kaldığını kontrol edin.",
+    "stt_unavailable": "Üzgünüm, bunu şimdi anlayamadım. Tekrar edebilir misin?",
+    "realtime_unavailable": "Ses şu an başlayamıyor: hazır gerçek zamanlı ses sağlayıcısı yok. API anahtarlarından ses sağlayıcısını kontrol edin.",
+    "timeout_tool_stall": "Zamanında yanıt alamadım. Beklediğim bir araç cevap vermedi.",
+    "timeout_no_answer": "Bunu şu an bulamadım.",
+    "provider_refused": {
+      "plan": "{provider} hesabınız mevcut planıyla bu ses bağlantısını sunmuyor.",
+      "key": "{provider} ses anahtarı reddedildi. Ses ayarlarından kontrol edin.",
+      "credit": "{provider} ses kredisi tükendi. Sağlayıcıda yeniden doldurun, tekrar çalışacak.",
+      "busy": "{provider} sesi şu an meşgul ve aramayı reddetti.",
+      "unreachable": "{provider} sesine ulaşılamadı.",
+      "rejected": "{provider} ses ayarlarını reddetti. Ses ayarlarında ses ve modeli kontrol edin.",
+      "continued_realtime": "Bu aramayı başka bir ses bağlantısında sürdürüyorum.",
+      "ended": "Bu arama şu an devam edemiyor."
+    },
+    "brief": {
+      "today": "Bugün: {items}.",
+      "item_at": "{time} saatinde, {text}",
+      "more": "ve {count} tane daha.",
+      "open": "Hâlâ açık olanlar: {items}.",
+      "nothing": "Bildiklerime göre bugün için planlanmış bir şey yok."
+    },
+    "ritual": {
+      "started": "Bakıyorum.",
+      "pending": "Bakıyorum. Kalanı yolda."
+    }
+  },
+  "missions": {
+    "announcer": {
+      "failed_prefix": "Görev başarısız oldu.",
+      "reason_label": "Neden",
+      "cancelled": "Görev iptal edildi.",
+      "timed_out": "Görevin süresi doldu."
+    },
+    "readback": {
+      "failure_reason": {
+        "critic_loop_exhausted": "Üç deneme yetmedi.",
+        "critic_rejected": "İnceleme memnun değildi.",
+        "task_error": "İşçi durdu.",
+        "attempts_timed_out": "Zaman sınırına ulaşıldı.",
+        "review_time_budget_exhausted": "İnceleme zaman bütçesi tükendi; kısmi çıktı mevcut.",
+        "budget_exceeded": "Maliyet sınırına ulaşıldı.",
+        "decompose_failed": "Görevi parçalayamadım.",
+        "crash_recovery": "Eski bir görev temizlendi.",
+        "interrupted": "Çalışan bir görev kesildi; kısmi sonuçlar mevcut.",
+        "empty_diff": "Hiçbir dosya yazılmadı.",
+        "critic_unavailable": "İnceleyen çöktü; çalışma worktree'de korunuyor.",
+        "worktree_setup_failed": "Bir çalışma alanı oluşturamadım.",
+        "checkpoint_missing": "Kayıtlı ilerleme eksik, bu yüzden devam edemem.",
+        "git_missing": "{agents} PATH'te kurulu git gerektirir.",
+        "git_not_a_repository": "{agents} bir git checkout'u gerektirir (ZIP değil, git tabanlı kurulumla kurun).",
+        "source_checkout_unavailable": "Bu {agent} görevi kaynak checkout'unu gerektirir; bu kurulumda yok.",
+        "provider_auth": "AI sağlayıcısı girişi geçersiz veya süresi dolmuş.",
+        "provider_quota": "AI sağlayıcısının kotası tükendi.",
+        "provider_unreachable": "AI sağlayıcısına şu an ulaşılamıyor.",
+        "worker_timeout": "İşçi zaman sınırına ulaştı."
+      },
+      "empty_summary": "Görev tamamlandı.",
+      "unknown_reason": "bilinmeyen hata",
+      "no_tool_call": "Bunu yapamadım — hiçbir araç çağrısı yapılmadı.",
+      "capacity_wait_phrases": {
+        "provider_quota": "{provider} kapasitesi şimdilik tükendi.",
+        "provider_auth": "{provider} girişi süresi doldu.",
+        "provider_unavailable": "{provider} şu an kullanılamıyor.",
+        "paid_cap_reached": "Bu görevin {provider} için maliyet sınırına ulaşıldı.",
+        "paid_daily_cap_reached": "{provider} otomatik kullanımının günlük sınırına ulaşıldı.",
+        "paid_consent_revoked": "{provider} otomatik kullanımı kapatıldı.",
+        "saved": "Şu ana kadarki ilerleme kaydedildi.",
+        "progress": "{total} adımdan {done} tanesi tamamlandı, {open} açık.",
+        "progress_single": "Gövenin kendisi hâlâ açık.",
+        "file": "1 dosya kaydedildi.",
+        "files": "{files} dosya kaydedildi.",
+        "wait": "Görev kapasitenin yeniden açılmasını bekliyor.",
+        "wait_auth": "Görev yeniden giriş yapmanızı bekliyor.",
+        "paid": "Ücretli kullanım yalnızca Nodes'ta açık onayınızla."
+      },
+      "provider_fallback_name": "AI sağlayıcısı",
+      "default_target": "bu eylem"
+    },
+    "deliverable": {
+      "deliverable_templates": {
+        "one": "Tamam. {name} adlı şeyi bir çıktı olarak kaydettim.",
+        "few": "Tamam. {count} dosyayı çıktı olarak kaydettim: {joined}.",
+        "many": "Tamam. {count} dosyayı çıktı olarak kaydettim."
+      },
+      "mission_completed_phrases": "Görev tamamlandı.",
+      "delivered_templates": {
+        "one": "Tamam. {name} adlı şeyi bir çıktı olarak kaydettim.",
+        "few": "Tamam. {count} dosyayı çıktı olarak kaydettim: {joined}.",
+        "many": "Tamam. {count} dosyayı çıktı olarak kaydettim."
+      }
+    }
+  },
+  "realtime": {
+    "local_output_failure": "Şu an çalttıramadım. Hoparlör kayboldu.",
+    "output_language_failure": "Şu an İngilizce güvenli bir yanıt üretemedim.",
+    "handshake_failure": {
+      "timeout": "Ses bağlantısı zamanında kurulamadı, bu yüzden durdum.",
+      "unavailable": "Ses bağlantısını şu an kuramadım.",
+      "rate_limited": "Ses bağlantısı şu an meşgul. Birazdan tekrar deneyin.",
+      "no_credits": "Ses bağlantısı kredisi tükendi. Sağlayıcıda yeniden doldurun, tekrar çalışacak.",
+      "not_offered": "Hesabınız şu an bu ses bağlantısını sunmuyor. Planı kontrol edin ya da başka bir hesap seçin.",
+      "dropped": "Ses bağlantısı koptu."
+    },
+    "public_fact_uncertainty": "Bunu şu an güvenilir bir kamu kaynağıyla doğrulayamadım.",
+    "delegate_bridge_texts": [
+      "Hâlâ üzerinde çalışıyorum.",
+      "Bir dakika, neredeyse bitti.",
+      "Hâlâ çalışıyorum, biraz bekleyin.",
+      "Bekleyin, bir an sürecek."
+    ],
+    "interrupt_ack_texts": [
+      "Tamam, durdurdum.",
+      "Olur, iptal ediyorum.",
+      "Tamam, bırakıyorum."
+    ],
+    "local_voice": {
+      "refusals": {
+        "not_set_up": "Yerel ses bu makinede henüz yapılandırılmamış. Ayarlar'daki Yerel Ses kartından kurulumunu başlatın.",
+        "loading": "Yerel ses hâlâ yükleniyor (%{percent}). Ayarlar'daki Yerel Ses kartı ilerlemeyi gösteriyor.",
+        "failed": "Yerel ses başlayamadı. Ayarlar'daki Yerel Ses kartı nedenini gösteriyor."
+      }
+    }
+  },
+  "self_mod": {
+    "short_error": {
+      "pre_validate": "ön kontrol değeri reddetti",
+      "reload": "yeniden yükleme testi yeni değeri reddetti",
+      "rollback": "geri alma işlemi kendisi başarısız oldu — elle geri yükleme gerekiyor",
+      "unexpected": "ayar değiştirilirken beklenmedik bir hata"
+    }
+  },
+  "voice": {
+    "action": {
+      "phrases": {
+        "cu_done": "Tamam.",
+        "lookup_unspoken": "Bilgim var ama sesli okuyamadım. Tekrar deneyeyim mi?",
+        "lookup_empty": "Bu konuda bir şey bulamadım.",
+        "cu_done_detail": "Tamam. {detail}",
+        "cu_failed": "Ekranda işe yaramadı.",
+        "cu_failed_reason": "Ekranda işe yaramadı: {error}",
+        "cu_crashed": "Ekranda yaparken bir şey ters gitti.",
+        "cu_exit_gave_up": "Ekranda denedim ama yapamadım.",
+        "cu_exit_no_view": "Ekranı iyi göremiyordum, bu yüzden durdum.",
+        "cu_exit_confused": "Geçerli bir ekran kontrolü yanıtı alamadım, bu yüzden durdum.",
+        "cu_exit_no_provider": "Şu an ekranı görebilen bir AI modelim yok. Ayarlarda API anahtarlarını ya da krediyi kontrol edin.",
+        "cu_exit_too_many_steps": "Ekranda çok fazla adım sürdü, bu yüzden durdum.",
+        "cu_exit_action_failed": "Ekrandaki bir eylem başarısız oldu, bu yüzden durdum.",
+        "cu_exit_cancelled": "Ekran eylemi iptal edildi.",
+        "cu_exit_needs_elevation": "Yönetici onayını bekledim ama gelmedi, bu yüzden durdum.",
+        "cu_blocked_permission": "Durmak zorunda kaldım. {sentence}",
+        "cu_blocked_restart_hint": "Durmak zorunda kaldım: {permission} izni yalnızca Dodaios kapatılıp yeniden açıldıktan sonra etki edebilir. Uygulamayı yeniden açıp tekrar deneyin.",
+        "cu_blocked_unavailable": "Durmak zorunda kaldım: Dodaios bu oturumda {permission} iznini isteyemiyor.",
+        "cu_blocked_waiting": "Durmak zorunda kaldım çünkü macOS {permission} izni istiyor. İletişim kutusunu yanıtlayıp tekrar deneyin.",
+        "cu_blocked_dialog": "Durmak zorunda kaldım çünkü açık bir macOS sistem penceresi var. Kendiniz yanıtlayıp tekrar deneyin.",
+        "cu_blocked_restricted": "Durmak zorunda kaldım: gerekli bir izin bu Mac'te bir profil ya da ebeveyn denetimiyle kısıtlı. Uygulamadan değiştirilemez.",
+        "cu_blocked_generic": "Durmak zorunda kaldım çünkü macOS Dodaios için bir izin istiyor. Sistem Ayarları > Gizlilik ve Güvenlik altında verin, sonra tekrar deneyin.",
+        "cu_timeout": "Ekranda çok uzun sürdü ({secs} saniyeden fazla) ve iptal edildi.",
+        "open_app_launched": "Başlatıldı: {app}",
+        "open_app_launched_raised": "Başlatıldı ve öne getirildi: {app}",
+        "open_app_not_found": "'{app}' uygulaması bulunamadı.",
+        "cu_not_wired": "Ekran kontrolü bu makinede kapalı. Yapılandırmada computer_use.enabled ile açın, sonra beni bir kez yeniden başlatın.",
+        "cu_dispatch_ack": "Bakıyorum. Ekranda halledeceğim ve bitince haber vereceğim.",
+        "cu_awaiting_elevation": "Yönetici izni gerekiyor. Güvenlik istemini bir kez onaylayın, sonra devam ederim.",
+        "cu_awaiting_human": "Bu adım için size ihtiyacım var; giriş yapın ya da doğrulamayı tamamlayın, sonra devam ederim.",
+        "cost_cooldown": "Maliyet beklemesi aktif; günlük bütçe tükendi. Bekleme bitince yeni istekler devam edecek.",
+        "task_budget": "Bu konuşmanın görev bütçesi aşıldı.",
+        "daily_budget": "Günlük bütçe aşıldı.",
+        "tool_failed": "{tool} başarısız oldu.",
+        "action_failed_generic": "Şu an işe yaramadı.",
+        "stale_repeat_clarify": "Bunu az önce yanıtladım. Tam olarak ne öğrenmek istiyorsunuz?",
+        "action_failed_reason": "İşe yaramadı: {reason}",
+        "delegate_no_brain": "Modellerimden hiçbiri bu isteğe yanıt vermedi.",
+        "delegate_no_result": "Bunun için dayanaklı bir sonuç almadım.",
+        "delegate_failed_internal": "İçeride bir şey ters gitti, bu yüzden güvenle durdum.",
+        "actions_unavailable": "Şu an eylem çalıştıramıyorum ama konuşmaya devam edebiliriz.",
+        "actions_not_requested": "Bunun için bir şey çalıştırmadım. Ne yapmamı istediğinizi söyleyin.",
+        "skill_loaded_not_run": "Bunun için talimatları yükledim ama henüz çalıştırmadım.",
+        "action_timeout": "Çok uzun sürdü, bu yüzden durdum.",
+        "spawn_failed_generic": "Arka plan asistanını şu an başlatamadım.",
+        "spawn_failed_reason": "Arka plan asistanını başlatamadım: {reason}",
+        "spawn_no_runner": "Görevi şu an başlatamam. Beni yeniden başlatın.",
+        "artifact_building": "“{title}” adlı şeyi arka planda oluşturuyorum; hazır olunca haber vereceğim.",
+        "artifact_revising": "“{title}” adlı şeyi arka planda gözden geçiriyorum; hazır olunca haber vereceğim.",
+        "workflow_trigger_failed": "{name} rutini başlatılamadı. Bir sonraki planlı saatte tekrar deneyeceğim.",
+        "workflow_scheduler_stalled": "Planlı rutinleriniz şu an çalışmıyor. Denemeye devam edeceğim.",
+        "workflow_step_failed": "{name} rutini {step} adımında takıldı, bu yüzden durdurdum.",
+        "workflow_step_failed_reason": "{name} rutini {step} adımında takıldı, bu yüzden durdurdum. Neden: {reason}",
+        "workflow_step_ordinal": "{n}. adım",
+        "workflow_unnamed": "adsız",
+        "wiki_saving": "Şimdi wikine yazıyorum.",
+        "wiki_saved": "Wikiye kaydedildi.",
+        "wiki_saved_detail": "Wikiye kaydedildi: {detail}.",
+        "wiki_save_failed": "Wikiye kaydetme işe yaramadı.",
+        "wiki_save_failed_reason": "Wikiye kaydetme işe yaramadı: {reason}",
+        "wiki_nothing_to_save": "Wikine ne yazacağımı bilmiyorum. İçeriğiyle birlikte tekrarlayın.",
+        "ide_prompt_sent": "{terminal} hedefine gönderildi.",
+        "ide_prompt_sent_files": "{terminal} hedefine gönderildi, {count} dosya eklendi.",
+        "ide_prompt_sent_one_file": "{terminal} hedefine gönderildi, {file} ile birlikte.",
+        "ide_terminal_not_running": "{terminal} şu an çalışmıyor ({status}). Hiçbir şey göndermedim.",
+        "ide_prompt_sent_many": "{names} hedefine gönderildi.",
+        "ide_prompt_sent_partial": "{names} hedefine gönderildi. {failed} hedefine ulaşamadım.",
+        "ide_prompt_sent_nobody": "{failed} hedefine ulaşamadım, bu yüzden hiçbir şey çalışmıyor.",
+        "ide_prompt_typed_not_started": "{names} üzerinde metin yalnızca giriş kutusunda duruyor.",
+        "ide_names_pair": "{head} ve {last}",
+        "ide_terminals_spawned_one": "{names} açıldı.",
+        "ide_terminals_spawned": "{count} yeni terminal: {names}.",
+        "ide_terminals_briefing_queued": "Terminaller hazır olur olmaz görevi onlara ileteceğim.",
+        "ide_terminals_closed": "{count} terminal kapatıldı: {names}.",
+        "ide_terminals_none_to_close": "Eşleşen açık terminal yok.",
+        "ide_terminals_spawned_capped": "Yalnızca {count} açılabildi: {names}.",
+        "ide_terminals_open_failed": "Bir terminal açamadım.",
+        "ide_terminal_kind_unclear": "{spoken} duydum. {first} mi yoksa {second} mı demek istediniz?",
+        "ide_terminal_kind_unclear_one": "{spoken} duydum. {first} mi demek istediniz?",
+        "ide_terminal_kind_unknown": "{name} türünde bir terminal yok. Mevcut: {available}.",
+        "ide_terminals_opened_workspace": "{folder} açıldı: {names}.",
+        "ide_terminal_clarify_one": "{spoken} duydum. {name} mi demek istediniz?",
+        "ide_terminal_clarify_many": "{spoken} duydum. {names} mi demek istediniz?",
+        "ide_prompt_already_delivered": "{name} görevi {time} saatinde aldı. İki kez göndermiyorum.",
+        "join_or": " veya ",
+        "join_and": " ve ",
+        "ide_terminal_clarify_also": "Ayrıca {spoken} da duydum. {names} mi demek istediniz?",
+        "ide_terminal_who_else": "Yalnızca {names} yerleştirebildim. Başka kimi kastettiniz?",
+        "ide_terminals_nowhere": "Açık bir çalışma alanı yok ve yakın geçmişte de yok. Agentic IDE'de bir klasör seçin."
+      },
+      "permission_cause_templates": "Dodaios'un şu an {name} izni yok.",
+      "permission_cause_names": {
+        "microphone": "Mikrofon",
+        "accessibility": "Erişilebilirlik",
+        "screen_recording": "Ekran kaydı",
+        "input_monitoring": "Girdi izleme",
+        "automation": "Otomasyon",
+        "event_posting": "Erişilebilirlik"
+      }
+    },
+    "tool_confirmation": {
+      "tool_questions": {
+        "gmail": "E-postayı gerçekten göndermemi ister misin? Evet ya da hayır de.",
+        "gmail_rest": "E-postayı gerçekten göndermemi ister misin? Evet ya da hayır de.",
+        "call-contact": "Aramayı gerçekten yapmamı ister misin? Evet ya da hayır de."
+      },
+      "generic_question": "Bunu gerçekten yapmamı ister misin? Evet ya da hayır de.",
+      "impact_questions": {
+        "destructive": "Dikkat, bu komut bir şeyi silecektir ({commands}). Gerçekten çalıştırmamı ister misin? Evet ya da hayır de.",
+        "modify": "Bu komut bilgisayarda bir şeyi değiştirecektir ({commands}). Çalıştırmamı ister misin? Evet ya da hayır de.",
+        "read": "Bu komut yalnızca veri okuyor ({commands}). Çalıştırmamı ister misin? Evet ya da hayır de."
+      },
+      "outcome": {
+        "done": "Tamam.",
+        "vetoed": "Tamam, bırakıyorum.",
+        "timeout": "Yanıt duyulmadı, bırakıyorum.",
+        "failed": "İşe yaramadı.",
+        "unclear": "Sadece evet ya da hayır de.",
+        "unavailable": "Onayınız gerekiyor ama buradaki kimse veremiyor. Bu yüzden yapmadım."
+      }
+    },
+    "echo_confirmation": {
+      "value_words": {
+        "on": "açık",
+        "off": "kapalı",
+        "empty": "boş"
+      },
+      "echo_templates": "Anladım — {label} {old} değerinden {new} değerine geçiyor. Onaylıyor musunuz?",
+      "echo_templates_sensitive": "Anladım — {label} yeni bir değere ayarlanıyor. Onaylıyor musunuz?",
+      "outcome_words": {
+        "new_value": "yeni değer",
+        "old_value": "önceki değer",
+        "validation_failed": "doğrulama başarısız",
+        "unknown_error": "bilinmeyen hata"
+      },
+      "outcome_templates": {
+        "safe_applied": "Anladım — {label} artık {new}.",
+        "applied": "Tamam — {label} artık {new}.",
+        "applied_restart": "Tamam — {label} artık {new}. Değişikliğin etkili olması için Dodaios'u yeniden başlatın.",
+        "validate_failed": "Yapamam — {err}. Ayar {old} kalıyor.",
+        "rollback": "Kaydedemedim, önceki duruma döndürüyorum. {err}",
+        "vetoed": "Tamam, bırakıyorum.",
+        "timeout": "Yanıt duyulmadı, iptal ediyorum. Ayar {old} kalıyor."
+      }
+    },
+    "parked_results": {
+      "anchor_pools": [
+        "Önceki isteğiniz hakkında – {topic}: {result}",
+        "{topic}'a dönüyorum: {result}",
+        "{topic} hakkındaki sonuç: {result}"
+      ],
+      "anchor_pools_no_topic": [
+        "Önceki isteğiniz hakkında: {result}",
+        "Daha önce sorduğunuz şeye dönüyorum: {result}"
+      ]
+    },
+    "config_readback": {
+      "phrases": {
+        "applied": "Tamam — {label} artık {value}.",
+        "applied_restart": "Tamam — {label} artık {value}. Etki etmesi için Dodaios'u bir kez yeniden başlatın.",
+        "refused": "Bunu sesle değiştirmeyeceğim — Ayarlar'da bilinçli olarak yapın.",
+        "unknown_setting": "Bu değiştirebileceğim bir ayar değil.",
+        "invalid_value": "İşe yaramıyor — ayar değişmedi.",
+        "rollback": "Kaydedemedim, önceki duruma döndürdüm."
+      }
+    }
+  },
+  "tools": {
+    "delegate": {
+      "ack": "{name} bununla ilgileniyor, haber vereceğim.",
+      "quiet_ack": "{name} bununla ilgileniyor.",
+      "error_ack": "{name} bununla ilgileniyor; takılırsam bildiririm.",
+      "queued": "{name} için görev kaydedildi; başlaması henüz doğrulanmadı.",
+      "no_agent": "{target} adında bir ajan bilmiyorum.",
+      "ask_agent": "{names} mi demek istediniz?",
+      "or": " veya ",
+      "available": "Mevcut ajanlar: {names}.",
+      "no_fit": "Ajanlarınızdan hiçbiri bu göreve uygun değil.",
+      "refused": "{name} bunu şu an alamaz: {reason}.",
+      "not_ready": "Ajanlar henüz hazır değil.",
+      "status_idle": "{name} şu an boşta.",
+      "status_working": "{name} şunun üzerinde çalışıyor: {text}",
+      "status_last": "{name}: son {kind}, {text}",
+      "roster": "Ajanlarınız: {names}.",
+      "empty_roster": "Henüz ekip ajanınız yok."
+    },
+    "dispatch_review": {
+      "voice_holding_phrases": "Bu görev üzerinde biraz çalışmama izin verin.",
+      "voice_outcome_templates": {
+        "success": "Tamam — {summary}",
+        "cap_fired": "En iyi sonucum bu, bir çekinceyle: {top_issue}",
+        "fail": "Böyle çalışmıyor — {summary}",
+        "precheck_fail": "Görev çok kısa ya da belirsiz — daha fazla bağlamla tekrar deneyin."
+      },
+      "voice_fallback_fillers": {
+        "success": "tamamlandı",
+        "cap_fired": "birkaç küçük kalan konu",
+        "fail": "mimari bir kusur"
+      }
+    },
+    "spawn_worker": {
+      "init_failed": "Arka plan işçisi başlatılamadı — günlüğü kontrol edin.",
+      "not_ready": "Arka plan işçisi henüz hazır değil — hâlâ başlıyor. Biraz bekleyip tekrar deneyin."
+    }
+  },
+  "telephony": {
+    "default_greetings": "Merhaba, nasıl yardımcı olabilirim?",
+    "named_greetings": "Ben {name}. Nasıl yardımcı olabilirim?"
+  },
+  "cu": {
+    "indicator": {
+      "esc_hints": "İptal için Esc"
+    }
+  },
+  "clis": {
+    "cloud": {
+      "no_output": "Bulut turu yanıt ya da yama olmadan bitti.",
+      "unavailable": "Dodaios son turu okuyamadı. Durumunu ve hesabını görmek için bulut görevini açın.",
+      "busy": "Önceki bulut turu hâlâ çalışıyor. Başka bir mesaj göndermeden önce bitmesini bekleyin.",
+      "unconfirmed": "Bulut hizmeti teslimatı doğrulamadı. Mesajı yeniden göndermeden önce görevi sağlayıcı portalında kontrol edin.",
+      "stopped_waiting": "Dodaios beklemeyi bıraktı. Görev bulutta devam edebilir.",
+      "check_progress": "Sonuç hâlâ yok. Bulut görevini açın ya da durumunu yenileyin.",
+      "failed": "Bulut turu başarısız oldu."
+    },
+    "capability": {
+      "refusal_hints": {
+        "installed": " {name} kurulu ama henüz bağlı değil — söyleyin, yapılandıralım.",
+        "catalog": " CLI kataloğunda bunun için {name} var — sizinle yapılandırabilirim."
+      }
+    }
+  },
+  "ui": {
+    "desktop": {
+      "conductor_news_phrases": {
+        "failing": "Planlı iş {name} hata vermeye başladı.",
+        "recovered": "Planlı iş {name} yeniden çalışıyor."
+      }
+    },
+    "bar": {
+      "mic_mute": "Mikrofonu kapat",
+      "mic_unmute": "Mikrofonu aç",
+      "talk": "{assistant} ile konuş",
+      "hang_up": "Kapat",
+      "speaker_mute": "Sesi kapat",
+      "speaker_unmute": "Sesi aç",
+      "compose": "Yeni sohbet",
+      "stop_dictation": "Dikteyi durdur",
+      "prompt_pause": "Prompt modunu duraklat",
+      "prompt_resume": "Prompt modunu sürdür"
+    }
+  },
+  "harness": {
+    "step_progress": "{total} adımdan {done} tanesi tamamlandı."
+  },
+  "self_build": {
+    "code": {
+      "title": "{repo} deposundaki #{number} sorununu çöz: {title}",
+      "case": "{repo} deposundaki #{number} sorunu gözetimsiz bir ajana uygun görünüyor ({signal}). Bir kodlama ajanı siz yokken aboneliğinizle, kendi worktree'sinde ve dalında çalışır ve testleri çalıştırırdı ({tests}). Sonuç, sorunu kapatan bir pull request olur; siz bu depoya kendiliğinden birleştirme izni vermedikçe taslak kalır. {url}"
+    }
+  },
+  "notify": {
+    "reminder_title": "Hatırlatma",
+    "trigger_ask": "Bir {source} olayı “{policy}” kuralınıza uyuyor: {summary}. Benim halletmemi ister misiniz?",
+    "an_agent": "Bir ajan",
+    "needs_you_title": "{agent} size ihtiyaç duyuyor",
+    "needs_you_body": "Yanıtlamak için konuşmayı açın.",
+    "approval_title": "{agent} onayınızı bekliyor",
+    "approval_body": "Uygulamada izin verin ya da reddedin.",
+    "finished_title": "{agent} bitirdi",
+    "finished_body": "Sonuç konuşmasında.",
+    "telegram_approval": "{agent} {tool} çalıştırmak istiyor: {summary}",
+    "telegram_allow": "İzin ver",
+    "telegram_deny": "Reddet",
+    "telegram_allowed": "Telegram'dan izin verildi.",
+    "telegram_denied": "Telegram'dan reddedildi.",
+    "slack_allowed": "Slack'ten izin verildi.",
+    "slack_denied": "Slack'ten reddedildi.",
+    "telegram_settled": "Uygulamada kararlaştırıldı.",
+    "telegram_expired": "Bu istek artık açık değil.",
+    "telegram_coding_agent": "Kodlama ajanı \"{title}\"",
+    "telegram_wants_command": "{agent} bir komut çalıştırmak istiyor.",
+    "telegram_wants_edit": "{agent} bir dosyayı değiştirmek istiyor.",
+    "telegram_wants_create": "{agent} bir dosya oluşturmak istiyor.",
+    "telegram_wants_delete": "{agent} bir dosya silmek istiyor.",
+    "telegram_wants_plan": "{agent} planıyla başlamak istiyor.",
+    "telegram_wants_tool": "{agent} {tool} kullanmak istiyor.",
+    "telegram_why": "Neden: {why}",
+    "telegram_folder": "Klasör: {folder}",
+    "telegram_file": "Dosya: {path}",
+    "telegram_lines": "{added} satır eklendi, {removed} satır silindi",
+    "telegram_more_lines": "… uygulamada {count} satır daha",
+    "telegram_cut": "… (kısaltıldı, tam metin uygulamada)",
+    "telegram_irreversible": "Bu geri alınamaz.",
+    "telegram_settled_allowed": "Uygulamada izin verildi.",
+    "telegram_settled_denied": "Uygulamada reddedildi.",
+    "call_ring_title": "{agent} acil bir karar için arıyor",
+    "call_opening_approval": "{agent} bir kararınıza ihtiyaç duyuyor: {summary}. İzin vermek için evet, reddetmek için hayır, açık bırakmak için daha sonra deyin.",
+    "call_opening_question": "{agent} bekleyemeyen bir soruya sahip: {summary}. Önerilen yanıt {answer}. Kabul etmek için evet deyin ya da açık bırakmak için daha sonra deyin.",
+    "call_opening_notice": "{agent} acil bir konuda size ihtiyaç duyuyor: {summary}. Yanıtlamak için uygulamayı açın.",
+    "call_reprompt": "Üzgünüm, anlayamadım. Evet, hayır mı yoksa daha sonra mı?",
+    "call_done_allowed": "Tamam, izin verildi. Hoşça kalın.",
+    "call_done_denied": "Tamam, reddedildi. Hoşça kalın.",
+    "call_done_answered": "Tamam, önerilen yanıtı kullandım. Hoşça kalın.",
+    "call_done_open": "Tamam, sizin için uygulamada açık kalıyor. Hoşça kalın.",
+    "call_done_gone": "Bu karar artık açık değil. Hoşça kalın.",
+    "test_title": "Bildirimler açık",
+    "test_body": "Uygulama arka plandayken Dodaios size böyle ulaşır.",
+    "voice": {
+      "busy": "meşgul bir yer",
+      "reminder": "Kısa hatırlatma: {title}.",
+      "all_day": "Bugün {title} günü.",
+      "appointment_range": "{title} {start} saatinde başlıyor ve {end} saatine kadar sürüyor.",
+      "appointment_at": "{title} {start} saatinde başlıyor.",
+      "appointment": "{title} şu an programda.",
+      "tidy": "Sizin hakkınızdaki hafızamı düzenledim: {changes}. Bellek altında bakabilirsiniz.",
+      "tidy_plain": "Sizin hakkınızdaki hafızamı düzenledim. Bellek altında bakabilirsiniz.",
+      "tidy_merged": "{n} yinelenen birleştirildi",
+      "tidy_resolved": "{n} çelişki çözüldü",
+      "tidy_retired": "{n} bayat giriş kaldırıldı",
+      "tidy_reworded": "{n} ders daha açık ifade edildi",
+      "and": " ve ",
+      "tidy_merged_one": "bir yinelenen birleştirildi",
+      "tidy_resolved_one": "bir çelişki çözüldü",
+      "tidy_retired_one": "bir bayat giriş kaldırıldı",
+      "tidy_reworded_one": "bir ders daha açık ifade edildi",
+      "retired": "Daha önce oluşturduğunuz isimli ajanları arşivledim: {names}. Hiçbir şey silinmedi. Dodaios artık tek asistanla çalışıyor ve onlar için yaptıkları işi ben üstlenebilirim.",
+      "retired_routines": "Daha önce oluşturduğunuz isimli ajanları arşivledim: {names}. {n} rutin(leri) devre dışı ve artık çalışmıyor; hiçbir şey silinmedi. Dodaios artık tek asistanla çalışıyor, bu yüzden hangisini üstleneceğimi söyleyin."
+    },
+    "telegram_connected": "Telegram bağlandı. Dodaios ile konuşmak için buraya mesaj gönderin ya da sağlayıcı kotalarını kontrol etmek için /tokens kullanın.",
+    "telegram_question_header": "❓ {agent} bir soru soruyor:",
+    "telegram_question_header_multi": "❓ {agent} ({step}/{total}):",
+    "telegram_question_why": "Neden öneriliyor: {reason}",
+    "telegram_question_confirm": "✅ Seçimi onayla",
+    "telegram_question_skip": "⏭ Atla (öneriyi kullan)",
+    "telegram_question_reply_hint": "İpucu: özel bir yanıt için bu mesaja metin ya da sesle yanıt verin.",
+    "telegram_question_pick_one": "Önce en az bir seçenek seçin.",
+    "telegram_question_skipped_val": "atlandı",
+    "telegram_question_saved": "Yanıt kaydedildi.",
+    "telegram_question_answered": "✅ {agent} — yanıtlandı: {answer}",
+    "telegram_question_settled_app": "💬 {agent} — soru uygulamada yanıtlandı.",
+    "telegram_limit_header": "⚠️ {agent}, {provider} ({model}) üzerinde kullanım sınırına ulaştı. {when} civarı döner.",
+    "telegram_limit_soon": "yakında",
+    "telegram_limit_retry": "🔁 Her 30 sn otomatik yeniden dene",
+    "telegram_limit_wait": "⏳ Yenilenmeyi bekle",
+    "telegram_limit_wait_when": "⏳ Yenilenmeyi bekle (~{when})",
+    "telegram_limit_other_account": "🔄 Başka hesap: {label}{pct}",
+    "telegram_limit_stop": "❌ Durdur (devam etme)",
+    "telegram_limit_metered": "Ücretli API",
+    "telegram_limit_metered_rate": "Ücretli (${inp}/${out} / 1M)",
+    "telegram_limit_wk": "hf",
+    "telegram_limit_not_reported": "kullanım bildirilmedi",
+    "telegram_limit_unknown": "kullanım mevcut değil",
+    "telegram_limit_cached": "önbellekte",
+    "telegram_limit_step2_header": "🔀 {provider}{account}",
+    "telegram_limit_pick_model": "Devam etmek için bir model seçin:",
+    "telegram_limit_back": "⬅ Sağlayıcılara dön",
+    "telegram_limit_preview_failed": "Şu an yok ({reason}).",
+    "telegram_limit_settled_wait": "⏳ {agent} — jetonların yenilenmesi bekleniyor.",
+    "telegram_limit_settled_stop": "❌ {agent} — durduruldu (otomatik devam etmeyecek).",
+    "telegram_limit_settled_retry": "🔁 {agent} — her 30 sn otomatik yeniden dene.",
+    "telegram_limit_settled_switch": "✅ {provider} ({model}) üzerine geçildi. Devam ediliyor…",
+    "telegram_quota_back_live": "✅ {company}{account}: jetonlar geri döndü! Mevcut: {available}.",
+    "telegram_quota_back_estimated": "🔓 {company}{account}: tahmini sınır penceresi bitti — yeniden denemeye hazır.",
+    "telegram_tokens_title": "📊 Şirket başına jeton kotası:",
+    "telegram_tokens_cooldown": "sınır ~{when} kadar aktif",
+    "telegram_tokens_empty": "Bağlı sağlayıcı kullanım verisi bulunamadı."
+  },
+  "folio": {
+    "blocked": {
+      "not_git": "Bu klasör bir git deposu değil, bu yüzden dallandırılacak bir şey yok.",
+      "no_commit": "Bu depoda henüz commit yok."
+    },
+    "scout": {
+      "issue_why": "#{number} sorunu açık, üzerinde kimse çalışmıyor ve gözetimsiz işe uygun ({signal}).",
+      "untested_title": "{path} için test ekle",
+      "untested_why": "Hiçbir test {path} adını anmıyor ve son 30 günde {changes} kez değiştirdiniz.",
+      "setup_title": "Bir test komutu yapılandır",
+      "setup_why": "Bu projede bir test komutu yok. Onsuz buradaki hiçbir şey doğrulanamaz, bu yüzden önce o geliyor.",
+      "todo_title": "{path} içindeki {count} açık notu ele al",
+      "todo_why": "{path}, buradaki diğer her dosyadan daha fazla, {count} TODO ya da FIXME notu içeriyor.",
+      "person_why": "Kendi fikriniz."
+    },
+    "journal": {
+      "worktree": "{branch} dalında kendi worktree'niz oluşturuldu.",
+      "coding": "{agent} göreve başladı.",
+      "answer_question": "Ajan bir soru sordu. Yanıtlandı: kendiniz karar verin ve devam edin.",
+      "answer_plan": "Ajan bir planda durdu. Yanıtlandı: hepsini yapın.",
+      "nudge": "Ajan erken durdu; işe geri gönderildi. Neden: {reason}",
+      "judge_failed": "Kontroller başarısız; ajana geri gönderildi. {detail}",
+      "judge_passed": "Kontroller geçti ({count} dosya değiştirildi).",
+      "critic_object": "Bağımsız inceleme {count} nokta yakaladı; ajana geri gönderildi.",
+      "critic_pass": "Bağımsız inceleme itiraz bulamadı.",
+      "critic_none": "Bağımsız inceleme çalışmadı: hiçbir model boş değildi.",
+      "local_review": "Değişiklik incelemeniz için yerel {branch} dalında bekliyor.",
+      "pull_opened": "#{number} pull request'i açıldı.",
+      "pull_adopted": "Ajan #{number} pull request'ini kendisi açtı; devralındı.",
+      "pull_held": "Pull request taslak olarak tutuldu, auto-merge kapalı; hiçbir şey görülmeden birleşmez.",
+      "ci_failed": "Pull request'teki kontroller başarısız ({checks}); ajana geri gönderildi.",
+      "merge_refused": "Birleştirilmedi: {reason}",
+      "merged": "Olduğu gibi birleştirildi.",
+      "merged_corrected": "Sizin değişikliğinizden sonra birleştirildi.",
+      "closed": "Birleştirilmeden kapatıldı.",
+      "approved": "Onayladınız.",
+      "rejected": "Reddettiniz. Dal silindi.",
+      "changes_asked": "Değişiklik istediniz; ajana gönderildi.",
+      "failed": "Çalıştırma başarısız: {reason}",
+      "held": "Çalıştırma geri alındı: {reason}",
+      "declined": "Ajan hiçbir şeyi değiştirmedi ve nedenini söyledi: {reason}",
+      "declined_silent": "Ajan hiçbir şeyi değiştirmedi ve neden söylemedi."
+    },
+    "choice": {
+      "sealed": "Onayladığınız için başlatıldı.",
+      "only": "Şu an kendi kendine başlayabilecek tek öneri olduğu için seçildi.",
+      "new": "Burada bu tür işin hiçbir çalıştırması henüz bitmediği için seçildi.",
+      "fewest": "Folio'nun bu tür işi burada en az bildiği için seçildi. Şu ana kadarki biten çalıştırmalar: {n}.",
+      "uncertain": "Bu tür işin sonucu burada en belirsiz olduğu için seçildi: {n} çalıştırmanın {clean} tanesi değişikliksiz birleşti.",
+      "unmastered": "Başlayabilecek diğer her iş türü burada ustalaşıldığı için seçildi. Şu ana kadarki biten çalıştırmalar: {n}.",
+      "mastered": "Bu iş türü burada ustalaşılmış olmasına rağmen seçildi (son {n} çalıştırmanın {clean} tanesi değişikliksiz birleşti): başka hiçbir şey kendi kendine başlayamaz.",
+      "order": "Olağan sırada seçildi: başlayabilecek her iş türü burada aynı derecede biliniyor. Her biri için biten çalıştırmalar: {n}."
+    },
+    "status": {
+      "paused": "Duraklatıldı: yeni bir şey başlamıyor.",
+      "holding": "Kullanım sınırından sonra ya da boş kodlama ajanı olmadığı için bekliyor. Sonraki deneme yarım saat içinde.",
+      "idle": "Başlamayı bekleyen bir şey yok."
+    },
+    "note": {
+      "refused": "Henüz birleştirilmedi. Neden bu çalıştırmanın günlüğünde yazıyor.",
+      "waits_for_checks": "Onaylandı. Kontrolleri geçer geçmez birleşir."
+    }
+  },
+  "limit_resume": {
+    "question": "{provider} {model} kullanım sınırı tükendi{when}. Geri gelmesini bekleyip otomatik devam edilsin mi?",
+    "resets_suffix": " — {when} civarı sıfırlanır",
+    "option_wait": "Evet, otomatik devam et",
+    "option_wait_desc": "Konuşma kendiliğinden devam eder{when}",
+    "option_never": "Hayır, durgun kal",
+    "option_never_desc": "Tekrar yazana kadar hiçbir şey çalışmaz",
+    "option_retry": "Her 30 sn otomatik yeniden dene",
+    "option_retry_desc": "Geçene kadar devamı yeniden gönderir; kart her denemeyi gösterir",
+    "option_switch_included": "Planınıza dahil · başka bir sağlayıcı",
+    "option_switch_metered": "Ölçülü faturalama · başka bir sağlayıcı",
+    "fired": "Kullanım sınırı sıfırlandı — konuşma {provider} {model} üzerinde otomatik devam etti.",
+    "expired": "Otomatik devam edilemedi: {provider} {model} hâlâ sınırlı ya da kullanılamıyor."
+  }
+}

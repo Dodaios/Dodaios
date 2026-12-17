@@ -57,7 +57,7 @@ class TestActionPhrase:
             assert fields(variants["pt"]) == fields(variants["es"]), key
 
     def test_unknown_language_falls_back_to_english(self) -> None:
-        assert action_phrase("cu_done", "fr") == "Done."
+        assert action_phrase("cu_done", "ja") == "Done."
 
     def test_failure_with_reason_fills_field(self) -> None:
         out = action_phrase("cu_failed_reason", "en", error="HTTP 403")
@@ -91,8 +91,8 @@ class TestCuFailureReadback:
         es = cu_failure_readback("es", error="exit 5", exit_code=5)
         assert not _EXIT_TOKEN_RE.search(de), de
         assert not _EXIT_TOKEN_RE.search(es), es
-        # German fallback for an unknown language too.
-        fr = cu_failure_readback("fr", error="exit 5", exit_code=5)
+        # Unknown language (no catalog) too.
+        fr = cu_failure_readback("ja", error="exit 5", exit_code=5)
         assert not _EXIT_TOKEN_RE.search(fr), fr
 
     def test_exit_5_is_the_gave_up_phrase(self) -> None:
@@ -297,7 +297,7 @@ class TestNoCapableProviderPhrase:
         assert any(w in en.lower() for w in ("key", "credit", "settings"))
 
     def test_exit_3_unknown_language_falls_back_to_english(self) -> None:
-        assert action_phrase("cu_exit_no_provider", "fr") == action_phrase(
+        assert action_phrase("cu_exit_no_provider", "ja") == action_phrase(
             "cu_exit_no_provider", "en"
         )
 
@@ -325,7 +325,7 @@ class TestElevationPausePhrases:
         assert "admin" in en.lower()
 
     def test_awaiting_elevation_unknown_language_falls_back_to_english(self) -> None:
-        assert action_phrase("cu_awaiting_elevation", "fr") == action_phrase(
+        assert action_phrase("cu_awaiting_elevation", "ja") == action_phrase(
             "cu_awaiting_elevation", "en"
         )
 

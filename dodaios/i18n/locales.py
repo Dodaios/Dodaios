@@ -18,8 +18,10 @@ Portuguese, and every failure path picked its own fallback.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 #: Languages with a full set of translated system phrases (the catalog files).
-SUPPORTED_LOCALES: tuple[str, ...] = ("de", "en", "es", "pt")
+SUPPORTED_LOCALES: tuple[str, ...] = ("de", "en", "es", "fr", "it", "pt", "ru", "tr")
 
 #: The language of every system phrase when the person's language has no
 #: translation or cannot be told. One constant for every layer.
@@ -30,7 +32,11 @@ SUPPORTED_LANGUAGE_NAMES: dict[str, str] = {
     "de": "German",
     "en": "English",
     "es": "Spanish",
+    "fr": "French",
+    "it": "Italian",
     "pt": "European Portuguese",
+    "ru": "Russian",
+    "tr": "Turkish",
 }
 
 #: English names of languages the detector can recognise but that have no
@@ -40,19 +46,15 @@ OTHER_LANGUAGE_NAMES: dict[str, str] = {
     "cs": "Czech",
     "el": "Greek",
     "fa": "Persian",
-    "fr": "French",
     "he": "Hebrew",
     "hi": "Hindi",
     "hu": "Hungarian",
-    "it": "Italian",
     "ja": "Japanese",
     "ko": "Korean",
     "nl": "Dutch",
     "pl": "Polish",
     "ro": "Romanian",
-    "ru": "Russian",
     "th": "Thai",
-    "tr": "Turkish",
     "uk": "Ukrainian",
     "vi": "Vietnamese",
     "zh": "Chinese",
@@ -83,6 +85,17 @@ def phrase_locale(code: object) -> str:
     """The catalog language for a person's language: itself, else English."""
     value = _primary_subtag(code)
     return value if value in SUPPORTED_LOCALES else DEFAULT_LOCALE
+
+
+def phrase_locale_in(code: object, available: Collection[str]) -> str:
+    """:func:`phrase_locale`, clamped to the languages one module has its own table for.
+
+    A few runtime-voice modules keep their own per-language wording tables.
+    Until a table gains a language, that language reads English there (the one
+    fallback language) instead of an empty pool or a missing key.
+    """
+    value = phrase_locale(code)
+    return value if value in available else DEFAULT_LOCALE
 
 
 def language_name(code: object) -> str | None:

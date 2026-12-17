@@ -45,7 +45,7 @@ def test_cli_failure_reason_in_portuguese(output, error, expected) -> None:
 
 
 def test_cli_failure_reason_unknown_language_speaks_english() -> None:
-    assert _cli_failure_reason(None, None, language="fr") == "The command failed."
+    assert _cli_failure_reason(None, None, language="ja") == "The command failed."
 
 
 def test_spoken_reply_language_pin_and_detection() -> None:

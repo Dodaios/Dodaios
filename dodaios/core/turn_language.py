@@ -287,9 +287,14 @@ _SETS: tuple[tuple[str, frozenset[str]], ...] = (
     ("pt", _PT_TOKENS),
 )
 
+#: Languages the vocabulary scorer above can tell apart. fr/it/ru/tr have
+#: translated system phrases too, but are recognised by the "other language"
+#: detector below, so evidence for them is gathered there.
+_VOCABULARY_LANGUAGES: frozenset[str] = frozenset(code for code, _words in _SETS)
+
 # Whisper cloud APIs return language NAMES; local faster-whisper returns ISO
 # codes; some TTS configs use BCP-47 ("pt-PT", "pt-BR"). All collapse to
-# de/en/es/pt here.
+# de/en/es/pt or a language with its own phrase catalog (fr/it/ru/tr) here.
 _TAG_TO_CODE: dict[str, str] = {
     "de": "de", "deu": "de", "ger": "de", "german": "de", "deutsch": "de",
     "en": "en", "eng": "en", "english": "en", "englisch": "en",
@@ -297,6 +302,12 @@ _TAG_TO_CODE: dict[str, str] = {
     "espanol": "es", "español": "es", "castellano": "es", "castilian": "es",
     "pt": "pt", "por": "pt", "portuguese": "pt", "português": "pt",  # i18n-allow
     "portugues": "pt", "portugués": "pt", "portugiesisch": "pt",  # i18n-allow
+    "fr": "fr", "fra": "fr", "fre": "fr", "french": "fr", "français": "fr",  # i18n-allow
+    "francais": "fr", "französisch": "fr",  # i18n-allow
+    "it": "it", "ita": "it", "italian": "it", "italiano": "it", "italienisch": "it",
+    "ru": "ru", "rus": "ru", "russian": "ru", "русский": "ru", "russisch": "ru",
+    "tr": "tr", "tur": "tr", "turkish": "tr", "türkçe": "tr", "turkce": "tr",  # i18n-allow
+    "türkisch": "tr",  # i18n-allow
 }
 
 
@@ -900,7 +911,7 @@ def _has_language_switch_evidence(text: str, detected: str) -> bool:
     prose = _prose_for_input(text)
     if not prose:
         return False
-    if detected not in SUPPORTED_LOCALES:
+    if detected not in _VOCABULARY_LANGUAGES:
         return detected != "unknown" and _detect_other_language(prose)[0] == detected
     tokens = set(_extract_tokens(prose))
     scores = {code: len(tokens & vocabulary) for code, vocabulary in _SETS}

@@ -51,6 +51,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("show me the missions",),
                 "es": ("muéstrame las misiones",),  # i18n-allow: input vocab
                 "pt": ("mostra-me as missões",),  # i18n-allow: input vocab
+                "it": ("mostrami le missioni",),  # i18n-allow: input vocab
+                "fr": ("montre-moi les missions",),  # i18n-allow: input vocab
+                "ru": ("покажи мне миссии",),  # i18n-allow: input vocab
+                "tr": ("misyonları göster",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -80,6 +84,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("what did the mission find",),
                 "es": ("qué encontró la misión",),  # i18n-allow: input vocab
                 "pt": ("o que encontrou a missão",),  # i18n-allow: input vocab
+                "it": ("cosa ha trovato la missione",),  # i18n-allow: input vocab
+                "fr": ("qu'a trouvé la mission",),  # i18n-allow: input vocab
+                "ru": ("что нашла миссия",),  # i18n-allow: input vocab
+                "tr": ("misyon ne buldu",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -103,6 +111,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("cancel the mission",),
                 "es": ("cancela la misión",),  # i18n-allow: input vocab
                 "pt": ("cancela a missão",),  # i18n-allow: input vocab
+                "it": ("annulla la missione",),  # i18n-allow: input vocab
+                "fr": ("annule la mission",),  # i18n-allow: input vocab
+                "ru": ("отмени миссию",),  # i18n-allow: input vocab
+                "tr": ("misyonu iptal et",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -134,6 +146,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("tell the mission to do it differently",),
                 "es": ("dile a la misión que lo haga de otra forma",),  # i18n-allow: input vocab
                 "pt": ("diz à missão para fazer de outra forma",),  # i18n-allow: input vocab
+                "it": ("di' alla missione di farlo diversamente",),  # i18n-allow: input vocab
+                "fr": ("dis à la mission de faire autrement",),  # i18n-allow: input vocab
+                "ru": ("скажи миссии сделать по-другому",),  # i18n-allow: input vocab
+                "tr": ("misyona farklı yapmasını söyle",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -167,6 +183,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("show me my tasks",),
                 "es": ("muéstrame mis tareas",),  # i18n-allow: input vocab
                 "pt": ("mostra-me as minhas tarefas",),  # i18n-allow: input vocab
+                "it": ("mostrami i miei task",),  # i18n-allow: input vocab
+                "fr": ("montre-moi mes tâches",),  # i18n-allow: input vocab
+                "ru": ("покажи мои задачи",),  # i18n-allow: input vocab
+                "tr": ("görevlerimi göster",),  # i18n-allow: input vocab
             },
         ),
         AppCommand(
@@ -190,6 +210,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("cancel the task",),
                 "es": ("cancela la tarea",),  # i18n-allow: input vocab
                 "pt": ("cancela a tarefa",),  # i18n-allow: input vocab
+                "it": ("annulla il task",),  # i18n-allow: input vocab
+                "fr": ("annule la tâche",),  # i18n-allow: input vocab
+                "ru": ("отмени задачу",),  # i18n-allow: input vocab
+                "tr": ("görevi iptal et",),  # i18n-allow: input vocab
             },
         ),
     )

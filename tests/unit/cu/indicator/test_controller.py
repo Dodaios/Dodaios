@@ -12,6 +12,7 @@ from dodaios.core.events import (
     ScreenCaptureAnnounced,
 )
 from dodaios.cu.indicator import controller as controller_mod
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 from dodaios.cu.indicator.controller import (
     _ESC_HINTS,
     CUIndicatorController,
@@ -149,7 +150,7 @@ def test_hint_table_covers_every_supported_locale() -> None:
 
     supported = {
         resolve_output_language(pin, "", "", default="en")
-        for pin in ("de", "en", "es", "pt")
+        for pin in SUPPORTED_LOCALES
     }
     assert supported == set(_ESC_HINTS.keys())
     assert all(hint.strip() for hint in _ESC_HINTS.values())

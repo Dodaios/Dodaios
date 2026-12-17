@@ -25,6 +25,10 @@ def build() -> tuple[AppCommand, ...]:
                 "en": ("restart jarvis",),
                 "es": ("reinicia jarvis",),  # i18n-allow: input vocab
                 "pt": ("reinicia o jarvis",),  # i18n-allow: input vocab
+                "it": ("riavvia jarvis",),  # i18n-allow: input vocab
+                "fr": ("redémarre jarvis",),  # i18n-allow: input vocab
+                "ru": ("перезапусти jarvis",),  # i18n-allow: input vocab
+                "tr": ("jarvis'i yeniden başlat",),  # i18n-allow: input vocab
             },
         ),
     )

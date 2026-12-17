@@ -108,4 +108,4 @@ def test_portuguese_outcomes(kind: str, expected: str) -> None:
 
 
 def test_unknown_language_outcome_speaks_english() -> None:
-    assert format_outcome("vetoed", _pending(), language="fr") == "Okay, leaving it."
+    assert format_outcome("vetoed", _pending(), language="ja") == "Okay, leaving it."
