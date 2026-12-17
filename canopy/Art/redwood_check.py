@@ -1,8 +1,8 @@
 """Blender background audit for the assembled dry landscape, with no file writes."""
 
+import sys
 from math import hypot
 from pathlib import Path
-import sys
 
 import bpy
 import numpy as np
@@ -27,6 +27,27 @@ def support(tree, x, y, z, band):
     return point.z
 
 
+def verify_ferry(boat, pivot, deps):
+    if boat.parent != pivot:
+        raise AssertionError("Ferry must follow the inlet rig")
+    width, length, _ = boat.dimensions
+    if abs(width - 3.6) > 0.001 or abs(length - 8.4) > 0.001:
+        raise AssertionError(f"Unexpected ferry envelope: {width} x {length}")
+    mesh = BVHTree.FromObject(boat, deps)
+    for x in (-1.043, 1.043):
+        for y in (-2.72, 0, 2.72):
+            hit = mesh.ray_cast((x, y, -1), (0, 0, 1), 1)[0]
+            if hit is None:
+                raise AssertionError(f"Missing submerged hull at {(x, y)}")
+    if mesh.ray_cast((0, 0, -1), (0, 0, 1), 1)[0] is not None:
+        raise AssertionError("The water channel between the hulls must be clear")
+    # Check only the annulus, stopping short of the rear seats.
+    for x, z, rim in ((0, 1.885, False), (1.25, 1.885, True), (0, 3.14, True)):
+        hit = mesh.ray_cast((x, 4.3, z), (0, -1, 0), 1.2)[0]
+        if (hit is not None) != rim:
+            raise AssertionError(f"Unexpected stern ring profile at {(x, z)}")
+
+
 def verify():
     from redwood_blocks import BRIDGES, LOTS
     from redwood_survey import (
@@ -46,6 +67,7 @@ def verify():
     def tree(name):
         return BVHTree.FromObject(members[name], deps)
 
+    verify_ferry(members["Horizon 01"], members["GroveFerry"], deps)
     ground = tree("Arroyo watershed")
     guideway = tree("Arroyo guideway")
     water = tree("Tidal reach")
@@ -125,7 +147,7 @@ def verify():
         length = hypot(start[0] - end[0], start[1] - end[1])
         for j in range(300):
             f = (j + 0.5) / 300
-            x, y = (a + (b - a) * f for a, b in zip(start, end))
+            x, y = (a + (b - a) * f for a, b in zip(start, end, strict=True))
             h = bridge_level(length, level, f)
             if abs(support(deck, x, y, h, 0.025) - h) > 0.012:
                 raise AssertionError(f"Broken deck {i} at {(x, y, h)}")
@@ -140,7 +162,10 @@ def verify():
             if abs(q.x - x) + abs(q.y - y) > 0.0001 or q.z < elevation(x, y):
                 raise AssertionError(f"Incomplete camera terrain at {(i, j)}")
     print(
-        f"Checked {roots} tree roots, {planted} planting beds, {transit} vertices beside the railway, {SAMPLES * 2} rail contacts, {SOUNDINGS} soundings, {len(LOTS)} thresholds, 600 bridge points and {len(HEIGHT_GRID) ** 2} hill anchors. Worst root error {max_error:.6f} m."
+        f"Checked {roots} tree roots, {planted} planting beds, {transit} trackside vertices, "
+        f"{SAMPLES * 2} rail contacts, {SOUNDINGS} soundings, {len(LOTS)} thresholds, "
+        f"600 bridge points and {len(HEIGHT_GRID) ** 2} hill anchors. "
+        f"Worst root error {max_error:.6f} m."
     )
 
 
