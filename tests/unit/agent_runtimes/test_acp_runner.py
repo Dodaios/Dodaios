@@ -409,6 +409,7 @@ def _run_live(
     mode: str = "bypass",
     cancel_after: float | None = None,
     cancel_on_work: bool = False,
+    cancel_times: list[float] | None = None,
     ask_delay: float = 0.0,
 ) -> tuple[list[dict[str, Any]], Path]:
     """One turn against the fake agent; returns its events and frame log."""
@@ -441,8 +442,12 @@ def _run_live(
         events.append(event)
         # A cold worker can take longer than a timer to reach initialize.
         # Only an open session can receive the cancellation frame under test.
-        if cancel_on_work and event["kind"] == "text_delta":
+        if cancel_on_work and event["kind"] == "text_delta" and not cancel.is_set():
+            if cancel_times is not None:
+                cancel_times.append(time.monotonic())
             cancel.set()
+        if cancel_times is not None and event["kind"] == "turn_finished":
+            cancel_times.append(time.monotonic())
 
     async def ask(call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
         await asyncio.sleep(ask_delay)
@@ -477,19 +482,27 @@ def _methods(frames: Path) -> list[str]:
 def test_stop_asks_the_runtime_to_cancel_before_killing_it(monkeypatch, tmp_path):
     """An OpenClaw run lives in its Gateway: killing the bridge alone never stops it."""
     started = time.monotonic()
-    events, frames = _run_live(monkeypatch, tmp_path, "SLOW please", cancel_on_work=True)
+    times: list[float] = []
+    events, frames = _run_live(
+        monkeypatch, tmp_path, "SLOW please", cancel_on_work=True, cancel_times=times
+    )
     assert _finished(events)["status"] == "cancelled"
     assert "session/cancel" in _methods(frames)
     assert time.monotonic() - started < 15
+    assert [e["payload"]["text"] for e in events if e["kind"] == "text_delta"] == ["working"]
+    assert times[1] - times[0] < 2, "a prompt reply must release the queue before the timeout"
 
 
 def test_a_runtime_that_ignores_cancel_is_still_ended(monkeypatch, tmp_path):
     monkeypatch.setattr(rc, "_ACP_CANCEL_GRACE_S", 0.5)
+    times: list[float] = []
     events, frames = _run_live(
-        monkeypatch, tmp_path, "SLOW", env={"FAKE_ACP_IGNORE_CANCEL": "1"}, cancel_on_work=True
+        monkeypatch, tmp_path, "SLOW", env={"FAKE_ACP_IGNORE_CANCEL": "1"},
+        cancel_on_work=True, cancel_times=times,
     )
     assert _finished(events)["status"] == "cancelled"
     assert "session/cancel" in _methods(frames)
+    assert times[1] - times[0] >= 0.5
 
 
 def test_a_runtime_that_never_opens_its_session_is_stopped(monkeypatch, tmp_path):

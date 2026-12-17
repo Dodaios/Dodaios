@@ -566,6 +566,15 @@ class AcpTurn:
         """The ACP session the turn ran in ("" before it opened)."""
         return self._acp_session
 
+    @staticmethod
+    def is_prompt_response(obj: dict[str, Any]) -> bool:
+        """Only the reply to session/prompt ends the turn, even after session/cancel."""
+        return (
+            obj.get("id") == _PROMPT_ID
+            and "method" not in obj
+            and ("result" in obj or "error" in obj)
+        )
+
     def cancel_frame(self) -> dict[str, Any] | None:
         """The ``session/cancel`` notification for the running prompt (``None`` when
         no prompt is in flight). The agent answers the prompt with

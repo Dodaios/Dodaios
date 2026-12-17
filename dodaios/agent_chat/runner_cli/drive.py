@@ -809,6 +809,7 @@ async def _drive_cli(
     plain_id = f"plain-{handle.turn_id}"
     stderr_tail: list[str] = []
     grace_kill: asyncio.TimerHandle | None = None
+    acp_prompt_ended = asyncio.Event()
 
     def _provider_error() -> str | None:
         signal = plan.provider_failure
@@ -932,6 +933,10 @@ async def _drive_cli(
                 _kill(proc)
                 return
             if plan.acp is not None:
+                # Cancellation still needs the prompt reply, even though late
+                # output and tool requests must never reach the chat.
+                if plan.acp.is_prompt_response(obj):
+                    acp_prompt_ended.set()
                 if _provider_error() or handle.cancel.is_set():
                     # Do not present a runtime's synthetic error prose as an
                     # assistant answer, or process tools after the failure.
@@ -1268,11 +1273,11 @@ async def _drive_cli(
         from dodaios.agent_runtimes.acp import frame_line
 
         await _write_stdin(frame_line(frame))
-        deadline = time.monotonic() + _rc._ACP_CANCEL_GRACE_S
-        while time.monotonic() < deadline:
-            if plan.acp.saw_result or proc.returncode is not None:
-                return
-            await asyncio.sleep(0.1)
+        try:
+            await asyncio.wait_for(acp_prompt_ended.wait(), timeout=_rc._ACP_CANCEL_GRACE_S)
+        except TimeoutError:
+            # The caller terminates an unresponsive bridge after the grace period.
+            return
 
     async def _watch_cancel() -> None:
         await handle.cancel.wait()

@@ -1518,11 +1518,17 @@ class SendMixin(_HostBase):
         await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
         checkpoint_cwd = (stored_session.cwd if stored_session else st.session.cwd) or ""
-        await self._capture_turn_checkpoint(st, checkpoint_cwd)
         st.set_chat_read_only(
             session_id,
             bool(stored_session and stored_session.permission_mode in ("plan", "read-only")),
         )
+        if st.run.cancel.is_set() and not st.run.detached and st.session.surface == "agent":
+            # Send now can take the released seat without waiting for a poll
+            # or for the old turn's Git checkpoint and completion hooks.
+            from dodaios.agent_chat import send_queue
+
+            send_queue.wake(self, session_id)
+        await self._capture_turn_checkpoint(st, checkpoint_cwd)
         _s.current_chat_turn.reset(origin_token)
         await self._send_report_completion(st, origin)
         if st.session.surface == "jarvis" and not st.run.detached:
