@@ -567,6 +567,29 @@
       "collapse_all": "Recolher tudo",
       "expand_all": "Expandir tudo",
       "viewed": "Revisado"
+    },
+    "worth": {
+      "state": "Uma pergunta para si",
+      "title": "Valeu a pena «{what}»?",
+      "asked": "perguntada {when}",
+      "label": "Valeu a pena?",
+      "about_run": "Uma alteração integrada",
+      "about_goal": "Uma meta cumprida",
+      "finished_run": "integrada em {when}",
+      "finished_goal": "terminada em {when}",
+      "why": "Uma vez por semana {name} pergunta por um trabalho concluído: só você pode dizer se valeu o esforço. A sua resposta é contada ao lado do que foi alcançado.",
+      "rest_rule": "Dois «não valeu a pena» seguidos num tipo de meta, e {name} não define nenhuma meta desse tipo durante {days} dias.",
+      "worth": "Valeu a pena",
+      "not_worth": "Não valeu a pena",
+      "note": "Uma frase, se quiser",
+      "note_hint": "Guardada palavra por palavra.",
+      "until": "Sem resposta, a pergunta desaparece em {until}: conta como nenhuma resposta, não como «não».",
+      "stop": "Deixar de perguntar",
+      "count": "valeu a pena: {n} de {total} respostas",
+      "count_few": "valeu a pena: {n} de {total} respostas, poucas para dizer algo",
+      "rest": "Não valeu a pena duas vezes seguidas: {name} não define nenhuma meta deste tipo até {until}.",
+      "off": "Desligou a pergunta semanal sobre se valeu a pena.",
+      "on": "Voltar a perguntar"
     }
   }
 }

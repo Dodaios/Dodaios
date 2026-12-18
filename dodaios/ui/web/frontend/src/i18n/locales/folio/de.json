@@ -567,6 +567,29 @@
       "collapse_all": "Alle einklappen",
       "expand_all": "Alle ausklappen",
       "viewed": "Geprüft"
+    },
+    "worth": {
+      "state": "Eine Frage an dich",
+      "title": "Hat sich „{what}“ gelohnt?",
+      "asked": "gefragt {when}",
+      "label": "Hat es sich gelohnt?",
+      "about_run": "Eine übernommene Änderung",
+      "about_goal": "Ein erreichtes Ziel",
+      "finished_run": "übernommen am {when}",
+      "finished_goal": "beendet am {when}",
+      "why": "Einmal pro Woche fragt {name} nach einer fertigen Arbeit: Nur du kannst sagen, ob sie den Aufwand wert war. Deine Antwort wird neben dem Erreichten gezählt.",
+      "rest_rule": "Zweimal hintereinander „hat sich nicht gelohnt“ bei einer Art von Ziel, und {name} setzt {days} Tage lang kein Ziel dieser Art.",
+      "worth": "Hat sich gelohnt",
+      "not_worth": "Hat sich nicht gelohnt",
+      "note": "Ein Satz dazu, wenn du magst",
+      "note_hint": "Wird wörtlich aufbewahrt.",
+      "until": "Ohne Antwort verschwindet die Frage am {until}: Das zählt als keine Antwort, nicht als „nein“.",
+      "stop": "Nicht mehr fragen",
+      "count": "hat sich gelohnt: {n} von {total} Antworten",
+      "count_few": "hat sich gelohnt: {n} von {total} Antworten, zu wenige für eine Aussage",
+      "rest": "Zweimal hintereinander nicht gelohnt: {name} setzt bis {until} kein Ziel dieser Art.",
+      "off": "Du hast die wöchentliche Frage nach dem Nutzen ausgeschaltet.",
+      "on": "Wieder fragen"
     }
   }
 }

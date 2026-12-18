@@ -69,6 +69,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_worth.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +86,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: The weekly question about worth, on an injected clock (#2363).
+_WORTH = "tests/unit/folio/test_folio_worth.py"
 
 
 @dataclass(frozen=True)
@@ -92,7 +95,8 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``map`` (the capability map)
+    #: or ``worth`` (the weekly question about worth).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -521,6 +525,119 @@ MUTANTS: tuple[Mutant, ...] = (
         "if check.fails + 1 >= ARCHIVE_AFTER_FAILS:",
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
+    ),
+    # ------------------------------------------------------------ worth (#2363)
+    Mutant(
+        "worth-twice-a-week",
+        "worth",
+        "worth.py",
+        "(now - WEEK_MS,),",
+        "(now - OPEN_MS,),",
+        (
+            f"{_SCENARIOS}::test_the_question_about_worth_comes_at_most_once_a_week",
+            f"{_WORTH}::test_never_more_than_one_question_in_seven_days",
+        ),
+        "never more than one question about worth in seven days",
+    ),
+    Mutant(
+        "worth-never-disappears",
+        "worth",
+        "worth.py",
+        "    changed = _close_open(store, now, only_due=True)\n",
+        "    changed = False\n",
+        (
+            f"{_SCENARIOS}::test_the_question_about_worth_comes_at_most_once_a_week",
+            f"{_WORTH}::test_an_unanswered_question_disappears_and_is_not_counted",
+        ),
+        "an unanswered question disappears after three days",
+    ),
+    Mutant(
+        "worth-unanswered-is-no",
+        "worth",
+        "worth.py",
+        'for asked in questions(store, project, states=("answered",)):\n        worth, not_worth =',
+        'for asked in questions(store, project, states=("answered", "unanswered")):\n'
+        "        worth, not_worth =",
+        (
+            f"{_SCENARIOS}::test_only_what_the_person_answered_is_counted",
+            f"{_WORTH}::test_an_unanswered_question_disappears_and_is_not_counted",
+        ),
+        'a question left unanswered is no answer, not "not worth it"',
+    ),
+    Mutant(
+        "worth-rest-after-one",
+        "worth",
+        "worth.py",
+        'if len(last) < REST_AFTER or any(q.answer != "not_worth" for q in last):',
+        'if any(q.answer != "not_worth" for q in last[:1]):',
+        (
+            f"{_SCENARIOS}::test_not_worth_it_twice_in_a_row_rests_the_kind_of_goal",
+            f"{_WORTH}::test_two_not_worth_in_a_row_rest_the_kind_of_goal",
+        ),
+        '"not worth it" twice in a row rests a kind of goal, once does not',
+    ),
+    Mutant(
+        "worth-rest-ignored",
+        "worth",
+        "goals.py",
+        "wanted = [goal for goal in wanted if goal.kind not in rested]",
+        "wanted = list(wanted)",
+        (
+            f"{_SCENARIOS}::test_not_worth_it_twice_in_a_row_rests_the_kind_of_goal",
+            f"{_WORTH}::test_two_not_worth_in_a_row_rest_the_kind_of_goal",
+        ),
+        "no goal of a resting kind opens in its project",
+    ),
+    Mutant(
+        "worth-asks-the-known",
+        "worth",
+        "worth.py",
+        "return (worth + not_worth, abs(worth - not_worth),",
+        "return (-(worth + not_worth), abs(worth - not_worth),",
+        (
+            f"{_SCENARIOS}::test_the_question_goes_where_the_answer_teaches_most",
+            f"{_WORTH}::test_the_topic_with_the_fewest_answers_comes_first_then_the_most_even",
+        ),
+        "the question goes to the topic with the fewest answers",
+    ),
+    Mutant(
+        "worth-asks-the-settled",
+        "worth",
+        "worth.py",
+        "return (worth + not_worth, abs(worth - not_worth),",
+        "return (worth + not_worth, -abs(worth - not_worth),",
+        (
+            f"{_SCENARIOS}::test_the_question_goes_where_the_answer_teaches_most",
+            f"{_WORTH}::test_the_topic_with_the_fewest_answers_comes_first_then_the_most_even",
+        ),
+        "among the topics with the fewest answers, the most evenly split comes first",
+    ),
+    Mutant(
+        "worth-asked-during-review",
+        "worth",
+        "worth.py",
+        "if not asking(store) or _waiting_review(store) or not due(store, now):",
+        "if not asking(store) or not due(store, now):",
+        (f"{_WORTH}::test_no_question_while_a_run_waits_for_the_persons_review",),
+        "no question while a run waits for the person's review",
+    ),
+    Mutant(
+        "worth-switch-ignored",
+        "worth",
+        "worth.py",
+        'return store.meta(META_ASKING, "1") != "0"',
+        "return True",
+        (f"{_WORTH}::test_the_switch_turns_the_question_off_and_changes_nothing_else",),
+        "with the switch off nothing is asked",
+    ),
+    Mutant(
+        "worth-answered-late",
+        "worth",
+        "worth.py",
+        'if asked.state != "open" or asked.until_ms <= now:',
+        'if asked.state != "open":',
+        (f"{_WORTH}::test_an_unanswered_question_disappears_and_is_not_counted",),
+        "a question whose time is up cannot be answered",
     ),
 )
 

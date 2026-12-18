@@ -4,11 +4,13 @@ One step of the world is one pass of Folio's loop with the coding agent's work
 in between, and it mirrors the end of ``Folio._tick`` line by line:
 
 1. the person acts, when the plan says so: seals or discards a proposal
-   (``Folio.seal`` / ``Folio.discard``, the real calls);
+   (``Folio.seal`` / ``Folio.discard``, the real calls), and answers the question
+   about worth the page shows (``worth.shown``, ``Folio.answer_worth``);
 2. every cell that has no open proposal gets a new one, through the real
    ``FolioStore.add_proposal`` (which drops a finding a declined run settled);
 3. ``Folio.learn()``: rests and goals brought up to date (``record.sync_rests``,
-   ``goals.review`` and the goal judge);
+   ``goals.review`` and the goal judge), and the weekly question about worth asked
+   (``worth.step``);
 4. paused or held: nothing starts;
 5. the choice: by default ``Folio._next()`` (sealed first, then ``_free`` and
    ``choice.choose``); a baseline policy replaces only the last part;
@@ -55,7 +57,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
 
-from dodaios.folio import builder, record, review
+from dodaios.folio import builder, record, review, worth
 from dodaios.folio.choice import Choice
 from dodaios.folio.context import META_HOLD_UNTIL, Declined, Deps
 from dodaios.folio.loop import Folio
@@ -128,6 +130,19 @@ class Composed:
     span: int
 
 
+@dataclass(frozen=True, slots=True)
+class WorthPerson:
+    """How the person answers "was it worth it?" (#2363) on the first visit that shows it."""
+
+    #: The topics the person finds not worth it (``goal:nudges``, ``cell:scout/fix/1``);
+    #: everything else was worth it.
+    not_worth: tuple[str, ...] = ()
+    #: The topics the person is of two minds about: worth it or not, by the world's lot.
+    split: tuple[str, ...] = ()
+    #: Of the questions the person sees, the share they leave unanswered.
+    unanswered: float = 0.0
+
+
 @dataclass(frozen=True)
 class Plan:
     """Everything that defines one world: its projects, their cells and what happens."""
@@ -160,6 +175,8 @@ class Plan:
     #: another kind in the same area proved (a regression its kept check should catch).
     regressions: float = 0.0
     rot: tuple[Rot, ...] = ()
+    #: The person who answers the question about worth; ``None``: nobody ever answers.
+    worth: WorthPerson | None = None
 
 
 @dataclass(slots=True)
@@ -249,6 +266,15 @@ class Trace:
     #: Per goal: the ids of what its kind counts that had ended when it opened, oldest
     #: first, as the doc's rule picks them (:func:`.oracles.goal_items`).
     history: dict[str, list[str]] = field(default_factory=dict)
+    #: What the person did with each question about worth they saw (#2363):
+    #: ``(moment, project, question, topic, said)``, ``said`` ``""`` when they left it.
+    answers: list[tuple[int, str, str, str, str]] = field(default_factory=list)
+    #: Every merged run and every goal that reached its target, as it ended:
+    #: ``(moment, project, "run" or "goal", id, cell "source/kind/level" or kind of goal)``.
+    finished: list[tuple[int, str, str, str, str]] = field(default_factory=list)
+    #: Per step and project, when the plan has a person who answers: the kinds of goal
+    #: Folio itself held to be resting once it had learned (``worth.resting``).
+    worth_resting: list[dict[str, tuple[str, ...]]] = field(default_factory=list)
     #: The store at the end, for the scenarios that read it.
     store: FolioStore | None = None
     keys: dict[str, str] = field(default_factory=dict)
@@ -281,6 +307,8 @@ class Trace:
             "moves": self.moves,
             "bets": self.bets,
             "history": self.history,
+            "answers": self.answers,
+            "finished": self.finished,
         }
         text = json.dumps(body, sort_keys=True, default=str)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -369,7 +397,10 @@ class WatchedStore(FolioStore):
     ) -> Goal:
         before = self._state_of(goal.id)
         settled = super().settle_goal(goal, state, result, stamp, reason=reason)
-        self._move("goals", goal.id, before, self._state_of(goal.id))
+        after = self._state_of(goal.id)
+        self._move("goals", goal.id, before, after)
+        if before == "open" and after in ("met", "met_at_a_cost"):
+            self._trace.finished.append((stamp, goal.project, "goal", goal.id, goal.kind))
         return settled
 
     def _state_of(self, goal_id: str) -> str:
@@ -401,6 +432,10 @@ class World:
         self._planted: dict[str, PlantedLesson] = {}
         #: The world's own chance for regressions (seeded, apart from the cells' luck).
         self._judge_luck = random.Random(f"{plan.seed}:judge")  # noqa: S311 - a seeded simulation
+        #: The world's own chance for leaving a question unanswered, apart from the rest.
+        self._worth_luck = random.Random(f"{plan.seed}:worth")  # noqa: S311 - a seeded simulation
+        #: The questions about worth the person has seen.
+        self._worth_seen: set[str] = set()
         #: Per project and cell: how often its test file was renamed (:class:`Rot`).
         self._versions: dict[tuple[str, CellKey], int] = {}
         self._rot = {(self.keys[r.project], r.cell) for r in plan.rot}
@@ -512,6 +547,11 @@ class World:
         )
         self.trace.moments.append(self.clock.peek())
         self.trace.resting.append(self._resting_view())
+        if self.plan.worth is not None:
+            stamp = self.clock.peek()
+            self.trace.worth_resting.append(
+                {key: tuple(sorted(worth.resting(self.store, key, stamp))) for key in self.names}
+            )
         started = None
         if not self._holding():
             chosen = self.policy(self)
@@ -566,6 +606,27 @@ class World:
             if waiting:
                 pick = waiting[self.person.randrange(len(waiting))]
                 await self.folio.discard(pick.id, "not now")
+        if plan.worth is not None:
+            await self._answer_worth(plan.worth)
+
+    async def _answer_worth(self, person: WorthPerson) -> None:
+        """The page shows a question about worth (``worth.shown``, what ``Folio._overview``
+        puts on it): the person answers it the first time they see it, through the call the
+        route makes, or leaves it; each question is decided once, by the world's own lot."""
+        shown = worth.shown(self.store, self.clock.peek(), set(self.names))
+        if shown is None or shown.id in self._worth_seen:
+            return
+        self._worth_seen.add(shown.id)
+        said = ""
+        # Two draws for every question, so one answer never shifts the luck of the next.
+        left, mind = self._worth_luck.random(), self._worth_luck.random()
+        if left >= person.unanswered:
+            said = "not_worth" if shown.topic in person.not_worth else "worth"
+            if shown.topic in person.split and mind < 0.5:
+                said = "not_worth"
+            await self.folio.answer_worth(shown.id, said)
+        answer = (self.clock.peek(), shown.project, shown.id, shown.topic, said)
+        self.trace.answers.append(answer)
 
     def _plant(self) -> None:
         for lesson in self.plan.lessons:
@@ -754,6 +815,9 @@ class World:
             await builder.publish(deps, run, proposal, project)
             await review.settle(deps, run, "merged", corrected=corrected)
             self._proved(run.id, project.key, spec)
+            ended = self.store.run(run.id) or run
+            cell = f"{spec.source}/{spec.kind}/{spec.level}"
+            self.trace.finished.append((ended.updated_ms, project.key, "run", run.id, cell))
             return "corrected" if corrected else "clean"
         if outage:
             await self._judge(run, proposal, project, spec, sound=False, broken=True, refused=True)
