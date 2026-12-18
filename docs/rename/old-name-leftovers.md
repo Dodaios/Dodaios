@@ -1,5 +1,13 @@
 # Personal Jarvis leftovers
 
+> **Snapshot note (2026-12-18):** The table below records the 2026-10-26
+> baseline (`ad1a29656f`). Subsequent PRs (including PR #1664 and the
+> 2026-12-18 rename cleanup PRs for issue #859) reworded the remaining
+> outward-facing prose, comments/headers, install hints and macOS app-name
+> notes. Re-run the `git grep` command below (plus `-i "personal[-_ ]?jarvis"`)
+> for current line positions, and see [migration-plan.md](migration-plan.md) for
+> current release status.
+
 Dodaios was called Personal Jarvis until October 2026. This file lists every
 place in the repository that still contains the old name or an old URL, puts
 each one in a category, and says what happened to it. It belongs to block B of

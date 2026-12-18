@@ -144,17 +144,17 @@ on emitting both `plugins[]` and `skills[]`.
 
 ## 4. The upload paths, in build order
 
-### Path 1 — `jarvis plugin …` (the CLI) · **Recommended first**
+### Path 1 — `dodaios plugin …` (the CLI) · **Recommended first**
 
 The contract already demands it (a feature is a REST route
 plus an auto-CLI), the audience already has Dodaios installed, and it costs
 zero infrastructure.
 
 ```
-jarvis plugin init <name>        # scaffold the directory, ask the 6 questions
-jarvis plugin validate [path]    # the exact rules CI and the client apply
-jarvis plugin publish [path]     # fork + branch + commit + PR, via gh
-jarvis plugin status <name>      # PR checks, merge state, live in the index?
+dodaios plugin init <name>       # scaffold the directory, ask the 6 questions
+dodaios plugin validate [path]   # the exact rules CI and the client apply
+dodaios plugin publish [path]    # fork + branch + commit + PR, via gh
+dodaios plugin status <name>     # PR checks, merge state, live in the index?
 ```
 
 `publish` shells out to `gh` — already a hard dependency of our GitHub
@@ -200,7 +200,7 @@ would make it three copies and guarantee drift.
 
 **Decision: the client loader is the single implementation.** Extract the
 rule set into `dodaios/marketplace/submission_rules.py`; the registry's CI
-job installs the published `personal-jarvis` package and calls it. The
+job installs the published `dodaios` package and calls it. The
 client keeps re-validating at install time — that is not duplication, it is
 the deliberate defence against a poisoned index — but it runs *the same
 code*, so "CI green" and "the app will accept this" can no longer disagree.

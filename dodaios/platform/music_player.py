@@ -143,7 +143,7 @@ class MusicPlayer:
             return (
                 False,
                 "The background player needs the desktop extras "
-                "(`pip install \"personal-jarvis[desktop]\"` adds pywebview).",
+                "(`pip install \"dodaios[desktop]\"` adds pywebview).",
             )
         if self._unavailable_reason:
             return False, self._unavailable_reason

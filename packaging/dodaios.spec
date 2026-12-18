@@ -1,4 +1,4 @@
-# PyInstaller spec for the natively installed Personal Jarvis desktop app.
+# PyInstaller spec for the natively installed Dodaios desktop app.
 #
 # Strategy:
 # - `onedir` instead of `onefile` avoids 3-5 seconds of MEIPASS extraction and

@@ -66,8 +66,9 @@ conversation.
    60 seconds. Outputs keeps the archive card and files until mission cleanup
    removes directories older than the configured retention period, which is 14
    days by default. Approved deliverables are also copied to a user-facing
-   folder when possible: `Jarvis-Outputs` under Downloads on Windows, or
-   `~/jarvis-outputs` on macOS and Linux.
+   folder when possible: `Dodaios-Outputs` under Downloads on Windows, or
+   `~/dodaios-outputs` on macOS and Linux (existing `Jarvis-Outputs` /
+   `~/jarvis-outputs` folders stay in use).
 
 6. **Stop or run the request again from Outputs.** Hold **Abort** on a running
    card to cancel the mission and its worker processes. **Continue** appears on

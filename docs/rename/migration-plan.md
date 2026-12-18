@@ -8,17 +8,18 @@ in use because existing installs, scripts and links depend on them. This plan
 lists how each one can be retired without breaking anyone. The full list of
 remaining mentions is in [old-name-leftovers.md](old-name-leftovers.md).
 
-## Where things stand (checked 2026-10-26, release v4.0.1)
+## Where things stand (checked 2026-12-18, release v7.2.1)
 
 | Name | Today | Who depends on it |
 |---|---|---|
-| Release assets `PersonalJarvis-*` | Published next to `Dodaios-*` copies with identical bytes (`scripts/ci/installer_aliases.py`, `INSTALLER_NAME_PAIRS` in `scripts/ci/release_assets.py`) | `releases/latest/download/...` links, the in-app updater of older installs |
-| PyPI distribution | `dodaios` is the package; after 4.1.2 `personal-jarvis` is a thin package that depends on `dodaios` at the same version (step 2) | `pip install personal-jarvis`, `uvx --from personal-jarvis`, pinned requirements |
+| Release assets `PersonalJarvis-*` | Published next to `Dodaios-*` copies with identical bytes (`scripts/ci/installer_aliases.py`, `INSTALLER_NAME_PAIRS` in `scripts/ci/release_assets.py`); still downloaded on v6.1.1 (116), v7.1.0 (118) and v7.2.1 (16 on release day), so kept for now | `releases/latest/download/...` links, the in-app updater of older installs |
+| PyPI distribution | `dodaios` is the package; `personal-jarvis` is a thin package that depends on `dodaios` at the same version (step 2, done since 4.1.2) | `pip install personal-jarvis`, `uvx --from personal-jarvis`, pinned requirements |
 | CLI command | `dodaios`, `jarvis` and `personal-jarvis` all start the app (`[project.scripts]` in `pyproject.toml`) | shell history, scripts, desktop launchers, docs |
 | Control CLI | `dodaiosctl`, `jarvisctl`, `jctl` | scripts and other agents |
-| Config file | `jarvis.toml` | every install |
-| Other sources | `personal-jarvis-src.tar.gz` (next to `dodaios-src.tar.gz`), `personal-jarvis.intoto.jsonl`; the `.deb` is `dodaios_<version>_amd64.deb` after 4.1.2 | install scripts, provenance checks |
-| Windows setup identity | After 4.1.2 built and signed as `Dodaios-Setup-x64.exe`, product name `Dodaios` (`docs/code-signing-policy.md`) | SmartScreen, file properties |
+| Config file | `dodaios.toml` for new installs; existing `jarvis.toml` files stay active and are never renamed (`dodaios/core/branding.py`) | existing installs with `jarvis.toml` |
+| Other sources | `dodaios-src.tar.gz` + `personal-jarvis-src.tar.gz`; `dodaios_<version>_amd64.deb`; `personal-jarvis.intoto.jsonl` (paired with `dodaios.intoto.jsonl` in step 1.3) | install scripts, provenance checks |
+| Windows setup identity | Built and signed as `Dodaios-Setup-x64.exe`, product name `Dodaios` (`docs/code-signing-policy.md`); Windows exe version info updated to `Dodaios` in PR #1664 | SmartScreen, file properties |
+| Token broker & OAuth apps | `https://token.dodaios.ai/oauth` is live and primary (`token.personaljarvis.ai` kept as a compatibility alias for stored grants); third-party OAuth app display-name renames are tracked in `docs/marketplace/publisher-oauth-checklist.md` | marketplace OAuth plugins |
 | Environment variables | Write `DODAIOS_<NAME>` (`DODAIOS__<SECTION>__<KEY>`, `DODAIOSCTL_<NAME>`); the old `JARVIS_*`, `JARVIS__*` and `JARVISCTL_*` names keep working, and the code reads them internally (`dodaios/core/env_prefix.py`) | scripts, service units, CI, `.env` files |
 
 ## Step 1: asset aliases (largely done)
@@ -54,10 +55,10 @@ remaining mentions is in [old-name-leftovers.md](old-name-leftovers.md).
    assets. The 12-month floor this plan proposed earlier is the maintainer's
    call; the date above is the earliest proposal.
 
-## Step 2: PyPI `personal-jarvis` to `dodaios`
+## Step 2: PyPI `personal-jarvis` to `dodaios` (done; sunset pending)
 
-1. Today both names carry the full package. That doubles the upload and splits
-   the download numbers (pypistats, 2026-10-26: personal-jarvis 230 a week,
+1. Previously both names carried the full package, which doubled the upload and
+   split download numbers (pypistats, 2026-10-26: personal-jarvis 230 a week,
    dodaios 111 a week).
 2. Done after 4.1.2: `personal-jarvis` is a thin package
    (`scripts/ci/build_distributions.py`). It depends on `dodaios==<same
@@ -93,9 +94,8 @@ only:
 3. Never add a command that differs from the launcher only by case
    (`dodaiosapp`, `personaljarvis`): Windows paths ignore case (see the comment
    in `pyproject.toml`).
-4. `jarvis.toml` keeps its name. A rename would need a read-both, write-new
-   migration in the config loader, which is a functional change and out of scope
-   here.
+4. New installs create `dodaios.toml`; an existing `jarvis.toml` keeps its name
+   and stays active (`dodaios/core/branding.py`, `dodaios/core/identity_boot.py`).
 
 ## Step 4: updater compatibility for installs up to 3.1.1
 

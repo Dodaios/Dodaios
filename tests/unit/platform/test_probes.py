@@ -98,7 +98,7 @@ def test_a_missing_pynput_names_the_extra(monkeypatch):
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setattr(probes, "is_wayland", lambda: False)
     monkeypatch.setattr(probes, "_has_module", lambda _n: False)
-    assert "personal-jarvis[desktop-linux]" in probes.hotkey_unavailable_reason()
+    assert "dodaios[desktop-linux]" in probes.hotkey_unavailable_reason()
 
 
 def test_has_hotkey_windows_uses_global_hotkeys(monkeypatch):

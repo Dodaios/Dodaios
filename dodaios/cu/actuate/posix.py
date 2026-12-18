@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 _NO_BACKEND_MSG = (
     "No input backend importable on this host: neither pynput nor pyautogui "
     "is installed. Install the desktop extras "
-    "(pip install 'personal-jarvis[desktop]')."
+    "(pip install 'dodaios[desktop]')."
 )
 
 
