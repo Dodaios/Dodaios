@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en" class="overlay-transparent">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dodaios Overlay — SpeedBadge</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      html,
+      body {
+        background: transparent !important;
+      }
+    </style>
+  </head>
+  <body class="overlay-transparent">
+    <div class="stage-transparent">
+      <div class="speed-badge" id="speed-badge" style="opacity: 0">
+        <div
+          class="speed-badge__logo"
+          data-dodaios-logo
+          data-logo-size="44"
+          data-logo-variant="black"
+        ></div>
+        <div class="speed-badge__label">
+          <span class="speed-badge__glyph" id="sb-glyph"></span>
+          <span class="speed-badge__text" id="sb-text">x3</span>
+        </div>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const badgeEl = document.getElementById("speed-badge");
+        const glyphEl = document.getElementById("sb-glyph");
+        const textEl = document.getElementById("sb-text");
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(1.5, duration || 6.6);
+          const startT = cfg.startT != null ? Number(cfg.startT) : 0.0;
+          const flipT = cfg.flipT != null ? Number(cfg.flipT) : Math.max(startT + 0.8, dur - 0.87);
+          const fastLabel = cfg.fastLabel != null ? String(cfg.fastLabel) : "x3";
+
+          const state = MC.applySpeedBadge(badgeEl, glyphEl, textEl, t, {
+            startT: startT,
+            flipT: flipT,
+            fastLabel: fastLabel,
+            inDur: 0.25,
+            flipHold: 0.65,
+            outDur: 0.22,
+          });
+          return "ov-sb:" + fastLabel + ":" + state;
+        });
+      })();
+    </script>
+  </body>
+</html>

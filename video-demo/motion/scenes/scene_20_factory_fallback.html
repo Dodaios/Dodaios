@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 20 — Factory (Beta) 6-Station Pipeline Schematic</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .factory-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+        padding: 58px 72px 54px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .fac-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+      }
+
+      .fac-title {
+        font-family: var(--font-sans);
+        font-size: 46px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+      }
+
+      /* Single understated typographic BETA label — zero pill box, zero glow */
+      .fac-beta {
+        font-family: var(--font-mono);
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #f59e0b;
+      }
+
+      .fac-diagram {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .fac-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 20px;
+        border-top: 1px solid #222222;
+        font-family: var(--font-mono);
+        font-size: 22px;
+        color: #8a8a8a;
+      }
+
+      .fac-footer-accent {
+        color: #e5e5e5;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="factory-stage">
+      <header class="fac-header">
+        <h1 class="fac-title">Factory &middot; 6-Station Order Line</h1>
+        <span class="fac-beta">BETA</span>
+      </header>
+
+      <!-- Ultra-minimal flat vector 3-level 6-station schematic, razor-sharp inside 1312x738 cutout -->
+      <div class="fac-diagram">
+        <svg viewBox="0 0 1776 760" width="1776" height="760" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Quiet horizontal level guides -->
+          <line x1="0" y1="224" x2="1776" y2="224" stroke="#222222" stroke-width="1" />
+          <line x1="0" y1="476" x2="1776" y2="476" stroke="#222222" stroke-width="1" />
+          <line x1="0" y1="736" x2="1776" y2="736" stroke="#222222" stroke-width="1" />
+
+          <text x="0" y="206" fill="#737373" font-family="JetBrains Mono" font-size="18" font-weight="500">LEVEL 3 · DELIVERY BENCH</text>
+          <text x="0" y="458" fill="#737373" font-family="JetBrains Mono" font-size="18" font-weight="500">LEVEL 2 · INSPECTION &amp; GRIPPER</text>
+          <text x="0" y="718" fill="#737373" font-family="JetBrains Mono" font-size="18" font-weight="500">LEVEL 1 · CASTER &amp; PRESS</text>
+
+          <!-- Quiet vertical docking taps tying each station card to the unobstructed rail -->
+          <g stroke="#333333" stroke-width="2">
+            <line x1="260" y1="528" x2="260" y2="502" />
+            <line x1="736" y1="528" x2="736" y2="502" />
+            <line x1="736" y1="404" x2="736" y2="434" />
+            <line x1="1240" y1="404" x2="1240" y2="434" />
+            <line x1="1544" y1="168" x2="1544" y2="196" />
+            <line x1="1008" y1="168" x2="1008" y2="196" />
+          </g>
+
+          <!-- Unobstructed flat conveyor track connecting stations 01 -> 06 outside all cards -->
+          <path
+            d="M 260 502 L 736 502 L 736 434 L 1240 434 L 1544 434 L 1544 196 L 1008 196"
+            stroke="#2a2a2a"
+            stroke-width="6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            id="track-active"
+            d="M 260 502 L 736 502 L 736 434 L 1240 434 L 1544 434 L 1544 196 L 1008 196"
+            stroke="#FFD60A"
+            stroke-width="4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <g fill="#525252">
+            <circle cx="260" cy="502" r="4" />
+            <circle cx="736" cy="502" r="4" />
+            <circle cx="736" cy="434" r="4" />
+            <circle cx="1240" cy="434" r="4" />
+            <circle cx="1544" cy="196" r="4" />
+            <circle cx="1008" cy="196" r="4" />
+          </g>
+
+          <!-- Station 01: Caster -->
+          <g>
+            <rect x="64" y="528" width="392" height="156" rx="10" fill="#141414" stroke="#2a2a2a" stroke-width="1.5" />
+            <rect x="64" y="528" width="6" height="156" rx="3" fill="#3d8bff" />
+            <text x="98" y="572" fill="#8a8a8a" font-family="JetBrains Mono" font-size="19" font-weight="600">01 · CASTER</text>
+            <text x="98" y="616" fill="#ffffff" font-family="Inter Variable" font-size="30" font-weight="700">Pour Order</text>
+            <text x="98" y="654" fill="#a3a3a3" font-family="JetBrains Mono" font-size="19">new thread turn</text>
+          </g>
+
+          <!-- Station 02: Press -->
+          <g>
+            <rect x="540" y="528" width="392" height="156" rx="10" fill="#141414" stroke="#2a2a2a" stroke-width="1.5" />
+            <rect x="540" y="528" width="6" height="156" rx="3" fill="#ffd60a" />
+            <text x="574" y="572" fill="#8a8a8a" font-family="JetBrains Mono" font-size="19" font-weight="600">02 · PRESS</text>
+            <text x="574" y="616" fill="#ffffff" font-family="Inter Variable" font-size="30" font-weight="700">Stamp Diff</text>
+            <text x="574" y="654" fill="#a3a3a3" font-family="JetBrains Mono" font-size="19">revision recorded</text>
+          </g>
+
+          <!-- Station 03: Inspection -->
+          <g>
+            <rect x="540" y="248" width="420" height="156" rx="10" fill="#141414" stroke="#2a2a2a" stroke-width="1.5" />
+            <rect x="540" y="248" width="6" height="156" rx="3" fill="#22c35e" />
+            <text x="574" y="292" fill="#8a8a8a" font-family="JetBrains Mono" font-size="19" font-weight="600">03 · INSPECTION</text>
+            <text x="574" y="336" fill="#ffffff" font-family="Inter Variable" font-size="30" font-weight="700">Pytest &amp; Rules</text>
+            <text x="574" y="374" fill="#a3a3a3" font-family="JetBrains Mono" font-size="19">diff checks · retry loop</text>
+          </g>
+
+          <!-- Station 04: Gripper -->
+          <g>
+            <rect x="1044" y="248" width="392" height="156" rx="10" fill="#141414" stroke="#2a2a2a" stroke-width="1.5" />
+            <rect x="1044" y="248" width="6" height="156" rx="3" fill="#3d8bff" />
+            <text x="1078" y="292" fill="#8a8a8a" font-family="JetBrains Mono" font-size="19" font-weight="600">04 · GRIPPER</text>
+            <text x="1078" y="336" fill="#ffffff" font-family="Inter Variable" font-size="30" font-weight="700">Pick Workpiece</text>
+            <text x="1078" y="374" fill="#a3a3a3" font-family="JetBrains Mono" font-size="19">verification passed</text>
+          </g>
+
+          <!-- Station 05: Lift -->
+          <g>
+            <rect x="1348" y="12" width="388" height="156" rx="10" fill="#141414" stroke="#2a2a2a" stroke-width="1.5" />
+            <rect x="1348" y="12" width="6" height="156" rx="3" fill="#f59e0b" />
+            <text x="1382" y="56" fill="#8a8a8a" font-family="JetBrains Mono" font-size="19" font-weight="600">05 · LIFT</text>
+            <text x="1382" y="100" fill="#ffffff" font-family="Inter Variable" font-size="30" font-weight="700">Cavern Hoist</text>
+            <text x="1382" y="138" fill="#a3a3a3" font-family="JetBrains Mono" font-size="19">cradle to top floor</text>
+          </g>
+
+          <!-- Station 06: Bench -->
+          <g>
+            <rect x="788" y="12" width="440" height="156" rx="10" fill="#171717" stroke="#383838" stroke-width="1.5" />
+            <rect x="788" y="12" width="6" height="156" rx="3" fill="#ffd60a" />
+            <text x="822" y="56" fill="#ffd60a" font-family="JetBrains Mono" font-size="19" font-weight="600">06 · BENCH</text>
+            <text x="822" y="100" fill="#ffffff" font-family="Inter Variable" font-size="30" font-weight="700">Order Delivered</text>
+            <text x="822" y="138" fill="#4ade80" font-family="JetBrains Mono" font-size="19">artifacts + diff ready</text>
+          </g>
+
+          <!-- Crisp flat carrier sled marker (zero outer glow) -->
+          <circle id="carrier-dot" cx="260" cy="502" r="11" fill="#FFD60A" stroke="#0A0A0A" stroke-width="3" />
+        </svg>
+      </div>
+
+      <footer class="fac-footer">
+        <span class="fac-footer-accent" id="fac-order-meta">Order #a1c9e2 &middot; wt/vat-fix &middot; 9 passed &middot; Bench</span>
+        <span id="fac-status-meta">3-level evidence-driven carrier</span>
+      </footer>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const trackActive = document.getElementById("track-active");
+        const carrierDot = document.getElementById("carrier-dot");
+        const statusMetaEl = document.getElementById("fac-status-meta");
+
+        const pts = [
+          [260, 502],
+          [736, 502],
+          [736, 434],
+          [1240, 434],
+          [1544, 434],
+          [1544, 196],
+          [1008, 196],
+        ];
+        const segLens = [];
+        let totalLen = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+          segLens.push(d);
+          totalLen += d;
+        }
+
+        function sampleTrack(frac) {
+          let dist = MC.clamp01(frac) * totalLen;
+          for (let i = 0; i < segLens.length; i++) {
+            if (dist <= segLens[i] || i === segLens.length - 1) {
+              const f = segLens[i] > 0 ? dist / segLens[i] : 0;
+              return [
+                MC.lerp(pts[i][0], pts[i + 1][0], f),
+                MC.lerp(pts[i][1], pts[i + 1][1], f),
+              ];
+            }
+            dist -= segLens[i];
+          }
+          return pts[pts.length - 1];
+        }
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(3.0, duration || 5.35);
+
+          if (cfg && cfg.transcript) {
+            try {
+              const parsed = JSON.parse(String(cfg.transcript));
+              if (parsed && typeof parsed === "object" && parsed.version) {
+                statusMetaEl.textContent = "dodaios " + String(parsed.version) + " · local runtime";
+              }
+            } catch (_err) {
+              // Keep clean schematic subtitle if transcript is non-JSON plain text
+            }
+          }
+
+          const p = MC.EASE_SMOOTH(MC.remap(t, 0.15, dur * 0.88));
+          const pos = sampleTrack(p);
+          carrierDot.setAttribute("cx", pos[0].toFixed(1));
+          carrierDot.setAttribute("cy", pos[1].toFixed(1));
+
+          trackActive.setAttribute("stroke-dasharray", totalLen.toFixed(1));
+          trackActive.setAttribute("stroke-dashoffset", ((1 - p) * totalLen).toFixed(1));
+
+          return "s20fac:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>
