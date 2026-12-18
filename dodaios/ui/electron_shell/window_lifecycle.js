@@ -50,4 +50,9 @@ function canopyBounds(screen, main, current = null) {
   };
 }
 
-module.exports = { canopyBounds, closeHiddenWindows };
+function watchLauncher(app, input) {
+  input.once("end", () => app.quit());
+  input.resume();
+}
+
+module.exports = { canopyBounds, closeHiddenWindows, watchLauncher };
