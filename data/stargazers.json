@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
   "count": 493,
-  "forks": 209,
-  "placed": 106,
-  "stated": 127,
-  "generatedAt": "2026-12-18T05:40:42.861Z",
+  "forks": 211,
+  "placed": 107,
+  "stated": 128,
+  "generatedAt": "2026-12-18T13:05:28.654Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -228,6 +228,13 @@
       "lon": -70.654,
       "label": "Dominican Republic",
       "country": "Dominican Republic",
+      "count": 1
+    },
+    {
+      "lat": 25.232,
+      "lon": 55.278,
+      "label": "Dubai",
+      "country": "United Arab Emirates",
       "count": 1
     },
     {
