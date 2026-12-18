@@ -920,6 +920,8 @@ def _tar_plan(folder: Path) -> tuple[int, list[str]]:
 
 def _tar_filter(held: set[str]) -> object:
     def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+        if info.issym() or info.islnk():
+            return None
         parts = PurePosixPath(info.name).parts
         if any(part in _SKIP_DIRS for part in parts):
             return None
@@ -1289,8 +1291,14 @@ async def pull_conversation(
         relative = out.strip()
         if code != 0 or not relative:
             return False
+        if not re.fullmatch(r"sessions/\d{4}/\d{2}/\d{2}/rollout-[A-Za-z0-9._-]+\.jsonl", relative):
+            return False
+        codex_root = _codex_home(home).resolve()
+        candidate = (codex_root / relative).resolve()
+        if not candidate.is_relative_to(codex_root):
+            return False
         remote = f"{remote_home}/.codex/{relative}"
-        target = _codex_home(home) / relative
+        target = candidate
     else:
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
