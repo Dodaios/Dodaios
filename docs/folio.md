@@ -339,11 +339,13 @@ runs and 300 newest proposals over all projects (`PAGE_RUNS`,
 from it, as `named_runs`, come the runs a cell names that the window lacks,
 however old, each with the title of its work, so each of a cell's last runs
 can be named and opened; the list does not show them. That is at most 5 per
-cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
-run, in either list, is an entry of the history: it comes without its journal
-and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
-`loop.py`), which only the detail of work in hand or in review shows, and its
-journal is not read.
+cell, read from the project's 400 newest runs (`record.RUNS_READ`), in every
+project that is switched on. A settled run, in either list, is an entry of the
+history: it comes without its journal and the review facts (`tests`,
+`changed`, `critic`; `REVIEW_FACTS` in `loop.py`), which only the detail of
+work in hand or in review shows, and its journal is not read. It keeps what
+its entry shows: Folio's `note` (why it failed, was declined or closed), the
+`summary` of what a merge changed, its `pr` and its `thread`.
 
 **The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
 one column, at every width. From the top: a field for an idea of the person's
