@@ -990,6 +990,12 @@
   },
   "sidebar": {
     "canopy": {
+      "back": "Voltar ao Dodaios",
+      "package": "Escolher pasta do pacote",
+      "unix": "O Canopy não responde. Abra {launcher} e tente novamente. Para a primeira instalação, obtenha um pacote offline confiável para este computador e escolha a pasta com o inicializador e Station.",
+      "shown": "Abra {launcher} na pasta indicada e tente novamente. Escolha um distrito para instalar o jogo.",
+      "incomplete": "Escolha a pasta com {launcher}, Station/Canopy.zip e Station/package.json.",
+      "unavailable": "Não foi possível mostrar o inicializador. Abra {launcher} no gerenciador de arquivos e tente novamente.",
       "title": "Canopy",
       "window": "Abrir o campus em uma janela separada",
       "continue": "Abrir o Canopy nesta janela",

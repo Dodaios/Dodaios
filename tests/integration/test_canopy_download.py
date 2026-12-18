@@ -421,3 +421,37 @@ def test_same_size_edit_to_staged_bytes_never_becomes_an_executable(
     monkeypatch.setattr(canopy_download.os, "fsync", tamper)
     assert _client().post(_PATH).status_code == 409
     assert not list(user_dirs.downloads_dir().iterdir())
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_locate_offline_package(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    from dodaios.agentic_ide import native_picker
+
+    endpoint = _PATH + "/package"
+    client = _client()
+    assert client.post(endpoint).status_code == 404
+    monkeypatch.setattr(downloads_routes, "detect_platform", lambda: platform)
+    assert _client(native=False).post(endpoint).status_code == 404
+    assert _client(peer="192.0.2.1").post(endpoint).status_code == 403
+    assert client.post(endpoint, json={"path": str(tmp_path)}).status_code == 400
+    assert client.post(endpoint, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    choice = native_picker.PickResult(cancelled=True)
+    monkeypatch.setattr(native_picker, "choose_folder", lambda **kwargs: choice)
+    assert client.post(endpoint).json() == {"result": "cancelled"}
+    choice = native_picker.PickResult(path=str(tmp_path))
+    station = tmp_path / "Station"
+    station.mkdir()
+    (station / "package.json").touch()
+    if platform == "darwin":
+        launcher = tmp_path / "Canopy.app"
+        launcher.mkdir()
+    else:
+        launcher = tmp_path / "Canopy" / "Canopy"
+        launcher.parent.mkdir()
+        launcher.touch()
+    assert client.post(endpoint).json() == {"result": "incomplete"}
+    (station / "Canopy.zip").touch()
+    monkeypatch.setattr(open_path, "reveal_in_folder", lambda path: path == launcher)
+    assert client.post(endpoint).json() == {"result": "shown"}

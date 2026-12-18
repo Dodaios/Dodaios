@@ -990,6 +990,12 @@
   },
   "sidebar": {
     "canopy": {
+      "back": "Back to Dodaios",
+      "package": "Choose package folder",
+      "unix": "Canopy is not responding. Open {launcher} and retry. For a first installation, obtain a trusted offline package for this computer and select the folder containing the launcher and Station.",
+      "shown": "Open {launcher} in the folder shown, then retry. Choose a district to install the game.",
+      "incomplete": "Select the folder containing {launcher}, Station/Canopy.zip and Station/package.json.",
+      "unavailable": "Could not show the launcher. Open {launcher} in your file manager, then retry.",
       "title": "Canopy",
       "window": "Open the campus in its own window",
       "continue": "Open Canopy in this window",

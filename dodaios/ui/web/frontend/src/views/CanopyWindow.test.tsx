@@ -106,7 +106,7 @@ it("does not offer an unverified player when a different application answers", a
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ app: "other", installed: true, version: "0.5.4" }));
   render(<CanopyWindow />);
   await screen.findByRole("status");
-  await screen.findByRole("button");
+  await screen.findByRole("button", { name: "Erneut versuchen" });
   expect(document.querySelector("iframe")).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
 });
@@ -141,7 +141,7 @@ it("joins only a verified local player in the same detached review window", asyn
   expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(link.href).toBe("http://localhost:7820/?lang=de&join=1");
   expect(screen.queryByRole("link")).toBeNull();
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledWith("http://localhost:7820/join-ready", {
     cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
@@ -160,7 +160,7 @@ it("offers an explicit retry if browser policy blocks the verified handoff", asy
   expect(navigate).toHaveBeenCalledOnce();
   act(() => vi.advanceTimersByTime(3000));
   expect(screen.getByRole("link").getAttribute("target")).toBe("_self");
-  expect(screen.getByRole("button")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeTruthy();
   expect(navigate).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledWith("http://localhost:7820/join-ready", expect.anything());
@@ -183,7 +183,7 @@ it("rejects malformed or unrelated review services before navigation", async () 
   const navigate = preview();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "unrelated" }));
   render(<CanopyWindow />);
-  await screen.findByRole("button");
+  await screen.findByRole("button", { name: "Erneut versuchen" });
   expect(navigate).not.toHaveBeenCalled();
   expect(screen.queryByRole("link")).toBeNull();
   expect(document.querySelector("iframe")).toBeNull();
@@ -199,4 +199,51 @@ it("cannot trigger a review handoff when a page opens the window with an opener"
   await screen.findByRole("link");
   expect(fetch).toHaveBeenCalledOnce();
   expect(navigate).not.toHaveBeenCalled();
+});
+
+it.each([["MacIntel", "Canopy.app"], ["Linux x86_64", "Canopy/Canopy"]])(
+  "locates a local package on %s and retries into installation, then the campus",
+  async (platform, launcher) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(Response.json({ result: "incomplete" }))
+      .mockResolvedValueOnce(Response.json({ result: "shown" }))
+      .mockResolvedValueOnce(Response.json({ ...installed, installed: false }))
+      .mockResolvedValueOnce(Response.json(installed));
+    render(<CanopyWindow />);
+    const choose = await screen.findByRole("button", { name: "Paketordner auswählen" });
+    expect(screen.getByRole("status").textContent).toContain(launcher);
+    expect(fetch).toHaveBeenCalledOnce();
+    fireEvent.click(choose);
+    expect((await screen.findByRole("alert")).textContent).toContain("Station/Canopy.zip");
+    fireEvent.click(choose);
+    await screen.findByText(/im angezeigten Ordner/);
+    expect(fetch).toHaveBeenNthCalledWith(3, "/api/downloads/canopy/package",
+      expect.objectContaining({ method: "POST", mode: "same-origin" }));
+    const retry = () => screen.getByRole("button", { name: "Erneut versuchen" });
+    fireEvent.click(retry());
+    await screen.findByText(installed.version);
+    expect(document.querySelector("iframe")?.src).toBe("http://127.0.0.1:7820/?lang=de");
+    fireEvent.click(retry());
+    expect((await screen.findByTitle("Canopy")).getAttribute("src")).toContain("&join=1");
+    expect(fetch).toHaveBeenCalledTimes(5);
+  },
+);
+
+it.each(["loading", "offline", "ready"])("returns from the detached desktop while %s", async (phase) => {
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+  if (phase === "loading") vi.mocked(fetch).mockReturnValueOnce(new Promise(() => {}));
+  else if (phase === "offline") vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
+  else vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ focused: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  render(<CanopyWindow />);
+  if (phase === "offline") await screen.findByText("Paketordner auswählen");
+  if (phase === "ready") await screen.findByTitle("Canopy");
+  fireEvent.click(screen.getByRole("button", { name: "Zurück zu Dodaios" }));
+  expect(fetch).toHaveBeenCalledWith("/api/window/focus", expect.objectContaining({ method: "POST" }));
+  expect(fetch).toHaveBeenLastCalledWith("/api/window/reattach", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ view: "canopy" }),
+  }));
 });

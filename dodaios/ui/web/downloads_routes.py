@@ -168,10 +168,12 @@ def _require_native(request: Request) -> None:
         raise HTTPException(status_code=404, detail="native-file-actions-disabled")
 
 
-async def _require_local_canopy_action(request: Request) -> None:
-    """Keep both studio actions native, authenticated, local and input-free."""
+async def _require_local_canopy_action(
+    request: Request, *, platforms: tuple[str, ...] = ("win32",)
+) -> None:
+    """Keep studio actions native, authenticated, local and input-free."""
     _require_native(request)
-    if detect_platform() != "win32":
+    if detect_platform() not in platforms:
         raise HTTPException(status_code=404, detail="canopy-unsupported-platform")
 
     from dodaios.ui.web import peer_owner, surface_security
@@ -198,6 +200,38 @@ async def _require_local_canopy_action(request: Request) -> None:
     async for chunk in request.stream():
         if chunk:
             raise HTTPException(status_code=400, detail="canopy-input-not-allowed")
+
+
+def _show_canopy_package() -> str:
+    """Reveal only the launcher in a user-selected release. Never execute it."""
+    from dodaios.agentic_ide import native_picker
+    from dodaios.platform.open_path import reveal_in_folder
+
+    choice = native_picker.choose_folder(start=str(user_dirs.downloads_dir()))
+    if choice.cancelled:
+        return "cancelled"
+    if choice.error or not choice.path:
+        return "unavailable"
+    root = Path(choice.path)
+    station = root / "Station"
+    mac = detect_platform() == "darwin"
+    launcher = root / ("Canopy.app" if mac else "Canopy/Canopy")
+    if (
+        not (station / "Canopy.zip").is_file()
+        or not (station / "package.json").is_file()
+        or launcher.is_symlink()
+        or not (launcher.is_dir() if mac else launcher.is_file())
+    ):
+        return "incomplete"
+    return "shown" if reveal_in_folder(launcher) else "unavailable"
+
+
+@router.post("/canopy/package")
+async def show_canopy_package(request: Request, response: Response) -> dict[str, str]:
+    """Let the desktop user locate a trusted offline macOS or Linux package."""
+    await _require_local_canopy_action(request, platforms=("darwin", "linux"))
+    response.headers["Cache-Control"] = "no-store"
+    return {"result": await asyncio.to_thread(_show_canopy_package)}
 
 
 @router.post("/canopy/start")

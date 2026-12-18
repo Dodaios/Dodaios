@@ -990,6 +990,12 @@
   },
   "sidebar": {
     "canopy": {
+      "back": "Volver a Dodaios",
+      "package": "Elegir carpeta del paquete",
+      "unix": "Canopy no responde. Abre {launcher} y vuelve a intentarlo. Para instalarlo por primera vez, consigue un paquete sin conexión de confianza para este equipo y elige la carpeta con el lanzador y Station.",
+      "shown": "Abre {launcher} en la carpeta indicada y vuelve a intentarlo. Elige un distrito para instalar el juego.",
+      "incomplete": "Elige la carpeta con {launcher}, Station/Canopy.zip y Station/package.json.",
+      "unavailable": "No se pudo mostrar el lanzador. Abre {launcher} en el gestor de archivos y vuelve a intentarlo.",
       "title": "Canopy",
       "window": "Abrir el campus en una ventana independiente",
       "continue": "Abrir Canopy en esta ventana",

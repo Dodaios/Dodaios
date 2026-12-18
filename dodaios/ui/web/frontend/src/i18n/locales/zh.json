@@ -990,6 +990,12 @@
   },
   "sidebar": {
     "canopy": {
+      "back": "返回 Dodaios",
+      "package": "选择安装包文件夹",
+      "unix": "Canopy 无响应。请打开 {launcher} 后重试。首次安装时，请获取适用于此计算机的可信离线安装包，然后选择包含启动器和 Station 的文件夹。",
+      "shown": "在显示的文件夹中打开 {launcher} 后重试。选择一个区域来安装游戏。",
+      "incomplete": "请选择包含 {launcher}、Station/Canopy.zip 和 Station/package.json 的文件夹。",
+      "unavailable": "无法显示启动器。请在文件管理器中打开 {launcher} 后重试。",
       "title": "Canopy",
       "window": "在独立窗口中打开园区",
       "continue": "在此窗口打开 Canopy",

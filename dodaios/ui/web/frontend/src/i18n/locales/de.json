@@ -990,6 +990,12 @@
   },
   "sidebar": {
     "canopy": {
+      "back": "Zurück zu Dodaios",
+      "package": "Paketordner auswählen",
+      "unix": "Canopy antwortet nicht. Öffne {launcher} und versuche es erneut. Für die Erstinstallation brauchst du ein vertrauenswürdiges Offline-Paket für diesen Computer. Wähle den Ordner mit dem Launcher und „Station“.",
+      "shown": "Öffne {launcher} im angezeigten Ordner und versuche es erneut. Wähle dann einen Bezirk, um das Spiel zu installieren.",
+      "incomplete": "Wähle den Ordner mit {launcher}, Station/Canopy.zip und Station/package.json.",
+      "unavailable": "Der Launcher konnte nicht angezeigt werden. Öffne {launcher} im Dateimanager und versuche es erneut.",
       "title": "Canopy",
       "window": "Campus in einem eigenen Fenster öffnen",
       "continue": "Canopy in diesem Fenster öffnen",

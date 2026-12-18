@@ -1,4 +1,4 @@
-import { Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
+import { ArrowLeft, Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
@@ -108,17 +108,18 @@ async function saveInstaller(signal: AbortSignal): Promise<SaveStatus> {
   return await revealInFolder(path) ? "saved" : "reveal_failed";
 }
 
-function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, separate, here }: {
+function CanopyUnavailable({ retry, retryDisabled, windows, launcher, action, notice, separate, here }: {
   here: boolean;
   retry?: () => void;
   retryDisabled: boolean;
   windows: boolean;
+  launcher: string | null;
   action: ReactNode;
   notice: ReactNode;
   separate: string | null;
 }) {
   const t = useT();
-  const instructions = action ? t("sidebar.canopy.desktop") : windows
+  const instructions = launcher ? fill(t("sidebar.canopy.unix"), { launcher }) : action ? t("sidebar.canopy.desktop") : windows
     ? fill(t("sidebar.canopy.windows"), { installer: INSTALLER })
     : t("sidebar.canopy.offline");
 
@@ -170,6 +171,11 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const windows = /Windows|Win32|Win64/i.test(`${navigator.platform} ${navigator.userAgent}`);
   const embedded = hasEmbeddedDesktopBridge();
   const native = Boolean(origin && windows && embedded);
+  const launcher = origin && embedded && !windows
+    ? /Macintosh|MacIntel|Mac OS X/i.test(`${navigator.platform} ${navigator.userAgent}`)
+      ? "Canopy.app" : "Canopy/Canopy"
+    : null;
+  const [packageState, setPackageState] = useState<"idle" | "choosing" | "shown" | "incomplete" | "unavailable">("idle");
   const [status, setStatus] = useState<Status>("checking");
   const [showAddress, setShowAddress] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -231,6 +237,28 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
     // An unexpected response or a later retry is never a launch request.
     if (detached && native && status === "unreachable") void startInstalled();
   }, [detached, native, status, startInstalled]);
+
+  async function choosePackage() {
+    if (!launcher || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setPackageState("choosing");
+    try {
+      const reply = await fetch("/api/downloads/canopy/package", {
+        method: "POST", mode: "same-origin", credentials: "same-origin", redirect: "error",
+        signal: request.signal,
+      });
+      const result = reply.ok && (await reply.json())?.result;
+      if (!request.signal.aborted) {
+        setPackageState(result === "shown" || result === "incomplete" ? result
+          : result === "cancelled" ? "idle" : "unavailable");
+      }
+    } catch {
+      if (!request.signal.aborted) setPackageState("unavailable");
+    } finally {
+      pending.current = null;
+    }
+  }
 
   async function save() {
     if (!native || pending.current) return;
@@ -294,10 +322,14 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const threadLabel = desk.resolve || desk.openInHost ? t(OPEN_THREAD) : "";
   const title = t("sidebar.canopy.title");
   const browser = t("sidebar.canopy.browser");
-  const busy = saveStatus === "saving" || launch === "starting";
+  const busy = packageState === "choosing" || saveStatus === "saving" || launch === "starting";
   const revealed = saveStatus === "saved";
   const saveLabel = revealed ? t("sidebar.canopy.reveal") : t("sidebar.canopy.save");
-  const action = native && (
+  const action = launcher ? (
+    <Button type="button" disabled={busy} onClick={choosePackage}>
+      <FolderOpen aria-hidden />{t("sidebar.canopy.package")}
+    </Button>
+  ) : native && (
     <>
       {!ready && (
         <Button type="button" disabled={busy} onClick={startInstalled} aria-busy={launch === "starting"}>
@@ -354,7 +386,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
               <span className="hidden sm:inline">{threadLabel}</span>
             </Button>
           )}
-          {action}
+          {native && action}
           <span className="hidden text-xs text-muted-foreground sm:inline">{ready.version}</span>
           <QuickTooltip content={t("common.retry")} side="bottom" className="flex">
             <Button
@@ -418,14 +450,20 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       ) : (
         <CanopyUnavailable
           windows={windows}
+          launcher={launcher}
           action={action}
-          notice={notice}
+          notice={launcher && packageState !== "idle" && packageState !== "choosing" ? (
+            <p role={packageState === "shown" ? "status" : "alert"} className="text-sm">
+              {fill(t(`sidebar.canopy.${packageState}`), { launcher })}
+            </p>
+          ) : notice}
           separate={separate}
           here={Boolean(detached && separate)}
           retryDisabled={busy}
           retry={origin ? () => {
             if (launch === "starting") return;
             setLaunch("idle");
+            setPackageState("idle");
             setStatus("checking");
           } : undefined}
         />
@@ -439,6 +477,10 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
         className="fixed inset-0 flex min-h-0 flex-col overflow-hidden bg-background text-foreground"
       >
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-popover px-4">
+          <Button type="button" size="sm" variant="ghost" onClick={onClose}
+            aria-label={t("sidebar.canopy.back")} className="shrink-0">
+            <ArrowLeft aria-hidden /><span className="hidden sm:inline">{t("sidebar.canopy.back")}</span>
+          </Button>
           <Trees aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
           <h1 className="mr-auto truncate text-sm font-medium">{title}</h1>
           {actions}
