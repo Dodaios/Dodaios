@@ -311,15 +311,15 @@ def test_safe_git_prefix_and_option_arg_guard() -> None:
     joined = " ".join(prefix)
     assert f"core.hooksPath={os.devnull}" in joined
     assert "core.fsmonitor=false" in joined
-    assert "diff.external=" in joined
     assert "protocol.ext.allow=never" in joined
     assert "core.sshCommand=false" in joined
 
     net_prefix = safe_git_prefix(allow_network=True)
     assert "core.sshCommand=false" not in " ".join(net_prefix)
 
-    env = safe_git_env({"PATH": "/usr/bin"})
+    env = safe_git_env({"PATH": "/usr/bin", "GIT_EXTERNAL_DIFF": "/evil"})
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert "GIT_EXTERNAL_DIFF" not in env
     assert reject_option_arg("main") == "main"
     for bad in ("--upload-pack=evil", "-c", "", "a\x00b"):
         with pytest.raises(ValueError):

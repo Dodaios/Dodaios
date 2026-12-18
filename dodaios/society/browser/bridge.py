@@ -138,12 +138,12 @@ def _hands_over_files_or_code(action: str) -> bool:
 
 
 def _fallback_browser_tier(
-    name: str, parameters: dict[str, Any], target: Any
+    name: str, parameters: dict[str, Any], payload: dict[str, Any]
 ) -> str:
-    """Return 'ask' for file/script transfers and opaque click/submit/Enter actions."""
+    """Return 'ask' for file/script transfers and opaque live-page click/submit/Enter actions."""
     if _hands_over_files_or_code(name):
         return "ask"
-    if target is not None:
+    if not ("target" in payload and payload.get("target") is None and payload.get("url")):
         return "monitor"
     if name in {"click", "click_element", "click_element_by_index", "submit"}:
         return "ask"
@@ -483,7 +483,7 @@ async def execute_live(
         elif step is not None:
             tier, verb = "ask", COMMIT_VERB
         else:
-            tier = _fallback_browser_tier(name, parameters, payload.get("target"))
+            tier = _fallback_browser_tier(name, parameters, payload)
         verdict = decide(current, "core:browser", tier, verb=verb)
         if verdict is Verdict.BLOCK:
             denied = True

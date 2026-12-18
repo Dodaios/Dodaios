@@ -50,17 +50,16 @@ _FIXED_HUMAN_TOOLS: Final[frozenset[str]] = frozenset(
 )
 
 
-_OWN_MCP_PREFIXES: Final[tuple[str, ...]] = ("mcp__dodaios__", "mcp__jarvis__")
-
-
 def _rule_tool_key(tool: str) -> str:
     """Preserve third-party MCP server identity while canonicalizing Dodaios's own gateway."""
+    from dodaios.core.mcp_names import own_cli_tool
+
     raw = (tool or "").strip()
     if not raw:
         return ""
-    low = raw.lower()
-    if low.startswith(_OWN_MCP_PREFIXES):
-        return bare_tool(raw)
+    own = own_cli_tool(raw)
+    if own is not None:
+        return bare_tool(own)
     if raw.startswith("mcp__") or "/" in raw:
         return raw
     return bare_tool(raw)

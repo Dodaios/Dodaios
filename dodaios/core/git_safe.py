@@ -14,11 +14,8 @@ from typing import Final
 
 _BASE_SAFE_CONFIG: Final[tuple[str, ...]] = (
     "core.fsmonitor=false",
-    "diff.external=",
     "protocol.ext.allow=never",
     "core.quotePath=false",
-    "filter.*.clean=",
-    "filter.*.smudge=",
 )
 
 
@@ -46,6 +43,7 @@ def safe_git_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ if base_env is None else base_env)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("GCM_INTERACTIVE", "never")
+    env.pop("GIT_EXTERNAL_DIFF", None)
     return env
 
 

@@ -134,18 +134,18 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
     scheduler can never disagree about where tokens are exchanged.
     """
     from dodaios.marketplace.auth import PkceLoopbackConfig
-    from dodaios.marketplace.publisher_clients import resolve_client
+    from dodaios.marketplace.publisher_clients import broker_family_for_client
     from dodaios.marketplace.read_only import effective_oauth_scopes
 
-    # Only a seed-verified plugin resolved by ``resolve_client`` to a shipped
-    # client without a secret receives a token broker. Community manifests
-    # copying a shipped ``client_id`` cannot claim Dodaios's broker.
-    resolved = resolve_client(plugin_id, auth.client_id, auth.client_secret)
-    client_id, client_secret, broker = (
-        resolved.client_id,
-        resolved.client_secret,
-        resolved.token_broker,
-    )
+    client_id, client_secret = resolve_pkce_client(plugin_id, auth.client_id, auth.client_secret)
+    # Only a seed-verified plugin whose effective client has no secret gets a
+    # token broker. Community manifests copying a shipped client_id cannot claim
+    # Dodaios's broker.
+    broker: str | None = None
+    if not client_secret:
+        candidate = broker_family_for_client(client_id)
+        if candidate and oauth_client_family(plugin_id) == candidate:
+            broker = candidate
     return PkceLoopbackConfig(
         plugin_id=plugin_id,
         authorization_url=auth.authorization_url,
