@@ -143,7 +143,7 @@ def test_a_file_larger_than_its_header_says_is_refused(
 
     def lying_open(self, name, *args, **kwargs):
         info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
-        if info.filename == "entities.jsonl":
+        if info.filename == "items/dodaios.entity.jsonl":
             return io.BytesIO(b"x" * (info.file_size + 100))
         return real_open(self, name, *args, **kwargs)
 
@@ -163,7 +163,8 @@ def test_a_checksum_line_for_a_file_this_version_does_not_read_is_skipped(source
     assert set(read_bundle(_zip(extended))) == set(files)
 
     tampered = dict(extended)
-    tampered["entities.jsonl"] = files["entities.jsonl"] + b'{"id": "x"}\n'
+    entities = "items/dodaios.entity.jsonl"
+    tampered[entities] = files[entities] + b'{"id": "x"}\n'
     with pytest.raises(BundleError, match="checksum mismatch"):
         read_bundle(_zip(tampered))
 
