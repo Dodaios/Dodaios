@@ -510,6 +510,9 @@ async def _run_cli_once(
     finally:
         _REMOTE_PLANNING.reset(remote_token)
 
+    if plan.proc is None and handle.cancel.is_set():
+        _release_plan(plan)
+        return _Outcome("cancelled", None, {}, None, None)
     if planner is not None:
         _rc._note_lead_input(
             plan,
@@ -567,9 +570,13 @@ async def _run_cli_once(
                 keep_stdin=plan.keep_stdin,
                 meta=hosted_turn_meta(handle, runner, plan, cwd, started_at, identity=identity),
                 close_stdin_on=close_on,
+                cancel=handle.cancel,
             )
         if hosted is not None:
             proc = hosted
+        elif handle.cancel.is_set():
+            _release_plan(plan)
+            return _Outcome("cancelled", None, {}, None, None)
         else:
             if (
                 getattr(handle, "goal_turn", False)

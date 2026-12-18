@@ -51,6 +51,10 @@ LIVE_HOST_PATIENCE_S = 10.0
 HOST_LOST_CODE = -1
 
 
+class _SpawnCancelled(Exception):
+    """Stop arrived before the spawn request was sent."""
+
+
 class TurnHandedOver(RuntimeError):
     """Another app process attached to the turn host and carries this turn on.
 
@@ -396,12 +400,15 @@ class TurnHostClient:
         keep_stdin: bool,
         meta: dict[str, Any],
         close_stdin_on: str = "",
+        cancel: asyncio.Event | None = None,
     ) -> HostedCli:
         self._spawning += 1
         try:
             session_id = str(meta.get("session_id") or "")
             if session_id:
                 await self._kill_unattached_session_turns(session_id)
+            if cancel is not None and cancel.is_set():
+                raise _SpawnCancelled
             reply = await self._request(
                 {
                     "op": "spawn",
@@ -945,6 +952,7 @@ async def spawn(
     keep_stdin: bool,
     meta: dict[str, Any],
     close_stdin_on: str = "",
+    cancel: asyncio.Event | None = None,
 ) -> HostedCli | None:
     """Start ``argv`` in the turn host, or ``None`` when no host can take it."""
     client = await get_client(start=True)
@@ -962,7 +970,10 @@ async def spawn(
             keep_stdin=keep_stdin,
             meta=meta,
             close_stdin_on=close_stdin_on,
+            cancel=cancel,
         )
+    except _SpawnCancelled:
+        return None
     except (ConnectionError, RuntimeError, OSError) as exc:
         log.warning("turn host: spawn refused (%s) — the CLI runs in-process", exc)
         return None

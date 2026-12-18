@@ -668,7 +668,7 @@ async def _continue_on_fallback_provider(
             signal=outcome.limit,
             visited_runners=visited,
         )
-        if decision is None:
+        if decision is None or current_handle.cancel.is_set():
             break
         if decision.action == "wait":
             log.info(
@@ -684,7 +684,7 @@ async def _continue_on_fallback_provider(
                 )
             )
             ok = await _wait_for_reset(current_handle, decision.wait_seconds)
-            if not ok:
+            if not ok or current_handle.cancel.is_set():
                 break
             prompt = (
                 "Continue where you stopped. The usage limit has reset; "
@@ -707,9 +707,16 @@ async def _continue_on_fallback_provider(
             getattr(current_handle.session, "cwd", ""),
             str(getattr(current_handle.session, "session_id", "") or ""),
         )
+        if current_handle.cancel.is_set():
+            break
         moved, next_runner, pending_handover = await _apply_provider_failover(
             current_handle, decision, checkpoint_ref=checkpoint_ref
         )
+        current_handle, current_runner = moved, next_runner
+        # A stopped handover must not restore the previous provider’s session.
+        outcome = _rc.replace(outcome, vendor_session=None)
+        if moved.cancel.is_set():
+            break
         base_prompt = (
             pf.FAILOVER_CONTINUE_PROMPT.format(
                 from_provider=pf.display_name_for(decision.from_platform),
@@ -732,6 +739,8 @@ async def _continue_on_fallback_provider(
                 identity=False,
                 reason="provider_failover",
             )
+        if moved.cancel.is_set():
+            break
         framed = _frame_coding_prompt(prompt_body, next_runner, moved, new_conversation=True)
         # Clear account override so the new provider uses its own active subscription seat.
         acct_tok = ACCOUNT_OVERRIDE.set("")
@@ -740,12 +749,12 @@ async def _continue_on_fallback_provider(
         finally:
             ACCOUNT_OVERRIDE.reset(acct_tok)
         outcome = _merge_cli_outcome(outcome, again)
-        current_handle = moved
-        current_runner = next_runner
         current_resume = again.vendor_session
         if outcome.status != "error":
             break
 
+    if current_handle.cancel.is_set() and outcome.status == "error":
+        outcome = _rc.replace(outcome, status="cancelled", error=None, limit=None, tool_error=False)
     return outcome, current_handle, current_runner
 
 
