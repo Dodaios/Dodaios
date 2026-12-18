@@ -3969,8 +3969,9 @@ class DesktopApp:
             "height": 800,
             "min_size": (900, 600),
             "resizable": True,
-            # Keep Cocoa's real close/minimize/zoom controls on every main window.
-            "frameless": sys.platform != "darwin",
+            # Keep native Windows resize hit testing outside the WebView2
+            # client area, and preserve the native controls on macOS.
+            "frameless": sys.platform not in {"darwin", "win32"},
             "easy_drag": False,
             "confirm_close": False,
             "background_color": self._window_background(),
@@ -3988,7 +3989,8 @@ class DesktopApp:
         # A `loaded` hook, not `func`: pywebview forgets DOM handlers on every
         # page load, and the UI reloads itself after each frontend build.
         self._window.events.loaded += lambda w=self._window: self._register_native_drop(w)
-        self._arm_window_frame(self._window)
+        if self._window.frameless:
+            self._arm_window_frame(self._window)
         if sys.platform == "win32":
             self._window.events.shown += self._park_browser_panel_window
 
