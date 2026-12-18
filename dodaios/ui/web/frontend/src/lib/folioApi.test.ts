@@ -237,7 +237,15 @@ describe("normalizeOverview", () => {
         prediction: null,
         guardrails: [],
         parents: [],
-        reason: { code: "", guardrails: [], by: "" },
+        reason: { code: "", guardrails: [], by: "", text: "", until_ms: 0 },
+        // Nor the person's marks, what its window counted, or what followed it.
+        origin: "assistant",
+        pinned: false,
+        locked: false,
+        window: [],
+        behind: [],
+        lesson: null,
+        cause: null,
       },
     ]);
   });
@@ -326,13 +334,65 @@ describe("normalizeOverview", () => {
       { kind: "lesson", id: "17" },
       { kind: "goal", id: "f" },
     ]);
-    expect(cost.reason).toEqual({ code: "guardrail_fell", guardrails: ["clean_runs"], by: "" });
+    expect(cost.reason).toEqual({ code: "guardrail_fell", guardrails: ["clean_runs"], by: "", text: "", until_ms: 0 });
     expect(early.state).toBe("superseded");
     expect(early.prediction).toEqual({ value: null, span: 5, so_far: { counted: 1, value: 1 }, too_few: true, needed: 3 });
-    expect(early.reason).toEqual({ code: "level_fell", guardrails: [], by: "n" });
+    expect(early.reason).toEqual({ code: "level_fell", guardrails: [], by: "n", text: "", until_ms: 0 });
     expect(odd.state).toBe("open");
     expect(odd.prediction).toEqual({ value: null, span: 4, so_far: { counted: 0, value: 0 }, too_few: true, needed: 0 });
-    expect(odd.reason).toEqual({ code: "", guardrails: [], by: "" });
+    expect(odd.reason).toEqual({ code: "", guardrails: [], by: "", text: "", until_ms: 0 });
+  });
+
+  it("reads what a goal counted, what led to it, the person's marks, its lesson and the cause of a miss", () => {
+    const [missed, given, bare] = normalizeOverview({
+      goals: [
+        {
+          id: "m",
+          project: "kiln",
+          kind: "level",
+          state: "missed",
+          pinned: true,
+          locked: "yes",
+          window: [
+            { id: "r1", kind: "run", title: "Fix the kiln clock", outcome: "clean", run: "r1", at_ms: 5 },
+            // A kind this page does not know is a run; an entry without an id is no entry.
+            { id: "p1", kind: "idea", outcome: "discarded", at_ms: "soon" },
+            { title: "no id" },
+          ],
+          behind: [{ id: "p2", kind: "proposal", title: "Cut the glaze step", outcome: "declined", run: "", at_ms: 3 }],
+          followed: { lesson: { id: "7", text: "Folio missed its own goal", ts_ms: 9 } },
+          cause: { code: "execution", evidence: [{ run: "r1", quote: "the test was never run" }, { note: "neither" }], until_ms: 0 },
+        },
+        // A cause the backend kept in the reason, as a bare word, and the person's own reason.
+        {
+          id: "n",
+          project: "kiln",
+          kind: "source",
+          state: "given_up",
+          origin: "person",
+          reason: { code: "not_this_one", text: "Not now", until_ms: 40, cause: "wrong_goal" },
+        },
+        { id: "o", project: "kiln", kind: "nudges", followed: { lesson: "?" }, cause: 3 },
+      ],
+    }).goals;
+    expect(missed.pinned).toBe(true);
+    // Only `true` locks: a word from an odd backend is no lock.
+    expect(missed.locked).toBe(false);
+    expect(missed.window).toEqual([
+      { id: "r1", kind: "run", title: "Fix the kiln clock", outcome: "clean", run: "r1", at_ms: 5 },
+      { id: "p1", kind: "run", title: "", outcome: "discarded", run: "", at_ms: 0 },
+    ]);
+    expect(missed.behind).toEqual([{ id: "p2", kind: "proposal", title: "Cut the glaze step", outcome: "declined", run: "", at_ms: 3 }]);
+    expect(missed.lesson).toEqual({ id: "7", text: "Folio missed its own goal", ts_ms: 9 });
+    // Evidence with neither a run nor a quote says nothing, so it is left out.
+    expect(missed.cause).toEqual({ code: "execution", evidence: [{ run: "r1", quote: "the test was never run" }], until_ms: 0 });
+    expect(given.origin).toBe("person");
+    expect(given.reason).toMatchObject({ code: "not_this_one", text: "Not now", until_ms: 40 });
+    expect(given.cause).toEqual({ code: "wrong_goal", evidence: [], until_ms: 0 });
+    // Nothing the backend did not say: no lesson, no cause.
+    expect(bare.lesson).toBeNull();
+    expect(bare.cause).toBeNull();
+    expect(bare.origin).toBe("assistant");
   });
 
   it("reads the first answer, sent before the project library has been read", () => {

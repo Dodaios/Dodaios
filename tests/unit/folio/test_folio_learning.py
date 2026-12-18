@@ -752,8 +752,18 @@ def test_a_goal_keeps_what_it_asked_for(tmp_path: Path) -> None:
         5,
         {"counted": 0, "value": 0},
     )
+    # The person's pin and lock (#2352) live in a table of their own: no way to edit a target.
     writers = [name for name in dir(store) if "goal" in name and not name.startswith("_")]
-    assert sorted(writers) == ["goals", "open_goal", "settle_goal"], "no way to edit a target"
+    assert sorted(writers) == [
+        "goal",
+        "goal_marks",
+        "goals",
+        "mark_goal",
+        "open_goal",
+        "settle_goal",
+    ]
+    store.mark_goal(kept, 3_000, pinned=True, locked=True)
+    assert store.goal(kept.id) == kept, "no way to edit a target"
 
 
 async def test_goals_are_set_by_the_pass_and_shown_on_the_page(
