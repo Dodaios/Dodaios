@@ -39,10 +39,10 @@ python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 
 The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
-`tests/folio_world/`, the harness tests, the capability map's tests,
-`tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+`tests/folio_world/`, the harness tests, the capability map's tests, the
+opportunity round's tests, `tests/unit/folio/test_folio_learning.py` (it
+judges the mutants of what the page carries) or the check itself changed since
+the merge base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -220,14 +220,15 @@ scenarios.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge` or `map`), and
-  `breaks`: the sentence of `folio.md` the fault breaks;
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `map` or
+  `opportunities`), and `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for the opportunity round,
+  area `opportunities`: `test_opportunities.py`). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
@@ -247,9 +248,12 @@ reason in the pull request).
   its diff, `checks.run_command`. A command's output, a timeout and the
   slow-suite rule, the guard on protected files (no world change touches one)
   and a pull request the agent opened itself are not exercised.
-- GitHub, the scouts, research, the capability map and the charter are not
-  part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories.
+- GitHub, the scouts, research, the capability map, the charter and the
+  opportunity round are not part of a world. The capability map's rules have
+  mutants all the same (area `map`), judged by its own tests on real git
+  repositories, and so do the opportunity round's (area `opportunities`, judged
+  by `test_opportunities.py`): its rules are about one round's candidates, the
+  charter and the map, none of which a world plays.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What it found on `main`
