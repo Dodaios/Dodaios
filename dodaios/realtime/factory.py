@@ -31,6 +31,8 @@ def _explicit_provider_ids(cfg: Any) -> list[str]:
     if subscription_selected(cfg):
         return []
     realtime = getattr(getattr(cfg, "brain", None), "realtime", None)
+    if realtime is None:
+        return []
     installed = set(list_plugins(_GROUP))
     primary_id = str(getattr(realtime, "provider", "") or "").strip()
     if primary_id:
@@ -431,7 +433,8 @@ async def realtime_prespawn_transports(cfg: Any) -> None:
     one broken plugin never stops the others and no failure reaches the
     caller.
     """
-    for position, provider_id in enumerate(_explicit_provider_ids(cfg)):
+    selected = await asyncio.to_thread(_explicit_provider_ids, cfg)
+    for position, provider_id in enumerate(selected):
         try:
             # Off the loop for the same reason as the warm above.
             provider_cls = await asyncio.to_thread(

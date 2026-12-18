@@ -229,3 +229,24 @@ async def test_cancel_during_attach_retry_retires_the_existing_allocation():
     assert wire.socket.sent == [{"type": "session.close"}]
     assert wire.socket.closed == 1
     assert all(options["ssl"].verify_mode == ssl.CERT_REQUIRED for _, options in wire.connects)
+
+
+async def test_prespawn_only_discovers_configured_transports_off_loop(monkeypatch):
+    from dodaios.realtime import factory
+
+    owner = threading.get_ident()
+    probes = []
+
+    def discover(group):
+        probes.append(threading.get_ident())
+        return []
+
+    monkeypatch.setattr(factory, "list_plugins", discover)
+    brain = SimpleNamespace(realtime=None)
+    cfg = SimpleNamespace(brain=brain)
+    await factory.realtime_prespawn_transports(cfg)
+    assert probes == []
+
+    brain.realtime = SimpleNamespace(provider="unavailable")
+    await factory.realtime_prespawn_transports(cfg)
+    assert len(probes) == 1 and probes[0] != owner
