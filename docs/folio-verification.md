@@ -28,6 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
+| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, a worse record within chance, too few runs (#2350). |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
@@ -41,8 +42,9 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_lesson_worth.py` (it judges the lesson
+mutants no world shows) or the check itself changed since the merge base
+(`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -64,7 +66,7 @@ says so, every cell gets an open proposal, `Folio.learn()` brings rests and
 goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
 baseline in its place), `Folio._begin` opens the run, `builder._start` makes
 its worktree and sends the coding agent the prompt Folio composes (the lessons
-`store.recall` picks, what earlier runs established, the checks Folio keeps;
+`store.offer` picks, what earlier runs established, the checks Folio keeps;
 the world reads them back from that prompt), the planted truth decides what the
 agent leaves, `builder._check` judges it (`checks.judge_change` and the
 critic), and the run ends through `builder.publish` and `review.settle`,
@@ -171,7 +173,9 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
-| A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
+| A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | passes |
+| A lesson is preferred inside its cell | #2350 | `planted_lessons` | passes |
+| A lesson's use count is the number of prompts that held it | #2350 | `planted_lessons`, `busy_life` | passes |
 | A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
 | A resting source is never chosen | — | `resting` | passes |
 | Work above the project's level waits for the person | — | `busy_life` | passes |
@@ -227,7 +231,8 @@ A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for a lesson rule no world
+  shows, `test_lesson_worth.py`). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
@@ -253,6 +258,14 @@ reason in the pull request).
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What it found on `main`
+
+- With #2350, the `planted_lessons` world archives the misleading note after 9
+  (seed 1) and 11 (seed 2) runs with it, and keeps the good one. Over seeds 1
+  to 20 the good note is never archived; the misleading one is archived in 18.
+  In the other two (seeds 4 and 11) its cell's 12 and 25 runs from before the
+  note merged 4 and 11 times: so few, and so unlucky, that the 1 in 5 with
+  the note is not worse by more than chance. Archiving on any lower share
+  instead would lose the good note in 6 of the 20.
 
 - On the `mixed` world, Folio's rule reaches a lower competence than the lot on
   every seed (0.538 to 0.546 against 0.554 to 0.564): a mastered cell is

@@ -15,7 +15,7 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
 6. ``Folio._begin``: the run is opened and its first journal line says why;
 7. ``builder._start``: the run's worktree is made and the coding agent (a
    ``FakeThread``) is sent the prompt Folio's own code composes: the lessons
-   ``store.recall`` picks, what earlier runs established, the checks Folio
+   ``store.offer`` picks, what earlier runs established, the checks Folio
    keeps. The world reads them back from that prompt;
 8. the agent works: the planted truth decides what its change is (sound or
    not, a regression or not) and how the run ends;

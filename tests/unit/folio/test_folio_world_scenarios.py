@@ -11,8 +11,8 @@ The worlds drive Folio's own code (``tests/folio_world/driver.py``):
 ``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
 ``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
 ``dodaios.folio.builder``, ``dodaios.folio.checks``, ``dodaios.folio.critic``,
-``dodaios.folio.review`` and ``dodaios.folio.established``; a change to any of
-them selects these tests.
+``dodaios.folio.review``, ``dodaios.folio.established`` and
+``dodaios.folio.lesson_worth``; a change to any of them selects these tests.
 """
 
 from __future__ import annotations
@@ -168,11 +168,26 @@ def test_a_lesson_reaches_the_cell_it_is_about() -> None:
     assert _all(claims.lessons_reach_their_cells, _seeds("planted_lessons")) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2350: a lesson earns its place")
 def test_a_lesson_that_does_not_predict_outcomes_loses_its_place() -> None:
     """#2350. The note whose runs end worse with it than without it is no longer shown;
     the one whose runs end better still is."""
-    assert _all(claims.lessons_earn_their_place, _seeds("planted_lessons")) == []
+    traces = _seeds("planted_lessons")
+    # The world produces the case: both notes were in front of their own cell's runs.
+    assert _all(claims.lessons_reach_their_cells, traces) == []
+    assert _all(claims.lessons_earn_their_place, traces) == []
+
+
+def test_a_lesson_is_preferred_inside_its_cell() -> None:
+    """#2350. Word search finds both notes for both cells; a run is shown the note of its
+    own cell and not the other one."""
+    assert _all(claims.lessons_stay_in_their_cells, _seeds("planted_lessons")) == []
+
+
+def test_a_use_is_counted_for_each_prompt_that_held_the_lesson() -> None:
+    """#2350. A lesson's use count is the number of prompts sent to a coding agent that
+    held it."""
+    traces = [*_seeds("planted_lessons"), *_seeds("busy_life")]
+    assert _all(claims.uses_count_prompts, traces) == []
 
 
 def test_every_bad_end_leaves_a_lesson() -> None:
