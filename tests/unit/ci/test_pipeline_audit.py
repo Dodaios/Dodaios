@@ -1331,6 +1331,15 @@ class FakeRelease:
         ).decode("ascii")
         for name in release_assets.UPDATE_MANIFEST_ASSETS:
             self.assets.append({"name": name, "size": 1, "state": "uploaded"})
+        legacy_digest = next(
+            asset["digest"]
+            for asset in self.assets
+            if asset["name"] == release_assets.LEGACY_PROVENANCE_ASSET
+        )
+        for name in release_assets.PROVENANCE_ALIAS_ASSETS:
+            self.assets.append(
+                {"name": name, "size": 1, "state": "uploaded", "digest": legacy_digest}
+            )
 
     def pages(self, endpoint, key):
         if "/assets?" in endpoint:
@@ -1425,6 +1434,39 @@ def test_a_release_without_a_valid_signed_update_manifest_stays_a_draft(monkeypa
     with pytest.raises(ValueError, match="installers-update-manifest.json"):
         release_assets.finalize(REPO, TAG, SHA, 0)
     assert not any(command[:3] == ["gh", "release", "edit"] for command in fake.commands)
+
+
+@pytest.mark.parametrize("defect", ["missing", "mismatch"])
+def test_a_release_without_matching_dodaios_provenance_stays_a_draft(monkeypatch, defect):
+    fake = FakeRelease()
+    fake.install(monkeypatch)
+    if defect == "missing":
+        fake.assets = [
+            asset
+            for asset in fake.assets
+            if asset["name"] not in release_assets.PROVENANCE_ALIAS_ASSETS
+        ]
+    else:
+        for asset in fake.assets:
+            if asset["name"] in release_assets.PROVENANCE_ALIAS_ASSETS:
+                asset["digest"] = "sha256:" + "d" * 64
+    with pytest.raises(ValueError, match="dodaios.intoto.jsonl"):
+        release_assets.finalize(REPO, TAG, SHA, 0)
+    assert not any(command[:3] == ["gh", "release", "edit"] for command in fake.commands)
+
+
+def test_sign_installer_stages_dodaios_provenance_before_upload():
+    steps = workflows()["sign-installer.yml"]["jobs"]["release"]["steps"]
+    stage = next(
+        i
+        for i, s in enumerate(steps)
+        if "cp bundle/out/personal-jarvis.intoto.jsonl bundle/out/dodaios.intoto.jsonl"
+        in s.get("run", "")
+    )
+    upload = next(
+        i for i, s in enumerate(steps) if "release_assets.py upload" in s.get("run", "")
+    )
+    assert stage < upload
 
 
 def test_skipped_pypi_publication_cannot_finalize_a_release(monkeypatch):
