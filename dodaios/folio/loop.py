@@ -34,6 +34,7 @@ from loguru import logger
 
 from . import (
     activity,
+    bets,
     builder,
     capabilities,
     capability,
@@ -44,6 +45,7 @@ from . import (
     explore,
     goals,
     library,
+    opportunities,
     record,
     research,
     review,
@@ -238,7 +240,7 @@ class Folio:
         """
         if proposal.state != "proposed":
             return False
-        if project.mode <= 1 or proposal.source in ("person", "signal"):
+        if project.mode <= 1 or proposal.source in ("person", "signal", bets.SOURCE):
             return True
         if proposal.level > level_now or proposal.size == "large":
             return True
@@ -263,6 +265,8 @@ class Folio:
                 changed = self._give_up(project, stamp) or changed
             elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
+                # A bet's prototype, trial and removal follow their runs (docs/folio.md).
+                changed = bets.review(self.store, project, say=self.deps.say) or changed
         if changed:
             self.changed()
         return changed
@@ -636,12 +640,12 @@ class Folio:
         for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
             project = projects.get(proposal.project)
             if project is not None:
-                return Choice(proposal, project, "sealed")
+                return Choice(proposal, bets.run_project(proposal, project), "sealed")
         stamp = now_ms()
         free = [
             candidate
             for place, project in enumerate(projects.values())
-            for candidate in self._free(project, place, stamp)
+            for candidate in bets.within_shares(store, self._free(project, place, stamp), stamp)
         ]
         return choose(free)
 
@@ -666,6 +670,7 @@ class Folio:
         run = self.store.run(run_id)
         if run is None:
             raise BuildError("no such run")
+        bets.refuse_merge(self.store, run)
         waits = await review.approve(self.deps, run)
         self.changed()
         return self.deps.say(f"note.{waits}") if waits else ""
@@ -899,7 +904,12 @@ class Folio:
         return {
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
-            "record": {"project": project.key, **known},
+            # The bets' part: per cell of bets the person's decisions, and its rest (#2361).
+            "record": {
+                "project": project.key,
+                **known,
+                "bets": opportunities.bets_record(self.store, project.key, stamp),
+            },
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
@@ -909,7 +919,8 @@ class Folio:
         projects = store.projects()
         by_key = {p.key: p for p in projects}
         stamp = now_ms()
-        learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}
+        enabled = [p for p in projects if p.enabled]
+        learned = {p.key: self._learned(p, stamp) for p in enabled}
         # The newest of everything: the list, its history a whole slice of the newest runs.
         proposals = store.proposals(limit=PAGE_PROPOSALS)
         proposals.sort(key=lambda p: (p.state not in PROPOSAL_OPEN, -p.updated_ms))
@@ -941,8 +952,7 @@ class Folio:
             "research_wait": self._research_wait,
             "investigations": [
                 research.for_page(item)
-                for project in projects
-                if project.enabled
+                for project in enabled
                 for item in store.investigations(project.key)
             ],
             "status": self._status_json(),
@@ -954,7 +964,8 @@ class Folio:
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
-            "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
+            "capabilities": [self._capabilities.page(p.key) for p in enabled],
+            "opportunities": [opportunities.page(store, p.key) for p in enabled],
         }
 
 

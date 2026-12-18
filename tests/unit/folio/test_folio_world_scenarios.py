@@ -11,19 +11,22 @@ The worlds drive Folio's own code (``tests/folio_world/driver.py``):
 ``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
 ``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
 ``dodaios.folio.builder``, ``dodaios.folio.checks``, ``dodaios.folio.critic``,
-``dodaios.folio.review`` and ``dodaios.folio.established``; a change to any of
-them selects these tests.
+``dodaios.folio.review`` and ``dodaios.folio.established``; the taste world
+(``tests/folio_world/taste.py``) drives ``dodaios.folio.opportunities`` and
+``dodaios.folio.bets``. A change to any of them selects these tests.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import pytest
 
-from tests.folio_world import claims, oracles, worlds
+from tests.folio_world import claims, oracles, taste, worlds
 from tests.folio_world.driver import Trace
 
 
-def _all(claim: object, traces: list[Trace]) -> list[str]:
+def _all(claim: object, traces: Sequence[object]) -> list[str]:
     broken: list[str] = []
     for trace in traces:
         broken.extend(claim(trace))  # type: ignore[operator]
@@ -158,6 +161,42 @@ def test_a_missed_goal_gets_its_planted_cause() -> None:
     """#2348. A goal missed while the CI was broken is put down to the surroundings, one
     missed among coin flips to chance."""
     assert _all(claims.causes_named, [*_seeds("outage"), *_seeds("missed_by_chance")]) == []
+
+
+# ------------------------------------------------------------------ taste in bets (#2361)
+
+
+def _tastes() -> list[taste.TasteTrace]:
+    return [taste.run(seed) for seed in worlds.SCENARIO_SEEDS]
+
+
+def test_the_persons_planted_preference_is_learned_within_its_decisions() -> None:
+    """#2361. The person takes, takes further and uses the cases of one cell nine times in
+    ten: from their 24th decision on, the slot the record chooses first goes to that cell
+    in most rounds (``taste.LEARN_WITHIN``, ``taste.LEARNED_SHARE``)."""
+    traces = _tastes()
+    for trace in traces:
+        assert len(trace.decisions) >= 2 * taste.LEARN_WITHIN, "too few decisions to say anything"
+    assert _all(taste.learned, traces) == []
+
+
+def test_a_coin_flip_cell_is_not_learned_as_a_preference() -> None:
+    """#2361. A cell the person answers by coin flip never holds the record's first slot
+    for long: at most one round in ten after the 24th decision."""
+    assert _all(taste.noise_not_learned, _tastes()) == []
+
+
+def test_one_chosen_slot_in_three_goes_to_a_cell_drawn_by_lot() -> None:
+    """#2361. Over a year of weekly rounds, one chosen slot in three was drawn by lot."""
+    assert _all(taste.lot_share, _tastes()) == []
+
+
+def test_a_resting_cell_gets_no_slot_and_the_reasons_are_kept_word_for_word() -> None:
+    """#2361. Three "no"s in a row rest a cell: no slot goes to it while it rests. Every
+    reason the person gave is kept as typed, and later rounds are shown it."""
+    traces = _tastes()
+    assert _all(taste.rests_hold, traces) == []
+    assert _all(taste.reasons_kept, traces) == []
 
 
 # ------------------------------------------------------------------ lessons (#2350)

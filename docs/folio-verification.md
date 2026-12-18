@@ -24,6 +24,7 @@ byte for byte.
 | `tests/folio_world/oracles.py` | The rules of `folio.md`, written a second time from the doc's sentences. |
 | `tests/folio_world/claims.py` | Each roadmap property as a judgement over one world's trace, with its tolerance. |
 | `tests/folio_world/adapters.py` | Where the harness reads a feature a later roadmap issue builds. |
+| `tests/folio_world/taste.py` | The taste world (#2361): Folio's opportunity round, drafting and feature bets against a person whose answers per cell of bets are planted, and its claims. |
 | `tests/unit/folio/test_folio_world_scenarios.py` | One scenario per roadmap property. |
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
@@ -39,10 +40,13 @@ python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 
 The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
-`tests/folio_world/`, the harness tests, the capability map's tests,
-`tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+`tests/folio_world/`, the harness tests, the capability map's tests, the
+opportunity round's tests, `tests/unit/folio/test_folio_learning.py` (it
+judges the mutants of what the page carries), `tests/unit/folio/test_bets.py`
+(it judges the mutants of the feature bets), `tests/unit/folio/test_taste.py`
+(it judges, with the taste world, the mutants of what the person's decisions
+teach) or the check itself changed since
+the merge base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -183,6 +187,10 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
+| The person's planted preference is learned within 24 decisions | #2361 | taste | passes |
+| A coin-flip cell is not learned as a preference | #2361 | taste | passes |
+| One chosen slot in three goes to a cell drawn by lot | #2361 | taste | passes |
+| A resting cell gets no slot; the person's reasons are kept word for word and shown to later rounds | #2361 | taste | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
@@ -220,14 +228,20 @@ scenarios.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge` or `map`), and
-  `breaks`: the sentence of `folio.md` the fault breaks;
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `map`,
+  `opportunities`, `bets` or `taste`), and `breaks`: the sentence of `folio.md`
+  the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for the opportunity round,
+  area `opportunities`: `test_opportunities.py`; for the feature bets, area
+  `bets`: `test_bets.py`, on `folio.db` and once end to end with real git and
+  the scripted coding agent; for what the person's decisions teach, area
+  `taste`: `test_taste.py` and the taste world's scenarios). The check runs
+  them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
@@ -247,9 +261,17 @@ reason in the pull request).
   its diff, `checks.run_command`. A command's output, a timeout and the
   slow-suite rule, the guard on protected files (no world change touches one)
   and a pull request the agent opened itself are not exercised.
-- GitHub, the scouts, research, the capability map and the charter are not
-  part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories.
+- GitHub, the scouts, research, the capability map, the charter and the
+  opportunity round are not part of a world. The capability map's rules have
+  mutants all the same (area `map`), judged by its own tests on real git
+  repositories, and so do the opportunity round's (area `opportunities`, judged
+  by `test_opportunities.py`): its rules are about one round's candidates, the
+  charter and the map, none of which a world plays.
+- Feature bets are not part of a world either: a world proposes no bet, and
+  every proposal it makes is upkeep, so the shares of self-started work
+  (`bets.within_shares`, mirrored in `policies.admitted`) leave its choice as
+  it was. Their rules have mutants (area `bets`), judged by `test_bets.py`.
+  The taste world (below) runs them for its own claims, apart from the loop.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What it found on `main`
@@ -286,3 +308,38 @@ reason in the pull request).
   refused 3 changes, 1 or 2 of which would have merged. The harness checks the
   rule as written; whether recent failures should weigh more is left to the
   roadmap.
+
+## The taste world (#2361)
+
+`tests/folio_world/taste.py` is a world of its own, apart from the loop's: one
+round of discovery a week for 50 weeks, on the simulated clock and ids and
+behind the same seal. Its model writes one candidate in each of six cells of
+bets, each in made-up words no other candidate has, so novelty and resemblance
+never stand in for taste. Folio's own round (`Opportunities.round`) checks,
+chooses and ranks them, and its drafting (`Opportunities.cases`) turns the
+chosen into cases. A planted person then decides every waiting case, oldest
+first, through Folio's own `bets.py`; a case they take goes on to its
+prototype, trial and end, the world playing the runs those queue. A "no" or a
+stop comes with a reason with spaces and a line break, as people type.
+
+| Cell | Nature | The chance of each "yes" (take the case, take it further, use the trial) |
+| --- | --- | --- |
+| `need` × `automate` | liked: the planted preference | 0.9 |
+| `transfer` × `combine` | noise | 0.5, a coin flip |
+| four others | disliked | 0.1 |
+
+Each cell's answers come from a stream seeded by the world's seed and the cell,
+so the k-th case of a cell meets the same answers whatever chose it.
+
+| Constant | Value | Why |
+| --- | --- | --- |
+| `taste.LEARN_WITHIN` | 24 decisions | Eight rounds of three cases. From then on the claim is judged on every round: 42 of the 50. |
+| `taste.LEARNED_SHARE` | 0.85 | The slot the record chooses first goes to the liked cell in at least 85 of 100 of those rounds. On seeds 1 to 8 it held 38 to 42 of 42; a run of the liked cell's "no"s (one in ten each) may cost it a round now and then. |
+| `taste.NOISE_SHARE` | 0.1 | The coin flip holds that slot in at most one round in ten; on seeds 1 to 8 it held 0 to 2 of 42. |
+| `taste.LOT_SHARE`, `LOT_TOLERANCE` | 1/3, 0.02 | Every third slot is the lot's, counted over the project's cases; over about 140 chosen slots the share is a third up to the slots a round could not fill. |
+
+Its claims read the trace only: which cell held which chosen slot and which was
+drawn, which cells rested in each round, the person's decisions in order, and
+their reasons as given, as kept and as later rounds were shown them. A world
+in which no cell ever rests or the person never says no fails the claim rather
+than passing it.

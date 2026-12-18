@@ -27,16 +27,32 @@ is estimated.
 A run that was stopped or held is not an end: its proposal is offered again,
 so it is not counted. The person's own ideas (source ``person``) are counted
 but never rested: they always wait for the person anyway.
+
+**Bets** (``bets.py``) are counted the same way, per cell of bets: the
+``(source, move)`` of the opportunity a case was drafted from
+(:func:`bet_cells`). Per cell, in counts: cases shown, taken by the person,
+turned down, prototypes taken further, trials kept, removed, and prototypes
+that later bets built on (fruitful, even if never taken further). A cell whose
+last :data:`BET_REST_AFTER` decided cases were all turned down rests for
+:data:`BET_REST_MS` (:func:`bet_rest`); a bet of the cell kept after that ends
+the rest. The person's reasons for a "no" are kept word for word with the case
+(:func:`turned_down`). :func:`taste` is the order a round of opportunities
+passes cells on in.
 """
 
 from __future__ import annotations
 
 import statistics
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Final
+from fractions import Fraction
+from typing import TYPE_CHECKING, Any, Final
 
 from . import capability
 from .store import FolioStore, Proposal, Rest, Run
+
+if TYPE_CHECKING:
+    from .bets import Bet
 
 #: How a run can end for good.
 SETTLED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed", "declined"})
@@ -272,3 +288,263 @@ def to_json(runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest]) 
     found = cells(runs, {p.id: p for p in proposals})
     ordered = sorted(found.values(), key=lambda c: (c.level, c.kind, c.source))
     return {"cells": [cell.to_json() for cell in ordered], "sources": sources(proposals, rests)}
+
+
+# ------------------------------------------------------------------ bets (#2361)
+
+#: A cell of bets: the ``(source, move)`` of the opportunity a case was drafted from.
+BetCellKey = tuple[str, str]
+#: Three cases in a row the person turned down rest a cell, as three unwanted proposals
+#: rest a source.
+BET_REST_AFTER: Final[int] = REST_AFTER
+#: Four weeks: four rounds of discovery (at most one a week) pass nothing on from the cell,
+#: so a "no" said three times is not asked again next week, and a changed mind is heard
+#: within a month.
+BET_REST_MS: Final[int] = 28 * 86_400_000
+#: The person's latest "no"s a round of discovery is shown, each with their own words: two
+#: rounds' worth of cases (three a round), enough to see a pattern, few enough to read.
+TURNED_DOWN_SHOWN: Final[int] = 6
+#: A cell without a decided case counts as one case the person took: it stands above a cell
+#: whose cases were turned down and below one whose bets were kept.
+UNTRIED_POINTS: Final[int] = 1
+#: Below this many decided cases the page and the API say a cell has too few to say.
+BET_TOO_FEW: Final[int] = 3
+
+
+def _decision(bet: Bet, *steps: str) -> dict[str, Any] | None:
+    """The person's first decision on ``bet`` that is one of ``steps``."""
+    for entry in bet.data.get("decisions") or []:
+        if isinstance(entry, dict) and entry.get("step") in steps:
+            return entry
+    return None
+
+
+def case_decision(bet: Bet) -> tuple[str, int] | None:
+    """How the person decided ``bet``'s case: ``("taken", at_ms)`` after their go,
+    ``("turned_down", at_ms)`` after their no; ``None`` while it waits."""
+    entry = _decision(bet, "prototype", "drop")
+    if entry is None:
+        return None
+    outcome = "taken" if entry.get("step") == "prototype" else "turned_down"
+    return outcome, int(entry.get("at_ms") or 0)
+
+
+def taken_further(bet: Bet) -> bool:
+    """The person took ``bet``'s prototype further, to a trial."""
+    return _decision(bet, "trial") is not None
+
+
+@dataclass(frozen=True, slots=True)
+class BetCell:
+    """What the person made of the cases one cell of bets brought, in counts."""
+
+    source: str
+    move: str
+    #: Cases drafted from its candidates and shown to the person.
+    shown: int = 0
+    taken: int = 0
+    turned_down: int = 0
+    #: Prototypes the person took further, to a trial.
+    further: int = 0
+    kept: int = 0
+    removed: int = 0
+    #: Its prototypes never taken further that a later bet the person took built on.
+    fruitful: int = 0
+    #: Every case the person decided, the newest first: ``(bet id, outcome, at_ms)`` with
+    #: ``taken`` or ``turned_down``.
+    decided_cases: tuple[tuple[str, str, int], ...] = ()
+    #: When each of its kept bets ended.
+    kept_ms: tuple[int, ...] = ()
+
+    @property
+    def decided(self) -> int:
+        return self.taken + self.turned_down
+
+    @property
+    def points(self) -> int:
+        """One each for the person's go at a case, a prototype taken further (or built on
+        later) and a kept trial."""
+        return self.taken + self.further + self.fruitful + self.kept
+
+
+def stepping_stones(every: Iterable[Bet]) -> dict[str, list[str]]:
+    """Per bet the person took, the earlier bets of its project it names as built on
+    (``case["builds_on"]``), in its order. Only earlier bets count."""
+    held = {bet.id: bet for bet in every}
+    out: dict[str, list[str]] = {}
+    for later in held.values():
+        decided = case_decision(later)
+        if decided is None or decided[0] != "taken":
+            continue
+        named = [str(key) for key in later.case.get("builds_on") or []]
+        stones = [
+            key
+            for key in dict.fromkeys(named)
+            if key in held
+            and held[key].project == later.project
+            and held[key].created_ms < later.created_ms
+        ]
+        if stones:
+            out[later.id] = stones
+    return out
+
+
+def bet_cells(every: Iterable[Bet], cell_of: Mapping[str, BetCellKey]) -> dict[BetCellKey, BetCell]:
+    """Every cell of bets a case was drafted from. ``cell_of`` maps an opportunity's id to
+    its ``(source, move)``; a case a person wrote came from no cell and counts in none."""
+    held = list(every)
+    fruitful = _fruitful(held)
+    grouped: dict[BetCellKey, list[Bet]] = {}
+    for bet in held:
+        key = cell_of.get(bet.opportunity) if bet.opportunity else None
+        if key is not None:
+            grouped.setdefault(key, []).append(bet)
+    return {key: _bet_cell(key, own, fruitful) for key, own in grouped.items()}
+
+
+def _fruitful(held: list[Bet]) -> set[str]:
+    """The bets a later bet the person took built on, that were taken and not taken
+    further: a prototype stopped that still led somewhere."""
+    by_id = {bet.id: bet for bet in held}
+    built_on = {key for stones in stepping_stones(held).values() for key in stones}
+    return {
+        key
+        for key in built_on
+        if (first := case_decision(by_id[key])) is not None
+        and first[0] == "taken"
+        and not taken_further(by_id[key])
+    }
+
+
+def _bet_cell(key: BetCellKey, own: list[Bet], fruitful: set[str]) -> BetCell:
+    """The counts of one cell from its own bets."""
+    decided: list[tuple[str, str, int]] = sorted(
+        ((bet.id, found[0], found[1]) for bet in own if (found := case_decision(bet)) is not None),
+        key=lambda entry: (entry[2], entry[0]),
+        reverse=True,
+    )
+    return BetCell(
+        source=key[0],
+        move=key[1],
+        shown=len(own),
+        taken=sum(1 for _id, outcome, _at in decided if outcome == "taken"),
+        turned_down=sum(1 for _id, outcome, _at in decided if outcome == "turned_down"),
+        further=sum(1 for bet in own if taken_further(bet)),
+        kept=sum(1 for bet in own if bet.stage == "kept"),
+        removed=sum(1 for bet in own if bet.stage in ("removed", "restoring")),
+        fruitful=sum(1 for bet in own if bet.id in fruitful),
+        decided_cases=tuple(decided),
+        kept_ms=tuple(sorted((bet.ended_ms for bet in own if bet.stage == "kept"), reverse=True)),
+    )
+
+
+def bet_rest(cell: BetCell, now: int) -> dict[str, Any] | None:
+    """The rest of ``cell`` right now, ``None`` when it does not rest.
+
+    It rests when its last :data:`BET_REST_AFTER` decided cases were all turned down, from
+    the last of those "no"s for :data:`BET_REST_MS`. A bet of the cell kept after that ends
+    the rest at once. Counted from the bets each time, so the same three cases never
+    begin a second rest."""
+    streak = cell.decided_cases[:BET_REST_AFTER]
+    if len(streak) < BET_REST_AFTER or any(outcome != "turned_down" for _, outcome, _ in streak):
+        return None
+    since = streak[0][2]
+    until = since + BET_REST_MS
+    if now >= until or any(at > since for at in cell.kept_ms):
+        return None
+    return {
+        "since_ms": since,
+        "until_ms": until,
+        "turned_down": len(streak),
+        "cases": [key for key, _outcome, _at in streak],
+    }
+
+
+def taste(cell: BetCell | None) -> Fraction:
+    """How far the person's decisions favour a cell, for the order a round of discovery
+    passes cells on in: its points (:attr:`BetCell.points`) per decided case, with one
+    untried case worth :data:`UNTRIED_POINTS` counted in. A cell with few decided cases
+    thus stands above one whose cases were turned down and below one whose bets were kept.
+    A ratio of counts, exact; the page shows the counts, never this."""
+    if cell is None:
+        return Fraction(UNTRIED_POINTS)
+    return Fraction(cell.points + UNTRIED_POINTS, cell.decided + 1)
+
+
+def turned_down(every: Iterable[Bet], limit: int = TURNED_DOWN_SHOWN) -> list[dict[str, Any]]:
+    """The cases the person said no to, at the case or at the prototype, the newest "no"
+    first, at most ``limit``: each with the person's reason word for word ("" when they
+    gave none)."""
+    found: list[dict[str, Any]] = []
+    for bet in every:
+        entry = _decision(bet, "drop", "shelve")
+        if entry is None:
+            continue
+        found.append(
+            {
+                "id": bet.id,
+                "title": bet.title,
+                "problem": str(bet.case.get("problem") or ""),
+                "opportunity": bet.opportunity,
+                "step": str(entry.get("step") or ""),
+                "reason": str(entry.get("reason") or ""),
+                "at_ms": int(entry.get("at_ms") or 0),
+            }
+        )
+    found.sort(key=lambda row: (row["at_ms"], row["id"]), reverse=True)
+    return found[: max(0, limit)]
+
+
+def bets_json(every: list[Bet], cell_of: Mapping[str, BetCellKey], now: int) -> dict[str, Any]:
+    """One project's record of bets as the page draws it: per cell the counts, whether
+    they are too few to say, and its rest with since when, until when and why (the cases
+    turned down, each with the person's words); the person's latest "no"s; and per kept
+    bet the earlier bets it built on."""
+    titles = {bet.id: bet for bet in every}
+    stones = stepping_stones(every)
+    rows: list[dict[str, Any]] = []
+    found = bet_cells(every, cell_of)
+    for cell in (found[key] for key in sorted(found)):
+        rest = bet_rest(cell, now)
+        if rest is not None:
+            rest = {
+                **rest,
+                "cases": [
+                    {
+                        "id": case,
+                        "title": titles[case].title,
+                        "reason": str((_decision(titles[case], "drop") or {}).get("reason") or ""),
+                    }
+                    for case in rest["cases"]
+                ],
+            }
+        rows.append(
+            {
+                "source": cell.source,
+                "move": cell.move,
+                "shown": cell.shown,
+                "taken": cell.taken,
+                "turned_down": cell.turned_down,
+                "further": cell.further,
+                "kept": cell.kept,
+                "removed": cell.removed,
+                "fruitful": cell.fruitful,
+                "decided": cell.decided,
+                "too_few": cell.decided < BET_TOO_FEW,
+                "needed": BET_TOO_FEW,
+                "at_ms": max(
+                    [at for _id, _outcome, at in cell.decided_cases] + list(cell.kept_ms),
+                    default=0,
+                ),
+                "rest": rest,
+            }
+        )
+    return {
+        "cells": rows,
+        "turned_down": turned_down(every),
+        "built_on": [
+            {"bet": key, "on": named}
+            for key, named in stones.items()
+            if titles[key].stage == "kept"
+        ],
+    }
