@@ -14,37 +14,45 @@ def main() -> None:
         probes: list[str] = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("**/api/**", lambda route: route.fulfill(json={}))
+
         def reject_station(route: Route) -> None:
             probes.append(route.request.url)
             route.abort()
 
         page.route("**:7820/**", reject_station)
-        page.goto("http://127.0.0.1:5174/?view=canopy&solo=1", timeout=90000)
+        page.set_default_timeout(90000)
+        page.route("**/*redwood*.glb", lambda route: route.abort())
+        page.goto("http://127.0.0.1:5174/?view=canopy&solo=1")
         campus = page.get_by_test_id("canopy-campus")
+        back = page.get_by_role("button", name="Back to Dodaios")
+        expect(back).to_be_visible(timeout=60000)
+        expect(campus.get_by_role("button", name="Retry")).to_be_visible(timeout=30000)
+        page.unroute("**/*redwood*.glb")
+        campus.get_by_role("button", name="Retry").click()
+        menu, camera = (campus.get_by_role("combobox").nth(i) for i in range(2))
         canvas = campus.locator("canvas")
-        expect(canvas).to_be_visible(timeout=60000)
-        page.wait_for_function(
-            """() => {
-              const canvas = document.querySelector('canvas');
-              const gl = canvas?.getContext('webgl2');
-              return gl && gl.getParameter(gl.CURRENT_PROGRAM) && !gl.isContextLost();
-            }"""
-        )
-        with Image.open(io.BytesIO(canvas.screenshot())) as frame:
-            colors = frame.convert("RGB").resize((64, 40)).getcolors(64 * 40)
-            assert colors and len(colors) > 60
-        page.get_by_role("button", name="Pause motion").click()
-        expect(page.get_by_role("button", name="Resume motion")).to_be_visible()
-        menu = campus.get_by_role("combobox")
-        for district in ("Rain Circuit", "Foundry Quay", "Sienna Mesa", "Redwood Grove"):
+
+        def frame():
+            expect(camera).to_be_visible(timeout=60000)
+            page.evaluate(
+                "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+            )
+            with Image.open(io.BytesIO(canvas.screenshot())) as image:
+                sample = image.convert("RGB").resize((64, 40))
+                assert len(sample.getcolors(64 * 40) or []) > 60
+                return sample.tobytes()
+
+        overview = frame()
+        expect(menu).to_contain_text("Timber studio")
+        camera.click()
+        page.get_by_role("option", name="Apex", exact=True).click()
+        assert frame() != overview
+        for district in ("Rain circuit", "Estuary rail works", "High desert cableway"):
             menu.click()
             page.get_by_role("option", name=district).click()
             expect(menu).to_contain_text(district)
-        for index in range(1, 7):
-            desk = campus.get_by_role("button", name=f"Desk {index}", exact=True)
-            desk.click()
-            expect(desk).to_have_attribute("aria-pressed", "true")
-            expect(campus.get_by_role("status")).to_have_text("Available")
+            assert frame() != overview
+            expect(camera).to_contain_text("Overview")
         assert not probes
         page.get_by_role("button", name="Unreal", exact=True).click()
         expect(page.get_by_role("button", name="Retry")).to_be_visible()

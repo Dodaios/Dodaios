@@ -4,13 +4,13 @@ Select the tree beside the workspace title to open the built-in WebGL 2 campus o
 
 ## Built-in campus
 
-Drag to orbit, scroll to zoom, or focus the canvas and move with W A S D. Choose a district in the upper left. Select a desk or its number to move closer. Use the crosshair to return to the overview and the pause control to stop the train. **Back to Dodaios** closes the separate window.
+Choose a district and camera in the upper left. Drag to orbit, right-drag to pan and scroll to zoom. The crosshair restores the Blender overview. **Back to Dodaios** remains available while loading and after an error.
 
-Up to six coding threads from the workspace occupy the desks, with running threads first. A green indicator means work is in progress. Choose **Open thread** to return to an available conversation. The separate view receives only thread digests and activity flags. If cross-window messaging is unavailable the scene can still be explored.
+The player displays the assembled Blender masters with their saved camera positions, linked geometry and material colors. Lighting and glass are approximated in WebGL. This is a static view of the authored scenes. Live workstations and animated transit use the optional Unreal player.
 
 ### Verify the built-in renderer
 
-With the frontend dependencies installed, start `npm run dev -- --host 127.0.0.1 --port 5174 --strictPort` in `dodaios/ui/web/frontend`. From `canopy/`, use the QA environment with Playwright and its Chromium headless shell installed and run `python -m Tools.ci_integrated`. The test uses an isolated browser, blocks station requests and checks the rendered image, districts, desks and return from Unreal.
+With the frontend dependencies installed, start `npm run dev -- --host 127.0.0.1 --port 5174 --strictPort` in `dodaios/ui/web/frontend`. From `canopy/`, use the QA environment with Playwright and its Chromium headless shell installed and run `python -m Tools.ci_integrated`. The test uses an isolated browser, blocks station requests and checks the rendered image, districts, cameras and return from Unreal.
 
 ## Optional Unreal player
 

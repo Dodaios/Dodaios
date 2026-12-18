@@ -31,7 +31,7 @@ export default function CanopyPlayer({ detached, onClose }: PlayerProps) {
       {supported && typeof WebGL2RenderingContext !== "undefined" ? (
         <ViewErrorBoundary viewName={t("sidebar.canopy.title")} resetKey={String(attempt)} onRecover={retry}>
           <Suspense fallback={<p role="status" className="m-auto">{t("common.loading")}</p>}>
-            <Campus detached={Boolean(detached)} onClose={onClose} />
+            <Campus />
           </Suspense>
         </ViewErrorBoundary>
       ) : (

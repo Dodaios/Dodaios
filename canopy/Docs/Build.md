@@ -177,3 +177,28 @@ The opt-in test runs on a native Linux or macOS builder. It launches the
 source station and a real frozen station with isolated homes and ephemeral
 loopback ports. It compares all ten served files, checks origin rejection,
 restarts after a manifest change and confirms that the game remains idle.
+
+## Refresh the built-in Blender models
+
+The WebGL assets come from the same four assemblies as the editable masters.
+Use Python with bpy 5.0.1 and gltfpack 1.3. From the repository root, create
+an empty staging directory. Run each site in a fresh process, starting with
+redwood, which also emits the shared layers.
+
+```sh
+out=dodaios/ui/web/frontend/src/assets/canopy
+stage=$(mktemp -d)
+for site in redwood circuit harbor mesa; do
+  python canopy/Art/web_master.py "$site" "$stage"
+done
+for model in "$stage"/*.gltf; do
+  gltfpack -i "$model" -o "$out/$(basename "$model" .gltf).glb" -cc -ce ext -vp 16 -mi
+done
+cp "$stage"/*.json "$out/"
+```
+
+The exporter uses the evaluated geometry and material colors from
+`Art/weave.py`, converts the camera coordinates to Y-up and excludes the
+hidden robot template. The port has its own building and walking poses.
+Keep the JSON manifests and compressed meshes together. Run the browser
+check in `canopy/GUIDE.md` after refreshing them.

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as threads from "@/components/agentic/threads/openCodingThread";
 import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { followCampus, listenForCanopy, relaySelection } from "./canopyLink";
+import { listenForCanopy, relaySelection } from "./canopyLink";
 
 const original = useThreadChatStore.getState().sessions;
 const identifier = "local-only-thread";
@@ -79,24 +79,4 @@ it("keeps the window usable without a cross-window messaging implementation", ()
   relay.select(slug);
   expect(offer).toHaveBeenCalledWith(null);
   relay.dispose();
-});
-
-it("projects live seats without titles or IDs and releases the subscription on exit", async () => {
-  vi.stubGlobal("BroadcastChannel", LocalChannel);
-  vi.stubGlobal("crypto", { subtle: { digest: async (_: string, value: Uint8Array) =>
-    new Uint8Array(createHash("sha256").update(value).digest()).buffer } });
-  const publish = vi.fn();
-  const stop = followCampus(true, publish);
-  const other = { ...row, surface: "jarvis" as const, session_id: "hidden" };
-  useThreadChatStore.setState({ sessions: [other, row] });
-  listenForCanopy();
-  await waitFor(() => expect(publish).toHaveBeenLastCalledWith([{ digest: slug, running: false }]));
-  useThreadChatStore.setState({ sessions: [{ ...row, running: true }] });
-  await waitFor(() => expect(publish).toHaveBeenLastCalledWith([{ digest: slug, running: true }]));
-  expect(JSON.stringify(LocalChannel.sent)).not.toContain(identifier);
-  expect(JSON.stringify(LocalChannel.sent)).not.toContain(row.title);
-  stop();
-  useThreadChatStore.setState({ sessions: [] });
-  await Promise.resolve();
-  expect(publish).toHaveBeenCalledTimes(2);
 });
