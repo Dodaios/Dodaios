@@ -41,8 +41,8 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_charter.py` or the check itself changed
+since the merge base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
@@ -220,14 +220,16 @@ scenarios.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge` or `map`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `map` or
+  `charter`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for the charter, area
+  `charter`: `test_charter.py`). The check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
@@ -249,7 +251,9 @@ reason in the pull request).
   and a pull request the agent opened itself are not exercised.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
-  (area `map`), judged by its own tests on real git repositories.
+  (area `map`), judged by its own tests on real git repositories, and so do
+  the charter's line times and what makes a change wait (area `charter`,
+  judged by `test_charter.py`).
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What it found on `main`
