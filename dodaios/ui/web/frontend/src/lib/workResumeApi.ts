@@ -73,7 +73,8 @@ export interface WorkResumeSettings {
 
 async function json<T>(res: Response, what: string): Promise<T> {
   if (!res.ok) {
-    let detail = `${what}-failed`;
+    // `what` is already the full generic code ("summary-failed"); do not suffix it again.
+    let detail = what;
     try {
       const body = (await res.json()) as { detail?: unknown };
       if (typeof body.detail === "string") detail = body.detail;
