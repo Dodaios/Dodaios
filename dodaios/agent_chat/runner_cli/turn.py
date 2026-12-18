@@ -640,6 +640,38 @@ async def _preemptive_provider_failover(
     return moved, next_runner, None
 
 
+async def _provider_handover_prompt(
+    moved: TurnHandle,
+    decision: Any,
+    next_runner: str,
+    pending_handover: str,
+    raw_prompt: str,
+    started_work: bool,
+) -> str:
+    from dodaios.agent_chat import model_fallback as mf
+    from dodaios.agent_chat import provider_failover as pf
+
+    base_prompt = (
+        pf.FAILOVER_CONTINUE_PROMPT.format(
+            from_provider=pf.display_name_for(decision.from_platform),
+            to_provider=pf.display_name_for(decision.to_platform),
+            to_model=mf.model_label(decision.to_model) if decision.to_model else next_runner,
+        )
+        if started_work
+        else raw_prompt
+    )
+    if pending_handover:
+        return f"{pending_handover}\n\n{base_prompt}" if base_prompt else pending_handover
+    return await _prepare_handover_prompt(
+        moved,
+        base_prompt,
+        next_runner,
+        resume=None,
+        identity=False,
+        reason="provider_failover",
+    )
+
+
 async def _continue_on_fallback_provider(
     handle: TurnHandle,
     outcome: _Outcome,
@@ -651,7 +683,6 @@ async def _continue_on_fallback_provider(
     resume: str | None,
 ) -> tuple[_Outcome, TurnHandle, str]:
     """Recover a coding turn across providers via context handover when limits hit."""
-    from dodaios.agent_chat import model_fallback as mf
     from dodaios.agent_chat import provider_failover as pf
 
     visited: set[str] = {runner}
@@ -717,28 +748,9 @@ async def _continue_on_fallback_provider(
         outcome = _rc.replace(outcome, vendor_session=None)
         if moved.cancel.is_set():
             break
-        base_prompt = (
-            pf.FAILOVER_CONTINUE_PROMPT.format(
-                from_provider=pf.display_name_for(decision.from_platform),
-                to_provider=pf.display_name_for(decision.to_platform),
-                to_model=mf.model_label(decision.to_model) if decision.to_model else next_runner,
-            )
-            if started_work()
-            else raw_prompt
+        prompt_body = await _provider_handover_prompt(
+            moved, decision, next_runner, pending_handover, raw_prompt, started_work()
         )
-        if pending_handover:
-            prompt_body = (
-                f"{pending_handover}\n\n{base_prompt}" if base_prompt else pending_handover
-            )
-        else:
-            prompt_body = await _prepare_handover_prompt(
-                moved,
-                base_prompt,
-                next_runner,
-                resume=None,
-                identity=False,
-                reason="provider_failover",
-            )
         if moved.cancel.is_set():
             break
         framed = _frame_coding_prompt(prompt_body, next_runner, moved, new_conversation=True)

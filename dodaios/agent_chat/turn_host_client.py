@@ -973,6 +973,7 @@ async def spawn(
             cancel=cancel,
         )
     except _SpawnCancelled:
+        log.debug("turn host: Stop cancelled the pending CLI launch")
         return None
     except (ConnectionError, RuntimeError, OSError) as exc:
         log.warning("turn host: spawn refused (%s) — the CLI runs in-process", exc)
