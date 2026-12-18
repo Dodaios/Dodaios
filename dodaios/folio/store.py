@@ -1047,23 +1047,44 @@ class FolioStore:
             self._conn.commit()
 
     def promote_checks(
-        self, run_id: str, *, project: str = "", commands: Sequence[str] = ()
+        self,
+        run_id: str,
+        *,
+        project: str = "",
+        commands: Sequence[str] | None = None,
+        trigger: str | None = None,
     ) -> None:
-        """The run's change was merged: the commands that checked it are kept for reuse.
+        """The run's change was merged: the checks that passed on it are kept for reuse.
 
-        Those are the candidates the run first named, and those of ``project`` whose
-        command is in ``commands`` (the ones that passed on the merged change, though
-        an earlier run of the project named them first).
+        ``commands`` are the ``CHECK:`` commands that passed on the merged change (its last
+        judgement, ``checks.proved``), stored for ``project`` by whichever run named them
+        first. Only those: a command the run named for an earlier version of its change,
+        which that version passed and a later one failed or left out, proved nothing about
+        the change that was merged. ``None`` (a run judged before Folio wrote them down)
+        keeps the candidates the run itself named, as Folio did then.
+
+        ``trigger`` is the folder the merged change lived in (``checks.area``; ``""`` is
+        the project's root); every check kept here guards that folder from then on. A
+        candidate carries the folder of the change it first passed, which may be a change
+        that was never merged and lay elsewhere: that proved nothing about its folder.
+        ``None`` (a run judged before Folio wrote the folder down) leaves the folder as it
+        was noted. A check that is kept already keeps its folder.
         """
-        named = list(dict.fromkeys(commands)) if project else []
-        where = "origin = ?"
-        args: list[Any] = [run_id]
-        if named:
-            where += f" OR (project = ? AND command IN ({', '.join('?' for _ in named)}))"
-            args += [project, *named]
+        if commands is None:
+            where, args = "origin = ?", [run_id]
+        else:
+            named = list(dict.fromkeys(commands)) if project else []
+            if not named:
+                return
+            where = f"project = ? AND command IN ({', '.join('?' for _ in named)})"
+            args = [project, *named]
+        kept = "state = 'active'"
+        if trigger is not None:
+            kept += ", trigger = ?"
+            args.insert(0, trigger)
         with self._lock:
             self._conn.execute(
-                f"UPDATE checks SET state = 'active' WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
+                f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
                 args,
             )
             self._conn.commit()
