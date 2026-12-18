@@ -567,6 +567,78 @@
       "collapse_all": "Recolher tudo",
       "expand_all": "Expandir tudo",
       "viewed": "Revisado"
+    },
+    "calibration": {
+      "title": "Previsões",
+      "kind": {
+        "level": "Metas para chegar ao próximo nível",
+        "source": "Metas para propor trabalho melhor",
+        "nudges": "Metas para precisar de menos ordens de seguimento"
+      },
+      "of": {
+        "level": "metas para chegar ao próximo nível",
+        "source": "metas para propor trabalho melhor",
+        "nudges": "metas para precisar de menos ordens de seguimento"
+      },
+      "verdict": {
+        "too_much": "espera demais de {what}",
+        "too_little": "espera de menos de {what}",
+        "right": "acerta com {what}"
+      },
+      "sentence": "{name} {what}.",
+      "sentence_none": "Ainda há poucas metas para dizer algo.",
+      "state": {
+        "too_few": "Poucas metas para dizer algo",
+        "too_much": "Espera demais",
+        "too_little": "Espera de menos",
+        "right": "Acerta nestas metas"
+      },
+      "expected": "Esperava {expected} de {span}",
+      "reached": "alcançou {reached} de {span}",
+      "expected_median": "Esperava {expected} ordens de seguimento",
+      "reached_median": "vieram {reached}",
+      "goals": "{goals} metas",
+      "too_few": "{goals} de {needed} metas",
+      "too_few_detail": "Poucas metas para dizer algo: {goals} de {needed} avaliadas.",
+      "sum": {
+        "clean_runs": "Esperava que {expected} de {span} execuções fossem integradas sem mudanças; foram {reached} de {span}.",
+        "bad_proposals": "Esperava que {expected} de {span} propostas fossem recusadas ou descartadas; foram {reached} de {span}.",
+        "median_nudges": "Esperava {expected} ordens de seguimento, somando a mediana de cada meta; vieram {reached}.",
+        "other": "Esperava {expected} de {span}; alcançou {reached}."
+      },
+      "right": "{right} de {goals} previsões acertaram.",
+      "its_goals": "Suas metas",
+      "time": {
+        "title": "As primeiras {half} metas contra as últimas {half}",
+        "first": "Primeiras {half}: {right} de {half} certas",
+        "latest": "últimas {half}: {right} de {half} certas",
+        "first_detail": "Das primeiras {half} metas, {right} previsões acertaram.",
+        "latest_detail": "Das últimas {half} metas, {right} previsões acertaram.",
+        "too_few": "{goals} de {needed} metas",
+        "too_few_detail": "Poucas metas para comparar: {goals} de {needed} avaliadas.",
+        "verdict": {
+          "too_few": "Poucas metas para comparar",
+          "closer": "Mais perto do que no início",
+          "further": "Mais longe do que no início",
+          "same": "Tão perto quanto no início"
+        }
+      },
+      "line": {
+        "title": "Metas ao longo do tempo",
+        "no_prediction": "Pouco para prever",
+        "expected_median": "Esperava uma mediana de {expected}",
+        "reached_median": "alcançou uma mediana de {reached}",
+        "so_far": "{counted} de {span} até agora",
+        "window_runs": "Suas execuções",
+        "window_proposals": "Suas propostas",
+        "from": "Veio de",
+        "to": "Levou a",
+        "lessons": "Lições do seu tempo",
+        "right": "Previsão certa",
+        "off": "Previsão errada",
+        "unscored": "Não conta: nada foi medido até o fim",
+        "surroundings": "Não conta: o ambiente falhou"
+      }
     }
   }
 }

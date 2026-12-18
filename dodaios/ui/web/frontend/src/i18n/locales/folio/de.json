@@ -567,6 +567,78 @@
       "collapse_all": "Alle einklappen",
       "expand_all": "Alle ausklappen",
       "viewed": "Geprüft"
+    },
+    "calibration": {
+      "title": "Vorhersagen",
+      "kind": {
+        "level": "Ziele für die nächste Stufe",
+        "source": "Ziele für bessere Vorschläge",
+        "nudges": "Ziele für weniger Folgeaufträge"
+      },
+      "of": {
+        "level": "Zielen für die nächste Stufe",
+        "source": "Zielen für bessere Vorschläge",
+        "nudges": "Zielen für weniger Folgeaufträge"
+      },
+      "verdict": {
+        "too_much": "erwartet zu viel von {what}",
+        "too_little": "erwartet zu wenig von {what}",
+        "right": "liegt richtig bei {what}"
+      },
+      "sentence": "{name} {what}.",
+      "sentence_none": "Noch zu wenige Ziele, um etwas zu sagen.",
+      "state": {
+        "too_few": "Zu wenige Ziele, um etwas zu sagen",
+        "too_much": "Erwartet zu viel",
+        "too_little": "Erwartet zu wenig",
+        "right": "Liegt bei diesen Zielen richtig"
+      },
+      "expected": "Erwartet {expected} von {span}",
+      "reached": "erreicht {reached} von {span}",
+      "expected_median": "Erwartet {expected} Folgeaufträge",
+      "reached_median": "erreicht {reached}",
+      "goals": "{goals} Ziele",
+      "too_few": "{goals} von {needed} Zielen",
+      "too_few_detail": "Zu wenige Ziele, um etwas zu sagen: {goals} von {needed} bewertet.",
+      "sum": {
+        "clean_runs": "Erwartet: {expected} von {span} Läufen unverändert übernommen; es waren {reached} von {span}.",
+        "bad_proposals": "Erwartet: {expected} von {span} Vorschlägen abgelehnt oder verworfen; es waren {reached} von {span}.",
+        "median_nudges": "Erwartet: {expected} Folgeaufträge, der Median jedes Ziels zusammengezählt; es kamen {reached}.",
+        "other": "Erwartet {expected} von {span}; erreicht {reached}."
+      },
+      "right": "{right} von {goals} Vorhersagen lagen richtig.",
+      "its_goals": "Seine Ziele",
+      "time": {
+        "title": "Die ersten {half} Ziele gegen die letzten {half}",
+        "first": "Erste {half}: {right} von {half} richtig",
+        "latest": "letzte {half}: {right} von {half} richtig",
+        "first_detail": "Von den ersten {half} Zielen lagen {right} Vorhersagen richtig.",
+        "latest_detail": "Von den letzten {half} Zielen lagen {right} Vorhersagen richtig.",
+        "too_few": "{goals} von {needed} Zielen",
+        "too_few_detail": "Zu wenige Ziele für einen Vergleich: {goals} von {needed} bewertet.",
+        "verdict": {
+          "too_few": "Zu wenige Ziele für einen Vergleich",
+          "closer": "Näher dran als am Anfang",
+          "further": "Weiter daneben als am Anfang",
+          "same": "So nah dran wie am Anfang"
+        }
+      },
+      "line": {
+        "title": "Ziele im Lauf der Zeit",
+        "no_prediction": "Zu wenig für eine Vorhersage",
+        "expected_median": "Erwartet einen Median von {expected}",
+        "reached_median": "erreicht einen Median von {reached}",
+        "so_far": "{counted} von {span} bisher",
+        "window_runs": "Seine Läufe",
+        "window_proposals": "Seine Vorschläge",
+        "from": "Hervorgegangen aus",
+        "to": "Führte zu",
+        "lessons": "Lehren aus seiner Zeit",
+        "right": "Vorhersage richtig",
+        "off": "Vorhersage daneben",
+        "unscored": "Nicht gezählt: nichts wurde bis zum Ende gemessen",
+        "surroundings": "Nicht gezählt: die Umgebung war gestört"
+      }
     }
   }
 }

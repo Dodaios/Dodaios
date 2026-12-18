@@ -90,6 +90,8 @@ describe("folio strings", () => {
       // Goals and the record: every number is a count that the page fills in.
       "next", "target", "span", "source", "value", "counted", "recent", "before", "of", "needed", "since", "until",
       "declined", "discarded",
+      // Predictions against results (#2353): counts the page fills in.
+      "expected", "reached", "goals", "right", "half",
     ]);
     for (const [key, text] of source) {
       for (const token of placeholders(text)) expect(known.has(token.slice(1, -1)), `${key}: ${token}`).toBe(true);
@@ -116,6 +118,12 @@ describe("folio strings", () => {
       "folio.journal.kind.": ["nudge", "answer", "judge", "critic", "review"],
       "folio.outcome.": ["merged", "closed", "failed", "declined", "stopped", "rejected", "discarded"],
       "folio.goals.state.": ["open", "met", "missed"],
+      "folio.calibration.kind.": ["level", "source", "nudges"],
+      "folio.calibration.of.": ["level", "source", "nudges"],
+      "folio.calibration.verdict.": ["too_much", "too_little", "right"],
+      "folio.calibration.state.": ["too_few", "too_much", "too_little", "right"],
+      "folio.calibration.sum.": ["clean_runs", "bad_proposals", "median_nudges", "other"],
+      "folio.calibration.time.verdict.": ["too_few", "closer", "further", "same"],
       "folio.goals.level.": ["name", "text", "baseline", "progress", "result"],
       "folio.goals.source.": ["name", "text", "baseline", "progress", "result"],
       "folio.goals.nudges.": ["name", "text", "baseline", "progress", "progress_none", "result"],

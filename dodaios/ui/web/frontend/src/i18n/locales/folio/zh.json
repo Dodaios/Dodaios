@@ -567,6 +567,78 @@
       "collapse_all": "全部折叠",
       "expand_all": "全部展开",
       "viewed": "已查看"
+    },
+    "calibration": {
+      "title": "预测",
+      "kind": {
+        "level": "升到下一级的目标",
+        "source": "提出更好工作的目标",
+        "nudges": "减少督促次数的目标"
+      },
+      "of": {
+        "level": "升到下一级的目标",
+        "source": "提出更好工作的目标",
+        "nudges": "减少督促次数的目标"
+      },
+      "verdict": {
+        "too_much": "对{what}期望过高",
+        "too_little": "对{what}期望过低",
+        "right": "对{what}判断准确"
+      },
+      "sentence": "{name}{what}。",
+      "sentence_none": "目标还太少，无法判断。",
+      "state": {
+        "too_few": "目标太少，无法判断",
+        "too_much": "期望过高",
+        "too_little": "期望过低",
+        "right": "对这些目标判断准确"
+      },
+      "expected": "预计 {expected}/{span}",
+      "reached": "实际 {reached}/{span}",
+      "expected_median": "预计督促 {expected} 次",
+      "reached_median": "实际 {reached} 条",
+      "goals": "{goals} 个目标",
+      "too_few": "{goals}/{needed} 个目标",
+      "too_few_detail": "目标太少，无法判断：已评判 {goals}/{needed} 个。",
+      "sum": {
+        "clean_runs": "预计 {span} 次运行中有 {expected} 次原样合并；实际 {reached}/{span} 次。",
+        "bad_proposals": "预计 {span} 条提议中有 {expected} 条被拒绝或丢弃；实际 {reached}/{span} 条。",
+        "median_nudges": "预计督促 {expected} 次（各目标的中位数相加）；实际 {reached} 次。",
+        "other": "预计 {expected}/{span}；实际 {reached}。"
+      },
+      "right": "{goals} 次预测中有 {right} 次准确。",
+      "its_goals": "该类目标",
+      "time": {
+        "title": "最早的 {half} 个目标与最近的 {half} 个对比",
+        "first": "最早 {half} 个：{right}/{half} 准确",
+        "latest": "最近 {half} 个：{right}/{half} 准确",
+        "first_detail": "最早的 {half} 个目标中，有 {right} 次预测准确。",
+        "latest_detail": "最近的 {half} 个目标中，有 {right} 次预测准确。",
+        "too_few": "{goals}/{needed} 个目标",
+        "too_few_detail": "目标太少，无法对比：已评判 {goals}/{needed} 个。",
+        "verdict": {
+          "too_few": "目标太少，无法对比",
+          "closer": "比最初更准",
+          "further": "比最初偏差更大",
+          "same": "与最初一样准"
+        }
+      },
+      "line": {
+        "title": "目标的时间线",
+        "no_prediction": "数据太少，无法预测",
+        "expected_median": "预计中位数 {expected}",
+        "reached_median": "实际中位数 {reached}",
+        "so_far": "目前 {counted}/{span}",
+        "window_runs": "它的运行",
+        "window_proposals": "它的提议",
+        "from": "来自",
+        "to": "引出",
+        "lessons": "同期的经验",
+        "right": "预测准确",
+        "off": "预测有偏差",
+        "unscored": "不计入：没有完整测量",
+        "surroundings": "不计入：环境出了故障"
+      }
     }
   }
 }

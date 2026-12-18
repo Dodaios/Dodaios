@@ -105,6 +105,8 @@ CORE_PATHS: Final[tuple[str, ...]] = (
 #: that list, and these files are everyday work for a coding agent the person sent.)
 EVIDENCE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/agent_chat/store.py",
+    # How close Folio's predictions come to its results: a learner never grades itself.
+    "dodaios/folio/calibration.py",
     "dodaios/agent_chat/control_eval.py",
     "dodaios/skills/eval_harness.py",
     "dodaios/self_build/brain.py",

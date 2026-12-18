@@ -105,7 +105,6 @@ def test_enough_goals_are_measured_to_count_a_hit_rate() -> None:
     assert counted, "no kind of goal has enough measured predictions"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2353: predictions scored")
 def test_a_goal_hit_rate_is_counted_correctly() -> None:
     """#2353. Predicted against reached per kind of goal, as Folio counts it, is the count
     the harness makes from the goals it watched open and end."""
