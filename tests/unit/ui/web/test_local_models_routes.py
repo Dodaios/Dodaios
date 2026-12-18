@@ -101,6 +101,22 @@ def test_inventory_lists_facts_roles_and_loaded_state(server: WebServer, fake) -
     assert [r["name"] for r in body["running"]] == ["qwen3.5:4b"]
 
 
+def test_inventory_refresh_sees_external_changes_and_recovers_from_offline(
+    server: WebServer, fake
+) -> None:
+    with TestClient(server.app) as client:
+        url = f"{BASE}/inventory"
+        initial = client.get(url).json()["models"]
+        fake.add("new-model:latest")
+        assert client.get(url).json()["models"] == initial
+        refreshed = client.get(f"{url}?refresh=true").json()["models"]
+        assert any(row["name"] == "new-model:latest" for row in refreshed)
+        fake.offline = True
+        assert client.get(f"{url}?refresh=true").json()["error"]
+        fake.offline = False
+        assert client.get(f"{url}?refresh=true").json()["error"] is None
+
+
 def test_inventory_answers_a_sentence_when_the_server_is_offline(server: WebServer, fake) -> None:
     fake.offline = True
     with TestClient(server.app) as client:

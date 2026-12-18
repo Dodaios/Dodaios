@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, FlaskConical, Loader2, LogOut } from "lucide-react";
+import { AlertTriangle, FlaskConical, Loader2, LogOut } from "lucide-react";
 import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { BaseUrlField, ProviderTestControl } from "@/components/providers/ProviderTierSection";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
   deleteSecret,
+  saveSubagentModel,
   setCodexBinaryPath,
   switchSubagentProvider,
   testAgentCli,
@@ -25,14 +26,15 @@ import {
   EMPTY_AGENT_PROVIDER_PREFS,
   fetchAgentProviderPrefs,
   saveAgentProviderPrefs,
-  toggled,
   useSavedHiddenModels,
   type AgentProviderPrefs,
 } from "@/lib/agentProviderPrefs";
+import { prettyProviderName } from "@/lib/prettyProviderName";
 import type { AgentRowStatus, ProviderFamily, SubscriptionKind, useProviderFamilies } from "@/lib/providerFamilies";
 import { SUBSCRIPTION_CLI, disconnectSubscription, useSubscriptionLogins } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
+import { AgentModelList, DefaultRow, LocalAgentProvider } from "./LocalAgentProvider";
 import { KeyField } from "./KeyField";
 import { MissionBilling, type ProviderNamer } from "./MissionBilling";
 import { SubscriptionAccounts } from "./SubscriptionAccounts";
@@ -43,8 +45,6 @@ import {
   DetailHeader,
   ListRow,
   MasterDetail,
-  ModelList,
-  ModelListRow,
   Segmented,
   SettingsRow,
   SettingsSection,
@@ -76,7 +76,7 @@ function familyMatchesProvider(family: ProviderFamily, providerId: string): bool
  * patch, refresh every picker that reads them, and keep the default worker
  * on a company that is still on.
  */
-function useAgentProviders(entriesFor: (prefs: AgentProviderPrefs) => FamilyAccess[], primary: string, onChanged: () => Promise<void>) {
+function useAgentProviders(entriesFor: (prefs: AgentProviderPrefs) => FamilyAccess[], agents: FamiliesData["agents"], onChanged: () => Promise<void>) {
   const t = useT();
   const client = useQueryClient();
   const pushToast = useEventStore((s) => s.pushToast);
@@ -110,8 +110,10 @@ function useAgentProviders(entriesFor: (prefs: AgentProviderPrefs) => FamilyAcce
       useSavedHiddenModels.setState({ hidden: saved.hidden_models });
       void client.invalidateQueries({ queryKey: SOCIETY_CATALOG_KEY });
       void client.invalidateQueries({ queryKey: ["society", "providers"] });
-      const next = nextDefault(entriesFor(withPatch(prefs, saved)), primary, familyId);
-      if (next) await makeDefault(next, next.label ?? next.jarvis, true);
+      if (patch.disabled) {
+        const next = nextDefault(entriesFor(withPatch(prefs, saved)), agents?.brain_primary ?? "", familyId);
+        if (next) await makeDefault(next, next.label ?? next.jarvis, true);
+      }
       await onChanged();
     } catch (cause) {
       pushToast("error", (cause as Error).message);
@@ -131,10 +133,25 @@ function useAgentProviders(entriesFor: (prefs: AgentProviderPrefs) => FamilyAcce
     }
   }
 
-  return { prefs, ready: prefsQuery.isSuccess, busy, save, chooseDefault };
+  async function chooseModel(model: string) {
+    if (busy) return;
+    setBusy("model");
+    try {
+      const result = await saveSubagentModel(model);
+      await onChanged();
+      const saved = t("apikeys_model.saved");
+      pushToast("success", result.restart_required ? `${saved} ${t("apikeys_model.restart_note")}` : saved);
+    } catch (cause) {
+      pushToast("error", (cause as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return { prefs, ready: prefsQuery.isSuccess, busy, save, chooseDefault, chooseModel, model: agents?.sub_model_override ?? "" };
 }
 
-type AgentProviders = ReturnType<typeof useAgentProviders>;
+export type AgentProviders = ReturnType<typeof useAgentProviders>;
 
 /**
  * The Agents tab: every company the assistant's agents can run on, as one
@@ -174,7 +191,7 @@ export function AgentsTab({
       .sort((a, b) => rank(a) - rank(b));
   }, [families, mapping]);
   const entriesFor = (prefs: AgentProviderPrefs) => listed.map((f) => familyAccess(f, mapping, prefs, states[f.id]));
-  const control = useAgentProviders(entriesFor, agents?.brain_primary ?? "", refresh);
+  const control = useAgentProviders(entriesFor, agents, refresh);
   const entries = entriesFor(control.prefs);
   const light = useStatusLightStore((s) => s.light);
   const troubles = useMemo<Record<string, ProviderTrouble | null>>(
@@ -220,6 +237,7 @@ export function AgentsTab({
       <SettingsSection title={t("providers_page.agent_providers_title")} plain data-testid="agents-providers">
         <MasterDetail
           testId="agent-provider-list"
+          detailKey={selectedId}
           list={entries.map((fa) => (
             <ProviderListRow
               key={fa.family.id}
@@ -234,7 +252,6 @@ export function AgentsTab({
           detail={
             selected && states[selected.family.id] ? (
               <ProviderDetail
-                key={selected.family.id}
                 entry={selected}
                 state={states[selected.family.id]}
                 trouble={troubles[selected.family.id] ?? null}
@@ -261,7 +278,10 @@ function logoOf(family: ProviderFamily): string {
 
 /** The line under a company's name: how it is reached, or what it still needs. */
 function entryStatus(entry: FamilyAccess, state: FamilyState | undefined, t: (key: string) => string): string {
-  if (entry.access === "local") return t("providers_page.status_local");
+  if (entry.access === "local") {
+    return entry.rows.map((row) => state?.members.find((member) => member.id === row.jarvis)?.supports_model_pull
+      ? prettyProviderName(row.jarvis) : t("providers_page.local_server")).join(" · ");
+  }
   if (entry.access === "subscription") {
     if (!state?.subscription) return t("providers_page.subscription_unknown");
     if (state.subscriptionOn) {
@@ -294,7 +314,7 @@ function ProviderListRow({
 }) {
   const t = useT();
   const family = entry.family;
-  const name = displayName(family);
+  const name = family.local ? t("providers_page.local_title") : displayName(family);
   const label = t("providers_page.agents_use_for").replace("{0}", name);
   return (
     <ListRow
@@ -335,20 +355,45 @@ function ProviderDetail({
 }) {
   const t = useT();
   const family = entry.family;
+  const warning = (trouble || state.failing) && (
+    <div
+      role="alert"
+      data-testid="provider-trouble-banner"
+      className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-sm text-foreground"
+    >
+      <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+      <div className="min-w-0 space-y-0.5">
+        <p className="m-0 font-medium text-foreground-strong">
+          {trouble ? trouble.headline : state.failing}
+        </p>
+        {trouble?.detail && trouble.detail !== trouble.headline && (
+          <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{trouble.detail}</p>
+        )}
+      </div>
+    </div>
+  );
+  if (family.local) {
+    return (
+      <div data-testid={`agent-provider-detail-${family.id}`} className="space-y-6">
+        {warning}
+        {entry.rows.map((row) => (
+          <LocalAgentProvider
+            key={row.jarvis}
+            row={row}
+            descriptor={state.members.find((member) => member.id === row.jarvis)}
+            entry={entry}
+            control={control}
+            onChanged={onChanged}
+          />
+        ))}
+      </div>
+    );
+  }
   const name = displayName(family);
   const subscription = entry.access === "subscription";
   const keyed = entry.access === "api_key";
-  // A keyed gateway you host (LiteLLM) declares supports_base_url. The local
-  // OpenAI-compatible server does too, and is handled with its optional key
-  // below. Ollama has its own URL controls and does not use an API key.
   const hostedGateway = keyed
     ? state.members.find((member) => member.supports_base_url)
-    : undefined;
-  const localOpenAi = entry.access === "local"
-    ? state.members.find((member) =>
-        entry.rows.some((row) => row.jarvis === member.id)
-        && member.supports_base_url
-        && member.secret_keys.length > 0)
     : undefined;
   const testCard = keyed
     ? TEST_TIER_ORDER.map((tier) => state.members.find((m) => m.tier === tier && m.auth_mode === "api_key")).find(Boolean)
@@ -362,23 +407,7 @@ function ProviderDetail({
           name={name}
           version={subscription ? shortVersion(state.subscription?.version) : null}
         />
-        {(trouble || state.failing) && (
-          <div
-            role="alert"
-            data-testid="provider-trouble-banner"
-            className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-sm text-foreground"
-          >
-            <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="m-0 font-medium text-foreground-strong">
-                {trouble ? trouble.headline : state.failing}
-              </p>
-              {trouble?.detail && trouble.detail !== trouble.headline && (
-                <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{trouble.detail}</p>
-              )}
-            </div>
-          </div>
-        )}
+        {warning}
         <SettingsSectionCard>
           {entry.choices.length > 1 && (
             <SettingsRow
@@ -412,30 +441,11 @@ function ProviderDetail({
               onChanged={onChanged}
             />
           )}
-          {entry.access === "local" && (
-            <SettingsRow title={t("providers_page.local_title")} />
-          )}
-          {localOpenAi?.supports_base_url && (
-            <div className="px-4 py-3">
-              <BaseUrlField descriptor={localOpenAi} onChanged={onChanged} />
-            </div>
-          )}
-          {localOpenAi?.secret_keys.map((slot) => (
-            <KeyField
-              key={slot}
-              slot={slot}
-              present={Boolean(localOpenAi.secrets_set[slot])}
-              providerLabel={localOpenAi.label}
-              description={t("apikeys_view.local_optional_key_hint")}
-              onChanged={onChanged}
-              testId="local-openai-key"
-            />
-          ))}
           {entry.rows.map((row) => (
             <DefaultRow
               key={row.jarvis}
               row={row}
-              label={family.local ? row.label ?? family.label : name}
+              label={name}
               entry={entry}
               control={control}
             />
@@ -453,7 +463,7 @@ function ProviderDetail({
         <AgentModels
           key={row.jarvis}
           providerId={row.jarvis}
-          title={entry.rows.length > 1 ? `${t("providers_page.models_title")} · ${row.label ?? row.jarvis}` : t("providers_page.models_title")}
+          title={t("providers_page.models_title")}
           control={control}
           familyId={family.id}
         />
@@ -524,41 +534,6 @@ function SubscriptionAccountRow({ family, state }: { family: ProviderFamily; sta
 }
 
 /**
- * Whether the tasks the assistant hands off by itself go here. Every company
- * that is on can run an agent; one of them takes the tasks nobody assigned.
- */
-function DefaultRow({ row, label, entry, control }: { row: AgentRowStatus; label: string; entry: FamilyAccess; control: AgentProviders }) {
-  const t = useT();
-  const isDefault = row.is_active_brain && entry.on;
-  return (
-    <SettingsRow
-      data-testid={`agent-default-row-${row.jarvis}`}
-      title={t("providers_page.default_title")}
-      status={!entry.ready ? t("providers_page.agents_needs_access") : undefined}
-      control={
-        isDefault ? (
-          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
-            <Check aria-hidden="true" className="h-4 w-4 text-accent" />
-            {t("providers_page.default_on")}
-          </span>
-        ) : (
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid={`agent-make-default-${row.jarvis}`}
-            disabled={!entry.on || control.busy !== null}
-            onClick={() => void control.chooseDefault(row, label)}
-          >
-            {control.busy === row.jarvis && <Loader2 className="animate-spin" />}
-            {t("providers_page.default_make")}
-          </Button>
-        )
-      }
-    />
-  );
-}
-
-/**
  * The models a provider offers the agents, each with a switch: a model
  * switched off is left out of every agent's model picker.
  */
@@ -578,52 +553,15 @@ function AgentModels({ providerId, title, control, familyId }: { providerId: str
   const models = [...new Map((row.models_source === "live" && live.data?.length ? live.data : row.curated_models)
     .filter((model) => model.id)
     .map((model) => [model.id, model])).values()];
-  const hidden = new Set(control.prefs.hidden_models[providerId] ?? []);
-  const shown = models.filter((model) => !hidden.has(model.id)).length;
   const loading = row.models_source === "live" && live.isPending;
-  const setHidden = (ids: string[]) =>
-    void control.save(familyId, { hidden_models: { ...control.prefs.hidden_models, [providerId]: ids } });
-  const busy = !control.ready || control.busy !== null;
-
   return (
     <SettingsSection title={title} plain data-testid={`agent-models-${providerId}`}>
-      {models.length === 0 ? (
+      {models.length ? (
+        <AgentModelList models={models} providerId={providerId} familyId={familyId} control={control} />
+      ) : (
         <div className="rounded-xl border border-border/60 bg-card/40 px-4 py-3 text-xs text-muted-foreground">
           {loading ? t("providers_page.models_loading") : t("providers_page.models_none")}
         </div>
-      ) : (
-        <ModelList
-          header={t("providers_page.models_count").replace("{0}", String(shown)).replace("{1}", String(models.length))}
-          action={
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 text-xs"
-              disabled={busy}
-              onClick={() => setHidden(shown === 0 ? [] : models.map((model) => model.id))}
-            >
-              {shown === 0 ? t("providers_page.models_show_all") : t("providers_page.models_hide_all")}
-            </Button>
-          }
-        >
-          {models.map((model) => (
-            <ModelListRow
-              key={model.id}
-              name={model.label || model.id}
-              id={model.id}
-              note={model.note ?? (model.efforts?.length ? t("providers_page.models_reasoning") : null)}
-              muted={hidden.has(model.id)}
-              control={
-                <Switch
-                  checked={!hidden.has(model.id)}
-                  disabled={busy}
-                  onCheckedChange={(on) => setHidden(toggled([...hidden], [model.id], on))}
-                  aria-label={model.label || model.id}
-                />
-              }
-            />
-          ))}
-        </ModelList>
       )}
     </SettingsSection>
   );
