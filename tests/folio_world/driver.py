@@ -8,7 +8,10 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
 2. every cell that has no open proposal gets a new one, through the real
    ``FolioStore.add_proposal`` (which drops a finding a declined run settled);
 3. ``Folio.learn()``: rests and goals brought up to date (``record.sync_rests``,
-   ``goals.review`` and the goal judge);
+   ``goals.review`` and the goal judge, which names a missed goal's cause by its
+   counts); unless paused, ``Folio.autopsies()``: a miss the counts cannot
+   explain goes to the reviewer, and the world has no free seat for one, so it
+   ends as not examined;
 4. paused or held: nothing starts;
 5. the choice: by default ``Folio._next()`` (sealed first, then ``_free`` and
    ``choice.choose``); a baseline policy replaces only the last part;
@@ -441,6 +444,7 @@ class World:
             brief=self._absent_call("a project brief read from disk"),
             assess=self._absent_call("the supervisor's assessment"),
             review=self._critic,
+            examine=self._reviewer,
         )
         self.folio = Folio(
             self.deps,
@@ -481,6 +485,10 @@ class World:
         """A free coding seat, always (usage limits are not part of a world)."""
         return SimpleNamespace(provider="world", label="the world's agent", drop_env=()), ""
 
+    async def _reviewer(self, case: Any) -> None:
+        """No seat is free to ask why a goal was missed: a world asks no model."""
+        return None
+
     async def _critic(self, config: Any, **kwargs: Any) -> dict[str, Any]:
         """The critic finds nothing to object to: the planted truth already decides."""
         return {"verdict": "pass", "findings": []}
@@ -507,6 +515,8 @@ class World:
         self._plant()
         self._supply()
         self.folio.learn()
+        if not self.folio.paused():
+            await self.folio.autopsies()
         self.trace.open_goals.append(
             {key: len(self.store.goals(key, states=("open",))) for key in self.names}
         )

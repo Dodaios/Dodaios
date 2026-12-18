@@ -12,7 +12,9 @@ call. From then on one pass every :data:`TICK_S`:
 4. count what the settled runs say (:meth:`Folio.learn`): which sources of
    proposals are rested, which of Folio's own goals are met or missed, which
    goal the record asks for next;
-5. while not paused: look for new work in one project (:meth:`Folio.scout`),
+5. while not paused: ask a reviewer why a goal was missed when the counts
+   cannot tell (:meth:`Folio.autopsies`), look for new work in one project
+   (:meth:`Folio.scout`),
    then start the next run, one at a time: first what the person approved,
    then, in a project at mode 2 or 3, the proposal within the project's level
    whose kind of work Folio knows least about (:mod:`.choice`).
@@ -34,6 +36,7 @@ from loguru import logger
 
 from . import (
     activity,
+    autopsy,
     builder,
     capabilities,
     capability,
@@ -57,6 +60,7 @@ from .store import (
     PROPOSAL_OPEN,
     RUN_SETTLED,
     FolioStore,
+    Goal,
     Project,
     Proposal,
     Run,
@@ -252,7 +256,9 @@ class Folio:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
-        return goals.review(self.store, project.key, runs, proposals, stamp) or rested
+        # With a reviewer, a miss the counts cannot explain waits for it (:meth:`autopsies`).
+        defer = self.deps.examine is not None
+        return goals.review(self.store, project.key, runs, proposals, stamp, defer=defer) or rested
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
@@ -266,6 +272,41 @@ class Folio:
         if changed:
             self.changed()
         return changed
+
+    def _due(self, project: str) -> list[tuple[Goal, dict[str, Any], autopsy.Case]]:
+        """Blocking: the missed goals of a project that wait for their reviewer, each with the
+        numbers it ends with and its case."""
+        runs, proposals = self._facts(project)
+        titles = {p.id: p.title for p in proposals}
+        return [
+            (goal, result, autopsy.case(self.store, goal, result, window, titles))
+            for goal, result, window in goals.due(self.store, project, runs, proposals)
+        ]
+
+    def _settle_missed(self, goal: Goal, result: dict[str, Any], finding: autopsy.Finding) -> None:
+        """Blocking: end a missed goal with the cause its autopsy found."""
+        runs, proposals = self._facts(goal.project)
+        goals.settle_missed(self.store, goal, finding, runs, proposals, now_ms(), result=result)
+
+    async def autopsies(self) -> bool:
+        """Each missed goal the counts could not explain gets its reviewer: one model call on a
+        seat that built none of its runs (:mod:`.autopsy`). The goal ends with the cause only
+        when the reviewer's quotes are in what Folio stored, else as not examined. True when
+        a goal ended."""
+        reviewer = self.deps.examine
+        if reviewer is None:
+            return False
+        ended = False
+        for project in await asyncio.to_thread(self.store.projects):
+            if not project.enabled or project.blocked:
+                continue
+            for goal, result, found in await asyncio.to_thread(self._due, project.key):
+                finding = await autopsy.examine(found, reviewer)
+                await asyncio.to_thread(self._settle_missed, goal, result, finding)
+                ended = True
+        if ended:
+            self.changed()
+        return ended
 
     def _give_up(self, project: Project, stamp: int) -> bool:
         """Blocking: a project that is gone or switched off fills no window any more, so its
@@ -746,6 +787,7 @@ class Folio:
         await asyncio.to_thread(self.learn)
         if self.paused():
             return {"note": "paused", "key": "paused"}
+        await self.autopsies()
         hold_until = store.meta(META_HOLD_UNTIL, "0")
         if hold_until.isdigit() and int(hold_until) > now_ms():
             return {"note": "holding after a usage limit or a missing seat", "key": "holding"}
@@ -1001,6 +1043,14 @@ def install(
     def brief(folder: str, repo: str) -> Any:
         return brief_mod.refresh(code_store, folder, repo=repo)[0]
 
+    chat = code_loop._chat_from(app_state)
+
+    def occupied() -> set[str]:
+        return capacity.occupied(chat()) if app_state else set()
+
+    async def examine(case: autopsy.Case) -> tuple[dict[str, Any], str] | None:
+        return await autopsy.ask(config(), case, occupied_seats=occupied)
+
     deps = Deps(
         store=store,
         config=config,
@@ -1010,8 +1060,8 @@ def install(
         brief=brief,
         assess=model_assessor(config),
         review=critic.review,
+        examine=examine,
     )
-    chat = code_loop._chat_from(app_state)
 
     def chat_threads() -> list[tuple[str, float, str]]:
         from dodaios.society.coding_threads import THREAD_SURFACE
@@ -1032,7 +1082,7 @@ def install(
         library_threads=_library_threads,
         code_profile=code_store.profile,
         chat_threads=chat_threads,
-        occupied_seats=lambda: capacity.occupied(chat()) if app_state else set(),
+        occupied_seats=occupied,
         publish=publish,
     )
     folio.start()

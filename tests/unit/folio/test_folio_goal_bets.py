@@ -294,8 +294,13 @@ def test_a_missed_goal_says_so_in_its_reason(tmp_path: Path) -> None:
     goals.review(store, "k", [], [proposal("p")], 1_000)
     goals.review(store, "k", history("p", "cfxrc", start=2_000), [proposal("p")], 3_000)
     (missed,) = store.goals("k", states=("missed",))
-    assert missed.reason == {"code": "target_missed"}
-    assert len(store.lessons("k")) == 1
+    assert (missed.reason["code"], missed.reason["cause"]) == ("target_missed", "chance")
+    assert missed.reason["counts"] == {
+        "window": {"value": 2, "of": 5},
+        "before": {"value": 0, "of": 0},
+        "too_few": True,
+    }
+    assert store.lessons("k") == [], "a miss by chance teaches nothing"
 
 
 def test_a_goal_for_a_source_folio_no_longer_answers_for_is_given_up(
