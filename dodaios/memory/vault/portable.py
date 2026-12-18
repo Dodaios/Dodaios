@@ -2,15 +2,19 @@
 
 Two outputs:
 
-- **Bundle** (lossless, re-importable), an open folder layout:
-  ``manifest.json``, ``items/<kind>.jsonl``,
-  ``entities.jsonl``, ``audit/log.jsonl``, ``audit/tombstones.jsonl`` and
-  ``CHECKSUMS``. As a folder or a zip file.
+- **Bundle** (lossless, re-importable), a Portable Memory (``.mem``) bundle,
+  an open format for AI memory: ``manifest.json``, ``CHECKSUMS``,
+  ``audit/tombstones.jsonl`` and one file per record type under ``items/``.
+  As a folder or a zip file. The vault's own rows are in the files named
+  ``items/dodaios.*.jsonl``, which a reader of the format carries along
+  unchanged.
 - **Markdown** (readable): ``MEMORY.md`` plus one file per kind, which opens in
   any Markdown editor, Obsidian included.
 
 Import applies tombstones first, then inserts every memory whose id and
 content are unknown, so importing the same bundle twice changes nothing.
+A bundle written before the ``.mem`` layout (``"format": "portable-memory"``)
+imports as it always did.
 """
 
 from __future__ import annotations
@@ -18,20 +22,41 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dodaios import __version__
 from dodaios.memory.vault.models import KINDS, Memory
-from dodaios.memory.vault.store import MemoryVault
+from dodaios.memory.vault.store import SCHEMA_VERSION, MemoryVault
 
+log = logging.getLogger(__name__)
+
+#: The layout written before the ``.mem`` one. It is still read.
 FORMAT = "portable-memory"
 FORMAT_VERSION = "1.0"
 APP = "dodaios"
 
-# A bundle is text: one list per kind of memory and a few small files. The
+#: The version of the Portable Memory format the export writes, and its
+#: specification.
+MEM_FORMAT = "1.2.0"
+MEM_SPEC = "https://github.com/MacPaw/portable-memory/blob/main/Spec/portable-memory-spec.md"
+
+# The vault's own record types. The names carry the app as a prefix because the
+# format has kinds of its own called ``episode`` and ``preference``, and rows
+# under those names would be read as those kinds.
+_OWN = "items/dodaios."
+_MEMORIES = f"{_OWN}memory.jsonl"
+_ENTITIES = f"{_OWN}entity.jsonl"
+_AUDIT = f"{_OWN}audit.jsonl"
+_FORGOTTEN = f"{_OWN}tombstone.jsonl"
+_TOMBSTONES = "audit/tombstones.jsonl"
+
+# A bundle is text: the list of memories and a few small files. The
 # limits below are far above any real vault. They keep a crafted archive from
 # filling memory or keeping the import busy for minutes.
 MAX_BUNDLE_FILE_BYTES = 200 * 1024 * 1024
@@ -54,7 +79,8 @@ _BUNDLE_FILES = frozenset(
         "audit/tombstones.jsonl",
     }
 )
-_ITEMS_FILE = re.compile(r"items/[a-z0-9_-]{1,64}\.jsonl")
+_ITEMS_FILE = re.compile(r"items/[a-z0-9_.-]{1,64}\.jsonl")
+_MEM_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 _KIND_TITLES = {
     "profile": "About me",
@@ -93,38 +119,104 @@ class ImportReport:
 
 def bundle_files(vault: MemoryVault) -> dict[str, bytes]:
     """Every file of a bundle, keyed by its path inside the bundle."""
-    memories = vault.list(include_closed=True)
-    files: dict[str, bytes] = {}
-    for kind in KINDS:
-        rows = [m.to_dict() for m in memories if m.kind == kind]
-        if rows:
-            files[f"items/{kind}.jsonl"] = _jsonl(rows)
-    entities = [
-        {"id": e["id"], "name": e["name"], "created_at": e["created_at"]} for e in vault.entities()
-    ]
-    files["entities.jsonl"] = _jsonl(entities)
-    files["audit/log.jsonl"] = _jsonl(vault.audit_log())
-    files["audit/tombstones.jsonl"] = _jsonl(vault.tombstones())
-    stats = vault.stats()
-    manifest = {
-        "format": FORMAT,
-        "version": FORMAT_VERSION,
-        "app": APP,
-        "vault_id": vault.vault_id,
-        "created_at": vault.now(),
-        "counts": {
-            "memories": len(memories),
-            "current": stats["current"],
-            "entities": stats["entities"],
-            "tombstones": stats["forgotten"],
-        },
-        "kinds": list(KINDS),
+    now = vault.now()
+    forgotten = vault.tombstones()
+    streams: dict[str, list[dict[str, Any]]] = {
+        _MEMORIES: [m.to_dict() for m in vault.list(include_closed=True)],
+        _ENTITIES: [
+            {"id": e["id"], "name": e["name"], "created_at": e["created_at"]}
+            for e in vault.entities()
+        ],
+        _AUDIT: vault.audit_log(),
+        # A forgotten memory is written twice: as the tombstone every reader of
+        # the format applies, and as the vault's own row, whose content hash is
+        # what keeps the same sentence from being learned again.
+        _TOMBSTONES: [_tombstone(row, now) for row in forgotten],
+        _FORGOTTEN: forgotten,
     }
-    files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
-    files["CHECKSUMS"] = "".join(
+    # The format writes no empty file: a missing one means no records.
+    files = {name: _jsonl(rows) for name, rows in streams.items() if rows}
+    # CHECKSUMS lists the data files. The manifest is not one of them: it holds
+    # the hash of CHECKSUMS.
+    checksums = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in sorted(files.items())
     ).encode()
+    manifest = {
+        "format": MEM_FORMAT,
+        "specURL": MEM_SPEC,
+        "generator": f"{APP}/{__version__}",
+        "conformanceLevel": "L0",
+        "createdAt": _utc(now),
+        "exportMode": "full",
+        "schemaVersion": SCHEMA_VERSION,
+        "embeddingModel": "",
+        "embeddingDim": 0,
+        "embeddingsIncluded": False,
+        "capabilities": [],
+        "counts": {_kind(name): len(rows) for name, rows in streams.items() if rows},
+        "files": [
+            {"path": name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+            for name, data in sorted(files.items())
+        ],
+        "bundleDigest": hashlib.sha256(checksums).hexdigest(),
+        # The format lets an app add keys of its own.
+        "app": APP,
+        "vault_id": vault.vault_id,
+        "kinds": list(KINDS),
+    }
+    files["manifest.json"] = _json(manifest).encode()
+    files["CHECKSUMS"] = checksums
     return files
+
+
+def _kind(name: str) -> str:
+    """What the format calls the records of a file: its name under ``items/``."""
+    if name == _TOMBSTONES:
+        return "tombstone"
+    return name.removeprefix("items/").removesuffix(".jsonl")
+
+
+def _tombstone(row: dict[str, Any], now: str) -> dict[str, Any]:
+    """A forgotten memory as the format's tombstone, which names its target by id."""
+    try:
+        deleted_at = _utc(row["forgotten_at"])
+    except (ValueError, OverflowError):
+        # An import stores the time its bundle gave, which can be anything: no
+        # time at all, or one that leaves the calendar once it is moved to UTC.
+        # The format needs a time, and one bad row must not stop every later
+        # export.
+        log.warning("memory export: tombstone %.80r has no usable time", row["id"])
+        deleted_at = _utc(now)
+    return {
+        "id": f"tomb_{row['id']}",
+        "op": "delete",
+        "targetKind": "dodaios.memory",
+        "targetID": row["id"],
+        "deletedAt": deleted_at,
+        "actor": APP,
+        "reason": row["reason"],
+        # The ids of what was erased along with the target. The vault keeps no
+        # such list: a forgotten memory is erased together with its versions.
+        "derived": {
+            "sentenceIDs": [],
+            "factIDs": [],
+            "edgeIDs": [],
+            "entityIDs": [],
+            "chunkIDs": [],
+            "episodeLinkCount": 0,
+            "embeddingCacheKeys": [],
+        },
+    }
+
+
+def _utc(stamp: str) -> str:
+    """``stamp`` as the format writes a time: UTC, whole seconds, ending in ``Z``."""
+    moment = datetime.fromisoformat(stamp)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    # ``isoformat`` and not ``strftime``, which writes a year before 1000
+    # without its leading zeros on some systems.
+    return moment.astimezone(UTC).replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
 def export_bundle(vault: MemoryVault, dest: str | Path) -> Path:
@@ -194,7 +286,8 @@ def read_bundle(src: str | Path | bytes) -> dict[str, bytes]:
 def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
     files = read_bundle(src)
     report = ImportReport()
-    for row in _rows(files.get("audit/tombstones.jsonl", b"")):
+    legacy = json.loads(files["manifest.json"]).get("format") == FORMAT
+    for row in _rows(files.get(_TOMBSTONES if legacy else _FORGOTTEN, b"")):
         try:
             vault.apply_tombstone(
                 str(row["id"]),
@@ -207,7 +300,9 @@ def import_bundle(vault: MemoryVault, src: str | Path | bytes) -> ImportReport:
             report.errors.append(f"tombstone: {exc}")
     memories: list[Memory] = []
     for name in sorted(files):
-        if name.startswith("items/") and name.endswith(".jsonl"):
+        # Before the ``.mem`` layout every file under ``items/`` held memories.
+        # In it only one does; the others are not memories.
+        if name == _MEMORIES or (legacy and name.startswith("items/")):
             for row in _rows(files[name]):
                 try:
                     memories.append(Memory.from_dict(row))
@@ -289,8 +384,13 @@ def export_markdown(vault: MemoryVault, dest: str | Path) -> Path:
 # -- helpers -------------------------------------------------------------
 
 
+def _json(value: dict[str, Any]) -> str:
+    """One object on one line as the format writes it: keys sorted, no spaces."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def _jsonl(rows: list[dict[str, Any]]) -> bytes:
-    return "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows).encode()
+    return "".join(_json(r) + "\n" for r in rows).encode()
 
 
 def _rows(data: bytes) -> list[dict[str, Any]]:
@@ -402,10 +502,26 @@ def _verify(files: dict[str, bytes]) -> None:
         manifest = json.loads(files["manifest.json"])
     except json.JSONDecodeError as exc:
         raise BundleError("manifest.json is not JSON") from exc
-    if manifest.get("format") != FORMAT:
-        raise BundleError(f"unknown bundle format {manifest.get('format')!r}")
-    if str(manifest.get("version", "")).split(".")[0] != FORMAT_VERSION.split(".")[0]:
-        raise BundleError(f"unsupported bundle version {manifest.get('version')!r}")
+    # A ``.mem`` manifest gives the version of the format as its ``format``; the
+    # layout before it gave a name there and the version next to it.
+    declared = manifest.get("format")
+    if declared == FORMAT:
+        version = str(manifest.get("version", ""))
+    elif isinstance(declared, str) and _MEM_VERSION.fullmatch(declared):
+        version = declared
+    else:
+        raise BundleError(f"unknown bundle format {declared!r}")
+    if version.split(".")[0] != FORMAT_VERSION.split(".")[0]:
+        raise BundleError(f"unsupported bundle version {version!r}")
+    ours = manifest.get("app") == APP or any(name.startswith(_OWN) for name in files)
+    if declared != FORMAT and not ours:
+        # Another app's ``.mem`` bundle. Its records are in the format's own
+        # kinds, which this version does not read yet. Refusing it says so;
+        # importing nothing from it would look like a success.
+        raise BundleError(
+            f"a bundle from another app ({manifest.get('generator')!r}): "
+            "only this app's own bundles are read so far"
+        )
     checksums = files.get("CHECKSUMS")
     if checksums is None:
         return
