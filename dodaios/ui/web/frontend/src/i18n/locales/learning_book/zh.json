@@ -78,6 +78,7 @@
       "check": "检查",
       "parameter": "设置",
       "coding_policy": "编码规则",
+      "folio_policy": "Folio 规则",
       "skill": "技能",
       "routine": "例行任务",
       "agent": "助手",
@@ -103,6 +104,7 @@
       "project": "项目 {project}",
       "requests": "来自你的 {n} 次请求",
       "tasks": "在 {n} 个任务上测量",
+      "decisions": "在 {n} 个抽签决策上测量",
       "own_note": "在某个工具失败、之后的调用成功后写下"
     },
     "expected": {
@@ -135,6 +137,8 @@
       "outcomes": "{uses} 次中接受 {accepted} 次，纠正 {corrected} 次，忽略 {ignored} 次。",
       "held": "在另外 {n} 个任务上再次站得住。",
       "not_held": "在另外 {n} 个任务上没有站住。",
+      "held_decisions": "在 {n} 个新的抽签决策上再次确认。",
+      "not_held_decisions": "在 {n} 个新的抽签决策上未能确认。",
       "track": "在你的 {shown} 次请求中出现过。顺利完成：{shown} 次中的 {through} 次。",
       "track_few": "在你的 {shown} 次请求中出现过。次数太少，还说不出结果如何（少于 {min} 次）。"
     },

@@ -482,7 +482,7 @@
         "same": "没有变化：最近 {of} 次运行中有 {recent} 次未经改动就被合并，再往前的 {of} 次中有 {before} 次。"
       },
       "nudges": "每次运行的督促次数，中位数：{value}",
-      "mastered_title": "最近五次运行中至少有四次未经改动就被合并。{name} 会先开始其他类型的工作。",
+      "mastered_title": "最近 {of} 次运行中至少有 {clean} 次未经改动就被合并。{name} 会先开始其他类型的工作。",
       "sources": "提议的来源",
       "source": {
         "proposed": "已提出：{n}",

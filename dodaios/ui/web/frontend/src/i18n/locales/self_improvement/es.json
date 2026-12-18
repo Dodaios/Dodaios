@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "desde {when}",
       "held": "confirmado de nuevo en {n} tareas",
-      "kinds": "Tres tipos de cambio: valores que ajustó y demostró con tareas, cómo dirige a los agentes de código, demostrado en la mitad de tus peticiones, y notas que se escribió a sí mismo, que están en vigor pero aún no se han medido.",
+      "kinds": "Cuatro tipos de cambio: valores que ajustó y demostró con tareas, cómo dirige a los agentes de código, demostrado en la mitad de tus peticiones, las reglas con las que Folio elige su trabajo, demostradas en las propias decisiones de Folio echadas a suertes, y notas que se escribió a sí mismo, que están en vigor pero aún no se han medido.",
       "note_title": "Una nota que se escribió a sí mismo",
       "note_gone": "Esta nota ya no está en la memoria.",
       "not_measured": "aún sin medir"
@@ -154,7 +154,8 @@
       "owner": "Tú",
       "memory-learner": "El asistente, después de que una herramienta fallara y una llamada posterior funcionara",
       "rsi-selector": "El aprendiz de dirección, que prueba un cambio cada vez en la mitad de tus peticiones de código",
-      "lines": "El aprendiz de líneas, que prueba tus mensajes sin una de sus líneas fijas en tareas de práctica"
+      "lines": "El aprendiz de líneas, que prueba tus mensajes sin una de sus líneas fijas en tareas de práctica",
+      "folio-learner": "El aprendiz de reglas de Folio, que cambia un valor por ronda a partir del registro de decisiones de Folio"
     },
     "nights": {
       "title": "Las últimas rondas",
@@ -351,6 +352,59 @@
         "v0": "como se entregó",
         "v1": "consulta más corta",
         "v2": "sin consulta"
+      }
+    },
+    "folio": {
+      "title": "Las reglas propias de Folio",
+      "intro": "Folio elige su siguiente trabajo con unos pocos números fijos. Un aprendiz puede cambiar uno de ellos por ronda, a partir del registro de decisiones de Folio. Un cambio solo entra si, repetido sobre decisiones echadas a suertes que el aprendiz nunca vio, empieza más a menudo que la regla fija trabajo que se fusiona tal como se construyó, y nunca empieza más trabajo que la regla fija da por dominado. No puede cambiar aquello con lo que se le mide.",
+      "about": "Una de las reglas con las que Folio elige su siguiente trabajo. Se aprendió del registro de decisiones de Folio y solo se conserva mientras lo haga mejor que la regla fija en decisiones echadas a suertes.",
+      "measure_title": "Las reglas en vigor frente a la regla fija",
+      "fixed_in_effect": "Folio funciona con la regla fija: no hay ningún valor aprendido en vigor.",
+      "counts": "fusionado tal como se construyó en {learned} de {n} decisiones echadas a suertes, la regla fija en {fixed} de {n}",
+      "too_few": "demasiado pocas decisiones echadas a suertes para saberlo: {n} de {need}",
+      "range_better": "mejor que la regla fija",
+      "range_worse": "peor que la regla fija",
+      "range_unclear": "aún no es seguro",
+      "guard": "Habría empezado trabajo dominado {learned} veces en {of} decisiones, la regla fija {fixed} veces: rechazado, puntúe lo que puntúe.",
+      "waiting": "propuesto {when}, espera a que las decisiones echadas a suertes lo digan; hasta entonces no se aplica",
+      "claim": "solo entra si empieza más a menudo que la regla fija trabajo que se fusiona tal como se construyó",
+      "held": "confirmado de nuevo en {n} decisiones",
+      "trial": "A prueba: comparado con la regla fija en cada decisión nueva. Si se queda atrás, se deshace solo.",
+      "measured_on": "Repetido sobre {n} decisiones echadas a suertes que el aprendiz nunca vio, {when}.",
+      "calibration_title": "Qué tan bien se predijeron los objetivos",
+      "calibration_before": "a {band} o menos del resultado en {hit} de {of} objetivos antes de aprender nada",
+      "calibration_after": "{hit} de {of} desde entonces",
+      "calibration_none": "Ningún objetivo tiene resultado todavía",
+      "calibration_note": "Solo se muestra; no decide nada.",
+      "log_title": "El registro de decisiones de Folio",
+      "log": "{decisions} decisiones, {lot} de ellas echadas a suertes",
+      "round_last": "el aprendiz miró por última vez {when}",
+      "round_none": "el aprendiz aún no ha mirado",
+      "then": ", luego ",
+      "setting": {
+        "choice_order": "Qué preferencia decide primero",
+        "choice_sources": "Qué propuestas empiezan primero entre trabajos iguales",
+        "cell_mastered_span": "Últimas ejecuciones sobre las que un tipo de trabajo se da por dominado",
+        "cell_mastered_clean": "De ellas, ejecuciones que deben haberse fusionado tal como se construyeron",
+        "cell_progress_span": "Ejecuciones más recientes que compara el progreso de aprendizaje",
+        "rest_after": "Propuestas no deseadas seguidas que ponen una fuente en reposo",
+        "rest_days": "Días en que una fuente en reposo no empieza nada por sí misma",
+        "goal_source_look": "Últimas propuestas de una fuente que mira un objetivo",
+        "goal_source_open_at": "No deseadas entre ellas que abren un objetivo",
+        "goal_source_target": "Propuestas no deseadas que ese objetivo permite como máximo",
+        "goal_source_span": "Siguientes propuestas sobre las que cuenta ese objetivo",
+        "goal_nudges_look": "Últimas ejecuciones sobre las que se cuentan los encargos de seguimiento",
+        "goal_nudges_open_above": "Mediana de encargos de seguimiento por encima de la cual se abre un objetivo",
+        "goal_nudges_target": "Mediana de encargos de seguimiento que ese objetivo permite como máximo",
+        "goal_nudges_span": "Siguientes ejecuciones sobre las que cuenta ese objetivo"
+      },
+      "item": {
+        "fewest": "menos ejecuciones cerradas",
+        "uncertain": "menos seguro",
+        "issue": "incidencias abiertas",
+        "scout": "encontrado en el código",
+        "signal": "conversación del equipo",
+        "idea": "ideas"
       }
     }
   }

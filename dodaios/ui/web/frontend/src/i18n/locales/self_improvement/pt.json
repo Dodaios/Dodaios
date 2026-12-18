@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "desde {when}",
       "held": "confirmado de novo em {n} tarefas",
-      "kinds": "Três tipos de alteração: valores que afinou e provou em tarefas, a forma como orienta os agentes de código, provada em metade dos seus pedidos, e notas que escreveu para si próprio, que estão em vigor mas ainda não foram medidas.",
+      "kinds": "Quatro tipos de alteração: valores que afinou e provou em tarefas, a forma como orienta os agentes de código, provada em metade dos seus pedidos, as regras com que o Folio escolhe o seu trabalho, provadas nas próprias decisões do Folio tiradas à sorte, e notas que escreveu para si próprio, que estão em vigor mas ainda não foram medidas.",
       "note_title": "Uma nota que escreveu para si próprio",
       "note_gone": "Esta nota já não está na memória.",
       "not_measured": "ainda não medido"
@@ -154,7 +154,8 @@
       "owner": "O utilizador",
       "memory-learner": "O assistente, depois de uma ferramenta falhar e uma chamada posterior resultar",
       "rsi-selector": "O aprendiz de orientação, que experimenta uma alteração de cada vez em metade dos seus pedidos de código",
-      "lines": "O aprendiz de linhas, que experimenta as suas mensagens sem uma das linhas fixas em tarefas de treino"
+      "lines": "O aprendiz de linhas, que experimenta as suas mensagens sem uma das linhas fixas em tarefas de treino",
+      "folio-learner": "O aprendiz de regras do Folio, que altera um valor por ronda a partir do registo de decisões do Folio"
     },
     "nights": {
       "title": "As últimas rondas",
@@ -351,6 +352,59 @@
         "v0": "como foi entregue",
         "v1": "consulta mais curta",
         "v2": "sem consulta"
+      }
+    },
+    "folio": {
+      "title": "As regras próprias do Folio",
+      "intro": "O Folio escolhe o seu próximo trabalho com alguns números fixos. Um aprendiz pode alterar um deles por ronda, a partir do registo de decisões do Folio. Uma alteração só entra se, repetida sobre decisões tiradas à sorte que o aprendiz nunca viu, começar mais vezes do que a regra fixa trabalho que é integrado tal como foi construído, e nunca começar mais trabalho que a regra fixa conta como dominado. Não pode alterar aquilo com que é medida.",
+      "about": "Uma das regras com que o Folio escolhe o seu próximo trabalho. Foi aprendida a partir do registo de decisões do Folio e só se mantém enquanto se sair melhor do que a regra fixa em decisões tiradas à sorte.",
+      "measure_title": "As regras em vigor face à regra fixa",
+      "fixed_in_effect": "O Folio funciona com a regra fixa: nenhum valor aprendido está em vigor.",
+      "counts": "integrado tal como foi construído em {learned} de {n} decisões tiradas à sorte, a regra fixa em {fixed} de {n}",
+      "too_few": "poucas decisões tiradas à sorte para saber: {n} de {need}",
+      "range_better": "melhor do que a regra fixa",
+      "range_worse": "pior do que a regra fixa",
+      "range_unclear": "ainda não é certo",
+      "guard": "Teria começado trabalho dominado {learned} vezes em {of} decisões, a regra fixa {fixed} vezes: recusado, seja qual for a sua pontuação.",
+      "waiting": "proposto {when}, espera que as decisões tiradas à sorte o digam; até lá não é aplicado",
+      "claim": "só entra se começar mais vezes do que a regra fixa trabalho que é integrado tal como foi construído",
+      "held": "confirmado de novo em {n} decisões",
+      "trial": "À experiência: comparado com a regra fixa em cada nova decisão. Se ficar para trás, é desfeito sozinho.",
+      "measured_on": "Repetido sobre {n} decisões tiradas à sorte que o aprendiz nunca viu, {when}.",
+      "calibration_title": "Quão bem os objetivos foram previstos",
+      "calibration_before": "a {band} ou menos do resultado em {hit} de {of} objetivos antes de se aprender alguma coisa",
+      "calibration_after": "{hit} de {of} desde então",
+      "calibration_none": "Nenhum objetivo tem ainda resultado",
+      "calibration_note": "Só é mostrado; não decide nada.",
+      "log_title": "O registo de decisões do Folio",
+      "log": "{decisions} decisões, {lot} delas tiradas à sorte",
+      "round_last": "o aprendiz olhou pela última vez {when}",
+      "round_none": "o aprendiz ainda não olhou",
+      "then": ", depois ",
+      "setting": {
+        "choice_order": "Que preferência decide primeiro",
+        "choice_sources": "Que propostas começam primeiro entre trabalhos iguais",
+        "cell_mastered_span": "Últimas execuções sobre as quais um tipo de trabalho conta como dominado",
+        "cell_mastered_clean": "Dessas, execuções que têm de ter sido integradas tal como foram construídas",
+        "cell_progress_span": "Execuções mais recentes que o progresso de aprendizagem compara",
+        "rest_after": "Propostas indesejadas seguidas que põem uma fonte em pausa",
+        "rest_days": "Dias em que uma fonte em pausa não começa nada sozinha",
+        "goal_source_look": "Últimas propostas de uma fonte que um objetivo observa",
+        "goal_source_open_at": "Indesejadas entre elas que abrem um objetivo",
+        "goal_source_target": "Propostas indesejadas que esse objetivo permite no máximo",
+        "goal_source_span": "Próximas propostas sobre as quais esse objetivo conta",
+        "goal_nudges_look": "Últimas execuções sobre as quais se contam as ordens de seguimento",
+        "goal_nudges_open_above": "Mediana de ordens de seguimento acima da qual se abre um objetivo",
+        "goal_nudges_target": "Mediana de ordens de seguimento que esse objetivo permite no máximo",
+        "goal_nudges_span": "Próximas execuções sobre as quais esse objetivo conta"
+      },
+      "item": {
+        "fewest": "menos execuções terminadas",
+        "uncertain": "menos certo",
+        "issue": "issues abertas",
+        "scout": "encontrado no código",
+        "signal": "conversa da equipa",
+        "idea": "ideias"
       }
     }
   }

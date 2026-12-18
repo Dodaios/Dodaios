@@ -104,12 +104,14 @@ describe("learning book strings", () => {
       "learning_book.head.": ["paused", "stopped", "unreadable", "unreadable_many"],
       "learning_book.state.": ["on_trial", "in_effect", "taken_back", "archived", "locked"],
       "learning_book.kind.": [
-        "memory", "note", "lesson", "check", "parameter", "coding_policy", "skill", "routine", "agent", "code", "other",
+        "memory", "note", "lesson", "check", "parameter", "coding_policy", "folio_policy", "skill", "routine", "agent", "code", "other",
       ],
       "learning_book.expected.": ["none", "admitted", "remembered", "remembered_soul", "recalled", "check", "check_any"],
       "learning_book.proof.": [
         "better", "worse", "unclear", "as_good", "pass", "pass_alone", "cost", "p", "requests", "none",
       ],
+      // A check after a change went in: on tasks, or for Folio's rules on decisions drawn by lot.
+      "learning_book.seen.": ["held", "not_held", "held_decisions", "not_held_decisions"],
       "learning_book.track.learned.": ["title", "empty"],
       "learning_book.track.changed.": ["title", "empty"],
     };

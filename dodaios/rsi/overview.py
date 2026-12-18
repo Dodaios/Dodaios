@@ -125,6 +125,10 @@ def _measurement(row: dict[str, Any]) -> dict[str, Any]:
         "n": target.get("n") or 0,
         "cost_diff": target.get("cost_diff"),
     }
+    if isinstance(found.get("counts"), dict):
+        # A value of Folio's rules (dodaios/folio/policy.py): the replay of its decision
+        # log in counts, "x of n", which the page shows instead of points.
+        out["counts"] = found["counts"]
     if "metric" in target:
         # A coding policy's trial (dodaios/rsi/trainer.py): requests, not tasks,
         # the metric it claimed, the other arm, and each arm's plain means.
@@ -275,6 +279,9 @@ def _change(
     store = params.installed()
     index = store.index if store is not None else params.INDEX
     param = index.get(change.target) if change.surface is Surface.PARAMETER else None
+    default, doc = (param.default, param.doc) if param is not None else (None, "")
+    if change.surface is Surface.FOLIO_POLICY:
+        default, doc = _folio_setting(change.target)
     stored = night.registry.store.evidence(change.id)
     evidence = [_measurement(row) for row in stored]
     admit = next((e for e in evidence if e["step"] == "admit"), None)
@@ -291,8 +298,8 @@ def _change(
         "since_ms": night.registry.store.applied_ms(change.id) or change.created_ms,
         "before": _value(change.before),
         "after": _value(change.after),
-        "default": param.default if param is not None else None,
-        "doc": param.doc if param is not None else "",
+        "default": default,
+        "doc": doc,
         "admitted": admit,
         "last_check": checks[-1] if checks else None,
         # A note's track in the person's requests: observed, never a measurement.
@@ -304,6 +311,18 @@ def _change(
     if change.surface is Surface.CODING_POLICY:
         row.update(_policy(change, stored))
     return row
+
+
+def _folio_setting(name: str) -> tuple[Any, str]:
+    """A value of Folio's rules: what it ships with and its sentence; ``(None, "")`` for a
+    name this version does not know."""
+    from dodaios.folio import policy
+
+    setting = policy.INDEX.get(name)
+    if setting is None:
+        return None, ""
+    default = setting.default
+    return (list(default) if isinstance(default, tuple) else default), setting.doc
 
 
 def _locks(registry: SelfChangeRegistry, snapshot: LockSnapshot) -> list[dict[str, Any]]:
@@ -328,6 +347,9 @@ def _locks(registry: SelfChangeRegistry, snapshot: LockSnapshot) -> list[dict[st
         if surface is Surface.PARAMETER:
             param = index.get(key)
             entry["doc"] = param.doc if param is not None else ""
+            entry["title"] = entry["doc"] or key
+        elif surface is Surface.FOLIO_POLICY:
+            entry["doc"] = _folio_setting(key)[1]
             entry["title"] = entry["doc"] or key
         else:
             domain, model, harness = ([*key.split("|", 2), "", ""])[:3]

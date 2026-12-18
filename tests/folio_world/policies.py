@@ -7,6 +7,9 @@ only in the choice itself.
 
 * :func:`.driver.production`: ``Folio._next()``, the rule on the branch under test.
 * :func:`uniform`: one admissible proposal by lot, every one equally likely.
+* :func:`drawn`: the same lot, written into the decision log as Folio's own
+  choice with everything it was drawn among: the log a policy gate replays
+  (#2355).
 * :func:`frozen_main`: the rule as it stood on ``main`` when the harness was
   written (``choice.py`` of December 2026), copied here so that it stays what
   it was while ``choice.py`` changes. It reads only a cell's outcomes.
@@ -75,6 +78,30 @@ def uniform(seed: int) -> Policy:
         return free[luck.randrange(len(free))] if free else None
 
     return policy(rule)
+
+
+def drawn(seed: int) -> Policy:
+    """Every start by lot, every admissible proposal equally likely, with what it was drawn
+    among and when: the decision log of these runs is all drawn by lot (#2355)."""
+    luck = random.Random(f"{seed}:drawn")  # noqa: S311 - a seeded simulation
+
+    def choose(world: World) -> Choice | None:
+        sealed, free = admitted(world)
+        if sealed is not None:
+            return sealed
+        if not free:
+            return None
+        picked = free[luck.randrange(len(free))]
+        return Choice(
+            picked.proposal,
+            picked.project,
+            "order",
+            {"n": picked.settled},
+            among=tuple(free),
+            at_ms=world.clock.peek(),
+        )
+
+    return choose
 
 
 def _outcomes(candidate: Candidate) -> tuple[str, ...]:

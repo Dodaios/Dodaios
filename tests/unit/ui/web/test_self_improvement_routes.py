@@ -50,8 +50,10 @@ def test_the_page_gets_what_was_measured_what_is_in_effect_and_what_the_nights_d
         "daily_use",
         "locks",
         "now_ms",
+        "folio_policy",
     }
     assert body["daily_use"] is None  # this sandbox has no chat record
+    assert body["folio_policy"] is None  # Folio is not running here
     status = body["status"]
     assert status["paused"] is False and status["last_night_ms"] > 0
     assert status["locks_readable"] is True and body["locks"] == []
@@ -407,3 +409,75 @@ def test_the_page_lists_a_coding_policy_change_with_the_measurement_that_let_it_
         runs.close()
         policies.close()
         built.close()
+
+
+def test_folios_rules_are_shown_and_a_learned_value_can_be_undone_and_locked(
+    http, box, tmp_path: Path
+) -> None:
+    """Folio's own rules (#2355): the section in counts, and a value on trial in the list
+    of what is in effect, with the person's undo and lock like any other."""
+    from types import SimpleNamespace
+
+    from dodaios.folio import policy
+    from dodaios.folio.store import FolioStore
+    from dodaios.self_change import State
+
+    rules = policy.install(tmp_path / "folio-rules")
+    assert rules is not None
+    try:
+        box.registry.register_handler(Surface.FOLIO_POLICY, rules)
+        http.app.state.folio = SimpleNamespace(store=FolioStore(tmp_path / "folio.db"))
+        section = http.get("/api/self-improvement").json()["folio_policy"]
+        assert set(section) == {
+            "settings",
+            "changes",
+            "measure",
+            "log",
+            "calibration",
+            "last_round_ms",
+            "round_ms",
+        }
+        assert section["log"] == {"decisions": 0, "lot": 0}
+        assert section["measure"]["too_few"] is True and section["changes"] == []
+
+        name = "choice.order"
+        change = box.registry.propose(
+            Draft(
+                Surface.FOLIO_POLICY,
+                name,
+                policy.text_for(name, ("uncertain", "fewest")),
+                author=policy.LEARNER,
+            )
+        )
+        found = policy.Evidence(
+            policy._verdict("accept"),  # noqa: SLF001 - a measurement as the gate leaves it
+            "measured better",
+            policy.current().fingerprint("t"),
+            "gate",
+            policy.Tally(decisions=20, rule_agree=10, rule_clean=9, reference_agree=10),
+            low=0.1,
+            high=0.6,
+            mean=0.4,
+        )
+        box.registry.admit(change.id, found, live=policy.current().fingerprint("t"))
+        body = http.get("/api/self-improvement").json()
+        row = next(r for r in body["stack"] if r["id"] == change.id)
+        assert (row["surface"], row["state"], row["lockable"]) == ("folio_policy", "trial", True)
+        assert row["after"] == ["uncertain", "fewest"] and row["default"] == ["fewest", "uncertain"]
+        assert row["doc"] == policy.INDEX[name].doc
+        assert row["admitted"]["counts"]["learned"] == {"agree": 10, "clean": 9}
+        section = body["folio_policy"]
+        assert [(c["target"], c["state"]) for c in section["changes"]] == [(name, "trial")]
+
+        assert http.post(LOCKS, json=_lock_body(name, "folio_policy")).status_code == 200
+        (lock,) = http.get("/api/self-improvement").json()["locks"]
+        assert (lock["surface"], lock["target"], lock["exists"]) == ("folio_policy", name, True)
+        assert lock["title"] == policy.INDEX[name].doc and lock["policy"] is None
+        window = {"Sec-Fetch-Site": "same-origin"}
+        undo = http.post(f"/api/self-improvement/changes/{change.id}/undo", headers=window)
+        assert undo.status_code == 200
+        assert box.registry.store.get(change.id).state is State.REVERTED
+        assert policy.current() == policy.FIXED
+        assert http.post(UNLOCKS, json=_lock_body(name, "folio_policy")).status_code == 200
+    finally:
+        policy.release(rules)

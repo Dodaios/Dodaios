@@ -93,6 +93,7 @@
       "surface_routine": "Routine",
       "surface_agent": "Agent",
       "surface_coding_policy": "Coding-Richtlinie",
+      "surface_folio_policy": "Folios Regeln",
       "surface_parameter": "Wert",
       "surface_lesson": "Notiz",
       "change_keep": "Behalten",

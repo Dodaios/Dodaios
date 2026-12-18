@@ -3,8 +3,10 @@
  * lazy `self_improvement` chunk holds exactly the keys English holds and keeps
  * every placeholder, the nav label is in every main dictionary, every literal
  * key the page asks for exists, and every parameter the kernel can tune
- * (dodaios/rsi/params/catalog.py) has a plain title and sentence — so a
- * parameter added there without its words fails here, not in front of a person.
+ * (dodaios/rsi/params/catalog.py) has a plain title and sentence — so a parameter
+ * added there without its words fails here, not in front of a person. The titles of
+ * Folio's own rules are checked against the settings themselves in
+ * tests/unit/folio/test_folio_policy_words.py.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -133,7 +135,9 @@ describe("self-improvement strings", () => {
       "self_improvement.state_word.": ["proposed", "trial", "live", "reverted", "blocked"],
       "self_improvement.outcome.": ["admitted", "declined", "waiting", "kept", "taken_back"],
       "self_improvement.resting.": ["restale", "dormant"],
-      "self_improvement.author.": ["tuner", "owner", "memory-learner", "rsi-selector"],
+      "self_improvement.author.": ["tuner", "owner", "memory-learner", "rsi-selector", "folio-learner"],
+      // Folio's own rules (views/selfImprovement/folioRules.ts): where a replay's range lies.
+      "self_improvement.folio.range_": ["better", "worse", "unclear"],
       // How coding agents are steered (dodaios/rsi/overview.py, `_policy`).
       "self_improvement.policy.claim_": ["pass", "cost", "p"],
       "self_improvement.stack.": ["kinds", "note_title", "note_gone", "not_measured"],

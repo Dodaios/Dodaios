@@ -946,4 +946,43 @@ describe("LearningBookView numbers", () => {
     }
     expectNoRawKeys();
   });
+
+  it("words a value of Folio's rules by its title, and its proof in decisions drawn by lot", async () => {
+    const counts = {
+      decisions: 24,
+      learned: { agree: 12, clean: 9 },
+      fixed: { agree: 10, clean: 6 },
+      mastered: { learned: 0, fixed: 0, of: 26 },
+      need: 20,
+      too_few: false,
+    };
+    const admitted = { step: "admit", verdict: "accept", n: 24, diff: 0.125, low: 0.02, high: 0.23, cost_diff: 0, domain: "folio", counts };
+    const change = {
+      id: "f1",
+      surface: "folio_policy",
+      target: "choice.order",
+      state: "trial",
+      before: ["fewest", "uncertain"],
+      after: ["uncertain", "fewest"],
+      default: ["fewest", "uncertain"],
+      doc: "Which preference decides first: the fewest settled runs, or the least certain.",
+    };
+    const folio = { ...changeEntry("f1", change, admitted), kind: "folio_policy" };
+    installFetch(book({ changed: { entries: [folio], total: 1, next_before_ms: null } }));
+    show();
+    await rows();
+    const detail = await openDetail(folio.id);
+    expect(detail.getByTestId("lb-detail-what").textContent).toBe(
+      "Which preference decides first: fewest settled runs, then least certain → least certain, then fewest settled runs",
+    );
+    expect(detail.getByTestId("lb-expected").textContent).toBe(
+      "To keep what let it in: merged as built in 9 of 24 decisions drawn by lot, the fixed rule in 6 of 24.",
+    );
+    expect(detail.getByTestId("lb-from").textContent).toContain("measured on 24 decisions drawn by lot");
+    expect(detail.getByTestId("lb-seen").textContent).toBe("Held again on 41 new decisions drawn by lot.");
+    for (const part of ["lb-from", "lb-expected", "lb-seen"]) {
+      expect(detail.getByTestId(part).textContent ?? "").not.toMatch(/[%％]|points|tasks|\d[.,]\d|[+−]\d/);
+    }
+    expectNoRawKeys();
+  });
 });

@@ -61,18 +61,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Final
 
-from . import capability, record
+from . import capability, policy, record
 from .store import FolioStore, Goal, Proposal, Run
 
 MAX_OPEN: Final[int] = 2
-SOURCE_LOOK: Final[int] = 4
-SOURCE_OPEN_AT: Final[int] = 2
-SOURCE_TARGET: Final[int] = 1
-SOURCE_SPAN: Final[int] = 4
-NUDGES_LOOK: Final[int] = 5
-NUDGES_OPEN_ABOVE: Final[int] = 2
-NUDGES_TARGET: Final[int] = 1
-NUDGES_SPAN: Final[int] = 5
+#: When a source goal and a follow-up goal open, and the band they ask for, as shipped.
+#: Each is a value of Folio's policy, declared once with its limits in :mod:`.policy`;
+#: what is in effect is read from :func:`.policy.current`.
+SOURCE_LOOK: Final[int] = int(policy.default("goal.source_look"))
+SOURCE_OPEN_AT: Final[int] = int(policy.default("goal.source_open_at"))
+SOURCE_TARGET: Final[int] = int(policy.default("goal.source_target"))
+SOURCE_SPAN: Final[int] = int(policy.default("goal.source_span"))
+NUDGES_LOOK: Final[int] = int(policy.default("goal.nudges_look"))
+NUDGES_OPEN_ABOVE: Final[int] = int(policy.default("goal.nudges_open_above"))
+NUDGES_TARGET: Final[int] = int(policy.default("goal.nudges_target"))
+NUDGES_SPAN: Final[int] = int(policy.default("goal.nudges_span"))
 #: Goals of one project the page gets: the open ones and the newest settled.
 PAGE_GOALS: Final[int] = 12
 #: A prediction needs this many runs or proposals in the record; below it, one more
@@ -302,18 +305,23 @@ def _wanted(project: str, runs: list[Run], proposals: list[Proposal]) -> list[Go
                 proposals=proposals,
             )
         )
+    rules = policy.current()
+
+    def value(name: str) -> int:
+        return int(rules.get(name))
+
     for source in record.OWN_SOURCES:
-        looked = record.decided(proposals, source)[:SOURCE_LOOK]
+        looked = record.decided(proposals, source)[: value("goal.source_look")]
         unwanted = [p for p in looked if p.state in record.UNWANTED]
-        if len(unwanted) >= SOURCE_OPEN_AT:
+        if len(unwanted) >= value("goal.source_open_at"):
             wanted.append(
                 _bet(
                     project,
                     "source",
                     source,
                     metric="bad_proposals",
-                    target=SOURCE_TARGET,
-                    span=SOURCE_SPAN,
+                    target=value("goal.source_target"),
+                    span=value("goal.source_span"),
                     unit="proposals",
                     looked=looked,
                     behind=unwanted,
@@ -321,17 +329,17 @@ def _wanted(project: str, runs: list[Run], proposals: list[Proposal]) -> list[Go
                     proposals=proposals,
                 )
             )
-    ended = record.settled(runs)[:NUDGES_LOOK]
+    ended = record.settled(runs)[: value("goal.nudges_look")]
     middle = record.median([record.nudges_of(r) for r in ended])
-    if len(ended) >= NUDGES_LOOK and middle > NUDGES_OPEN_ABOVE:
+    if len(ended) >= value("goal.nudges_look") and middle > value("goal.nudges_open_above"):
         wanted.append(
             _bet(
                 project,
                 "nudges",
                 "",
                 metric="median_nudges",
-                target=NUDGES_TARGET,
-                span=NUDGES_SPAN,
+                target=value("goal.nudges_target"),
+                span=value("goal.nudges_span"),
                 unit="runs",
                 looked=ended,
                 behind=ended,

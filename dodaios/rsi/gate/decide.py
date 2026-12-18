@@ -359,6 +359,8 @@ class MeasuredGate:
         done: list[Decision] = []
         locks = self.registry.lock_snapshot()
         for change in self.registry.candidates():
+            if change.surface is not Surface.PARAMETER:
+                continue  # another surface's own gate measures it (Folio's rules: folio/policy.py)
             if locks.covers(change.surface, change.target):
                 continue
             try:

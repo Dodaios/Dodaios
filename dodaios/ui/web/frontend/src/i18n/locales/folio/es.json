@@ -482,7 +482,7 @@
         "same": "Sin cambio: {recent} de las últimas {of} ejecuciones fusionadas sin cambios, {before} de las {of} anteriores."
       },
       "nudges": "encargos de seguimiento por ejecución, mediana: {value}",
-      "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios. {name} empieza antes otros tipos de trabajo.",
+      "mastered_title": "Al menos {clean} de sus últimas {of} ejecuciones se fusionaron sin cambios. {name} empieza antes otros tipos de trabajo.",
       "sources": "De dónde vienen las propuestas",
       "source": {
         "proposed": "propuestas: {n}",

@@ -247,8 +247,10 @@ export interface FolioCell {
   declined: number;
   /** The median number of follow-up orders its runs needed. */
   nudges: number;
-  /** At least four of its last five runs merged unchanged. */
+  /** At least four of its last five runs merged unchanged (as shipped; `mastered_at` says it under the rules in effect). */
   mastered: boolean;
+  /** What "mastered" means under Folio's rules in effect: `clean` of its last `of` runs (absent on an older backend). */
+  mastered_at?: { clean: number; of: number };
   progress: FolioProgress;
   /** Its last settled runs, the newest first, five at most. */
   last: FolioCellRun[];

@@ -78,6 +78,7 @@
       "check": "Prüfung",
       "parameter": "Einstellung",
       "coding_policy": "Coding-Regel",
+      "folio_policy": "Folio-Regel",
       "skill": "Skill",
       "routine": "Routine",
       "agent": "Helfer",
@@ -103,6 +104,7 @@
       "project": "Projekt {project}",
       "requests": "aus {n} deiner Anfragen",
       "tasks": "gemessen an {n} Aufgaben",
+      "decisions": "gemessen an {n} ausgelosten Entscheidungen",
       "own_note": "geschrieben, nachdem ein Werkzeug scheiterte und ein späterer Aufruf klappte"
     },
     "expected": {
@@ -135,6 +137,8 @@
       "outcomes": "Angenommen {accepted} von {uses}, korrigiert {corrected}, ignoriert {ignored}.",
       "held": "Hat sich an {n} weiteren Aufgaben erneut gehalten.",
       "not_held": "Hat sich an {n} weiteren Aufgaben nicht gehalten.",
+      "held_decisions": "Auf {n} neuen ausgelosten Entscheidungen erneut bestätigt.",
+      "not_held_decisions": "Auf {n} neuen ausgelosten Entscheidungen nicht bestätigt.",
       "track": "In {shown} deiner Anfragen gezeigt. Durchgegangen: {through} von {shown}.",
       "track_few": "In {shown} deiner Anfragen gezeigt. Zu wenige, um zu sagen, wie sie liefen (weniger als {min})."
     },
