@@ -57,6 +57,8 @@ from dodaios.computers.ssh import (
     authorize_key_script_windows,
     close,
     open_session,
+    parse_host_key_fingerprint,
+    probe_host_key,
     run_command,
 )
 from dodaios.computers.store import ComputerStore
@@ -638,6 +640,8 @@ class ComputerService:
         region: str | None = None,
         plan: str | None = None,
         ssh_alias: str | None = None,
+        host_key: str | None = None,
+        require_host_key: bool = False,
     ) -> Computer:
         """Register a server. With a password, plant the key first (default).
 
@@ -650,6 +654,19 @@ class ComputerService:
         ``ssh_alias`` names a host from this PC's ``~/.ssh/config``: its
         ``IdentityFile`` keys are offered too in the ``auto`` login.
         """
+        pinned_key = (host_key or "").strip() or None
+        pinned_fp: str | None = None
+        if pinned_key:
+            try:
+                pinned_fp = parse_host_key_fingerprint(pinned_key)
+            except SshError as exc:
+                raise ComputerError(exc.message, status=400, kind=exc.kind) from exc
+        elif require_host_key and auth in ("password", "private_key"):
+            raise ComputerError(
+                "Verify the server's fingerprint before sending login credentials.",
+                status=409,
+                kind="host_key_unverified",
+            )
         computer = Computer(
             id=_new_id(),
             name=_clean_name(name),
@@ -659,6 +676,8 @@ class ComputerService:
             port=port,
             username=_check_user(username),
             auth="key",
+            host_key=pinned_key,
+            host_fingerprint=pinned_fp,
             provider_ref=provider_ref,
             region=region,
             plan=plan,
@@ -740,6 +759,90 @@ class ComputerService:
             "suggestions": tailscale.suggestions(self.all(), tailnet),
         }
 
+    async def probe_host_key(self, *, host: str, port: int = 22) -> dict[str, str]:
+        """Fetch a host's SSH public key and SHA-256 fingerprint without authenticating."""
+        clean_host = _check_host(host)
+        try:
+            probed = await probe_host_key(clean_host, port)
+        except SshError as exc:
+            raise ComputerError(exc.message, status=502, kind=exc.kind) from exc
+        return {
+            "host_key": probed.host_key,
+            "host_fingerprint": probed.host_fingerprint,
+            "algorithm": probed.algorithm,
+        }
+
+    async def probe_computer_host_key(self, computer_id: str) -> dict[str, Any]:
+        """Fetch an existing computer's current SSH host key without authenticating."""
+        computer = self.get(computer_id)
+        route = computer.route(computer.active_route_id)
+        host = route.host if route else computer.host
+        port = route.port if route else computer.port
+        try:
+            probed = await probe_host_key(host, port)
+        except SshError as exc:
+            raise ComputerError(exc.message, status=502, kind=exc.kind) from exc
+        return {
+            "host_key": probed.host_key,
+            "host_fingerprint": probed.host_fingerprint,
+            "algorithm": probed.algorithm,
+            "pinned_fingerprint": computer.host_fingerprint,
+            "matches_pinned": bool(computer.host_key and computer.host_key == probed.host_key),
+        }
+
+    async def _probe_unverified_host_key(self, host: str, port: int) -> dict[str, Any]:
+        try:
+            probed = await probe_host_key(host, port)
+        except SshError as exc:  # the probe failure IS the test's answer
+            log.debug("computers: host-key probe failed (%s): %s", exc.kind, exc.message)
+            return _test_result(False, exc.kind, exc.message)
+        return {
+            "ok": False,
+            "kind": "host_key_unverified",
+            "message": "Verify this server's fingerprint before sending login credentials.",
+            "host_key": probed.host_key,
+            "host_fingerprint": probed.host_fingerprint,
+            "host_key_algorithm": probed.algorithm,
+            "facts": None,
+            "latency_ms": None,
+        }
+
+    def _build_test_target(
+        self,
+        *,
+        host: str,
+        port: int,
+        username: str,
+        auth: LoginMode,
+        password: str | None,
+        private_key: str | None,
+        passphrase: str | None,
+        ssh_alias: str | None,
+        host_key: str | None,
+        require_host_key: bool,
+    ) -> SshTarget:
+        base = SshTarget(
+            host=host,
+            port=port,
+            username=username,
+            host_key=host_key,
+            require_host_key=require_host_key,
+        )
+        if auth == "password":
+            if not password:
+                raise ComputerError("Enter the password for this login.", kind="auth")
+            return dataclasses.replace(base, password=password)
+        if auth == "private_key":
+            return dataclasses.replace(base, client_key=import_private_key(private_key, passphrase))
+        if auth == "auto":
+            return dataclasses.replace(
+                base,
+                client_key=identity.private_key(),
+                use_this_pc=True,
+                extra_key_files=_alias_keys(ssh_alias),
+            )
+        return dataclasses.replace(base, client_key=identity.private_key())
+
     async def test_connection(
         self,
         *,
@@ -751,34 +854,42 @@ class ComputerService:
         private_key: str | None = None,
         passphrase: str | None = None,
         ssh_alias: str | None = None,
+        host_key: str | None = None,
+        require_host_key: bool = False,
     ) -> dict[str, Any]:
         """Try a login WITHOUT saving anything; nothing is planted on the server."""
         if importlib.util.find_spec("asyncssh") is None:
-            # A base dependency missing from an older install: say so in the
-            # form instead of failing the request with a bare 500.
             return _test_result(
                 False,
                 "protocol",
                 "SSH support is missing from this installation. Update the app to install it.",
             )
+        pinned_key = (host_key or "").strip() or None
         try:
-            base = SshTarget(host=_check_host(host), port=port, username=_check_user(username))
-            if auth == "password":
-                if not password:
-                    raise ComputerError("Enter the password for this login.", kind="auth")
-                target = dataclasses.replace(base, password=password)
-            elif auth == "private_key":
-                key = import_private_key(private_key, passphrase)
-                target = dataclasses.replace(base, client_key=key)
-            elif auth == "auto":
-                target = dataclasses.replace(
-                    base,
-                    client_key=identity.private_key(),
-                    use_this_pc=True,
-                    extra_key_files=_alias_keys(ssh_alias),
-                )
-            else:
-                target = dataclasses.replace(base, client_key=identity.private_key())
+            clean_host = _check_host(host)
+            clean_user = _check_user(username)
+            if pinned_key:
+                parse_host_key_fingerprint(pinned_key)
+        except ComputerError as exc:  # the answer IS the result: shown in the form
+            return _test_result(False, exc.kind or "protocol", exc.message)
+        except SshError as exc:  # the answer IS the result: shown in the form
+            log.debug("computers: invalid pinned host key (%s): %s", exc.kind, exc.message)
+            return _test_result(False, exc.kind, exc.message)
+        if require_host_key and not pinned_key:
+            return await self._probe_unverified_host_key(clean_host, port)
+        try:
+            target = self._build_test_target(
+                host=clean_host,
+                port=port,
+                username=clean_user,
+                auth=auth,
+                password=password,
+                private_key=private_key,
+                passphrase=passphrase,
+                ssh_alias=ssh_alias,
+                host_key=pinned_key,
+                require_host_key=require_host_key,
+            )
         except ComputerError as exc:  # the answer IS the result: shown in the form
             return _test_result(False, exc.kind or "protocol", exc.message)
         except identity.IdentityError as exc:  # reported in the result, not raised
@@ -808,6 +919,7 @@ class ComputerService:
             "ok": True,
             "kind": None,
             "message": None,
+            "host_key": opened.host_key,
             "host_fingerprint": opened.host_fingerprint,
             "facts": facts,
             "latency_ms": opened.latency_ms,
@@ -1013,12 +1125,32 @@ class ComputerService:
             raise ComputerError("This computer does not exist.", status=404)
         return updated
 
-    async def trust_new_host_key(self, computer_id: str) -> Computer:
-        """Forget the pinned identity and pin whatever answers next."""
-        self.get(computer_id)
+    async def trust_new_host_key(
+        self, computer_id: str, *, host_key: str | None = None
+    ) -> Computer:
+        """Pin a verified host key (or probe via KEX without credentials) before reconnecting."""
+        computer = self.get(computer_id)
+        pinned_key = (host_key or "").strip() or None
+        if pinned_key is not None:
+            try:
+                pinned_fp = parse_host_key_fingerprint(pinned_key)
+            except SshError as exc:
+                raise ComputerError(exc.message, status=400, kind=exc.kind) from exc
+        else:
+            route = computer.route(computer.active_route_id)
+            host = route.host if route else computer.host
+            port = route.port if route else computer.port
+            try:
+                probed = await probe_host_key(host, port)
+            except SshError as exc:
+                raise ComputerError(exc.message, status=502, kind=exc.kind) from exc
+            pinned_key = probed.host_key
+            pinned_fp = probed.host_fingerprint
         self._store.update(
             computer_id,
-            lambda row: row.model_copy(update={"host_key": None, "host_fingerprint": None}),
+            lambda row: row.model_copy(
+                update={"host_key": pinned_key, "host_fingerprint": pinned_fp}
+            ),
         )
         return await self.check(computer_id)
 

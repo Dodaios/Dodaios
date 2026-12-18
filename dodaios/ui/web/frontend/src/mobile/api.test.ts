@@ -23,30 +23,49 @@ describe("MobileApi", () => {
     expect(pairingCodeFromHash("?pair=NO")).toBe("");
   });
 
-  it("refuses to call the phone routes without a token", async () => {
-    const api = new MobileApi(storage(), vi.fn());
+  it("throws Unpaired when the server answers 401 without an HttpOnly cookie", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(reply(401, { detail: "This phone is not paired." }));
+    const api = new MobileApi(storage(), fetchMock as unknown as typeof fetch);
     await expect(api.me()).rejects.toBeInstanceOf(Unpaired);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/mobile/app/me",
+      expect.objectContaining({ credentials: "same-origin" }),
+    );
   });
 
-  it("keeps the token from a redeemed code and sends it as a Bearer", async () => {
+  it("pairs via HttpOnly cookie without persisting any token in localStorage", async () => {
     const store = storage();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      expect(init?.credentials).toBe("same-origin");
       if (url === "/api/mobile/pair/redeem") {
         expect(init?.method).toBe("POST");
         expect(JSON.parse(String(init?.body))).toEqual({ code: "ABCDE23456", name: "iPhone" });
-        return reply(200, { token: "mdt_secret", assistant_name: "Nova", device: {} });
+        return reply(200, { paired: true, assistant_name: "Nova", device: {} });
       }
-      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer mdt_secret");
+      expect(new Headers(init?.headers).get("authorization")).toBeNull();
       return reply(200, { assistant_name: "Nova", push_key: "k", push_subscribed: false, device: {} });
     });
     const api = new MobileApi(store, fetchMock as unknown as typeof fetch);
     expect((await api.pair("ABCDE23456", "iPhone")).assistant_name).toBe("Nova");
-    expect(store.getItem(TOKEN_KEY)).toBe("mdt_secret");
+    expect(store.getItem(TOKEN_KEY)).toBeNull();
     expect((await api.me()).assistant_name).toBe("Nova");
   });
 
-  it("forgets the token on a 401 and reports other errors with their detail", async () => {
+  it("migrates a legacy localStorage token once on me() and immediately clears it", async () => {
+    const store = storage();
+    store.setItem(TOKEN_KEY, "mdt_legacy");
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer mdt_legacy");
+      expect(init?.credentials).toBe("same-origin");
+      return reply(200, { assistant_name: "Nova", push_key: "k", push_subscribed: false, device: {} });
+    });
+    const api = new MobileApi(store, fetchMock as unknown as typeof fetch);
+    expect((await api.me()).assistant_name).toBe("Nova");
+    expect(store.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it("forgets any legacy token on a 401 and reports other errors with their detail", async () => {
     const store = storage();
     store.setItem(TOKEN_KEY, "mdt_old");
     const fetchMock = vi
@@ -69,10 +88,10 @@ describe("MobileApi", () => {
 
   it("posts a voice note as raw PCM with its sample rate", async () => {
     const store = storage();
-    store.setItem(TOKEN_KEY, "mdt_x");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe("/api/mobile/app/lead/voice-note?sample_rate=16000&language=de");
       expect(new Headers(init?.headers).get("content-type")).toBe("application/octet-stream");
+      expect(init?.credentials).toBe("same-origin");
       expect(init?.body).toBeInstanceOf(ArrayBuffer);
       return reply(200, { text: "Hallo" });
     });

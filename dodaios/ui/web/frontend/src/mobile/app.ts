@@ -79,11 +79,7 @@ export class PhoneApp {
       await this.pair(this.options.pairingCode);
       return;
     }
-    if (this.options.api.token) {
-      await this.enterChat();
-      return;
-    }
-    this.renderPairing();
+    await this.enterChat(true);
   }
 
   // ---------------------------------------------------------------- pairing
@@ -132,7 +128,7 @@ export class PhoneApp {
 
   // ------------------------------------------------------------------- chat
 
-  private async enterChat(): Promise<void> {
+  private async enterChat(silentUnpaired = false): Promise<void> {
     try {
       const me = await this.options.api.me();
       this.state.assistant = me.assistant_name;
@@ -141,7 +137,7 @@ export class PhoneApp {
       document.title = me.assistant_name || document.title;
     } catch (cause) {
       if (cause instanceof Unpaired) {
-        this.state.note = t("unpaired");
+        this.state.note = silentUnpaired ? "" : t("unpaired");
         this.renderPairing();
         return;
       }
