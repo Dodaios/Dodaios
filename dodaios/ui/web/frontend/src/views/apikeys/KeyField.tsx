@@ -52,7 +52,7 @@ export function KeyField({
 
   async function save() {
     const trimmed = value.trim();
-    if (!trimmed) return;
+    if (!trimmed || busy) return;
     setBusy("save");
     try {
       await postSecret(slot, trimmed, "everywhere");
@@ -95,24 +95,28 @@ export function KeyField({
     </button>
   ) : null;
 
+  function cancelEdit() {
+    setEditing(false);
+    setValue("");
+    setReveal(false);
+  }
+
   const control = showInput ? (
-    <div className="flex w-full items-center gap-2 sm:w-auto">
-      <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="relative min-w-0 flex-[1_1_10rem]">
         <Input
           type={reveal ? "text" : "password"}
           autoComplete="off"
           spellCheck={false}
           data-testid={`${testId}-input`}
           aria-label={title ?? t("providers_page.key_label")}
-          placeholder={t("providers_page.key_placeholder").replace("{0}", providerLabel)}
+          placeholder={t("apikeys_view.paste_key_placeholder")}
+          disabled={busy !== null}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") void save();
-            if (event.key === "Escape" && present) {
-              setEditing(false);
-              setValue("");
-            }
+            if (event.key === "Escape" && present) cancelEdit();
           }}
           className="h-8 pr-9 font-mono text-sm"
         />
@@ -125,15 +129,17 @@ export function KeyField({
           {reveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
         </button>
       </div>
-      {editing && (
-        <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setValue(""); }}>
-          {t("common.cancel")}
+      <div className="flex flex-wrap justify-end gap-2">
+        {editing && (
+          <Button size="sm" variant="ghost" disabled={busy !== null} onClick={cancelEdit}>
+            {t("common.cancel")}
+          </Button>
+        )}
+        <Button size="sm" data-testid={`${testId}-save`} disabled={!value.trim() || busy !== null} onClick={() => void save()}>
+          {busy === "save" && <Loader2 className="animate-spin" />}
+          {t("providers_page.key_save")}
         </Button>
-      )}
-      <Button size="sm" data-testid={`${testId}-save`} disabled={!value.trim() || busy !== null} onClick={() => void save()}>
-        {busy === "save" && <Loader2 className="animate-spin" />}
-        {t("providers_page.key_save")}
-      </Button>
+      </div>
     </div>
   ) : confirmDelete ? (
     <>
@@ -190,7 +196,9 @@ export function KeyField({
           )}
         </span>
       }
-      control={control}
-    />
+      control={showInput ? undefined : control}
+    >
+      {showInput && control}
+    </SettingsRow>
   );
 }
