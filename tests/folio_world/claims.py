@@ -110,6 +110,55 @@ def lot_share(trace: Trace) -> list[str]:
     return []
 
 
+def settled_by_cell(trace: Trace, project: str) -> dict[tuple[str, str, int], list[Run]]:
+    """Per kind of work, every run of it that settled, the newest first."""
+    runs, proposals = facts(trace, project)
+    found: dict[tuple[str, str, int], list[Run]] = {}
+    for run in runs:
+        proposal = proposals.get(run.proposal)
+        if proposal is not None and run.state in oracles.RUN_ENDS:
+            found.setdefault((proposal.source, proposal.kind, proposal.level), []).append(run)
+    for ended in found.values():
+        ended.sort(key=lambda r: r.updated_ms, reverse=True)
+    return found
+
+
+def _outcome(run: Run) -> str:
+    if run.state == "merged":
+        return "clean" if oracles.clean(run) else "corrected"
+    return run.state
+
+
+def _rests(ended: list[Run], moment: int) -> bool:
+    """Did the doc's rule rest this kind of work at ``moment``, from its runs settled before?"""
+    before = [run for run in ended if run.updated_ms < moment]
+    return oracles.cell_resting(
+        [_outcome(run) for run in before], [run.updated_ms for run in before], moment
+    )
+
+
+def resting_cells_never_chosen(trace: Trace) -> list[str]:
+    """A kind of work whose newest runs never merged as built rests, and nothing of it starts
+    by itself while it does: neither by the rule nor by the lot (#2346)."""
+    broken: list[str] = []
+    by_project = {key: settled_by_cell(trace, key) for key in trace.keys.values()}
+    for start in chosen(trace):
+        ended = by_project[start.project].get(start.cell, [])
+        if _rests(ended, trace.moments[start.step]):
+            broken.append(f"step {start.step}: started {start.run} of the resting {start.cell}")
+    return broken
+
+
+def cells_rested(trace: Trace) -> int:
+    """At how many steps some kind of work rested: the case the claim above judges."""
+    by_project = {key: settled_by_cell(trace, key) for key in trace.keys.values()}
+    return sum(
+        1
+        for moment in trace.moments
+        if any(_rests(ended, moment) for cells in by_project.values() for ended in cells.values())
+    )
+
+
 # ------------------------------------------------------------------ rests and levels
 
 

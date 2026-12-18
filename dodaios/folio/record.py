@@ -13,8 +13,18 @@ is estimated.
   :data:`PROGRESS_SPAN` settled runs merged as built with the
   :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
   "too few runs to say". It is always counts, "x of n", never a percentage.
-* A cell is **mastered** once it has :data:`MASTERED_SPAN` settled runs and
-  :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built.
+  The choice of the next run (:mod:`.choice`) reads it in either direction
+  (:meth:`Cell.change`): a fall is progress too, of a skill being lost.
+* A cell is **mastered** while :data:`MASTERED_CLEAN` of its last
+  :data:`MASTERED_SPAN` settled runs merged as built and the newest of them did.
+  A cell that was mastered just before one of its last :data:`MASTERED_SPAN`
+  settled runs and is not mastered now is **losing ground** (``standing``
+  ``losing``): its clean merges fell, so the choice prefers it again.
+* A cell whose newest :data:`CELL_REST_AFTER` settled runs hold no clean merge
+  is no learning field: it **rests** (``standing`` ``resting``) for
+  :data:`REST_MS` from its newest settled run, like a source. While it rests
+  Folio starts none of its proposals by itself; the person can seal them, and a
+  clean merge ends the rest at once.
 * Per **source** of proposals the record counts what was proposed, started,
   declined by the coding agent, discarded by the person and merged, and when
   one of its proposals last changed. A source whose last
@@ -55,6 +65,11 @@ REST_MS: Final[int] = 14 * 86_400_000
 PROGRESS_SPAN: Final[int] = 4
 MASTERED_SPAN: Final[int] = 5
 MASTERED_CLEAN: Final[int] = 4
+#: A cell whose newest this many settled runs hold no clean merge rests (#2346). Six: a kind
+#: of work that merges one time in five at first and better with every run (the learnable
+#: work of the harness, docs/folio-verification.md) fails six in a row about one time in
+#: twenty, while one that never merges is let go after six tries.
+CELL_REST_AFTER: Final[int] = 6
 #: How many of a cell's last settled runs the page gets one by one, to name each
 #: and open its entry of the history: five, the span "mastered" is read from.
 LAST_RUNS: Final[int] = MASTERED_SPAN
@@ -111,15 +126,54 @@ class Cell:
     def clean(self) -> int:
         return self.outcomes.count("clean")
 
-    @property
-    def uncertainty(self) -> float:
-        """How far the share of clean merges is from one half; 0 is the least certain."""
-        return abs(self.clean / self.settled - 0.5) if self.outcomes else 0.0
+    def _mastered_after(self, skip: int) -> bool:
+        """Was the cell mastered once its newest ``skip`` settled runs are left out?"""
+        last = self.outcomes[skip : skip + MASTERED_SPAN]
+        return (
+            len(last) >= MASTERED_SPAN
+            and last[0] == "clean"
+            and last.count("clean") >= MASTERED_CLEAN
+        )
 
     @property
     def mastered(self) -> bool:
-        last = self.outcomes[:MASTERED_SPAN]
-        return len(last) >= MASTERED_SPAN and last.count("clean") >= MASTERED_CLEAN
+        """:data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built, the
+        newest of them too."""
+        return self._mastered_after(0)
+
+    @property
+    def losing(self) -> bool:
+        """Losing ground: mastered just before one of its last :data:`MASTERED_SPAN` settled
+        runs, and not mastered now."""
+        return not self.mastered and any(
+            self._mastered_after(skip) for skip in range(1, MASTERED_SPAN + 1)
+        )
+
+    def resting(self, now: int) -> bool:
+        """No clean merge in its newest :data:`CELL_REST_AFTER` settled runs, the newest of
+        them less than :data:`REST_MS` before ``now``."""
+        newest = self.outcomes[:CELL_REST_AFTER]
+        return (
+            len(newest) >= CELL_REST_AFTER
+            and "clean" not in newest
+            and bool(self.ended_ms)
+            and now < self.ended_ms[0] + REST_MS
+        )
+
+    def standing(self, now: int) -> str:
+        """``resting``, ``losing`` or ``""``: what the page shows beyond the counts."""
+        if self.resting(now):
+            return "resting"
+        return "losing" if self.losing else ""
+
+    def change(self) -> tuple[int, int]:
+        """Learning progress for the choice, in either direction: the clean merges among the
+        newest ``span`` settled runs minus those among the ``span`` before, and ``span``:
+        :data:`PROGRESS_SPAN`, or half the runs while there are fewer than twice that."""
+        span = min(PROGRESS_SPAN, self.settled // 2)
+        recent = self.outcomes[:span].count("clean")
+        before = self.outcomes[span : 2 * span].count("clean")
+        return recent - before, span
 
     def progress(self) -> dict[str, Any]:
         """The last :data:`PROGRESS_SPAN` settled runs against the ones before, in counts."""
@@ -137,7 +191,7 @@ class Cell:
             "before": {"clean": before, "of": PROGRESS_SPAN},
         }
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self, now: int) -> dict[str, Any]:
         counts = {name: self.outcomes.count(name) for name in OUTCOMES}
         return {
             "source": self.source,
@@ -149,6 +203,7 @@ class Cell:
             "mastered": self.mastered,
             "progress": self.progress(),
             "last": self.last(),
+            "standing": self.standing(now),
         }
 
     def last(self) -> list[dict[str, Any]]:
@@ -267,8 +322,18 @@ def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str,
     return out
 
 
-def to_json(runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest]) -> dict[str, Any]:
-    """One project's record as the page draws it."""
+def resting_cells(found: dict[CellKey, Cell], now: int) -> frozenset[CellKey]:
+    """The cells that rest right now: Folio starts none of their proposals by itself."""
+    return frozenset(key for key, cell in found.items() if cell.resting(now))
+
+
+def to_json(
+    runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest], now: int
+) -> dict[str, Any]:
+    """One project's record as the page draws it, as it stands at ``now``."""
     found = cells(runs, {p.id: p for p in proposals})
     ordered = sorted(found.values(), key=lambda c: (c.level, c.kind, c.source))
-    return {"cells": [cell.to_json() for cell in ordered], "sources": sources(proposals, rests)}
+    return {
+        "cells": [cell.to_json(now) for cell in ordered],
+        "sources": sources(proposals, rests),
+    }
