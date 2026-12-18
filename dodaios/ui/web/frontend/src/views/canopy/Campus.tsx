@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { WebGLRenderer } from "three";
 import { Crosshair } from "lucide-react";
 import { BrandedSelect } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,8 @@ export default function Campus() {
 
   useEffect(() => {
     setStatus("loading");
-    const player = createViewer(surface.current!, site);
+    const renderer = new WebGLRenderer({ canvas: surface.current!, antialias: true });
+    const player = createViewer(renderer, site);
     viewer.current = player;
     player.ready.then(() => {
       if (viewer.current === player) setStatus("ready");

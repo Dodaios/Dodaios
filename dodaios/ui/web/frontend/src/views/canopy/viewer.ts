@@ -1,6 +1,6 @@
 import {
   Color, DirectionalLight, Euler, Frustum, Group, HemisphereLight, Matrix4, InstancedMesh, Mesh,
-  PerspectiveCamera, Scene, Vector3, WebGLRenderer,
+  PerspectiveCamera, Scene, Vector3, type WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -20,9 +20,9 @@ function release(group: Group) {
   });
 }
 
-export function createViewer(canvas: HTMLCanvasElement, site: Site) {
+export function createViewer(renderer: WebGLRenderer, site: Site) {
   const abort = new AbortController();
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
+  const canvas = renderer.domElement;
   const scene = new Scene();
   scene.background = new Color(0xc8dce6);
   const [power, tint, angles] = site.sun;
