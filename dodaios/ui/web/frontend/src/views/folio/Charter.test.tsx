@@ -307,7 +307,7 @@ describe("the page reads as one list", () => {
   it("filters by one small button at a time, and the field adds to the list it picked", async () => {
     const page = await openCharter();
     const pills = within(page).getAllByTestId("folio-charter-pill");
-    expect(pills.map((pill) => pill.textContent)).toEqual(["All", "Audience", "Jobs", "Principles", "Hard limits", "Is not"]);
+    expect(pills.map((pill) => pill.textContent)).toEqual(["All", "Audience", "Jobs", "Principles", "Hard limits", "Is not", "Can do"]);
     expect(pills.filter((pill) => pill.getAttribute("aria-pressed") === "true").map((pill) => pill.dataset.section)).toEqual(["all"]);
     // No count on a pill.
     for (const pill of pills) expect(pill.textContent).not.toMatch(/\d/);

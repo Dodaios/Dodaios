@@ -567,6 +567,205 @@
       "collapse_all": "Recolher tudo",
       "expand_all": "Expandir tudo",
       "viewed": "Revisado"
+    },
+    "bets": {
+      "group": "Apostas",
+      "new_place": "acrescenta um lugar novo",
+      "written": "escrita {when}",
+      "ended": "terminada {when}",
+      "counts": "{n} de {total}",
+      "stage": {
+        "case": "Caso, à sua espera",
+        "prototype": "Protótipo",
+        "trial": "Ensaio",
+        "removing": "A ser removida",
+        "restoring": "A ser reposta",
+        "kept": "Mantida",
+        "removed": "Removida",
+        "dropped": "Esta não",
+        "shelved": "Parada no protótipo"
+      },
+      "row": {
+        "prototype_ready": "Protótipo pronto para ver",
+        "prototype_work": "Protótipo em curso",
+        "trial_counts": "Ensaio, {n} de {total} até agora",
+        "trial_work": "Ensaio em curso"
+      },
+      "charter": {
+        "title": "Confirme uma carta para receber apostas"
+      },
+      "decide": {
+        "prototype": "Construir um protótipo",
+        "drop": "Esta não",
+        "trial": "Iniciar o ensaio",
+        "shelve": "Remover",
+        "restore": "Afinal mantê-la",
+        "use": "Usei-a",
+        "reason_label": "Porque não esta",
+        "reason_hint": "Porque não? As suas palavras ficam tal como as escreve.",
+        "cancel": "Cancelar"
+      },
+      "prototype_wait": "O protótipo está a ser construído. O ensaio pode começar quando o puder ver.",
+      "one_at_a_time": "Outra aposta já passou do seu caso ({n} de {total}). Esta espera até que aquela termine.",
+      "removal_waits": {
+        "failed": "A remoção falhou duas vezes. Está à sua espera.",
+        "declined": "O agente de código recusou a remoção. Está à sua espera."
+      },
+      "section": {
+        "case": "O caso",
+        "source": "De onde vem",
+        "nearest": "Capacidade existente mais próxima",
+        "stage": "Etapa",
+        "prototype": "O protótipo",
+        "trial": "O ensaio",
+        "result": "Como terminou"
+      },
+      "field": {
+        "problem": "O problema",
+        "audience": "Para quem",
+        "why_now": "Porquê agora",
+        "proof": "A prova mais pequena",
+        "ends": "O que a terminaria",
+        "cost": "Quanto custa mantê-la",
+        "surface": "O que acrescenta ao produto",
+        "replaces": "O que substitui ou para onde se muda",
+        "services": "Serviços de que precisa",
+        "new_place": "Um lugar novo de primeiro nível",
+        "switch": "O interruptor do seu ensaio",
+        "measure": "A sua medida"
+      },
+      "none": "Nenhum",
+      "yes": "Sim",
+      "no": "Não",
+      "measure": {
+        "uses": "Pelo menos {n} utilizações que indicar em {days} dias.",
+        "references": "Pelo menos {n} linhas novas que nomeiam {what} em {days} dias.",
+        "fixed": "Fixa desde que o ensaio começou."
+      },
+      "result": {
+        "used": "Mantida: atingiu {n} de {total} em {days} dias.",
+        "unused": "Removida: atingiu {n} de {total} em {days} dias.",
+        "removal_withdrawn": "Mantida: retirou a remoção antes de ser executada.",
+        "removal_refused": "Mantida: recusou a remoção.",
+        "restored": "Mantida: a remoção foi desfeita.",
+        "dropped": "Esta não.",
+        "shelved": "Parada no protótipo. O seu ramo fica.",
+        "prototype_discarded": "Parada: o protótipo foi descartado antes de ser construído.",
+        "prototype_failed": "Parada: o protótipo falhou.",
+        "prototype_declined": "Parada: o agente de código recusou o protótipo.",
+        "prototype_closed": "Parada: o protótipo foi fechado.",
+        "trial_not_built": "Parada: o ensaio não foi construído."
+      },
+      "reason": "O seu motivo",
+      "look_pr": "Abrir o pull request #{number}",
+      "look_branch": "No ramo local",
+      "look_open": "Ver",
+      "established": "O que demonstrou",
+      "established_none": "Ainda nada registado.",
+      "trial": {
+        "so_far": "{n} de {total} até agora",
+        "counted": "{n} de {total} contadas",
+        "ends": "termina {when}",
+        "ended": "terminou {when}",
+        "waits": "Começa a contar quando a sua alteração estiver integrada.",
+        "unreadable": "De momento não é possível ler a sua utilização. Nada se conclui daí."
+      },
+      "came_from": "De {source}, com o movimento: {what}.",
+      "came_from_round": "De uma ronda anterior de candidatas.",
+      "written_case": "Escrita como caso, não redigida a partir de uma candidata.",
+      "source": {
+        "need": "uma necessidade que mostrou",
+        "adjacent": "duas capacidades que se completam",
+        "outside": "uma fonte pública",
+        "transfer": "outra área"
+      },
+      "move": {
+        "combine": "combinar",
+        "transfer": "transpor",
+        "invert": "inverter um princípio",
+        "remove": "retirar",
+        "automate": "automatizar",
+        "serve": "servir alguém novo"
+      },
+      "nearest_none": "Nada no mapa partilha as suas palavras.",
+      "nearest_unknown": "De momento não é possível ler o mapa.",
+      "decided": {
+        "opened": "Caso escrito",
+        "prototype": "Escolheu construir um protótipo",
+        "trial": "Iniciou o ensaio",
+        "drop": "Disse que esta não",
+        "shelve": "Removeu-a no protótipo",
+        "restore": "Retirou a remoção"
+      },
+      "refused": {
+        "group": "Recusadas",
+        "show": "Mostrar",
+        "hide": "Ocultar",
+        "state": "Recusada pela carta",
+        "crossed": "Ultrapassa: {what}",
+        "candidate": "A candidata",
+        "limit": "O limite rígido que ultrapassou",
+        "limits": "Os limites rígidos que ultrapassou",
+        "final": "Reformulada uma vez e recusada de novo: definitivo.",
+        "reshaped": "Uma candidata reformulada."
+      },
+      "error": {
+        "bet_first_visit": "Confirme primeiro de que projetos o Folio trata.",
+        "bet_no_revision": "De momento nada pode correr neste projeto, por isso não é possível construir um protótipo.",
+        "bet_needs_charter": "Esta aposta precisa de um serviço, e só uma carta confirmada o pode permitir. Confirme primeiro a carta.",
+        "bet_crosses_limit": "Um limite rígido da carta nomeia um serviço de que esta aposta precisa.",
+        "bet_one_at_a_time": "Outra aposta está em protótipo ou em ensaio. Uma de cada vez.",
+        "bet_not_a_case": "Esta aposta já não é um caso.",
+        "bet_not_a_prototype": "Esta aposta já não está no seu protótipo.",
+        "bet_prototype_not_ready": "Ainda não é possível ver o protótipo.",
+        "bet_prototype_running": "O protótipo está a ser construído agora. Pare primeiro a sua execução.",
+        "bet_removal_running": "A remoção está a correr ou à espera de revisão. Pare-a ou rejeite-a lá.",
+        "bet_not_removed": "Não há nenhuma remoção para retirar.",
+        "bet_no_trial_running": "Nenhum ensaio desta aposta está a correr, por isso não é possível contar uma utilização.",
+        "bet_work_settled": "O trabalho deste passo já está resolvido.",
+        "bet_unknown": "Esta aposta já não existe.",
+        "bet_no_project": "O Folio já não trata deste projeto.",
+        "bet_ended": "Esta aposta terminou.",
+        "bet_measure_fixed": "O ensaio começou: a sua medida fica como está.",
+        "bet_prototype_never_merges": "Um protótipo nunca é integrado.",
+        "bet_shares": "As três partes têm de ser números inteiros que somem 100."
+      }
+    },
+    "shares": {
+      "label": "Repartição do trabalho que o Folio inicia sozinho",
+      "part": "{what} {n} de 100",
+      "kind": {
+        "upkeep": "Manutenção",
+        "improvement": "Melhoria",
+        "bets": "Apostas"
+      },
+      "starts": "{n} de {total} inícios nos últimos {days} dias",
+      "of": "de 100",
+      "sum": "Soma {n} de 100",
+      "whole": "Cada parte é um número inteiro de 0 a 100.",
+      "too_few": "Ainda há poucos inícios para julgar a repartição: {n} de {needed} em {days} dias.",
+      "no_discovery": "Com as apostas em 0, o Folio não procura capacidades novas.",
+      "save": "Guardar",
+      "cancel": "Cancelar"
+    },
+    "capabilities": {
+      "pill": "Consegue",
+      "title": "O que consegue fazer",
+      "stale": "já não encontrada no código",
+      "edited": "redigida por si",
+      "found": "encontrada em {n} de {total} lugares",
+      "partial": "O mapa ainda não está completo: {n} de {total} partes ordenadas.",
+      "empty": "Ainda nada no mapa.",
+      "no_area": "Outros",
+      "evidence": "Onde se vê no código",
+      "gone": "já não existe",
+      "job": "O que alguém consegue fazer com isto",
+      "area": "Área",
+      "remove": "Retirar do mapa",
+      "error": {
+        "capability_needs_job": "Diga numa frase o que alguém consegue fazer com isto.",
+        "capability_unknown": "Esta entrada já não está no mapa."
+      }
     }
   }
 }

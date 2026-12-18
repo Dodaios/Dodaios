@@ -28,7 +28,8 @@ import { FolioApiError, folioApi, type FolioOverview, type FolioProject, type Fo
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
-import { CharterPage } from "./folio/Charter";
+import { CharterPage, useCharter } from "./folio/Charter";
+import { BetDetail, RefusedDetail, betItem, betRows, useBets, withBets } from "./folio/Bets";
 import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
 import { GoalDetail, SourceDetail } from "./folio/Learning";
@@ -250,26 +251,41 @@ function Projects({
       {charter === current.key ? (
         <CharterPage key={current.key} project={current} actions={actions} onBack={() => setCharter(null)} />
       ) : (
-        <ProjectPage key={current.key} data={data} project={current} actions={actions} />
+        <ProjectPage key={current.key} data={data} project={current} actions={actions} onCharter={() => setCharter(current.key)} />
       )}
     </>
   );
 }
 
-function ProjectPage({ data, project, actions }: { data: FolioOverview; project: FolioProject; actions: FolioActions }) {
+function ProjectPage({
+  data,
+  project,
+  actions,
+  onCharter,
+}: {
+  data: FolioOverview;
+  project: FolioProject;
+  actions: FolioActions;
+  /** Open the project's charter in place of its list. */
+  onCharter: () => void;
+}) {
   const t = useT();
   const locale = useRunLocale();
   const page = projectPage(data, project);
   // The kind of work the list is cut down to; "" shows all of it.
   const [kind, setKind] = useState("");
   const kinds = projectKinds(page);
-  const list = inbox(page, kinds.includes(kind) ? kind : "");
+  // Feature bets come from their own route; a backend without them leaves the list as it was.
+  const bets = useBets(project.key);
+  const rounds = data.opportunities ?? [];
+  const betList = betRows(bets.data, useCharter(project.key).data, rounds, project.key);
+  const list = withBets(inbox(page, kinds.includes(kind) ? kind : ""), betList, kinds.includes(kind) ? kind : "");
   // The row whose detail is open over the list, and the row the person last came back from.
   const [opened, setOpened] = useState<string | null>(null);
   const [left, setLeft] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // A detail whose row left the list (approved, merged, discarded) gives way to the list.
-  const current = opened ? itemOf(page, opened) : null;
+  const current = opened ? (betItem(betList, opened) ?? itemOf(page, opened)) : null;
 
   const show = (key: string | null) => {
     setLeft(key === null ? opened : null);
@@ -292,9 +308,19 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
    * their own detail over the list.
    */
   const open = (item: InboxItem) => {
+    if (item.type === "charter") {
+      onCharter();
+      return;
+    }
     const run = item.type === "review" || item.type === "work" || item.type === "past" ? item.run : undefined;
     if (run && openRunPr(run)) return;
     show(item.key);
+  };
+  /** Any run the page holds (a bet's prototype): its GitHub PR when it has one, else its own detail. */
+  const openAnyRun = (id: string) => {
+    const run = data.runs.find((known) => known.id === id);
+    if (!run || openRunPr(run)) return;
+    show(run.state === "review" ? `review:${id}` : run.state === "building" ? `work:${id}` : `past:run:${id}`);
   };
   const pastRuns = new Map(pastOnes.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
   const proposalsById = new Map(data.proposals.map((p) => [p.id, p]));
@@ -310,17 +336,34 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
               {t("folio.inbox.back")}
             </TextLink>
           </div>
-          <Detail
-            item={current}
-            project={project}
-            actions={actions}
-            locale={locale}
-            titles={page.titles}
-            proposalsById={proposalsById}
-            seat={data.status.seat}
-            pastRuns={pastRuns}
-            onOpenRun={openRun}
-          />
+          {current.type === "bet" ? (
+            <BetDetail
+              key={current.key}
+              bet={current.bet}
+              page={bets.data}
+              project={project}
+              actions={actions}
+              locale={locale}
+              rounds={rounds}
+              map={(data.capabilities ?? []).find((known) => known.project === project.key)}
+              runs={data.runs}
+              onOpenRun={openAnyRun}
+            />
+          ) : current.type === "refused" ? (
+            <RefusedDetail key={current.key} candidate={current.candidate} locale={locale} />
+          ) : (
+            <Detail
+              item={current}
+              project={project}
+              actions={actions}
+              locale={locale}
+              titles={page.titles}
+              proposalsById={proposalsById}
+              seat={data.status.seat}
+              pastRuns={pastRuns}
+              onOpenRun={openRun}
+            />
+          )}
         </div>
       ) : (
         <div className={cn(COLUMN, "flex flex-col gap-5 pb-12 pt-6 [container-type:inline-size]")}>
@@ -388,6 +431,11 @@ function Detail({
       return <CheckDetail key={item.key} check={item.check} />;
     case "lesson":
       return <LessonDetail key={item.key} lesson={item.lesson} locale={locale} />;
+    case "bet":
+    case "refused":
+    case "charter":
+      // A bet and a refused candidate open in their own pane (Bets.tsx); the charter's row opens the charter.
+      return null;
   }
 }
 

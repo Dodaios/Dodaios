@@ -1,0 +1,740 @@
+/**
+ * Feature bets on the project's page (#2360): a "Bets" section of rows above
+ * the ideas, which invites the person to confirm a charter while none is in
+ * force; a bet's detail over the list with the decision under its title, the
+ * case, where it came from, the nearest capability and its stage; a folded
+ * "Refused" section with the limit each candidate crossed; the split of
+ * self-started work as one control in the project's head; and the capability
+ * map on the charter's page with the person's reword and removal.
+ *
+ * The backend is held in memory as the routes answer (dodaios/folio/bets.py,
+ * dodaios/ui/web/folio_routes.py); a backend without bets answers 404.
+ */
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+import { FolioView } from "@/views/FolioView";
+import { loadLocaleChunk, setUiLanguage } from "@/i18n";
+import { CHARTER_SECTIONS, type Charter } from "@/lib/folioCharterApi";
+import type { FolioCapabilityMap } from "@/lib/folioApi";
+import { useEventStore } from "@/store/events";
+import { workingOverview } from "@/views/folio/testFixtures";
+
+type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
+type Raw = Record<string, unknown>;
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+/** The time the test starts at, read once, so every fixture time is fixed against it. */
+let start: number;
+
+const noLines = () => Object.fromEntries(CHARTER_SECTIONS.map((s) => [s, []])) as unknown as Charter["sections"];
+
+function charterOf(state: Charter["state"]): Charter {
+  const sections = noLines();
+  if (state !== "none") {
+    sections.limits = [{ id: "l1", text: "No change may need a server of our own.", by: "person", file: "", quote: "", change: "", at_ms: start - DAY }];
+  }
+  const inForce = state === "confirmed" || state === "amendment";
+  return {
+    project: "harbor-notes",
+    state,
+    in_force: inForce,
+    stamp: 7,
+    revision: "a".repeat(40),
+    confirmed_ms: inForce ? start - DAY : 0,
+    drafted_ms: state === "none" ? 0 : start - DAY,
+    changed_ms: 0,
+    sections,
+    removed: noLines(),
+    missing: [],
+    drafted: state === "none" ? 0 : 1,
+    kept: state === "none" ? 0 : 1,
+  };
+}
+
+const CASE = {
+  problem: "Field engineers lose notes when two of them edit one board offline.",
+  audience: "Field engineers who work offline.",
+  why_now: "Three issues this month name lost notes.",
+  proof: "Two people edit one board offline and both edits survive.",
+  ends: "Fewer than five merges in two weeks.",
+  cost: "None: it runs on the device.",
+  surface: "One menu entry on a board.",
+  replaces: "It moves into the board's share menu.",
+  services: [],
+  switch: "folio_bet_board_merge",
+  new_place: false,
+};
+
+/** A bet as `GET /projects/{key}/bets` answers it (bets.to_json). */
+function betOf(id: string, stage: string, over: Raw = {}): Raw {
+  return {
+    id,
+    project: "harbor-notes",
+    opportunity: "",
+    title: `Merge boards edited offline (${id})`,
+    case: CASE,
+    measure: { kind: "uses", at_least: 5, days: 14, name: "" },
+    measure_fixed: false,
+    new_place: false,
+    stage,
+    removal: { prompt: "", tries: 0, waits: "" },
+    prototype: { branch: "", run: "", ready: false, pr: null, established: "" },
+    trial: { run: "", landed_ms: 0, deadline_ms: 0 },
+    reading: { count: 0, of: 5, at_ms: 0, unreadable: false },
+    result: {},
+    decisions: [],
+    created_ms: start - 30 * MINUTE,
+    updated_ms: start - 20 * MINUTE,
+    trial_ms: 0,
+    ended_ms: 0,
+    ...over,
+  };
+}
+
+const prototyped = (ready: boolean, pr: Raw | null = null): Raw => ({
+  branch: "folio/bet-b1",
+  run: "",
+  ready,
+  pr,
+  established: ready ? "Two offline edits of one board merge without a conflict." : "",
+});
+
+/** Each stage, with what it is made of on the backend. */
+const STAGED: Record<string, () => Raw> = {
+  case: () => betOf("b1", "case"),
+  prototype: () => betOf("b1", "prototype", { prototype: prototyped(true, { number: 41, url: "https://github.com/example/harbor-notes/pull/41" }) }),
+  trial: () =>
+    betOf("b1", "trial", {
+      prototype: prototyped(true),
+      measure_fixed: true,
+      trial: { run: "r9", landed_ms: start - 2 * DAY, deadline_ms: start + 12 * DAY },
+      reading: { count: 2, of: 5, at_ms: start - MINUTE, unreadable: false },
+      trial_ms: start - 3 * DAY,
+      decisions: [
+        { step: "prototype", at_ms: start - 5 * DAY, reason: "" },
+        { step: "trial", at_ms: start - 3 * DAY, reason: "" },
+      ],
+    }),
+  removing: () => betOf("b1", "removing", { removal: { prompt: "", tries: 2, waits: "failed" }, trial_ms: start - 20 * DAY }),
+  restoring: () => betOf("b1", "restoring", { trial_ms: start - 20 * DAY }),
+  kept: () =>
+    betOf("b1", "kept", {
+      trial_ms: start - 20 * DAY,
+      result: { code: "used", count: 6, at_least: 5, days: 14 },
+      ended_ms: start - MINUTE,
+    }),
+  removed: () =>
+    betOf("b1", "removed", {
+      trial_ms: start - 20 * DAY,
+      result: { code: "unused", count: 1, at_least: 5, days: 14 },
+      ended_ms: start - MINUTE,
+    }),
+  dropped: () =>
+    betOf("b1", "dropped", {
+      result: { code: "dropped", reason: "Not for crews without a network." },
+      decisions: [{ step: "drop", at_ms: start - MINUTE, reason: "Not for crews without a network." }],
+      ended_ms: start - MINUTE,
+    }),
+  shelved: () => betOf("b1", "shelved", { prototype: prototyped(true), result: { code: "shelved", branch: "folio/bet-b1" }, ended_ms: start - MINUTE }),
+};
+
+const OPEN = ["case", "prototype", "trial", "removing", "restoring"];
+const PAST_CASE = ["prototype", "trial", "removing", "restoring"];
+
+const ROUND = (candidates: Raw[]) => [{ project: "harbor-notes", round: { at_ms: start - 2 * MINUTE }, candidates }];
+const candidateOf = (id: string, state: string, over: Raw = {}): Raw => ({
+  id,
+  project: "harbor-notes",
+  source: "need",
+  move: "combine",
+  title: `Candidate ${id}`,
+  text: "Sync every board through a hosted relay.",
+  state,
+  reason: { code: "", limit: "", limits: [], why: "", final: false },
+  reshaped_from: "",
+  at_ms: start - 2 * MINUTE,
+  ...over,
+});
+
+const MAP: FolioCapabilityMap = {
+  project: "harbor-notes",
+  revision: "b".repeat(40),
+  complete: false,
+  surfaces: { sorted: 4, of: 6 },
+  stale: { count: 1, of: 3 },
+  entries: [
+    {
+      id: "c1",
+      project: "harbor-notes",
+      job: "Share a board with a colleague",
+      area: "sharing",
+      state: "current",
+      edited: false,
+      revision: "b".repeat(40),
+      evidence: [
+        { kind: "route", path: "server/share.py", text: "/boards/{id}/share", gone: false },
+        { kind: "doc", path: "README.md", text: "Sharing", gone: true },
+      ],
+    },
+    {
+      id: "c2",
+      project: "harbor-notes",
+      job: "Export a board as Markdown",
+      area: "boards",
+      state: "stale",
+      edited: true,
+      revision: "b".repeat(40),
+      evidence: [{ kind: "command", path: "cli.py", text: "export", gone: true }],
+    },
+    { id: "c3", project: "harbor-notes", job: "Open a board offline", area: "boards", state: "current", edited: false, revision: "b".repeat(40), evidence: [] },
+  ],
+};
+
+let charter: Charter;
+/** The bets the backend holds; `null`: a backend without the bets API. */
+let bets: Raw[] | null;
+let shares: Record<string, number>;
+let rounds: Raw[];
+let map: FolioCapabilityMap | null;
+let calls: Call[];
+let failing: Record<string, [number, string]>;
+
+function betsPage(): Raw {
+  const held = bets ?? [];
+  return {
+    project: "harbor-notes",
+    bets: held,
+    cases: { waiting: held.filter((bet) => bet.stage === "case").length, of: 3 },
+    past_case: { open: held.filter((bet) => PAST_CASE.includes(String(bet.stage))).length, of: 1 },
+    shares: { shares, starts: { upkeep: 7, improvement: 2, bets: 1 }, total: 10, days: 30, too_few: false, needed: 10, discovery: shares.bets > 0 },
+  };
+}
+
+/** The routes as the backend answers them, in memory. */
+function backend() {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    calls.push({ url, method, body });
+    const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status });
+    for (const [suffix, [status, detail]] of Object.entries(failing)) {
+      if (url.endsWith(suffix) && method !== "GET") return json({ detail }, status);
+    }
+    if (url === "/api/folio") {
+      return json({ ...workingOverview(start), opportunities: rounds, capabilities: map ? [map] : [] });
+    }
+    if (/\/projects\/[^/]+\/charter$/.test(url)) return json(charter);
+    if (url === "/api/folio/projects/harbor-notes/bets") return bets === null ? json({ detail: "Not Found" }, 404) : json(betsPage());
+    if (url.startsWith("/api/folio/projects/harbor-notes/capabilities/nearest?text=")) {
+      return json({ project: "harbor-notes", entries: map ? [map.entries[0]] : [] });
+    }
+    if (url === "/api/folio/projects/harbor-notes/shares" && method === "PUT") {
+      shares = body as Record<string, number>;
+      return json(betsPage().shares);
+    }
+    const decided = /^\/api\/folio\/bets\/([^/]+)\/(\w+)$/.exec(url);
+    if (decided && method === "POST" && bets) {
+      const [, id, step] = decided;
+      const now = Date.now();
+      bets = bets.map((bet) => {
+        if (bet.id !== id) return bet;
+        const decisions = [...(bet.decisions as Raw[]), { step, at_ms: now, reason: step === "drop" ? body?.reason : "" }];
+        if (step === "drop") return { ...bet, stage: "dropped", result: { code: "dropped", reason: body?.reason }, decisions, ended_ms: now };
+        if (step === "prototype") return { ...bet, stage: "prototype", prototype: prototyped(false), decisions, updated_ms: now };
+        if (step === "restore") return { ...bet, stage: "restoring", decisions, updated_ms: now };
+        if (step === "uses") return { ...bet, reading: { ...(bet.reading as Raw), count: Number((bet.reading as Raw).count) + 1 } };
+        return { ...bet, decisions, updated_ms: now };
+      });
+      return json(bets.find((bet) => bet.id === id));
+    }
+    const entry = /^\/api\/folio\/capabilities\/([^/]+)$/.exec(url);
+    if (entry && map) {
+      const [, id] = entry;
+      if (method === "DELETE") {
+        map = { ...map, entries: map.entries.filter((known) => known.id !== id) };
+        return json({ ok: true });
+      }
+      if (method === "PUT") {
+        map = { ...map, entries: map.entries.map((known) => (known.id === id ? { ...known, ...(body as object), edited: true } : known)) };
+        return json(map.entries.find((known) => known.id === id));
+      }
+    }
+    return json({ detail: "Not found" }, 404);
+  });
+}
+
+function renderView() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <FolioView />
+    </QueryClientProvider>,
+  );
+}
+
+const sent = (suffix: string) => calls.filter((c) => c.method !== "GET" && c.url.endsWith(suffix));
+const group = (id: string) => screen.queryByTestId(`folio-group-${id}`);
+const rowsOf = (section: HTMLElement) => within(section).queryAllByTestId("folio-row");
+/** A row's title as a sighted person reads it: the screen reader's state word left out. */
+const titleOf = (row: HTMLElement) => {
+  const node = within(row).getByTestId("folio-row-title").cloneNode(true) as HTMLElement;
+  node.querySelectorAll(".sr-only").forEach((hidden) => hidden.remove());
+  return node.textContent?.trim();
+};
+const metaOf = (row: HTMLElement) => within(row).getByTestId("folio-row-meta").textContent ?? "";
+
+async function betsSection(): Promise<HTMLElement> {
+  renderView();
+  return screen.findByTestId("folio-group-bets");
+}
+
+async function openBet(): Promise<HTMLElement> {
+  const section = await betsSection();
+  fireEvent.click(rowsOf(section)[0]);
+  return screen.findByTestId("folio-bet");
+}
+
+/** An ended bet: a row of the history. */
+async function openEnded(): Promise<HTMLElement> {
+  renderView();
+  const row = await waitFor(() => {
+    const found = rowsOf(screen.getByTestId("folio-group-past")).find((known) => titleOf(known)?.startsWith("Merge boards"));
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  fireEvent.click(row);
+  return screen.findByTestId("folio-bet");
+}
+
+/** A catalog key that reached the screen unresolved. */
+function rawKeys(): string[] {
+  const found = new Set<string>();
+  const scan = (text: string | null) => {
+    for (const match of (text ?? "").matchAll(/\bfolio\.[a-z0-9_]+(?:\.[a-z0-9_]+)*/g)) found.add(match[0]);
+  };
+  scan(document.body.textContent);
+  for (const element of document.body.querySelectorAll("[title], [aria-label], [placeholder]")) {
+    for (const name of ["title", "aria-label", "placeholder"]) scan(element.getAttribute(name));
+  }
+  return [...found];
+}
+
+beforeAll(async () => {
+  setUiLanguage("en");
+  await loadLocaleChunk("folio");
+});
+
+beforeEach(() => {
+  let clock = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 1));
+  start = Date.now();
+  charter = charterOf("confirmed");
+  bets = [];
+  shares = { upkeep: 70, improvement: 20, bets: 10 };
+  rounds = [];
+  map = null;
+  calls = [];
+  failing = {};
+  useEventStore.setState({ activeSection: "folio", toasts: [], assistantName: "Nova" });
+  vi.stubGlobal("fetch", backend());
+});
+
+afterEach(() => {
+  cleanup();
+  setUiLanguage("en");
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("the Bets section", () => {
+  it("invites the person to confirm a charter while none is in force, and the row opens the charter", async () => {
+    charter = charterOf("draft");
+    const section = await betsSection();
+    const rows = rowsOf(section);
+    expect(rows).toHaveLength(1);
+    expect(titleOf(rows[0])).toBe("Confirm a charter to get bets");
+    expect(metaOf(rows[0])).toBe("A draft waits for you");
+    // It stands above the ideas.
+    const order = within(screen.getByTestId("folio-inbox"))
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.textContent);
+    expect(order.indexOf("Bets")).toBeLessThan(order.indexOf("Ideas"));
+    expect(rawKeys()).toEqual([]);
+
+    fireEvent.click(rows[0]);
+    expect(await screen.findByTestId("folio-charter")).toBeTruthy();
+    expect(screen.queryByTestId("folio-project")).toBeNull();
+  });
+
+  it("is not there while a charter is in force and no bet was proposed", async () => {
+    renderView();
+    await screen.findByTestId("folio-inbox");
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/bets"))).toBe(true));
+    // The split is still there: the bets API answered.
+    expect(await screen.findByTestId("folio-shares-open")).toBeTruthy();
+    expect(group("bets")).toBeNull();
+  });
+
+  it("shows nothing of bets on a backend without them: no section, no invitation, no split", async () => {
+    bets = null;
+    charter = charterOf("none");
+    renderView();
+    await screen.findByTestId("folio-inbox");
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/bets"))).toBe(true));
+    expect(group("bets")).toBeNull();
+    expect(screen.queryByTestId("folio-shares-open")).toBeNull();
+  });
+
+  it("lists the open bets newest first, a row each, and the ended ones in the history", async () => {
+    bets = [
+      betOf("b1", "case", { created_ms: start - 40 * MINUTE }),
+      betOf("b2", "case", { created_ms: start - 10 * MINUTE, new_place: true }),
+      { ...STAGED.trial(), id: "b3", title: "Merge boards edited offline (b3)" },
+      { ...STAGED.kept(), id: "b4", title: "Pin a note to a board" },
+    ];
+    const section = await betsSection();
+    // A case by when it was written, a bet past its case by when it last moved.
+    expect(rowsOf(section).map(titleOf)).toEqual([
+      "Merge boards edited offline (b2)",
+      "Merge boards edited offline (b3)",
+      "Merge boards edited offline (b1)",
+    ]);
+    const [newest, trial] = rowsOf(section);
+    expect(metaOf(newest)).toBe("Case, waits for you · adds a new place · written 10 minutes ago");
+    expect(metaOf(trial)).toMatch(/^Trial, 2 of 5 so far · updated /);
+    const past = group("past")!;
+    const kept = rowsOf(past).find((row) => titleOf(row) === "Pin a note to a board")!;
+    expect(metaOf(kept)).toMatch(/^Kept · 6 of 5 · ended /);
+    expect(document.body.textContent).not.toContain("%");
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("brings no bet into a list cut down to one kind of work", async () => {
+    bets = [STAGED.case()];
+    await betsSection();
+    fireEvent.click(within(screen.getByTestId("folio-kinds")).getAllByTestId("folio-kind")[1]);
+    await waitFor(() => expect(group("bets")).toBeNull());
+  });
+});
+
+describe("a bet, over the list", () => {
+  it.each(Object.keys(STAGED))("reads at the %s stage with the decisions that stage takes", async (stage) => {
+    bets = [STAGED[stage]()];
+    const detail = OPEN.includes(stage) ? await openBet() : await openEnded();
+    expect(detail.dataset.stage).toBe(stage);
+    const steps = within(detail)
+      .queryAllByRole("button")
+      .map((button) => button.dataset.testid)
+      .filter((id) => id && /^folio-bet-(prototype|drop|trial|shelve|restore|use)$/.test(id));
+    const expected: Record<string, string[]> = {
+      case: ["folio-bet-prototype", "folio-bet-drop"],
+      prototype: ["folio-bet-trial", "folio-bet-shelve"],
+      trial: ["folio-bet-use"],
+      removing: ["folio-bet-restore"],
+      restoring: [],
+      kept: [],
+      removed: ["folio-bet-restore"],
+      dropped: [],
+      shelved: [],
+    };
+    expect(steps).toEqual(expected[stage]);
+    // The case as written, where it came from, the nearest capability and the stage, at every stage.
+    expect(within(detail).getByTestId("folio-bet-field-problem").textContent).toContain(CASE.problem);
+    expect(within(detail).getByTestId("folio-bet-source")).toBeTruthy();
+    expect(within(detail).getByTestId("folio-bet-nearest")).toBeTruthy();
+    expect(within(detail).getByTestId("folio-bet-stage")).toBeTruthy();
+    expect(Boolean(within(detail).queryByTestId("folio-bet-result"))).toBe(!OPEN.includes(stage));
+    expect(detail.textContent).not.toContain("%");
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("shows the case, where it came from and the capability nearest to it", async () => {
+    map = MAP;
+    rounds = ROUND([candidateOf("o1", "chosen", { source: "adjacent", move: "combine" })]);
+    bets = [betOf("b1", "case", { opportunity: "o1" })];
+    const detail = await openBet();
+    expect(within(detail).getByTestId("folio-bet-field-services").textContent).toContain("None");
+    expect(within(detail).getByTestId("folio-bet-field-measure").textContent).toContain("At least 5 uses you report within 14 days.");
+    expect(within(detail).getByTestId("folio-bet-source-text").textContent).toBe("From two capabilities that go together, by the move: combine.");
+    const nearest = await within(detail).findByTestId("folio-bet-nearest-entry");
+    expect(nearest.textContent).toBe("Share a board with a colleague · Sharing");
+    expect(within(detail).getByTestId("folio-bet-nearest-partial").textContent).toBe("The map is not complete yet: 4 of 6 parts sorted.");
+    expect(calls.some((c) => c.url.includes("/capabilities/nearest?text=Merge%20boards"))).toBe(true);
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("says when a case was written directly", async () => {
+    bets = [STAGED.case()];
+    const detail = await openBet();
+    expect(within(detail).getByTestId("folio-bet-source-text").textContent).toBe("Written as a case, not drafted from a candidate.");
+    expect((await within(detail).findByTestId("folio-bet-nearest-none")).textContent).toBe("Nothing on the map shares its words.");
+  });
+
+  it("builds a prototype on the person's word", async () => {
+    bets = [STAGED.case()];
+    const detail = await openBet();
+    fireEvent.click(within(detail).getByTestId("folio-bet-prototype"));
+    await waitFor(() => expect(sent("/bets/b1/prototype")).toHaveLength(1));
+    expect(sent("/bets/b1/prototype")[0].body).toEqual({});
+    // The prototype is being built: the trial waits until it can be looked at.
+    await waitFor(() => expect(screen.getByTestId("folio-bet").dataset.stage).toBe("prototype"));
+    expect(screen.getByTestId("folio-bet-prototype-wait")).toBeTruthy();
+    expect((screen.getByTestId("folio-bet-trial") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps the reason of a 'Not this' word for word", async () => {
+    bets = [STAGED.case()];
+    const detail = await openBet();
+    fireEvent.click(within(detail).getByTestId("folio-bet-drop"));
+    const field = within(detail).getByTestId("folio-bet-reason") as HTMLTextAreaElement;
+    const confirm = within(detail).getByTestId("folio-bet-drop-confirm") as HTMLButtonElement;
+    // An empty reason is not sent.
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(confirm.disabled).toBe(true);
+    const reason = "  Not now:\n  crews in the field need *search* first, not merging.  ";
+    fireEvent.change(field, { target: { value: reason } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(sent("/bets/b1/drop")).toHaveLength(1));
+    expect(sent("/bets/b1/drop")[0].body).toEqual({ reason });
+    // The bet ended; its detail shows the reason exactly as it was written.
+    const kept = await screen.findByTestId("folio-bet-reason-kept");
+    expect(kept.textContent).toBe(reason);
+    expect(screen.getByTestId("folio-bet").dataset.stage).toBe("dropped");
+    expect(screen.getByTestId("folio-bet-result-text").textContent).toBe("Not this.");
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("says why a decision was refused, beside the decision", async () => {
+    bets = [STAGED.case()];
+    failing = { "/bets/b1/prototype": [409, "bet_one_at_a_time"] };
+    const detail = await openBet();
+    fireEvent.click(within(detail).getByTestId("folio-bet-prototype"));
+    expect((await within(detail).findByTestId("folio-bet-error")).textContent).toBe("Another bet is in prototype or trial. One at a time.");
+  });
+
+  it("says that a case waits while another bet is past its case", async () => {
+    bets = [betOf("b1", "case", { created_ms: start - MINUTE }), { ...STAGED.trial(), id: "b2" }];
+    const detail = await openBet();
+    expect(detail.dataset.bet).toBe("b1");
+    expect(within(detail).getByTestId("folio-bet-one-at-a-time").textContent).toBe(
+      "Another bet is past its case (1 of 1). This one waits until it ends.",
+    );
+    // The prototype waits with it; "Not this" stays open.
+    expect((within(detail).getByTestId("folio-bet-prototype") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(detail).getByTestId("folio-bet-drop") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows how to look at a prototype and what it established, then starts the trial", async () => {
+    bets = [STAGED.prototype()];
+    const detail = await openBet();
+    const link = within(detail).getByTestId("folio-bet-look-pr") as HTMLAnchorElement;
+    expect(link.textContent).toBe("Open pull request #41");
+    expect(link.href).toBe("https://github.com/example/harbor-notes/pull/41");
+    expect(within(detail).getByTestId("folio-bet-established").textContent).toBe("Two offline edits of one board merge without a conflict.");
+    fireEvent.click(within(detail).getByTestId("folio-bet-trial"));
+    await waitFor(() => expect(sent("/bets/b1/trial")).toHaveLength(1));
+  });
+
+  it("names the local branch of a prototype without a pull request", async () => {
+    bets = [betOf("b1", "prototype", { prototype: prototyped(true) })];
+    const detail = await openBet();
+    expect(within(detail).getByTestId("folio-bet-look-branch").textContent).toBe("On the local branch folio/bet-b1");
+  });
+
+  it("shows a trial's measure, its counts so far and the day it ends, and counts a use", async () => {
+    bets = [STAGED.trial()];
+    const detail = await openBet();
+    const trial = within(detail).getByTestId("folio-bet-trial");
+    expect(trial.textContent).toContain("At least 5 uses you report within 14 days. Fixed since the trial started.");
+    expect(within(trial).getByTestId("folio-bet-trial-counts").textContent).toMatch(/^2 of 5 so far · ends .+/);
+    expect(within(detail).getAllByTestId("folio-bet-decided").map((line) => line.textContent?.split(" · ")[0])).toEqual([
+      "Case written",
+      "You chose to build a prototype",
+      "You started the trial",
+    ]);
+    fireEvent.click(within(detail).getByTestId("folio-bet-use"));
+    await waitFor(() => expect(sent("/bets/b1/uses")).toHaveLength(1));
+    await waitFor(() => expect(within(screen.getByTestId("folio-bet-trial-counts")).getByText(/^3 of 5 so far/)).toBeTruthy());
+  });
+
+  it("says a removal waits for the person and takes it back on their word", async () => {
+    bets = [STAGED.removing()];
+    const detail = await openBet();
+    expect(within(detail).getByTestId("folio-bet-removal-waits").textContent).toBe("The removal failed twice. It waits for you.");
+    fireEvent.click(within(detail).getByTestId("folio-bet-restore"));
+    await waitFor(() => expect(sent("/bets/b1/restore")).toHaveLength(1));
+  });
+
+  it("says how a measured bet ended, in counts", async () => {
+    bets = [STAGED.removed()];
+    const detail = await openEnded();
+    expect(within(detail).getByTestId("folio-bet-result-text").textContent).toBe("Removed: it reached 1 of 5 within 14 days.");
+  });
+});
+
+describe("the refused candidates", () => {
+  const limit = "No change may need a server of our own.";
+
+  it("stand folded under 'Refused', each with the limit it crossed", async () => {
+    rounds = ROUND([
+      candidateOf("o1", "refused", { reason: { code: "limit", limit, limits: [limit], why: "It needs a hosted relay.", final: true }, reshaped_from: "o0" }),
+      candidateOf("o2", "passed"),
+    ]);
+    renderView();
+    const section = await screen.findByTestId("folio-group-refused");
+    expect(rowsOf(section)).toHaveLength(0);
+    const toggle = within(section).getByTestId("folio-view-all");
+    expect(toggle.textContent).toBe("Show");
+    fireEvent.click(toggle);
+    const rows = rowsOf(section);
+    expect(rows.map(titleOf)).toEqual(["Candidate o1"]);
+    expect(metaOf(rows[0])).toMatch(/^Crosses: No change may need a server of our own\. · created /);
+    expect(toggle.textContent).toBe("Hide");
+
+    fireEvent.click(rows[0]);
+    const detail = await screen.findByTestId("folio-refused");
+    expect(within(detail).getAllByTestId("folio-refused-limit").map((item) => item.textContent)).toEqual([limit]);
+    expect(within(detail).getByTestId("folio-refused-final").textContent).toBe("Reshaped once and refused again: final.");
+    expect(detail.textContent).toContain("It needs a hosted relay.");
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("stand even on a backend without bets, as the round names them", async () => {
+    bets = null;
+    rounds = ROUND([candidateOf("o1", "refused", { reason: { code: "limit", limit, limits: [limit], why: "", final: false } })]);
+    renderView();
+    expect(await screen.findByTestId("folio-group-refused")).toBeTruthy();
+    expect(group("bets")).toBeNull();
+  });
+});
+
+describe("the split of self-started work", () => {
+  it("is one control in the project's head that reads the three shares, never a percentage", async () => {
+    renderView();
+    const control = await screen.findByTestId("folio-shares-open");
+    expect(control.textContent).toContain("70 · 20 · 10");
+    expect(control.getAttribute("title")).toBe("Split of the work Folio starts itself: Upkeep 70 of 100, Improvement 20 of 100, Bets 10 of 100");
+    expect(document.body.textContent).not.toContain("%");
+  });
+
+  it("saves three whole numbers that make 100, and says when they do not", async () => {
+    renderView();
+    fireEvent.click(await screen.findByTestId("folio-shares-open"));
+    const form = await screen.findByTestId("folio-shares");
+    expect(within(form).getByTestId("folio-share-starts-upkeep").textContent).toBe("7 of 10 starts in the last 30 days");
+    const save = within(form).getByTestId("folio-shares-save") as HTMLButtonElement;
+    const input = (kind: string) => within(form).getByTestId(`folio-share-input-${kind}`);
+    // Unchanged: nothing to save.
+    expect(save.disabled).toBe(true);
+    fireEvent.change(input("upkeep"), { target: { value: "60" } });
+    expect(within(form).getByTestId("folio-shares-sum").textContent).toBe("Makes 90 of 100");
+    expect(save.disabled).toBe(true);
+    fireEvent.change(input("improvement"), { target: { value: "2.5" } });
+    expect(within(form).getByTestId("folio-shares-sum").textContent).toBe("Each share is a whole number from 0 to 100.");
+    fireEvent.change(input("improvement"), { target: { value: "40" } });
+    fireEvent.change(input("bets"), { target: { value: "0" } });
+    expect(within(form).getByTestId("folio-shares-no-discovery").textContent).toBe("With bets at 0, Folio looks for no new capabilities.");
+    expect(save.disabled).toBe(false);
+    expect(form.textContent).not.toContain("%");
+    fireEvent.click(save);
+    await waitFor(() => expect(sent("/projects/harbor-notes/shares")).toHaveLength(1));
+    expect(sent("/projects/harbor-notes/shares")[0].body).toEqual({ upkeep: 60, improvement: 40, bets: 0 });
+    await waitFor(() => expect(screen.queryByTestId("folio-shares")).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("folio-shares-open").textContent).toContain("60 · 40 · 0"));
+  });
+});
+
+describe("the capability map on the charter's page", () => {
+  async function openMap(): Promise<HTMLElement> {
+    renderView();
+    fireEvent.click(await screen.findByTestId("folio-charter-open"));
+    const page = await screen.findByTestId("folio-charter");
+    const pill = within(page)
+      .getAllByTestId("folio-charter-pill")
+      .find((button) => button.textContent === "Can do")!;
+    fireEvent.click(pill);
+    return within(page).findByTestId("folio-capabilities");
+  }
+
+  it("lists what the project can do by area, the stale entries marked", async () => {
+    map = MAP;
+    const list = await openMap();
+    // The "Can do" pill shows the map alone.
+    expect(screen.getByTestId("folio-charter-lists").querySelectorAll("section")).toHaveLength(0);
+    const areas = within(list).getAllByTestId("folio-capability-area");
+    expect(areas.map((area) => area.dataset.area)).toEqual(["sharing", "boards"]);
+    const rows = within(list).getAllByTestId("folio-capability");
+    expect(rows.map((row) => within(row).getByTestId("folio-capability-job").textContent)).toEqual([
+      "Share a board with a colleague",
+      "Export a board as Markdown",
+      "Open a board offline",
+    ]);
+    expect(within(rows[0]).getByTestId("folio-capability-meta").textContent).toBe("found in 1 of 2 places");
+    expect(rows[1].dataset.state).toBe("stale");
+    expect(within(rows[1]).getByTestId("folio-capability-meta").textContent).toBe("no longer found in the code · worded by you · found in 0 of 1 places");
+    expect(within(list).getByTestId("folio-capabilities-partial").textContent).toBe("The map is not complete yet: 4 of 6 parts sorted.");
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("takes the person's words for an entry, and takes an entry off the map", async () => {
+    map = MAP;
+    const list = await openMap();
+    fireEvent.click(within(list).getAllByTestId("folio-capability")[0]);
+    const detail = await screen.findByTestId("folio-capability-detail");
+    expect(within(detail).getByTestId("folio-capability-evidence").textContent).toContain("server/share.py · /boards/{id}/share");
+    fireEvent.click(within(detail).getByTestId("folio-capability-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-capability-edit-job"), { target: { value: "Share one board with a teammate" } });
+    fireEvent.click(within(detail).getByTestId("folio-capability-save"));
+    await waitFor(() => expect(sent("/capabilities/c1")).toHaveLength(1));
+    expect(sent("/capabilities/c1")[0]).toMatchObject({ method: "PUT", body: { job: "Share one board with a teammate", area: "sharing" } });
+    await waitFor(() => expect(within(detail).getByTestId("folio-capability-detail-job").textContent).toBe("Share one board with a teammate"));
+
+    fireEvent.click(within(detail).getByTestId("folio-capability-remove"));
+    await waitFor(() => expect(calls.filter((c) => c.method === "DELETE" && c.url.endsWith("/capabilities/c1"))).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("folio-capability-detail")).toBeNull());
+    await waitFor(() =>
+      expect(within(screen.getByTestId("folio-capabilities")).getAllByTestId("folio-capability").map((row) => row.dataset.id)).toEqual(["c2", "c3"]),
+    );
+  });
+
+  it("says in words why an edit was refused", async () => {
+    map = MAP;
+    failing = { "/capabilities/c1": [409, "capability_needs_job"] };
+    const list = await openMap();
+    fireEvent.click(within(list).getAllByTestId("folio-capability")[0]);
+    const detail = await screen.findByTestId("folio-capability-detail");
+    fireEvent.click(within(detail).getByTestId("folio-capability-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-capability-edit-area"), { target: { value: "teams" } });
+    fireEvent.click(within(detail).getByTestId("folio-capability-save"));
+    expect((await within(detail).findByTestId("folio-capability-error")).textContent).toBe("Say in one sentence what a user can get done.");
+  });
+});
+
+describe("every locale", () => {
+  it.each(["de", "es", "pt", "zh"] as const)("has words for a bet, the refused and the split in %s", async (lang) => {
+    setUiLanguage(lang);
+    rounds = ROUND([candidateOf("o1", "refused", { reason: { code: "limit", limit: "x", limits: ["x"], why: "", final: true } })]);
+    bets = [STAGED.trial(), betOf("b2", "case", { created_ms: start - MINUTE })];
+    map = MAP;
+    const section = await betsSection();
+    fireEvent.click(within(await screen.findByTestId("folio-group-refused")).getByTestId("folio-view-all"));
+    expect(rowsOf(screen.getByTestId("folio-group-refused"))).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("folio-shares-open"));
+    await screen.findByTestId("folio-shares");
+    expect(rawKeys()).toEqual([]);
+    expect(document.body.textContent).not.toContain("%");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("folio-shares")).toBeNull());
+    fireEvent.click(rowsOf(section)[1]);
+    const detail = await screen.findByTestId("folio-bet");
+    expect(detail.dataset.stage).toBe("trial");
+    await within(detail).findByTestId("folio-bet-nearest-entry");
+    expect(rawKeys()).toEqual([]);
+    expect(document.body.textContent).not.toContain("%");
+  });
+});
