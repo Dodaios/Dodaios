@@ -462,6 +462,54 @@
       "row": {
         "runs": "{span} 次中的 {counted} 次运行",
         "proposals": "{span} 项中的 {counted} 项提议"
+      },
+      "composed": {
+        "mark": "由 {name} 拟定",
+        "name": "{metric}：{about}",
+        "about": {
+          "project": "整个项目",
+          "level": "第 {level} 级的工作",
+          "cell": "第 {level} 级的{kind}，{source}",
+          "folder": "{of} 下的改动"
+        },
+        "text": {
+          "at_least": "{metric}：接下来 {span} 次中至少 {target} 次。",
+          "at_most": "{metric}：接下来 {span} 次中最多 {target} 次。",
+          "median": "{metric}：接下来 {span} 次运行的中位数不超过 {target}。"
+        },
+        "baseline": {
+          "count": "定下目标时：最近 {counted} 次中有 {value} 次。",
+          "median": "定下目标时：最近 {counted} 次运行的中位数是 {value}。"
+        },
+        "progress": {
+          "count": "目前 {counted} 次中有 {value} 次；总共计 {span} 次。",
+          "median": "目前已有 {span} 次中的 {counted} 次运行，中位数是 {value}。",
+          "none": "还没有计入任何一次。"
+        },
+        "result": {
+          "count": "{metric}：{counted} 次中有 {value} 次。",
+          "median": "{counted} 次运行的中位数是 {value}。"
+        },
+        "guards": "在此期间不得变差：{metric}。",
+        "waiting": "等你设定",
+        "why": "{name} 根据自己工作的计数拟定了这个目标，并已对照记录做了检查。只有在你设定之后它才开始。",
+        "seal": "设定这个目标",
+        "seal_title": "从现在起这个目标开始计数。此后它的目标值和护栏都不会再改变。",
+        "discard": "不要这个"
+      },
+      "refused": {
+        "full": "这里已经有两个目标是开放的或在等待。",
+        "subject_unknown": "它的对象不是这个项目知道的。",
+        "metric_unregistered": "它的衡量标准不在登记表中。",
+        "unit": "这个衡量标准计的不是这个对象包含的东西。",
+        "direction": "它的方向与它的衡量标准不符。",
+        "guardrail_unregistered": "它的某条护栏不是同一类的衡量标准。",
+        "window": "它的窗口太短或太长。",
+        "too_few": "结束的还太少，无从起算。",
+        "already_met": "记录已经达到它了。",
+        "out_of_reach": "它离记录所在的位置太远了。",
+        "duplicate": "类似的目标已开放、正在等待，或刚结束不久。",
+        "not_waiting": "它已不在等待。"
       }
     },
     "record": {
@@ -567,6 +615,17 @@
       "collapse_all": "全部折叠",
       "expand_all": "全部展开",
       "viewed": "已查看"
+    },
+    "metric": {
+      "clean_runs": "未经改动就被合并的运行",
+      "corrected_runs": "经你改动后才合并的运行",
+      "median_nudges": "每次运行的督促次数（中位数）",
+      "declined_runs": "被谢绝的运行",
+      "failing_check_runs": "拉取请求上检查失败的运行",
+      "median_settle_hours": "运行结束前的小时数（中位数）",
+      "bad_proposals": "被谢绝或丢弃的提议",
+      "discarded_proposals": "被丢弃的提议",
+      "started_proposals": "已开始的提议"
     }
   }
 }

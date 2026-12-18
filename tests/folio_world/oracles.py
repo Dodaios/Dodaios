@@ -193,7 +193,50 @@ def goal_items(
             (r for r in runs if r.state in LEVEL_COUNTED and _level_of(r, proposals) == wanted),
             key=lambda r: (r.updated_ms, r.id),
         )
+    if goal.kind == "composed":
+        return _composed_items(goal, runs, proposals)
     return sorted((r for r in runs if r.state in RUN_ENDS), key=lambda r: (r.updated_ms, r.id))
+
+
+def _composed_items(
+    goal: Goal, runs: Sequence[Run], proposals: dict[str, Proposal]
+) -> list[Run] | list[Proposal]:
+    """What a composed goal counts, oldest end first, from the doc's grammar: the subject
+    is stored as ``"<subject>:<which>"``; the project (``which`` empty: every run that
+    ended; a level: the runs at that level that count for the level), a cell
+    ``source/kind/level``, a source, or a folder (runs whose change touched a file under
+    it). Of proposals, the decided ones of that subject."""
+    subject, _sep, which = goal.subject.partition(":")
+
+    def about(proposal: Proposal | None) -> bool:
+        if proposal is None:
+            return False
+        if subject == "project":
+            return not which or str(proposal.level) == which
+        if subject == "cell":
+            return f"{proposal.source}/{proposal.kind}/{proposal.level}" == which
+        return subject == "source" and proposal.source == which
+
+    if goal.unit == "proposals":
+        return sorted(
+            (p for p in proposals.values() if p.state in DECIDED and about(p)),
+            key=lambda p: (p.updated_ms, p.id),
+        )
+    ended = LEVEL_COUNTED if subject == "project" and which else RUN_ENDS
+    found: list[Run] = []
+    for run in runs:
+        if run.state not in ended:
+            continue
+        if subject == "folder":
+            files = [str(path).replace("\\", "/") for path in run.data.get("changed") or []]
+            if any(path.startswith(which) for path in files):
+                found.append(run)
+        elif subject == "project" and which:
+            if str(_level_of(run, proposals)) == which:
+                found.append(run)
+        elif about(proposals.get(run.proposal)):
+            found.append(run)
+    return sorted(found, key=lambda r: (r.updated_ms, r.id))
 
 
 def _level_of(run: Run, proposals: dict[str, Proposal]) -> int:
@@ -211,11 +254,25 @@ def metric(name: str, items: Sequence[Any]) -> float:
         return float(sum(1 for p in items if p.run))
     if name == "median_nudges":
         return _median([int(run.data.get("nudges") or 0) for run in items])
+    if name == "corrected_runs":
+        return float(sum(1 for run in items if run.state == "merged" and not clean(run)))
+    if name == "declined_runs":
+        return float(sum(1 for run in items if run.state == "declined"))
+    if name == "failing_check_runs":
+        return float(sum(1 for run in items if int(run.data.get("ci_fixes") or 0) > 0))
+    if name == "median_settle_hours":
+        return _median([max(0, run.updated_ms - run.started_ms) // HOUR_MS for run in items])
+    if name == "discarded_proposals":
+        return float(sum(1 for p in items if p.state == "discarded"))
     raise ValueError(f"no such metric in the doc: {name}")
 
 
+#: "the whole hours from a run's start to its end".
+HOUR_MS: Final[int] = 3_600_000
 #: Which way each metric must go (the doc's "at least" / "at most").
 AT_LEAST: Final[frozenset[str]] = frozenset({"clean_runs", "started_proposals"})
+#: The metrics that are a median of the window; every other metric counts.
+MEDIANS: Final[frozenset[str]] = frozenset({"median_nudges", "median_settle_hours"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,7 +314,7 @@ def predicted(metric_name: str, span: int, value: float, counted: int) -> float 
     follow-up orders, the median so far"."""
     if counted < PREDICT_FROM:
         return None
-    if metric_name == "median_nudges":
+    if metric_name in MEDIANS:
         return value
     exact = span * value / counted
     whole = int(exact)

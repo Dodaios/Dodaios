@@ -87,13 +87,28 @@ def compose_goal(
 ) -> Goal | None:
     """Open a goal composed from the grammar over kernel-registered metrics (#2354).
 
-    ``None`` until ``dodaios/folio/metrics.py`` exists; #2354 opens the goal here with
-    its own validation (a refused goal is ``None`` too).
+    ``subject`` is a cell, ``"source/kind/level"``: the sentence a model would have
+    written, offered the way Folio offers one (``goals.offer``), with Folio's own checks.
+    A refused goal is ``None``, and so is one that waits for the person's seal (mode 1).
     """
     module = _module("metrics")
     if module is None:
         return None
-    raise NotImplementedError("#2354: open a composed goal through the grammar here")
+    from dodaios.folio import goals, record
+    from dodaios.folio import store as folio_store
+
+    registered = module.get(metric)
+    said = goals.Sentence(
+        "cell", subject, metric, registered.way if registered is not None else "", target, span
+    )
+    runs = store.runs(project=project, limit=record.RUNS_READ)
+    proposals = store.proposals(project=project, limit=record.PROPOSALS_READ)
+    held = store.project(project)
+    mode = held.mode if held is not None else 1
+    result = goals.offer(store, project, said, runs, proposals, folio_store.now_ms(), mode=mode)
+    if result["state"] != "open":
+        return None
+    return next(g for g in store.goals(project, states=("open",)) if g.id == result["goal"])
 
 
 def is_composed(goal: Goal) -> bool:
@@ -101,7 +116,22 @@ def is_composed(goal: Goal) -> bool:
     return goal.kind not in ("level", "source", "nudges")
 
 
+def composed_subject(goal: Goal) -> tuple[str, str]:
+    """A composed goal's subject as ``docs/folio.md`` stores it: ``"<subject>:<which>"``."""
+    head, _sep, tail = goal.subject.partition(":")
+    return head, tail
+
+
 def counts_toward(goal: Goal, proposal: Proposal) -> bool:
-    """Does a run of ``proposal`` count toward the composed ``goal``? A cell subject is
-    ``"source/kind/level"``; #2354 widens this to the subjects its grammar has."""
-    return goal.subject == f"{proposal.source}/{proposal.kind}/{proposal.level}"
+    """Does a run of ``proposal`` count toward the composed ``goal``? Read from the stored
+    subject (``cell:source/kind/level``, ``source:<name>``, ``project:`` or
+    ``project:<level>``). A folder subject depends on the files a run changes, which a
+    proposal does not say: never here."""
+    subject, which = composed_subject(goal)
+    if subject == "cell":
+        return which == f"{proposal.source}/{proposal.kind}/{proposal.level}"
+    if subject == "source":
+        return which == proposal.source
+    if subject == "project":
+        return not which or which == str(proposal.level)
+    return False

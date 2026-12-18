@@ -266,3 +266,25 @@ async def charter_discard(request: Request, key: str, body: SeenBody) -> dict[st
         return await charter.change(_folio(request), key, charter.discard, body.seen)
     except BuildError as exc:
         raise _refused(exc) from exc
+
+
+@router.post("/projects/{key}/goals/waiting/{item_id}/seal")
+async def seal_goal(request: Request, key: str, item_id: str) -> dict[str, Any]:
+    """The person's seal on a composed goal that waits: 409 with the refusal's code."""
+    _person(request)
+    try:
+        goal = await _folio(request).seal_goal(key, item_id)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True, "goal": goal}
+
+
+@router.post("/projects/{key}/goals/waiting/{item_id}/discard")
+async def discard_goal(request: Request, key: str, item_id: str) -> dict[str, Any]:
+    """Not this one: a composed goal that waits is dropped. Like discarding a proposal, an
+    agent may do it; only setting a goal needs the person. 409 when none waits."""
+    try:
+        await _folio(request).discard_goal(key, item_id)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+    return {"ok": True}

@@ -26,6 +26,7 @@ GOAL_FIELDS = {
     "kind",
     "subject",
     "metric",
+    "direction",
     "target",
     "span",
     "unit",
