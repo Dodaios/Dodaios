@@ -108,6 +108,8 @@ export function evidenceWords(t: T, entry: BookEntry): string {
   const count = entry.source.count;
   const project = str(entry.facts.project_name);
   if (entry.loop === "memory") {
+    // A how-to the assistant wrote for itself rests on a tool that failed, not on words of the person.
+    if (entry.facts.note === "how_to") return t("learning_book.from.own_note");
     return entry.source.evidence ? fill(t("learning_book.from.quote"), { quote: entry.source.evidence }) : "";
   }
   if (entry.loop === "folio") return project ? fill(t("learning_book.from.project"), { project }) : "";

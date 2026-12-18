@@ -70,7 +70,7 @@ export interface BookEntry {
   expected: ({ kind: string } & Record<string, unknown>) | null;
   /** What was seen so far, in counts; `measured` false means "not measured". */
   observed: { measured: boolean; kind?: string } & Record<string, unknown>;
-  /** When it was learned or went into effect; an entry that ends keeps it. */
+  /** When it was learned or went into effect; an entry that ends keeps it (its row shows `newsMs`). */
   at_ms: number;
   state: EntryState | string;
   /** When an entry that is no longer in effect ended; null in effect, or where the loop keeps no time. */
@@ -235,22 +235,23 @@ export interface BookQuery {
   loop?: string | null;
 }
 
-/** When an entry last changed: when it began, or when it ended if that came later (book.py `news_ms`). */
+/**
+ * When an entry last changed: when it began, or when it ended if that came later
+ * (book.py `news_ms`). It is the time a row shows, and the lists are ordered and
+ * paged by it, so they read newest first by the times they show.
+ */
 export function newsMs(entry: BookEntry): number {
   return Math.max(entry.at_ms, entry.ended_ms ?? 0);
 }
 
-/**
- * New since the person's last look: it began or ended after it. An entry that
- * ends keeps its place in time, so this is what tells the person about it.
- */
+/** New since the person's last look: it began or ended after it. */
 export function isNewSince(entry: BookEntry, lastLook: number | null): boolean {
   return lastLook !== null && newsMs(entry) > lastLook;
 }
 
-/** The backend's order: newest first, then by id (dodaios/learning_book/book.py). */
+/** The backend's order: newest first by the time a row shows, then by id (dodaios/learning_book/book.py). */
 function newestFirst(a: BookEntry, b: BookEntry): number {
-  return b.at_ms - a.at_ms || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return newsMs(b) - newsMs(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 /**
