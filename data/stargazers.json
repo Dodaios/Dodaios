@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 494,
+  "count": 495,
   "forks": 211,
-  "placed": 107,
-  "stated": 128,
-  "generatedAt": "2026-12-18T13:54:01.366Z",
+  "placed": 108,
+  "stated": 129,
+  "generatedAt": "2026-12-18T16:34:06.645Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -28,17 +28,17 @@
       "count": 5
     },
     {
-      "lat": 13.092,
-      "lon": 80.278,
-      "label": "Chennai",
-      "country": "India",
-      "count": 3
-    },
-    {
       "lat": 50.962,
       "lon": 9.678,
       "label": "Germany",
       "country": "Germany",
+      "count": 4
+    },
+    {
+      "lat": 13.092,
+      "lon": 80.278,
+      "label": "Chennai",
+      "country": "India",
       "count": 3
     },
     {
