@@ -9,7 +9,7 @@ const execute = new (Object.getPrototypeOf(async function () {}).constructor)(
 );
 
 const snapshot = {
-  repo: "PersonalJarvis/PersonalJarvis", count: 1, forks: 0, placed: 1, stated: 1,
+  repo: "Dodaios/Dodaios", count: 1, forks: 0, placed: 1, stated: 1,
   generatedAt: "2026-09-01T00:00:00Z", login: "must-not-publish",
   clusters: [{ lat: 52, lon: 13, label: "Berlin", country: "Germany", count: 1,
     profile: "must-not-publish" }],
@@ -34,7 +34,7 @@ async function run({ exists = false, fail = false } = {}) {
     },
   } };
   await execute(() => ({ readFileSync: () => JSON.stringify(snapshot) }), github,
-    { repo: { owner: "PersonalJarvis", repo: "PersonalJarvis" } }, { info() {} });
+    { repo: { owner: "Dodaios", repo: "Dodaios" } }, { info() {} });
   return writes;
 }
 

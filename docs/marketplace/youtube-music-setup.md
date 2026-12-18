@@ -88,7 +88,7 @@ then use the OS media session:
 
 | OS | Out of the box | If not |
 |---|---|---|
-| **Windows** | Yes — reads and steers through WinRT (part of the `[desktop]` extras). | Without the extras, pause/skip still work as blind media keys; "what is playing" says it cannot read. `pip install "personal-jarvis[desktop]"` fixes it. |
+| **Windows** | Yes — reads and steers through WinRT (part of the `[desktop]` extras). | Without the extras, pause/skip still work as blind media keys; "what is playing" says it cannot read. `pip install "dodaios[desktop]"` fixes it. |
 | **Linux** | Needs `playerctl` (`sudo apt install playerctl`). | Without it, the answer names that command; playing and the library actions work regardless. |
 | **macOS** | Needs `nowplaying-cli` (`brew install nowplaying-cli`). Apple ships no public now-playing API. | Without it, control YouTube Music directly; playing and the library actions work regardless. |
 | **Headless / VPS** | No player exists there. | "Play" returns the link so you can open it on a device with YouTube Music. |

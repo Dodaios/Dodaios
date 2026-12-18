@@ -431,7 +431,7 @@ if ($ToastOnDrift -and $fixesApplied -gt 0) {
     try {
         Import-Module BurntToast -ErrorAction Stop
         New-BurntToastNotification `
-            -Text "Personal Jarvis -- config drift repaired", "$fixesApplied repair(s) applied" `
+            -Text "Dodaios -- config drift repaired", "$fixesApplied repair(s) applied" `
             -AppLogo (Join-Path $RepoRoot "dodaios\assets\icon.ico" -ErrorAction SilentlyContinue) `
             -ErrorAction Stop
     } catch {

@@ -34,6 +34,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from dodaios.core.branding import (  # noqa: E402
+    LEGACY_MARKETPLACE_EXTENSION_NAMESPACES,
+    MARKETPLACE_EXTENSION_NAMESPACE,
+)
 from dodaios.marketplace.auth.oauth_dcr import (  # noqa: E402
     DcrConfig,
     HostedMcpDcrHandler,
@@ -114,7 +118,18 @@ def load_dcr_targets(
     if include_drafts and drafts_dir.is_dir():
         for manifest in sorted(drafts_dir.glob("*/plugin.json")):
             raw = json.loads(manifest.read_text(encoding="utf-8"))
-            ext = (raw.get("extensions") or {}).get("io.github.personaljarvis") or {}
+            extensions = raw.get("extensions") or {}
+            ext = next(
+                (
+                    extensions[ns]
+                    for ns in (
+                        MARKETPLACE_EXTENSION_NAMESPACE,
+                        *LEGACY_MARKETPLACE_EXTENSION_NAMESPACES,
+                    )
+                    if isinstance(extensions.get(ns), dict)
+                ),
+                {},
+            )
             auth = ext.get("auth") or {}
             if auth.get("mode") != "hosted_mcp_oauth_dcr":
                 continue

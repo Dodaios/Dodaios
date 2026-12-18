@@ -73,6 +73,58 @@ def test_load_dcr_targets_supports_only_filter(tmp_path: Path) -> None:
     assert [t.plugin_id for t in filtered] == ["alpha"]
 
 
+def test_load_dcr_targets_prefers_dodaios_extension_namespace(tmp_path: Path) -> None:
+    cat = tmp_path / "seed_catalog.json"
+    cat.write_text(json.dumps({"plugins": []}), encoding="utf-8")
+    drafts = tmp_path / "drafts"
+    for name, extensions in (
+        (
+            "modern",
+            {
+                "io.github.dodaios": {
+                    "auth": {
+                        "mode": "hosted_mcp_oauth_dcr",
+                        "discovery_url": "https://modern.example/.well-known/oauth-protected-resource",
+                    }
+                }
+            },
+        ),
+        (
+            "both",
+            {
+                "io.github.personaljarvis": {
+                    "auth": {
+                        "mode": "hosted_mcp_oauth_dcr",
+                        "discovery_url": "https://legacy.example/.well-known/oauth-protected-resource",
+                    }
+                },
+                "io.github.dodaios": {
+                    "auth": {
+                        "mode": "hosted_mcp_oauth_dcr",
+                        "discovery_url": "https://preferred.example/.well-known/oauth-protected-resource",
+                    }
+                },
+            },
+        ),
+    ):
+        plugin_dir = drafts / name
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "plugin.json").write_text(
+            json.dumps({"name": name, "extensions": extensions}),
+            encoding="utf-8",
+        )
+    targets = {
+        t.plugin_id: t.discovery_url
+        for t in canary.load_dcr_targets(
+            catalog_path=cat, drafts_dir=drafts, include_drafts=True
+        )
+    }
+    assert targets == {
+        "modern": "https://modern.example/.well-known/oauth-protected-resource",
+        "both": "https://preferred.example/.well-known/oauth-protected-resource",
+    }
+
+
 @pytest.mark.asyncio
 async def test_run_canary_handles_rfc9728_direct_rfc8414_and_failures() -> None:
     transport = _mock_transport(

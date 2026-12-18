@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Personal Jarvis - POSIX launcher (macOS + Linux). Parity twin of run.bat.
+# Dodaios - POSIX launcher (macOS + Linux). Parity twin of run.bat.
 #
 # Usage: ./run.sh [--debug|--headless|--dev]
 #   --debug     verbose logging, foreground console

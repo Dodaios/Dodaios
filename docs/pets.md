@@ -189,4 +189,4 @@ load from an old `jarvis.toml` and are ignored.
 | `POST /api/pets` | multipart: `sheet` (PNG), `name`, `description`, optional `manifest` (JSON), optional `frame_size` → the new pet |
 | `DELETE /api/pets/{id}` | user-created pets only; deleting the active pet makes the default pet active |
 
-Every route is also a `jarvis api pets <op>` command (CLI-first contract).
+Every route is also a `dodaios api pets <op>` command (CLI-first contract).

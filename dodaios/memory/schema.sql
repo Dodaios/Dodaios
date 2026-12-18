@@ -1,4 +1,4 @@
--- Personal Jarvis — Recall-Memory Schema (SQLite FTS5)
+-- Dodaios — Recall-Memory Schema (SQLite FTS5)
 --
 -- Idempotent: alle CREATEs nutzen "IF NOT EXISTS". Kann bei jedem Start
 -- der App gegen die DB gefahren werden.

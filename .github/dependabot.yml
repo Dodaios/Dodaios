@@ -1,4 +1,4 @@
-# Dependabot configuration for PersonalJarvis/PersonalJarvis.
+# Dependabot configuration for Dodaios/Dodaios.
 #
 # Wave-5 audit Finding 4 (repo hygiene): the main repo had no dependabot
 # configuration, so vulnerable transitive deps in pip and unmaintained
