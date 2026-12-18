@@ -851,7 +851,7 @@ def test_installers_are_built_and_booted_daily_without_signing_or_publishing():
         assert "github.ref_type == 'tag'" in yaml.safe_dump(jobs[name]["env"])
     # The macOS legs boot the frozen app from the DMG on every run.
     runs = "\n".join(step.get("run", "") for step in jobs["macos"]["steps"])
-    assert "check_frozen_browser.py" in runs
+    assert "smoke_desktop_package.sh" in runs
     # A red scheduled build reaches someone.
     script = workflows()["nightly-alert.yml"]["jobs"]["alert"]["steps"][0]["run"]
     assert '$path == ".github/workflows/desktop-installers.yml" and .event == "schedule"' in script

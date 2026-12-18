@@ -604,7 +604,7 @@ A release happens **only** when the maintainer asks for one.
   `pyproject.toml` + `dodaios/__init__.py` + the root package in `uv.lock`, moves the `[Unreleased]` notes (or
   the Conventional Commits since the last tag) into a dated CHANGELOG section
   (`scripts/ci/cut_release.py`), lands the candidate through a CI-checked PR
-  and the merge queue, tags the landed commit, and dispatches full CI with macOS on that
+  and the merge queue, tests the packages, then tags and dispatches full CI with macOS on that
   immutable tag. The tag carries the frontend bundle built from its own
   sources: the `bundle` job (no secrets, read-only token) runs `npm ci && npm
   run build` on the landed commit, and the `tag` job commits that
@@ -628,6 +628,18 @@ A release happens **only** when the maintainer asks for one.
   has the previous version. A later commit with the same version is refused,
   and the run names the version commit, because tagging it would ship changes
   that no CHANGELOG section lists.
+* **Desktop checks before tagging.** The bundle job prunes stale assets, writes
+  the digest manifest, checks licenses and consistency, and exports the staged
+  files. Four read-only runners use the admitted SHA and that same artifact ID.
+  They install the Windows x64 setup, extract the Linux x86_64 AppImage, and
+  mount the arm64 and Intel macOS DMGs. Each boots a fresh profile, checks the
+  fixed Dodaios identity, saves voice activation as off and verifies the explicit
+  setting on disk and through the API after restart without enabling the microphone.
+  The tag job requires all four successes and compares the staged Git tree with
+  the prepared tree. Signing and publication remain separate tag workflows.
+  For transient failures rerun failed jobs on the same revision. If source or
+  tests need changes, fix main and cut a new patch. Never move an existing tag
+  or publish its stranded draft with artifacts from another revision.
 * **Preflight.** Every cut starts with a `preflight` job that changes
   nothing: a `git push --dry-run` with the release bot's token (a bot that
   lost write access fails here, before a version is computed; the first cut
