@@ -10,7 +10,7 @@
  *
  * TWO standards, not one:
  *
- *  - **the app's own** — `jarvis marketplace install <name>` installs into
+ *  - **the app's own** — `dodaios marketplace install <name>` installs into
  *    this app. Available for every listing, because the registry is ours.
  *  - **skills.sh** — `npx skills add <owner>/<repo>` is the open agent-skills
  *    installer (Vercel Labs; see https://skills.sh). It reads a `SKILL.md`
@@ -203,7 +203,7 @@ export function installBlock(
   source: EntrySource = {},
 ): InstallBlock | null {
   if (!NAME_RE.test(name) || name.includes("..")) return null;
-  const cli = `jarvis marketplace install ${name}`;
+  const cli = `dodaios marketplace install ${name}`;
   const commands: InstallCommand[] = [
     {
       id: "jarvis",
@@ -230,7 +230,7 @@ export function installBlock(
 
   return {
     cli,
-    runner: `uvx --from personal-jarvis ${cli}`,
+    runner: `uvx --from dodaios ${cli}`,
     prompt: `Install the "${name}" ${kind} from the community marketplace.`,
     commands,
   };
