@@ -348,6 +348,21 @@ def _rule_entry_matches(entry: Any, tool_name: str, command: str) -> bool:
     )
 
 
+_CLAUDE_PLAN_READ_TOOLS: Final[frozenset[str]] = frozenset(
+    {"Read", "Glob", "Grep", "LS", "Ls", "NotebookRead", "WebSearch", "ToolSearch"}
+)
+
+
+def _mode_blocks_auto_allow(permission_mode: str | None, tool_name: str) -> bool:
+    """True when ``permission_mode`` forbids auto-allowing ``tool_name``."""
+    mode_norm = (permission_mode or "").strip().lower()
+    if mode_norm in {"always_ask", "always-ask"}:
+        return True
+    if mode_norm in {"plan", "read-only", "readonly"}:
+        return tool_name not in _CLAUDE_PLAN_READ_TOOLS
+    return False
+
+
 def claude_rules_cover(
     rules: Iterable[dict[str, Any]],
     tool_name: str,
@@ -363,11 +378,11 @@ def claude_rules_cover(
     itself. Only what the rule clearly covers
     is answered: the whole tool, a shell command prefix, or the edit tools of
     an "accept edits" mode (contained inside ``cwd`` when provided). Anything
-    else asks again (the safe side). Never auto-approves in ``plan``,
-    ``read-only``, or ``always_ask`` modes.
+    else asks again (the safe side). Never auto-approves mutating/shell tools
+    in ``plan`` or ``read-only`` modes, and never auto-approves anything in
+    ``always_ask`` mode.
     """
-    mode_norm = (permission_mode or "").strip().lower()
-    if mode_norm in {"plan", "read-only", "readonly", "always_ask", "always-ask"}:
+    if _mode_blocks_auto_allow(permission_mode, tool_name):
         return False
 
     command = str(tool_input.get("command") or "").strip() if isinstance(tool_input, dict) else ""
