@@ -45,7 +45,6 @@ import logging
 import ntpath
 import os
 import subprocess
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -183,18 +182,10 @@ def _current_user_id() -> str:
 
 
 def _ps_lit(value: object) -> str:
-    """Escape ``value`` for embedding in a SINGLE-quoted PowerShell literal.
+    """Escape ``value`` for embedding in a SINGLE-quoted PowerShell literal."""
+    from dodaios.core.powershell_utils import ps_single_quote
 
-    A single-quoted PowerShell string takes everything literally except the
-    single quote itself, which is escaped by doubling it. Without this, one
-    apostrophe anywhere in the baked-in values ends the literal early and the
-    whole generated script fails to parse — so on a host whose login is
-    ``O'Brien`` (``C:\\Users\\O'Brien\\...``) or whose project folder is
-    ``Ruben's Jarvis``, task registration, task query and shortcut I/O all
-    fail and autostart silently never works. ``_run_powershell_elevated``
-    already escaped its own temp path this way; the script builders did not.
-    """
-    return str(value).replace("'", "''")
+    return ps_single_quote(value)
 
 
 # --------------------------------------------------------------------------- #
@@ -675,75 +666,47 @@ def _run_powershell(script: str) -> subprocess.CompletedProcess[str]:
 def _run_powershell_elevated(script: str) -> bool:
     """Run ``script`` elevated via a one-time UAC prompt. ``True`` on success.
 
-    Writes the privileged script to a temp ``.ps1`` (avoids ``-Command`` quoting
-    hell), elevates it with ``Start-Process -Verb RunAs -Wait``, and forwards the
-    exit code. A declined UAC prompt makes ``Start-Process`` throw → ``False``.
+    Passes the script directly via ``-EncodedCommand`` (UTF-16LE Base64) to the
+    pinned system Windows PowerShell executable, avoiding any world-writable
+    ``%TEMP%`` script staging TOCTOU window and any codepage/quoting issues.
     """
-    fd, path = tempfile.mkstemp(suffix=".ps1")
+    from dodaios.core.powershell_utils import encode_ps_command, system_powershell_exe
+
+    ps_exe = system_powershell_exe() or "powershell.exe"
+    encoded_script = encode_ps_command(script)
+    safe_exe = _ps_lit(ps_exe)
+    launcher = (
+        "$ErrorActionPreference = 'Stop'\n"
+        "try {\n"
+        f"  $p = Start-Process -FilePath '{safe_exe}' -ArgumentList "
+        "@('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden',"
+        f"'-EncodedCommand','{encoded_script}') -Verb RunAs -Wait -PassThru\n"
+        "  if ($null -eq $p -or $null -eq $p.ExitCode) { exit 1 }\n"
+        "  exit $p.ExitCode\n"
+        "} catch { exit 1 }\n"
+    )
     try:
-        # utf-8-SIG, not plain utf-8: Windows PowerShell 5.1 (the `powershell`
-        # this launches) decodes a BOM-less -File script with the system ANSI
-        # codepage. Without the BOM every non-ASCII character baked into the
-        # script — an accented or umlauted login name in the interpreter path,
-        # a project folder with one, the description — is mojibake'd, so the
-        # registered task points at a path that does not exist (AP-7's BOM
-        # class). Every non-English-speaking user has such a path.
-        with os.fdopen(fd, "w", encoding="utf-8-sig") as fh:
-            fh.write(script)
-        # Escape any single-quote in the temp path (e.g. a login like O'Brien →
-        # C:\Users\O'Brien\...\Temp) before baking it into the single-quoted PS arg.
-        safe_path = path.replace("'", "''")
-        # The path is additionally wrapped in LITERAL double quotes inside the
-        # argument element. Start-Process joins -ArgumentList with single spaces
-        # into one raw command line and quotes NOTHING, so on a host whose temp
-        # directory contains a space — an account named "John Doe"
-        # (C:\Users\John Doe\AppData\Local\Temp\...), or a redirected
-        # TEMP=D:\My Temp — the elevated PowerShell received "-File C:\Users\John"
-        # and aborted. The user saw the UAC prompt, approved it, and autostart
-        # still fell back to the throttled .lnk while the log claimed the prompt
-        # had been declined.
-        launcher = (
-            "$ErrorActionPreference = 'Stop'\n"
-            "try {\n"
-            "  $p = Start-Process -FilePath powershell -ArgumentList "
-            "@('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden',"
-            f"'-File','\"{safe_path}\"') -Verb RunAs -Wait -PassThru\n"
-            # `exit $null` exits with code 0 — measured on Windows 11,
-            # 2026-08-10. `Start-Process -Verb RunAs -Wait -PassThru` can hand
-            # back a process object whose ExitCode is $null, because the
-            # elevated child is launched through ShellExecute and is not always
-            # associated with the returned object. This function then reported
-            # SUCCESS for a registration that never happened, and install()
-            # took the success branch: it deleted the .lnk fallback this whole
-            # module is built around and logged "scheduled task registered".
-            # Autostart was dead on both paths with the log claiming otherwise.
-            # Fail safe instead — a false negative only costs a redundant .lnk,
-            # which the next boot reconcile removes once the probe sees the task.
-            "  if ($null -eq $p -or $null -eq $p.ExitCode) { exit 1 }\n"
-            "  exit $p.ExitCode\n"
-            "} catch { exit 1 }\n"
-        )
-        # No check=True (unlike _run_powershell): a declined UAC prompt makes the
-        # outer launcher exit non-zero, which we translate to a clean `False`
-        # (→ .lnk fallback), never an exception.
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", launcher],
+            [
+                ps_exe,
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                encode_ps_command(launcher),
+            ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
-        # INFO so a declined prompt (non-zero) vs success (0) is diagnosable in the log.
         log.info("autostart task registration: powershell returncode=%d", result.returncode)
         return result.returncode == 0
     except Exception as exc:  # noqa: BLE001 — declined UAC / launch failure → fallback
         log.warning("Elevated autostart task registration failed: %s", exc)
         return False
-    finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
 
 
 class WindowsAutostart:

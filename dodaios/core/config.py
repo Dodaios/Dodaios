@@ -260,9 +260,22 @@ _PROVIDER_SECRET_OVERRIDES: ContextVar[Mapping[str, str | None] | None] = Contex
 # Sub-configs (Pydantic models per layer)
 
 
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class ProfileConfig(BaseModel):
     name: str = "default"
     language: str = "auto"
+
+    @field_validator("name")
+    @classmethod
+    def _validate_profile_name(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not _PROFILE_NAME_RE.fullmatch(cleaned):
+            raise ValueError(
+                "Profile name must match ^[A-Za-z0-9_-]{1,64}$ (no path separators or traversal)."
+            )
+        return cleaned
 
 
 class PersonaConfig(BaseModel):
@@ -3300,7 +3313,16 @@ def load_config(config_file: Path | None = None, profile: str | None = None) -> 
     prof_path: Path | None = None
     prof_id: tuple[int, int] | None = None
     if resolved and resolved != "default":
-        prof_path = PROFILES_DIR / f"{resolved}.yaml"
+        resolved_str = str(resolved).strip()
+        if not _PROFILE_NAME_RE.fullmatch(resolved_str):
+            raise ValueError(
+                f"Invalid profile name {resolved_str!r}: must match ^[A-Za-z0-9_-]{{1,64}}$."
+            )
+        base_profiles = PROFILES_DIR.resolve()
+        candidate = (base_profiles / f"{resolved_str}.yaml").resolve()
+        if not candidate.is_relative_to(base_profiles):
+            raise ValueError(f"Profile path escapes profiles directory: {resolved_str!r}")
+        prof_path = candidate
         prof_id = _file_stat_id(prof_path)
         if prof_id is not None:
             data = _deep_merge(data, _load_yaml(prof_path))

@@ -11,6 +11,7 @@ person's locks stay the person's. Without the mark nothing changes.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
@@ -35,9 +36,17 @@ def for_assistant() -> bool:
 
 
 def route_path(path: str) -> str:
-    """The path the server routes ``path`` to: no query, decoded, single slashes, no end slash."""
+    """The normalized path the server routes ``path`` to."""
     found = urlsplit(path).path if "://" in path else path.split("?", 1)[0].split("#", 1)[0]
-    plain = _SLASHES.sub("/", "/" + unquote(found).lstrip("/"))
+    decoded = found
+    for _ in range(3):
+        next_decoded = unquote(decoded)
+        if next_decoded == decoded:
+            break
+        decoded = next_decoded
+    decoded = decoded.replace("\\", "/")
+    normalized = posixpath.normpath("/" + decoded.lstrip("/"))
+    plain = _SLASHES.sub("/", normalized)
     return plain.rstrip("/") or "/"
 
 
@@ -45,6 +54,8 @@ def kept_from_assistant(path: str) -> bool:
     """Whether the assistant is the caller and the app keeps ``path`` from it."""
     if not for_assistant():
         return False
+    if "://" in path or "\\" in path or "\r" in path or "\n" in path:
+        return True
     from dodaios.app_actions.catalog import is_excluded
 
     return is_excluded(route_path(path))

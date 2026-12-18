@@ -291,6 +291,7 @@ def _safe_relative_path(root: Path, rel: str) -> Path | None:
     cleaned = rel.strip().replace("\\", "/")
     if not cleaned or cleaned.startswith("/") or os.path.isabs(cleaned):
         return None
+    resolved_root = root
     try:
         resolved_root = root.resolve()
         candidate = (resolved_root / cleaned).resolve()
@@ -299,6 +300,14 @@ def _safe_relative_path(root: Path, rel: str) -> Path | None:
         log.debug("project_scripts: rejected path %r outside %s", rel, resolved_root)
         return None
     return candidate
+
+
+_SCRUB_ENV_EXACT = frozenset({"JARVIS_CONTROL_API_KEY", "DODAIOS_AUDIO_TOKEN"})
+
+
+def _scrubbed_script_env() -> dict[str, str]:
+    """Strip internal Dodaios control keys from repo-configured shell scripts."""
+    return {k: v for k, v in os.environ.items() if k not in _SCRUB_ENV_EXACT}
 
 
 def _run_shell_command(
@@ -312,6 +321,7 @@ def _run_shell_command(
         proc = subprocess.run(  # noqa: S602 — user/repo configured shell command
             command,
             cwd=str(cwd),
+            env=_scrubbed_script_env(),
             shell=True,
             capture_output=True,
             text=True,

@@ -1079,7 +1079,13 @@ async def _drive_cli(
                 return
             if tool_name != "ExitPlanMode" and (
                 claude_bypass_chosen(runner, session)
-                or claude_rules_cover(always_rules, tool_name, tool_input)
+                or claude_rules_cover(
+                    always_rules,
+                    tool_name,
+                    tool_input,
+                    permission_mode=getattr(session, "permission_mode", ""),
+                    cwd=getattr(session, "cwd", None),
+                )
                 or await dodaios_read_free(session, tool_name, tool_input)
             ):
                 # The person picked "Bypass permissions" (the CLI still asks

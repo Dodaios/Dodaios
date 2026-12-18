@@ -664,12 +664,18 @@ _DOCUMENT_SUFFIXES = frozenset((
 def is_program_like(path: Path) -> bool:
     """True when opening *path* with the default handler could run code.
 
-    Covers a denylist of program, script, installer and macro-document types,
-    every suffix in ``PATHEXT`` on Windows, and on macOS/Linux a regular file
-    with an executable bit and no document-like suffix. A ``.app`` bundle
-    (a directory) counts; other folders do not.
+    Covers a denylist of program, script, installer, bundle, and macro-document
+    types, UNC network paths, every suffix in ``PATHEXT`` on Windows, and on
+    macOS/Linux a regular file with an executable bit and no document-like
+    suffix. Bundle directories (``.app``, ``.workflow``, ``.scptd``, ``.action``,
+    ``.pkg``) are rejected before the plain-directory check.
     """
+    raw = str(path)
+    if raw.startswith(("\\\\", "//")):
+        return True
     suffix = path.suffix.lower()
+    if suffix in _REFUSED_CHAT_SUFFIXES or suffix in {".app", ".pkg"}:
+        return True
     try:
         is_file = path.is_file()
         is_dir = path.is_dir()
@@ -677,9 +683,7 @@ def is_program_like(path: Path) -> bool:
         log.warning("is_program_like: cannot inspect %s (%s); treating it as a program", path, exc)
         return True  # Unreadable target: fail closed.
     if is_dir:
-        return suffix == ".app"
-    if suffix in _REFUSED_CHAT_SUFFIXES:
-        return True
+        return False
     if os.name == "nt":
         pathext = {e.strip().lower() for e in os.environ.get("PATHEXT", "").split(";") if e.strip()}
         return bool(suffix) and suffix in pathext

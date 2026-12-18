@@ -202,10 +202,12 @@ BODY_KEYS: Final[tuple[str, ...]] = (
 
 
 def bare_tool(name: str) -> str:
-    """``mcp__dodaios__gmail`` -> ``gmail``; an MCP prefix never hides a tool."""
-    text = name or ""
+    """``mcp__dodaios__gmail`` or ``gmail/send_mail`` -> bare tool name."""
+    text = (name or "").strip()
     if text.startswith("mcp__"):
-        return text.split("__", 2)[-1]
+        text = text.split("__", 2)[-1]
+    if "/" in text:
+        text = text.rsplit("/", 1)[-1]
     return text
 
 

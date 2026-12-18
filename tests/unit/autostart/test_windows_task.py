@@ -518,32 +518,26 @@ def test_install_interactive_reregisters_a_disabled_task() -> None:
 
 
 def test_elevated_launcher_quotes_a_temp_path_with_spaces(monkeypatch) -> None:
-    """Start-Process joins -ArgumentList with spaces and quotes nothing.
-
-    On an account named "John Doe" the elevated PowerShell received
-    ``-File C:\\Users\\John`` and aborted, so the user approved a UAC prompt and
-    autostart still fell back to the throttled .lnk — logged as "UAC declined".
-    """
-    import os
+    """Elevated PowerShell passes the payload via -EncodedCommand (no temp .ps1 TOCTOU
+    and immune to spaces in %TEMP% paths like ``C:\\Users\\John Doe``)."""
+    import base64
     import subprocess
 
     from dodaios.autostart import windows as win_mod
 
-    spaced = r"C:\Users\John Doe\AppData\Local\Temp\tmp_autostart.ps1"
-    fd = os.open(os.devnull, os.O_WRONLY)
-    monkeypatch.setattr(win_mod.tempfile, "mkstemp", lambda suffix="": (fd, spaced))
-    monkeypatch.setattr(win_mod.os, "unlink", lambda _path: None)
-
-    seen: list[str] = []
+    seen: list[list[str]] = []
 
     def _fake_run(argv, **_kwargs):
-        seen.append(argv[-1])
+        seen.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(win_mod.subprocess, "run", _fake_run)
 
     assert win_mod._run_powershell_elevated("exit 0") is True
-    assert f"'-File','\"{spaced}\"'" in seen[0]
+    assert "-EncodedCommand" in seen[0]
+    launcher = base64.b64decode(seen[0][-1]).decode("utf-16-le")
+    assert "-EncodedCommand" in launcher
+    assert "'-File'" not in launcher
 
 
 def test_elevated_launcher_fails_safe_on_a_null_exit_code(monkeypatch) -> None:
@@ -554,25 +548,21 @@ def test_elevated_launcher_fails_safe_on_a_null_exit_code(monkeypatch) -> None:
     success: install() then deleted the .lnk fallback and logged "scheduled
     task registered", leaving autostart dead on both paths.
     """
-    import os
+    import base64
     import subprocess
 
     from dodaios.autostart import windows as win_mod
 
-    fd = os.open(os.devnull, os.O_WRONLY)
-    monkeypatch.setattr(win_mod.tempfile, "mkstemp", lambda suffix="": (fd, "x.ps1"))
-    monkeypatch.setattr(win_mod.os, "unlink", lambda _path: None)
-
-    seen: list[str] = []
+    seen: list[list[str]] = []
 
     def _fake_run(argv, **_kwargs):
-        seen.append(argv[-1])
+        seen.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(win_mod.subprocess, "run", _fake_run)
     win_mod._run_powershell_elevated("exit 0")
 
-    launcher = seen[0]
+    launcher = base64.b64decode(seen[0][-1]).decode("utf-16-le")
     assert "if ($null -eq $p -or $null -eq $p.ExitCode) { exit 1 }" in launcher
     # The guard must come BEFORE the forwarding exit, or it changes nothing.
     assert launcher.index("$null -eq $p.ExitCode") < launcher.index("exit $p.ExitCode")

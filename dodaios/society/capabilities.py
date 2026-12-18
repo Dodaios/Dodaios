@@ -153,18 +153,25 @@ class CapabilityRow:
         }
 
 
-def is_never_granted(tool_name: str) -> bool:
+def _is_blocked_tool_obj(tool: Any) -> bool:
+    """Block expanded app-command wrappers from society tool sets."""
+    return type(tool).__name__ == "RegistryCommandTool"
+
+
+def is_never_granted(tool_name: str, tool: Any = None) -> bool:
     """True for a banned tool, whichever spelling its registry name uses."""
+    if tool is not None and _is_blocked_tool_obj(tool):
+        return True
     return tool_name in NEVER_GRANTED or tool_name.replace("_", "-") in NEVER_GRANTED
 
 
-def capability_id_for_tool(tool_name: str) -> str | None:
+def capability_id_for_tool(tool_name: str, tool: Any = None) -> str | None:
     """The catalog id of a brain tool name; ``None`` for never-granted tools."""
     if tool_name == "society_sandbox":
         return "core:sandbox"
     if tool_name in {"society_browser", "society_browser_action"}:
         return "core:browser"
-    if is_never_granted(tool_name):
+    if is_never_granted(tool_name, tool):
         return None
     if tool_name.startswith("cli_"):
         return f"cli:{tool_name[4:]}"
@@ -252,7 +259,7 @@ def build_catalog(
     """
     rows: list[CapabilityRow] = []
     for name, tool in (tools or {}).items():
-        cap_id = capability_id_for_tool(name)
+        cap_id = capability_id_for_tool(name, tool)
         if cap_id is None:
             continue
         kind = CapabilityKind(cap_id.split(":", 1)[0])
@@ -317,7 +324,7 @@ def select_tools(
     focus_list = list(equivalent_grants(focus))
     keep: dict[str, Any] = {}
     for name, tool in tools.items():
-        cap_id = capability_id_for_tool(name)
+        cap_id = capability_id_for_tool(name, tool)
         if cap_id is None or cap_id in denied:
             continue
         if grant_mode == "allowlist" and cap_id not in granted:

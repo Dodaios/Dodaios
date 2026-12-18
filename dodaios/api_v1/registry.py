@@ -17,7 +17,6 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Literal, cast
 
 from fastapi import FastAPI
@@ -143,17 +142,77 @@ def _require_str(params: dict[str, Any], key: str) -> str:
     return value.strip()
 
 
+_STRIPPED_INTERNAL_HEADERS: frozenset[str] = frozenset(
+    {
+        "host",
+        "origin",
+        "cookie",
+        "via",
+        "forwarded",
+        "x-jarvis-chat-session",
+    }
+)
+_STRIPPED_HEADER_PREFIXES: tuple[str, ...] = ("sec-fetch-", "x-forwarded-")
+
+
 def _format_path(path: str, path_params: dict[str, Any] | None = None) -> str:
     if not path_params:
         return path
+
+    from urllib.parse import quote
 
     def _replace(match: re.Match[str]) -> str:
         key = match.group(1)
         if key not in path_params:
             return match.group(0)
-        return str(path_params[key])
+        raw_val = str(path_params[key])
+        if any(tok in raw_val for tok in ("/", "\\", "..", "?", "#", "%", "\r", "\n", "\x00")):
+            raise ActionError(
+                "invalid_param",
+                f"Path parameter '{key}' contains forbidden traversal or delimiter characters.",
+                status_code=400,
+            )
+        return quote(raw_val, safe="")
 
     return _PATH_PARAM_RE.sub(_replace, path)
+
+
+def _normalize_internal_path(path: str) -> str:
+    import posixpath
+    from urllib.parse import unquote
+
+    stripped = path.strip()
+    if (
+        not stripped
+        or "://" in stripped
+        or "\\" in stripped
+        or any(c in stripped for c in ("\r", "\n", "\x00", "#"))
+    ):
+        raise ActionError("invalid_path", "Invalid request path.", status_code=400)
+    raw_path, sep, query = stripped.partition("?")
+    decoded = raw_path
+    for _ in range(3):
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    if ".." in decoded.split("/") or "\\" in decoded:
+        raise ActionError("invalid_path", "Path traversal is not permitted.", status_code=400)
+    if not raw_path.startswith("/"):
+        raw_path = "/" + raw_path
+    normalized = posixpath.normpath(raw_path)
+    if raw_path.endswith("/") and not normalized.endswith("/"):
+        normalized += "/"
+    low = normalized.lower()
+    if low in ("/api/v1/invoke", "/api/v1/batch") or low.startswith(
+        ("/api/v1/invoke/", "/api/v1/batch/")
+    ):
+        raise ActionError(
+            "forbidden_target",
+            "Recursive invocation of /api/v1/invoke or /api/v1/batch is not allowed.",
+            status_code=403,
+        )
+    return f"{normalized}?{query}" if sep else normalized
 
 
 async def dispatch_asgi_request(
@@ -187,15 +246,18 @@ async def dispatch_asgi_request(
             status_code=400,
         )
 
-    resolved_path = _format_path(path.strip(), path_params)
-    if not resolved_path.startswith("/"):
-        resolved_path = "/" + resolved_path
+    resolved_path = _normalize_internal_path(_format_path(path.strip(), path_params))
 
     import httpx
 
-    req_headers: dict[str, str] = {"host": "127.0.0.1"}
+    req_headers: dict[str, str] = {"host": "127.0.0.1", "via": "1.1 dodaios-api-v1"}
     if headers:
-        req_headers.update({str(k): str(v) for k, v in headers.items()})
+        for raw_k, raw_v in headers.items():
+            key_s = str(raw_k).strip()
+            low_k = key_s.lower()
+            if low_k in _STRIPPED_INTERNAL_HEADERS or low_k.startswith(_STRIPPED_HEADER_PREFIXES):
+                continue
+            req_headers[key_s] = str(raw_v)
 
     # Filter None query parameters so optional fields stay clean.
     clean_query = {k: v for k, v in (query or {}).items() if v is not None}
@@ -204,7 +266,7 @@ async def dispatch_asgi_request(
     async with httpx.AsyncClient(
         transport=transport,
         base_url="http://127.0.0.1",
-        follow_redirects=True,
+        follow_redirects=False,
     ) as client:
         req_kwargs: dict[str, Any] = {
             "params": clean_query or None,
@@ -835,6 +897,13 @@ class DodaiosActionRegistry:
         async def _system_config_patch(params: dict[str, Any], app: FastAPI | None) -> Any:
             table = _require_str(params, "table")
             key = _require_str(params, "key")
+            if params.get("path"):
+                raise ActionError(
+                    "forbidden_param",
+                    "Overriding the target config file path via system.config_patch "
+                    "is not allowed.",
+                    status_code=403,
+                )
             if "value" not in params:
                 raise ActionError("missing_param", "Parameter 'value' is required.")
             value = params["value"]
@@ -843,10 +912,19 @@ class DodaiosActionRegistry:
                     "invalid_param",
                     "Parameter 'value' must be a str, bool, int, float, or list[str].",
                 )
-            from dodaios.core.config import DEFAULT_CONFIG_FILE, clear_config_cache
+            dotted = f"{table}.{key}"
+            from dodaios.core.config import clear_config_cache, resolve_config_path
             from dodaios.core.config_writer import patch_table
+            from dodaios.core.self_mod.forbidden import is_forbidden
+            from dodaios.core.self_mod.provider_lock import is_provider_lock_path
 
-            config_path = Path(params["path"]) if params.get("path") else DEFAULT_CONFIG_FILE
+            if is_forbidden(dotted) or is_provider_lock_path(dotted):
+                raise ActionError(
+                    "forbidden_config_path",
+                    f"Config path '{dotted}' is protected and cannot be modified via API v1.",
+                    status_code=403,
+                )
+            config_path = resolve_config_path()
             await asyncio.to_thread(patch_table, config_path, table, key, value)
             clear_config_cache()
             return {
@@ -1510,10 +1588,12 @@ class DodaiosActionRegistry:
                     path_params={"provider_id": provider_id},
                     body={"model": model.strip()},
                 )
-            from dodaios.core.config_writer import set_brain_primary
-
-            await asyncio.to_thread(set_brain_primary, provider_id)
-            return {"switched": True, "provider_id": provider_id}
+            return await _asgi_body(
+                app,
+                "POST",
+                "/api/brain/switch",
+                body={"provider": provider_id},
+            )
 
         self.register(
             ActionSpec(
@@ -1636,7 +1716,10 @@ class DodaiosActionRegistry:
             from dodaios.core.events import AnnouncementRequested
 
             bus = _resolve_bus(app)
-            validated = cast(Literal["preamble", "completion", "subagent", "info", "progress"], kind)
+            validated = cast(
+                Literal["preamble", "completion", "subagent", "info", "progress"],
+                kind,
+            )
             await bus.publish(AnnouncementRequested(text=text, kind=validated))
             return {"sent": True, "text": text, "kind": kind}
 

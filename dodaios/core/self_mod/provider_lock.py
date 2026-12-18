@@ -34,6 +34,12 @@ PROVIDER_LOCK_PATHS: tuple[str, ...] = (
     "brain.routing_provider",
     "brain.router.provider",
     "brain.router.fallback_provider",
+    "brain.*.provider",
+    "brain.*.fallback_provider*",
+    "ack_brain.*provider*",
+    "board.bio.override_provider",
+    "dictation.polish_provider",
+    "memory.learning.provider",
 )
 
 

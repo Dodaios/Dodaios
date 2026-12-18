@@ -128,6 +128,23 @@ def _broker(family: str | None):
     return broker
 
 
+def _trusted_broker_family(plugin_id: str, client_id: str) -> str | None:
+    """Return the broker family only when ``plugin_id`` is a trusted seed/legacy plugin."""
+    from dodaios.marketplace.catalog_data import load_catalog
+    from dodaios.marketplace.connect_helpers import _OAUTH_CLIENT_FAMILY, oauth_client_family
+    from dodaios.marketplace.publisher_clients import broker_family_for_client
+
+    candidate = broker_family_for_client(client_id)
+    if not candidate:
+        return None
+    if oauth_client_family(plugin_id) == candidate:
+        return candidate
+    spec = load_catalog().by_id(plugin_id)
+    if spec is None and _OAUTH_CLIENT_FAMILY.get(plugin_id) == candidate:
+        return candidate
+    return None
+
+
 @dataclass(frozen=True)
 class _GrantFields:
     access: str | None
@@ -425,9 +442,7 @@ class PkceLoopbackHandler:
             # can likewise only be refreshed through that broker.
             broker_family = current.extra.get("token_broker")
             if not broker_family and not client_secret:
-                from dodaios.marketplace.publisher_clients import broker_family_for_client
-
-                broker_family = broker_family_for_client(client_id)
+                broker_family = _trusted_broker_family(self.plugin_id, client_id)
         else:
             client_id = self._config.client_id
             client_secret = self._config.client_secret
