@@ -58,6 +58,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from dodaios.dictation import idle_release
 from dodaios.dictation.idle_release import DEFAULT_IDLE_MINUTES, IdleRelease
 
 log = logging.getLogger(__name__)
@@ -304,7 +305,9 @@ def _spawn_worker_model(model_name: str, *, compute: str | None = None) -> _Work
             if isinstance(message, dict)
             else result.get("exc") or "worker exited during startup"
         )
-        log.info("Dictation preview worker reported no engine (%s).", detail)
+        # The worker's own log goes nowhere; this line is the only trace of why
+        # the dictations that follow have no recognizer.
+        log.warning("Dictation worker for %s has no engine (%s).", model_name, detail)
         _WorkerModel(proc, "", "").close()
         reader.join(timeout=3.0)
         return None
@@ -371,11 +374,16 @@ class LocalPreviewTranscriber:
         self._load_task: asyncio.Task | None = None
         self._cleanup_task: asyncio.Task | None = None
         self._load_timings: dict[str, float] = {}
+        #: Why the last build ended without an engine; the worker reports it.
+        self.load_error = ""
         #: Releases the worker after a stretch without a dictation. Only the
         #: out-of-process engine is watched: killing its process is what gives
         #: the memory back, and an in-process model has nothing to kill.
         self._idle = IdleRelease(
-            _idle_release_s, self._release_idle_engine, name="dictation-preview-idle"
+            _idle_release_s,
+            self._release_idle_engine,
+            name="dictation-preview-idle",
+            keep=lambda: idle_release.memory_is_ample(),
         )
         #: True from an idle release until the engine is asked for again.
         self._released_idle = False
@@ -517,6 +525,7 @@ class LocalPreviewTranscriber:
             else:
                 self._load_failed = True
                 self._unavailable = True
+                self.load_error = f"{type(last_error).__name__}: {last_error}"[:300]
                 log.info(
                     "Local dictation preview unavailable (%s: %s) — the transcript "
                     "is unaffected; the live line falls back to the provider.",
