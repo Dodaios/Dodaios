@@ -1,4 +1,4 @@
-# Personal Jarvis — verifying one-liner for Windows (Wave 3 supply-chain).
+# Dodaios — verifying one-liner for Windows (Wave 3 supply-chain).
 #
 # Usage:
 #   irm https://github.com/Dodaios/Dodaios/releases/download/<TAG>/install-verify.ps1 | iex
@@ -18,7 +18,8 @@
 #                               install.ps1.cosign.sig (Wave 2 addition).
 #
 #   Axis C (build-env, SLSA L3 + in-toto layout): slsa-verifier checks the
-#                               SLSA L3 provenance (personal-jarvis.intoto.jsonl)
+#                               SLSA L3 provenance (dodaios.intoto.jsonl,
+#                               or personal-jarvis.intoto.jsonl on older tags)
 #                               for the installer artifact AND the verifier
 #                               cross-checks the in-toto layout's pinned
 #                               functionary identity-regexp against the
@@ -167,7 +168,8 @@ $EXPECTED_INTOTO_IDENTITY_REGEXP = "^https://github\.com/$ExpectedRepoRegex/\.gi
 
 # Filename of the SLSA L3 provenance attestation. The release uploads
 # this file under exactly this name; SA-2 owns the workflow contract.
-$SLSA_PROVENANCE_FILENAME = 'personal-jarvis.intoto.jsonl'
+$SLSA_PROVENANCE_FILENAME        = 'dodaios.intoto.jsonl'
+$LEGACY_SLSA_PROVENANCE_FILENAME = 'personal-jarvis.intoto.jsonl'
 
 # Filename of the content-anchor layout assertion uploaded to the release.
 # Wave-5 audit Finding 3 renamed this from `layout.template.json` to
@@ -598,17 +600,26 @@ try {
     # But the SLSA provenance records the ENTIRE build environment - sources,
     # inputs, build commands, runner image. Changed inputs => changed digests
     # => slsa-verifier rejects.
-    $SlsaProvenancePath = Join-Path $Staging $SLSA_PROVENANCE_FILENAME
-    $ProvenanceUrl      = "$RelBase/$SLSA_PROVENANCE_FILENAME"
+    $ResolvedProvenanceName = $SLSA_PROVENANCE_FILENAME
+    $SlsaProvenancePath     = Join-Path $Staging $ResolvedProvenanceName
+    $ProvenanceUrl          = "$RelBase/$ResolvedProvenanceName"
 
     try {
         Invoke-WebRequest -Uri $ProvenanceUrl -OutFile $SlsaProvenancePath -UseBasicParsing | Out-Null
     } catch {
-        Write-VerifyErr "  failed to fetch SLSA provenance from $ProvenanceUrl"
-        Write-VerifyErr "  is the tag '$Tag' actually a Wave-3 release with SLSA L3 provenance?"
-        exit 1
+        Remove-Item -LiteralPath $SlsaProvenancePath -Force -ErrorAction SilentlyContinue
+        $ResolvedProvenanceName = $LEGACY_SLSA_PROVENANCE_FILENAME
+        $SlsaProvenancePath     = Join-Path $Staging $ResolvedProvenanceName
+        $ProvenanceUrl          = "$RelBase/$ResolvedProvenanceName"
+        try {
+            Invoke-WebRequest -Uri $ProvenanceUrl -OutFile $SlsaProvenancePath -UseBasicParsing | Out-Null
+        } catch {
+            Write-VerifyErr "  failed to fetch SLSA provenance from $RelBase/$SLSA_PROVENANCE_FILENAME or $ProvenanceUrl"
+            Write-VerifyErr "  is the tag '$Tag' actually a Wave-3 release with SLSA L3 provenance?"
+            exit 1
+        }
     }
-    Write-VerifyOk "      SLSA provenance downloaded ($SLSA_PROVENANCE_FILENAME)"
+    Write-VerifyOk "      SLSA provenance downloaded ($ResolvedProvenanceName)"
     # AXIS-C INVOCATION (part 1): slsa-verifier verify-artifact pins:
     #   --source-uri:  the repo whose build emitted the provenance (must
     #                  match EXPECTED_REPO)
