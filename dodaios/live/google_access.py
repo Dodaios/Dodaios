@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 
 from dodaios.core.google_access import (
     PROVIDER,
@@ -28,10 +27,8 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 _MODELS_TIMEOUT_S = 20.0
-_MODELS_TTL_S = 600.0
 #: ``Gemini 4 Neon (High)``: the model's name, then how hard it thinks.
 _EFFORT = re.compile(r"(.*\S)\s*\((minimal|low|medium|high|xhigh|max)\)", re.I)
-_models: tuple[float, tuple[dict[str, str], ...]] | None = None
 
 
 def parse_models(text: str) -> tuple[dict[str, str], ...]:
@@ -56,13 +53,10 @@ def parse_models(text: str) -> tuple[dict[str, str], ...]:
 async def client_models() -> tuple[dict[str, str], ...]:
     """The thinking models the signed-in account may use; ``()`` when unknown.
 
-    Asked from the official client itself, so the list is the account's own
-    and follows Google's releases. Kept for ten minutes: the client needs a
-    few seconds and a network round trip to answer.
+    Only the settings picker asks. Its listing contains no account identifier,
+    so a process-wide cache could give a new login the previous account's models.
+    A call never waits for this command or chooses from its results.
     """
-    global _models
-    if _models is not None and time.monotonic() - _models[0] < _MODELS_TTL_S:
-        return _models[1]
     executable = client_path()
     if not executable:
         return ()
@@ -88,10 +82,10 @@ async def client_models() -> tuple[dict[str, str], ...]:
         await process.wait()
         log.info("Google client did not list its models within %.0f s", _MODELS_TIMEOUT_S)
         return ()
-    models = parse_models(output.decode("utf-8", "replace"))
-    if models:
-        _models = (time.monotonic(), models)
-    return models
+    if process.returncode != 0:
+        log.info("Google client model listing failed (exit %s)", process.returncode)
+        return ()
+    return parse_models(output.decode("utf-8", "replace"))
 
 
 async def check_subscription() -> str:

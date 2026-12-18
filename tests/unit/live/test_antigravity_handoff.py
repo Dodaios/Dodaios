@@ -7,7 +7,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from dodaios.core.google_access import CallOptions, clean_call_options
+from dodaios.core.google_access import ACCOUNT_DEFAULT, CallOptions, clean_call_options
 from dodaios.live import antigravity_handoff as handoff
 from dodaios.live import client_record
 from dodaios.live.antigravity_handoff import run_voice_client
@@ -86,12 +86,13 @@ async def start(fake, statuses, **options):
     return task
 
 
-def publish(fake, tier, remaining=1):
+def publish(fake, tier, remaining=1, model=""):
     path = Path(fake.spawns[0]["cwd"]).parent / "account.json"
     path.write_text(
         json.dumps(
             {
                 "plan_tier": tier,
+                "model": {"display_name": model},
                 "agent_state": "idle",
                 "quota": {"gemini-5h": {"remaining_fraction": remaining}},
             }
@@ -302,6 +303,35 @@ async def test_the_persons_choices_start_the_client():
     # Nor had the client reached its prompt: whatever it showed instead, a
     # typed command would have been an answer to it.
     assert fake.typed == []
+
+
+async def test_account_default_follows_the_signed_in_client_at_each_launch():
+    from dodaios.speech.google_call_standby import ReadyClient, Terms
+
+    options = clean_call_options(thinking_model=ACCOUNT_DEFAULT)
+    terms = Terms("en", "chosen", options)
+
+    async def launch(reported: str) -> None:
+        fake = FakePtyManager()
+        client = handoff.VoiceClient("agy", manager=fake, call=options)
+        starting = asyncio.create_task(client.start())
+        await wait_for(lambda: fake.spawns or starting.done())
+        publish(fake, "Google AI Pro", model=reported)
+        try:
+            assert await starting == "eligible"
+            assert "--model" not in fake.spawns[0]["argv"]
+            assert (await settings_of(fake))["useG1Credits"] is False
+            assert client.model == reported
+            ready = ReadyClient(terms)
+            ready.client = client
+            assert ready.fits(terms)
+            assert not ready.fits(Terms("en", "chosen", CallOptions()))
+            assert not ready.fits(Terms("en", "chosen", CallOptions(thinking_model="fixed")))
+        finally:
+            await client.close()
+
+    await launch("Gemini 4 Hydrogen")
+    await launch("Gemini 4 Neon")
 
 
 async def test_without_a_choice_the_call_uses_the_quick_model_and_googles_voice():

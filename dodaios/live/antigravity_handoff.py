@@ -955,9 +955,10 @@ class VoiceClient:
             self.executable, "--settings",
             str(_settings(root, self.harness, self.call, self.volume)), "--sandbox",
         )
-        if self.call is not None and not self.check_only:
-            # An id the account does not list leaves the client on its own default.
-            argv += ("--model", self.call.model)
+        # No override lets this same signed-in process choose its account default.
+        # Neither a cached listing nor a model from another account decides a call.
+        if self.call is not None and not self.check_only and (model := self.call.model):
+            argv += ("--model", model)
         self.tid = await _spawn(self.manager, argv, workspace, self.screen, self.audio)
         account = await _await_entitlement(self.manager, self.tid, self.screen, status)
         self._at_prompt = account == "eligible"

@@ -302,7 +302,7 @@ def test_get_realtime_options_returns_curated_models_and_voices(monkeypatch):
     assert {"Puck", "Charon", "Kore"} <= voice_ids
     assert len(voice_ids) == 30
     model_ids = [m["id"] for m in body["models"]]
-    assert model_ids[0] == "gemini-live-2.5-flash-native-audio"  # the hardcoded default leads
+    assert model_ids[0] == "gemini-3.8-live"  # the hardcoded default leads
     assert body["current_model"] == ""
     assert body["current_voice"] == ""
 
@@ -332,7 +332,7 @@ def test_get_realtime_options_vertex_live_shares_the_gemini_voice_roster(monkeyp
     gemini = client.get("/api/providers/gemini-live/realtime-options").json()
     vertex = client.get("/api/providers/vertex-live/realtime-options").json()
     assert {v["id"] for v in vertex["voices"]} == {v["id"] for v in gemini["voices"]}
-    assert vertex["models"][0]["id"] == "gemini-live-2.5-flash-native-audio"
+    assert vertex["models"][0]["id"] == "gemini-3.8-live"
     assert vertex["preview_available"] is True
 
 
@@ -414,15 +414,15 @@ def test_put_realtime_options_persists_model_and_voice(monkeypatch):
     client = TestClient(app)
     resp = client.put(
         "/api/providers/vertex-live/realtime-options",
-        json={"model": "gemini-live-2.5-flash-native-audio", "voice": "Charon"},
+        json={"model": "gemini-3.8-live", "voice": "Charon"},
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["model"] == "gemini-live-2.5-flash-native-audio"
+    assert body["model"] == "gemini-3.8-live"
     assert body["voice"] == "Charon"
-    assert ("vertex-live", "gemini-live-2.5-flash-native-audio", "Charon") in writes
+    assert ("vertex-live", "gemini-3.8-live", "Charon") in writes
     pc = app.state.config.brain.providers["vertex-live"]
-    assert pc.model == "gemini-live-2.5-flash-native-audio"
+    assert pc.model == "gemini-3.8-live"
     assert pc.voice == "Charon"
 
 
@@ -441,10 +441,10 @@ def test_put_realtime_options_omitted_field_leaves_it_unwritten(monkeypatch):
     client = TestClient(_app())
     resp = client.put(
         "/api/providers/vertex-live/realtime-options",
-        json={"model": "gemini-live-2.5-flash-native-audio"},
+        json={"model": "gemini-3.8-live"},
     )
     assert resp.status_code == 200
-    assert ("vertex-live", "gemini-live-2.5-flash-native-audio", None) in writes
+    assert ("vertex-live", "gemini-3.8-live", None) in writes
 
 
 def test_put_realtime_options_without_key_is_409(monkeypatch):

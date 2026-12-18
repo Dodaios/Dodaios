@@ -127,3 +127,25 @@ def test_dry_run_removes_an_existing_dotted_variable_and_keeps_the_toml_guard(
     assert "[brain.providers.ollama] tool_model: actual='other:1b' desired='qwen3.5:4b'" in out
     assert "missing or divergent environment override" not in out
     assert "jarvis.toml was not changed" in out
+
+
+@pytest.mark.parametrize(
+    "choice", ["gpt-6.1-sol", "auto:gpt-live-1.1-codex+gpt-6.2-sol", "gpt-6-luna"]
+)
+def test_updated_reference_cannot_replace_the_personal_live_model(repo: Path, choice: str):
+    """Simulate a checkout replacing the reference between two settings saves."""
+    env = _clean_env()
+    env["JARVIS__LIVE__SUBSCRIPTION_BACKEND_MODEL"] = choice
+    (repo / "jarvis.toml").write_text(
+        _TOML + f'\n[live]\nconfigured = true\nsubscription_backend_model = "{choice}"\n',
+        encoding="utf-8",
+    )
+    reference = repo / "scripts" / "config-soll.json"  # i18n-allow
+    reference.write_text(json.dumps({
+        "live": {"subscription_backend_model": "gpt-6.3-astra", "backend_model": "absent"},
+    }), encoding="utf-8")
+    out = _run(repo, env)
+    assert "TOML is in sync" in out
+    assert "Detected" not in out
+    env["JARVIS__LIVE__SUBSCRIPTION_BACKEND_MODEL"] = "stale"
+    assert f"actual='stale' desired='{choice}'" in _run(repo, env)

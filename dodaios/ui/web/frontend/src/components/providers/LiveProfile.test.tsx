@@ -404,3 +404,46 @@ it("refreshes subscription accounts and profile when jarvis:subscription-changed
   );
   client.clear();
 });
+
+
+it("suggests the account's Sol only until an explicit choice is saved", async () => {
+  let saved = {
+    auth_mode: "api_key", model: "gpt-live-1.1", backend_model: "", reasoning_effort: "medium",
+    voice: "gleam", web_search: true, instructions: "", backend_instructions: "", configured: false,
+  };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      saved = JSON.parse(String(init.body));
+      writes.push(saved);
+    }
+    return { ok: true, json: async () => path.endsWith("options") ? {
+      models: [{ id: "gpt-6.2-sol", label: "Sol" }, { id: "gpt-6-luna", label: "Luna" }],
+      default_model: "gpt-6.2-sol", voices: ["gleam"], efforts: ["medium"],
+      voice_models: ["gpt-live-1.1"],
+    } : { key_ready: true, active: saved.configured, agent_configured: true, profile: saved } };
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><LiveProfile /></QueryClientProvider>);
+  const picker = () => screen.getByRole("combobox", { name: "live.thinking_model" });
+  await waitFor(() => expect(picker().textContent).toContain("Sol"));
+  expect(writes).toEqual([]);
+  expect(screen.getByRole("combobox", { name: "live.voice_model" }).textContent).toContain("gpt-live-1.1");
+  fireEvent.click(picker());
+  fireEvent.click(await screen.findByRole("option", { name: /Luna/ }));
+  await screen.findByText("live.saved");
+  fireEvent(window, new CustomEvent("jarvis:secret-configured"));
+  await waitFor(() => expect(picker().textContent).toContain("Luna"));
+  expect(writes).toHaveLength(1);
+  expect(saved.backend_model).toBe("gpt-6-luna");
+  client.clear();
+});
+
+
+it("shows the existing restart action when the desktop still serves the old Live contract", async () => {
+  const { client, writes } = subscriptionSetup({ selectedAuthMode: "chatgpt_subscription" });
+  await screen.findByText("providers_page.restart_title");
+  expect(screen.getByRole("button", { name: "taskbar_view.restart_now" })).toBeTruthy();
+  expect(writes).toEqual([]);
+  client.clear();
+});

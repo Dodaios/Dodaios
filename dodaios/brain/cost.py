@@ -148,6 +148,7 @@ PRICING_USD_PER_MTOK: dict[str, tuple[float, float]] = {
     "gpt-6.1-sol-pro": (2.0, 10.0),
     "gpt-6.2-sol": (2.0, 10.0),
     "gpt-6.2-sol-pro": (2.0, 10.0),
+    "gpt-6.3-astra": (8.0, 40.0),
     "gpt-6.2-astra": (8.0, 40.0),
     "gpt-6.2-astra-pro": (8.0, 40.0),
     # Not a vendor model: Codex's review pass, which runs on the session's own

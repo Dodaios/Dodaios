@@ -153,6 +153,29 @@ if ($sttSectionMatch.Success) {
     }
 }
 
+# A checkout update can replace the tracked reference while a person's
+# saved Live profile remains on disk. Never import someone else's model ids
+# from it. Keep the environment mirror aligned with the actual saved choices,
+# including an explicit automatic pair. Other settings keep their usual guard.
+if ($null -ne $desired.PSObject.Properties['live']) {
+    $liveProfile = [regex]::Match($tomlSnapshot, '(?ms)^\[live\][^\r\n]*\r?\n(.*?)(?=^\[|\z)')
+    foreach ($field in @('model', 'subscription_model', 'backend_model', 'subscription_backend_model')) {
+        $pin = $desired.live.PSObject.Properties[$field]
+        if ($null -eq $pin) { continue }
+        $saved = [regex]::Match(
+            $liveProfile.Value,
+            '(?m)^[ \t]*' + $field + '[ \t]*=[ \t]*"([a-zA-Z0-9._:/+-]*)"[ \t]*(?:#.*)?\r?$'
+        )
+        if ($saved.Success) {
+            $pin.Value = $saved.Groups[1].Value
+        } else {
+            # No local choice to mirror, or a complex TOML value. The app's
+            # TOML parser owns it. Leave both layers untouched.
+            $desired.live.PSObject.Properties.Remove($field)
+        }
+    }
+}
+
 # A JARVIS__SECTION__KEY override can represent one scalar only. PowerShell
 # stringifies nested JSON objects as "@{key=value}"; Python then receives a
 # string where the config schema expects a mapping and the desktop app cannot

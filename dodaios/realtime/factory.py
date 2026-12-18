@@ -104,6 +104,19 @@ def realtime_implicit_usage_fallback_allowed(cfg: Any) -> bool:
     return bool(getattr(provider_cls, "implicit_usage_fallback_allowed", True))
 
 
+def _provider_with_key(provider_id: str, provider_cls: Any, cfg: Any, key: str) -> Any:
+    """Apply a verified native default to this instance only."""
+    provider = provider_cls(api_key=key)
+    if provider_id == GOOGLE_LIVE and hasattr(provider, "set_verified_live_model"):
+        settings = getattr(getattr(cfg, "brain", None), "providers", {}).get(provider_id)
+        if not getattr(settings, "model", ""):
+            from dodaios.live.google_model_catalog import latest_google_model
+
+            if model := latest_google_model(key):
+                provider.set_verified_live_model(model)
+    return provider
+
+
 def _instantiate_realtime_provider(
     provider_id: str,
     provider_cls: Any,
@@ -143,7 +156,7 @@ def _instantiate_realtime_provider(
         provider.subscription_auth = auth
         return provider
     if api_key:
-        return provider_cls(api_key=api_key)
+        return _provider_with_key(provider_id, provider_cls, cfg, api_key)
     external_login_ready = getattr(provider_cls, "external_login_ready", None)
     if not callable(external_login_ready) or provider_id not in explicit_ids:
         return None
@@ -411,6 +424,10 @@ async def realtime_warm_selected_transports(cfg: Any) -> None:
             warm = getattr(provider_cls, "warm_transport", None)
             if callable(warm):
                 await warm(cfg)
+            if position == 0:
+                from dodaios.live.model_freshness import warm_models
+
+                await warm_models(cfg, provider_cls)
         except Exception as exc:  # noqa: BLE001  # broad-except: one broken plugin is skipped
             log.warning(
                 "Realtime transport warm failed for %s: %s", provider_id, exc
@@ -651,6 +668,24 @@ def build_realtime_session(
             )
             return None
         primary_provider = providers[0]
+        if getattr(primary_provider, "continuous_conversation", False):
+            import copy
+
+            from dodaios.core.live_config import LiveConfig
+            from dodaios.live.model_freshness import session_profile
+
+            # Freeze one profile before either transport constructs tools.
+            # Provider-only switches must use the corresponding billing mode.
+            profile = getattr(cfg, "live", None)
+            if isinstance(profile, LiveConfig):
+                cfg = copy.copy(cfg)
+                managed = getattr(primary_provider, "client_managed_delegation", False)
+                mode = "chatgpt_subscription" if managed else "api_key"
+                cfg.live = session_profile(
+                    profile.model_copy(update={"auth_mode": mode}),
+                    key=getattr(primary_provider, "_api_key", ""),
+                    auth=getattr(primary_provider, "subscription_auth", None),
+                )
         if getattr(primary_provider, "client_managed_delegation", False):
             from dodaios.live.subscription import SubscriptionLiveVoiceSession
 
@@ -668,20 +703,11 @@ def build_realtime_session(
                 call_brief=call_brief,
             )
         if getattr(primary_provider, "continuous_conversation", False):
-            import copy
-
             from dodaios.live.session import LiveVoiceSession
 
-            # A direct provider switch (including CLI) selects its own billing
-            # path even when the other Live profile was edited most recently.
-            live_config = cfg
-            profile = getattr(cfg, "live", None)
-            if profile is not None and getattr(profile, "auth_mode", "api_key") != "api_key":
-                live_config = copy.copy(cfg)
-                live_config.live = profile.model_copy(update={"auth_mode": "api_key"})
             return LiveVoiceSession(
                 session_id=session_id, send_binary=send_binary, send_json=send_json,
-                providers=providers, config=live_config, bus=bus, brain=brain, surface=surface,
+                providers=providers, config=cfg, bus=bus, brain=brain, surface=surface,
                 call_brief=call_brief,
             )
         if surface != PHONE_SURFACE:

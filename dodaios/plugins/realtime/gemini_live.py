@@ -20,6 +20,7 @@ from uuid import uuid4
 log = logging.getLogger(__name__)
 
 _MODEL = "gemini-4-live"
+_VERTEX_MODEL = "gemini-3.8-live"
 _INPUT_RATE = 16_000
 _OUTPUT_RATE = 24_000
 
@@ -320,6 +321,9 @@ class _GeminiLiveSession:
         # above, so by the time ``turn_complete`` arrives the function-call
         # evidence is gone. This flag carries it across (see ``receive``).
         self._tool_boundary_pending = False
+        # A new utterance can cancel a blocking function on this socket. The
+        # action's local receipt still stands, but its wire response is stale.
+        self._pending_tool_ids: set[str] = set()
         # Spoken output (audio bytes + transcript chars) produced AFTER the
         # generation's most recent function call. Gemini does not always open
         # a new generation for the answer: when the model keeps the same
@@ -478,6 +482,23 @@ class _GeminiLiveSession:
             return None
         return _ProviderEvent(type="input_transcript", text=text, is_final=final)
 
+    def _tool_calls(self, message: Any) -> tuple[Any, ...]:
+        cancellation = getattr(message, "tool_call_cancellation", None)
+        cancelled = getattr(cancellation, "ids", None) or ()
+        if cancelled and self._pending_tool_ids.intersection(cancelled):
+            self._pending_tool_ids.difference_update(cancelled)
+            if not self._pending_tool_ids:
+                # The next interruption is a real barge-in, not a tool hand-off.
+                self._tool_boundary_pending = False
+                self._gen_function_calls = 0
+        tool_call = getattr(message, "tool_call", None)
+        calls = tuple(getattr(tool_call, "function_calls", None) or ())
+        if calls:
+            self._pending_tool_ids.update(
+                str(call.id) for call in calls if getattr(call, "id", None)
+            )
+        return calls
+
     async def receive(self) -> AsyncIterator[_ProviderEvent]:
         # ``google.genai.live.AsyncSession.receive()`` intentionally ends after
         # one model turn. The Jarvis provider contract spans the whole call, so
@@ -504,10 +525,7 @@ class _GeminiLiveSession:
                     if usage is not None:
                         self._pending_usage = usage
 
-                tool_call = getattr(message, "tool_call", None)
-                function_calls = tuple(
-                    getattr(tool_call, "function_calls", None) or ()
-                )
+                function_calls = self._tool_calls(message)
                 if function_calls and self._pending_usage is not None:
                     # A tool call ends this generation; report its usage now so
                     # the follow-up generation's snapshot cannot overwrite it.
@@ -953,6 +971,10 @@ class _GeminiLiveSession:
     ) -> None:
         from google.genai import types  # lazy (AP-26)
 
+        if call_id and call_id not in self._pending_tool_ids:
+            log.debug("gemini-live: ignoring a cancelled or obsolete tool response")
+            return
+        self._pending_tool_ids.discard(call_id)
         log.info(
             "gemini-live: tool response sent for %s (model_generating=%s)",
             name or "?",
@@ -1231,6 +1253,7 @@ class GeminiLiveProvider:
     #: module constant, because the AI Studio and Vertex catalogues do NOT share
     #: their Live ids — see VertexLiveProvider.
     default_model = _MODEL
+    _vertex = False
     #: Prebuilt voice used when the card pins none. Always sent as
     #: ``PrebuiltVoiceConfig`` so the Live socket and the same-family
     #: surface TTS share one identity. Google's unpinned native-audio
@@ -1253,7 +1276,7 @@ class GeminiLiveProvider:
     implicit_usage_fallback_allowed = True
     input_sample_rate = _INPUT_RATE
     output_sample_rate = _OUTPUT_RATE
-    credential_candidates = (
+    credential_candidates: tuple[tuple[str, str], ...] = (
         ("realtime_gemini_api_key", "JARVIS_REALTIME_GEMINI_API_KEY"),
         ("gemini_api_key", "GEMINI_API_KEY"),
         ("google_aistudio_api_key", "GOOGLE_AIStudio_API_KEY"),
@@ -1268,6 +1291,35 @@ class GeminiLiveProvider:
     def __init__(self, *, api_key: str | None = None) -> None:
         self._api_key = (api_key or "").strip()
         self._history_seed = ()
+
+    def set_verified_live_model(self, model: str) -> None:
+        """Snapshot a catalog-verified conversational default for this call and its rebuilds."""
+        if model:
+            self.default_model = model
+
+    def _tool_setup(self, types: Any, model: str, tools: tuple[Any, ...]) -> dict[str, Any]:
+        """Keep the one-response turn contract on conversational Live models.
+
+        Google documents asynchronous functions as the default on 4 and 3.8.
+        Native tools wait for a result or pending receipt. Leave thinking_level
+        unset: 4 uses the fast turnComplete lifecycle, 3.8 rejects this field.
+        Other pins (including extended thinking) retain their own wire defaults.
+        https://aistudio.google.com/docs/live-api/tools#async-function-calling
+        """
+        declarations = _sanitize_declarations(tools, types=types)
+        if not declarations:
+            return {}
+        conversational = {_VERTEX_MODEL, self.default_model}
+        if not self._vertex:
+            conversational.add(_MODEL)
+        if model.removeprefix("models/") in conversational:
+            fields = getattr(getattr(types, "FunctionDeclaration", None), "model_fields", {})
+            if "behavior" in fields:
+                for entry in declarations:
+                    entry.setdefault("behavior", "BLOCKING")
+            else:
+                log.warning("gemini-live: this SDK cannot set blocking function behavior")
+        return {"tools": [{"function_declarations": declarations}]}
 
     def set_history_snapshot(self, history: tuple[dict[str, str], ...]) -> None:
         """Refresh the transcript a transport rebuild would restore (BUG-088).
@@ -1296,20 +1348,14 @@ class GeminiLiveProvider:
     async def can_open_duplex_session(self) -> bool:
         return bool(self._api_key)
 
-    async def _build_client(self) -> Any:
-        """Routed builder: AI Studio or Vertex express, decided per key.
-
-        The async twin keeps a first-ever key's routing probe off the event
-        loop; every later session open hits the process-wide cache. importlib,
-        not a literal ``from jarvis...``: the plugin-module contract (no jarvis
-        imports, AST-checked) counts lazy imports too.
-
-        Overridden by :class:`VertexLiveProvider`, which knows its endpoint.
-        """
+    async def _build_client(self, language: str) -> Any:
+        """Build the selected Live transport off the audio loop."""
         import importlib  # lazy (AP-26)
 
         google_genai = importlib.import_module("dodaios.core.google_genai")
-        return await google_genai.build_genai_client_async(self._api_key)
+        return await google_genai.build_live_client_async(
+            self._api_key, vertex=self._vertex, language=language
+        )
 
     def _unconfigured_message(self) -> str:
         return "Gemini Live API key is not configured"
@@ -1349,9 +1395,10 @@ class GeminiLiveProvider:
 
         # lazy (AP-26), imported OFF the loop and overlapped with client build
         # when cold; after warm_transport both are sub-millisecond cache hits.
+        language = str(getattr(cfg, "language", "") or "")
         types, client = await asyncio.gather(
             asyncio.to_thread(_import_genai_types),
-            self._build_client(),
+            self._build_client(language),
         )
         voice = str(getattr(cfg, "voice", "") or "").strip() or str(
             getattr(self, "default_voice", "") or ""
@@ -1413,14 +1460,19 @@ class GeminiLiveProvider:
         # completed yet and the snapshot is legitimately empty.
         history = self._history_seed or tuple(getattr(cfg, "history", ()) or ())
         history_config_cls = getattr(types, "HistoryConfig", None)
-        seed_declared = bool(history) and history_config_cls is not None
-        if history and not seed_declared:
+        history_config = (
+            history_config_cls(initial_history_in_client_content=True)
+            if history and history_config_cls is not None
+            else None
+        )
+        if history and history_config is None:
             log.warning(
                 "gemini-live: installed google-genai SDK has no HistoryConfig; "
                 "opening the rebuilt session without the %d-turn conversation "
                 "seed",
                 len(history),
             )
+        connect_model = str(getattr(cfg, "model", "") or self.default_model)
         live_config = types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
             system_instruction=str(getattr(cfg, "instructions", "") or "") or None,
@@ -1438,37 +1490,15 @@ class GeminiLiveProvider:
                 if aad_kwargs
                 else {}
             ),
-            **(
-                {
-                    "tools": [
-                        {
-                            "function_declarations": _sanitize_declarations(
-                                tuple(getattr(cfg, "tools", ()) or ()),
-                                types=types,
-                            )
-                        }
-                    ]
-                }
-                if tuple(getattr(cfg, "tools", ()) or ())
-                else {}
-            ),
+            **self._tool_setup(types, connect_model, tuple(getattr(cfg, "tools", ()) or ())),
             **(
                 {"speech_config": types.SpeechConfig(**speech_config)}
                 if speech_config
                 else {}
             ),
-            **(
-                {
-                    "history_config": history_config_cls(
-                        initial_history_in_client_content=True
-                    )
-                }
-                if seed_declared
-                else {}
-            ),
+            **({"history_config": history_config} if history_config is not None else {}),
             **_compression_kwargs(types),
         )
-        connect_model = str(getattr(cfg, "model", "") or self.default_model)
         connection_cm = client.aio.live.connect(
             model=connect_model,
             config=live_config,
@@ -1482,7 +1512,7 @@ class GeminiLiveProvider:
                 if hasattr(result, "__await__"):
                     await result
             raise
-        if seed_declared:
+        if history_config is not None:
             await _seed_history(session, history)
         return _GeminiLiveSession(
             session=session,
@@ -1493,7 +1523,7 @@ class GeminiLiveProvider:
             # stands in this connection's fixed instruction never has to be
             # re-delivered (see update_session).
             instructions=str(getattr(cfg, "instructions", "") or ""),
-            language=str(getattr(cfg, "language", "") or ""),
+            language=language,
             model=connect_model,
         )
 
@@ -1509,29 +1539,15 @@ class VertexLiveProvider(GeminiLiveProvider):
     Studio account fail independently, so crossing between them is a real
     fallback rather than a doomed retry.
 
-    Authentication, measured 2026-08-17 against a live Cloud project: Vertex
-    accepts an API key ONLY in express mode. A standard Google Cloud API key —
-    even one restricted to ``aiplatform.googleapis.com`` — is refused on every
-    Vertex surface with "API keys are not supported by this API. Expected OAuth2
-    access token or other authentication credentials that assert a principal",
-    and the Live socket closes with 1008 carrying that same text. So the Cloud
-    project path (``[google].vertex_project`` + Application Default
-    Credentials) is not a nicety here; for a normal project it is the only way
-    in. The card says so.
-
-    If a given key or project cannot open the duplex socket, the handshake fails
-    and the realtime factory crosses to the next credential-ready provider — and
-    finally to the classic pipeline. Nothing here claims a capability it has not
-    proven.
+    The Live API requires a Cloud project and Application Default Credentials.
+    The client builder rejects express-only credentials before opening a socket.
     """
 
     name = "vertex-live"
-    #: Vertex publishes its OWN Live model ids; the AI Studio id this class
-    #: would otherwise inherit does not exist there, so realtime 404'd on the
-    #: model even once authentication succeeded. Verified present in both probed
-    #: regions (europe-west4 and us-central1, live publisher catalogue
-    #: 2026-08-17). A per-card model pin still overrides it.
-    default_model = "gemini-live-2.5-flash-native-audio"
+    _vertex = True
+    #: Google Cloud retired 2.5 Live on 2026-12-13. Its documented replacement
+    #: is distinct from the Studio default. Model and region pins still win.
+    default_model = _VERTEX_MODEL
     #: Measured 2026-08-17 on an idle machine: 3.7-6.5 s per open when the
     #: client resolves Application Default Credentials itself (a ``gcloud``
     #: subprocess plus the OAuth exchange, 5.3-8.5 s on a busy box) before the
@@ -1553,11 +1569,7 @@ class VertexLiveProvider(GeminiLiveProvider):
     )
 
     def _unconfigured_message(self) -> str:
-        return (
-            "Vertex AI is not configured. Store a Vertex AI API key "
-            "(VERTEX_API_KEY / the Vertex AI card in the API-Keys view), or set "
-            "[google].vertex_project for the Google Cloud project path."
-        )
+        return "Vertex Live requires a Google Cloud project."
 
     @staticmethod
     async def warm_transport(cfg: Any = None) -> None:
@@ -1632,31 +1644,10 @@ class VertexLiveProvider(GeminiLiveProvider):
             return False
 
     async def can_open_duplex_session(self) -> bool:
-        """A key OR a configured Cloud project makes this transport eligible.
-
-        The factory hands every API provider a resolved key and treats an empty
-        one as "skip". Vertex breaks that assumption legitimately: the project
-        path authenticates via Application Default Credentials and stores no
-        key, so without this the documented production setup would never become
-        a candidate at all.
-        """
+        """Let the client builder distinguish project credentials from express keys."""
         if self._api_key:
             return True
         import importlib  # lazy (AP-26)
 
         config = importlib.import_module("dodaios.core.config")
         return bool(config.vertex_credential_configured())
-
-    async def _build_client(self) -> Any:
-        """Pinned to Vertex, and pointed at the endpoint that serves Live.
-
-        ``realtime=True`` matters: the ``global`` endpoint a Vertex brain wants
-        (it is where the current Gemini generation lives) opens no Live session
-        whatsoever, so the socket resolves its own region.
-        """
-        import importlib  # lazy (AP-26)
-
-        google_genai = importlib.import_module("dodaios.core.google_genai")
-        return await google_genai.build_vertex_client_async(
-            self._api_key, realtime=True
-        )

@@ -78,6 +78,7 @@ CURATED_MODELS: dict[str, list[ModelInfo]] = {
     "openai": _curated(
         [
             ("gpt-6.2-sol", "GPT-6.2 Sol"),
+            ("gpt-6.3-astra", "GPT-6.3 Astra"),
             ("gpt-6.2-astra", "GPT-6.2 Astra"),
             ("gpt-6.2-sol-pro", "GPT-6.2 Sol Pro"),
             ("gpt-6.2-astra-pro", "GPT-6.2 Astra Pro"),
