@@ -11,11 +11,19 @@ blocks of a README, declarations found by one simple pattern per language,
 settings files by their names, page files by their folders. A repository in a
 language no pattern knows yields a shorter list, never an error.
 
-Only the committed tree is read, through ``git ls-tree`` and ``git grep`` at a
-fixed revision: never the person's working tree, and no file is read whole
-unless it is a README or a manifest. When git cannot read the tree (a timeout,
-a missing object, no git at all) :class:`Unreadable` is raised: an empty answer
-always means "nothing there", never "could not look".
+Only the committed tree is read, through ``git ls-tree``, ``git grep`` and
+``git cat-file`` at a fixed revision: never the person's working tree, and no
+file is read whole unless it is a README or a manifest. When git cannot read
+the tree (a timeout, a missing object, no git at all) :class:`Unreadable` is
+raised: an empty answer always means "nothing there", never "could not look".
+
+What one survey holds in memory is bounded whatever the repository commits: a
+file larger than :data:`FILE_BYTES` is not read, nor one in which more than
+:data:`FILE_LINES` lines match a pattern, and a read of the whole tree keeps at
+most :data:`TREE_LINES` lines and :data:`TREE_BYTES` bytes, the shallowest files
+first. Such a file declares nothing; it is still a file of the tree. Every
+pattern Python runs on a line takes time that grows with the length of the line,
+no faster.
 """
 
 from __future__ import annotations
@@ -23,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -37,6 +45,29 @@ KINDS: Final[tuple[str, ...]] = ("command", "route", "setting", "page", "doc")
 KIND_LIMIT: Final[int] = 120
 #: Files of one name pattern a collector reads (READMEs, manifests, settings files).
 FILES_READ: Final[int] = 40
+#: The largest file that is read. What a person writes and reads (a guide, a
+#: routes file, a manifest) is well under it; a larger file is data or generated.
+FILE_BYTES: Final[int] = 512 * 1024
+#: Lines of one file that may match one pattern. A long guide has a few hundred
+#: headings and code fences; a file with more is data, and declares nothing.
+FILE_LINES: Final[int] = 4_000
+#: Matching lines one read of the whole tree keeps, the shallowest files first: far
+#: more than the :data:`KIND_LIMIT` surfaces of a kind that are put to a model. A view
+#: (:meth:`Tree.within`) holds at most :data:`FILES_READ` files and is never cut.
+TREE_LINES: Final[int] = 20_000
+#: Bytes one read of the whole tree keeps, the shallowest files first: the files it
+#: reads, whole, and what git prints before each of their lines. A line can be as long
+#: as :data:`FILE_BYTES`, so a cap on lines alone let a thousand one-line files hold
+#: gigabytes. A product's guides are a few megabytes (this repository's 457 Markdown
+#: files hold 4.5 MB); what is past the cap repeats what a model is already shown.
+TREE_BYTES: Final[int] = 16 * 1024 * 1024
+#: What git prints before a line besides the revision and the path: separators, the
+#: line number and the line break.
+_ROW_BYTES: Final[int] = 16
+#: Characters of paths one git call is given: Windows refuses a command line past 32,767.
+_ARGS_CHARS: Final[int] = 24_000
+#: Bytes git looks at to call a file binary (``git grep -I`` skips it): a NUL in them.
+_BINARY_PROBE: Final[int] = 8_000
 _TEXT_LIMIT: Final[int] = 140
 _SHA = re.compile(r"[0-9a-f]{40,64}")
 
@@ -97,8 +128,9 @@ class Tree:
     def __init__(self, folder: str | Path, rev: str) -> None:
         self.folder = str(folder)
         self.rev = rev if _SHA.fullmatch(rev) else ""
-        #: Every entry of the tree, tests and all: path -> (object type, object id).
-        self._listing: dict[str, tuple[str, str]] | None = None
+        #: Every entry of the tree, tests and all: path -> (object type, object id, size
+        #: in bytes; -1 where git gives none, as for a submodule).
+        self._listing: dict[str, tuple[str, str, int]] | None = None
         self._paths: list[str] | None = None
         #: A view on some files only (:meth:`within`); ``None`` is the whole tree.
         self._scope: frozenset[str] | None = None
@@ -108,18 +140,19 @@ class Tree:
         self._list()
         return self
 
-    def _list(self) -> dict[str, tuple[str, str]]:
+    def _list(self) -> dict[str, tuple[str, str, int]]:
         if self._listing is None:
-            listing: dict[str, tuple[str, str]] = {}
+            listing: dict[str, tuple[str, str, int]] = {}
             if self.rev:
-                result = gitcmd.git(["ls-tree", "-r", "-z", self.rev], self.folder)
+                result = gitcmd.git(["ls-tree", "-r", "-l", "-z", self.rev], self.folder)
                 if not result.ok:
                     raise Unreadable(f"git ls-tree {self.rev[:12]}: {result.tail(300)}")
                 for row in result.out.split("\0"):
                     meta, tab, path = row.partition("\t")
                     parts = meta.split()
-                    if tab and path and len(parts) == 3:
-                        listing[path] = (parts[1], parts[2])
+                    if tab and path and len(parts) == 4:
+                        size = int(parts[3]) if parts[3].isdigit() else -1
+                        listing[path] = (parts[1], parts[2], size)
             self._listing = listing
         return self._listing
 
@@ -130,7 +163,7 @@ class Tree:
             scope = self._scope
             self._paths = sorted(
                 path
-                for path, (kind, _) in self._list().items()
+                for path, (kind, _, _) in self._list().items()
                 if kind == "blob" and product_path(path) and (scope is None or path in scope)
             )
         return self._paths
@@ -142,22 +175,39 @@ class Tree:
     def oid(self, path: str) -> str:
         """The object id of ``path`` at this revision, ``""`` when it is not there. Equal
         ids mean equal bytes: what a file declared, it still declares."""
-        return self._list().get(path, ("", ""))[1]
+        return self._list().get(path, ("", "", -1))[1]
+
+    def readable(self, path: str) -> bool:
+        """Whether ``path`` is a file of the view small enough to be read
+        (:data:`FILE_BYTES`). A larger one is still a file of the tree."""
+        kind, _, size = self._list().get(path, ("", "", -1))
+        in_view = self._scope is None or path in self._scope
+        return kind == "blob" and in_view and 0 <= size <= FILE_BYTES
 
     def within(self, paths: Iterable[str]) -> Tree:
         """The same revision, seen through ``paths`` only: every collector run on the view
-        reads those files and no others, and no cap of the whole tree applies."""
+        reads those files and no others, and no cap of the whole tree applies. At most
+        :data:`FILES_READ` paths, so what a view reads is bounded all the same."""
+        scope = frozenset(paths)
+        if len(scope) > FILES_READ:
+            raise ValueError(f"a view holds at most {FILES_READ} files, not {len(scope)}")
         view = Tree(self.folder, self.rev)
         view._listing = self._list()
-        view._scope = frozenset(paths)
+        view._scope = scope
         return view
 
     def grep(
         self, pattern: str, specs: Sequence[str], *, literal: bool = False
     ) -> list[tuple[str, int, str]]:
         """``(path, line number, line)`` for the lines that match the POSIX extended
-        ``pattern`` in the files ``specs`` names: git path patterns, or exact paths
-        when ``literal``. :class:`Unreadable` when git failed."""
+        ``pattern`` in the files ``specs`` names (git path patterns, or exact paths when
+        ``literal``), in path order. :class:`Unreadable` when git failed.
+
+        git first counts the matching lines of each file; only the files that may be
+        read (:meth:`readable`, at most :data:`FILE_LINES` such lines) are then read,
+        and of the whole tree at most :data:`TREE_LINES` lines and :data:`TREE_BYTES`
+        bytes, the shallowest files first. So no committed file makes this hold more
+        than that in memory."""
         if self._scope is not None:
             # git's path patterns match ``/`` with ``*``, as fnmatch does.
             specs = [
@@ -168,35 +218,95 @@ class Tree:
             literal = True
         if not self.rev or not specs:
             return []
+        counts = {
+            path: count
+            for path, count, _ in self._rows(self._git_grep("-c", pattern, specs, literal))
+            if product_path(path)
+        }
+        found: list[tuple[str, int, str]] = []
+        for paths in _batches(self._chosen(counts)):
+            found += self._rows(self._git_grep("-n", pattern, paths, True))
+        return sorted(found, key=lambda row: (row[0], row[1]))
+
+    def _git_grep(self, mode: str, pattern: str, specs: Sequence[str], literal: bool) -> str:
+        """The output of ``git grep`` in ``mode`` (``-c`` counts, ``-n`` lines); ``""``
+        when no line matched, :class:`Unreadable` when git failed."""
         prefix = ["--literal-pathspecs"] if literal else []
         result = gitcmd.git(
-            [*prefix, "grep", "-n", "-I", "-z", "-E", "-e", pattern, self.rev, "--", *specs],
+            [*prefix, "grep", mode, "-I", "-z", "-E", "-e", pattern, self.rev, "--", *specs],
             self.folder,
         )
         if result.code == 1 and not result.out:  # git grep's "no line matched"
-            return []
+            return ""
         if not result.ok:
             raise Unreadable(f"git grep at {self.rev[:12]}: {result.tail(300)}")
-        found: list[tuple[str, int, str]] = []
-        for row in result.out.splitlines():
+        return result.out
+
+    def _rows(self, out: str) -> list[tuple[str, int, str]]:
+        """``(path, number, line)`` of each row ``git grep -z`` printed: ``number`` is the
+        line number, or with ``-c`` the count of matching lines (and ``line`` empty). A
+        piece that does not start with the revision is not a row of its own."""
+        head = self.rev + ":"
+        rows: list[tuple[str, int, str]] = []
+        for row in out.split("\n"):
             name, _, rest = row.partition("\0")
             number, _, line = rest.partition("\0")
-            path = name.removeprefix(self.rev + ":")
-            if number.isdigit() and product_path(path):
-                found.append((path, int(number), line))
-        return found
+            if name.startswith(head) and number.isdigit():
+                rows.append((name[len(head) :], int(number), line.removesuffix("\r")))
+        return rows
+
+    def _chosen(self, counts: dict[str, int]) -> list[str]:
+        """The files of ``counts`` (path -> matching lines) that are read."""
+        fit = sorted(
+            (path for path, n in counts.items() if n <= FILE_LINES and self.readable(path)),
+            key=lambda path: (path.count("/"), path),
+        )
+        if self._scope is not None:  # at most FILES_READ files of FILE_BYTES: never cut
+            return fit
+        listing = self._list()
+        kept: list[str] = []
+        lines = held = 0
+        for path in fit:
+            lines += counts[path]
+            # at most the whole file, and before each line the revision, path and number
+            held += listing[path][2] + counts[path] * (len(self.rev) + len(path) + _ROW_BYTES)
+            if lines > TREE_LINES or held > TREE_BYTES:
+                break
+            kept.append(path)
+        return kept
 
     def texts(self, paths: Sequence[str]) -> dict[str, str]:
-        """The whole text of a few small files (a README, a manifest), by path."""
-        files: dict[str, list[str]] = {}
-        for path, _, line in self.grep("^", list(paths)[:FILES_READ], literal=True):
-            files.setdefault(path, []).append(line)
-        return {path: "\n".join(lines) for path, lines in files.items()}
+        """The whole text of a few small files (a README, a manifest), by path: those of
+        ``paths`` that may be read (:meth:`readable`) and are not binary."""
+        found: dict[str, str] = {}
+        for path in paths:
+            if not (self.readable(path) and product_path(path)):
+                continue
+            result = gitcmd.git(["cat-file", "blob", self.oid(path)], self.folder)
+            if not result.ok:
+                raise Unreadable(f"git cat-file {path} at {self.rev[:12]}: {result.tail(300)}")
+            if "\0" not in result.out[:_BINARY_PROBE]:  # as git grep -I tells a binary file
+                found[path] = result.out
+        return found
 
     def named(self, name: re.Pattern[str]) -> list[str]:
         """Product files whose file name matches, the shallowest first."""
         hits = [p for p in self.paths if name.search(p.rsplit("/", 1)[-1])]
         return sorted(hits, key=lambda p: (p.count("/"), p))[:FILES_READ]
+
+
+def _batches(paths: Sequence[str]) -> Iterator[list[str]]:
+    """``paths`` in runs short enough for one command line."""
+    batch: list[str] = []
+    size = 0
+    for path in paths:
+        if batch and size + len(path) > _ARGS_CHARS:
+            yield batch
+            batch, size = [], 0
+        batch.append(path)
+        size += len(path) + 1
+    if batch:
+        yield batch
 
 
 def _clip(text: str) -> str:
@@ -214,13 +324,19 @@ _NOT_ABOUT_USE = re.compile(
 #: Folders of records about how the product is built, not about what it does.
 _DECISION_DIRS: Final[frozenset[str]] = frozenset({"adr", "adrs", "decisions", "rfcs"})
 _FENCE = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"(#{1,3}) +(?=[^ #])")
+#: What git looks for in Markdown: a heading, or a line that may open or close a code
+#: block (Python tells which). Every coarse pattern starts with a literal or is one
+#: character class after ``^``: git's matcher took time growing with the square of a
+#: line on ``^[[:space:]]*```` and the like.
+DOC_COARSE: Final[str] = "^#{1,3} +[^ #]|```|~~~"
 
 
 def doc_headings(tree: Tree) -> list[Surface]:
     """Markdown headings down to the third level, the highest levels first.
 
     A ``# comment`` inside a fenced code block is not a heading."""
-    rows = tree.grep(r"^(#{1,3} +[^ #]|[[:space:]]*```|[[:space:]]*~~~)", _DOC_SPECS)
+    rows = tree.grep(DOC_COARSE, _DOC_SPECS)
     fenced: dict[str, bool] = {}
     found: list[tuple[int, int, str, int, Surface]] = []
     for path, number, line in rows:
@@ -230,12 +346,13 @@ def doc_headings(tree: Tree) -> list[Surface]:
         if _FENCE.match(line):
             fenced[path] = not fenced.get(path, False)
             continue
-        if fenced.get(path, False):
+        heading = _HEADING.match(line)
+        if fenced.get(path, False) or not heading:
             continue
-        marks, _, title = line.partition(" ")
-        title = _clip(title.strip().rstrip("#"))
+        title = _clip(line[heading.end() :].strip().rstrip("#"))
         if title:
-            found.append((len(marks), path.count("/"), path, number, Surface("doc", path, title)))
+            level = len(heading.group(1))
+            found.append((level, path.count("/"), path, number, Surface("doc", path, title)))
     return [surface for *_, surface in sorted(found, key=lambda row: row[:4])]
 
 
@@ -321,12 +438,14 @@ _MAKE = re.compile(r"^(makefile|gnumakefile|justfile|.*\.mk)$", re.IGNORECASE)
 #: characters, so giving some back cannot help a match, and on a long ``name :=`` line
 #: trying it every way took time growing with the square of the line.
 _TARGET = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*+)[^:=]*:(?!=)")
+#: A line that may name a target: :data:`_TARGET` tells which.
+MAKE_COARSE: Final[str] = "^[A-Za-z]"
 
 
 def make_targets(tree: Tree) -> list[Surface]:
     """``make <target>`` (``just <recipe>``) for every named target."""
     found: list[Surface] = []
-    rows = tree.grep(r"^[A-Za-z][A-Za-z0-9_-]*[^:=]*:", tree.named(_MAKE), literal=True)
+    rows = tree.grep(MAKE_COARSE, tree.named(_MAKE), literal=True)
     for path, _, line in rows:
         match = _TARGET.match(line)
         if match:
@@ -340,8 +459,9 @@ class Rule:
     """One declaration pattern of one language.
 
     ``coarse`` is what ``git grep -E`` looks for (POSIX extended, so it runs on
-    every git build); ``exact`` reads the hit in Python. Its group ``what`` is the
-    declared name or path, an optional group ``verb`` the HTTP method.
+    every git build); ``exact`` reads the hit in Python, in time that grows with the
+    length of the line and no faster (a line can be as long as a file). Its group
+    ``what`` is the declared name or path, an optional group ``verb`` the HTTP method.
     """
 
     kind: str
@@ -366,6 +486,17 @@ _SP: Final[str] = "[[:space:]]*"
 _GO_VERBS: Final[str] = "GET|POST|PUT|DELETE|PATCH|Get|Post|Put|Delete|Patch|HandleFunc|Handle"
 _NET_VERBS: Final[str] = "Get|Post|Put|Delete|Patch"
 
+
+def _named_in(opening: str) -> str:
+    """``opening``, then anything up to ``name = "<what>"``, read so that no character
+    is read twice: the stretch after one opening never runs over the next. A lazy
+    ``.*?`` there was tried again from every opening of a line, so a line of many
+    openings took time growing with the square of its length (seconds at 100 KB).
+    Whatever the leftmost opening would match, the opening nearest before ``name``
+    matches too."""
+    return opening + rf"(?:(?!{opening}).)*?name\s*=\s*\"(?P<what>[\w-]+)\""
+
+
 RULES: Final[tuple[Rule, ...]] = (
     # ---- sub-commands of a command-line program
     _rule(
@@ -375,26 +506,16 @@ RULES: Final[tuple[Rule, ...]] = (
         r"(?:\.command|add_parser)\(\s*[\"'](?P<what>[\w-]+)[\"']",
     ),
     _rule("command", "go", "Use:" + _SP + _DQ, r"Use:\s*\"(?P<what>[\w-]+)"),
-    _rule(
-        "command",
-        "rs",
-        r"#\[command\(.*name" + _SP + "=",
-        r"#\[command\(.*?name\s*=\s*\"(?P<what>[\w-]+)\"",
-    ),
+    _rule("command", "rs", r"#\[command\(", _named_in(r"#\[command\(")),
     _rule("command", _JS, r"\.command\(" + _SP + _QB, r"\.command\(\s*[\"'`](?P<what>[\w:-]+)"),
-    _rule("command", "rb", "^" + _SP + "desc[[:space:]]+" + _Q, r"desc\s+[\"'](?P<what>[\w:-]+)"),
+    _rule("command", "rb", "desc[[:space:]]+" + _Q, r"^\s*desc\s+[\"'](?P<what>[\w:-]+)"),
     _rule(
         "command",
         "php",
         r"\$signature" + _SP + "=",
         r"\$signature\s*=\s*[\"'](?P<what>[\w:-]+)",
     ),
-    _rule(
-        "command",
-        "java kt",
-        r"@Command\(.*name" + _SP + "=",
-        r"@Command\(.*?name\s*=\s*\"(?P<what>[\w-]+)\"",
-    ),
+    _rule("command", "java kt", r"@Command\(", _named_in(r"@Command\(")),
     # ---- routes of a web service
     _rule(
         "route",
@@ -423,7 +544,7 @@ RULES: Final[tuple[Rule, ...]] = (
     _rule(
         "route",
         "rb",
-        rf"^{_SP}({_VERBS}|resources|resource)[[:space:]]+[:'" + _DQ + "]",
+        rf"({_VERBS}|resources|resource)[[:space:]]+[:'" + _DQ + "]",
         rf"^\s*(?P<verb>{_VERBS}|resources|resource)\s+[\"':](?P<what>[\w/:.-]+)",
     ),
     _rule(
@@ -506,21 +627,21 @@ _SETTINGS_FILE = re.compile(
 _SETTING = re.compile(
     r"^(?:\[(?P<table>[\w.-]+)\]|(?P<key>[A-Za-z_][\w.-]*)\s*[:=]|\s{0,4}\"(?P<json>[\w.-]+)\"\s*:)"
 )
+#: A line that may hold a setting: :data:`_SETTING` tells which.
+SETTING_COARSE: Final[str] = '^(\\[|[A-Za-z_]|[[:space:]]{0,4}")'
+_ENV_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*+)=")
+#: A line that may set a variable: :data:`_ENV_LINE` tells which.
+ENV_COARSE: Final[str] = "^[A-Za-z_]"
 
 
 def settings(tree: Tree) -> list[Surface]:
     """The names a settings file or an example environment file declares at its top level."""
     found: list[Surface] = []
-    for path, _, line in tree.grep(
-        r"^[A-Za-z_][A-Za-z0-9_]*=", tree.named(_ENV_FILE), literal=True
-    ):
-        found.append(Surface("setting", path, _clip(line.partition("=")[0])))
-    name = "[A-Za-z0-9_.-]+"
-    coarse = (
-        rf"^(\[{name}\]|[A-Za-z_][A-Za-z0-9_.-]*{_SP}[:=]|[[:space:]]{{0,4}}{_DQ}{name}{_DQ}{_SP}:)"
-    )
-    rows = tree.grep(coarse, tree.named(_SETTINGS_FILE), literal=True)
-    for path, _, line in rows:
+    for path, _, line in tree.grep(ENV_COARSE, tree.named(_ENV_FILE), literal=True):
+        variable = _ENV_LINE.match(line)
+        if variable:
+            found.append(Surface("setting", path, _clip(variable.group(1))))
+    for path, _, line in tree.grep(SETTING_COARSE, tree.named(_SETTINGS_FILE), literal=True):
         match = _SETTING.match(line)
         if match:
             name = match.group("table") or match.group("key") or match.group("json")
