@@ -12,7 +12,7 @@ import { useEventStore, type SectionId } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import type { LucideIcon } from "lucide-react";
 
-const CanopyDialog = lazy(() => import("@/views/CanopyDialog"));
+const CanopyPlayer = lazy(() => import("@/views/CanopyPlayer"));
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -140,7 +140,7 @@ export function SidebarHead() {
       </div>
       {canopyOpen && (
         <Suspense fallback={null}>
-          <CanopyDialog onClose={() => setCanopyOpen(false)} />
+          <CanopyPlayer onClose={() => setCanopyOpen(false)} />
         </Suspense>
       )}
 

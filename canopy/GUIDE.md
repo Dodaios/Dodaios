@@ -1,11 +1,23 @@
 # Dodaios Canopy
 
-Canopy is the optional 3D campus in the Dodaios repository. The frontend and the studio build together from a single checkout. The player receives the output of the local Unreal Engine 5.9 process through Pixel Streaming 2. Closing it releases the renderer after a short idle period. The main workspace stays open.
+Select the tree beside the workspace title to open the built-in WebGL 2 campus on macOS, Windows or Linux. No station, package, account or game download is needed. The workspace stays open. Select the tree again to focus the player. When popups are blocked, it opens inside Dodaios.
 
-## First visit
+## Built-in campus
+
+Drag to orbit, scroll to zoom, or focus the canvas and move with W A S D. Choose a district in the upper left. Select a desk or its number to move closer. Use the crosshair to return to the overview and the pause control to stop the train. **Back to Dodaios** closes the separate window.
+
+Up to six coding threads from the workspace occupy the desks, with running threads first. A green indicator means work is in progress. Choose **Open thread** to return to an available conversation. The separate view receives only thread digests and activity flags. If cross-window messaging is unavailable the scene can still be explored.
+
+### Verify the built-in renderer
+
+With the frontend dependencies installed, start `npm run dev -- --host 127.0.0.1 --port 5174 --strictPort` in `dodaios/ui/web/frontend`. From `canopy/`, use the QA environment with Playwright and its Chromium headless shell installed and run `python -m Tools.ci_integrated`. The test uses an isolated browser, blocks station requests and checks the rendered image, districts, desks and return from Unreal.
+
+## Optional Unreal player
+
+Select **Unreal** to connect to the separate local station. **Built-in 3D** returns to the integrated campus. The remaining controls and installation instructions describe the Unreal player, which uses Pixel Streaming 2 and a native game package.
 
 1. Use a release built for this computer. The Windows x64 setup creates **Dodaios – Canopy** on the desktop. For Linux and macOS, keep the platform launcher and its game archive together. The [build guide](Docs/Build.md) lists the supported host architectures and distribution limits.
-2. Select the tree beside the Dodaios workspace title. The campus opens in its own resizable window. Select the tree again to focus the player while keeping its camera position. A browser can choose a tab or block popups. If a separate window cannot be created the player offers an in-app fallback. For a temporary preview address, choose **Open Canopy in this window** where offered. You can also use [the local player](http://localhost:7820/) with the station running.
+2. Select **Unreal** in the campus header. For a temporary preview address, choose **Open Canopy in this window** where offered. You can also use [the local player](http://localhost:7820/) with the station running.
    If the station is offline on macOS or Linux, select **Choose package folder** and choose the trusted release folder containing `Station/Canopy.zip`, `Station/package.json` and either `Canopy.app` or `Canopy/Canopy`. Open the launcher in the file manager, then select **Retry**. The folder check only locates files. It cannot authenticate or download a package. **Back to Dodaios** closes the separate player even while it connects.
 3. Choose a district. The installation button verifies and unpacks the game from the local package. If it is already installed, enter the campus. Start with **Redwood Grove**.
 4. Open the activity count and choose an active session. Pick **All three screens** to see a workstation. Select **Agent thread**, **Editor** or **Files & tools** to read an individual display. The camera can also move to the operator's shoulder, face or hands. An eligible task offers a direct transfer into the studio. The embedded host can open a recognized coding thread.

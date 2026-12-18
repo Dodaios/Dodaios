@@ -18,9 +18,15 @@ afterEach(() => {
   useI18nStore.getState().setUi("en", { push: false });
 });
 
+function renderUnreal() {
+  const view = render(<CanopyWindow />);
+  fireEvent.click(screen.getByRole("button", { name: "Unreal" }));
+  return view;
+}
+
 it("renders a full window and preserves the verified player across a refocus", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ app: "dodaios-canopy", installed: true, version: "0.5.4" }));
-  const { rerender } = render(<CanopyWindow />);
+  const { rerender } = renderUnreal();
   const frame = await screen.findByTitle("Canopy");
   expect(screen.getByTestId("canopy-window").contains(frame)).toBe(true);
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -43,7 +49,7 @@ it("wakes the verified desktop installation once and joins without a second clic
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
     .mockResolvedValueOnce(Response.json({ started: true, url: "https://example.invalid" }))
     .mockResolvedValueOnce(Response.json(installed));
-  const { rerender } = render(<CanopyWindow />);
+  const { rerender } = renderUnreal();
   const frame = await screen.findByTitle("Canopy");
   expect(frame.getAttribute("src")).toBe("http://127.0.0.1:7820/?lang=de&host=desktop&join=1");
   rerender(<CanopyWindow />);
@@ -62,7 +68,7 @@ it("does not automatically download a missing installation or launch it on every
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"))
     .mockResolvedValueOnce(new Response(null, { status: 409 }))
     .mockRejectedValueOnce(new TypeError("offline"));
-  render(<CanopyWindow />);
+  renderUnreal();
   await screen.findByRole("alert");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("button", { name: "Retry" });
@@ -75,7 +81,7 @@ it("does not automatically download a missing installation or launch it on every
 it("never sends a join request to an uninstalled studio", async () => {
   nativeWindows();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, installed: false }));
-  render(<CanopyWindow />);
+  renderUnreal();
   await screen.findByText(installed.version);
   expect(document.querySelector("iframe")?.src).toBe("http://127.0.0.1:7820/?lang=de&host=desktop");
   expect(fetch).toHaveBeenCalledOnce();
@@ -84,7 +90,7 @@ it("never sends a join request to an uninstalled studio", async () => {
 it("leaves a conflicting local service untouched in the desktop window", async () => {
   nativeWindows();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "other" }));
-  render(<CanopyWindow />);
+  renderUnreal();
   await screen.findByRole("button", { name: "Canopy starten" });
   expect(fetch).toHaveBeenCalledOnce();
   expect(document.querySelector("iframe")).toBeNull();
@@ -93,7 +99,7 @@ it("leaves a conflicting local service untouched in the desktop window", async (
 it("offers an explicit same-window handoff on an unrecognized local browser port", async () => {
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Unavailable"));
   const open = vi.spyOn(window, "open");
-  render(<CanopyWindow />);
+  renderUnreal();
   const handoff = await screen.findByRole("link");
   expect(handoff.getAttribute("target")).toBe("_self");
   expect(handoff.getAttribute("referrerpolicy")).toBe("no-referrer");
@@ -104,7 +110,7 @@ it("offers an explicit same-window handoff on an unrecognized local browser port
 
 it("does not offer an unverified player when a different application answers", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ app: "other", installed: true, version: "0.5.4" }));
-  render(<CanopyWindow />);
+  renderUnreal();
   await screen.findByRole("status");
   await screen.findByRole("button", { name: translate("common.retry") });
   expect(document.querySelector("iframe")).toBeNull();
@@ -123,7 +129,7 @@ it.each([47821, 47822, 47921, 5173, 5174])("keeps the normal player embedded on 
   const navigate = preview();
   jsdom.reconfigure({ url: `http://127.0.0.1:${port}/?view=canopy&solo=1` });
   vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
-  render(<CanopyWindow />);
+  renderUnreal();
   expect((await screen.findByTitle("Canopy")).getAttribute("src")).toBe("http://localhost:7820/?lang=de&join=1");
   expect(navigate).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledOnce();
@@ -133,7 +139,7 @@ it.each([47821, 47822, 47921, 5173, 5174])("keeps the normal player embedded on 
 it("joins only a verified local player in the same detached review window", async () => {
   const navigate = preview();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, url: "https://example.invalid" }));
-  const { rerender } = render(<CanopyWindow />);
+  const { rerender } = renderUnreal();
   await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
   const link = navigate.mock.contexts[0] as HTMLAnchorElement;
   expect(link.target).toBe("_self");
@@ -156,7 +162,8 @@ it("offers an explicit retry if browser policy blocks the verified handoff", asy
   vi.useFakeTimers();
   const navigate = preview();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
-  await act(async () => { render(<CanopyWindow />); });
+  renderUnreal();
+  await act(async () => {});
   expect(navigate).toHaveBeenCalledOnce();
   act(() => vi.advanceTimersByTime(3000));
   expect(screen.getByRole("link").getAttribute("target")).toBe("_self");
@@ -171,7 +178,7 @@ it.each([
 ])("preserves manual entry on an older or uninstalled preview station", async (response) => {
   const navigate = preview();
   vi.mocked(fetch).mockResolvedValueOnce(response);
-  render(<CanopyWindow />);
+  renderUnreal();
   const link = await screen.findByRole("link");
   expect(link.getAttribute("href")).toBe("http://localhost:7820/?lang=de");
   expect(navigate).not.toHaveBeenCalled();
@@ -182,7 +189,7 @@ it.each([
 it("rejects malformed or unrelated review services before navigation", async () => {
   const navigate = preview();
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...installed, app: "unrelated" }));
-  render(<CanopyWindow />);
+  renderUnreal();
   await screen.findByRole("button", { name: translate("common.retry") });
   expect(navigate).not.toHaveBeenCalled();
   expect(screen.queryByRole("link")).toBeNull();
@@ -195,7 +202,7 @@ it("cannot trigger a review handoff when a page opens the window with an opener"
   const navigate = preview();
   vi.stubGlobal("opener", {});
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError("offline"));
-  render(<CanopyWindow />);
+  renderUnreal();
   await screen.findByRole("link");
   expect(fetch).toHaveBeenCalledOnce();
   expect(navigate).not.toHaveBeenCalled();
@@ -211,7 +218,7 @@ it.each([["MacIntel", "Canopy.app"], ["Linux x86_64", "Canopy/Canopy"]])(
       .mockResolvedValueOnce(Response.json({ result: "shown" }))
       .mockResolvedValueOnce(Response.json({ ...installed, installed: false }))
       .mockResolvedValueOnce(Response.json(installed));
-    render(<CanopyWindow />);
+    renderUnreal();
     const choose = await screen.findByRole("button", { name: translate("sidebar.canopy.package") });
     expect(screen.getByRole("status").textContent).toContain(launcher);
     expect(fetch).toHaveBeenCalledOnce();
@@ -238,7 +245,7 @@ it.each(["loading", "offline", "ready"])("returns from the detached desktop whil
   else vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ focused: true }))
     .mockResolvedValueOnce(Response.json({ ok: true }));
-  render(<CanopyWindow />);
+  renderUnreal();
   if (phase === "offline") await screen.findByText(translate("sidebar.canopy.package"));
   if (phase === "ready") await screen.findByTitle("Canopy");
   fireEvent.click(screen.getByRole("button", { name: translate("sidebar.canopy.back") }));
@@ -246,4 +253,19 @@ it.each(["loading", "offline", "ready"])("returns from the detached desktop whil
   expect(fetch).toHaveBeenLastCalledWith("/api/window/reattach", expect.objectContaining({
     method: "POST", body: JSON.stringify({ view: "canopy" }),
   }));
+});
+
+it.each(["MacIntel", "Win32", "Linux x86_64"])("keeps the launcher optional on %s without WebGL", async (platform) => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(installed));
+  render(<CanopyWindow />);
+  expect(screen.getByRole("status").textContent).toContain("WebGL");
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Unreal" }));
+  await screen.findByTitle("Canopy");
+  fireEvent.click(screen.getByRole("button", { name: translate("sidebar.canopy.builtin") }));
+  expect(screen.queryByTitle("Canopy")).toBeNull();
+  expect(screen.getByRole("button", { name: translate("sidebar.canopy.back") })).toBeTruthy();
+  expect(fetch).toHaveBeenCalledOnce();
 });

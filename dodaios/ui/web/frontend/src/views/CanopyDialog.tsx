@@ -1,8 +1,8 @@
-import { ArrowLeft, Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
+import { Code2, Download, ExternalLink, FolderOpen, Loader2, RotateCw, Trees } from "lucide-react";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
-import { OverlayModal } from "@/components/layout/OverlayModal";
+import { CanopyShell, type PlayerProps } from "./CanopyShell";
 import { Button } from "@/components/ui/button";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { fill, useT, useUiLanguage } from "@/i18n";
@@ -164,7 +164,7 @@ function CanopyUnavailable({ retry, retryDisabled, windows, launcher, action, no
 }
 
 /** The optional extension owns installation and launch. Only a click mounts it. */
-export default function CanopyDialog({ onClose, detached = false }: { onClose: () => void; detached?: boolean }) {
+export default function CanopyDialog({ onClose, detached = false, switchMode }: PlayerProps) {
   const t = useT();
   const lang = useUiLanguage();
   const origin = canopyOrigin(window.location.hostname, window.location.port);
@@ -468,38 +468,9 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
           } : undefined}
         />
       );
-  if (detached) {
-    return (
-      <main
-        data-testid="canopy-window"
-        data-own-wheel-zoom=""
-        aria-label={title}
-        className="fixed inset-0 flex min-h-0 flex-col overflow-hidden bg-background text-foreground"
-      >
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-popover px-4">
-          <Button type="button" size="sm" variant="ghost" onClick={onClose}
-            aria-label={t("sidebar.canopy.back")} className="shrink-0">
-            <ArrowLeft aria-hidden /><span className="hidden sm:inline">{t("sidebar.canopy.back")}</span>
-          </Button>
-          <Trees aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <h1 className="mr-auto truncate text-sm font-medium">{title}</h1>
-          {actions}
-        </header>
-        {body}
-      </main>
-    );
-  }
   return (
-    <OverlayModal
-      title={title}
-      onClose={onClose}
-      testId="canopy-dialog"
-      openerSelector='[data-testid="sidebar-canopy"]'
-      dataAttributes={{ "data-hides-native-browser": "", "data-own-wheel-zoom": "" }}
-      className="h-full w-full sm:w-full"
-      headerActions={actions}
-    >
+    <CanopyShell detached={detached} onClose={onClose} actions={<>{switchMode}{actions}</>}>
       {body}
-    </OverlayModal>
+    </CanopyShell>
   );
 }

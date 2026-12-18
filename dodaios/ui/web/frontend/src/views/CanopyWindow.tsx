@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useT } from "@/i18n";
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
-import CanopyDialog from "./CanopyDialog";
+import CanopyPlayer from "./CanopyPlayer";
 
 async function returnToWorkspace() {
   if (hasEmbeddedDesktopBridge()) {
@@ -34,5 +34,5 @@ export default function CanopyWindow() {
     document.title = title;
     return () => { document.title = previous; };
   }, [title]);
-  return <CanopyDialog detached onClose={returnToWorkspace} />;
+  return <CanopyPlayer detached onClose={returnToWorkspace} />;
 }

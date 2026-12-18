@@ -99,6 +99,7 @@ export function listenForCanopy() {
   const bus = channel();
   if (!bus) return;
   listening = true;
+  let stopSeats: (() => void) | undefined;
   let digest: string | null = null;
   let resolve: Selection | null = null;
   const current = watchSelection(() => listening, (factory) => {
@@ -106,7 +107,11 @@ export function listenForCanopy() {
     if (digest) bus.postMessage({ type: "available", digest, enabled: Boolean(resolve) });
   });
   bus.onmessage = ({ data }) => {
-    if (data?.type === "selection" && (data.digest === null || valid(data.digest))) {
+    if (data?.type === "watch-seats" || data?.type === "leave-seats") {
+      stopSeats?.();
+      stopSeats = data.type === "watch-seats"
+        ? watchSeats((seats) => bus.postMessage({ type: "seats", seats })) : undefined;
+    } else if (data?.type === "selection" && (data.digest === null || valid(data.digest))) {
       if (digest === data.digest) {
         if (digest) bus.postMessage({ type: "available", digest, enabled: Boolean(resolve) });
         return;
@@ -126,6 +131,7 @@ export function listenForCanopy() {
   bus.postMessage({ type: "listening" });
   window.addEventListener("pagehide", () => {
     listening = false;
+    stopSeats?.();
     current.dispose();
     bus.close();
   }, { once: true });
@@ -159,4 +165,52 @@ export function relaySelection(connected: () => boolean, offer: (action: (() => 
       bus?.close();
     },
   };
+}
+
+export type CampusSeat = { digest: string; running: boolean };
+export const DESKS = 6;
+
+/** Keep private thread data in the workspace. Publish only occupied seats and activity. */
+function watchSeats(publish: (seats: CampusSeat[]) => void) {
+  let revision = 0;
+  let previous: AgentChatSession[] = [];
+  const update = () => {
+    const rows = useThreadChatStore.getState().sessions.filter(isThread);
+    const next = [...rows.filter((r) => r.running), ...rows.filter((r) => !r.running)].slice(0, DESKS);
+    if (revision && previous.length === next.length && next.every((r, i) =>
+      r.session_id === previous[i].session_id && r.running === previous[i].running)) return;
+    previous = next;
+    const current = ++revision;
+    void Promise.all(next.map(async (row) => ({
+      digest: await threadDigest(row.session_id), running: Boolean(row.running),
+    }))).then((seats) => {
+      if (current === revision) publish(seats.filter((seat): seat is CampusSeat => valid(seat.digest)));
+    });
+  };
+  update();
+  const off = useThreadChatStore.subscribe((next, prev) => {
+    if (next.sessions !== prev.sessions) update();
+  });
+  return () => { ++revision; off(); };
+}
+
+export function followCampus(detached: boolean, publish: (seats: CampusSeat[]) => void) {
+  if (!detached) return watchSeats(publish);
+  const bus = channel();
+  const subscribe = () => bus?.postMessage({ type: "watch-seats" });
+  if (bus) bus.onmessage = ({ data }) => {
+    if (data?.type === "listening") subscribe();
+    if (data?.type === "seats" && Array.isArray(data.seats) && data.seats.length <= DESKS &&
+      data.seats.every((seat: CampusSeat) => valid(seat?.digest) && typeof seat.running === "boolean")) {
+      publish(data.seats);
+    }
+  };
+  subscribe();
+  const stop = () => {
+    bus?.postMessage({ type: "leave-seats" });
+    bus?.close();
+    window.removeEventListener("pagehide", stop);
+  };
+  window.addEventListener("pagehide", stop);
+  return stop;
 }

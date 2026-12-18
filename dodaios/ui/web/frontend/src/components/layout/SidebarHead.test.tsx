@@ -74,8 +74,10 @@ it("falls back to the in-app player only after a click when popups are blocked",
 
   fireEvent.click(button);
   expect(popup).toHaveBeenCalledTimes(1);
-  const dialog = await screen.findByRole("dialog", { name: "Canopy" });
-  expect(await screen.findByTitle("Canopy")).toBe(dialog.querySelector("iframe"));
+  await screen.findByRole("dialog", { name: "Canopy" });
+  expect(request).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Unreal" }));
+  expect(await screen.findByTitle("Canopy")).toBe(screen.getByRole("dialog", { name: "Canopy" }).querySelector("iframe"));
   expect(request).toHaveBeenCalledTimes(1);
   expect(button.getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(screen.getByTestId("canopy-dialog-close"));

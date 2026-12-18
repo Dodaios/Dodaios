@@ -1,6 +1,6 @@
 # Build Canopy from the Dodaios checkout
 
-Canopy is an optional desktop package. Building Dodaios alone does not require
+The built-in campus ships with the frontend. This guide builds the optional Unreal desktop package. Building Dodaios alone does not require
 Unreal Engine or Blender. All commands below start at the Dodaios repository
 root and use the local checkout's `dodaios/ui/web/frontend` unless explicitly
 overridden with `--frontend` or `DODAIOS_FRONTEND`.
@@ -10,7 +10,7 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.5.9 player enters the campus once and keeps the loading
+Select **Unreal** in the campus header. The installed 0.5.9 player enters the campus once and keeps the loading
 art visible until the chosen district, first frame and initial workstation
 paint are ready. If the workstation renderer stalls, the scene can still
 open after a 16-second wait for its first paint.
