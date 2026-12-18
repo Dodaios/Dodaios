@@ -35,9 +35,11 @@ def main() -> None:
             assert colors and len(colors) > 60
         page.get_by_role("button", name="Pause motion").click()
         expect(page.get_by_role("button", name="Resume motion")).to_be_visible()
-        for district in range(4):
-            campus.get_by_role("combobox").select_option(str(district))
-            expect(campus.get_by_role("combobox")).to_have_value(str(district))
+        menu = campus.get_by_role("combobox")
+        for district in ("Rain Circuit", "Foundry Quay", "Sienna Mesa", "Redwood Grove"):
+            menu.click()
+            page.get_by_role("option", name=district).click()
+            expect(menu).to_contain_text(district)
         for index in range(1, 7):
             desk = campus.get_by_role("button", name=f"Desk {index}", exact=True)
             desk.click()

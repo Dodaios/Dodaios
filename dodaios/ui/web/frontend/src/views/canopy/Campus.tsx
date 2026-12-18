@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { ChevronLeft, ChevronRight, Crosshair, Pause, Play } from "lucide-react";
+import { BrandedSelect } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { useCanvasAwake } from "@/hooks/useCanvasAwake";
@@ -10,6 +11,8 @@ import { usePrefersReducedMotion } from "@/lib/windowActivity";
 import { DESKS, followCampus, relaySelection, watchSelection, type CampusSeat } from "../canopyLink";
 import { districts } from "./landscape";
 import Scene from "./Scene";
+
+const districtsMenu = districts.map(({ name }, i) => ({ label: name, value: String(i) }));
 
 function useDeskLink(detached: boolean, digest: string | undefined, close: () => void) {
   const [open, offer] = useState<(() => void) | null>(null);
@@ -60,11 +63,9 @@ export default function Campus({ detached, onClose }: { detached: boolean; onClo
           moving={awake && !paused} reset={reset} />
       </Canvas>
       <div className="absolute inset-x-3 top-3 flex items-start justify-between gap-2">
-        <select aria-label={t("sidebar.canopy.district")} value={district}
-          onChange={(event) => { setDistrict(Number(event.target.value)); overview(); }}
-          className="h-9 min-w-0 rounded-lg border border-border bg-popover px-3 text-sm font-medium shadow-md">
-          {districts.map(({ name }, i) => <option key={name} value={i}>{name}</option>)}
-        </select>
+        <BrandedSelect ariaLabel={t("sidebar.canopy.district")} value={String(district)}
+          onValueChange={(value) => { setDistrict(Number(value)); overview(); }}
+          options={districtsMenu} className="h-9 w-44 min-w-0 bg-popover shadow-md" />
         <div className="flex rounded-lg bg-popover p-0.5 shadow-md">
           <Button size="icon" variant="ghost" onClick={overview} aria-label={t("sidebar.canopy.overview")}
             title={t("sidebar.canopy.overview")}><Crosshair /></Button>
