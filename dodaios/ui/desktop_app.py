@@ -4866,7 +4866,7 @@ class DesktopApp:
                         # Late shortcut self-heal: the import-time ensure runs
                         # before anything else — if the Start-Menu shortcut got
                         # deleted after that (an uninstall/reinstall race, a
-                        # cleanup tool), Windows search loses "Personal Jarvis"
+                        # cleanup tool), Windows search loses "Dodaios"
                         # for the whole session. Re-ensure once now that the
                         # window is up; idempotent + best-effort off the boot
                         # path (regression: search found no app, 2026-07-09).
