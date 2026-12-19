@@ -282,7 +282,7 @@ export function BaseUrlField({
       <label className="text-xs text-muted-foreground">
         {t("apikeys_base_url.label")}
       </label>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <input
           type="url"
           aria-label={t("apikeys_base_url.label")}
@@ -292,7 +292,10 @@ export function BaseUrlField({
           placeholder={
             descriptor.default_base_url ?? t("apikeys_base_url.placeholder_required")
           }
-          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+          className={cn(
+            "h-8 min-w-0 grow rounded-md border border-border bg-background px-2 text-xs",
+            descriptor.default_base_url ? "basis-44" : "basis-64",
+          )}
         />
         <Button
           size="sm"

@@ -28,10 +28,22 @@ _METHODS: Final[tuple[str, ...]] = ("get", "post", "put", "patch", "delete")
 #: (docs/self-improvement.md): only the person locks.
 _EXCLUDED: Final[re.Pattern[str]] = re.compile(
     r"(secret|api-?keys?|/keys?(/|$)|install-key|host-key|use-key|token|password|"
-    r"credential|oauth|/auth(/|$)|login|pairing|/callback|/hooks/|openapi|/ws$|"
-    r"^/api/control/|^/api/self-mod|^/api/app-actions|^/api/brain/switch$|"
+    r"credential|oauth|/auth(/|$)|login|signin|sign-in|signout|sign-out|"
+    r"/(?:pair|pairing)(?:/|$)|pairing|webhook-connection|/callback|/hooks/|openapi|/ws$|"
+    r"^/api/v1/|^/api/control/|^/api/self-mod|^/api/app-actions|^/api/brain/switch$|"
     r"^/api/mission-billing|/capacity-decision$|"
-    r"^/api/self-build/(settings|pause)$|^/api/self-improvement/locks)",
+    r"^/api/self-build/(settings|pause)$|^/api/self-improvement/locks|"
+    r"^/api/self-improvement/changes/[^/]+/undo$|"
+    r"^/api/mobile/(?:pair|app|whatsapp)|^/api/telephony/(?:config|voice|credentials)$|"
+    r"^/api/clipboard/|/tool-approvals/|/approvals/|/proposals/[^/]+/resolve$|"
+    r"/kill-switch/release$|^/api/diagnostics/|"
+    r"^/api/mcps/(?:config(?:/|$)|enable$|start$|check$|import-claude-desktop$)|"
+    r"^/api/settings/(?:browser-login|approval-modes|autostart|system-prompt|"
+    r"agent-instructions|agent-briefs)(?:/|$)|"
+    r"^/api/society/approval-mode$|^/api/soul/|"
+    r"^/api/agentic-ide/git/project-scripts/|"
+    r"^/api/agentic-ide/workspaces/[^/]+/outside-files(?:/|$)|"
+    r"^/api/browser-profile/)",
     re.IGNORECASE,
 )
 
@@ -42,8 +54,8 @@ _SCHEMA_KEYS: Final[tuple[str, ...]] = ("type", "enum", "items", "properties", "
 #: both were offered to the model (AP-2). Matched on whole field names, so
 #: usage counters such as ``tokens_in`` or ``max_tokens`` stay reachable.
 _SECRET_FIELD: Final[re.Pattern[str]] = re.compile(
-    r"^(?:\w+_)?(?:secret|secrets|token|password|passphrase|private_key|api_key|"
-    r"client_secret|pat)$",
+    r"^(?:\w+_)?(?:secret|secrets|secret_keys|token|password|passphrase|private_key|"
+    r"api_key|client_secret|credential|credentials|pat|header_name)$",
     re.IGNORECASE,
 )
 
@@ -51,7 +63,9 @@ _SECRET_FIELD: Final[re.Pattern[str]] = re.compile(
 #: or session asks first, like a deletion (an approval route was able to
 #: grant "allow always", a session PATCH could set bypassPermissions).
 _PERMISSION_FIELD: Final[re.Pattern[str]] = re.compile(
-    r"^(?:permission_mode|approval_mode|grant_mode|grants|ceiling|decision)$",
+    r"^(?:permission_mode|approval_mode|approval_modes|approval_rules|grant_mode|"
+    r"grants|ceiling|permission_ceiling|decision|app_mode|agent_mode|"
+    r"confirm_reversibles|build_mode|custom_whitelist)$",
     re.IGNORECASE,
 )
 
@@ -164,14 +178,12 @@ def _dangerous(
 ) -> bool:
     if operation.get("x-jarvis-dangerous"):
         return True
-    if method in {"PUT", "PATCH"} or (method == "POST" and "/approvals/" in path):
+    if method in {"POST", "PUT", "PATCH"}:
         body, _ = _json_schemas(operation)
         if any(_PERMISSION_FIELD.match(n) for n in _field_names(body, components or {})):
             return True
-    try:
-        from dodaios.cli_ctl.safety import is_dangerous
-    except Exception:  # noqa: BLE001 — without the CLI extras, DELETE alone is dangerous
-        return method == "DELETE"
+    from dodaios.core.route_safety import is_dangerous
+
     return is_dangerous(method, path)
 
 

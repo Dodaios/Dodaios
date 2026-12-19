@@ -464,6 +464,7 @@ async def test_a_run_may_look_without_a_card_and_nothing_else(society, tmp_path)
     watching = await service.take_on(title="Shop server", goal="g", autonomy="watch")
     preparing = await service.take_on(title="Supplier inbox", goal="g")
     calls = {
+        "read-inside": ("Read", {"file_path": str(folder / "notes.md")}),
         "read-outside": ("Read", {"file_path": "/etc/hosts"}),
         "page": ("WebFetch", {"url": "https://example.com"}),
         "draft": ("Write", {"file_path": str(folder / "draft.md"), "content": "x"}),
@@ -473,13 +474,13 @@ async def test_a_run_may_look_without_a_card_and_nothing_else(society, tmp_path)
         "connector": ("mcp__mail__send_message", {"to": "a@example.com"}),
     }
     chat = _RunChat(dict(calls), str(folder))
-    assert service.refuse_open_cards(chat, "run-chat", _tags(watching)) == 5
-    assert {k for k, v in chat.answered.items() if v == "allow"} == {"read-outside", "page"}
+    assert service.refuse_open_cards(chat, "run-chat", _tags(watching)) == 7
+    assert {k for k, v in chat.answered.items() if v == "allow"} == {"read-inside"}
     # A level above watch keeps what it prepares in its own folder, and nowhere else.
     chat = _RunChat(dict(calls), str(folder))
-    assert service.refuse_open_cards(chat, "run-chat", _tags(preparing)) == 4
+    assert service.refuse_open_cards(chat, "run-chat", _tags(preparing)) == 6
     assert {k for k, v in chat.answered.items() if v == "allow"} == {
-        "read-outside", "page", "draft",
+        "read-inside", "draft",
     }
 
 

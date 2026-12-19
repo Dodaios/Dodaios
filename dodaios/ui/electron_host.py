@@ -219,6 +219,8 @@ class ElectronDesktopHost:
                 "DODAIOS_ELECTRON_CDP_PORT": str(cdp_port if self.config.allow_cdp else 0),
             }
         )
+        if os.name == "posix":
+            env["DODAIOS_SHELL_WATCH_STDIN"] = "1"
         if self.config.user_data_dir is not None:
             env["DODAIOS_ELECTRON_USER_DATA"] = str(self.config.user_data_dir)
         if self.config.icon_path is not None and self.config.icon_path.is_file():
@@ -271,7 +273,8 @@ class ElectronDesktopHost:
         proc = subprocess.Popen(  # noqa: S603
             cmd,
             cwd=str(shell_dir),
-            stdin=subprocess.DEVNULL,
+            # A detached POSIX shell gets EOF even if the launcher exits without cleanup.
+            stdin=subprocess.PIPE if os.name == "posix" else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -558,6 +561,8 @@ class ElectronDesktopHost:
                 log.debug("ProcessTree close failed after Electron exit: %s", exc)
             self._tree = None
         if proc is not None:
+            if proc.stdin is not None:
+                proc.stdin.close()
             unregister_window_process(proc.pid)
 
 
