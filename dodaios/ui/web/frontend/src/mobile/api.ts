@@ -158,6 +158,11 @@ export function safeStorage(): Storage {
   }
 }
 
+export interface Glance {
+  reminders: { id: string; text: string; due_at: string | null; overdue: boolean }[];
+  spend: { since: string; cost_usd: number; subscription_usd: number; tokens_total: number; eur_per_usd: number };
+}
+
 export class MobileApi {
   constructor(
     private readonly storage: Storage,
@@ -233,6 +238,10 @@ export class MobileApi {
     );
     this.forget();
     return { assistant_name: body.assistant_name };
+  }
+
+  glance(): Promise<Glance> {
+    return this.send<Glance>("/api/mobile/app/glance");
   }
 
   async me(): Promise<Me> {

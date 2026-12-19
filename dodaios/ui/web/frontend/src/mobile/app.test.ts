@@ -177,6 +177,45 @@ describe("PhoneApp (TP-09)", () => {
     expect(root.querySelector("input[type='text']")).toBeNull();
   });
 
+  it("shows reminders and this month's spend on the glance screen for a chat-capable phone only", async () => {
+    const glance = {
+      reminders: [
+        { id: "r1", text: "Call the bank", due_at: "2026-12-20T09:00:00+00:00", overdue: false },
+        { id: "r2", text: "Renew the domain", due_at: "2026-12-18T09:00:00+00:00", overdue: true },
+      ],
+      spend: { since: "2026-12-01T00:00:00+00:00", cost_usd: 3.5, subscription_usd: 1, tokens_total: 12000, eur_per_usd: 0.9 },
+    };
+    const chatMe = { ...mePayload(), device: { ...mePayload().device, capabilities: ["lead.chat"] } };
+    const { root, app } = createHarness((method, url) => {
+      if (method === "GET" && url === "/api/mobile/app/me") return jsonResponse(200, chatMe);
+      if (method === "GET" && url.startsWith("/api/mobile/app/decisions?")) {
+        return jsonResponse(200, { items: [], next_cursor: null, as_of: "2026-01-01T00:00:00Z" });
+      }
+      if (method === "GET" && url === "/api/mobile/app/glance") return jsonResponse(200, glance);
+      throw new Error(`Unexpected ${method} ${url}`);
+    });
+
+    await app.start();
+    root.querySelector<HTMLButtonElement>("[data-action='open-glance']")!.click();
+    await flushUntil(() => root.querySelector("[data-glance] .decision-title") !== null);
+    expect(root.textContent).toContain("Call the bank");
+    expect(root.textContent).toContain("Overdue");
+    expect(root.textContent).toContain("$3.50");
+    expect(root.textContent).toContain("12,000 tokens");
+  });
+
+  it("offers no glance entry to a decisions-only phone", async () => {
+    const { root, app } = createHarness((method, url) => {
+      if (method === "GET" && url === "/api/mobile/app/me") return jsonResponse(200, mePayload());
+      if (method === "GET" && url.startsWith("/api/mobile/app/decisions?")) {
+        return jsonResponse(200, { items: [], next_cursor: null, as_of: "2026-01-01T00:00:00Z" });
+      }
+      throw new Error(`Unexpected ${method} ${url}`);
+    });
+    await app.start();
+    expect(root.querySelector("[data-action='open-glance']")).toBeNull();
+  });
+
   it("opens a desktop_required card read-only with disabled action controls", async () => {
     const locked = approvalDecision({
       id: "a_locked",

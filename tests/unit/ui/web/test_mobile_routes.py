@@ -151,7 +151,7 @@ def _auth(token: str) -> dict[str, str]:
 
 
 def test_phone_routes_refuse_without_a_token(harness) -> None:
-    for path in ("/api/mobile/app/me", "/api/mobile/app/lead", "/api/mobile/app/push/key"):
+    for path in ("/api/mobile/app/me", "/api/mobile/app/lead", "/api/mobile/app/glance", "/api/mobile/app/push/key"):
         response = harness.phone.get(path)
         assert response.status_code == 401, path
     typed = harness.phone.post("/api/mobile/app/lead/messages", json={"text": "x"})
@@ -670,3 +670,32 @@ def test_https_pairing_code_uses_the_configured_origin(harness) -> None:
     secure.cookies.set(COOKIE_NAME, issue_token())
     code = secure.post("/api/mobile/pair/code").json()
     assert code["urls"] == [f"https://127.0.0.1:47821/m/#pair={code['code']}"]
+
+
+def test_glance_lists_reminders_and_month_spend_for_a_chat_phone(harness, monkeypatch) -> None:
+    """The glance screen is read-only and needs the same grant as the companion chat."""
+    from types import SimpleNamespace
+
+    from dodaios.memory.vault import runtime
+    from dodaios.notify import reminders
+    from dodaios.ui.web import costs_routes
+
+    rows = [{"id": "r1", "text": "call the bank", "due_at": "2026-12-20T09:00:00+00:00", "overdue": False}]
+    monkeypatch.setattr(runtime, "active", lambda: object())
+    monkeypatch.setattr(reminders, "list_due", lambda vault, days: rows)
+    seen: dict[str, object] = {}
+
+    def fake_summary(request, since_ms=None):
+        seen["since_ms"] = since_ms
+        totals = SimpleNamespace(cost_usd=3.5, subscription_usd=1.0, tokens_total=1200)
+        return SimpleNamespace(totals=totals, currency=SimpleNamespace(eur_per_usd=0.9))
+
+    monkeypatch.setattr(costs_routes, "get_summary", fake_summary)
+    token, _device = _pair(harness)
+    body = harness.phone.get("/api/mobile/app/glance", headers=_auth(token)).json()
+    assert body["reminders"] == rows
+    assert body["spend"]["cost_usd"] == 3.5 and body["spend"]["tokens_total"] == 1200
+    assert isinstance(seen["since_ms"], int) and seen["since_ms"] > 0
+
+    _strip_lead_grant(harness)
+    assert harness.phone.get("/api/mobile/app/glance", headers=_auth(token)).status_code == 403

@@ -14,6 +14,7 @@ import {
   type DecisionPage,
   type DecisionQuestion,
   type FieldError,
+  type Glance,
   type MobileApi,
   type Receipt,
   type Timeline,
@@ -44,7 +45,7 @@ interface Draft {
 }
 
 interface State {
-  screen: "pairing" | "inbox" | "question" | "approval" | "receipt" | "chat";
+  screen: "pairing" | "inbox" | "question" | "approval" | "receipt" | "chat" | "glance";
   assistant: string;
   pushKey: string;
   pushOn: boolean;
@@ -62,6 +63,7 @@ interface State {
   timeline: Timeline | null;
   recording: Recorder | null;
   lastSeq: number;
+  glance: Glance | null;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -89,6 +91,7 @@ function newOperationId(): string {
 export class PhoneApp {
   private readonly state: State = {
     screen: "pairing",
+    glance: null,
     assistant: "",
     pushKey: "",
     pushOn: false,
@@ -215,6 +218,7 @@ export class PhoneApp {
       </header>
       <div class="menu" data-menu hidden>
         ${this.state.canChat && this.state.screen !== "chat" ? `<button type="button" class="menu-item" data-action="open-chat">${t("chat")}</button>` : ""}
+        ${this.state.canChat && this.state.screen !== "glance" ? `<button type="button" class="menu-item" data-action="open-glance">${t("glance")}</button>` : ""}
         <button type="button" class="menu-item" data-action="toggle-push">${this.state.pushOn ? t("notifications_off") : t("notifications_on")}</button>
         <button type="button" class="menu-item is-danger" data-action="unpair">${t("unpair")}</button>
       </div>`;
@@ -434,6 +438,68 @@ export class PhoneApp {
       <footer class="composer"><button type="button" class="btn btn-primary" data-action="back-inbox">${t("back_to_inbox")}</button></footer>`;
   }
 
+  // ---------------------------------------------------------------- glance
+
+  private async openGlance(): Promise<void> {
+    this.stopPolling();
+    this.state.screen = "glance";
+    this.renderGlance();
+    try {
+      this.state.glance = await this.options.api.glance();
+      this.state.note = "";
+    } catch (cause) {
+      if (cause instanceof Unpaired) {
+        this.state.note = t("unpaired");
+        this.renderPairing();
+        return;
+      }
+      this.state.note = t("load_failed");
+    }
+    if (this.state.screen === "glance") this.renderGlance();
+  }
+
+  private renderGlance(): void {
+    const glance = this.state.glance;
+    const lang = language();
+    const when = (iso: string | null): string => {
+      const date = iso ? new Date(iso) : null;
+      return date && !Number.isNaN(date.getTime()) ? date.toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" }) : "";
+    };
+    const money = (value: number, currency: string): string =>
+      new Intl.NumberFormat(lang, { style: "currency", currency }).format(value);
+    const rows = glance
+      ? glance.reminders.length
+        ? glance.reminders
+            .map(
+              (r) => `<li class="row row-card"><div class="card">
+                <span class="decision-title">${this.escape(r.text)}</span>
+                <span class="decision-state">${r.overdue ? `${t("glance_overdue")} · ` : ""}${this.escape(when(r.due_at))}</span>
+              </div></li>`,
+            )
+            .join("")
+        : `<li class="row row-empty"><p>${t("glance_empty")}</p></li>`
+      : `<li class="row row-empty"><p>${t("loading")}</p></li>`;
+    const spend = glance?.spend;
+    const spendCard = spend
+      ? `<section class="card"><p class="card-title">${t("glance_spend")}</p>
+          <p>${this.escape(t("glance_spend_line", { usd: money(spend.cost_usd, "USD"), eur: money(spend.cost_usd * spend.eur_per_usd, "EUR"), tokens: spend.tokens_total.toLocaleString(lang) }))}</p>
+          ${spend.subscription_usd > 0 ? `<p class="muted">${this.escape(t("glance_subscription", { usd: money(spend.subscription_usd, "USD") }))}</p>` : ""}
+        </section>`
+      : "";
+    this.options.root.innerHTML = `
+      ${this.header(t("glance"))}
+      <main class="timeline-wrap">
+        ${spendCard}
+        <h2 class="card-title">${t("glance_reminders")}</h2>
+        <ul class="timeline" data-glance>${rows}</ul>
+      </main>
+      ${this.state.note ? `<p class="note is-error" role="alert" data-note>${this.escape(this.state.note)}</p>` : ""}
+      <footer class="inbox-foot">
+        <button type="button" class="btn" data-action="open-glance">${t("refresh")}</button>
+        <button type="button" class="btn" data-action="back-inbox">${t("back_to_inbox")}</button>
+      </footer>`;
+  }
+
   // ------------------------------------------------------------------ chat
 
   private openChat(): void {
@@ -603,7 +669,7 @@ export class PhoneApp {
       await this.refreshChat(immediate);
       return;
     }
-    if (this.state.screen === "pairing" || this.state.screen === "receipt") return;
+    if (this.state.screen === "pairing" || this.state.screen === "receipt" || this.state.screen === "glance") return;
     this.stopPolling();
     if (immediate || this.state.page === null) {
       try {
@@ -857,6 +923,9 @@ export class PhoneApp {
         break;
       case "open-chat":
         this.openChat();
+        break;
+      case "open-glance":
+        void this.openGlance();
         break;
       case "record":
         void this.toggleRecording();

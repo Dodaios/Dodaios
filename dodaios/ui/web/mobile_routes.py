@@ -643,6 +643,52 @@ async def phone_receipt(
     return _json(found)
 
 
+def _glance(request: Request) -> dict[str, Any]:
+    """What is coming up and what this month has cost, read-only."""
+    from datetime import datetime, timezone
+
+    from dodaios.memory.vault.runtime import active
+    from dodaios.notify import reminders
+    from dodaios.ui.web import costs_routes
+
+    items: list[dict[str, Any]] = []
+    vault = active()
+    if vault is not None:
+        for row in reminders.list_due(vault, days=14)[:20]:
+            items.append(
+                {
+                    "id": row.get("id"),
+                    "text": row.get("text"),
+                    "due_at": row.get("due_at"),
+                    "overdue": bool(row.get("overdue")),
+                }
+            )
+    now = datetime.now(timezone.utc)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    summary = costs_routes.get_summary(request, since_ms=int(month_start.timestamp() * 1000))
+    totals = summary.totals
+    return {
+        "reminders": items,
+        "spend": {
+            "since": month_start.isoformat(),
+            "cost_usd": totals.cost_usd,
+            "subscription_usd": totals.subscription_usd,
+            "tokens_total": totals.tokens_total,
+            "eur_per_usd": summary.currency.eur_per_usd,
+        },
+    }
+
+
+@router.get("/api/mobile/app/glance", operation_id="mobile_glance")
+async def phone_glance(
+    request: Request,
+    device: PairedDevice = Depends(require_device),  # noqa: B008
+) -> JSONResponse:
+    """The next reminders and this month's spend, for the phone's glance screen."""
+    _require_lead_chat(device)
+    return _json(await asyncio.to_thread(_glance, request))
+
+
 @router.get("/api/mobile/app/lead", operation_id="mobile_lead")
 async def phone_lead(
     request: Request,
