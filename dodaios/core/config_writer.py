@@ -38,6 +38,7 @@ from .config import (
     OllamaModelOptions,
     clear_config_cache,
 )
+from .kokoro_speakers import KOKORO_DEFAULT_SPEAKER, KOKORO_SPEAKERS
 
 log = logging.getLogger(__name__)
 
@@ -2153,6 +2154,17 @@ _TTS_DEFAULTS: dict[str, dict[str, str]] = {
         "voice_en": "vits-piper-en_US-ryan-medium",
         "language_code": "auto",
     },
+    "kokoro-local": {
+        # One multi-speaker bundle: both voice keys name the Kokoro speaker, so
+        # the settings screen never shows a cloud voice Kokoro cannot speak
+        # with. "auto" for the same reason as Piper: a non-English turn is
+        # handed to the Piper voice of its language, which needs the per-turn
+        # language.
+        "model": "",
+        "voice_de": KOKORO_DEFAULT_SPEAKER,
+        "voice_en": KOKORO_DEFAULT_SPEAKER,
+        "language_code": "auto",
+    },
 }
 
 # Per-provider voice allowlist — when the existing voice does not match the
@@ -2175,6 +2187,8 @@ _VOICES_FOR_PROVIDER: dict[str, frozenset[str]] = {
             "vits-piper-pt_PT-tugao-medium",
         }
     ),
+    # Every English Kokoro speaker (dodaios/core/kokoro_speakers.py).
+    "kokoro-local": frozenset(KOKORO_SPEAKERS),
     "gemini-flash-tts": frozenset(
         {
             "Charon",

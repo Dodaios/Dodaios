@@ -45,6 +45,7 @@ from dodaios.brain.curated_models import (
     _curated,
 )
 from dodaios.core import config as cfg
+from dodaios.core.kokoro_speakers import KOKORO_SPEAKERS
 
 log = logging.getLogger(__name__)
 
@@ -205,6 +206,12 @@ TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
                 ("vits-piper-es_ES-sharvard-medium", "Sharvard — Spanish, feminine"),
             ]
         ),
+    ),
+    # Kokoro (on-device): one bundle holds every speaker, so this is a speaker
+    # pick, read from the one speaker table (dodaios/core/kokoro_speakers.py).
+    "kokoro-local": (
+        "voice",
+        _curated([(name, speaker.label) for name, speaker in KOKORO_SPEAKERS.items()]),
     ),
     # ElevenLabs picks a VOICE ID (opaque hashes), so the curated list carries
     # human names as labels while the value stays the id. The picker's
