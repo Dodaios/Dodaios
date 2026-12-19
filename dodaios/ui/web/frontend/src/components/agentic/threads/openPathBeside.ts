@@ -6,7 +6,7 @@ import { panelWorkspace } from "@/store/ideChat";
 import { matchProjectPath } from "./projectPathMatch";
 
 /** A path with no drive, no leading slash and no `~`: an answer named it from some folder. */
-function isRelative(path: string): boolean {
+export function isRelative(path: string): boolean {
   return !/^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(path.trim());
 }
 

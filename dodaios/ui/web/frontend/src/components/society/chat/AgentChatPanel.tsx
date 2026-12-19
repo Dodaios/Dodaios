@@ -44,7 +44,7 @@ import { AudioLines, Plus, RotateCcw, Send, Square } from "lucide-react";
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { transcriptFromTimeline } from "@/components/home/assistantStatus";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
-
+import { ExplorerPathScope } from "@/components/agentic/threads/ExplorerPathScope";
 import { AgentChatStoreProvider, useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
@@ -486,8 +486,8 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
           <AgentConversationsBar agentId={agent.agentId} agentName={displayName(agent.agentId, agent.name)} displayName={displayName} />
         </div>
       </ChatTopChrome>
-      <Transcript key={`${activeSessionId ?? ""}:${view.boundaryId}`} items={shownItems} agent={agent} roster={roster} onDecide={decide}
-        onRetry={busy ? undefined : (text) => void send(text)} />
+      <ExplorerPathScope cwd={draft.cwd}><Transcript key={`${activeSessionId ?? ""}:${view.boundaryId}`} items={shownItems} agent={agent} roster={roster} onDecide={decide}
+        onRetry={busy ? undefined : (text) => void send(text)} /></ExplorerPathScope>
       {activeSessionId && socketState !== "open" && socketState !== "idle" ? (
         <p role="status" className="px-4 pb-1 text-xs text-muted-foreground">
           {t(socketState === "closed" ? "society.chat.reconnecting" : "society.chat.connecting")}

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeftRight, ArrowRight, ChevronLeft, ChevronRight, Crosshair, ExternalLink, ListChecks, MessagesSquare, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
@@ -9,8 +9,9 @@ import { rejoinTeamMember, TEAM_THREADS_KEY, teamThreadKey, type TeamMember, typ
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { ThreadFolder, ThreadTurn } from "../ThreadTimeline";
-import { ChatLinkCwd } from "@/components/agentchat/chatPaths";
+import { ChatLinkCwd, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { SelectionActionBar } from "../SelectionActionBar";
+import { openChatPathInExplorer } from "../openChatPathInExplorer";
 import { useMemberTimeline } from "./memberStreams";
 import { useMemberStatus } from "./memberLive";
 import { PlanPanel } from "./PlanPanel";
@@ -241,6 +242,11 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
     return () => observer.disconnect();
   }, []);
   const items = timeline.items;
+  // A file or folder an answer names opens in the coding view's Explorer —
+  // the room has no file panel of its own to fall back to.
+  const openPath = useCallback((path: string) => {
+    void openChatPathInExplorer(path, folder);
+  }, [folder]);
   return <div className="flex min-h-0 flex-1 flex-col" data-testid={`team-chat-${member.member_id}`}>
     <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
       <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-secondary">
@@ -268,6 +274,7 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
     </div>
     <ThreadFolder.Provider value={folder}>
       <ChatLinkCwd.Provider value={folder}>
+      <ChatPathOpener.Provider value={openPath}>
       <div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
         <div ref={scroller} className="h-full overflow-y-auto scrollbar-jarvis" data-testid="team-chat-scroll"
           onScroll={(event) => {
@@ -288,6 +295,7 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
           <ArrowDown className="h-4 w-4" />
         </button>}
       </div>
+      </ChatPathOpener.Provider>
       </ChatLinkCwd.Provider>
     </ThreadFolder.Provider>
   </div>;

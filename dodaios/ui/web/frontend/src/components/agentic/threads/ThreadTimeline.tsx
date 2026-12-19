@@ -1380,7 +1380,7 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
       void import("./openHtmlLink").then((module) => module.openHtmlLink(path, folder));
       return;
     }
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line));
+    void import("./openChatPathInExplorer").then((module) => module.openNamedPath(path, folder, line));
   }, [folder]);
 
   const win = computeWindow(shown, heightsRef.current, scrollMetrics.top, scrollMetrics.height, pinned.current);

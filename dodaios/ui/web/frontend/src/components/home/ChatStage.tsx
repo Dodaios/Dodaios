@@ -16,7 +16,8 @@ import { ChatTopicBar, TurnTopicPicker } from "@/components/agentchat/ChatTopicB
 import { LiveAgentMap } from "@/components/agentchat/LiveAgentMap";
 import { LiveFoldCard } from "@/components/agentchat/LiveFoldCard";
 import { MessageTopicContextMenu } from "@/components/agentchat/MessageTopicContextMenu";
-import { ChatLinkCwd } from "@/components/agentchat/chatPaths";
+import { ChatLinkCwd, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { openChatPathInExplorer } from "@/components/agentic/threads/openChatPathInExplorer";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
 import { withOutbox } from "@/components/agentchat/outbox";
@@ -263,6 +264,12 @@ function ChatStageContent() {
     y: number;
     turnId: string;
   } | null>(null);
+  // A file or folder an answer names opens in the coding view's Explorer —
+  // this chat has no thread beside it, so the path would otherwise leave
+  // the app entirely.
+  const openChatPath = useCallback((path: string) => {
+    void openChatPathInExplorer(path, cwd);
+  }, [cwd]);
   const onTurnContextMenu = useCallback(
     (event: MouseEvent<HTMLDivElement>, turn: TurnItem) => {
       if (!activeSessionId || sessionTopicState.topics.length === 0) return;
@@ -471,6 +478,7 @@ function ChatStageContent() {
         >
           {/* The chat's folder resolves the file links its answers write. */}
           <ChatLinkCwd.Provider value={cwd}>
+          <ChatPathOpener.Provider value={openChatPath}>
           {items.length === 0 && sessionTopicState.activeTopicId ? (
             <p className="py-8 text-center text-sm text-muted-foreground" data-testid="topic-empty-state">
               {t("agent_chat.topics_empty_filter")}
@@ -497,6 +505,7 @@ function ChatStageContent() {
             onTurnContextMenu={onTurnContextMenu}
           />
           )}
+          </ChatPathOpener.Provider>
           </ChatLinkCwd.Provider>
           {isJarvis && <Suspense fallback={null}><FirstConversation /></Suspense>}
         </div>
