@@ -145,6 +145,6 @@ does not override the need for confirmation on risky or destructive actions.
 | Dev preview and the Dev app | docs/dev-preview.md, docs/dev-instance.md |
 | Platform parity (Windows, macOS, Linux) | docs/os-parity.md |
 | The four learning loops on one page | docs/learning-book.md |
-| Architecture decisions | docs/adr/ |
+| Architecture decisions, risky-action policy | docs/adr/, docs/risky-actions.md |
 | Marketplace plugin auth | docs/marketplace/browser-auth-standard.md |
-| Risky-action policy | docs/risky-actions.md |
+| The owner's idea backlog: add, pick, advance an idea | docs/backlog/AGENTS.md |

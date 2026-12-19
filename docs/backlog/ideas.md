@@ -1,0 +1,89 @@
+# Idea backlog
+
+The owner's ideas, top entry first. Statuses and rules: [AGENTS.md](AGENTS.md).
+Statuses: `Idea` → `SDD done` → `Implemented`.
+
+<!-- Copy for a new entry, at the position that matches its priority:
+
+## BL-NNN · Short title
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: YYYY-MM-DD
+- Updated: YYYY-MM-DD
+- PR: none
+- Idea: what the owner wants and why, in a few sentences.
+- Skipped stages: none
+- Log:
+  - YYYY-MM-DD: added.
+-->
+
+## BL-001 · Show Grok usage limits like the other agents
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-19
+- Updated: 2026-12-19
+- PR: none
+- Idea: The owner cannot see the Grok agent's limits. Show its usage limits the same
+  way every other agent shows them. Starting point: `_grok_build_usage` in
+  `dodaios/agent_usage.py` reports that Grok Build 2 does not share its plan usage yet.
+- Skipped stages: none
+- Log:
+  - 2026-12-19: added.
+
+## BL-002 · Usage resets for Claude, as Codex has
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-19
+- Updated: 2026-12-19
+- PR: none
+- Idea: Give Claude the same usage reset that Codex has. Starting point:
+  `dodaios/agent_resets.py` redeems Codex resets through its app-server protocol and
+  sends Claude only to a browser page; the spec must find a verified reset contract.
+- Skipped stages: none
+- Log:
+  - 2026-12-19: added.
+
+## BL-003 · Usage resets for Antigravity, as Codex has
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-19
+- Updated: 2026-12-19
+- PR: none
+- Idea: Give Antigravity the same usage reset that Codex has. Starting point:
+  `dodaios/agent_resets.py`, which has no Antigravity entry today.
+- Skipped stages: none
+- Log:
+  - 2026-12-19: added.
+
+## BL-004 · Make the Devin usage limit useful
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-19
+- Updated: 2026-12-19
+- PR: none
+- Idea: The Devin limit display is of almost no use today. It does not show the
+  accumulated value of its second limit, and it does not show when the owner has run
+  out of quota. Show both limits with their totals and a clear quota-exceeded state.
+  Starting point: the Devin section of `dodaios/agent_usage.py`.
+- Skipped stages: none
+- Log:
+  - 2026-12-19: added.
+
+## BL-005 · Configurable number of split thread columns
+
+- Status: Idea
+- Slug: (set at specify)
+- Added: 2026-12-19
+- Updated: 2026-12-19
+- PR: none
+- Idea: Split view stops at four windows. The owner has an ultrawide screen and can
+  follow more, so the limit should be a setting. Starting point: `MAX_THREAD_COLUMNS`
+  in `dodaios/ui/web/frontend/src/store/ideThreads.ts`.
+- Skipped stages: none
+- Log:
+  - 2026-12-19: added.
