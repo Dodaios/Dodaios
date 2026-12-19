@@ -92,8 +92,8 @@
 - id: settings-wake-word-en
   category: settings
   lang: en
-  utterance: "Change my wake word to Nova."
-  expect: {tool: wake-word-set, args: {phrase: Nova}}
+  utterance: "Change the wake word to Hey Atlas."
+  expect: {tool: wake-word-set, args: {phrase: Atlas}}
 - id: settings-reply-language-es
   category: settings
   lang: es

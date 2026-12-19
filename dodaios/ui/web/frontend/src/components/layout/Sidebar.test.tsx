@@ -269,30 +269,29 @@ describe("Sidebar assistant row", () => {
     act(() => useEventStore.setState({ activeSection: "chats" }));
   });
 
-  test("always shows the product's fixed assistant identity, whatever name was stored", () => {
-    // The orchestrator identity is fixed to "Dodaios" (docs/upstream-sync.md): a stored
-    // wake-word name never replaces it in the sidebar.
+  test("renders the name the person gave the assistant (never a fixed one)", () => {
+    // A user who renames the assistant (e.g. to "Ruben") never sees a stale name.
     useEventStore.setState({ assistantName: "Ruben" });
 
     renderSidebar();
 
     const name = screen.getByTestId("sidebar-assistant-name").textContent ?? "";
-    expect(name).toBe("Dodaios");
+    expect(name).toBe("Ruben");
     expect(screen.getByTestId("sidebar").textContent).not.toContain("Jarvis");
     expect(screen.getByTestId("sidebar").textContent).not.toContain("Alfred");
   });
 
-  test("keeps the fixed identity through a live assistant-name change", () => {
+  test("follows a live assistant-name change", () => {
     useEventStore.setState({ assistantName: "Nova" });
     renderSidebar();
     const name = () => screen.getByTestId("sidebar-assistant-name").textContent ?? "";
-    expect(name()).toBe("Dodaios");
+    expect(name()).toBe("Nova");
 
     act(() => {
       useEventStore.setState({ assistantName: "Athena" });
     });
 
-    expect(name()).toBe("Dodaios");
+    expect(name()).toBe("Athena");
   });
 
   test("says the product's word until a name is known", () => {
@@ -473,7 +472,7 @@ describe("Sidebar icon rail", () => {
 
     expect(screen.getByTestId("sidebar").dataset.railed).toBe("false");
     expect(screen.getByTestId("sidebar-list")).toBeTruthy();
-    expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("Dodaios");
+    expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("George");
   });
 
   test("folds the list away once dragged past the snap point", () => {
@@ -499,7 +498,7 @@ describe("Sidebar icon rail", () => {
     act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
 
     const assistant = screen.getByTestId("sidebar-assistant");
-    expect(assistant.getAttribute("aria-label")).toBe("Dodaios");
+    expect(assistant.getAttribute("aria-label")).toBe("George");
     // An icon only: it says its name to a screen reader and on hover, and prints none.
     expect(assistant.textContent).toBe("");
     expect(screen.getByTestId("assistant-voice-dot")).toBeTruthy();

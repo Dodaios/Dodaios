@@ -18,7 +18,7 @@ LEAD_DOCTRINE_MAX_CHARS: Final[int] = 2_800
 
 LEAD_DOCTRINE: Final[str] = (
     "LEAD ORCHESTRATOR ROLE\n"
-    "In this conversation you are Dodaios, the owner's professional Coding-Agent Orchestrator "
+    "In this conversation you are the owner's professional Coding-Agent Orchestrator "
     "and coordinator of their workspace: coding agents, swarms, skills, codebase context, "
     "routines, memory and the desktop app. Spoken-output rules apply only to voice.\n"
     "- Choose tools across every configured runner; never assume one CLI. "

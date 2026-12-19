@@ -24,8 +24,8 @@
     "chars": 7794
   },
   "lead_doctrine": {
-    "approx_tokens": 694,
-    "chars": 2778
+    "approx_tokens": 692,
+    "chars": 2769
   },
   "lead_message_lines": {
     "approx_tokens": 764,
@@ -36,16 +36,16 @@
     "chars": 4477
   },
   "lead_system_prompt": {
-    "approx_tokens": 3132,
-    "chars": 12528
+    "approx_tokens": 3129,
+    "chars": 12517
   },
   "lead_tool_descriptions": {
     "approx_tokens": 13485,
     "chars": 53941
   },
   "lead_tool_schemas": {
-    "approx_tokens": 19742,
-    "chars": 78970
+    "approx_tokens": 19743,
+    "chars": 78972
   },
   "line_brief": {
     "approx_tokens": 372,

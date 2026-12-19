@@ -7,6 +7,7 @@ import { resolveThreadStatusDot } from "@/components/layout/threadStatusDot";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
 import { useT } from "@/i18n";
+import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { cn } from "@/lib/utils";
 import { useAgentChatStore } from "@/store/agentChat";
@@ -57,8 +58,9 @@ export function openAssistantConversation(): void {
  */
 export function AssistantRow({ railed = false }: { railed?: boolean }) {
   const t = useT();
-  // Fixed orchestrator identity: always "Dodaios", whatever wake-word name is stored.
-  const name = "Dodaios";
+  const ownName = useEventStore((state) => state.assistantName);
+  // The name the person set; the product's word until one is known.
+  const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
   const voice = useVoiceIndicator();
   const activity = useAssistantActivity();
   const here = useAssistantOnStage();

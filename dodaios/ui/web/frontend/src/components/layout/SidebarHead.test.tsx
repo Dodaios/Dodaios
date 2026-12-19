@@ -47,7 +47,7 @@ it("leads the list with two rows alone: a new chat, then the assistant, the same
   render(<SidebarHead />);
   const rows = ["sidebar-new-chat", "sidebar-assistant"].map((id) => screen.getByTestId(id));
   expect(rows[0].compareDocumentPosition(rows[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(rows.map((row) => row.textContent)).toEqual(["New chat", "Dodaios"]);
+  expect(rows.map((row) => row.textContent)).toEqual(["New chat", "George"]);
   for (const row of rows) expect(row.className).toContain("h-[30px]");
   // What one starts now and then is behind the title, not a row of its own.
   expect(screen.queryByText("New team thread")).toBeNull();

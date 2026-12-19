@@ -1396,13 +1396,13 @@
    "key": "settings-wake-word-en",
    "category": "settings",
    "lang": "en",
-   "utterance": "Change my wake word to Nova.",
+   "utterance": "Change the wake word to Hey Atlas.",
    "expect": {
     "tools": [
      "wake-word-set"
     ],
     "args": {
-     "phrase": "Nova"
+     "phrase": "Atlas"
     }
    }
   },

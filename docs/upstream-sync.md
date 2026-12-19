@@ -64,13 +64,14 @@ upstream/main` shows only what upstream did after that point.
   `ui/web/agentic_ide_routes/models.py`. The update button is one copy now: `TopBar.tsx` is
   a three-way merge that keeps the fork's layout menu, read-aloud badge and emergency stop
   beside upstream's Chat or Grid switch, and the sidebar loads `UpdateButton.tsx` lazily.
-- **Assistant identity (a behavior change, on purpose):** upstream fixed the orchestrator's
-  name to "Dodaios" (`FIXED_ASSISTANT_NAME`, no longer derived from the wake word). The
-  fork adopted it end to end: the Python resolver, `assistantNameCache.ts`, the sidebar row
-  and the lead name. The wake phrase still triggers the assistant; it just no longer renames
-  it. The fork's tests that expected a wake-word name now expect "Dodaios". To bring the
-  customizable name back, revert `dodaios/core/assistant_name.py`, `branding.py`,
-  `assistantNameCache.ts` and `AssistantRow.tsx` together with those tests.
+- **Assistant name stays the fork's:** upstream fixed the orchestrator's name to "Dodaios"
+  (`FIXED_ASSISTANT_NAME`). The fork does not follow it: the assistant's name is still derived
+  from the wake phrase (`dodaios/brain/assistant_name.py`, `core/branding.py`,
+  `brain/identity.py`, `assistantNameCache.ts` and the sidebar row, the lead name and the
+  pet badge). The first merge adopted the fixed name by mistake and a follow-up restored the
+  fork's version; the lead doctrine sentence "you are Dodaios" became name-neutral so it does
+  not contradict the name directive. When a sync brings an upstream change to one of those
+  files or to its tests, keep the fork's name logic and take the rest.
 - **Held-back upstream tests:** `docs/upstream-sync/held-back-tests.txt` lists the tests
   that arrived with the merge and cover a feature this fork did not import. `tests/conftest.py`
   skips each entry with a reason (a `module` line skips a whole file before it is imported,
