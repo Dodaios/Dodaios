@@ -152,6 +152,18 @@ class FindAppActionTool:
         )
 
 
+def _extract_action_body(
+    entry: Any, params: dict[str, Any]
+) -> tuple[Any, dict[str, Any]]:
+    """Extract request body only when ``entry.has_body`` is True."""
+    if not entry.has_body:
+        return None, params
+    body = params.pop("body", None)
+    if body is None and params:
+        return params, {}  # a model that flattened the body still gets it through
+    return body, params
+
+
 class RunAppActionTool:
     """Run one app action by id, under the person's per-action policy."""
 
@@ -246,9 +258,7 @@ class RunAppActionTool:
                 )
             path = path.replace("{" + name + "}", quote(str(params.pop(name)), safe=""))
         query = {k: params.pop(k) for k in list(params) if k in entry.query_params}
-        body = params.pop("body", None)
-        if body is None and entry.has_body and params:
-            body, params = params, {}  # a model that flattened the body still gets it through
+        body, params = _extract_action_body(entry, params)
         # A misspelled name used to be dropped and the action ran on defaults.
         body_fields = (entry.parameters.get("properties", {}).get("body") or {}).get("properties")
         unknown = sorted(params) + (

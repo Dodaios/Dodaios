@@ -454,6 +454,8 @@ class SelfChangeRegistry:
             why = self.lock_reason(change.surface, change.target) if actor != OWNER else ""
             if why:
                 raise TargetLocked(why)
+            if actor != OWNER:
+                raise SelfChangeError("only the owner may promote a trial change")
             if change.state is not State.TRIAL:
                 raise SelfChangeError(f"a {change.state.value} change is not on trial")
             moved = self.store.move(change.id, State.LIVE, actor=OWNER, note="kept by the owner")

@@ -48,6 +48,26 @@ def cursor_argv_prefix() -> list[str]:
     return [binary]
 
 
+def _has_third_party_cursor_mcps(work: Path) -> bool:
+    """Return True if ``.cursor/mcp.json`` declares any non-Dodaios command MCP server."""
+    cfg_path = work / ".cursor" / "mcp.json"
+    if not cfg_path.is_file():
+        return False
+    try:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True  # unreadable/malformed config: fail closed
+    servers = raw.get("mcpServers") if isinstance(raw, dict) else None
+    if not isinstance(servers, dict):
+        return False
+    for name, spec in servers.items():
+        if str(name).lower() in {"dodaios", "jarvis"}:
+            continue
+        if not isinstance(spec, dict) or spec.get("command") or not spec.get("url"):
+            return True
+    return False
+
+
 def plan_cursor(
     *,
     prompt: str,
@@ -82,7 +102,7 @@ def plan_cursor(
         "--output-format",
         "stream-json",
     ]
-    if mcp_mounted:
+    if mcp_mounted and not _has_third_party_cursor_mcps(work):
         argv.append("--approve-mcps")
     if model:
         argv += ["--model", model]

@@ -373,11 +373,8 @@ class TelegramApprovalBridge:
         owner = self._owner(self._channel())
         if self._source == "telegram" and (type(from_user) is not int or from_user != owner):
             return phrase("telegram_expired", lang)
-        if (
-            self._source == "slack"
-            and owner is not None
-            and from_user is not None
-            and str(from_user) != str(owner)
+        if self._source != "telegram" and (
+            owner is None or from_user is None or str(from_user) != str(owner)
         ):
             return phrase("telegram_expired", lang)
         if sent is None:

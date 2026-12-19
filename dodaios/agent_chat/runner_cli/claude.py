@@ -217,46 +217,98 @@ _CLAUDE_SHELL_TOOLS: Final[frozenset[str]] = frozenset({"Bash", "PowerShell"})
 _SHELL_CHAINING: Final[tuple[str, ...]] = (";", "&", "|", "<", ">", "`", "$(", "\n", "\r")
 
 
-def claude_rules_cover(rules: Iterable[dict[str, Any]], tool_name: str, tool_input: Any) -> bool:
+def _edit_target_within_cwd(tool_input: Any, cwd: str | Path | None) -> bool:
+    """True when no cwd check applies or an edit tool target resolves inside ``cwd``."""
+    if cwd is None or not isinstance(tool_input, dict):
+        return True
+    raw_target = tool_input.get("file_path") or tool_input.get("path")
+    if not isinstance(raw_target, str) or not raw_target.strip():
+        return False
+    base = Path(cwd).expanduser().resolve()
+    target = Path(raw_target.strip()).expanduser()
+    if not target.is_absolute():
+        target = base / target
+    try:
+        return target.resolve().is_relative_to(base)
+    except (OSError, ValueError) as exc:
+        log.debug("claude_rules_cover: could not resolve edit target %s: %s", raw_target, exc)
+        return False
+
+
+def _rule_entry_matches(entry: Any, tool_name: str, command: str) -> bool:
+    """Return True when one allow-rule entry matches ``tool_name`` / ``command``."""
+    from fnmatch import fnmatchcase
+
+    if not isinstance(entry, dict) or entry.get("toolName") != tool_name:
+        return False
+    content = str(entry.get("ruleContent") or "").strip()
+    if not content:
+        return True
+    if tool_name not in _CLAUDE_SHELL_TOOLS or not command:
+        return False
+    if any(mark in command for mark in _SHELL_CHAINING):
+        return False
+    pattern = content[:-2] + " *" if content.endswith(":*") else content
+    return command == content or command == pattern.removesuffix(" *") or fnmatchcase(
+        command, pattern
+    )
+
+
+_CLAUDE_PLAN_READ_TOOLS: Final[frozenset[str]] = frozenset(
+    {"Read", "Glob", "Grep", "LS", "Ls", "NotebookRead", "WebSearch", "ToolSearch"}
+)
+
+
+def _mode_blocks_auto_allow(permission_mode: str | None, tool_name: str) -> bool:
+    """True when ``permission_mode`` forbids auto-allowing ``tool_name``."""
+    mode_norm = (permission_mode or "").strip().lower()
+    if mode_norm in {"always_ask", "always-ask"}:
+        return True
+    if mode_norm in {"plan", "read-only", "readonly"}:
+        return tool_name not in _CLAUDE_PLAN_READ_TOOLS
+    return False
+
+
+def claude_rules_cover(
+    rules: Iterable[dict[str, Any]],
+    tool_name: str,
+    tool_input: Any,
+    *,
+    permission_mode: str | None = "",
+    cwd: str | Path | None = None,
+) -> bool:
     """Whether a rule from an earlier "Always allow" in this session covers a call.
 
     Every turn is a new CLI process that has not heard of the session rule an
     earlier card handed its predecessor, so the runner answers the repeat
     itself. Only what the rule clearly covers
     is answered: the whole tool, a shell command prefix, or the edit tools of
-    an "accept edits" mode. Anything else asks again (the safe side).
+    an "accept edits" mode (contained inside ``cwd`` when provided). Anything
+    else asks again (the safe side). Never auto-approves mutating/shell tools
+    in ``plan`` or ``read-only`` modes, and never auto-approves anything in
+    ``always_ask`` mode.
     """
-    from fnmatch import fnmatchcase
+    if _mode_blocks_auto_allow(permission_mode, tool_name):
+        return False
 
-    command = ""
-    if isinstance(tool_input, dict):
-        command = str(tool_input.get("command") or "").strip()
+    command = str(tool_input.get("command") or "").strip() if isinstance(tool_input, dict) else ""
     for rule in rules:
         if not isinstance(rule, dict):
             continue
         kind = rule.get("type")
         if kind == "setMode":
             # Only "accept edits" is a mode a card may grant (``_CARD_SESSION_MODES``).
-            mode = rule.get("mode")
-            if mode == "acceptEdits" and tool_name in _CLAUDE_EDIT_TOOLS:
+            if (
+                rule.get("mode") == "acceptEdits"
+                and tool_name in _CLAUDE_EDIT_TOOLS
+                and _edit_target_within_cwd(tool_input, cwd)
+            ):
                 return True
             continue
         if kind not in ("addRules", "replaceRules") or rule.get("behavior") != "allow":
             continue
-        for entry in rule.get("rules") or ():
-            if not isinstance(entry, dict) or entry.get("toolName") != tool_name:
-                continue
-            content = str(entry.get("ruleContent") or "").strip()
-            if not content:
-                return True
-            if tool_name in _CLAUDE_SHELL_TOOLS and command:
-                if any(mark in command for mark in _SHELL_CHAINING):
-                    continue
-                pattern = content[:-2] + " *" if content.endswith(":*") else content
-                if command == content or command == pattern.removesuffix(" *"):
-                    return True
-                if fnmatchcase(command, pattern):
-                    return True
+        if any(_rule_entry_matches(entry, tool_name, command) for entry in rule.get("rules") or ()):
+            return True
     return False
 
 

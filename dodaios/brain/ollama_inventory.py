@@ -416,6 +416,10 @@ async def _sweep(
         base.append(info)
     semaphore = asyncio.Semaphore(_SHOW_CONCURRENCY)
     probed = await asyncio.gather(*(_show(client, root, m, semaphore) for m in base))
+    if not include_cloud:
+        # A custom tag can reveal its remote origin only in /api/show.
+        names.difference_update(m.name for m in probed if m.cloud)
+        probed = [m for m in probed if not m.cloud]
     return sorted(probed, key=lambda m: m.modified_at, reverse=True), frozenset(names)
 
 

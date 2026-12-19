@@ -108,7 +108,13 @@ def _run(
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.setdefault("GIT_EDITOR", "true")
     env["GH_PROMPT_DISABLED"] = "1"
-    command = [program, *args] if program != "git" else ["git", "-c", "core.quotepath=off", *args]
+    from dodaios.core.git_safe import safe_git_prefix
+
+    command = (
+        [program, *args]
+        if program != "git"
+        else [*safe_git_prefix(allow_network=True), *args]
+    )
     try:
         return subprocess.run(
             command,

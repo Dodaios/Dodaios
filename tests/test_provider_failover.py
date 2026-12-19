@@ -333,8 +333,12 @@ def test_context_handover_strips_nested_handover_blocks(tmp_path: Any) -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_continue_on_fallback_provider_switches_and_resumes(
+@pytest.mark.parametrize(
+    "stop_at", [None, "selection", "checkpoint", "switch", "handover", "reset"]
+)
+async def test_reactive_failover_dispatch(
     monkeypatch: pytest.MonkeyPatch,
+    stop_at: str | None,
 ) -> None:
     _patch_env(monkeypatch, wait_s=0)
     emitted: list[dict[str, Any]] = []
@@ -342,6 +346,8 @@ async def test_turn_continue_on_fallback_provider_switches_and_resumes(
 
     async def fake_emit(ev: dict[str, Any]) -> None:
         emitted.append(ev)
+        if stop_at == "switch" and ev["kind"] == "session_updated":
+            handle.cancel.set()
 
     async def fake_run(
         handle: Any, prompt: str, target_runner: str, conversation: str | None
@@ -373,6 +379,39 @@ async def test_turn_continue_on_fallback_provider_switches_and_resumes(
         limit=mf.LimitSignal(usage_limit=True, resets_at=20_000.0),
     )
 
+    def checkpoint(*args: Any) -> str:
+        assert stop_at != "selection"
+        if stop_at == "checkpoint":
+            handle.cancel.set()
+        return ""
+
+    async def handover(*args: Any, **kwargs: Any) -> str:
+        assert stop_at != "switch"
+        if stop_at == "handover":
+            handle.cancel.set()
+        return "Continue"
+
+    async def reset(*args: Any) -> bool:
+        handle.cancel.set()
+        return True
+
+    monkeypatch.setattr(pf, "capture_git_checkpoint", checkpoint)
+    if stop_at == "selection":
+        choose = pf.choose_reactive_target
+
+        def select(*args: Any, **kwargs: Any) -> Any:
+            decision = choose(*args, **kwargs)
+            handle.cancel.set()
+            return decision
+
+        monkeypatch.setattr(pf, "choose_reactive_target", select)
+    if stop_at in {"switch", "handover"}:
+        monkeypatch.setattr(turn_mod, "_prepare_handover_prompt", handover)
+    if stop_at == "reset":
+        wait = pf.FailoverDecision("wait", "wait", "codex-cli", "codex", wait_seconds=1)
+        monkeypatch.setattr(pf, "choose_reactive_target", lambda *a, **kw: wait)
+        monkeypatch.setattr(turn_mod, "_wait_for_reset", reset)
+
     out, moved_handle, final_runner = await turn_mod._continue_on_fallback_provider(
         handle,  # type: ignore[arg-type]
         failed,
@@ -382,6 +421,19 @@ async def test_turn_continue_on_fallback_provider_switches_and_resumes(
         raw_prompt="Fix bug #42",
         resume="vs-1",
     )
+
+    if stop_at:
+        assert not calls
+        assert out.status == "cancelled"
+        assert out.error is None
+        if stop_at in {"selection", "checkpoint", "reset"}:
+            assert not pf.recent_events()
+            assert final_runner == "codex-cli"
+            assert out.vendor_session == "vs-1"
+        else:
+            assert final_runner == "claude-cli"
+            assert out.vendor_session is None
+        return
 
     assert out.status == "done"
     assert final_runner == "claude-cli"

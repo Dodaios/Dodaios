@@ -226,10 +226,23 @@ def prepare_worktree(
     out, unless ``run_untrusted`` says a person decided otherwise; then
     ``trusted`` is False. A branch of ``origin`` is always trusted.
     """
-    _git("fetch", "--quiet", "origin", fetch_spec(target), cwd=repo)
-    sha = _git("rev-parse", PREVIEW_REF, cwd=repo)
     trusted = True
     number = pull_request_number(target)
+    branch_name = target.strip().removeprefix("refs/heads/")
+    if not number and branch_name.startswith(QUEUE_BRANCH_PREFIX.removeprefix("refs/heads/")):
+        if not run_untrusted:
+            raise SystemExit(
+                f"branch {target!r} is a GitHub merge-queue branch and may hold fork code.\n"
+                f"Only a person who has read every changed file may pass {UNTRUSTED_FLAG}; "
+                "an agent never does (docs/dev-preview.md)."
+            )
+        trusted = False
+        print(
+            f"WARNING: branch {target!r} is a merge-queue branch. "
+            "Its code runs on this machine now."
+        )
+    _git("fetch", "--quiet", "origin", fetch_spec(target), cwd=repo)
+    sha = _git("rev-parse", PREVIEW_REF, cwd=repo)
     if number:
         why = refusal(
             sha, on_branch=on_origin_branch(repo, sha), facts=pull_request_facts(repo, number)

@@ -1620,6 +1620,35 @@ async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
         await _stop(host, task)
 
 
+async def test_stop_during_session_cleanup_prevents_host_spawn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, task, port = await _start_host(tmp_path)
+    cancel = asyncio.Event()
+    try:
+        client = await _client(port)
+
+        async def stop_during_cleanup(session_id: str) -> None:
+            cancel.set()
+
+        monkeypatch.setattr(client, "_kill_unattached_session_turns", stop_during_cleanup)
+        with pytest.raises(turn_host_client._SpawnCancelled):
+            await client.spawn(
+                [sys.executable, "-c", "pass"],
+                cwd=str(tmp_path),
+                env=None,
+                stdin=None,
+                keep_stdin=False,
+                meta={"session_id": "stopped"},
+                cancel=cancel,
+            )
+        assert not host._turns
+        assert client.holds_nothing()
+        client.detach()
+    finally:
+        await _stop(host, task)
+
+
 async def test_spawn_kills_an_unattached_orphan_for_the_same_session_before_starting(
     tmp_path: Path,
 ) -> None:

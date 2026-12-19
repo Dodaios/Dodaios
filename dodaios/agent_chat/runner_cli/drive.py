@@ -551,6 +551,9 @@ async def _run_cli_once(
     finally:
         _REMOTE_PLANNING.reset(remote_token)
 
+    if plan.proc is None and handle.cancel.is_set():
+        _release_plan(plan)
+        return _Outcome("cancelled", None, {}, None, None)
     if planner is not None:
         _rc._note_lead_input(
             plan,
@@ -630,9 +633,13 @@ async def _run_cli_once(
                 # process closes it once the turn is over; the host does when
                 # no app has read the turn for a while, so the CLI still ends.
                 close_stdin_on="result" if plan.keep_stdin and plan.shape == "claude" else "",
+                cancel=handle.cancel,
             )
         if hosted is not None:
             proc = hosted
+        elif handle.cancel.is_set():
+            _release_plan(plan)
+            return _Outcome("cancelled", None, {}, None, None)
         else:
             proc = await _rc._spawn_child(plan, cwd, tree, runner)
             if isinstance(proc, _Outcome):
@@ -1027,7 +1034,13 @@ async def _drive_cli(
                 return
             if tool_name != "ExitPlanMode" and (
                 claude_bypass_chosen(runner, session)
-                or claude_rules_cover(always_rules, tool_name, tool_input)
+                or claude_rules_cover(
+                    always_rules,
+                    tool_name,
+                    tool_input,
+                    permission_mode=getattr(session, "permission_mode", ""),
+                    cwd=getattr(session, "cwd", None),
+                )
                 or await dodaios_read_free(session, tool_name, tool_input)
             ):
                 # The person picked "Bypass permissions" (the CLI still asks

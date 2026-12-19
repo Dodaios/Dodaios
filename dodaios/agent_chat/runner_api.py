@@ -818,7 +818,7 @@ def _path_within_cwd(args: dict[str, Any], cwd: Path) -> bool:
     raw = args.get("file_path") or args.get("path")
     if not isinstance(raw, str) or not raw.strip():
         return False
-    target = Path(raw)
+    target = Path(raw.strip()).expanduser()
     if not target.is_absolute():
         target = cwd / target
     try:
@@ -849,7 +849,7 @@ def _evaluate_tool_gate(
         return "confirm", None
     if name in READ_ONLY_TOOLS and not verdict.needs_person:
         return "run", None
-    if permission_mode == "auto":
+    if permission_mode == "auto" and not verdict.needs_person:
         return "run", None
     if (
         permission_mode == "accept-edits"

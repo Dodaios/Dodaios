@@ -176,10 +176,11 @@ async def test_invoke_curated_and_http_call(
         assert r.json()["ok"] is True
         assert r.json()["data"] == {"ui": {"theme": "dark"}}
 
-        # system.config_patch via config_writer against a temporary TOML file
+        # system.config_patch via config_writer against the active config path
+        # (arbitrary caller-supplied `path` overrides must be refused).
         cfg_file = tmp_path / "jarvis.toml"
         cfg_file.write_text('[ui]\ntheme = "light"\n', encoding="utf-8")
-        r = await client.post(
+        rejected = await client.post(
             "/api/v1/invoke",
             json={
                 "action": "system.config_patch",
@@ -191,6 +192,27 @@ async def test_invoke_curated_and_http_call(
                 },
             },
         )
+        assert rejected.json()["ok"] is False
+        assert rejected.json()["error"]["code"] == "forbidden_param"
+
+        from dodaios.core import config as core_config
+
+        orig_resolve = core_config.resolve_config_path
+        core_config.resolve_config_path = lambda: cfg_file  # type: ignore[assignment]
+        try:
+            r = await client.post(
+                "/api/v1/invoke",
+                json={
+                    "action": "system.config_patch",
+                    "params": {
+                        "table": "ui",
+                        "key": "theme",
+                        "value": "midnight",
+                    },
+                },
+            )
+        finally:
+            core_config.resolve_config_path = orig_resolve  # type: ignore[assignment]
         assert r.json()["ok"] is True
         assert 'theme = "midnight"' in cfg_file.read_text(encoding="utf-8")
 

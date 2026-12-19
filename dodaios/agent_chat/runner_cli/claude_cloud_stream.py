@@ -742,7 +742,11 @@ class _CloudStreamSession:
             return False
         session = getattr(self.handle, "session", None)
         return claude_bypass_chosen("claude-cli", session) or claude_rules_cover(
-            always_rules, tool_name, tool_input
+            always_rules,
+            tool_name,
+            tool_input,
+            permission_mode=getattr(session, "permission_mode", None),
+            cwd=getattr(session, "cwd", None),
         )
 
     async def _tool_approval_summary(

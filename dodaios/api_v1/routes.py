@@ -38,7 +38,11 @@ class BatchBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    calls: list[BatchCallBody] = Field(default_factory=list, description="Actions to execute.")
+    calls: list[BatchCallBody] = Field(
+        default_factory=list,
+        max_length=50,
+        description="Actions to execute (max 50 per batch).",
+    )
     parallel: bool = Field(
         default=True, description="Run calls concurrently via asyncio.gather when true."
     )
@@ -114,13 +118,21 @@ async def api_v1_action_detail(action_name: str) -> dict[str, Any]:
     return {"ok": True, "action": spec.to_detail()}
 
 
-@router.post("/invoke", summary="Execute one Control API v1 action in-process")
+@router.post(
+    "/invoke",
+    summary="Execute one Control API v1 action in-process",
+    openapi_extra={"x-jarvis-exclude": True, "x-jarvis-dangerous": True},
+)
 async def api_v1_invoke(body: InvokeBody, request: Request) -> dict[str, Any]:
     reg = get_registry()
     return await reg.invoke(body.action, body.params, app=request.app)
 
 
-@router.post("/batch", summary="Execute multiple Control API v1 actions in parallel or sequence")
+@router.post(
+    "/batch",
+    summary="Execute multiple Control API v1 actions in parallel or sequence",
+    openapi_extra={"x-jarvis-exclude": True, "x-jarvis-dangerous": True},
+)
 async def api_v1_batch(body: BatchBody, request: Request) -> dict[str, Any]:
     reg = get_registry()
     calls = [{"action": c.action, "params": c.params} for c in body.calls]

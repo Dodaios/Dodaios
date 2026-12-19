@@ -267,9 +267,22 @@ _PROVIDER_SECRET_OVERRIDES: ContextVar[Mapping[str, str | None] | None] = Contex
 # Sub-configs (Pydantic models per layer)
 
 
+_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 class ProfileConfig(BaseModel):
     name: str = "default"
     language: str = "auto"
+
+    @field_validator("name")
+    @classmethod
+    def _validate_profile_name(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not _PROFILE_NAME_RE.fullmatch(cleaned):
+            raise ValueError(
+                "Profile name must match ^[A-Za-z0-9_-]{1,64}$ (no path separators or traversal)."
+            )
+        return cleaned
 
 
 class PersonaConfig(BaseModel):
@@ -3392,7 +3405,15 @@ def load_config(
         profile = os.environ.get("JARVIS_PROFILE") or data.get("profile", {}).get("name")
 
     if profile and profile != "default":
-        profile_file = PROFILES_DIR / f"{profile}.yaml"
+        profile_str = str(profile).strip()
+        if not _PROFILE_NAME_RE.fullmatch(profile_str):
+            raise ValueError(
+                f"Invalid profile name {profile_str!r}: must match ^[A-Za-z0-9_-]{{1,64}}$."
+            )
+        base_profiles = PROFILES_DIR.resolve()
+        profile_file = (base_profiles / f"{profile_str}.yaml").resolve()
+        if not profile_file.is_relative_to(base_profiles):
+            raise ValueError(f"Profile path escapes profiles directory: {profile_str!r}")
         if profile_file.exists():
             data = _deep_merge(data, _load_yaml(profile_file))
 

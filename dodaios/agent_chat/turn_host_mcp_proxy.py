@@ -47,7 +47,14 @@ MCP_UPSTREAM_READ_TIMEOUT_S = 660.0
 MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024
 _HEADER_LIMIT_BYTES = 64 * 1024
 
-_ALLOWED_PATH_PREFIX = "/api/control/mcp"
+_ALLOWED_EXACT_PATHS = frozenset(
+    {
+        "/api/control/mcp",
+        "/api/control/mcp/",
+        "/api/control/mcp/agents",
+        "/api/control/mcp/agents/",
+    }
+)
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _HOP_BY_HOP = frozenset(
     {
@@ -61,6 +68,11 @@ _HOP_BY_HOP = frozenset(
         "upgrade",
         "host",
         "content-length",
+        "origin",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "sec-fetch-dest",
+        "via",
     }
 )
 
@@ -78,9 +90,45 @@ def _validate_loopback_upstream(base_url: str) -> str:
     return f"http://{parsed.hostname}:{parsed.port}"
 
 
+def _normalize_allowed_mcp_target(target: str) -> str | None:
+    """Validate and normalize an incoming MCP proxy request target.
+
+    Refuses dot-segments, percent-encoded slashes/dots, backslashes, fragments,
+    and control characters so clients cannot traverse out of ``/api/control/mcp``.
+    """
+    import posixpath
+
+    if not target or not target.startswith("/"):
+        return None
+    if any(ch in target for ch in ("#", "\\", "\r", "\n", "\x00")):
+        return None
+    raw_path, sep, query = target.partition("?")
+    low = raw_path.lower()
+    if any(tok in low for tok in ("..", "%2e", "%2f", "%5c", "%00")):
+        return None
+    normalized = posixpath.normpath(raw_path)
+    if raw_path.endswith("/") and not normalized.endswith("/"):
+        normalized += "/"
+    if normalized not in _ALLOWED_EXACT_PATHS:
+        return None
+    return f"{normalized}?{query}" if sep else normalized
+
+
 def _allowed_mcp_path(target: str) -> bool:
-    path = target.split("?", 1)[0]
-    return path == _ALLOWED_PATH_PREFIX or path.startswith(_ALLOWED_PATH_PREFIX + "/")
+    return _normalize_allowed_mcp_target(target) is not None
+
+
+def _is_allowed_proxy_headers(headers: list[tuple[str, str]]) -> bool:
+    """Reject browser cross-origin and DNS-rebound Host headers."""
+    for name, value in headers:
+        low = name.lower()
+        if low in ("origin", "sec-fetch-site"):
+            return False
+        if low == "host":
+            parsed = urlparse(f"http://{value.strip()}")
+            if (parsed.hostname or "").lower() not in _LOOPBACK_HOSTS:
+                return False
+    return True
 
 
 def _is_safe_after_disconnect(method: str, body: bytes) -> bool:
@@ -303,7 +351,8 @@ class TurnHostMcpProxy:
                 if req is None:
                     return
                 method, target, headers, body, close_after = req
-                if not _allowed_mcp_path(target):
+                normalized_target = _normalize_allowed_mcp_target(target)
+                if normalized_target is None:
                     await _write_simple_response(
                         writer,
                         404,
@@ -313,10 +362,18 @@ class TurnHostMcpProxy:
                     if close_after:
                         return
                     continue
+                if not _is_allowed_proxy_headers(headers):
+                    await _write_simple_response(
+                        writer,
+                        403,
+                        b'{"error":"Forbidden proxy request headers."}',
+                        close=True,
+                    )
+                    return
                 self.in_flight += 1
                 try:
                     keep_open = await self._forward(
-                        writer, method, target, headers, body, close_after
+                        writer, method, normalized_target, headers, body, close_after
                     )
                 finally:
                     self.in_flight -= 1
@@ -420,6 +477,7 @@ class TurnHostMcpProxy:
         backoff = self._initial_backoff_s
         waited_for_reconnect = False
         fwd_headers = [(k, v) for k, v in headers if k.lower() not in _HOP_BY_HOP]
+        fwd_headers.append(("Via", "1.1 dodaios-turn-host-mcp-proxy"))
         safe_after_disconnect = _is_safe_after_disconnect(method, body)
         attempts = 0
 
