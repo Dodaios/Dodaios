@@ -51,6 +51,11 @@
 #define AppName "Dodaios"
 #define AppPublisher "Dodaios"
 #define AppUrl "https://github.com/Dodaios/Dodaios"
+; Stable Windows AppUserModelID (mirrors WINDOWS_APP_USER_MODEL_ID in
+; dodaios/core/branding.py) so Start-Menu and pinned taskbar shortcuts group
+; cleanly with the running Dodaios Electron window instead of creating a
+; duplicate taskbar button.
+#define AppUserModelId "PersonalJarvis.PersonalJarvis"
 #define GuiExeName "DodaiosApp.exe"
 ; The windowed launcher's earlier name. The bundle ships it too (dodaios.spec).
 #define LegacyGuiExeName "PersonalJarvis.exe"
@@ -141,9 +146,9 @@ Type: dirifempty; Name: "{autoprograms}\{#LegacyAppName}"
 Type: files; Name: "{userdesktop}\{#LegacyAppName}.lnk"; Check: LegacyShortcutStartsThisApp('{userdesktop}\{#LegacyAppName}.lnk')
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#GuiExeName}"; WorkingDir: "{app}"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#GuiExeName}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#GuiExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#GuiExeName}"; WorkingDir: "{app}"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#GuiExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent

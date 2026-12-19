@@ -15,7 +15,7 @@ point it at a running Dodaios and drive it.
 > output repeats whichever name you typed.
 >
 > Full command list: [`dodaios-cli-reference.md`](dodaios-cli-reference.md)
-> (auto-generated). Design rationale: [`superpowers/specs/2026-06-21-jarvis-cli-design.md`](superpowers/specs/2026-06-21-jarvis-cli-design.md).
+> (auto-generated).
 
 ## How it works
 
@@ -26,7 +26,7 @@ The CLI is a **thin HTTP client over the REST API**, in two layers:
    commands with no extra code. This is what guarantees *every* WebUI action is
    reachable.
 2. **Curated layer (`dodaios <group> <command>`)** — hand-written, ergonomic
-   commands for the common domains: `brain`, `config`, `missions`, `wiki`,
+   commands for the common domains: `brain`, `config`, `missions`,
    `sessions`, `skills`, `outputs`, `board`, `costs`, `workflows`, `conductor`,
    `contacts`, `telephony`, `marketplace`, `mcps`, `docs`, `frontier`,
    `local-models`, `clis`, `commands`, `computer-use`, `friends`, `ide`,
@@ -46,14 +46,14 @@ without administrator rights (`dodaios/setup/cli_path.py`):
 
 | OS | Where the commands live | How the terminal finds them |
 | --- | --- | --- |
-| Windows | `<install folder>in\dodaios.exe`, `dodaiosctl.exe` (and the earlier names `jarvis.exe`, `personal-jarvis.exe`, `jarvisctl.exe`) | that folder is added to the per-user `Path` |
+| Windows | `<install folder>\bin\dodaios.exe`, `dodaiosctl.exe` (and the earlier names `jarvis.exe`, `personal-jarvis.exe`, `jarvisctl.exe`) | that folder is added to the per-user `Path` |
 | macOS | symlinks in `~/.local/bin` | one guarded line in `~/.zshrc` (or the profile of your shell) |
 | Linux | symlinks in `~/.local/bin` | one guarded line in `~/.bashrc` (or the profile of your shell) |
 
 Open a new terminal after the install. An unrelated command that already owns a
 name is kept, never overwritten, and `dodaios --uninstall` removes all of it
-again. A plain `pip install -e .` provides the same commands inside that
-environment.
+again. A source install with `uv sync --frozen --no-editable` provides the
+same commands in the checkout's virtual environment.
 
 ## Start and update the app
 
@@ -77,8 +77,8 @@ what is missing.
 
 `dodaios update` is the terminal twin of the in-app **Update** button for an
 install made with the one-line installer. It uses the same release check, the
-same pinned GitHub release tag and the same installer run, and it rolls back to
-the previous version automatically if anything fails. It reports success only
+same pinned GitHub release tag and the same installer run. A failed install
+triggers an attempt to restore the previous revision. It reports success only
 when the installer confirms it. The app has to be closed first: a running
 desktop app is never quit from the terminal (only a click in the app may do
 that), so `dodaios update` asks you to quit it or click Update in the app
@@ -89,7 +89,7 @@ gets the matching command (`git pull` / `pip install --upgrade`) instead.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | updated, or already the newest version |
-| 1 | the check, download or install failed (an install failure is rolled back) |
+| 1 | the check, download or install failed (an install failure triggers a rollback attempt) |
 | 2 | this copy cannot update itself (developer checkout, pip install, native installer) |
 | 3 | the app is running and has to be closed first |
 
@@ -161,8 +161,8 @@ asks once, and then says plainly what happened. What "installed" is worth differ
 per kind, and the answer says which one you got: a skill that validated is usable
 immediately, and a plugin lands on your list but stays powerless until you
 connect your account. **Exit code 1 means
-"not usable"**: an unknown name, a declined prompt, or a skill whose file failed
-validation. Piped or with `--json` it skips the prose and the prompt and prints
+"not usable"**: an unknown name, a refused install, or a skill whose file failed
+validation. Declining the interactive prompt exits without installing anything. Piped or with `--json` it skips the prose and the prompt and prints
 the API payload (`POST /api/marketplace/community/install/<name>`).
 
 The same install is reachable by just asking for it — "install the skill

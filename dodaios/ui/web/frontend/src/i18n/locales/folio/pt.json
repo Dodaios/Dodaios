@@ -116,7 +116,6 @@
     "pr": {
       "link": "Pull request #{number}",
       "draft": "rascunho",
-      "ready": "pronto a integrar",
       "checks": "Verificações: {checks}",
       "check": {
         "success": "passaram",
@@ -128,7 +127,8 @@
         "pending": "ainda a correr",
         "running": "ainda a correr",
         "none": "nenhuma"
-      }
+      },
+      "ready": "pronto a integrar"
     },
     "local": {
       "note": "Não está no GitHub. O trabalho espera no ramo local"
@@ -203,19 +203,22 @@
       "sent": "{name} está a ler o projeto. As propostas novas aparecem aqui."
     },
     "idea": {
+      "label": "A sua ideia para este projeto",
+      "placeholder": "Descreva uma ideia para este projeto…",
+      "added": "A sua ideia está na lista.",
+      "send": "Acrescentar a proposta",
       "open": "Acrescentar a minha ideia",
       "title_label": "O que deve ser feito?",
       "title_placeholder": "Uma linha, por exemplo: o botão de exportar não faz nada com uma lista vazia",
       "prompt_label": "A ordem para o agente de código",
       "prompt_placeholder": "Diga o que deve ficar diferente depois. Palavras simples chegam.",
-      "send": "Acrescentar a proposta",
       "cancel": "Cancelar",
       "missing": "Escreva uma linha para o título e algumas palavras para a ordem."
     },
     "building": {
-      "title": "Em curso",
       "empty": "Nada está a ser construído. Uma proposta aprovada começa dentro de minutos.",
-      "empty_paused": "Nada está a ser construído. Está tudo em pausa."
+      "empty_paused": "Nada está a ser construído. Está tudo em pausa.",
+      "title": "Em curso"
     },
     "loop": {
       "title": "Em que ponto está o trabalho",
@@ -256,11 +259,115 @@
         "review": "Revisão"
       }
     },
+    "charter": {
+      "open": "Carta",
+      "title": "Carta do projeto",
+      "back": "Voltar ao trabalho",
+      "loading": "A ler a carta",
+      "working": "A tratar disso",
+      "state": {
+        "none": "Ainda não há carta",
+        "draft": "Um rascunho espera por si",
+        "confirmed": "Em vigor",
+        "amendment": "Há alterações à sua espera"
+      },
+      "force": {
+        "draft": "nada está em vigor até o confirmar",
+        "amendment": "até lá, a carta confirmada continua em vigor"
+      },
+      "at": {
+        "drafted": "redigido {when}",
+        "changed": "alterado {when}",
+        "confirmed": "confirmada {when}",
+        "folio": "redigida {when}",
+        "person": "escrita {when}"
+      },
+      "line": {
+        "in_force": "Em vigor",
+        "waits": "Espera por si"
+      },
+      "lists": "As listas da carta",
+      "all": "Todas",
+      "back_to_list": "Voltar à carta",
+      "passage": {
+        "folio": "A passagem em que se baseia",
+        "person": "A passagem de que foi redigida primeiro"
+      },
+      "add_list": "A lista para onde vai a linha",
+      "added": "Acrescentada a «{what}». Aguarda a sua confirmação.",
+      "full": "«{what}» tem {n} linhas, o máximo de uma lista. Remova uma primeiro.",
+      "draft": "Redigir a partir dos ficheiros do projeto",
+      "redraft": "Ler os ficheiros outra vez",
+      "confirm": "Confirmar a carta",
+      "confirm_changes": "Confirmar as alterações",
+      "discard": "Descartar o rascunho",
+      "discard_changes": "Descartar as alterações",
+      "kept": "{n} de {total} linhas redigidas mantidas",
+      "missing": "Não encontrado neste projeto: {what}.",
+      "missing_kind": {
+        "readme": "um README",
+        "docs_index": "um índice da documentação",
+        "decisions": "registos de decisões",
+        "instructions": "ficheiros de instruções para agentes de código"
+      },
+      "section": {
+        "audience": {
+          "title": "Para quem é",
+          "short": "Para quem",
+          "hint": "As pessoas para quem este projeto é feito."
+        },
+        "jobs": {
+          "title": "Tarefas que tira às pessoas",
+          "short": "Tarefas",
+          "hint": "O que alguém consegue fazer com ele, nas suas próprias palavras."
+        },
+        "principles": {
+          "title": "O que defende",
+          "short": "Princípios",
+          "hint": "Aquilo a que o projeto se mantém fiel quando uma escolha é difícil."
+        },
+        "limits": {
+          "title": "Limites firmes",
+          "short": "Limites",
+          "hint": "Uma frase cada, para que uma proposta possa ser verificada contra ela. Nenhuma proposta pode ultrapassar um."
+        },
+        "not": {
+          "title": "O que deliberadamente não é",
+          "short": "Não é",
+          "hint": "O que o projeto deixa de fora de propósito."
+        }
+      },
+      "empty": "Ainda não há nenhuma linha.",
+      "yours": "A sua linha",
+      "change": {
+        "new": "Nova",
+        "changed": "Alterada"
+      },
+      "removed": "Seria removida",
+      "edit": "Reformular",
+      "edit_label": "Reformular uma linha em: {what}",
+      "remove": "Remover",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "add": "Acrescentar a linha",
+      "add_label": "Uma linha sua para: {what}",
+      "error": {
+        "load": "Não foi possível ler a carta. {detail}",
+        "charter_changed": "A carta mudou desde que a leu. Veja-a outra vez e decida depois.",
+        "charter_no_model": "Neste momento não há nenhuma subscrição nem modelo local livre para isto. Nada foi cobrado. Tente mais tarde ou escreva as linhas por si.",
+        "charter_no_answer": "O modelo não deu uma resposta utilizável. Tente outra vez ou escreva as linhas por si.",
+        "charter_empty": "Uma carta precisa de pelo menos uma linha.",
+        "charter_nothing_waits": "Nada espera pela sua confirmação.",
+        "charter_first_visit": "Confirme primeiro de que projetos {name} trata.",
+        "charter_no_revision": "Este projeto não tem nenhum commit que possa ser lido.",
+        "charter_no_project": "Este projeto já não está na biblioteca."
+      }
+    },
     "chronicle": {
       "title": "Histórico",
       "empty": "O trabalho terminado e o abandonado ficam registados aqui, o mais recente primeiro.",
-      "more": "Mostrar {n} entradas mais antigas",
-      "declined": "O agente não alterou nada e explicou porquê:"
+      "declined": "O agente não alterou nada e explicou porquê:",
+      "more": "Mostrar {n} entradas mais antigas"
     },
     "visual": {
       "agent": "O agente de código que o construiu",
@@ -300,16 +407,23 @@
     "inbox": {
       "label": "Trabalho em {project}",
       "needs": "Precisa de si",
-      "next": "A seguir",
       "learned": "Aprendido",
+      "local_branch": "Ramo local",
+      "needs_empty": "Neste momento nada precisa de si.",
+      "back": "Todas as entradas",
+      "work": "Pull requests",
+      "ideas": "Ideias",
+      "kinds": "Tipo de trabalho",
+      "all_kinds": "Tudo",
+      "view_all": "Ver tudo",
+      "view_fewer": "Ver menos",
+      "kind_empty": "Ainda não há nada deste tipo de trabalho aqui.",
+      "next": "A seguir",
       "learned_row": "Verificações e lições",
       "learned_meta": "{checks} verificações, {lessons} lições",
       "review_meta": "Espera pela sua revisão",
-      "local_branch": "Ramo local",
       "queued_meta": "Aprovada, à espera de um agente de código",
-      "needs_empty": "Neste momento nada precisa de si.",
       "select": "Escolha uma entrada à esquerda para a ler aqui.",
-      "back": "Todas as entradas",
       "goals_meta": "{open} em aberto, {done} avaliados",
       "record_meta": "{n} execuções terminadas contadas"
     },
@@ -323,29 +437,26 @@
       "discarded": "descartado"
     },
     "checks": {
-      "title": "Verificações e lições",
-      "checks": "Verificações",
-      "empty": "Quando um erro volta, {name} escreve uma verificação para ele. As verificações aparecem aqui.",
       "when": "aplica-se: {trigger}",
       "tally": "passou {passes}, falhou {fails}",
       "origin": "de: {origin}",
-      "archived": "arquivada"
-    },
-    "lessons": {
-      "title": "Lições",
-      "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
+      "archived": "arquivada",
+      "title": "Verificações e lições",
+      "checks": "Verificações",
+      "empty": "Quando um erro volta, {name} escreve uma verificação para ele. As verificações aparecem aqui."
     },
     "goals": {
       "title": "Metas que {name} definiu para si",
-      "about": "{name} escreve estas metas a partir do seu próprio registo. Uma meta é avaliada quando as suas execuções estiverem concluídas, com os números, e o seu objetivo nunca é alterado depois.",
-      "empty": "Ainda não há nenhuma meta. {name} define a primeira da próxima vez que olhar para este projeto.",
       "baseline_none": "Quando foi definida, ainda não tinha terminado aqui nenhuma execução desse tipo.",
       "set": "definida em {when}",
       "judged": "avaliada em {when}",
       "state": {
         "open": "em aberto",
         "met": "cumprida",
-        "missed": "não cumprida"
+        "missed": "não cumprida",
+        "met_at_a_cost": "cumprida com um custo",
+        "given_up": "abandonada",
+        "superseded": "substituída"
       },
       "level": {
         "name": "Chegar ao nível {next}",
@@ -368,12 +479,16 @@
         "progress": "{counted} de {span} execuções até agora, com uma mediana de {value}.",
         "progress_none": "{counted} de {span} execuções até agora.",
         "result": "A mediana em {counted} execuções foi {value}."
-      }
+      },
+      "row": {
+        "runs": "{counted} de {span} execuções",
+        "proposals": "{counted} de {span} propostas"
+      },
+      "about": "{name} escreve estas metas a partir do seu próprio registo. Uma meta é avaliada quando as suas execuções estiverem concluídas, com os números, e o seu objetivo nunca é alterado depois.",
+      "empty": "Ainda não há nenhuma meta. {name} define a primeira da próxima vez que olhar para este projeto."
     },
     "record": {
       "title": "O que sabe sobre o seu próprio trabalho",
-      "cells": "Por tipo de trabalho",
-      "empty": "Ainda não terminou aqui nenhuma execução, por isso não há nada para contar.",
       "run_one": "1 execução",
       "runs": "{n} execuções",
       "outcome": {
@@ -390,17 +505,99 @@
         "same": "Sem mudança: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores."
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
-      "mastered": "dominado",
       "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
       "sources": "De onde vêm as propostas",
-      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
       "source": {
+        "proposed": "propostas: {n}",
         "started": "começadas: {n}",
         "declined": "recusadas pelo agente: {n}",
         "discarded": "descartadas por si: {n}",
-        "merged": "integradas: {n}"
+        "merged": "integradas: {n}",
+        "row": "{n} de {total} começadas"
       },
-      "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las."
+      "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las.",
+      "state": {
+        "unknown": "Ainda sem execuções",
+        "too_few": "Execuções a menos",
+        "learning": "A aprender",
+        "mastered": "Dominado",
+        "losing": "A perder terreno",
+        "resting": "Em pausa"
+      },
+      "state_few": "Execuções a menos: {settled} de {needed}",
+      "mark": {
+        "clean": "Integrada sem alterações",
+        "corrected": "Integrada depois de a alterar",
+        "closed": "Fechada ou rejeitada",
+        "failed": "Falhada",
+        "declined": "Recusada pelo agente"
+      },
+      "standing": {
+        "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
+        "resting": "Em pausa: por agora {name} não começa este trabalho por si."
+      },
+      "last_one": "A sua última execução",
+      "last": "As suas últimas {n} execuções, a mais recente primeiro",
+      "cells": "Por tipo de trabalho",
+      "empty": "Ainda não terminou aqui nenhuma execução, por isso não há nada para contar.",
+      "mastered": "dominado",
+      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta."
+    },
+    "research": {
+      "scope": "A delimitar a questão",
+      "title": "Investigações",
+      "inspect": "A verificar o projeto",
+      "sources": "A ler fontes",
+      "compare": "A comparar abordagens",
+      "verify": "A verificar as evidências",
+      "ready": "A aguardar desenvolvimento",
+      "building": "A acompanhar o desenvolvimento",
+      "closed": "Investigação encerrada",
+      "measured": "Impacto medido",
+      "unknown": "Evidência inconclusiva",
+      "references": "Evidências",
+      "unread": "Fontes que não foi possível ler",
+      "capacity": "A investigação aguarda recursos disponíveis.",
+      "retry": "A investigação será retomada mais tarde."
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "criada {when}",
+      "updated": "atualizada {when}",
+      "state": {
+        "open": "Aberto",
+        "pending": "Verificações a decorrer",
+        "failing": "Verificações falhadas",
+        "building": "Em curso",
+        "merged": "Integrado",
+        "failed": "Falhado",
+        "idea": "Ideia",
+        "queued": "Aprovada",
+        "check": "Verificação",
+        "lesson": "Lição"
+      }
+    },
+    "local_pr": {
+      "tabs_label": "Seções do pull request local",
+      "tab_conversation": "Conversa",
+      "tab_commits": "Commits",
+      "tab_files": "Arquivos alterados",
+      "no_description": "Nenhum resumo foi escrito para esta alteração.",
+      "ready_to_merge": "Pronto para mesclar no branch local.",
+      "view_files": "Ver arquivos alterados",
+      "commits_empty": "Nenhum commit listado para este branch ainda.",
+      "filter_files": "Filtrar arquivos...",
+      "viewed_progress": "{done} / {total} revisados",
+      "diff_mode": "Layout do diff",
+      "diff_unified": "Unificado",
+      "diff_split": "Dividido",
+      "collapse_all": "Recolher tudo",
+      "expand_all": "Expandir tudo",
+      "viewed": "Revisado"
+    },
+    "lessons": {
+      "title": "Lições",
+      "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
     }
   }
 }

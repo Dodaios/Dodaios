@@ -42,9 +42,9 @@ from dodaios.plugins.tool.spawn_worker import (
 # supported languages are included so a Spanish suppress ACK never false-fails
 # the pool assertions (the composer's _resolve_language can return "es").
 # The pools are {agent} templates; a bare default announcer speaks them with
-# the NEUTRAL brand (no brand provider wired -> "Assistant-Agent").
+# the NEUTRAL brand (no brand provider wired -> "Dodaios-Agent").
 _SUPPRESS_POOL = {
-    _fix_en_article(p.replace("{agent}", "Assistant-Agent"))
+    _fix_en_article(p.replace("{agent}", "Dodaios-Agent"))
     for p in (
         _FALLBACK_ALREADY_RUNNING["de"]
         + _FALLBACK_ALREADY_RUNNING["en"]

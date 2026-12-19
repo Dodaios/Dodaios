@@ -1,4 +1,4 @@
-"""Unit tests for the detached self-restart helper (dodaios.ui.relauncher).
+"""Unit tests for the detached self-restart helper (dodaios.desktop_shell.relauncher).
 
 The wait loop, command construction, argv handling, the new-instance
 verify/retry loop, and the dying-app quit sequence are all pure and injectable,
@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
-from dodaios.ui import relauncher
+from dodaios.desktop_shell import relauncher
 
 
 def test_build_launch_command(monkeypatch):

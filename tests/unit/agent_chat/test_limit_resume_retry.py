@@ -296,13 +296,14 @@ async def test_an_other_failure_stops_the_retry_with_a_reason(
     devin_chat,
 ) -> None:
     svc, _scheduler = devin_chat
-    await _fail_turn(svc, "t1", QUOTA_ERROR)
-    row = await _wait_row(svc)
 
     async def send(session_id: str, text: str, **kwargs: Any) -> str:
         return "try-1"
 
+    # Installed before the refusal arms the retry: the first try can fire as soon as the row exists.
     svc.send = send  # type: ignore[method-assign]
+    await _fail_turn(svc, "t1", QUOTA_ERROR)
+    row = await _wait_row(svc)
     await _wait_try(svc, row["id"], "try-1")
     await _fail_turn(svc, "try-1", "Please sign in again to continue")
     for _ in range(100):

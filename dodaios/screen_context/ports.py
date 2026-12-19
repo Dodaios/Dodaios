@@ -159,9 +159,9 @@ class PersistedBarLocator:
     def position(self) -> Point | None:
         try:
             from dodaios.core.config_writer import DEFAULT_CONFIG_FILE  # noqa: PLC0415
-            from dodaios.ui.dodaiosbar import interaction  # noqa: PLC0415
+            from dodaios.desktop_shell import bar_placement  # noqa: PLC0415
 
-            return interaction.load_jarvisbar_position(Path(DEFAULT_CONFIG_FILE))
+            return bar_placement.load_jarvisbar_position(Path(DEFAULT_CONFIG_FILE))
         except Exception:  # noqa: BLE001 — the seam must never raise
             log.debug("bar position probe failed", exc_info=True)
             return None

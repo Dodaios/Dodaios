@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, Folder, FolderOpen, FolderPlus, Loader2, X } from "lucide-react";
+import { Check, FolderOpen, Loader2, Pencil, X } from "lucide-react";
 import { fetchFolders } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -12,35 +12,30 @@ interface Props {
   onConnect: (path: string, name?: string) => Promise<void>;
 }
 
-const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card";
-const secondaryButton = `inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 ${focusRing}`;
-const primaryButton = `inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
+const focusRing =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover";
+const secondaryButton = `inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 ${focusRing}`;
+const primaryButton = `inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
 
-/** A project summary with a separate, explicitly confirmed folder selection. */
+/** Single-step project connection: search, browse or create a folder and connect directly. */
 export function ProjectConnectDialog({ onClose, onConnect }: Props) {
   const t = useT();
   const [name, setName] = useState("");
-  const [path, setPath] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false);
   const [candidate, setCandidate] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const nameInput = useRef<HTMLInputElement>(null);
   const pickerRegion = useRef<HTMLDivElement>(null);
-  const folderName = path?.split(/[\\/]/).filter(Boolean).at(-1) || path;
+  const nameInput = useRef<HTMLInputElement>(null);
+
+  const focusSearch = () => {
+    pickerRegion.current?.querySelector<HTMLInputElement>("input")?.focus();
+  };
 
   useEffect(() => {
-    if (choosing) pickerRegion.current?.querySelector<HTMLInputElement>("input")?.focus();
-    else nameInput.current?.focus();
-  }, [choosing]);
-
-  const choose = () => {
-    setCandidate(path);
-    setError(null);
-    setChoosing(true);
-  };
-  const back = () => { setError(null); setChoosing(false); };
+    if (editingName) nameInput.current?.focus();
+  }, [editingName]);
 
   const perform = async (operation: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -57,85 +52,184 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
     }
   };
 
-  const confirmFolder = () => {
+  const connectFolder = () => {
     if (!candidate) return;
     void perform(async () => {
       // Recents and pasted paths may have disappeared since they were listed.
       const folder = await fetchFolders(candidate, true);
       if (folder.error) throw new Error(folder.error);
       if (!folder.path) throw new Error(t("ide_projects.choose_folder_error"));
-      setPath(folder.path);
-      setChoosing(false);
+      await onConnect(folder.path, name.trim() || undefined);
     });
   };
 
-  return <Dialog.Root open onOpenChange={(open) => { if (!open && !inFlight.current) onClose(); }}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[80] bg-background/70 backdrop-blur-sm" />
-      <Dialog.Content
-        aria-busy={busy}
-        onOpenAutoFocus={(event) => { event.preventDefault(); nameInput.current?.focus(); }}
-        onEscapeKeyDown={(event) => {
-          if (inFlight.current || (event.target instanceof Element && event.target.closest("[data-escape-local]"))) event.preventDefault();
-          else if (choosing) { event.preventDefault(); back(); }
-        }}
-        onInteractOutside={(event) => { if (inFlight.current) event.preventDefault(); }}
-        className={cn("fixed left-1/2 top-1/2 z-[90] flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl", choosing ? "h-[min(40rem,calc(100dvh-2rem))] max-w-2xl" : "max-w-xl")}
-      >
-        <header className={cn("flex shrink-0 items-center gap-3 px-6 pt-6 sm:px-7", choosing ? "pb-3" : "pb-5")}>
-          {choosing && <button type="button" aria-label={t("ide_projects.back_to_project")} disabled={busy} onClick={back} className={cn("-ml-2 rounded-lg p-2 text-muted-foreground hover:bg-muted", focusRing)}><ArrowLeft className="h-5 w-5" /></button>}
-          <Dialog.Title className="flex-1 text-xl font-semibold tracking-tight">{choosing ? t("ide_projects.choose_folder_title") : t("ide_projects.connect_title")}</Dialog.Title>
-          <Dialog.Close disabled={busy} aria-label={t("common.close")} className={cn("-mr-2 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50", focusRing)}><X className="h-5 w-5" /></Dialog.Close>
-          <Dialog.Description className="sr-only">{t("ide_projects.connect_description")}</Dialog.Description>
-        </header>
+  const displayName = candidate ? name.trim() || leafName(candidate) : "";
 
-        {choosing ? <>
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !inFlight.current) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[80] bg-background/70 backdrop-blur-sm" />
+        <Dialog.Content
+          aria-busy={busy}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            focusSearch();
+          }}
+          onEscapeKeyDown={(event) => {
+            if (
+              inFlight.current ||
+              (event.target instanceof Element && event.target.closest("[data-escape-local]"))
+            ) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (inFlight.current) event.preventDefault();
+          }}
+          className="fixed left-1/2 top-1/2 z-[90] flex h-[min(42rem,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl"
+        >
+          <header className="flex shrink-0 items-center gap-3 px-5 pb-2.5 pt-5 sm:px-6">
+            <Dialog.Title className="flex-1 text-lg font-semibold tracking-tight">
+              {t("ide_projects.connect_title")}
+            </Dialog.Title>
+            <Dialog.Close
+              disabled={busy}
+              aria-label={t("common.close")}
+              className={cn(
+                "-mr-1.5 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50",
+                focusRing,
+              )}
+            >
+              <X className="h-4 w-4" />
+            </Dialog.Close>
+            <Dialog.Description className="sr-only">
+              {t("ide_projects.connect_description")}
+            </Dialog.Description>
+          </header>
+
           {/* The picker scrolls its own list; the dialog around it must not
-              scroll as well, or the field at the top leaves the screen. */}
-          <fieldset disabled={busy} className="flex min-h-0 min-w-0 flex-1 flex-col px-3 disabled:opacity-60 sm:px-4">
+              scroll as well, or the search field at the top leaves the screen. */}
+          <fieldset
+            disabled={busy}
+            className="flex min-h-0 min-w-0 flex-1 flex-col px-2.5 disabled:opacity-60 sm:px-3.5"
+          >
             <div ref={pickerRegion} className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <FolderPicker showSelection={false} selected={candidate} onSelect={(next) => { setCandidate(next); setError(null); }} onConfirm={confirmFolder} className="pb-0 pt-1" />
+              <FolderPicker
+                showSelection={false}
+                selected={candidate}
+                onSelect={(next) => {
+                  setCandidate(next);
+                  setError(null);
+                }}
+                onConfirm={connectFolder}
+                className="pb-0 pt-1"
+              />
             </div>
           </fieldset>
-          <footer className="shrink-0 border-t border-border px-6 py-4 sm:px-7">
-            {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
-            <div className="flex items-center justify-between gap-4">
-              {candidate ? <p className="flex min-w-0 flex-1 items-center gap-2 text-sm" title={candidate}>
-                <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="max-w-[45%] shrink-0 truncate font-medium">{leafName(candidate)}</span>
-                <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{candidate}</span>
-              </p> : <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{t("ide_projects.choose_folder_hint")}</p>}
-              <button type="button" disabled={busy || !candidate} onClick={confirmFolder} className={cn(primaryButton, "shrink-0")}>{busy && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}{t("ide_projects.use_folder")}</button>
+
+          <footer className="shrink-0 border-t border-border bg-muted/20 px-5 py-3.5 sm:px-6">
+            {error && (
+              <p role="alert" className="mb-2.5 text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-3">
+              {candidate ? (
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-sm" title={candidate}>
+                  <FolderOpen
+                    className="h-4 w-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  {editingName ? (
+                    <div
+                      data-escape-local=""
+                      className="flex min-w-0 max-w-[14rem] flex-1 items-center gap-1 rounded-md border border-input bg-background px-2 py-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
+                    >
+                      <input
+                        ref={nameInput}
+                        value={name}
+                        disabled={busy}
+                        onChange={(event) => setName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") {
+                            event.preventDefault();
+                            setEditingName(false);
+                            focusSearch();
+                          } else if (event.key === "Enter") {
+                            event.preventDefault();
+                            setEditingName(false);
+                          }
+                        }}
+                        aria-label={t("ide_projects.project_name")}
+                        placeholder={leafName(candidate)}
+                        className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                      />
+                      <button
+                        type="button"
+                        aria-label={t("common.save")}
+                        onClick={() => setEditingName(false)}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setEditingName(true)}
+                      aria-label={t("ide_projects.project_name")}
+                      title={t("ide_projects.project_name_optional")}
+                      className={cn(
+                        "group inline-flex max-w-[48%] shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left font-medium hover:bg-muted",
+                        focusRing,
+                      )}
+                    >
+                      <span className="truncate">{displayName}</span>
+                      <Pencil
+                        className="h-3 w-3 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+                    {candidate}
+                  </span>
+                </div>
+              ) : (
+                <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+                  {t("ide_projects.choose_folder_hint")}
+                </p>
+              )}
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onClose}
+                  className={secondaryButton}
+                >
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !candidate}
+                  onClick={connectFolder}
+                  className={primaryButton}
+                >
+                  {busy && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}
+                  {busy ? t("ide_projects.connecting") : t("ide_projects.connect_title")}
+                </button>
+              </div>
             </div>
           </footer>
-        </> : <form className="min-h-0 overflow-y-auto" onSubmit={(event) => { event.preventDefault(); if (path) void perform(() => onConnect(path, name.trim() || undefined)); }}>
-          <fieldset disabled={busy} className="space-y-6 px-6 pb-7 sm:px-7">
-            <label className="block">
-              <span className="sr-only">{t("ide_projects.project_name")}</span>
-              <span className="flex h-12 items-center gap-3 rounded-xl border border-input bg-background/40 px-4 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
-                <Folder className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <input ref={nameInput} value={name} onChange={(event) => setName(event.target.value)} placeholder={folderName || t("ide_projects.project_name_optional")} className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground disabled:opacity-50" />
-              </span>
-            </label>
-            <section aria-label={t("ide_projects.source_folder")}>
-              <h3 className="mb-3 text-sm font-medium">{t("ide_projects.source_folder")}</h3>
-              {path ? <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/20 p-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-muted"><FolderOpen className="h-5 w-5 text-muted-foreground" aria-hidden="true" /></div>
-                <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{folderName}</p><p title={path} className="mt-1 break-all text-xs leading-relaxed text-muted-foreground">{path}</p></div>
-                <button type="button" onClick={choose} className={cn(secondaryButton, "shrink-0 px-3")}>{t("ide_projects.change")}</button>
-              </div> : <div className="flex min-h-36 flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-border bg-muted/10 p-5">
-                <p className="text-center text-sm text-muted-foreground">{t("ide_projects.add_folder_hint")}</p>
-                <button type="button" onClick={choose} className={cn(secondaryButton, "border border-border bg-muted/60 text-foreground")}><FolderPlus className="h-4 w-4" aria-hidden="true" />{t("ide_projects.choose_folder")}</button>
-              </div>}
-            </section>
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          </fieldset>
-          <footer className="flex justify-end gap-2 px-6 pb-6 sm:px-7">
-            <button type="button" disabled={busy} onClick={onClose} className={secondaryButton}>{t("common.cancel")}</button>
-            <button type="submit" disabled={busy || !path} className={primaryButton}>{busy && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}{busy ? t("ide_projects.connecting") : t("ide_projects.connect_title")}</button>
-          </footer>
-        </form>}
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }

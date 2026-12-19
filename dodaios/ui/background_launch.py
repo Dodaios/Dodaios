@@ -31,7 +31,7 @@ def _spawn_windows_outside_job(argv: list[str], cwd: str, env: dict[str, str]) -
     """
     import subprocess
 
-    from dodaios.ui.relauncher import detached_popen_kwargs
+    from dodaios.desktop_shell.relauncher import detached_popen_kwargs
 
     try:
         subprocess.Popen(argv, **detached_popen_kwargs(cwd=cwd, env=env))  # type: ignore[call-overload]  # noqa: S603
@@ -76,7 +76,7 @@ def spawn_service(
     """Start the service detached from this process. Never raises."""
     try:
         from dodaios.core.instance import current_instance
-        from dodaios.ui.relauncher import fresh_user_env, restart_workdir, spawn_detached
+        from dodaios.desktop_shell.relauncher import fresh_user_env, restart_workdir, spawn_detached
 
         cwd = restart_workdir(source_root())
         env = current_instance().environ(fresh_user_env())

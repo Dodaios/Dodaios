@@ -13,11 +13,12 @@ export function resetLinkIconsForTests(): void {
 }
 
 /**
- * The logo of the named website a host belongs to, else a globe.
+ * The logo of the public website a host belongs to, else a globe.
  *
- * Only a named website is asked for a logo (`iconSite`): a link to any other
- * host draws the globe at once and sends no request, so the host an answer
- * wrote is never contacted because the answer was drawn.
+ * `iconSite` maps named sites to their entry and reduces every other public
+ * host to its registrable apex domain, so arbitrary sub-domains written in an
+ * answer never leave this machine. Local and non-public hosts draw the globe
+ * immediately with no request.
  */
 export function SiteIcon({ host, className }: { host: string; className?: string }) {
   const site = iconSite(host);

@@ -20,31 +20,33 @@ vi.mock("@/views/McpsView", () => ({ McpsView: () => <div>MCP content</div> }));
 beforeEach(() => { useEventStore.setState({ activeSection: "chats", solo: false }); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-it("opens a bounded dialog while preserving the current draft and restores that view on close", async () => {
+it("opens as a centered modal over the dimmed stage while preserving the current draft and restores that view on close", async () => {
   render(<MainView />);
   const draft = screen.getByLabelText("Unsent message");
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
   act(() => useEventStore.getState().setActiveSection("plugins"));
-  await screen.findByRole("dialog", { name: "Plugins" });
+  const surface = await screen.findByTestId("plugin-catalog-dialog");
+  expect(surface.getAttribute("role")).toBe("dialog");
+  expect(screen.getByTestId("plugin-catalog-dialog-backdrop")).toBeTruthy();
   expect(screen.getByText("Catalog")).toBeDefined();
   expect(screen.getByLabelText("Unsent message")).toBe(draft);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("plugin-catalog-dialog")).toBeNull());
   expect(useEventStore.getState().activeSection).toBe("chats");
   expect((screen.getByLabelText("Unsent message") as HTMLInputElement).value).toBe("Keep this draft");
 });
 
-it("routes Skills and MCPs into the same dialog and keeps the original background", async () => {
+it("routes Skills and MCPs into the same surface and keeps the original background", async () => {
   render(<MainView />);
   const draft = screen.getByLabelText("Unsent message");
   draft.focus();
   act(() => useEventStore.getState().setActiveSection("skills"));
   await screen.findByLabelText("Skill search");
-  const dialog = screen.getByRole("dialog");
+  const surface = screen.getByTestId("plugin-catalog-dialog");
   expect(screen.getByRole("button", { name: "Skills" }).getAttribute("aria-current")).toBe("page");
   act(() => useEventStore.getState().setActiveSection("mcps"));
   await screen.findByText("MCP content");
-  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(screen.getByTestId("plugin-catalog-dialog")).toBe(surface);
   expect(screen.getByRole("button", { name: "MCPs" }).getAttribute("aria-current")).toBe("page");
   const areas = screen.getByRole("navigation", { name: "Plugins, MCPs & Skills" });
   expect(within(areas).getAllByRole("button").map((area) => area.textContent)).toEqual(["Plugins", "MCPs", "Skills"]);

@@ -101,6 +101,8 @@ def test_expected_builtin_count() -> None:
         "cli-gcloud",
         "dodaios-doc-author",
         "agent-brief",
+        "peer-build",
+        "planner-builder",
     }
     assert base.issubset(set(BUILTIN_SKILL_NAMES)), (
         f"missing base skill(s): {base - set(BUILTIN_SKILL_NAMES)}"

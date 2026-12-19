@@ -9,6 +9,7 @@
     "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
     "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
     "busy": "Ya hay una llamada con Antigravity abierta.",
+    "tools_unavailable": "Las herramientas de Dodaios todavía se están iniciando. Espera un momento e intenta llamar de nuevo.",
     "greeting": "Hola, soy {assistant}. ¿En qué te puedo ayudar?"
   },
   "brain": {
@@ -278,6 +279,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Te he oído, pero la respuesta aún no ha empezado. La llamada sigue activa. Puedes pedirme que continúe.",
     "local_output_failure": "No pude reproducirlo ahora. El altavoz desapareció.",
     "output_language_failure": "No pude generar una respuesta segura en español ahora mismo.",
     "handshake_failure": {
@@ -566,7 +568,7 @@
       "hang_up": "Colgar",
       "speaker_mute": "Silenciar voz",
       "speaker_unmute": "Activar voz",
-      "compose": "Nuevo chat",
+      "compose": "Chat",
       "stop_dictation": "Detener dictado",
       "prompt_pause": "Pausar modo prompt",
       "prompt_resume": "Reanudar modo prompt"
@@ -717,7 +719,7 @@
       "local_review": "El cambio espera tu revisión en la rama local {branch}.",
       "pull_opened": "Se abrió el pull request #{number}.",
       "pull_adopted": "El agente abrió el pull request #{number} por su cuenta; adoptado.",
-      "pull_held": "El pull request se mantiene como borrador y sin fusión automática, para que nada se fusione sin verlo.",
+      "pull_held": "Fusión automática desactivada en el pull request abierto, para que nada se fusione sin verlo.",
       "ci_failed": "Fallaron comprobaciones del pull request ({checks}); de vuelta al agente.",
       "merge_refused": "No fusionado: {reason}",
       "merged": "Fusionado tal como se construyó.",
@@ -735,7 +737,7 @@
       "sealed": "Iniciada porque la aprobaste.",
       "only": "Elegida porque es la única propuesta que puede empezar por sí sola ahora mismo.",
       "new": "Elegida porque aquí todavía no ha terminado ninguna ejecución de este tipo de trabajo.",
-      "fewest": "Elegida porque este es el tipo de trabajo que Folio menos conoce aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
+      "fewest": "Elegida porque aquí se han completado menos ejecuciones de este tipo. Hasta ahora: {n}.",
       "uncertain": "Elegida porque el resultado de este tipo de trabajo es el más incierto aquí: {clean} de {n} ejecuciones fusionadas sin cambios.",
       "unmastered": "Elegida porque cualquier otro tipo de trabajo que podría empezar ya está dominado aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
       "mastered": "Elegida aunque este tipo de trabajo ya está dominado aquí ({clean} de las últimas {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",
@@ -764,5 +766,73 @@
     "option_switch_metered": "Facturación por uso · otro proveedor",
     "fired": "Límite de uso restablecido — la conversación se reanudó sola en {provider} {model}.",
     "expired": "No se pudo reanudar automáticamente: {provider} {model} sigue limitado o no disponible."
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "Tu calendario está despejado hoy",
+      "body": "Hoy tienes {busy_minutes} min ocupados con un bloque libre de {free_hours} h, además de {unread_count} mensaje(s) sin leer y {open_items_count} tema(s) abierto(s). ¿Quieres que busque planes en tu correo o prepare un horario de concentración?"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "Preparación antes de {title}",
+      "body": "{title} empieza en {minutes_until} min y hay {unread_count} mensaje(s) sin leer de asistentes y {open_items_count} elemento(s) abierto(s) relacionado(s). ¿Quieres un resumen rápido?"
+    },
+    "commitment_calendar_missing": {
+      "title": "Falta en el calendario: {title}",
+      "body": "{title} está previsto para {when}, pero todavía no aparece en tu calendario. ¿Quieres que prepare un borrador del evento?"
+    },
+    "commitment_calendar_clash": {
+      "title": "Conflicto de calendario con {title}",
+      "body": "{title} ({when}) coincide con {clash_title} en tu calendario. ¿Quieres que revise los detalles o te ayude a resolver el cruce?"
+    },
+    "unanswered_thread": {
+      "title": "Pendiente de tu respuesta: {sender}",
+      "body": "{sender} hizo una pregunta directa en «{subject}» hace {age_hours} h y aún no ha recibido respuesta. ¿Quieres un borrador breve?"
+    },
+    "stalled_goal": {
+      "title": "Objetivo en riesgo antes de la fecha límite: {title}",
+      "body": "{title} vence en {days_left} día(s) sin avances recientes (carga del calendario {load_pct}%). ¿Quieres reservar tiempo de concentración o dividirlo en un primer paso?"
+    },
+    "schedule_clash": {
+      "title": "Solapamiento: {first_title} y {second_title}",
+      "body": "{first_title} y {second_title} se solapan durante {overlap_minutes} min. ¿Busco huecos alternativos o redacto una nota para reprogramar?"
+    },
+    "schedule_overload": {
+      "title": "Agenda muy cargada el {day}",
+      "body": "Tienes {total_hours} h de reuniones el {day} con un tramo seguido de {contiguous_hours} h. ¿Quieres que añada un bloque de margen o revise qué podría moverse?"
+    },
+    "dev_ci_blocker": {
+      "title": "Flujo bloqueado: {title}",
+      "body": "{title} tiene comprobaciones fallidas o conflictos que bloquean el avance. ¿Quieres que diagnostique el fallo o prepare un plan de corrección?"
+    },
+    "dev_review_waiting": {
+      "title": "Revisión pendiente: {title}",
+      "body": "{title} lleva {wait_hours} h esperando revisión. ¿Quieres un resumen rápido de los cambios y comentarios abiertos?"
+    },
+    "option": {
+      "find_plans_in_emails": "Buscar planes en el correo",
+      "build_day_plan": "Crear un plan del día",
+      "block_focus_time": "Bloquear tiempo de concentración",
+      "build_prep_brief": "Preparar resumen previo",
+      "summarize_attendee_context": "Resumir contexto de asistentes",
+      "draft_talking_points": "Redactar puntos clave",
+      "resolve_calendar_clash": "Resolver conflicto de horario",
+      "draft_calendar_event": "Preparar evento en calendario",
+      "inspect_source_email": "Revisar mensaje original",
+      "draft_concise_reply": "Redactar respuesta breve",
+      "summarize_thread_questions": "Resumir preguntas pendientes",
+      "remind_tomorrow_morning": "Recordar mañana por la mañana",
+      "reserve_focus_slot": "Reservar bloque de concentración",
+      "break_into_first_step": "Dividir en un primer paso",
+      "draft_blocker_nudge": "Redactar recordatorio breve",
+      "find_alternative_slots": "Buscar huecos alternativos",
+      "draft_reschedule_note": "Redactar nota para reprogramar",
+      "add_buffer_block": "Añadir bloque de margen",
+      "diagnose_ci_failure": "Diagnosticar fallo de CI",
+      "summarize_pr_review": "Resumir revisión del PR",
+      "draft_fix_plan": "Preparar plan de corrección"
+    },
+    "digest": {
+      "header": "Notas silenciosas desde el último resumen"
+    }
   }
 }

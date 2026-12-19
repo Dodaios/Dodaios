@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { ThreadFolder, ThreadTurn } from "../ThreadTimeline";
 import { ChatLinkCwd } from "@/components/agentchat/chatPaths";
+import { SelectionActionBar } from "../SelectionActionBar";
 import { useMemberTimeline } from "./memberStreams";
 import { useMemberStatus } from "./memberLive";
 import { PlanPanel } from "./PlanPanel";
@@ -46,10 +47,13 @@ interface SideProps {
   edge: string | null;
   onCloseEdge: () => void;
   onOpenFull: (member: TeamMember) => void;
+  onQuote?: (text: string) => void;
+  onAskSideChat?: (text: string) => void;
 }
 
-export function TeamSide({ thread, graph, names, folder, tab, onTab, following, onFollow, edge, onCloseEdge, onOpenFull }: SideProps) {
+export function TeamSide({ thread, graph, names, folder, tab, onTab, following, onFollow, edge, onCloseEdge, onOpenFull, onQuote, onAskSideChat }: SideProps) {
   const t = useT();
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const tabs: RoomTab[] = [
     { kind: "story" },
     ...(thread.mode === "planner_builder" ? [{ kind: "plan" } as RoomTab] : []),
@@ -130,12 +134,13 @@ export function TeamSide({ thread, graph, names, folder, tab, onTab, following, 
         <Crosshair aria-hidden className="h-3.5 w-3.5" />{t("team_threads.room.follow")}
       </button>
     </div>
-    <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" aria-label={current}>
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col" role="tabpanel" aria-label={current}>
       {edge ? <ExchangeView graph={graph} edge={edge} names={names} onClose={onCloseEdge} />
         : tab.kind === "story" ? <TeamStory thread={thread} graph={graph} names={names} />
           : tab.kind === "plan" ? <div className="min-h-0 flex-1 overflow-y-auto p-3 scrollbar-jarvis"><PlanPanel thread={thread} names={new Map(thread.members.map((item) => [item.member_id, item.name]))} /></div>
             : member ? <MemberChat key={member.member_id} member={member} thread={thread} names={names} folder={folder} onOpenFull={() => onOpenFull(member)} />
               : null}
+      <SelectionActionBar containerRef={panelRef} onQuote={onQuote} onAskSideChat={onAskSideChat} />
     </div>
   </section>;
 }
@@ -263,7 +268,7 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
     </div>
     <ThreadFolder.Provider value={folder}>
       <ChatLinkCwd.Provider value={folder}>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
         <div ref={scroller} className="h-full overflow-y-auto scrollbar-jarvis" data-testid="team-chat-scroll"
           onScroll={(event) => {
             const box = event.currentTarget;

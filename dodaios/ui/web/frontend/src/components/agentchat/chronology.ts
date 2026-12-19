@@ -120,12 +120,17 @@ export function chronological(
     if (side) {
       atoms.push({ at: anchor, base, sub: 0, piece: { kind: "side_message", item: side.item } });
       const live = sideLive?.get(side.id);
+      const noticeTexts = sideThreadMessages(side.item.data);
+      // Prefer the authoritative finished notice once the side thread has ended:
+      // its WebSocket closes as soon as `side_thread_finished` arrives on the
+      // parent chat, so `live` may still miss the final message.
+      const useLive = Boolean(live && live.length && (side.running || noticeTexts.length === 0));
       const finished = Number(side.item.data.finished_ms);
       // Where its rest stands once it ended: with its last message, else
       // where the answer arrived.
       let last = Math.max(Number.isFinite(finished) ? finished : anchor, anchor);
       let sub = 1;
-      if (live && live.length) {
+      if (useLive && live) {
         // Watched while it ran: each message where it was written.
         let at = anchor;
         for (const entry of live) {
@@ -140,7 +145,7 @@ export function chronological(
       } else {
         // The finished notice: its messages at their times where it carries
         // them (`message_times`), else all where the answer arrived.
-        const texts = sideThreadMessages(side.item.data);
+        const texts = noticeTexts;
         const times = Array.isArray(side.item.data.message_times) ? side.item.data.message_times.map(Number) : [];
         const timed = times.length === texts.length && times.every(Number.isFinite);
         let at = timed ? anchor : last;
@@ -152,7 +157,7 @@ export function chronological(
       }
       atoms.push({
         at: side.running ? SIDE_RUNNING : last, base, sub,
-        piece: { kind: "side_answer", item: side.item, live: live && live.length ? live : undefined },
+        piece: { kind: "side_answer", item: side.item, live: useLive && live ? live : undefined },
       });
       return;
     }

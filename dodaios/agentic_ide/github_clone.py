@@ -183,7 +183,7 @@ class Linked:
 
 def linked_projects() -> list[Linked]:
     """The connected folders that are a GitHub repository: the one picked for
-    the folder, else what its remote points at."""
+    the folder, else what its remote points at, under its current GitHub name."""
     from dodaios.agentic_ide.library import list_projects
 
     linked: list[Linked] = []
@@ -192,9 +192,7 @@ def linked_projects() -> list[Linked]:
             continue
         if not Path(project.path).is_dir():
             continue
-        repo = github_link.bound_repository(project.path) or github_link.remote_repository(
-            project.path
-        )
+        repo = github_link.folder_repository(project.path)
         if repo:
             opened = float(getattr(project, "last_opened_at", 0.0) or 0.0)
             linked.append(Linked(project.id, str(project.path), repo, opened))

@@ -1,0 +1,608 @@
+{
+  "fields": [
+    {
+      "key": "web_frontend",
+      "title": "web frontend",
+      "cues": {
+        "en": ["css", "html", "dom", "browser", "viewport", "layout", "page|pages|webpage|website", "frontend", "front end", "react|vue|svelte|angular|nextjs|nuxt", "next js", "tailwind", "stylesheet*", "spinner", "navbar|sidebar|dropdown|modal|tooltip|popover"],
+        "de": ["seite|webseite|startseite|unterseite|homepage", "darstellung im browser"],
+        "es": ["pagina|paginas", "sitio web", "navegador", "maquetacion", "hoja de estilo*"],
+        "pt": ["site|sites", "folha de estilo*", "layout da pagina"]
+      },
+      "strong": ["z-index", "hydration", "flexbox", "media quer*", "useeffect|usestate|usememo|usecallback|useref", "css animation*|keyframe*|transition*|grid", "shadow dom", "fouc"],
+      "terms": [
+        {
+          "term": "cumulative layout shift",
+          "means": "content moves after the page first paints because images, fonts, ads or late data arrive without space reserved for them, so what the person was about to read or click jumps away",
+          "code": ["layout shift", "CLS", "aspect-ratio", "min-height", "width", "height", "skeleton"],
+          "said": {
+            "en": ["everything jump* down", "layout * jump*|shift*|moves", "jump* when * appear*|arrive*", "jump* when * load*", "jump* * page load*", "content * shift* * load*", "move* down when * load*", "page jump*"],
+            "de": ["spring* beim laden", "spring* * wenn * lad*", "alles rutscht * unten", "verrutscht beim laden", "seite springt", "inhalt * verschieb* * laden"],
+            "es": ["salta* al cargar", "se mueve* al cargar", "todo * baja* al cargar", "pagina * salta*", "se desplaza* al cargar"],
+            "pt": ["pula* quando carrega*", "pula* ao carregar", "tudo * desce* ao carregar", "pagina * pula*", "mexe* quando carrega*"]
+          }
+        },
+        {
+          "term": "stacking context",
+          "means": "which element paints on top is decided by z-index only within its stacking context, and a parent with transform, opacity, filter or position creates a new one, so a high z-index can still end up behind",
+          "code": ["z-index", "position", "isolation", "transform", "portal", "createPortal"],
+          "said": {
+            "en": ["menu|dropdown|popup|popover|modal|tooltip|overlay * behind", "hidden behind", "appear*|show*|render* behind", "goes behind"],
+            "de": ["menu|dropdown|popup|modal|tooltip|overlay * hinter", "verschwindet hinter", "liegt hinter", "hinter * anderen", "nicht im vordergrund"],
+            "es": ["menu|desplegable|popup|modal|tooltip * detras", "queda* detras", "aparece* detras", "se esconde detras"],
+            "pt": ["menu|dropdown|popup|modal|tooltip * atras", "fica* atras", "fica* por tras", "aparece* atras", "escondid* atras"]
+          }
+        },
+        {
+          "term": "text-overflow ellipsis",
+          "means": "text longer than its box spills out, wraps badly or is cut off; CSS truncates it with text-overflow: ellipsis, which needs overflow: hidden, white-space: nowrap and a bounded width (min-width: 0 inside flex)",
+          "code": ["text-overflow", "ellipsis", "overflow", "white-space", "nowrap", "line-clamp", "min-width"],
+          "said": {
+            "en": ["text * cut off", "label|title|heading|column|button * cut off", "text * overflow*|spill*", "text * stick* out", "text * goes out of|outside", "three dots", "text * too long * box|card|column|button"],
+            "de": ["text * abgeschnitten", "text * ragt * raus|heraus|uber", "text * lauft * raus|uber", "drei punkte", "text * zu lang * box|karte|spalte|button"],
+            "es": ["texto * cortado", "texto se corta", "texto * se sale", "texto * desborda*", "tres puntos", "puntos suspensivos", "texto * muy largo * caja|tarjeta|columna|boton"],
+            "pt": ["texto * cortado", "texto * sai|vaza|transborda*", "tres pontinhos", "reticencias", "texto * muito grande|longo * caixa|card|coluna|botao"]
+          }
+        },
+        {
+          "term": "sticky positioning",
+          "means": "position: sticky keeps an element such as a header, sidebar or table head in view while scrolling, and silently stops working when an ancestor sets overflow or the element has no top offset",
+          "code": ["position: sticky", "sticky", "top", "overflow", "position: fixed"],
+          "said": {
+            "en": ["header|navbar|menu|sidebar * scroll* away", "header|navbar|sidebar * not stay* * top", "stay* at the top * scroll*", "stick* to the top", "header|navbar * disappear* * scroll*"],
+            "de": ["header|kopfzeile|menu|navigation|sidebar * scrollt * weg|mit", "bleibt nicht oben", "oben * kleben|kleb*", "soll oben bleiben", "beim scrollen * oben bleib*"],
+            "es": ["quede* fij* arriba", "se quede arriba", "no se queda arriba", "cabecera|header|menu * desaparece* * scroll"],
+            "pt": ["fique* fix* no topo", "ficar no topo", "nao fica no topo", "grudad* no topo", "cabecalho|header|menu * some * rolar|rolagem|scroll"]
+          }
+        },
+        {
+          "term": "responsive breakpoints",
+          "means": "the viewport widths at which media queries (or container queries) switch the layout; a page that breaks on phones or tablets is missing a breakpoint or uses fixed widths",
+          "code": ["@media", "media query", "breakpoint", "min-width", "max-width", "container query", "viewport"],
+          "said": {
+            "en": ["on mobile * broken|weird|wrong|squished|cramped|overlap*", "on * phone * broken|weird|squished|cramped|overlap*", "small screen*", "narrow * window|screen", "resiz* * window * break*"],
+            "de": ["auf dem handy * kaputt|verschoben|komisch|zerschossen|gequetscht|uberlapp*", "kleine* bildschirm*", "mobile* ansicht", "fenster * kleiner * kaputt|verrutscht|verschoben"],
+            "es": ["en el movil|celular * mal|roto|descuadrad*|aplastad*", "pantalla* pequena*", "version movil", "se ve mal en * movil|celular"],
+            "pt": ["no celular * quebrad*|estranho|desconfigurad*|torto|espremid*", "fica * desconfigurad*", "tela* pequena*", "versao mobile"]
+          }
+        },
+        {
+          "term": "flash of unstyled content",
+          "means": "the page shows briefly without its styles, web font or saved theme before the CSS or script that sets them has loaded, seen as a flicker or a white or wrong-theme flash on load",
+          "code": ["FOUC", "preload", "font-display", "critical css", "color-scheme", "data-theme"],
+          "said": {
+            "en": ["flash* of * white|unstyled|wrong", "white flash", "second * without * style*|css|design", "briefly * without * style*|css", "light theme * flash*|flicker*", "flicker* * before * style*|theme|css"],
+            "de": ["kurz * ohne * css|style*|design|formatierung", "weiss* * aufblitz*", "blitzt * kurz * weiss|hell", "kurz * ungestylt|unformatiert", "helle* theme * aufblitz*|blitz*", "flackert beim laden"],
+            "es": ["parpadea* al cargar", "segundo * sin estilo*|css", "destello blanco", "pantallazo blanco"],
+            "pt": ["pisca* ao carregar", "segundo * sem estilo*|css", "flash branco", "tela branca * pisca*"]
+          }
+        },
+        {
+          "term": "hydration mismatch",
+          "means": "the HTML rendered on the server differs from what the browser renders on first load (dates, random ids, browser-only values), so the framework warns, re-renders the tree or shows content changing right after load",
+          "code": ["hydrate", "hydration", "suppressHydrationWarning", "useEffect", "typeof window"],
+          "said": {
+            "en": ["text content * not match", "server * different * client|browser", "rendered * server * differ*", "server html|markup * not match"],
+            "de": ["server * anders * client|browser", "server * stimmt nicht * uberein", "anderer inhalt * server"],
+            "es": ["servidor * distinto|diferente * cliente|navegador", "servidor * no coincide*"],
+            "pt": ["servidor * diferente * cliente|navegador", "servidor * nao bate"]
+          }
+        },
+        {
+          "term": "debounce",
+          "means": "delaying a handler until the input pauses (debounce) or capping how often it runs (throttle), so typing, scrolling or resizing does not fire a request or a re-render on every event",
+          "code": ["debounce", "throttle", "setTimeout", "requestAnimationFrame", "AbortController"],
+          "said": {
+            "en": ["every keystroke|keypress", "on every key", "each * letter * request*|call*|search*", "while typing * request*|lag*", "too many requests * typ*"],
+            "de": ["bei jedem tastendruck|buchstaben", "bei jeder eingabe", "wahrend * tipp* * request*|anfrage*|laggt", "jeder buchstabe * anfrage|request|suche"],
+            "es": ["cada tecla", "cada letra * peticion|llamada|busqueda|request", "mientras escribo * peticion*|lento|se traba", "cada vez que escribo"],
+            "pt": ["cada tecla", "cada letra * requisicao|chamada|busca|request", "enquanto digito * requisic*|lento|trava*", "toda vez que digito"]
+          }
+        },
+        {
+          "term": "scroll jank",
+          "means": "scrolling stutters or lags because each frame does too much work: scroll handlers, layout thrashing, heavy paints or non-passive event listeners",
+          "code": ["passive", "requestAnimationFrame", "will-change", "IntersectionObserver", "content-visibility", "virtualization"],
+          "said": {
+            "en": ["scroll* * laggy|stutter*|choppy|jerky|janky|sluggish", "scroll* * not smooth", "lag* when * scroll*", "stutter* when * scroll*"],
+            "de": ["scroll* * ruckelt|laggt|hakt|stockt|ruckig", "ruckelt beim scrollen", "beim scrollen * ruckelt|laggt|hakt|stockt"],
+            "es": ["scroll * tirones|lento|traba|entrecortado|lag", "desplazamiento * lento|tirones"],
+            "pt": ["rolagem * travando|engasgando|lenta|picotando", "ao rolar * trava*|engasga*", "scroll * travando|engasgando|lento"]
+          }
+        },
+        {
+          "term": "unnecessary re-renders",
+          "means": "components render again although their props and state did not change, from new object or function identities on every render or a context that changes too often; fixed with memoization (memo, useMemo, useCallback) or by splitting state",
+          "code": ["React.memo", "useMemo", "useCallback", "shouldComponentUpdate", "re-render", "memo"],
+          "said": {
+            "en": ["re-render*", "rerender*", "render* * too often", "render* * over and over", "render* * every time"],
+            "de": ["rerender*", "rendert * standig|dauernd|immer", "rendert * zu oft", "neu gerendert"],
+            "es": ["re-renderiza*", "renderiza* * muchas veces", "renderiza* * todo el tiempo", "se vuelve a renderizar", "renderiza* * demasiad*"],
+            "pt": ["re-renderiza*", "renderiza* * muitas vezes", "renderiza* * toda hora", "renderiza* * de novo", "renderiza* * demais"]
+          }
+        },
+        {
+          "term": "stale closure",
+          "means": "a callback, effect, timer or listener keeps the values from the render it was created in, so it reads old state or props (missing hook dependencies, a handler set up once)",
+          "code": ["useEffect", "useCallback", "useRef", "exhaustive-deps", "dependency array"],
+          "said": {
+            "en": ["old|previous|outdated|stale value*|state * callback*|handler*|timer|interval|effect|listener", "callback*|handler*|interval|timeout|listener * old|previous|outdated|stale|initial value*|state", "state * always * initial|old", "old|stale|outdated|previous value* * state|props"],
+            "de": ["alt* wert* * callback|handler|timer|interval|listener|effect", "callback|handler|interval|timer|listener * alt* wert*|state|zustand", "immer * anfangswert|startwert|initialwert"],
+            "es": ["valor* * viejo*|antiguo*|anterior* * callback|handler|intervalo|temporizador|listener|efecto", "callback|handler|intervalo|listener * valor* * viejo*|antiguo*|anterior*", "siempre * valor inicial"],
+            "pt": ["valor* * antigo*|velho*|anterior* * callback|handler|intervalo|timer|listener|efeito", "callback|handler|intervalo|timer|listener * valor* * antigo*|velho*|anterior*", "sempre * valor inicial"]
+          }
+        },
+        {
+          "term": "focus lost on re-render",
+          "means": "an input loses focus after each keystroke because it is unmounted and mounted again on re-render, from a changing key or a component defined inside another component's render",
+          "code": ["key", "autoFocus", "focus()", "useRef", "remount"],
+          "said": {
+            "en": ["lose*|lost focus * after|every|each * letter|character|keystroke|key", "lose*|lost focus * typ*", "focus * jump* out * input|field", "only type one letter|character"],
+            "de": ["verliert * fokus * nach * buchstaben|zeichen|tastendruck", "verliert * fokus * tipp*", "nur * einen buchstaben * tippen", "fokus * springt raus"],
+            "es": ["pierde* * foco * cada * letra|tecla", "pierde* * foco * escrib*", "solo * escribir una letra"],
+            "pt": ["perde* * foco * cada * letra|tecla", "perde* * foco * digit*", "so * digitar uma letra"]
+          }
+        },
+        {
+          "term": "CSS specificity",
+          "means": "when several rules match an element the more specific selector wins (ids over classes over tags, then source order, then !important), so a style that seems ignored is usually overridden by another rule",
+          "code": ["specificity", "!important", "selector", ":where", "@layer"],
+          "said": {
+            "en": ["style* * ignored|overridden|overwritten", "style* * not appl*", "css * ignored|overridden|overwritten", "class * does nothing", "only * work* * important"],
+            "de": ["style*|css * ignoriert|uberschrieben", "style*|css|klasse * greift nicht", "css * nicht ubernommen", "nur mit important"],
+            "es": ["estilo*|css|clase * ignorad*|sobrescrit*|pisad*", "estilo*|css|clase * no se aplica*", "solo funciona con important"],
+            "pt": ["estilo*|css|classe * ignorad*|sobrescrit*", "estilo*|css|classe * nao * aplica*|pega", "so funciona com important"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "ux_accessibility",
+      "title": "accessibility and UX",
+      "cues": {
+        "en": ["what user* see|sees", "accessib*", "screen reader*", "screenreader*", "keyboard only", "keyboard user*", "assistive", "blind", "visually impaired", "low vision", "usability", "disabilit*"],
+        "de": ["was user|nutzer|benutzer sieht|sehen", "barrierefrei*", "bildschirmleser*", "sehbehindert*|blinde|blinden", "nur * tastatur", "ohne maus", "bedienbarkeit|benutzbarkeit"],
+        "es": ["lo que usuario* ve|ven", "accesibilidad|accesible", "lector* de pantalla", "ciego*|ciega*", "discapacidad*", "sin raton", "solo * teclado"],
+        "pt": ["o que usuario* ve|veem", "acessibilidade|acessivel", "leitor* de tela", "cego*|cega*", "deficiente* visua*", "sem mouse", "so * teclado"]
+      },
+      "strong": ["wcag", "a11y", "aria label*|labelledby|live|hidden|describedby|role|expanded|modal", "tabindex", "voiceover|talkback|nvda", "prefers reduced motion", "axe core", "focus visible"],
+      "terms": [
+        {
+          "term": "user interface",
+          "means": "the visible controls and views of the application (UI)",
+          "code": ["UI"],
+          "said": {
+            "en": ["what user* see|sees"],
+            "de": ["was user|nutzer|benutzer sieht|sehen"],
+            "es": ["lo que usuario* ve|ven"],
+            "pt": ["o que usuario* ve|veem"]
+          }
+        },
+        {
+          "term": "accessible name",
+          "means": "the text a screen reader announces for a control, taken from its visible label, alt text, aria-label or aria-labelledby; an icon button without one is read out as just \"button\"",
+          "code": ["aria-label", "aria-labelledby", "label", "htmlFor", "accessibilityLabel"],
+          "said": {
+            "en": ["screen reader * says|reads|announces * button|nothing|unlabeled|unlabelled", "icon button* * no label|text|name", "reads out * just * button"],
+            "de": ["screenreader|bildschirmleser * sagt|liest * nur * button|schaltflache", "screenreader|bildschirmleser * liest * nichts vor", "icon* * kein* * beschriftung|label|text"],
+            "es": ["lector de pantalla * dice|lee * solo * boton|nada", "boton* * icono * sin * etiqueta|texto"],
+            "pt": ["leitor de tela * fala|le * so|apenas * botao|nada", "botao|botoes * icone * sem * rotulo|texto|label"]
+          }
+        },
+        {
+          "term": "focus trap",
+          "means": "while a modal dialog is open Tab must cycle inside it, Escape must close it and focus must return to the control that opened it; without a trap keyboard focus wanders to the page behind",
+          "code": ["focus-trap", "inert", "aria-modal", "dialog", "showModal", "focus()"],
+          "said": {
+            "en": ["tab * behind * modal|dialog|popup|overlay", "focus * goes|escapes|leaves * modal|dialog|popup", "tab * out of * modal|dialog|popup", "focus * behind * modal|dialog|popup"],
+            "de": ["tab * hinter * modal|dialog|popup", "fokus * springt|landet * hinter|aus * modal|dialog|popup", "tab * raus * modal|dialog|popup", "escape * schliesst * nicht"],
+            "es": ["tab * detras * modal|dialogo|popup", "foco * sale|escapa * modal|dialogo|popup", "escape * no cierra"],
+            "pt": ["tab * atras * modal|dialogo|popup", "foco * sai|escapa * modal|dialogo|popup", "esc|escape * nao fecha"]
+          }
+        },
+        {
+          "term": "keyboard focus order",
+          "means": "the order in which Tab moves through controls follows the DOM order, so positive tabindex values or a layout reordered with CSS make focus jump around the page",
+          "code": ["tabindex", "DOM order", "order", "flex-direction", "focus order"],
+          "said": {
+            "en": ["tab|tabbing * jump*|skip* * around|random|everywhere", "tab order|sequence", "tab|tabbing * wrong|weird|strange|random order"],
+            "de": ["tab|tabtaste|tabulator * springt|hupft * durcheinander|wild|falsch|komisch|herum", "tabreihenfolge", "tab reihenfolge", "tab * falsche* reihenfolge"],
+            "es": ["tab * salta* * desordenad*|raro|cualquier", "orden * tab|tabulacion", "tab * orden * raro|incorrecto"],
+            "pt": ["tab * pula* * fora de ordem", "tab * pula* * aleatori*|errado|estranho", "ordem * tab|tabulacao"]
+          }
+        },
+        {
+          "term": "keyboard navigation",
+          "means": "every control must be reachable and usable with the keyboard alone (Tab, Enter, Space, arrow keys); clickable divs and custom widgets often react only to the mouse",
+          "code": ["onKeyDown", "keydown", "tabindex", "button", "roving tabindex"],
+          "said": {
+            "en": ["only * with * mouse", "without * mouse", "reach * with * keyboard|tab|tabbing", "enter * does nothing"],
+            "de": ["nur mit * maus", "mit * tastatur * nicht erreichbar|bedienbar|auswahlbar", "per tastatur * nicht", "enter * passiert nichts|tut nichts"],
+            "es": ["solo con * raton|mouse", "con * teclado * no * puedo|funciona|llego", "enter * no hace nada"],
+            "pt": ["so com * mouse", "com * teclado * nao * consigo|funciona|chego", "enter * nao faz nada"]
+          }
+        },
+        {
+          "term": "color contrast ratio",
+          "means": "the luminance ratio between text and its background; WCAG AA asks for 4.5:1 for normal text and 3:1 for large text and controls, so light grey on white fails",
+          "code": ["contrast", "color", "foreground", "background", "opacity", "text-muted"],
+          "said": {
+            "en": ["hard to read * light|grey|gray|pale|background|white", "light grey|gray * on white", "text * too light|faint|pale", "low contrast"],
+            "de": ["schwer * lesen|lesbar * hell|grau|blass|hintergrund", "hellgrau* * auf weiss", "text|schrift * zu hell|blass", "text|schrift * kaum lesbar|erkennbar", "kontrast * zu * schwach|niedrig|gering"],
+            "es": ["dificil * leer * claro|gris|fondo", "gris claro * blanco", "texto * muy claro|palido|tenue", "poco contraste", "contraste bajo"],
+            "pt": ["dificil * ler * claro|cinza|fundo", "cinza claro * branco", "texto * muito claro|apagado|fraco", "pouco contraste", "contraste baixo"]
+          }
+        },
+        {
+          "term": "touch target size",
+          "means": "the tappable area of a control; below about 44 by 44 points (24 CSS pixels at the WCAG 2.2 minimum) people miss small icons and links or hit the neighbouring one",
+          "code": ["min-height", "min-width", "padding", "hitSlop", "touch-action", "44px"],
+          "said": {
+            "en": ["too small to tap|click|hit|press", "hard to tap|hit|press", "tap * wrong * button|link|icon", "fat finger*"],
+            "de": ["zu klein * tippen|treffen|antippen", "schwer zu treffen", "daneben * tipp*", "mit dem finger * treffen|erwischen"],
+            "es": ["muy pequeno* * tocar|pulsar|presionar", "dificil de tocar|pulsar|atinar", "toco * boton|enlace * equivocado|al lado", "con el dedo * no * atino|acierto"],
+            "pt": ["muito pequen* * tocar|clicar|apertar", "dificil de tocar|acertar|apertar", "toco * botao|link * errado|lado", "com o dedo * nao * acerto"]
+          }
+        },
+        {
+          "term": "reduced motion",
+          "means": "the operating system setting (prefers-reduced-motion) asking for fewer animations; parallax, autoplaying carousels and large transitions should stop or become simple fades when it is on",
+          "code": ["prefers-reduced-motion", "matchMedia", "animation", "transition", "useReducedMotion"],
+          "said": {
+            "en": ["animation* * dizzy|dizziness|nausea|sick", "motion sickness", "too much movement|motion", "animation* * even though * reduce*|disabled|off"],
+            "de": ["animation* * schwindelig|ubel", "animation* * trotz * aus|abgeschaltet|deaktiviert|reduziert", "bewegung* reduzier*", "zu viel bewegung"],
+            "es": ["animacion* * mareo*|marea|nauseas", "reducir movimiento", "demasiado movimiento", "animacion* * aunque * desactivad*"],
+            "pt": ["animac* * enjoo|tontura|tonto|enjoad*", "reduzir movimento", "movimento demais", "animac* * mesmo * desativad*"]
+          }
+        },
+        {
+          "term": "alt text",
+          "means": "the text alternative of an image (the alt attribute) that screen readers read out; decorative images get an empty alt and informative ones describe what they show",
+          "code": ["alt", "aria-hidden", "role=img", "figcaption", "accessibilityLabel"],
+          "said": {
+            "en": ["image*|picture*|photo*|icon* * description * blind|screen", "describe * image*|picture* * blind|screen", "screen reader * reads * file name|filename", "image*|picture* * no description"],
+            "de": ["bild|bilder|bildern|foto|fotos * beschreibung * blind*|screenreader", "screenreader|bildschirmleser * liest * dateiname*", "bild|bilder|foto|fotos * ohne beschreibung|alternativtext"],
+            "es": ["imagen*|foto* * descripcion * ciego*|lector", "lector de pantalla * lee * nombre del archivo", "imagen*|foto* * sin descripcion", "texto alternativo"],
+            "pt": ["imagem|imagens|foto* * descricao * ceg*|leitor", "leitor de tela * le * nome do arquivo", "imagem|imagens|foto* * sem descricao", "texto alternativo"]
+          }
+        },
+        {
+          "term": "live region",
+          "means": "an element marked aria-live or with role status or alert whose changes screen readers announce, needed for toasts, form errors and loading states that appear without focus moving to them",
+          "code": ["aria-live", "role=status", "role=alert", "aria-atomic", "announce"],
+          "said": {
+            "en": ["screen reader * announce* * error*|toast*|message*|notification*|update*|change*", "screen reader * read* * error*|toast*|notification*", "error*|message*|toast*|notification*|status * never|not * announced", "toast* * not * read|announced"],
+            "de": ["screenreader|bildschirmleser * liest|sagt|kundigt * fehler*|meldung*|toast*|benachrichtigung*", "fehlermeldung * nicht vorgelesen", "wird nicht vorgelesen"],
+            "es": ["lector de pantalla * no * anuncia|lee * error*|mensaje*|notificacion*|aviso*", "no se anuncia*"],
+            "pt": ["leitor de tela * nao * anuncia|le|fala * erro*|mensage*|notificac*|aviso*", "nao e anunciad*"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "mobile_apps",
+      "title": "mobile apps",
+      "cues": {
+        "en": ["ios|ipados|android", "iphone|ipad", "mobile app*", "app store", "play store", "emulator", "smartphone*"],
+        "de": ["handy|handys|handyapp", "auf dem tablet"],
+        "es": ["movil|celular|celulares"],
+        "pt": ["aplicativo*|telemovel"]
+      },
+      "strong": ["react native", "flutter", "swiftui", "jetpack compose", "uikit", "xcode", "android studio", "testflight", "androidmanifest", "info plist"],
+      "terms": [
+        {
+          "term": "process death",
+          "means": "the system kills an app in the background to free memory, so when the person returns it starts fresh and loses what was on screen unless that state was saved in the lifecycle callbacks",
+          "code": ["onSaveInstanceState", "SavedStateHandle", "onPause", "AppState", "scenePhase", "applicationDidEnterBackground", "restorationIdentifier"],
+          "said": {
+            "en": ["another|other app * come back", "in the background * killed|restart*|reset*|lost|gone|empty", "background * start* over|from scratch", "lose*|loses * in the background", "app * killed * background"],
+            "de": ["im hintergrund * startet|neustart*|weg|verloren|zuruckgesetzt|beendet|geschlossen|leer", "andere app * zuruck", "hintergrund * von vorne"],
+            "es": ["segundo plano * pierde*|reinicia*|cierra*|perdid*|borra*|cero", "otra app|aplicacion * vuelvo", "pierde* * segundo plano"],
+            "pt": ["segundo plano * perde*|reinicia*|fecha*|perdid*|apaga*|zero", "outro app|aplicativo * volto", "perde* * segundo plano"]
+          }
+        },
+        {
+          "term": "safe area",
+          "means": "the part of the screen not covered by the notch, the status bar, rounded corners or the home indicator; content laid out outside it is cut off or overlapped",
+          "code": ["SafeAreaView", "safeAreaInsets", "safe-area-inset-top", "WindowInsets", "ignoresSafeArea", "viewport-fit=cover"],
+          "said": {
+            "en": ["notch * cover*|hide*|overlap*|cut*", "under * notch|status bar|home indicator|dynamic island", "behind * notch|status bar|home indicator|dynamic island", "overlap* * status bar"],
+            "de": ["notch * verdeckt|uberdeckt|abgeschnitten", "unter|hinter * notch|statusleiste|statusbar", "von der notch|statusleiste * verdeckt"],
+            "es": ["notch * tapa*|cubre*|cortad*", "debajo|detras * notch", "barra de estado * tapa*|cubre*|encima", "tapad* * barra de estado|notch"],
+            "pt": ["notch * cobre|tampa|corta*|cortad*", "embaixo|atras * notch", "barra de status * cobre|tampa|cima", "coberto * notch|barra"]
+          }
+        },
+        {
+          "term": "keyboard avoidance",
+          "means": "when the on-screen keyboard opens the layout must shrink or scroll so the focused input stays visible (adjustResize, KeyboardAvoidingView, window insets); otherwise the keyboard covers the field",
+          "code": ["KeyboardAvoidingView", "windowSoftInputMode", "adjustResize", "WindowInsets.ime", "keyboardWillShow", "visualViewport"],
+          "said": {
+            "en": ["keyboard * cover*|hide*|block*|overlap* * input*|field*|text*|button*|form", "keyboard * on top of * input*|field*|form", "see * typing * keyboard"],
+            "de": ["tastatur * verdeckt|uberdeckt|versteckt * eingabe*|feld*|textfeld|button", "verdeckt|uberdeckt * tastatur", "tastatur * uber * eingabe*|feld*|textfeld", "nicht * sehen * tipp* * tastatur"],
+            "es": ["teclado * tapa*|cubre*|oculta* * campo*|input|texto|boton", "tapa* * teclado", "no veo * escrib* * teclado"],
+            "pt": ["teclado * cobre|tampa|esconde * campo*|input|texto|botao", "teclado * fica * cima|frente", "nao vejo * digit* * teclado"]
+          }
+        },
+        {
+          "term": "deep link",
+          "means": "a URL (custom scheme, universal link or app link) that opens a specific screen in the app; it falls back to the browser or the start screen when the route is not registered, the domain is not verified or the app was cold-started",
+          "code": ["universal link", "app link", "intent-filter", "apple-app-site-association", "assetlinks.json", "Linking", "onOpenURL"],
+          "said": {
+            "en": ["open* * browser * instead * app", "link* * opens * browser * instead", "link* * open* * app * home|start|main|first", "link* * not open* * app", "link* * notification|email|sms * wrong screen"],
+            "de": ["offnet * browser * statt|anstatt * app", "link* * offnet * browser * statt|anstatt", "link* * offnet * app * startseite|startbildschirm|anfang|home", "link* * nicht * in der app", "link* * offnet * falsch* screen|seite|bildschirm"],
+            "es": ["abre * navegador * vez|lugar * app|aplicacion", "enlace|link * abre * navegador * vez|lugar", "enlace|link * abre * app|aplicacion * inicio|principal", "enlace|link * no abre * app|aplicacion"],
+            "pt": ["abre * navegador * vez|lugar * app|aplicativo", "link * abre * navegador * vez|lugar", "link * abre * app|aplicativo * inicio|inicial|principal", "link * nao abre * app|aplicativo"]
+          }
+        },
+        {
+          "term": "push notification token",
+          "means": "the per-device token (APNs device token, FCM registration token) the server sends notifications to; it changes on reinstall or restore and must be refreshed and sent again, or notifications silently stop arriving",
+          "code": ["registerForRemoteNotifications", "deviceToken", "onNewToken", "getToken", "APNs", "FCM", "devicePushToken"],
+          "said": {
+            "en": ["notification* * stopped|anymore|longer", "push * stopped|anymore|longer", "notification* * not * arriv*|delivered|received", "notification* * after * reinstall*|update|restore"],
+            "de": ["benachrichtigung*|push * kommen|kommt * nicht", "benachrichtigung* * nicht mehr", "keine * benachrichtigung*|pushs|push* mehr", "benachrichtigung* * nach * neuinstall*|update"],
+            "es": ["notificacion*|push * no * llega*", "notificacion*|push * dej* * llegar", "ya no * llega* * notificacion*", "notificacion* * despues * reinstal*|actualiz*"],
+            "pt": ["notificac*|push * nao * chega*", "notificac*|push * pararam|parou * chegar", "notificac* * depois * reinstal*|atualiz*"]
+          }
+        },
+        {
+          "term": "runtime permissions",
+          "means": "access to the camera, location, microphone, photos or contacts that the person grants while the app runs; a denied or never-requested permission makes the feature fail silently unless the app checks and asks again",
+          "code": ["requestPermissions", "checkSelfPermission", "NSCameraUsageDescription", "Info.plist", "PermissionsAndroid", "requestAccess", "shouldShowRequestPermissionRationale"],
+          "said": {
+            "en": ["camera|location|microphone|gps|photos|contacts * permission*|denied", "permission* * camera|location|microphone|gps|photos|contacts", "never ask* * permission*"],
+            "de": ["kamera|standort|mikrofon|gps|fotos|kontakte * berechtigung*|erlaubnis|zugriff", "berechtigung*|erlaubnis * kamera|standort|mikrofon|gps|fotos|kontakte", "fragt nie * berechtigung|erlaubnis|zugriff"],
+            "es": ["camara|ubicacion|microfono|gps|fotos|contactos * permiso*|acceso|denegad*", "permiso* * camara|ubicacion|microfono|gps|fotos|contactos", "nunca pide* * permiso*"],
+            "pt": ["camera|localizacao|microfone|gps|fotos|contatos * permiss*|acesso|negad*", "permiss* * camera|localizacao|microfone|gps|fotos|contatos", "nunca pede* * permiss*"]
+          }
+        },
+        {
+          "term": "orientation change state loss",
+          "means": "rotating the device (or changing window size, theme or language) recreates the screen on Android and re-lays it out on iOS, so state kept only in the view is lost unless it lives in a view model or saved state",
+          "code": ["onConfigurationChanged", "configChanges", "ViewModel", "rememberSaveable", "onSaveInstanceState", "viewWillTransition"],
+          "said": {
+            "en": ["rotat* * phone|screen|device|tablet * lost|reset*|gone|clear*|empty|over", "turn* * phone * sideways|landscape", "landscape * lost|reset*|gone|clear*|empty"],
+            "de": ["dreh* * handy|bildschirm|gerat|tablet * weg|verloren|zuruckgesetzt|leer|gelöscht", "querformat * weg|verloren|zuruckgesetzt|leer"],
+            "es": ["gir* * telefono|movil|celular|pantalla|tablet * pierde*|borra*|reinicia*|vacio|perdid*", "horizontal * pierde*|borra*|reinicia*|vacio"],
+            "pt": ["gir* * celular|telefone|tela|tablet * perde*|apaga*|reinicia*|vazio|some", "paisagem|horizontal * perde*|apaga*|reinicia*|vazio|some"]
+          }
+        },
+        {
+          "term": "offline sync",
+          "means": "the app keeps working without a connection by writing to a local store and syncing a queue of changes once it is back online, with a rule for conflicts; without it actions taken offline are lost or applied twice",
+          "code": ["offline", "sync queue", "NetInfo", "Reachability", "WorkManager", "BackgroundTasks", "conflict resolution", "lastSyncedAt"],
+          "said": {
+            "en": ["no internet|connection|signal|reception * lost|gone|disappear*|duplicat*", "offline * lost|gone|disappear*|duplicat*", "airplane mode", "subway|tunnel|train * lost|gone"],
+            "de": ["ohne internet|netz|empfang|verbindung * weg|verloren|doppelt", "ohne internet|netz|empfang|verbindung * nicht gespeichert", "offline * weg|verloren|doppelt", "flugmodus", "funkloch"],
+            "es": ["sin internet|conexion|senal|cobertura * pierde*|perdid*|duplica*|borra*", "sin internet|conexion|senal|cobertura * no se guarda*", "modo avion"],
+            "pt": ["sem internet|conexao|sinal * perde*|perdid*|duplica*|some*", "sem internet|conexao|sinal * nao salva*", "modo aviao", "offline * perde*|perdid*|some*|duplica*"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "performance",
+      "title": "performance",
+      "cues": {
+        "en": ["performance|perf", "bundle|bundles", "load time*|loading time*", "profiler|profiling", "memory|ram", "cpu", "heap", "benchmark*", "bottleneck*", "faster", "speed up", "lighthouse"],
+        "de": ["arbeitsspeicher|speicherverbrauch|speicher", "flaschenhals", "schneller", "auslastung"],
+        "es": ["rendimiento", "memoria", "cuello de botella", "mas rapid*"],
+        "pt": ["desempenho", "gargalo", "mais rapid*"]
+      },
+      "strong": ["flame graph", "flamegraph", "heap snapshot", "garbage collect*", "gc pause*", "web vitals", "time to interactive", "main thread"],
+      "terms": [
+        {
+          "term": "performance profiling",
+          "means": "measuring where a representative workload spends time or resources to locate bottlenecks and compare results under identical conditions",
+          "code": ["profiler", "benchmark"],
+          "said": {
+            "en": ["desktop app performance", "performance desktop app"],
+            "de": ["performance desktop app"],
+            "es": ["rendimiento aplicacion escritorio"],
+            "pt": ["desempenho aplicativo desktop"]
+          }
+        },
+        {
+          "term": "memory leak",
+          "means": "memory that stays referenced after it is no longer needed (listeners never removed, growing caches, timers, detached DOM nodes), so usage climbs until the app slows down or crashes",
+          "code": ["removeEventListener", "clearInterval", "WeakMap", "dispose", "cleanup", "heap snapshot", "detached"],
+          "said": {
+            "en": ["memory|ram * keep* * grow*|climb*|increas*|rising|going", "memory|ram * goes up", "memory|ram * grow*|climb*|explod*", "more and more memory|ram", "eat* * memory|ram", "memory|ram * never * freed|released"],
+            "de": ["arbeitsspeicher|speicherverbrauch|speicher|ram * wachst|steigt|explodiert", "arbeitsspeicher|speicher|ram * immer mehr", "immer mehr * arbeitsspeicher|speicher|ram", "speicher * lauft voll", "frisst * arbeitsspeicher|speicher|ram"],
+            "es": ["memoria * crece|sube|aumenta", "cada vez mas memoria|ram", "come * memoria|ram", "consume * memoria|ram * sin parar"],
+            "pt": ["memoria * cresce|sobe|aumenta", "cada vez mais memoria|ram", "come * memoria|ram", "consumo de memoria * sobe|aumenta|cresce"]
+          }
+        },
+        {
+          "term": "cold start",
+          "means": "the time from launching an app or process that is not in memory until it is usable, slowed by work done at startup that could be deferred, cached or loaded lazily",
+          "code": ["startup", "launch time", "Application.onCreate", "didFinishLaunching", "init", "lazy import", "splash"],
+          "said": {
+            "en": ["take* * forever|ages|long|seconds * start|open|launch|boot", "startup * slow|takes|forever", "splash screen * forever|long|stuck"],
+            "de": ["dauert * ewig|lange|sekunden * start*|offn*|hochfahr*|aufgeh*", "start* * dauert * ewig|lange|ewigkeit", "splash* * ewig|lange|hangt"],
+            "es": ["tarda* * mucho|siglos|segundos|eternidad * abrir|arrancar|iniciar", "arranque * lento|tarda*", "pantalla de inicio * tarda*|eterna"],
+            "pt": ["demora* * muito|seculos|segundos|eternidade * abrir|iniciar|inicializar", "inicializacao * lenta|demora*", "splash * demora*|eterna|travad*"]
+          }
+        },
+        {
+          "term": "main thread blocking",
+          "means": "work that runs too long on the UI thread (parsing, big loops, synchronous I/O) freezes the interface, so input, scrolling and animations stop until it finishes; it moves to a worker, is split into chunks or made asynchronous",
+          "code": ["main thread", "Web Worker", "requestIdleCallback", "long task", "DispatchQueue.main", "runOnUiThread", "async"],
+          "said": {
+            "en": ["ui|interface|screen|window|everything * freez*|frozen|hang*|unresponsive", "freez* * for * second*", "not responding"],
+            "de": ["friert * ein", "eingefroren", "hangt * sekunden|kurz|komplett", "reagiert nicht mehr"],
+            "es": ["se congela*", "congelad*", "se queda * colgad*|pillad*|trabad*|congelad*", "no responde"],
+            "pt": ["congela*", "fica * travad*|congelad*", "trava tudo", "nao responde"]
+          }
+        },
+        {
+          "term": "code splitting",
+          "means": "the JavaScript sent to the browser is too large, so the first load is slow; split it into chunks loaded per route or on demand (dynamic import) and drop unused dependencies (tree shaking)",
+          "code": ["import()", "React.lazy", "dynamic import", "splitChunks", "manualChunks", "bundle analyzer", "tree shaking"],
+          "said": {
+            "en": ["bundle * huge|big|large|heavy|mb|megabyte*", "javascript|js * huge|mb|megabyte*", "first load * slow|forever|seconds", "load* * whole|entire app"],
+            "de": ["bundle * riesig|gross|schwer|mb|megabyte*", "erste* laden * dauert|ewig|langsam", "lad* * ganze app"],
+            "es": ["bundle * enorme|grande|pesad*|mb", "primera carga * lenta|tarda*", "carga* * toda la app"],
+            "pt": ["bundle * enorme|grande|pesad*|mb", "primeira carga * lenta|demora*", "carrega* * app inteir*"]
+          }
+        },
+        {
+          "term": "lazy loading",
+          "means": "loading images, components, modules or data only when they are about to be needed (scrolled into view, on a route, on interaction) instead of all up front",
+          "code": ["loading=lazy", "IntersectionObserver", "React.lazy", "Suspense", "import()", "LazyColumn"],
+          "said": {
+            "en": ["load* * all * images|pictures|photos", "only load * when * visible|scroll*|needed|view", "load* * everything * upfront|front"],
+            "de": ["lad* * alle * bilder|fotos", "erst|nur * laden * wenn * sichtbar|scroll*|hinscroll*|gebraucht|braucht|sieht"],
+            "es": ["carga* * todas * imagenes|fotos", "solo cargar * cuando * visible*|scroll|necesit*|vea|vean"],
+            "pt": ["carrega* * todas * imagens|fotos", "so carregar * quando * visive*|rolar|precis*|aparec*"]
+          }
+        },
+        {
+          "term": "memoization",
+          "means": "keeping the result of an expensive pure computation keyed by its inputs, so a repeated call with the same inputs returns the stored result instead of computing it again; it needs a bound on size and a rule for when to forget",
+          "code": ["memoize", "functools.cache", "lru_cache", "useMemo", "computed", "cache"],
+          "said": {
+            "en": ["calculat*|comput*|recalculat*|recomput* * same * again|twice|repeated*", "recalculat*|recomput* * every|each|all", "same * calculation|computation * again|over|repeated*"],
+            "de": ["berechnet * jedes mal * neu", "rechnet * immer wieder", "rechnet * jedes mal", "gleiche berechnung * immer|mehrfach|jedes", "neu berechnet * jedes mal|immer"],
+            "es": ["calcula* * mismo * otra vez", "calcula* * mismo * cada vez", "recalcula* * cada vez", "recalcula* * siempre|todo"],
+            "pt": ["calcula* * mesm* * toda vez", "calcula* * mesm* * de novo", "recalcula* * toda vez", "recalcula* * sempre|tudo"]
+          }
+        },
+        {
+          "term": "garbage collection pauses",
+          "means": "the runtime stops or slows the program while it frees unused memory, and many short-lived allocations in hot loops make these pauses frequent, seen as periodic hitches",
+          "code": ["gc", "allocation", "object pool", "gc.collect", "GC.Collect", "max-old-space-size", "Xmx"],
+          "said": {
+            "en": ["every few seconds * hitch*|stutter*|freez*|spike*|hiccup*", "hitch*|stutter*|freez*|hiccup* * every few seconds", "periodic* * hitch*|stutter*|freez*|spike*|pause*", "regular intervals * stutter*|freez*|hitch*"],
+            "de": ["alle paar sekunden * ruckler|ruckelt|hanger|hakt|aussetzer", "regelmassig* * ruckler|ruckelt|hanger|hakt|aussetzer|haker", "in abstanden * ruckelt|hakt"],
+            "es": ["cada pocos segundos * tiron*|traba|pausa*|congela*|lag", "periodicamente * tiron*|traba|pausa*|congela*"],
+            "pt": ["a cada * segundos * trava*|engasg*|pausa*|congela*", "periodicamente * trava*|engasg*|pausa*"]
+          }
+        },
+        {
+          "term": "hot path",
+          "means": "the few functions where most of the time is spent, found by profiling (a CPU profile or flame graph) before optimising instead of by guessing",
+          "code": ["profile", "cProfile", "flame graph", "Performance panel", "timeit", "benchmark", "perf"],
+          "said": {
+            "en": ["where * time * spent|goes", "which part* * slow*|takes|eats", "out * why * so slow", "spends * most * time"],
+            "de": ["wo * zeit * verloren|drauf|verbraucht|hangt", "welche* teil * langsam|bremst|dauert", "warum * so langsam * herausfinden|messen|finden"],
+            "es": ["donde * se va * tiempo", "que parte * lent*|tarda", "medir * que * lento"],
+            "pt": ["onde * tempo * gasto|vai", "qual parte * lent*|demora", "medir * que * lento"]
+          }
+        },
+        {
+          "term": "request waterfall",
+          "means": "requests that wait for each other in a chain (a component fetches, renders a child that fetches again, often one request per list item), so load times add up; fixed by fetching in parallel, batching or loading the data higher up",
+          "code": ["Promise.all", "prefetch", "loader", "Suspense", "batch", "dataloader", "useQuery"],
+          "said": {
+            "en": ["one request|call|fetch per|for each", "request*|call*|fetch* * one after * other", "hundreds of requests|calls|fetches", "each * item|row|card * own|separate * request|call|fetch"],
+            "de": ["fur jede*|jeden * element|eintrag|zeile|item * eigene* * anfrage|request", "requests|anfragen * nacheinander|hintereinander", "hunderte * requests|anfragen"],
+            "es": ["una peticion|llamada|request por cada", "peticiones|llamadas|requests * una tras otra", "peticiones|llamadas|requests * en cadena", "cientos de peticiones|llamadas|requests"],
+            "pt": ["uma requisicao|chamada|request para|por cada", "requisicoes|chamadas|requests * uma depois * outra", "requisicoes|chamadas|requests * cadeia|sequencia", "centenas de requisicoes|chamadas|requests"]
+          }
+        }
+      ]
+    },
+    {
+      "key": "testing",
+      "title": "software testing",
+      "cues": {
+        "en": ["test|tests|testing", "pytest|jest|vitest|mocha|junit|rspec|unittest|xunit|nunit|phpunit", "playwright|cypress|selenium|puppeteer", "assert|assertion|assertions", "e2e", "fixture|fixtures", "coverage"],
+        "de": ["testfall*|testlauf*|testabdeckung|testdaten", "testen|getestet"],
+        "es": ["prueba|pruebas", "testear|testeo"],
+        "pt": ["teste|testes|testar"]
+      },
+      "strong": ["flaky|flakey|flakiness", "conftest", "beforeeach|aftereach|beforeall|afterall", "monkeypatch", "test double*", "snapshot test*", "mutation test*", "end to end test*"],
+      "terms": [
+        {
+          "term": "test flakiness",
+          "means": "a test that passes and fails on the same code from run to run, usually because of timing, test order, shared state, randomness or the network",
+          "code": ["flaky", "retry", "rerunfailures", "seed", "sleep", "waitFor"],
+          "said": {
+            "en": ["sometimes pass* * sometimes fail*", "test* * sometimes|randomly|occasionally * fail*|red", "test* * fail* * sometimes|randomly|occasionally|intermittent*", "pass* * locally * fail* * ci"],
+            "de": ["test* * manchmal * grun|rot|fehl*", "mal grun * mal rot", "test* * zufallig * fehl*|rot", "lokal * grun|durch * ci|pipeline * rot|fehl*"],
+            "es": ["prueba*|test* * a veces * falla*|pasa*", "a veces pasa * a veces falla", "prueba*|test* * falla* * aleatori*|azar"],
+            "pt": ["teste* * as vezes * falha*|passa*", "as vezes passa * as vezes falha", "teste* * falha* * aleatori*"]
+          }
+        },
+        {
+          "term": "test isolation",
+          "means": "each test must set up and clean up its own state; tests that share globals, a database, files or singletons pass alone but fail in another order or in parallel",
+          "code": ["setUp", "tearDown", "beforeEach", "afterEach", "fixture", "tmp_path", "monkeypatch", "random-order"],
+          "said": {
+            "en": ["pass* * alone|individually|itself * fail*", "pass* * own * fail*", "fail* * when * run * together|all|suite|parallel", "depend* * other test*", "test order"],
+            "de": ["einzeln * zusammen * fehl*|rot|nicht", "zusammen * fehl*|rot", "einzeln * durch * zusammen|gemeinsam", "hangen voneinander ab", "reihenfolge * tests"],
+            "es": ["separado * pasa* * falla*", "pasa* por separado", "junt* * falla*", "sola * pasa * falla*", "dependen * otras pruebas|otros tests", "orden * pruebas|tests"],
+            "pt": ["separado * passa* * falha*", "passa* * separado", "junt* * falha*", "sozinho * passa * falha*", "dependem * outros testes", "ordem * testes"]
+          }
+        },
+        {
+          "term": "test doubles",
+          "means": "stand-ins for real dependencies in tests: a mock checks calls, a stub returns canned answers, a fake is a small working implementation; mocking too much tests the mocks instead of the behaviour and breaks on every refactor",
+          "code": ["mock", "MagicMock", "patch", "jest.mock", "vi.mock", "fake", "stub", "spy"],
+          "said": {
+            "en": ["mock* * everything|whole|all", "too many mock*", "mock* * break* * refactor*|change*", "test* * without * real * database|api|network|service|server", "fake * instead * mock*"],
+            "de": ["alles * gemockt", "zu viele mocks", "mock* * brechen|kaputt * refactor*|umbau*|anderung*", "test* * ohne * echte* * datenbank|api|netzwerk|service|server"],
+            "es": ["mock* * todo", "demasiados mocks", "test*|prueba* * sin * api|red|servicio|servidor * real", "sin * base de datos real"],
+            "pt": ["mock* * tudo", "mocks demais", "teste* * sem * api|rede|servico|servidor * real", "sem * banco * real"]
+          }
+        },
+        {
+          "term": "snapshot tests",
+          "means": "tests that compare output with a stored copy; when the copy is updated blindly on every change they stop catching anything, so they need small, stable output and a reviewed update",
+          "code": ["toMatchSnapshot", "toMatchInlineSnapshot", "__snapshots__", "update-snapshots", "syrupy"],
+          "said": {
+            "en": ["snapshot* * update* * every|each|always", "snapshot* * break* * every|each|any|tiny|small", "update * snapshot* * blind*|without", "snapshot* * fail* * every|each|any|tiny|small"],
+            "de": ["snapshot* * bei jeder * anderung|kleinigkeit", "snapshot* * standig|dauernd|immer * aktualisier*|update*|kaputt|rot", "snapshot* * blind * aktualisier*|update*"],
+            "es": ["snapshot* * cada * cambio|vez", "snapshot* * actualiz* * siempre|ciegas|mirar", "snapshot* * rompe* * cualquier|cada"],
+            "pt": ["snapshot* * cada * mudanca|alteracao|vez", "snapshot* * atualiz* * sempre|olhar|cegas", "snapshot* * quebra* * qualquer|cada"]
+          }
+        },
+        {
+          "term": "regression test",
+          "means": "a test that reproduces a bug that was fixed, written to fail before the fix and pass after it, so the same bug cannot come back unnoticed",
+          "code": ["regression", "reproduce", "xfail", "test_issue"],
+          "said": {
+            "en": ["bug * come* back", "bug * happen* again", "same bug * again|back", "already fixed * again|back|broken"],
+            "de": ["bug|fehler * wieder * kommt|auftaucht|auftritt|zuruck", "gleiche* bug|fehler * wieder", "schon * behoben * wieder|zuruck"],
+            "es": ["bug|error * vuelv* * aparecer|pasar|salir", "que no vuelva * pasar", "mismo bug|error * vez|nuevo", "ya * arreglad* * vez|vuelto|volvio"],
+            "pt": ["bug|erro * volt* * acontecer|aparecer", "mesmo bug|erro * novo|vez", "ja * corrigid* * voltou|novo"]
+          }
+        },
+        {
+          "term": "test fixture",
+          "means": "the shared preparation a test needs (data, files, a database, a signed-in user) built once in a fixture or factory instead of copied into every test",
+          "code": ["fixture", "pytest.fixture", "conftest.py", "beforeEach", "factory", "setUp"],
+          "said": {
+            "en": ["same setup * every|each * test", "copy* * setup|data * every|each * test", "setup * copied|duplicat*|repeated * test*", "test data * every|each|everywhere"],
+            "de": ["gleiche* setup|vorbereitung * jede* * test", "setup * kopiert|dupliziert * test*", "testdaten * uberall|jede*|kopiert"],
+            "es": ["mismo setup|preparacion * cada * test|prueba", "copio * setup|datos * cada * test|prueba", "datos de prueba * cada|copiados|repetidos"],
+            "pt": ["mesmo setup|preparo * cada * teste", "copio * setup|dados * cada * teste", "dados de teste * cada|copiados|repetidos"]
+          }
+        },
+        {
+          "term": "coverage gap",
+          "means": "code paths that no test runs, often error branches and edge cases; a coverage report with line and branch coverage shows where they are",
+          "code": ["coverage", "--cov", "branch coverage", "pragma: no cover", "lcov", "istanbul"],
+          "said": {
+            "en": ["untested", "no test* * cover*", "which * part*|code|lines|function* * no|not * test*|cover*", "never * tested|covered", "coverage * low|percent|drop*"],
+            "de": ["ungetestet", "keine tests * fur", "nicht abgedeckt", "welche * teile|zeilen|code * nicht * getestet|abgedeckt", "testabdeckung * niedrig|gering|prozent"],
+            "es": ["codigo sin pruebas|tests", "no tiene pruebas|tests", "que partes * no * prueba*|test*|cubiert*", "cobertura * baja|porcentaje"],
+            "pt": ["sem teste*", "nao tem teste*", "que partes * nao * testad*|cobert*", "cobertura * baixa|porcentagem"]
+          }
+        },
+        {
+          "term": "end-to-end test waits",
+          "means": "browser and app tests that click before the page is ready or sleep for a fixed time; they should wait for a condition (element visible, request finished) with a timeout instead",
+          "code": ["waitFor", "waitForSelector", "toBeVisible", "cy.wait", "sleep", "timeout", "WebDriverWait"],
+          "said": {
+            "en": ["sleep * in * test*", "test* * click* * before * load*|ready|appear*", "add* * sleep|wait * test", "element not found * test*|sometimes"],
+            "de": ["sleep * test*", "test* * klick* * bevor * geladen|da|sichtbar|fertig", "element * nicht gefunden * test*|manchmal", "wartezeit * test*"],
+            "es": ["sleep * prueba*|test*", "clic* * antes * cargue|cargar|aparezca", "elemento no encontrado"],
+            "pt": ["sleep * teste*", "clica* * antes * carregar|aparecer|carregue", "elemento nao encontrado"]
+          }
+        }
+      ]
+    }
+  ]
+}

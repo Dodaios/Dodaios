@@ -22,9 +22,9 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/desktop_boot.py": "dodaios/ui/desktop_app.py",
     "dodaios/speech/realtime_session_runner.py": "dodaios/speech/pipeline.py",
     "dodaios/speech/pipeline_parts/": "dodaios/speech/pipeline.py",
-    "dodaios/realtime/session_parts/": "dodaios/realtime/session.py",
     "dodaios/brain/manager_parts/": "dodaios/brain/manager.py",
     "dodaios/brain/tool_use_loop_guards.py": "dodaios/brain/tool_use_loop.py",
+    "dodaios/agentic_ide/intent_parts/": "dodaios/agentic_ide/intent.py",
     "dodaios/agent_chat/service_parts/": "dodaios/agent_chat/service.py",
     "dodaios/agent_chat/runner_cli/": "dodaios/agent_chat/runner_cli/__init__.py",
     "dodaios/ui/web/server_parts/": "dodaios/ui/web/server.py",
@@ -46,7 +46,7 @@ ORIGINS: dict[str, str] = {
     "dodaios/core/overlay_style_aliases.py": "dodaios/ui/overlay_styles.py",
     "dodaios/core/paste_chords.py": "dodaios/dictation/insert.py",
     "dodaios/core/ollama_endpoint.py": "dodaios/brain/ollama_pull.py",
-    "dodaios/core/instance.py": "dodaios/ui/desktop_log.py",
+    "dodaios/core/instance.py": "dodaios/desktop_shell/desktop_log.py",
     # The app-icon, MSIX and foreground helpers moved out of ui; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is judged
     # as both.
@@ -56,6 +56,33 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/msix_redirection.py": "dodaios/desktop_shell/msix_redirection.py",
     "dodaios/platform/foreground_grant.py": "dodaios/ui/foreground_grant.py",
     "dodaios/ui/foreground_grant.py": "dodaios/platform/foreground_grant.py",
+    # The restart helper, the desktop file log and the native dialogs moved out of ui;
+    # the old modules re-export them (the relauncher stays runnable with ``-m``). A
+    # change to either half can break the callers of the other, so each is judged as both.
+    "dodaios/desktop_shell/relauncher.py": "dodaios/ui/relauncher.py",
+    "dodaios/ui/relauncher.py": "dodaios/desktop_shell/relauncher.py",
+    "dodaios/desktop_shell/desktop_log.py": "dodaios/ui/desktop_log.py",
+    "dodaios/ui/desktop_log.py": "dodaios/desktop_shell/desktop_log.py",
+    "dodaios/desktop_shell/native_dialog.py": "dodaios/ui/native_dialog.py",
+    "dodaios/ui/native_dialog.py": "dodaios/desktop_shell/native_dialog.py",
+    # The look manifest, loader and installer moved out of ui; the old modules re-export
+    # them. A change to either half can break the callers of the other, so each is judged
+    # as both.
+    # The bar's placement and saved position were split out of the bar's interaction module
+    # into desktop_shell; the old module keeps the click resolver and re-exports the rest. A
+    # change to either half can break the callers of the other, so each is judged as both.
+    "dodaios/desktop_shell/bar_placement.py": "dodaios/ui/dodaiosbar/interaction.py",
+    "dodaios/ui/dodaiosbar/interaction.py": "dodaios/desktop_shell/bar_placement.py",
+    # The WebSocket wire models moved next to the web channel; the old module re-exports
+    # them. A change to either half can break the callers of the other, so each is judged
+    # as both.
+    "dodaios/channels/ws_schema.py": "dodaios/ui/web/schema.py",
+    "dodaios/ui/web/schema.py": "dodaios/channels/ws_schema.py",
+    # A plugin's stored auth state moved out of the marketplace routes into the
+    # marketplace package; the routes import it from there. A change to either half can
+    # break the callers of the other, so each is judged as both.
+    "dodaios/marketplace/plugin_status.py": "dodaios/ui/web/marketplace_routes.py",
+    "dodaios/ui/web/marketplace_routes.py": "dodaios/marketplace/plugin_status.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.

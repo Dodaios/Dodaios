@@ -12,7 +12,9 @@ Dodaios picks the colours, saves the design and switches it on.
 - **Standard** (the app's own look) and the person's own designs, each one
   click to switch, with rename and delete;
 - the designs Dodaios ships as examples (Deep Sea, Ember, Forest, Night Sky,
-  Dusk, Paper);
+  Dusk, Paper, Winter); **Winter** is active by default until the person picks
+  another design or switches back to **Standard**, and frames prompt input
+  composers with a frozen ice border and corner-fitted frost-glazed Santa hat;
 - **Back to standard** in the header, which switches designs off. The designs
   stay in the list.
 
@@ -44,7 +46,7 @@ The background:
 
 | Field | Values |
 |-------|--------|
-| `style` | `none`, `glow` (soft drifting light), `waves` (bands of light), `stars` (twinkling points), `gradient` (a slowly turning colour gradient) |
+| `style` | `none`, `glow` (soft drifting light), `waves` (bands of light), `stars` (twinkling points), `snow` (gently falling snowflakes), `gradient` (a slowly turning colour gradient) |
 | `colors` | 1 to 5 `#rrggbb` (none for `none`) |
 | `speed` | `slow`, `medium`, `fast` |
 | `strength` | 0 to 1, default 0.5 |

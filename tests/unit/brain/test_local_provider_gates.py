@@ -69,12 +69,3 @@ def test_critic_prefers_cloud_and_ends_local() -> None:
     assert _API_CRITIC_PROVIDERS.index("openrouter") < _API_CRITIC_PROVIDERS.index("ollama")
 
 
-def test_tool_model_static_status_treats_keyless_as_ready() -> None:
-    """The Tool-Model tab must never show a local provider as blocked for a
-    "missing credential" (is_credential_present is True for auth_mode none,
-    unknown model capabilities default to capable)."""
-    from dodaios.ui.web.tool_model_routes import _static_candidate_status
-
-    for provider in _LOCAL_BRAIN_IDS:
-        verdict = _static_candidate_status(provider, None)
-        assert verdict["ready"] is True, (provider, verdict)

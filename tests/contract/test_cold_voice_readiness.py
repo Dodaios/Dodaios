@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from dodaios.core import runtime_refs
 from dodaios.core.bus import EventBus
 from dodaios.core.config import JarvisConfig
 from dodaios.core.events import VoiceBootStatus
@@ -13,6 +14,8 @@ from dodaios.ui.web.server import WebServer
 @pytest.mark.asyncio
 async def test_ready_transport_matches_actual_voice_capability(monkeypatch):
     monkeypatch.delenv("JARVIS_VOICE", raising=False)
+    # WebServer registers its app before startup, even without a lifespan.
+    monkeypatch.setattr(runtime_refs, "_WEB_APP", [])
     bus = EventBus()
     server = WebServer(JarvisConfig(), bus=bus)
     client = TestClient(server.app)

@@ -1,4 +1,6 @@
+import { completeChatHistory } from "./completeChatHistory";
 import { useEventStore } from "@/store/events";
+import { revealChatMessage } from "./revealChatMessage";
 
 /**
  * A desktop notification was clicked (`NotificationOpened` on the app bus,
@@ -27,11 +29,12 @@ export function onNotificationOpened(payload: unknown): void {
 
 export function scrollToMessage(messageId: string, retries: number): void {
   if (typeof document === "undefined") return;
+  completeChatHistory();
   const el = Array.from(document.querySelectorAll<HTMLElement>("[data-message-id]")).find(
     (node) => node.dataset.messageId === messageId,
   );
   if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    revealChatMessage(el, "navigation");
     return;
   }
   if (retries > 0) window.setTimeout(() => scrollToMessage(messageId, retries - 1), RETRY_MS);

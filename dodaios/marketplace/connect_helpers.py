@@ -127,6 +127,7 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
     """
     from dodaios.marketplace.auth import PkceLoopbackConfig
     from dodaios.marketplace.publisher_clients import broker_family_for_client
+    from dodaios.marketplace.read_only import effective_oauth_scopes
 
     client_id, client_secret = resolve_pkce_client(plugin_id, auth.client_id, auth.client_secret)
     # Only the shipped client WITHOUT a secret goes through a broker — exactly
@@ -142,7 +143,7 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
         client_id=client_id,
         client_secret=client_secret,
         callback_port=auth.callback_port or 0,
-        scopes=list(auth.scopes),
+        scopes=effective_oauth_scopes(plugin_id, list(auth.scopes)),
         scope_separator=auth.scope_separator,
         # Slack-specific: PKCE-enabled apps must use user_scope= per
         # docs.slack.dev/authentication/using-pkce. When the catalog marks a

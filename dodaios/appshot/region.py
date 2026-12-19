@@ -33,6 +33,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -380,24 +381,6 @@ def _read_result(
     return None
 
 
-def _send_layout(proc: subprocess.Popen[str], layout: dict[str, Any]) -> None:
-    from dodaios.appshot import picker as wire  # noqa: PLC0415
-
-    with contextlib.suppress(Exception):  # a closed pipe means it already ended
-        if proc.stdin is not None and proc.poll() is None:
-            proc.stdin.write(wire.encode({"cmd": wire.CMD_LAYOUT, **layout}))
-            proc.stdin.flush()
-
-
-def _cancel(proc: subprocess.Popen[str]) -> None:
-    from dodaios.appshot import picker as wire  # noqa: PLC0415
-
-    with contextlib.suppress(Exception):  # a closed pipe means it already ended
-        if proc.stdin is not None and proc.poll() is None:
-            proc.stdin.write(wire.encode({"cmd": wire.CMD_CANCEL}))
-            proc.stdin.flush()
-
-
 def _reap(proc: subprocess.Popen[str]) -> int | None:
     try:
         proc.wait(timeout=_EXIT_GRACE_S)
@@ -413,7 +396,7 @@ def _reap(proc: subprocess.Popen[str]) -> int | None:
     return proc.returncode
 
 
-async def _escape_cancels(proc: subprocess.Popen[str]) -> None:
+async def _escape_cancels(cancel: Callable[[], None]) -> None:
     """A global Escape also cancels: the picker may not get keyboard focus.
 
     Windows refuses to hand the foreground to a background process, so the
@@ -432,7 +415,7 @@ async def _escape_cancels(proc: subprocess.Popen[str]) -> None:
         async with trigger:
             async for name in trigger.events():
                 if name == "appshot_region_cancel":
-                    await asyncio.to_thread(_cancel, proc)
+                    await asyncio.to_thread(cancel)
                     return
     except asyncio.CancelledError:
         raise
@@ -474,13 +457,13 @@ async def pick_region(
     Raises :class:`RegionUnavailable` when no picker can run on this host.
     """
     global _picking
-    ok, reason = picker_capability()
-    if not ok:
-        raise RegionUnavailable(f"An area cannot be selected here: {reason}.")
     if _picking:
         raise RegionUnavailable("An area is already being selected. Finish or press Esc first.")
     _picking = True
     try:
+        ok, reason = await asyncio.to_thread(picker_capability)
+        if not ok:
+            raise RegionUnavailable(f"An area cannot be selected here: {reason}.")
         # This is the user gesture. Ask in the parent before even enumerating
         # windows or starting a helper that freezes the desktop (AP-35).
         from dodaios.platform.screen_access import require_screen_recording_async
@@ -495,12 +478,18 @@ async def pick_region(
             _language.reset(token)
     finally:
         _picking = False
-    if payload is None and not timed_out and code not in (0, None):
+    if payload is None and not timed_out and code is not None and code != 0:
         log.warning("appshot: area picker exited with code %s and no selection", code)
         raise RegionUnavailable(_exit_message(code))
     selection = parse_selection(payload) if payload is not None else None
-    if selection is not None:
-        await asyncio.sleep(_SETTLE_S)
+    if selection is not None and payload is not None:
+        # A quick selection can already have been hidden for the entire
+        # compositor grace period while the parent was freezing the screens.
+        hidden = payload.get("hidden")
+        elapsed = time.perf_counter() - hidden if isinstance(hidden, (int, float)) else 0
+        remaining = _SETTLE_S - max(0.0, elapsed)
+        if remaining > 0:
+            await asyncio.sleep(remaining)
     return selection
 
 

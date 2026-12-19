@@ -484,7 +484,7 @@
   "settings-wake-word-en": {
    "tool": "wake-word-set",
    "input": {
-    "phrase": "Atlas"
+    "phrase": "Nova"
    }
   },
   "settings-reply-language-es": {

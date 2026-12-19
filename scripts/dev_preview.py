@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
 """Load a pull request or a branch into the Dodaios Dev app.
 
-The person's own Dodaios app always runs ``main`` from the main checkout.
-Pull requests and branches are tried in the Dev app (``--instance dev``), a
-second desktop app with its own data and ports, started from ONE reused
-preview worktree. Loading the next pull request replaces the previous one.
-
-    python scripts/dev_preview.py 1423       # pull request #1423
-    python scripts/dev_preview.py feat/x     # a branch on origin
-    python scripts/dev_preview.py main       # current origin/main
-    python scripts/dev_preview.py --stop     # close the Dev app
+A numeric PR prints the link. Launch requires --browser or --desktop. --center prints the
+personal review link. --tested records the walkthrough and releases the
+agent slot. Only --legacy-desktop can replace the shared desktop preview.
 
 Loading a pull request runs its code on this machine: its npm scripts, its
 build and its app, with the accounts of whoever runs this. So a pull request
@@ -189,13 +183,18 @@ def stop_dev_app() -> int:
     """Stop the Dev app and its helper hosts. Returns how many processes ended."""
     import psutil
 
-    victims = []
-    for proc in psutil.process_iter(["pid", "cmdline"]):
-        try:
-            if proc.pid != os.getpid() and is_dev_process(proc.info["cmdline"] or []):
-                victims.append(proc)
-        except (psutil.Error, TypeError):
-            continue
+    # The desktop command owns only the PID recorded by the legacy Dev app.
+    # Never enumerate and terminate unrelated Dev instances or helper hosts.
+    meta = _read_meta(main_checkout(Path.cwd()) / DEV_DATA_DIR)
+    try:
+        proc = psutil.Process(int(meta["pid"]))
+        if abs(proc.create_time() - float(meta["started_at"])) > 300:
+            return 0
+        if not is_dev_process(proc.cmdline()) or proc.pid == os.getpid():
+            return 0
+    except (psutil.Error, KeyError, TypeError, ValueError):
+        return 0  # No verifiable desktop owner.
+    victims = [proc]
     tree = []
     for proc in victims:
         try:
@@ -411,6 +410,45 @@ def is_python(exe: str) -> bool:
     return probe.returncode == 0
 
 
+def ensure_electron_runtime(wt: Path, data_dir: Path, exe: str) -> str:
+    """Provision the managed Electron runtime for ``wt`` when the branch ships it."""
+    shell_pref = (
+        os.environ.get("DODAIOS_DESKTOP_SHELL") or os.environ.get("JARVIS_DESKTOP_SHELL") or ""
+    ).strip().lower()
+    if shell_pref == "pywebview":
+        return "electron: skipped (DODAIOS_DESKTOP_SHELL=pywebview)"
+    if not (wt / "dodaios" / "ui" / "electron_shell" / "main.js").is_file():
+        return "electron: skipped (branch has no Electron shell)"
+    env = dict(os.environ)
+    env["JARVIS_DATA_DIR"] = str(data_dir)
+    env.pop("PYTHONPATH", None)
+    code = (
+        "import sys; from pathlib import Path; "
+        "from dodaios.ui.electron_runtime import ensure_electron_runtime; "
+        "print(ensure_electron_runtime(Path(sys.argv[1])))"
+    )
+    try:
+        proc = subprocess.run(
+            [exe, "-c", code, str(data_dir)],
+            cwd=wt,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"electron: unavailable ({exc}); falling back to pywebview"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        summary = detail[-1] if detail else f"exit {proc.returncode}"
+        return f"electron: unavailable ({summary}); falling back to pywebview"
+    return f"electron: ready ({proc.stdout.strip()})"
+
+
 def launch(repo: Path, wt: Path, exe: str) -> int:
     data_dir = repo / DEV_DATA_DIR
     data_dir.mkdir(exist_ok=True)
@@ -424,6 +462,7 @@ def launch(repo: Path, wt: Path, exe: str) -> int:
     ).stdout.strip()
     if not Path(origin).resolve().is_relative_to(wt.resolve()):
         raise SystemExit(f"the Dev app would load {origin}, not the preview worktree")
+    print(ensure_electron_runtime(wt, data_dir, exe))
     log = open(data_dir / "dev_preview.log", "ab")  # noqa: SIM115 - handed to the child
     flags = 0
     if IS_WINDOWS:
@@ -449,9 +488,26 @@ def launch(repo: Path, wt: Path, exe: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("target", nargs="?", help="pull request number, branch name, or main")
-    parser.add_argument("--stop", action="store_true", help="close the Dev app")
+    parser.add_argument("--stop", action="store_true", help="release this PR agent slot")
+    parser.add_argument("--center", action="store_true", help="start the local review center")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--browser",action="store_true",help="start a browser-only test backend")
+    mode.add_argument("--desktop",action="store_true",help="explicitly open the native Dev app")
+    parser.add_argument("--browser-proof",action="store_true",help="attach browser evidence")
+    parser.add_argument("--agent", default="", help="name visible to the reviewer")
+    parser.add_argument("--head", default="", help="exact PR commit")
+    parser.add_argument("--view", default="chats", help="initial app section")
+    parser.add_argument("--tested", help="publish short walkthrough steps and result")
+    parser.add_argument("--capture", metavar="SECTION", help="save local draft PNGs")
+    parser.add_argument("--screenshot", nargs=2, action="append", default=[],
+                        metavar=("PNG", "CAPTION"), help="attach a reviewed PNG locally")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--legacy-desktop", action="store_true", help="single desktop instance")
     parser.add_argument("--no-build", action="store_true", help="skip the frontend build")
     parser.add_argument(
         UNTRUSTED_FLAG,
@@ -461,6 +517,23 @@ def main(argv: list[str] | None = None) -> int:
         "an agent never passes it.",
     )
     args = parser.parse_args(argv)
+    if args.browser_proof and not args.tested:
+        parser.error("--browser-proof requires --tested and reviewed screenshots")
+    if args.legacy_desktop and not (args.stop or args.desktop):
+        parser.error("The legacy app requires explicit --desktop")
+    number = pull_request_number(args.target) if args.target else None
+    if args.center or (not args.legacy_desktop and number):
+        if args.run_untrusted_code or args.no_build:
+            parser.error("Pooled previews require a trusted head and a verified build")
+        if str(Path(__file__).resolve().parents[1]) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from scripts.previews import client
+
+        if args.target:
+            args.target = number
+        return client.cli(args)
+    if not args.legacy_desktop:
+        parser.error("Specify the PR number, or --center. Desktop mode requires --legacy-desktop.")
     if not args.stop and not args.target:
         parser.error("name a pull request or a branch, or pass --stop")
 

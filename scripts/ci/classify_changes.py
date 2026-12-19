@@ -174,6 +174,8 @@ _MACOS_FILES = {
     ".githooks/pre-push",
     "packaging/dodaios.spec",
     "dodaios/core/macos_privacy_strings.py",
+    # Moved out of ``dodaios/ui/desktop*``, which the prefix above covers.
+    "dodaios/desktop_shell/desktop_log.py",
     "dodaios/core/branding.py",
     "dodaios/core/events.py",
     "dodaios/core/protocols.py",
@@ -218,6 +220,7 @@ _UPDATER_PREFIXES = (
     "dodaios/ui/web/settings_routes/",
     "dodaios/core/installer_update",
     "dodaios/core/frozen",
+    "dodaios/desktop_shell/relauncher",
     "dodaios/ui/relauncher",
     "dodaios/ui/web/update_routes",
     "packaging/",

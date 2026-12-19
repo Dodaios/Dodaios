@@ -54,7 +54,7 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
     <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
       <div role="tablist" aria-label={t("ide_threads.terminals")} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" style={{ scrollbarWidth: "none" }}>
         {here.map((shell) => {
-          const title = fill(t("ide_threads.terminal_n"), { number: shell.number });
+          const title = shell.action?.label ?? fill(t("ide_threads.terminal_n"), { number: shell.number });
           return <div key={shell.id} role="tab" aria-selected={shell.id === current}
             className={cn("group/tab flex h-7 shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 text-xs transition-colors",
               shell.id === current ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground")}>
@@ -66,7 +66,7 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
               className="rounded p-0.5 opacity-60 hover:bg-background hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3 w-3" /></button>
           </div>;
         })}
-        <button type="button" aria-label={t("ide_threads.new_terminal")} title={t("ide_threads.new_terminal")} onClick={addShell}
+        <button type="button" aria-label={t("ide_threads.new_terminal")} title={t("ide_threads.new_terminal")} onClick={() => addShell()}
           disabled={here.length >= MAX_FOLDER_SHELLS} data-testid="thread-terminal-new"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"><Plus className="h-3.5 w-3.5" /></button>
       </div>
@@ -74,7 +74,8 @@ export function ThreadTerminalDrawer({ onScreen }: { onScreen: boolean }) {
     <div className="relative min-h-0 flex-1">
       {shells.map((shell) => <div key={shell.id} hidden={!shown || shell.id !== current} className="absolute inset-0 p-1">
         <WorkspaceTerminal paneKey={shell.id} agentName="shell" folder={shell.folder}
-          title={fill(t("ide_threads.terminal_n"), { number: shell.number })} bare active={onScreen && shown && shell.id === current} />
+          initialInput={() => useThreadTerminalsStore.getState().takeInput(shell.id)}
+          title={shell.action?.label ?? fill(t("ide_threads.terminal_n"), { number: shell.number })} bare active={onScreen && shown && shell.id === current} />
       </div>)}
     </div>
   </section>;

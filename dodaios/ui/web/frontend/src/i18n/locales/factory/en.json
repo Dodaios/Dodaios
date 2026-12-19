@@ -1,5 +1,40 @@
 {
   "factory": {
+    "alpine": {
+      "original_workpiece": "Original workpiece",
+      "receipt_unavailable": "This version was cleared, removed, or is no longer accessible in this project.",
+      "overview": "Region overview",
+      "agent_message": "Agent message",
+      "agent_response": "Agent response",
+      "stream_offline": "Waiting for the local Unreal renderer",
+      "reconnect": "Reconnect",
+      "order": "Order",
+      "all_orders": "All project orders",
+      "day": "Last 24 hours · {n} workpieces",
+      "more": "More results",
+      "title": "Fjord Works",
+      "summit": "Summit",
+      "valley": "Valley",
+      "harbor": "Harbor",
+      "vacant": "Available site",
+      "plot": "Site {n}",
+      "place": "Build here",
+      "projects": "Projects",
+      "choose": "Select a project",
+      "assigned": "Assigned project",
+      "storage": "The base could not be saved on this device.",
+      "camera": "WASD to move · Q / E to orbit · Scroll to zoom",
+      "output": "Workpieces",
+      "recent": "Last change",
+      "crew": "Crew",
+      "open": "Inspect workpiece",
+      "workbench": "Orders",
+      "offline": "Connection interrupted",
+      "pending": "Awaiting project evidence",
+      "lots": "Building sites",
+      "previous": "Previous site",
+      "next": "Next site"
+    },
     "machine": {
       "caster": "Casting stand",
       "press": "Press",
@@ -116,7 +151,10 @@
       "hint": "Click to look around · W A S D to walk · Space to jump · Shift to run · V to change view · Tab for the handheld",
       "hint_looking": "W A S D to walk · Space to jump · Shift to run · V to change view · Tab for the handheld · Esc frees the pointer",
       "view_first": "First person",
-      "view_third": "Third person"
+      "view_third": "Third person",
+      "sound_on": "Sound on",
+      "sound_off": "Sound off",
+      "workshops_nav": "Workshops"
     },
     "prompt": {
       "alight": "Get off at Stop {n}",
@@ -228,6 +266,24 @@
     "fallback": {
       "title": "The Factory needs 3D graphics",
       "body": "This computer or window has no 3D graphics right now. Your orders are still listed on the handheld, and you can answer agents from there."
+    },
+    "workshops": {
+      "w01": "01 Syntax Foundry",
+      "w02": "02 Code Assembly",
+      "w03": "03 App Surface",
+      "w04": "04 Glass Diagram",
+      "w05": "05 Sound Mill",
+      "w06": "06 Image Print",
+      "w07": "07 Film Works",
+      "w08": "08 3D Model Works",
+      "w09": "09 Game World",
+      "w10": "10 Final Assembly"
+    },
+    "camera": {
+      "overview": "Overview",
+      "walk": "Catwalk",
+      "tram": "Works tram",
+      "follow": "Follow piece"
     }
   }
 }

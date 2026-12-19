@@ -102,6 +102,8 @@ class SubprocessBarOverlay:
         size_scale: float = 1.0,
         follow_cursor_monitor: bool = True,
     ) -> None:
+        self._chat_expanded = False
+        self._chat_anchor: dict[str, int] | None = None
         self._persistent_flag = bool(persistent)
         self._accent = accent
         self._opacity = opacity
@@ -275,6 +277,12 @@ class SubprocessBarOverlay:
     # ------------------------------------------------------------------ #
     # Surface API consumed by OrbBusBridge                               #
     # ------------------------------------------------------------------ #
+    def note_shortcut(self, edge: str, observed: float) -> None:
+        # Never write a pipe synchronously from the OS hotkey callback.
+        writer = self._writer
+        if writer is not None and self._ready.is_set() and not self._stopping:
+            writer.send({"op": "shortcut", "edge": edge, "observed": observed})
+
     def show(self, mode: str = "listen") -> None:
         if mode not in _MODES:
             return
@@ -289,6 +297,13 @@ class SubprocessBarOverlay:
         self._visible = False
         self._send({"op": "hide"})
 
+    def chat_anchor(self) -> dict[str, int] | None:
+        return self._chat_anchor
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        self._send({"op": "chat_expanded", "expanded": expanded})
+
     def reassert_z_order(self) -> None:
         self._send({"op": "reassert_z_order"})
 
@@ -302,6 +317,12 @@ class SubprocessBarOverlay:
             self._visible = self._persistent_flag or self._mode != "idle"
             self._send({"op": "release_startup_gate"})
         return released
+
+    def note_dictation_level(self, observed: float, level: float) -> None:
+        """Coalesce real capture levels even when the owner loop cannot run."""
+        writer = self._writer
+        if writer is not None and self._ready.is_set() and not self._stopping:
+            writer.send({"op": "set_level", "level": level, "dictation_at": observed})
 
     def set_level(self, level: float) -> None:
         self._last_level = float(level)
@@ -530,6 +551,8 @@ class SubprocessBarOverlay:
         OUTSIDE the init line — shown/hidden, mode, mute, last level — needs
         a dedicated re-send here.
         """
+        if getattr(self, "_chat_expanded", False):
+            self.set_chat_expanded(True)
         if self._visible:
             self._send({"op": "show", "mode": self._mode})
         else:
@@ -607,7 +630,8 @@ class SubprocessBarOverlay:
             elif event == "show_window":
                 self._notify(self._on_show_window)
             elif event == "compose":
-                callback = self._on_compose or self._on_show_window
+                self._chat_anchor = msg.get("anchor")
+                callback = self._on_compose
                 if callback is not None:
                     callback()
             elif event == "speaker_toggle":

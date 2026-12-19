@@ -100,9 +100,19 @@ BUNDLE_DIR = "dodaios/ui/web/dist"
 # The retired Frontend bundle workflow's branch. main tracks no bundle (release
 # tags carry their own build), so pin_bundle drops it there too.
 BUNDLE_BOT_BRANCH = "bot/frontend-bundle"
-AGENT_BRANCH_PREFIXES = ("codex/", "claude/", "agent/", "agents/", "gemini/", "cursor/", "bot/")
+AGENT_BRANCH_PREFIXES = (
+    "codex/",
+    "claude/",
+    "agent/",
+    "agents/",
+    "agy/",
+    "gemini/",
+    "cursor/",
+    "bot/",
+)
 OPT_OUT_LABELS = {"no-auto-merge", "do-not-merge", "wip", "needs-human"}
 OPT_IN_LABEL = "auto-merge"
+AWAITING_APPROVAL_LABEL = "awaiting-approval"
 
 
 def git(*args: str, check: bool = True, cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
@@ -285,9 +295,8 @@ def regenerate(keys: set[str], cwd: Path) -> list[str]:
     commands["npm-lock"] = [[npm, "install", "--package-lock-only", "--ignore-scripts"]]
     commands["frontend-build"] = [[npm, "ci"], [npm, "run", "build"]]
     order = ["npm-lock", "uv-lock", "requirements", "reference-docs", "frontend-build"]
-    # The merge train regenerates inside a separate worktree per pull request
-    # while the editable install points at the main checkout; putting the
-    # worktree first on PYTHONPATH makes `import dodaios` read the merged code.
+    # Each generator imports the merged code from its own worktree. This
+    # also takes precedence over any editable install on a developer machine.
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (str(cwd), os.environ.get("PYTHONPATH", "")) if p
@@ -694,12 +703,13 @@ def gh(*args: str) -> int:
 
 
 def eligible(pr: dict) -> bool:
+    """A pull request rides the merge train only after explicit opt-in (`auto-merge`)."""
     labels = {label["name"] for label in pr.get("labels", [])}
     if pr.get("isDraft") or pr.get("baseRefName") != "main" or labels & OPT_OUT_LABELS:
         return False
     if pr.get("isCrossRepository"):
         return False  # a fork's code never runs with this workflow's write token
-    return OPT_IN_LABEL in labels or pr.get("headRefName", "").startswith(AGENT_BRANCH_PREFIXES)
+    return OPT_IN_LABEL in labels
 
 
 _ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}

@@ -27,6 +27,23 @@ second harness sits in between.
 A thread belongs to a project: the one it was started in, else the deepest
 connected project folder that holds the thread's folder.
 
+## Forking at an answer
+
+A fork stores its own event log through the selected completed answer, even
+when the parent is still running a later turn. Its first send never loads
+the parent's mutable provider session. The last copied `turn_finished`
+marks the boundary between inherited history and the branch's own work.
+
+API runners receive the inherited user and assistant messages in their
+original roles. CLI and ACP runners that accept a single prompt receive the
+same text as quoted JSON before the new question when opening a session.
+Subsequent sends resume the branch's own session when supported. A runner
+without resume receives the conversation again. No historical tool calls,
+approvals, or handover packets are sent. The provider's context window and
+the system command length limit for argument-based runners still apply.
+A same-folder fork shares files on disk. A worktree fork can restore the
+selected checkpoint when one exists.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the
@@ -424,11 +441,8 @@ omit cloud targets from the picker. Selecting a different cloud repository
 or branch starts a new conversation. Reopening the same thread keeps its
 cloud task.
 
-For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
-renders a compact action bar above the composer to open the session in the
-provider portal, refresh status, inspect a unified diff (where `supports_diff`
-is true), and apply the finished result locally or copy the CLI teleport
-command. The backing routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
+For async cloud threads (`mode` `"session"` or `"task"`), the backing cloud
+routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
 
 - `GET /api/agent-chat/cloud/environments?provider=...&surface=...&account_id=...`
 - `GET /api/agent-chat/sessions/{session_id}/cloud/status`
@@ -487,6 +501,82 @@ works at any time:
 Each move leaves a `thread_moved` notice in the timeline
 (`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
 kept its conversation, continues the cloud one, or starts fresh.
+
+A Claude Cloud turn reads the session's own event stream
+(`claude_cloud_stream.py`) through the same translator as a local Claude Code
+turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
+files and pull requests show the same way, and the cloud's `result` line fills
+`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
+limit, like a local one: the thread stops watching only once the stream has
+been silent for 30 minutes and the session no longer reports it is running
+(Codex Cloud: once the task shows no progress for 30 minutes). A provider
+cloud takes text only, so a picture attached to a cloud thread keeps its
+vision description in the prompt instead of going to the CLI as an image; the
+same holds for Codex on a connected computer, whose `--image=` path names a
+file on this computer (`plain_chat.native_images_reach`).
+
+### Moving a thread between machines
+
+`dodaios/agent_chat/thread_moves.py` decides what a move keeps. The picker
+works at any time:
+
+- **While a turn runs**, the pick is stored as `Session.pending_move`
+  (`"here"` for this computer, otherwise the target `computer_id`) instead of
+  being refused. The chip shows a clock and the waiting target. The move is
+  made when the turn ends (`_send_turn_cleanup`, and `_carry_on` in
+  `restore.py` for a turn reattached after a restart), or at the next send
+  when the restart itself ended the turn. A pick of the current place
+  cancels a waiting move. A target that is gone by then drops the move with
+  a notice.
+- **Between this computer and an SSH computer** (and between two SSH
+  computers) a runner whose conversation lives in a file
+  (`CONVERSATION_FILES`: `claude-cli` and `codex-cli`) keeps its
+  conversation id. `Session.conversation_on` records where the file still
+  is. Right before the next turn, `carry_for_turn` pulls the file here or
+  pushes it to the target with `remote.pull_conversation` /
+  `remote.push_conversation`, into the account's seat home and the remote
+  project folder (`remote.remote_folder_of`, the same mapping as the code
+  copy). If the copy fails, the turn starts a new conversation with the
+  context handover summary and a `carry_failed` notice names the source.
+- **From a provider cloud to this computer**, a runner whose capability sets
+  `continues_locally` stores `vendor_session = "teleport:<cloud id>"`. Its
+  next local turn runs with `--teleport <id>`: the CLI checks the git state,
+  fetches the cloud session, checks out its branch and continues the same
+  conversation; the stream's first line names the local id, which replaces
+  the marker.
+  Teleport needs a clean working tree in the same repository and the
+  subscription sign-in the cloud session ran under.
+- **Every other move** (into a provider cloud, or a runner without a
+  conversation file) starts a new conversation there; the first turn gets
+  the context handover summary of the thread so far. A provider cloud cannot
+  adopt a local conversation, so this direction is one-way by design.
+
+Each move leaves a `thread_moved` notice in the timeline
+(`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
+kept its conversation, continues the cloud one, or starts fresh.
+
+## A suggested next message
+
+After a turn, a coding agent may predict what you will write next. The thread
+shows that guess greyed in the empty composer, with the key that takes it
+behind it. **Right Arrow** writes it into the box as if you had typed it; it is
+never sent by itself, so you can edit it first. Typing anything hides it,
+deleting what you typed brings it back, and it is gone once you send a message
+or the agent goes on.
+
+The agent's own CLI writes the suggestion, Dodaios only draws it: every runner
+reports it as the same `prompt_suggestion` event (`dodaios/agent_chat/events.py`),
+and the composer shows whatever arrives. A suggestion does not come after every
+turn. The CLI decides, and it usually has none for the first message of a
+conversation.
+
+| Runner | Suggestion |
+|---|---|
+| `claude-cli` | Yes. Asked for in the control handshake of a coding thread; the CLI prints it about a second after its answer, so it usually arrives just after the turn ended (`runner_cli/reap.py`). |
+| `grok-cli`, `glm-cli` | Shown when the CLI prints one in the same stream shape. Not asked for: it costs one more model call on an endpoint that never documented it. |
+| ACP runtimes | Shown when a runtime sends a `prompt_suggestion` session update. The protocol defines none, and no runtime sends one today. |
+| `codex-cli` | None: its app-server protocol has no predicted message (checked against 0.177.4). |
+| `cursor-cli`, `opencode-cli`, `kimi-cli`, `agy-cli`, `devin-cli`, `dsh-cli`, `custom-cli` | None today: no predicted message is known in their stream. A CLI that adds one reports it through `prompt_suggestion_event` in its translator. |
 
 ## Questions, approvals and plans
 

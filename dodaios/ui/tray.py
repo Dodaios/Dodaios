@@ -13,6 +13,7 @@ threads are marshaled to the main thread via PyObjCTools.AppHelper.callAfter.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import queue
 import sys
@@ -31,6 +32,7 @@ from dodaios.platform.probes import display_present
 _TRAY_NAME = " ".join(p for p in (PRODUCT_NAME, current_instance().label) if p)
 
 log = logging.getLogger("dodaios.ui.tray")
+_QUEUE_STOP = object()
 
 
 class JarvisState(str, Enum):
@@ -52,14 +54,20 @@ _STATE_COLORS: dict[JarvisState, tuple[int, int, int]] = {
 }
 
 
+_ICON_CACHE: dict[tuple[JarvisState, int], Any] = {}
+
+
 def _make_icon(state: JarvisState, size: int = 64) -> Any:
-    """Returns a PIL image for the tray.
+    """Returns a PIL image for the tray (cached per state/size).
 
     IDLE uses the app icon (the product icon, or the active pet's face when
     ``[ui] pet_app_icon`` is on); active states get a colored circle — so the
     state feedback is preserved while the user still sees the app's face.
     """
-    from PIL import Image, ImageDraw  # type: ignore[import-untyped]
+    cache_key = (state, size)
+    cached = _ICON_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
 
     if state == JarvisState.IDLE:
         from dodaios.ui.app_icon import window_icon_path
@@ -67,7 +75,10 @@ def _make_icon(state: JarvisState, size: int = 64) -> Any:
 
         ico = load_ico_as_pil_image(window_icon_path(), size=size)
         if ico is not None:
+            _ICON_CACHE[cache_key] = ico
             return ico
+
+    from PIL import Image, ImageDraw  # type: ignore[import-untyped]
 
     color = _STATE_COLORS[state]
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -78,6 +89,7 @@ def _make_icon(state: JarvisState, size: int = 64) -> Any:
         (center - 6, center - 6, center + 6, center + 6),
         fill=(255, 255, 255, 230),
     )
+    _ICON_CACHE[cache_key] = img
     return img
 
 
@@ -114,7 +126,7 @@ class JarvisTray:
         self._state = JarvisState.IDLE
         self._icon: Any = None
         self._thread: threading.Thread | None = None
-        self._command_queue: queue.Queue[TrayCommand] = queue.Queue()
+        self._command_queue: queue.Queue[TrayCommand | object] = queue.Queue()
         # True when the darwin icon runs detached on the AppKit main thread;
         # icon mutations must then be marshaled via _call_on_main (BUG-056).
         self._darwin_detached = False
@@ -128,6 +140,7 @@ class JarvisTray:
 
         # The idle icon is the app icon, which follows the pet (docs/pets.md).
         self._drop_icon_listener = add_app_icon_listener(self.refresh_icon)
+        self._command_stream_active = False
 
     @property
     def ready(self) -> bool:
@@ -262,6 +275,8 @@ class JarvisTray:
         finally:
             self._notify_unavailable()
             self._setup_complete.clear()
+            if self._command_stream_active:
+                self._command_queue.put(_QUEUE_STOP)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -351,6 +366,8 @@ class JarvisTray:
         self._ready.clear()
         self._setup_complete.clear()
         self._presence.stop()
+        if self._command_stream_active:
+            self._command_queue.put(_QUEUE_STOP)
         if self._icon is not None:
             icon = self._icon
 
@@ -420,22 +437,29 @@ class JarvisTray:
     async def command_stream(self) -> asyncio.Queue[TrayCommand]:
         """Async bridge: yields tray commands as an asyncio queue.
 
-        The caller can do `await queue.get()`; a background task reads
-        from the thread-safe queue.Queue and forwards them.
+        Event-driven (zero periodic polling wakeups): blocks on the thread-safe
+        queue until a menu command or shutdown sentinel arrives.
         """
         aq: asyncio.Queue[TrayCommand] = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        self._command_stream_active = True
 
         def _forwarder() -> None:
-            while True:
-                try:
-                    cmd = self._command_queue.get(timeout=0.5)
-                except queue.Empty:
-                    if self._thread is None or not self._thread.is_alive():
-                        break
+            while not self._stopping.is_set():
+                if (
+                    not self._darwin_detached
+                    and (self._thread is None or not self._thread.is_alive())
+                    and self._command_queue.empty()
+                ):
+                    break
+                item = self._command_queue.get()
+                if item is _QUEUE_STOP:
+                    break
+                if not isinstance(item, TrayCommand):
                     continue
-                asyncio.run_coroutine_threadsafe(aq.put(cmd), loop)
-                if cmd.action in ("quit", "quit_all"):
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(aq.put_nowait, item)
+                if item.action in ("quit", "quit_all"):
                     break
 
         threading.Thread(target=_forwarder, name="jarvis-tray-bridge", daemon=True).start()

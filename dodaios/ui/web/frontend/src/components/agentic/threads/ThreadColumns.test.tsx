@@ -63,12 +63,12 @@ describe("ThreadColumns", () => {
   });
   afterEach(() => setDraggedThread(null));
 
-  it("shows a terminal agent over the main thread, which stays mounted underneath", () => {
+  it("shows a terminal agent over the main thread, which stays mounted underneath", async () => {
     useIdeThreadsStore.setState({ split: [{ sessionId: "s2", projectId: "p1" }], mainAt: 0 });
     renderColumns();
     const main = screen.getAllByTestId("view")[0];
     act(() => useIdeThreadsStore.getState().openPane({ historyId: "h1", workspaceId: "w1", name: "T1" }));
-    const pane = screen.getByTestId("pane");
+    const pane = await screen.findByTestId("pane");
     expect(screen.getByTestId("thread-column-main").contains(pane)).toBe(true);
     expect(pane.dataset).toMatchObject({ name: "T1", onScreen: "true" });
     // The same thread view, hidden and off screen; the side column is untouched.

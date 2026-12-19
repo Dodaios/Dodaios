@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -20,6 +20,7 @@ import {
   SoftButton,
 } from "@/components/extensions/primitives";
 import { FileCard, type CardFile } from "@/components/extensions/FileCard";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { MarketplaceBadge } from "@/components/MarketplaceBadge";
 import { openExternalUrl } from "@/lib/openExternal";
@@ -87,13 +88,27 @@ export function PluginDetail({
   onDisconnect,
   onRemove,
   onOwnClient,
+  onToggleReadOnly,
+  readOnlyBusy = false,
+  onPrepareConnect,
+  connecting = false,
 }: {
   plugin: Plugin;
   onBack: () => void;
   onRemove?: (plugin: Plugin) => void;
   onOwnClient?: (plugin: Plugin) => void;
+  onToggleReadOnly?: (plugin: Plugin, readOnly: boolean) => void | Promise<void>;
+  readOnlyBusy?: boolean;
+  onPrepareConnect?: (plugin: Plugin) => void;
+  connecting?: boolean;
 } & ConnectHandlers) {
   const { busy, run } = useConnectLock(() => onConnect(plugin));
+  const isBusy = busy || connecting;
+  useEffect(() => {
+    if (plugin.status !== "connected") {
+      onPrepareConnect?.(plugin);
+    }
+  }, [onPrepareConnect, plugin]);
   // Sign-in mode, OAuth client and the plugin's files stay folded away: they
   // matter to somebody checking a plugin, not to somebody connecting one.
   const [technicalOpen, setTechnicalOpen] = useState(false);
@@ -272,14 +287,51 @@ export function PluginDetail({
                   primary
                   className="min-w-28 justify-center"
                   onClick={() => void run()}
-                  disabled={busy || unavailable}
+                  disabled={isBusy || unavailable}
                 >
-                  {busy && <Loader2 className="animate-spin" />}
+                  {isBusy && <Loader2 className="animate-spin" />}
                   {needsReconnect ? translate("plugins_view.reconnect") : translate("plugins_view.connect")}
                 </SoftButton>
               )}
             </div>
           </div>
+          {plugin.readOnlySupported && onToggleReadOnly && (
+            <div className="border-t border-border px-5 py-4" data-testid="plugin-read-only-row">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">
+                    {translate("plugins_view.read_only_label")}
+                  </p>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    {translate("plugins_view.read_only_description")}
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(plugin.readOnly)}
+                  disabled={readOnlyBusy}
+                  aria-label={translate("plugins_view.read_only_label")}
+                  data-testid="plugin-read-only-switch"
+                  onCheckedChange={(checked) => void onToggleReadOnly(plugin, checked)}
+                />
+              </div>
+              {connected && plugin.readOnly && plugin.grantReadOnly === false && (
+                <p
+                  data-testid="plugin-read-only-reconnect-hint"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  {translate("plugins_view.read_only_reconnect_tighten")}
+                </p>
+              )}
+              {connected && !plugin.readOnly && plugin.grantReadOnly === true && (
+                <p
+                  data-testid="plugin-read-only-reconnect-hint"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  {translate("plugins_view.read_only_reconnect_widen")}
+                </p>
+              )}
+            </div>
+          )}
         </Panel>
       </section>
 

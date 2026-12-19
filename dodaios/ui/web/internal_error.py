@@ -18,7 +18,7 @@ INTERNAL_ERROR_CODE = "internal_error"
 
 def _log_file() -> str:
     try:
-        from dodaios.ui.desktop_log import desktop_log_path
+        from dodaios.desktop_shell.desktop_log import desktop_log_path
 
         return str(desktop_log_path())
     except Exception:  # noqa: BLE001 - the answer must never fail itself

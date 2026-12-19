@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from dodaios.ui import relauncher
+from dodaios.desktop_shell import relauncher
 
 
 def test_fresh_env_replaces_stale_jarvis_overrides():

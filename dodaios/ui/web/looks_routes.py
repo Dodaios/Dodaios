@@ -49,8 +49,8 @@ def _ui(request: Request) -> Any | None:
 
 def _find(look_id: str) -> tuple[Path, Any] | None:
     """``(folder, manifest)`` of a valid look, or ``None``."""
-    from dodaios.ui.looks import loader
-    from dodaios.ui.looks.manifest import LookManifestError
+    from dodaios.looks import loader
+    from dodaios.looks.manifest import LookManifestError
 
     found = loader.find_look_dir(look_id)
     if found is None:
@@ -73,7 +73,7 @@ def _look_json(manifest: Any) -> dict[str, Any]:
 
 
 def _list_state(request: Request) -> dict[str, Any]:
-    from dodaios.ui.looks import loader
+    from dodaios.looks import loader
 
     looks = loader.list_looks()
     ids = {m.id for m in looks}
@@ -117,7 +117,7 @@ async def put_active(body: ActiveBody, request: Request) -> dict[str, Any]:
 
 @router.get("/{look_id}/preview", response_model=None)
 async def look_preview(look_id: str) -> FileResponse:
-    from dodaios.ui.looks import loader
+    from dodaios.looks import loader
 
     found = await asyncio.to_thread(_find, look_id)
     if found is None:
@@ -167,7 +167,7 @@ def frame_csp(base: str) -> str:
 )
 async def look_frame_file(look_id: str, file_path: str, request: Request) -> FileResponse:
     """One file of a look, served only for its sandboxed frame."""
-    from dodaios.ui.looks import loader
+    from dodaios.looks import loader
 
     if normalize_look_id(look_id) != look_id:
         raise HTTPException(status_code=404, detail="No such look.")

@@ -42,6 +42,7 @@ describe("designs store", () => {
     await useDesignsStore.getState().load();
     expect(useDesignsStore.getState().current?.id).toBe("midnight");
     expect(document.documentElement.classList.contains("dodaios-design")).toBe(true);
+    expect(document.documentElement.dataset.design).toBe("midnight");
     const style = document.getElementById("dodaios-design");
     expect(style?.textContent).toContain(":root.dodaios-design.dark");
     const cached = JSON.parse(window.localStorage.getItem(DESIGN_CACHE_KEY) ?? "null");
@@ -51,6 +52,7 @@ describe("designs store", () => {
     await useDesignsStore.getState().reset();
     expect(useDesignsStore.getState().current).toBeNull();
     expect(document.documentElement.classList.contains("dodaios-design")).toBe(false);
+    expect(document.documentElement.dataset.design).toBeUndefined();
     expect(document.getElementById("dodaios-design")).toBeNull();
     expect(window.localStorage.getItem(DESIGN_CACHE_KEY)).toBeNull();
   });

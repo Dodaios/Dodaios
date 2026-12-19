@@ -45,6 +45,33 @@ const WS_CLOSE_UNAUTHORIZED = 4401;
 const MAX_FAST_AUTH_RETRIES = 3;
 
 /**
+ * Has this engine been caught withholding the session cookie from a handshake?
+ *
+ * Learned rather than sniffed from the user agent: a 4401 on a socket followed
+ * by a ticket minted over plain HTTP — where the same cookie WAS accepted — is
+ * the engine telling us exactly that, and it does not change for the life of
+ * the page. Every socket opened after that has only one way in, so it fetches
+ * its ticket first. Without this every Agentic-IDE pane on WebKit learned it
+ * again for itself: a handshake that was bound to be refused, the ticket, then
+ * a jittered wait in the connect budget — 16 panes shown at once took 1.4 s to
+ * all be connected and opened 32 sockets to do it, where one ticket request and
+ * one socket each is enough. The app's own socket finds out first (it opens
+ * behind `AuthGate`, so the cookie is in place and a refusal cannot be a race
+ * with the login), which is why this lives here and not in the pane.
+ */
+let handshakeWithholdsCookie = false;
+
+/** Whether a socket should present a ticket on its very first attempt. */
+export function handshakeNeedsTicket(): boolean {
+  return handshakeWithholdsCookie;
+}
+
+/** Record that a refused handshake was cured by a ticket. Tests reset it. */
+export function rememberHandshakeNeedsTicket(value = true): void {
+  handshakeWithholdsCookie = value;
+}
+
+/**
  * Mint a one-time WebSocket ticket over cookie-authenticated HTTP.
  * Returns null when the session itself is dead (401) or the fetch fails.
  */
@@ -67,6 +94,7 @@ export async function mintWsTicket(): Promise<string | null> {
 const MIN_BACKOFF = MIN_BACKOFF_MS;
 const MAX_BACKOFF = MAX_BACKOFF_MS;
 const PING_INTERVAL = 30_000;
+const PING_FRAME = JSON.stringify({ type: "command", action: "ping", payload: {} });
 
 /**
  * How long an OPEN socket may stay completely silent before it is declared
@@ -264,6 +292,9 @@ export class WSClient {
       try {
         const parsed = JSON.parse(ev.data);
         this.onMessage?.(parsed);
+        // Only the level handler consumes this high-frequency frame. Avoid
+        // waking every pane and plugin for each audio block.
+        if (parsed?.type === "audio.level") return;
         for (const sub of this.extraSubscribers) {
           try {
             sub(parsed);
@@ -304,7 +335,13 @@ export class WSClient {
     this.authRetryStreak += 1;
     const ticket = await mintWsTicket();
     if (this.stopped) return;
-    if (ticket) this.pendingTicket = ticket;
+    if (ticket) {
+      this.pendingTicket = ticket;
+      // Refused on the wire, accepted over HTTP: the engine withholds the
+      // cookie from handshakes, and every pane opened from now on can skip
+      // the refusal (see `handshakeNeedsTicket`).
+      rememberHandshakeNeedsTicket();
+    }
     const retrying = ticket !== null && this.authRetryStreak <= MAX_FAST_AUTH_RETRIES;
     this.onClose?.(this.lastCloseCode, { authRetryPending: retrying });
     if (retrying) {
@@ -335,7 +372,7 @@ export class WSClient {
       }
       // Backend uses receive_json + WSCommand discriminator — a bare
       // "ping" string would trigger a JSONDecodeError and tip over the session.
-      this.ws.send(JSON.stringify({ type: "command", action: "ping", payload: {} }));
+      this.ws.send(PING_FRAME);
     }, PING_INTERVAL);
   }
 
@@ -375,10 +412,12 @@ export class WSClient {
     }, delayMs);
   }
 
-  send(payload: unknown): void {
+  send(payload: unknown): boolean {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(typeof payload === "string" ? payload : JSON.stringify(payload));
+      return true;
     }
+    return false;
   }
 
   /** Add a raw-frame subscriber. Returns an unsubscribe-fn. */

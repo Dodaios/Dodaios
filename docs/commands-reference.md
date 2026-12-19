@@ -283,7 +283,7 @@ List the app's designs (colours plus an optional animated background): the built
 
 ## `design-save` — Make or change a design
 
-Make a new design for the whole app from what the person describes, or change one of theirs by id (send only what changes); it is switched on at once (apply=false only saves it). Keep text readable: contrast of at least 7:1. Give both a `dark` and a `light` palette, each with background, foreground and accent as #rrggbb; optional overrides: sidebar, card, popover, surface, border, muted, primary, user_bubble, bubble_out, bubble_in, success, warning, destructive. `background` is animated: style glow, waves, stars, gradient or none; colors 1 to 5 #rrggbb; speed slow, medium or fast; strength 0 to 1. The person can switch designs in Settings > Designs.
+Make a new design for the whole app from what the person describes, or change one of theirs by id (send only what changes); it is switched on at once (apply=false only saves it). Keep text readable: contrast of at least 7:1. Give both a `dark` and a `light` palette, each with background, foreground and accent as #rrggbb; optional overrides: sidebar, card, popover, surface, border, muted, primary, user_bubble, bubble_out, bubble_in, success, warning, destructive. `background` is animated: style glow, waves, stars, snow, gradient or none; colors 1 to 5 #rrggbb; speed slow, medium or fast; strength 0 to 1. The person can switch designs in Settings > Designs.
 
 - **Endpoint:** `POST /api/designs`
 - **Arguments:** `id` (string; optional); `name` (string; optional); `description` (string; optional); `dark` (object; optional); `light` (object; optional); `background` (object; optional); `apply` (boolean; optional)

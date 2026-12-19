@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from dodaios.looks import install
+from dodaios.looks.install import LookInstallError, allowed_url, install_archive
 from dodaios.marketplace.community_source import CommunityIndex
-from dodaios.ui.looks import install
-from dodaios.ui.looks.install import LookInstallError, allowed_url, install_archive
 
 LOOK_ID = "neat-ring"
 

@@ -149,6 +149,8 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
         _text(session_id, "finished later")
         _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    if title := os.environ.get("FAKE_ACP_TITLE"):
+        _update(session_id, {"sessionUpdate": "session_info_update", "title": title})
     if "EOF_PARTIAL" in text:
         _text(session_id, "partial only")
         raise SystemExit(0)
@@ -281,9 +283,11 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
                     _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
                     return
                 continue
-            if frame.get("method") == "session/cancel" and not os.environ.get(
-                "FAKE_ACP_IGNORE_CANCEL"
-            ):
+            if frame.get("method") == "session/cancel":
+                _text(session_id, "late output")
+                if os.environ.get("FAKE_ACP_IGNORE_CANCEL"):
+                    _send({"jsonrpc": "2.0", "id": 99, "result": {"stopReason": "cancelled"}})
+                    continue
                 _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
     if "ASK" in text:

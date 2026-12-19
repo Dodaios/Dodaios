@@ -191,10 +191,10 @@ class WebChannel:
 
     def _event_envelope(self, event: Event) -> dict[str, Any]:
         """Serializes an event for the wire — preferably via the central helper
-        from ``dodaios.ui.web.schema``; falls back to a defensive inline
+        from ``dodaios.channels.ws_schema``; falls back to a defensive inline
         implementation on import error."""
         try:
-            from dodaios.ui.web.schema import event_to_ws_envelope  # noqa: WPS433
+            from .ws_schema import event_to_ws_envelope  # noqa: WPS433
 
             return event_to_ws_envelope(event)
         except Exception as exc:  # noqa: BLE001

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
 import { voiceOutputLevelRef } from "@/lib/voiceOutputLevel";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { createGlowRenderer } from "@/components/home/voiceGlowRenderer";
 import { createVoiceFollower } from "@/components/home/voiceFollower";
 import {
@@ -142,7 +143,6 @@ function ShaderGlow({
     let secondary: [number, number, number] = [61, 139, 255];
     let highlight: [number, number, number] = [209, 237, 255];
     let light = false;
-    let sinceTheme = 0;
 
     const readTheme = () => {
       const style = getComputedStyle(canvas);
@@ -198,11 +198,6 @@ function ShaderGlow({
             breathPhase += dt * BREATH_SPEED;
           }
           time += dt * (0.55 + Math.max(signals.level, think * 0.3) * 1.4);
-          sinceTheme += dt;
-          if (sinceTheme > 0.5) {
-            sinceTheme = 0;
-            readTheme();
-          }
           if (!live && power < 0.002 && think === 0 && signals.level < 0.002 && signals.pulse < 0.002) {
             // Settled after a call: one last resting frame, then no loop at all.
             power = 0;
@@ -250,6 +245,11 @@ function CssGlow({ active, thinking, palette }: { active: boolean; thinking: boo
     const breath = BLOBS.map((b) => b.phase * 2);
     let thinkBreath = 0;
     const tick = (now: number) => {
+      if (isWindowPaused() || document.hidden) {
+        frame = 0;
+        last = -1;
+        return;
+      }
       const dt = last < 0 ? 0 : Math.min(0.1, (now - last) / 1000);
       last = now;
       thinkBreath += dt * BREATH_SPEED;
@@ -271,8 +271,27 @@ function CssGlow({ active, thinking, palette }: { active: boolean; thinking: boo
       });
       frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    const startLoop = () => {
+      if (!frame && !isWindowPaused() && !document.hidden) {
+        last = -1;
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    startLoop();
+    const unsubActivity = subscribeWindowActivity(() => {
+      if (isWindowPaused() || document.hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else {
+        startLoop();
+      }
+    });
+    return () => {
+      unsubActivity();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [active, thinking]);
 
   return (

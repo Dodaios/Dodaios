@@ -15,6 +15,8 @@ import hashlib
 import time
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from .transcript import screen_of
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
 
@@ -96,9 +98,9 @@ def visible_rows(term: Any) -> list[str]:
     precisely the signal here.
     """
     transcript = getattr(term, "transcript", None)
-    screen = getattr(transcript, "screen", None)
     try:
-        rows = screen.display() if screen is not None else []
+        with screen_of(transcript) as screen:
+            rows = screen.display() if screen is not None else []
     except Exception:  # noqa: BLE001 - a test double may expose no real screen
         return []
     return [str(row) for row in rows[-TAIL_ROWS:]]

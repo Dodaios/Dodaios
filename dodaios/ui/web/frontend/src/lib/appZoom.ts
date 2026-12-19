@@ -20,6 +20,11 @@
  * Letters, digits and F-keys keep the position rule of the other in-app chords,
  * so a recorded Ctrl+Z means the same key it did when it was recorded.
  *
+ * A mouse or keyboard utility that sends the zoom keys for a button of its own
+ * often types them with no key position at all (`code` is empty); `=` counts
+ * there too. Devices with dedicated zoom buttons send the keys `ZoomIn` and
+ * `ZoomOut`; they zoom without any chord, like the wheel does.
+ *
  * ## AltGr
  *
  * Windows reports AltGr as Ctrl+Alt. AltGr+`+` is `~` on a German keyboard, a
@@ -126,7 +131,7 @@ export function appZoomKeyToken(event: Pick<AppZoomKeyEvent, "key" | "code">): s
   if (code === "NumpadSubtract") return "minus";
   if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
   if (code === "NumpadInsert") return "0"; // keypad 0 with NumLock off
-  if (key === "+" || (key === "=" && code === "Equal")) return "plus";
+  if (key === "+" || (key === "=" && (code === "Equal" || code === ""))) return "plus";
   if (key === "-" || (key === "_" && code === "Minus")) return "minus";
   if (key === "?") return "question";
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
@@ -165,8 +170,13 @@ export function appZoomChordMatches(event: AppZoomKeyEvent, combo: string): bool
   });
 }
 
+/** The keys of a device's own zoom buttons. */
+const DEDICATED_ZOOM_KEYS: Record<string, AppZoomIntent> = { ZoomIn: "in", ZoomOut: "out" };
+
 /** Which zoom step this keydown asks for, or null when it is none of them. */
 export function appZoomIntentFor(event: AppZoomKeyEvent, bindings: AppZoomBindings): AppZoomIntent | null {
+  const dedicated = DEDICATED_ZOOM_KEYS[event.key];
+  if (dedicated && !event.ctrlKey && !event.metaKey && !event.altKey) return dedicated;
   for (const intent of APP_ZOOM_INTENTS) {
     const combo = bindings[intent];
     if (combo && appZoomChordMatches(event, combo)) return intent;

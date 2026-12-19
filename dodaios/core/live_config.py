@@ -30,6 +30,7 @@ class LiveConfig(BaseModel):
     subscription_voice: str = "cove"
     subscription_backend_model: str = ""
     subscription_reasoning_effort: str = "medium"
+    subscription_speed: Literal["standard", "fast"] = "standard"
 
     @property
     def provider_id(self) -> str:
@@ -49,3 +50,10 @@ class LiveConfig(BaseModel):
                 "reasoning_effort": self.subscription_reasoning_effort,
             }
         )
+
+
+#: Every ``JARVIS__LIVE__*`` env key mirrored by the drift guard from ``[live]``.
+#: Derived directly from ``LiveConfig`` so future fields cannot drift out of sync.
+LIVE_PERSISTED_ENV_KEYS: tuple[str, ...] = tuple(
+    f"JARVIS__LIVE__{field_name.upper()}" for field_name in LiveConfig.model_fields
+)

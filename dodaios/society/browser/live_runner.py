@@ -185,6 +185,17 @@ def panel_view(args: dict) -> tuple[int, int] | None:
     )
 
 
+def panel_dpr(args: dict) -> float:
+    """The device pixel ratio a viewer asked for (clamped to 1.0..4.0)."""
+    raw = args.get("dpr")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 1.0
+    value = float(raw)
+    if value != value or value < 1.0:
+        return 1.0
+    return min(value, 4.0)
+
+
 def emit(kind: str, **values: Any) -> None:
     WIRE.write(json.dumps({"kind": kind, **values}, ensure_ascii=True) + "\n")
     WIRE.flush()
@@ -246,6 +257,9 @@ class Worker:
         self.sequence = 0
         self.viewers = False
         self.panel_view: tuple[int, int] | None = None
+        self.panel_dpr: float = 1.0
+        self._applied_dpr: dict[Any, tuple[int, int, float]] = {}
+        self.pinned_target_id: str = ""
         self.manual = False
         self.closed = False
         self.workspace = Path(".")
@@ -312,6 +326,26 @@ class Worker:
         self.login_available = bool(
             self.owns_context and native_enabled and await asyncio.to_thread(find_installed_chrome)
         )
+
+    async def _select_initial_page(self, args: dict) -> Any:
+        """Pick the initial page, honoring ``cdp_target_id`` isolation when supplied."""
+        self.pinned_target_id = str(args.get("cdp_target_id") or "")
+        for page in self.context.pages:
+            self.page_opened(page)
+        if self.pinned_target_id:
+            for page in self.context.pages:
+                if page.is_closed():
+                    continue
+                session = await self.context.new_cdp_session(page)
+                try:
+                    info = await session.send("Target.getTargetInfo")
+                    tid = str(info["targetInfo"]["targetId"])
+                finally:
+                    await session.detach()
+                self.target_ids[page] = tid
+                if tid == self.pinned_target_id:
+                    return page
+        return self.context.pages[0] if self.context.pages else await self.context.new_page()
 
     async def start(self, args: dict) -> dict:
         from native_window import NativeWindow, available  # type: ignore[import-not-found]
@@ -389,9 +423,7 @@ class Worker:
         except Exception:
             logging.getLogger(__name__).debug("Agent cursor could not be prepared", exc_info=True)
         self.context.on("page", self.page_opened)
-        for page in self.context.pages:
-            self.page_opened(page)
-        self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
+        self.page = await self._select_initial_page(args)
         if self.owns_context and native_enabled:
             connection = await self.context.browser.new_browser_cdp_session()
             try:
@@ -514,6 +546,7 @@ class Worker:
         self.target = ""
         self.tabs = {}
         self.target_ids = {}
+        self._applied_dpr.clear()
         self.input_cdp = None
         self.pointer_at = None
         self.page = None
@@ -710,6 +743,52 @@ class Worker:
         width, height = self.view_of(page)
         return {"width": width, "height": height}
 
+    async def _start_screencast(self, cdp: Any) -> None:
+        await cdp.send(
+            "Page.startScreencast",
+            {
+                "format": "jpeg",
+                "quality": 92,
+                # Frames come in monitor HiDPI pixels up to 4K for crisp text.
+                "maxWidth": 3840,
+                "maxHeight": 2160,
+                "everyNthFrame": 1,
+            },
+        )
+
+    async def _apply_page_dpr(self, page: Any, width: int, height: int) -> None:
+        """Apply monitor HiDPI scaling on the active screencast CDP session."""
+        wanted_dpr = self.panel_dpr if (self.viewers and self.panel_view) else 1.0
+        desired = (int(width), int(height), float(wanted_dpr))
+        if self._applied_dpr.get(page) == desired:
+            return
+        stream_cdp = (
+            self.cdp if (self.cdp is not None and self.tabs.get(self.target) is page) else None
+        )
+        try:
+            session = stream_cdp if stream_cdp is not None else await self.input_session(page)
+            if wanted_dpr <= 1.0:
+                await session.send("Emulation.clearDeviceMetricsOverride")
+            else:
+                await session.send(
+                    "Emulation.setDeviceMetricsOverride",
+                    {
+                        "width": int(width),
+                        "height": int(height),
+                        "deviceScaleFactor": float(wanted_dpr),
+                        "mobile": False,
+                    },
+                )
+            self._applied_dpr[page] = desired
+            if stream_cdp is not None and not self.capture_fallback:
+                with contextlib.suppress(Exception):
+                    await stream_cdp.send("Page.stopScreencast")
+                await self._start_screencast(stream_cdp)
+        except (RuntimeError, ValueError, OSError, KeyError, AttributeError):
+            logging.getLogger(__name__).debug(
+                "HiDPI device metrics override skipped", exc_info=True
+            )
+
     async def fit_view(self, page: Any) -> None:
         """Give one page the size that applies now; a no-op when it has it."""
         if page is None or page.is_closed() or self.native or self.login_mode:
@@ -717,6 +796,9 @@ class Worker:
         wanted = self.wanted_view()
         if self.view_of(page) != wanted:
             await page.set_viewport_size({"width": wanted[0], "height": wanted[1]})
+            # Re-apply HiDPI metrics after any viewport dimension change.
+            self._applied_dpr.pop(page, None)
+        await self._apply_page_dpr(page, wanted[0], wanted[1])
 
     async def fit_views(self) -> None:
         if self.context is None or self.native or self.login_mode:
@@ -764,6 +846,12 @@ class Worker:
         self.dialog = dialog
         emit("dialog", type=dialog.type, message=dialog.message[:500])
 
+    def _filter_pinned_tabs(self, tabs: dict[str, Any]) -> dict[str, Any]:
+        """Keep only the pinned Electron surface target so host UI views are never touched."""
+        if self.pinned_target_id and self.pinned_target_id in tabs:
+            return {self.pinned_target_id: tabs[self.pinned_target_id]}
+        return tabs
+
     async def focused(self, *, strict_native: bool = False) -> Any:
         if self.login_mode:
             raise RuntimeError("Page inspection is unavailable while signing in")
@@ -782,6 +870,7 @@ class Worker:
                 finally:
                     await session.detach()
             tabs[target] = page
+        tabs = self._filter_pinned_tabs(tabs)
         self.tabs = tabs
         self.target_ids = {page: target for target, page in tabs.items()}
         focused = self.browser.get_focused_target() if self.browser is not None else None
@@ -864,18 +953,26 @@ class Worker:
                 logging.getLogger(__name__).debug("Detached browser frame", exc_info=True)
 
         cdp.on("Page.screencastFrame", frame)
+        self._applied_dpr.pop(page, None)
+        if self.viewers and self.panel_view and self.panel_dpr > 1.0:
+            width, height = self.view_of(page)
+            try:
+                await cdp.send(
+                    "Emulation.setDeviceMetricsOverride",
+                    {
+                        "width": int(width),
+                        "height": int(height),
+                        "deviceScaleFactor": float(self.panel_dpr),
+                        "mobile": False,
+                    },
+                )
+                self._applied_dpr[page] = (int(width), int(height), float(self.panel_dpr))
+            except (RuntimeError, ValueError, OSError, KeyError, AttributeError):
+                logging.getLogger(__name__).debug(
+                    "Initial HiDPI device metrics override skipped", exc_info=True
+                )
         try:
-            await cdp.send(
-                "Page.startScreencast",
-                {
-                    "format": "jpeg",
-                    "quality": 65,
-                    # Frames come in page pixels, whatever size a panel asked for.
-                    "maxWidth": VIEW_MAX[0],
-                    "maxHeight": VIEW_MAX[1],
-                    "everyNthFrame": 1,
-                },
-            )
+            await self._start_screencast(cdp)
         except Exception:
             logging.getLogger(__name__).warning(
                 "Screencast unavailable; using screenshots", exc_info=True
@@ -947,7 +1044,7 @@ class Worker:
                         and not self.page.is_closed()
                     ):
                         captured_at = time.time()
-                        blob = await self.page.screenshot(type="jpeg", quality=65)
+                        blob = await self.page.screenshot(type="jpeg", quality=90)
                         self.latest = {
                             "data": base64.b64encode(blob).decode(),
                             "timestamp": captured_at,
@@ -1411,7 +1508,7 @@ class Worker:
                 # A second viewer may join an unchanged page whose screencast
                 # has nothing new to emit. Give it current pixels immediately.
                 captured_at = time.time()
-                blob = await self.page.screenshot(type="jpeg", quality=65, timeout=5000)
+                blob = await self.page.screenshot(type="jpeg", quality=90, timeout=5000)
                 self.latest = {
                     "data": base64.b64encode(blob).decode(),
                     "timestamp": captured_at,
@@ -1424,6 +1521,7 @@ class Worker:
             # A viewer's panel size. No control of the browser is needed: it
             # changes how the page is laid out for watching, not the page.
             self.panel_view = panel_view(args)
+            self.panel_dpr = panel_dpr(args)
             await self.fit_views()
             return {}
         if op == "cancel":
@@ -1548,8 +1646,40 @@ class Worker:
                     await self.dialog.dismiss()
                 self.dialog = None
         else:
-            raise ValueError("Unknown browser operation")
+            return await self._dispatch_pointer_or_copy(page, op, args)
         return {}
+
+    async def _dispatch_pointer_or_copy(self, page: Any, op: str, args: dict) -> dict:
+        """Handle real mouse-drag text selection (pointer_down/move/up) and clipboard copy."""
+        if op == "pointer_down":
+            x, y = float(args["x"]), float(args["y"])
+            self.pointer_at = (x, y)
+            await page.mouse.move(x, y)
+            await page.mouse.down(
+                button=args.get("button", "left"),
+                click_count=int(args.get("count", 1)),
+            )
+            return {}
+        if op == "pointer_move":
+            x, y = float(args["x"]), float(args["y"])
+            self.pointer_at = (x, y)
+            await page.mouse.move(x, y)
+            return {}
+        if op == "pointer_up":
+            x, y = float(args["x"]), float(args["y"])
+            self.pointer_at = (x, y)
+            await page.mouse.move(x, y)
+            await page.mouse.up(
+                button=args.get("button", "left"),
+                click_count=int(args.get("count", 1)),
+            )
+            return {}
+        if op == "copy":
+            copied = await page.evaluate(
+                "() => (window.getSelection ? String(window.getSelection() || '') : '')"
+            )
+            return {"copied": str(copied or "")}
+        raise ValueError("Unknown browser operation")
 
     async def import_cookies(self, args: dict) -> dict:
         """Store the person's imported website logins in this browser's profile.

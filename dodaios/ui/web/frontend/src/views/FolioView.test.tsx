@@ -97,7 +97,10 @@ function renderView() {
 }
 
 /** The calls that changed something, as `METHOD path`. */
-const writes = () => calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.url}`);
+// Opening a thread also reports the IDE layout to the backend; that call is not what these tests are about.
+const writes = () => calls
+  .filter((c) => c.method !== "GET" && !c.url.endsWith("/api/agentic-ide/ide-view"))
+  .map((c) => `${c.method} ${c.url}`);
 
 beforeAll(async () => {
   setUiLanguage("en");

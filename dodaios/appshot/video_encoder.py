@@ -49,6 +49,7 @@ class VideoEncoder:
         self.fps = fps or self.options.fps
         self.epoch = epoch if epoch is not None else time.perf_counter()
         self.dropped_frames = 0
+        self.first_frame_at: float | None = None
         self._audio: Any = None
         self.partial = path.with_suffix(".partial")
         self.frames: queue.Queue[tuple[Any, float]] = queue.Queue(maxsize=2)
@@ -68,6 +69,8 @@ class VideoEncoder:
             return
         try:
             self.frames.put_nowait((image, elapsed))
+            if self.first_frame_at is None:
+                self.first_frame_at = time.perf_counter()
         except queue.Full:
             # Bounded backlog: drop frames, keeping real elapsed timestamps.
             pass
@@ -176,6 +179,7 @@ class VideoEncoder:
                     self._audio.stop()
                     if self._audio.error:
                         raise RuntimeError(self._audio.error)
+                    assert audio_stream is not None
                     self._drain_audio(av, container, audio_stream)
                     for packet in audio_stream.encode(None):
                         container.mux(packet)

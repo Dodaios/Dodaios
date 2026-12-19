@@ -488,12 +488,12 @@ def _library_handlers(row) -> list:
     asks for the first lifted key to end it. A toggle (release handler only)
     asks for that: otherwise it stays deaf while one key is held and the other
     is pressed again, and fires on a different edge than the event-driven
-    backends. Push-to-talk keeps the full release, so letting go of one key of
-    a held chord does not submit the recording.
+    backends. Dictation also opts in so the first lift ends a hold and
+    re-arms a toggle. Other push-to-talk bindings keep full release.
     """
     on_press = row[1] if len(row) > 1 else None
     on_release = row[2] if len(row) > 2 else None
-    return [on_press, on_release, on_press is None]
+    return [on_press, on_release, on_press is None or (len(row) > 3 and row[3] is True)]
 
 
 class GlobalHotkeysBackend:

@@ -9,7 +9,7 @@ export type VoiceInputLevelSource = "native" | "browser";
 
 export const voiceInputLevelRef: { current: number } = { current: 0 };
 
-const SAMPLE_TTL_MS = 220;
+const SAMPLE_TTL_MS = 1000;
 let updatedAt = Number.NEGATIVE_INFINITY;
 let browserOwnsInput = false;
 

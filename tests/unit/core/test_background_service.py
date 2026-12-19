@@ -414,10 +414,10 @@ def test_service_that_never_lets_go_is_stopped() -> None:
 
 
 def test_service_steps_aside_for_an_opening_desktop(monkeypatch) -> None:
-    from dodaios.ui import desktop_log
+    from dodaios.desktop_shell import desktop_log
     from dodaios.ui.web import launcher
 
-    monkeypatch.setattr(desktop_log, "_install_desktop_log_sink", lambda _path: None)
+    monkeypatch.setattr(desktop_log, "install_desktop_log_sink", lambda _path: None)
     monkeypatch.setenv("JARVIS_VOICE", "1")
     bg.request_handover()
     args = launcher._parse_args([bg.SERVICE_FLAG])
@@ -426,10 +426,11 @@ def test_service_steps_aside_for_an_opening_desktop(monkeypatch) -> None:
 
 
 def test_service_never_evicts_a_running_app(monkeypatch) -> None:
-    from dodaios.ui import desktop_app, desktop_log
+    from dodaios.desktop_shell import desktop_log
+    from dodaios.ui import desktop_app
     from dodaios.ui.web import launcher
 
-    monkeypatch.setattr(desktop_log, "_install_desktop_log_sink", lambda _path: None)
+    monkeypatch.setattr(desktop_log, "install_desktop_log_sink", lambda _path: None)
     monkeypatch.setenv("JARVIS_VOICE", "1")
     calls: list[object] = []
 
@@ -647,10 +648,11 @@ def test_service_age_constants_are_sane() -> None:
 
 
 def test_service_is_findable_the_moment_it_holds_the_lock(monkeypatch) -> None:
-    from dodaios.ui import desktop_app, desktop_log
+    from dodaios.desktop_shell import desktop_log
+    from dodaios.ui import desktop_app
     from dodaios.ui.web import launcher
 
-    monkeypatch.setattr(desktop_log, "_install_desktop_log_sink", lambda _path: None)
+    monkeypatch.setattr(desktop_log, "install_desktop_log_sink", lambda _path: None)
     monkeypatch.setenv("JARVIS_VOICE", "1")
     monkeypatch.setenv("JARVIS_PRIMARY_INSTANCE", "0")
     monkeypatch.setattr(desktop_app, "acquire_single_instance_lock", lambda **_kw: "lock")

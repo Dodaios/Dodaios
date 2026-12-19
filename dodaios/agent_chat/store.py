@@ -1729,6 +1729,24 @@ class AgentChatStore(
             for r in rows
         ]
 
+    def commit_events(self, session_id: str) -> list[dict[str, Any]]:
+        """The tool calls that may have committed and the results that may name commits.
+
+        For the Git panel of a thread: it needs only these, so the rest of the thread
+        is dropped here instead of being sent down the wire.
+        """
+        events = self.list_events(session_id)
+        kept: list[dict[str, Any]] = []
+        for event in events:
+            kind = event.get("kind")
+            if kind == "tool_result":
+                kept.append(event)
+            elif kind == "tool_call":
+                text = json.dumps(event.get("payload") or event, default=str)
+                if "commit" in text or "agent_land" in text:
+                    kept.append(event)
+        return kept
+
     def last_seq(self, session_id: str) -> int:
         """The number of the newest event; 0 for a conversation without one.
 

@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 
 #: Minutes without a dictation after which an engine is released, unless the
 #: settings say otherwise (``[dictation].local_idle_minutes``).
-DEFAULT_IDLE_MINUTES = 10.0
+DEFAULT_IDLE_MINUTES = 3.0
 
 #: How soon the watch looks again when the engine was busy at its deadline.
 _BUSY_RETRY_S = 15.0

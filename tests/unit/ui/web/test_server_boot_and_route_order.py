@@ -59,8 +59,8 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-EXPECTED_ROUTE_COUNT = 136
-EXPECTED_ROUTE_DIGEST = "19f0801d045a89b8f6ad0ed9b423aad2f564596b537dae743cadd4f198df5b59"
+EXPECTED_ROUTE_COUNT = 154
+EXPECTED_ROUTE_DIGEST = "ab429540944d82ed61943d0a135f0036c2e39a95428f394b98d9f6f74401f052"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:
@@ -121,3 +121,35 @@ async def test_boot_services_start_in_the_recorded_order(monkeypatch, tmp_path) 
     await asyncio.sleep(0)
 
     assert calls == EXPECTED_BOOT_ORDER
+
+
+def _server_with_recorded_boot(monkeypatch, tmp_path) -> tuple[WebServer, list[str]]:
+    cfg = JarvisConfig()
+    cfg.memory.data_dir = str(tmp_path)
+    server = WebServer(cfg, bus=EventBus())
+    calls: list[str] = []
+
+    for name in _BOOT_CALLS:
+        original = getattr(server, name)
+        if asyncio.iscoroutinefunction(original):
+
+            async def arec(*_a, _name=name, **_k):
+                calls.append(_name)
+
+            monkeypatch.setattr(server, name, arec)
+        else:
+
+            def rec(*_a, _name=name, **_k):
+                calls.append(_name)
+
+            monkeypatch.setattr(server, name, rec)
+    for name in (
+        "_skill_registry", "_doc_registry", "_cli_registry", "_plugin_registry",
+        "_board_aggregator", "_board_evaluator", "_bio_scheduler",
+    ):
+        setattr(server, name, None)
+    server._voice_ready = True
+    server._pending_reloads.clear()
+    return server, calls
+
+

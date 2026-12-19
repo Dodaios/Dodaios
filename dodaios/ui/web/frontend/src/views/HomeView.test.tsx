@@ -94,19 +94,17 @@ describe("HomeView's conversation and the node window", () => {
 });
 
 describe("HomeView assistant panel", () => {
-  it("starts closed with the top-center pet badge, opens on click, and closes from the panel or badge", async () => {
+  it("starts closed without a floating pet badge, opens when toggled, and closes from the panel", async () => {
     render(<HomeView />);
+    expect(screen.queryByTestId("assistant-pet-toggle")).toBeNull();
     expect(screen.queryByTestId("assistant-panel")).toBeNull();
     expect(screen.queryByTestId("assistant-panel-frame")).toBeNull();
 
-    const badge = screen.getByTestId("assistant-pet-toggle");
-    expect(badge.getAttribute("aria-expanded")).toBe("false");
-    expect(badge.getAttribute("aria-controls")).toBe("assistant-panel");
-
-    fireEvent.click(badge);
+    act(() => {
+      useAssistantPanelStore.getState().setOpen(true);
+    });
     expect(await screen.findByTestId("assistant-panel")).toBeTruthy();
     expect(screen.getByTestId("assistant-panel-frame").id).toBe("assistant-panel");
-    expect(badge.getAttribute("aria-expanded")).toBe("true");
     expect(localStorage.getItem(ASSISTANT_PANEL_KEY)).toBe("true");
     expect(screen.getByTestId("assistant-chat")).toBeTruthy();
     expect(useNodePeek.getState().lender?.element).toBe(screen.getByTestId("home-conversation"));
@@ -114,7 +112,6 @@ describe("HomeView assistant panel", () => {
     fireEvent.click(screen.getByTestId("assistant-panel-close"));
     expect(screen.queryByTestId("assistant-panel")).toBeNull();
     expect(screen.queryByTestId("assistant-panel-frame")).toBeNull();
-    expect(badge.getAttribute("aria-expanded")).toBe("false");
     expect(localStorage.getItem(ASSISTANT_PANEL_KEY)).toBe("false");
   });
 

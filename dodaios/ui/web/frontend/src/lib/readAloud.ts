@@ -6,22 +6,33 @@ import { useSyncExternalStore } from "react";
  * One answer reads at a time, anywhere in the app: starting another stops the
  * first. A long answer is spoken in stretches: the first is short so the voice
  * starts quickly, and the next stretch is synthesised while the current one plays.
+ * Pausing holds the current audio element and remaining stretches so resuming
+ * continues from the exact spot where it stopped instead of restarting.
  */
 
-export type ReadAloudPhase = "loading" | "playing" | "error";
+export type ReadAloudPhase = "loading" | "playing" | "paused" | "error";
 export interface ReadAloudState {
   /** The answer being read (the caller's key), or null when nothing reads. */
   id: string | null;
   phase: ReadAloudPhase | null;
   error: string;
+  /** Optional coding-thread session id, so the top bar can jump back to it. */
+  sessionId: string | null;
 }
 
-const IDLE: ReadAloudState = { id: null, phase: null, error: "" };
+export interface ReadAloudOptions {
+  sessionId?: string | null;
+}
+
+const IDLE: ReadAloudState = { id: null, phase: null, error: "", sessionId: null };
 let state: ReadAloudState = IDLE;
 const listeners = new Set<() => void>();
 let session = 0;
+let activeMarkdown = "";
 let audio: HTMLAudioElement | null = null;
 let finishPlayback: (() => void) | null = null;
+let failPlayback: ((error: unknown) => void) | null = null;
+let resumeGate: (() => void) | null = null;
 let errorTimer: number | undefined;
 
 function set(next: ReadAloudState): void {
@@ -40,20 +51,171 @@ export function useReadAloud(id: string): { phase: ReadAloudPhase | null; error:
   return current.id === id ? { phase: current.phase, error: current.error } : { phase: null, error: "" };
 }
 
-/** The words of text that may hold inline HTML: parsed inert, never run or shown. */
-function textOfHtml(text: string): string {
-  if (!/[<&]/.test(text)) return text;
-  return new DOMParser().parseFromString(text, "text/html").body.textContent ?? "";
+/** The app-wide read-aloud state, for top-bar chrome that controls playback from any screen. */
+export function useActiveReadAloud(): ReadAloudState {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+const REASONING_TAGS = ["think", "thinking", "thought", "reasoning", "antthinking"] as const;
+
+function matchReasoningTag(lower: string, pos: number): { tag: string; isClose: boolean; end: number } | null {
+  if (pos >= lower.length || lower[pos] !== "<") return null;
+  let i = pos + 1;
+  const isClose = i < lower.length && lower[i] === "/";
+  if (isClose) i += 1;
+  for (const tag of REASONING_TAGS) {
+    if (!lower.startsWith(tag, i)) continue;
+    let after = i + tag.length;
+    if (after >= lower.length) continue;
+    if (isClose) {
+      while (after < lower.length && " \t\r\n".includes(lower[after])) after += 1;
+      if (after < lower.length && lower[after] === ">") return { tag, isClose: true, end: after + 1 };
+    } else if ("> \t\r\n/".includes(lower[after])) {
+      const closeGt = lower.indexOf(">", after);
+      if (closeGt !== -1) return { tag, isClose: false, end: closeGt + 1 };
+    }
+  }
+  return null;
+}
+
+function fenceOpener(text: string, pos: number): { marker: string; end: number } | null {
+  const n = text.length;
+  let i = pos;
+  let spaces = 0;
+  while (i < n && text[i] === " " && spaces < 3) { i += 1; spaces += 1; }
+  if (i >= n || (text[i] !== "`" && text[i] !== "~")) return null;
+  const ch = text[i];
+  let j = i;
+  while (j < n && text[j] === ch) j += 1;
+  if (j - i < 3) return null;
+  const nl = text.indexOf("\n", j);
+  const end = nl === -1 ? n : nl + 1;
+  if (ch === "`" && text.slice(j, end).includes("`")) return null;
+  return { marker: text.slice(i, j), end };
+}
+
+function isFenceClose(line: string, fence: string): boolean {
+  const stripped = line.replace(/^ +/, "");
+  if (line.length - stripped.length > 3) return false;
+  if (!stripped.startsWith(fence)) return false;
+  const rest = stripped.trim();
+  for (let k = 0; k < rest.length; k += 1) if (rest[k] !== fence[0]) return false;
+  return true;
+}
+
+function skipInlineCode(text: string, pos: number): number {
+  const n = text.length;
+  let j = pos;
+  while (j < n && text[j] === "`") j += 1;
+  const delim = text.slice(pos, j);
+  const close = text.indexOf(delim, j);
+  return close !== -1 ? close + delim.length : j;
 }
 
 /**
- * Markdown as it should sound: code blocks, tables and links' addresses are
- * left out, markup signs dropped, a link read by its words.
+ * Strip inline reasoning blocks (`<think>`, `<thinking>`, `<thought>`,
+ * `<reasoning>`, `<antThinking>`) in linear time without tag regexes, leaving
+ * fenced code blocks and inline backtick spans untouched.
+ */
+function stripInlineReasoning(text: string): string {
+  if (!text.includes("<")) return text;
+  const lower = text.toLowerCase();
+  const n = text.length;
+  const out: string[] = [];
+  let i = 0;
+  let inTag: string | null = null;
+  let fence: string | null = null;
+  let sawClosed = false;
+  let atLineStart = true;
+
+  while (i < n) {
+    if (inTag !== null) {
+      const hit = lower.indexOf(`</${inTag}`, i);
+      if (hit === -1) break;
+      const matched = matchReasoningTag(lower, hit);
+      if (matched && matched.tag === inTag && matched.isClose) {
+        i = matched.end;
+        inTag = null;
+        sawClosed = true;
+        atLineStart = i === 0 || text[i - 1] === "\n";
+      } else {
+        i = hit + 1;
+      }
+      continue;
+    }
+
+    if (fence !== null) {
+      const nl = text.indexOf("\n", i);
+      const end = nl === -1 ? n : nl + 1;
+      const line = text.slice(i, end);
+      out.push(line);
+      if (isFenceClose(line, fence)) fence = null;
+      i = end;
+      atLineStart = true;
+      continue;
+    }
+
+    if (atLineStart) {
+      const opened = fenceOpener(text, i);
+      if (opened) {
+        fence = opened.marker;
+        out.push(text.slice(i, opened.end));
+        i = opened.end;
+        atLineStart = true;
+        continue;
+      }
+    }
+
+    const ch = text[i];
+    if (ch === "`") {
+      const end = skipInlineCode(text, i);
+      out.push(text.slice(i, end));
+      atLineStart = text[end - 1] === "\n";
+      i = end;
+      continue;
+    }
+
+    if (ch === "<") {
+      const matched = matchReasoningTag(lower, i);
+      if (matched) {
+        if (!matched.isClose) {
+          inTag = matched.tag;
+        } else if (!sawClosed) {
+          // A stray closer with no opener means the reply opened mid-thought.
+          out.length = 0;
+          sawClosed = true;
+        }
+        i = matched.end;
+        atLineStart = i === 0 || text[i - 1] === "\n";
+        continue;
+      }
+    }
+
+    out.push(ch);
+    atLineStart = ch === "\n";
+    i += 1;
+  }
+
+  return out.join("");
+}
+
+/** The words of text that may hold inline HTML: parsed inert, never run or shown. */
+function textOfHtml(text: string): string {
+  if (!/[<&]/.test(text)) return text;
+  const doc = new DOMParser().parseFromString(text, "text/html");
+  doc.querySelectorAll("think, thinking, thought, reasoning, antthinking").forEach((node) => node.remove());
+  return doc.body.textContent ?? "";
+}
+
+/**
+ * Markdown as it should sound: code blocks, tables, inline reasoning tags and
+ * links' addresses are left out, markup signs dropped, a link read by its words.
  */
 export function speakableText(markdown: string): string {
   const lines: string[] = [];
   let fence: string | null = null;
-  for (const raw of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+  const cleaned = stripInlineReasoning(markdown.replace(/\r\n?/g, "\n"));
+  for (const raw of cleaned.split("\n")) {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
     if (fence) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null;
@@ -74,7 +236,8 @@ export function speakableText(markdown: string): string {
       // A web address is not read; an autolink leaves its empty brackets behind.
       .replace(/https?:\/\/[^\s>]+/g, "")
       .replace(/<>/g, "")
-      .replace(/`([^`]*)`/g, "$1")
+      // Inline code text must stay literal when textOfHtml parses the line (e.g. `<think>`).
+      .replace(/`([^`]*)`/g, (_match, inner: string) => inner.replace(/&/g, "&amp;").replace(/</g, "&lt;"))
       .replace(/(\*\*|__)(.+?)\1/g, "$2")
       .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/g, "$1$2")
       .replace(/~~(.+?)~~/g, "$1")
@@ -130,38 +293,98 @@ function play(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const element = new Audio(url);
     audio = element;
-    finishPlayback = resolve;
-    element.onended = () => resolve();
-    element.onerror = () => reject(new Error("The audio could not be played."));
-    element.play().catch(reject);
+    const cleanup = () => {
+      if (audio === element) audio = null;
+      if (finishPlayback === onFinish) finishPlayback = null;
+      if (failPlayback === onFail) failPlayback = null;
+    };
+    const onFinish = () => { cleanup(); resolve(); };
+    const onFail = (err: unknown) => { cleanup(); reject(err); };
+    finishPlayback = onFinish;
+    failPlayback = onFail;
+    element.onended = onFinish;
+    element.onerror = () => onFail(new Error("The audio could not be played."));
+    Promise.resolve(element.play()).catch((err) => {
+      // Calling pause() while play() is still settling rejects with AbortError in Chromium.
+      if (state.phase === "paused" && audio === element) return;
+      onFail(err);
+    });
   });
 }
 
-/** Whether the answer `id` is the one being read (or about to be). */
+/** Current read-aloud phase for `id`, or null when `id` is idle. */
+export function readAloudPhase(id: string): ReadAloudPhase | null {
+  return state.id === id ? state.phase : null;
+}
+
+/** Whether the answer `id` is the one being read (loading, playing, or paused). */
 export function isReadingAloud(id: string): boolean {
   return state.id === id && state.phase !== "error";
 }
 
-/** Stops whatever is being read. */
+/** Pauses active playback without discarding the position or remaining stretches. */
+export function pauseReadAloud(): void {
+  if (state.id === null || state.phase !== "playing") return;
+  audio?.pause();
+  set({ id: state.id, phase: "paused", error: "", sessionId: state.sessionId });
+}
+
+/** Resumes paused playback from the exact position where it stopped. */
+export function resumeReadAloud(): void {
+  if (state.id === null || state.phase !== "paused") return;
+  const mine = session;
+  set({ id: state.id, phase: "playing", error: "", sessionId: state.sessionId });
+  if (resumeGate) {
+    const wake = resumeGate;
+    resumeGate = null;
+    wake();
+    return;
+  }
+  if (audio) {
+    const current = audio;
+    Promise.resolve(current.play()).catch((err) => {
+      if (mine !== session) return;
+      if (state.phase === "paused" && audio === current) return;
+      failPlayback?.(err);
+    });
+  }
+}
+
+/** Stops whatever is being read and discards its position and buffered audio. */
 export function stopReadAloud(): void {
   session++;
+  activeMarkdown = "";
   audio?.pause();
   audio = null;
-  finishPlayback?.();
+  const finish = finishPlayback;
   finishPlayback = null;
+  failPlayback = null;
+  finish?.();
+  const wake = resumeGate;
+  resumeGate = null;
+  wake?.();
   window.clearTimeout(errorTimer);
   if (state.id !== null) set(IDLE);
 }
 
-/** Reads `markdown` aloud as the answer `id`; a second call for the same answer stops it. */
-export async function toggleReadAloud(id: string, markdown: string): Promise<void> {
-  const reading = isReadingAloud(id);
+/**
+ * Reads `markdown` aloud as the answer `id`. Calling again on the same answer
+ * pauses playback when playing and resumes from the exact spot when paused;
+ * calling while loading cancels it; calling on another answer stops the first.
+ */
+export async function toggleReadAloud(id: string, markdown: string, options?: ReadAloudOptions): Promise<void> {
+  if (state.id === id) {
+    if (state.phase === "playing") { pauseReadAloud(); return; }
+    if (state.phase === "paused" && activeMarkdown === markdown) { resumeReadAloud(); return; }
+    if (state.phase === "loading") { stopReadAloud(); return; }
+  }
   stopReadAloud();
-  if (reading) return;
   const stretches = speechStretches(speakableText(markdown));
   if (!stretches.length) return;
   const mine = session;
-  set({ id, phase: "loading", error: "" });
+  const sessionId = options?.sessionId ?? null;
+  activeMarkdown = markdown;
+  set({ id, phase: "loading", error: "", sessionId });
   let language = "";
   const urls: string[] = [];
   try {
@@ -176,15 +399,21 @@ export async function toggleReadAloud(id: string, markdown: string): Promise<voi
         // A stop before it is awaited must neither leak its audio nor leave an unhandled rejection.
         next.then((later) => { if (mine !== session) URL.revokeObjectURL(later.url); }, () => undefined);
       }
-      set({ id, phase: "playing", error: "" });
+      if (state.phase === "paused") {
+        await new Promise<void>((resolve) => { resumeGate = resolve; });
+        resumeGate = null;
+        if (mine !== session) return;
+      }
+      set({ id, phase: "playing", error: "", sessionId });
       await play(part.url);
       if (mine !== session) return;
     }
-    if (mine === session) set(IDLE);
+    if (mine === session) { activeMarkdown = ""; set(IDLE); }
   } catch (error) {
     if (mine !== session) return;
     audio = null;
-    set({ id, phase: "error", error: error instanceof Error ? error.message : String(error) });
+    activeMarkdown = "";
+    set({ id, phase: "error", error: error instanceof Error ? error.message : String(error), sessionId: null });
     errorTimer = window.setTimeout(() => { if (mine === session) set(IDLE); }, 5000);
   } finally {
     urls.forEach((url) => URL.revokeObjectURL(url));

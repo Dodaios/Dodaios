@@ -34,13 +34,13 @@ with a built-in id.
 
 ## Resolution semantics of `jarvis marketplace install <name>`
 
-One name, no flags, kind inferred — the CLI resolves against the community
-index: plugin first, then skill (a future registry enforces one namespace, so
-the tiebreak is transitional). `--refresh` re-fetches the index first.
-Before the confirm gate the command prints the SAME facts the store's consent
-dialog shows — publisher, hosted URL or local argv — because community
-content is unreviewed; `--yes` is the CLI's version of clicking Install.
-`jarvis marketplace uninstall <name>` mirrors the store's Remove buttons.
+Pass one name. In an interactive terminal, the CLI looks it up in the
+community index (skill, then plugin, agent, and look) and shows the available
+entry details before asking for confirmation. `--yes` skips the prompt.
+Non-interactive use or `--json` sends the install request directly to the app.
+Use `--dry-run` to preview the request without sending it.
+`jarvis marketplace remove <name> --yes` removes an installed plugin, skill,
+or look. Remove an agent from the Agents section.
 
 ## Why `uvx` is the npx equivalent
 
@@ -54,7 +54,5 @@ and rollback behave identically on every surface.
 
 ## Why the prompt works end to end
 
-The assistant has no dedicated install tool, on purpose: its CLI tool runs
-`jarvis marketplace install <name>`, which carries the confirm gate and the
-danger metadata every curated mutation has. One command, one safety model,
-three surfaces.
+The assistant can use the `marketplace-install` App Command. Its confirmation
+gate precedes the same REST install operation used by the curated CLI.

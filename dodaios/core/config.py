@@ -35,6 +35,7 @@ from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
+from .marketplace_config import MarketplaceConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
 
@@ -2575,21 +2576,6 @@ class DictationConfig(BaseModel):
         return _clamped_polish_int(value, default=12_000, low=4_000, high=20_000)
 
 
-class MarketplaceConfig(BaseModel):
-    """Marketplace OAuth: a hosted callback base (headless VPS); empty = loopback."""
-
-    public_callback_base_url: str = ""
-    # Community index (public registry by default); empty disables the community section.
-    community_index_url: str = "https://dodaios.github.io/marketplace/index.json"
-    # Publish endpoint; empty hides Publish (the hosted endpoint was retired).
-    publish_endpoint: str = ""
-    # Registry repo for Publish without an endpoint: an issue opened as the signed-in user
-    # (docs/marketplace/agent-templates.md).
-    publish_registry_repo: str = "Dodaios/marketplace"
-    publish_github_client_id: str = "Iv23li1YcX62KJO67whO"
-    model_config = ConfigDict(extra="allow")
-
-
 class PointerConfig(BaseModel):
     """[pointer]: resolves the element under the cursor when the utterance points at it."""
 
@@ -2734,6 +2720,18 @@ class AgenticIdeConfig(CodingThreadConfig):
         ),
     )
 
+    follow_main_restart_gap_minutes: float = Field(
+        default=30.0,
+        ge=0.0,
+        le=1440.0,
+        description=(
+            "With follow_main on: how long the app runs at least before it restarts "
+            "itself for new Python code. Merges that land meanwhile are fetched and "
+            "their frontend is built as always; one restart then loads them all. "
+            "0 restarts as soon as nothing would be lost."
+        ),
+    )
+
     pane_notifications: bool = Field(
         default=True,
         description=(
@@ -2743,6 +2741,7 @@ class AgenticIdeConfig(CodingThreadConfig):
             "what was already collected."
         ),
     )
+    keep_awake: bool = Field(default=False, description="Keep host awake while agent turns run.")
 
     @field_validator("prompt_writer", mode="before")
     @classmethod

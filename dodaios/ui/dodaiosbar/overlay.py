@@ -35,7 +35,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from dodaios.ui.dodaiosbar import interaction, pacing, renderer, win_layered
+from dodaios.ui.dodaiosbar import interaction, pacing, renderer, shortcut_feedback, win_layered
+from dodaios.ui.dodaiosbar.modes import DICTATION_MODES
 
 log = logging.getLogger("dodaios.ui.dodaiosbar")
 
@@ -118,47 +119,15 @@ LOOP_WAKER_POLL_S = 0.5
 LOOP_ASLEEP_THRESHOLD_NS = 1_000_000_000  # 1 s without a tick ⇒ the Tk thread is asleep
 SHOW_WAKE_THRESHOLD_NS = 250_000_000  # a reveal after 250 ms of silence kicks at once
 
-# Frame pacing (BUG: "JarvisBar stutters" forensic, 2026-07-10). A 41s GIF
-# capture frame-diffed to only ~5 visual updates/second on average, in a
-# burst-then-freeze pattern (freezes up to 1.25s). Measured root causes, on
-# this machine:
-#
-# 1. The bar's window style itself (frameless + ``-topmost`` + a color-key
-#    ``-transparentcolor`` + a translucent ``-alpha``) is a Windows *layered*
-#    window; every ``ImageTk.PhotoImage``/``itemconfig`` swap makes DWM
-#    recomposite it. A benchmark that swaps a CONSTANT-COLOR image on an
-#    identically-styled window (zero render work) still only reached ~31
-#    updates/s against an ``after(16)`` (60fps) schedule — a ~15ms fixed
-#    per-tick compositing tax, independent of what gets drawn. So the 60fps
-#    target was already unreachable on this window style even at zero cost.
-#    The idle pill draws NOTHING beyond its at-rest background (see
-#    ``renderer.render``'s idle branch), so idle-at-rest frames are paying
-#    that compositing tax for a BYTE-IDENTICAL image every single tick — pure
-#    waste. ``_IDLE_SETTLE_TICKS`` below skips the render/PhotoImage/
-#    itemconfig work once the resting pill has visibly settled.
-# 2. A background thread holding the GIL (simulating wake-poll/other Python
-#    work sharing this process) collapsed the SAME loop to ~4-5 renders/s
-#    with 250-360ms gaps — matching the GIF's freeze pattern. This is GIL/CPU
-#    contention from OTHER threads in the process; no delay-scheduling choice
-#    made here can prevent it (a Windows thread-priority raise for the Tk
-#    thread was benchmarked too and showed no measurable improvement against
-#    pure GIL contention, so it is deliberately NOT used). What this loop CAN
-#    do is shrink its own contribution to that contention — the idle-skip
-#    above is the main lever, and adaptive pacing (below) prevents an
-#    occasional slow render (measured up to ~30ms in "think"+hovered mode,
-#    back when thinking drew a supersampled orbital core; the travelling
-#    sweep that replaced it costs the same as the equalizer — 3.2x less than
-#    the core, measured 2026-08-20 — so the pacing now has far less to
-#    absorb, but the states it protects are unchanged) from compounding into
-#    an even longer visible gap.
-#
-# Static frames keep a heartbeat without repainting identical pixels.
-# Input preempts the idle timer, and motion always vetoes the skip.
+# Idle frames stop repainting once their pixels settle. The fallback Tk
+# canvas has a substantial per-frame compositing cost. The layered presenter
+# bypasses PhotoImage and can draw a faster transition at the same idle cost.
 _IDLE_SETTLE_TICKS = 30
 
 # Active pacing compensates for rendering time. Settled bars can sleep
 # longer until pointer input or a state change requests a fresh frame.
 TARGET_FRAME_MS = 40
+MOTION_FRAME_MS = 1000 / 60
 MIN_FRAME_DELAY_MS = 1
 
 # Once the close-X is accepted, suppress rapid follow-up clicks long enough for
@@ -457,6 +426,7 @@ class JarvisBarOverlay:
         # repaint can be skipped once its eased size has stopped moving.
         self._static_tick_key: tuple[str, bool, bool, str] | None = None
         self._static_tick_count = 0
+        self._waker_stop = threading.Event()
         self._root: Any = None
         self._canvas: Any = None
         self._renderer: renderer.JarvisBarRenderer | None = None
@@ -538,17 +508,29 @@ class JarvisBarOverlay:
             timeline = self._connect_timeline = renderer.ConnectTimeline()
         return timeline
 
+    _shortcut: shortcut_feedback.ShortcutHint | None = None
+
+    def note_shortcut(self, edge: str, observed: float) -> None:
+        shortcut_feedback.notify(
+            self, edge, observed, self._enqueue_ui, self._do_show
+        )
+
     def show(self, mode: str = "listen") -> None:
         if mode not in renderer.MODES:
             return
+        if (resolved := shortcut_feedback.resolve_show(self, mode)) is None:
+            return
+        mode = resolved
         self._timeline().note_mode(self._mode, mode, time.perf_counter())
         self._mode = mode
+        self._shortcut = None
         if self._root is None:
             return
         # A reveal is the moment the user is looking: if the Tk thread has
         # gone quiet, wake it now rather than at the waker's next poll, so the
         # mode just set is drawn on the very next tick (BUG-202).
-        self._kick_if_asleep(threshold_ns=SHOW_WAKE_THRESHOLD_NS)
+        if not getattr(self, "_is_settled_idle", False):
+            self._kick_if_asleep(threshold_ns=SHOW_WAKE_THRESHOLD_NS)
         # Keep accepting state updates while boot is warming so release can show
         # the latest correct mode, but never map the native window before the
         # voice-usable signal. This guard closes the historical bypass where a
@@ -561,11 +543,7 @@ class JarvisBarOverlay:
             self._enqueue_ui(self._do_show)
 
     def hide(self) -> None:
-        # The bridge only calls hide() on a NON-persistent bar — it is wired
-        # with hide_on_idle=not persistent, so a persistent bar receives
-        # show("idle") instead and never this. swap_overlay also calls hide()
-        # to force-withdraw on a style switch, so there is no persistent gate
-        # here; the gate lives in the bridge wiring.
+        self._shortcut = None
         if self._root is None:
             return
         self._enqueue_ui(self._do_hide)
@@ -584,14 +562,7 @@ class JarvisBarOverlay:
         self._enqueue_ui(self._do_reassert_z_order)
 
     def release_startup_gate(self) -> bool:
-        """Allow the boot-created bar to become visible exactly once.
-
-        Returns ``True`` only when this call released an active gate. The latest
-        mode has continued to track bus events while hidden, so a persistent bar
-        is revealed in that mode rather than being reset to idle. A
-        non-persistent bar remains withdrawn while idle and can pop normally on
-        its next real session.
-        """
+        """Reveal a persistent bar in its latest mode on the first ready signal."""
         if not getattr(self, "_startup_gated", False):
             return False
         self._startup_gated = False
@@ -1008,6 +979,9 @@ class JarvisBarOverlay:
 
     def stop(self) -> None:
         self._running = False
+        waker_stop = getattr(self, "_waker_stop", None)
+        if waker_stop is not None:
+            waker_stop.set()
         # Release the drop return leg before the Tk root goes: a swap to
         # another surface installs its own sink, and a stale one pointing at a
         # destroyed bar would enqueue onto a dead UI queue.
@@ -1190,8 +1164,18 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar geometry resize failed", exc_info=True)
 
+    def chat_anchor(self) -> dict[str, int]:
+        return renderer.chat_anchor(self._x, self._y, self._prompt_mode)
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        if expanded:
+            self.hide()
+        else:
+            self.show(self._mode)
+
     def _do_show(self) -> None:
-        if self._root is None:
+        if self._root is None or getattr(self, "_chat_expanded", False):
             return
         # A persistent bar is already mapped when wake/state events arrive.
         # Re-running deiconify/topmost/transparentcolor is not a harmless no-op
@@ -1283,6 +1267,7 @@ class JarvisBarOverlay:
         """Force the next animation tick to repaint even when idle settled."""
         self._static_tick_key = None
         self._static_tick_count = 0
+        self._is_settled_idle = False
 
     def _refresh_prepared_frame(self) -> None:
         """Resubmit the hidden pre-render to Tk before reveal becomes visible."""
@@ -1358,8 +1343,16 @@ class JarvisBarOverlay:
             return
         if self._tk_thread_id == threading.get_ident():
             fn()
+            if self._running and self._root is not None:
+                self._wake_pointer_frame()
             return
         self._ui_queue.put(fn)
+        if getattr(self, "_is_settled_idle", False):
+            self._is_settled_idle = False
+            self._static_tick_count = 0
+            # The input-thread shortcut goes straight to the queue. Unlike a
+            # normal show(), it cannot rely on a later voice event to wake Tk.
+            self._wake_tk_loop()
 
     def _schedule_ui_queue(self) -> None:
         if not self._running or self._root is None:
@@ -1383,9 +1376,22 @@ class JarvisBarOverlay:
         """Sleep only while no input or animation needs regular updates."""
         self._is_settled_idle = settled and not self._hovered
         if self._is_settled_idle:
+            self._motion_due = 0.0
             return pacing.IDLE_FRAME_MS
-        elapsed_ms = (time.perf_counter() - tick_started) * 1000.0
-        return max(MIN_FRAME_DELAY_MS, round(TARGET_FRAME_MS - elapsed_ms))
+        fast = getattr(self, "_layered", None) is not None and (
+            self._shortcut is not None
+            or self._mode in DICTATION_MODES
+            or getattr(self._renderer, "easing", False)
+        )
+        if fast:
+            due = pacing.next_motion_frame(
+                tick_started, getattr(self, "_motion_due", 0.0), MOTION_FRAME_MS / 1000
+            )
+            self._motion_due = due
+        else:
+            self._motion_due = 0.0
+            due = tick_started + TARGET_FRAME_MS / 1000
+        return max(MIN_FRAME_DELAY_MS, round((due - time.perf_counter()) * 1000))
 
     def _schedule_frame(self) -> None:
         if not self._running or not self._root or not self._canvas or not self._renderer:
@@ -1396,8 +1402,8 @@ class JarvisBarOverlay:
         self._frame_timer = None
         self._pointer_wake_pending = False
         self._input_dirty = False
-        is_settled_static = False
         tick_started = time.perf_counter()
+        is_settled_static = False
         try:
             now = tick_started
             t = now - self._t0
@@ -1418,24 +1424,15 @@ class JarvisBarOverlay:
             )
 
             # A static bar skips drawing. An active drop or connection always animates.
+            effective_mode, surface_mode = shortcut_feedback.frame(
+                self, effective_mode, self._do_hide
+            )
             drop_visual = self._current_drop_visual()
-            # The "connected" flourish is time-dependent like the drop
-            # feedback: it joins the tick key and vetoes the static skip.
             connect_look = self._timeline().look(self._mode, now)
-            # A stale level (the feed stopped without a zero) renders as
-            # silence, never as frozen dancing bars. getattr default:
-            # ``__new__``-built test/hot-reload instances skip __init__; a
-            # missing stamp reads as "never received".
             level = renderer.effective_ext_level(
                 self._ext_level,
                 now - getattr(self, "_last_level_rx_t", 0.0),
             )
-            # Silent-active skip (see the TARGET_FRAME_MS block above): with no
-            # level and no playback the equalizer is a flat, time-independent
-            # row, so a silent listen/speak bar settles exactly like the idle
-            # pill. The silence flag is part of the tick key so the first
-            # audible sample (or playback starting) resets the counter and
-            # renders immediately.
             silent = level <= 0.0 and not playing
             static_capable = effective_mode == "idle" or (
                 effective_mode in ("listen", "speak") and silent
@@ -1485,7 +1482,7 @@ class JarvisBarOverlay:
                     speaker_muted=getattr(self, "_speaker_muted", False),
                     hovered_action=hover_action,
                     call_ring=call_ring,
-                    surface_mode=self._mode,
+                    surface_mode=surface_mode,
                     prompt_mode=getattr(self, "_prompt_mode", False),
                     prompt_mode_paused=getattr(self, "_prompt_mode_paused", False),
                     drop_state=drop_visual,
@@ -1548,9 +1545,6 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001 — one bad frame must never freeze the bar
             log.exception("JarvisBar frame render failed — dropping one frame")
         finally:
-            # Heartbeat first: a dropped-but-rearmed frame is still a LIVING loop,
-            # so we stamp even on the failure path. The watchdog reads this to
-            # tell alive from silently-dead.
             self._last_frame_ns = time.monotonic_ns()
             next_delay_ms = self._next_frame_delay_ms(tick_started, is_settled_static)
             if self._running and self._root is not None:
@@ -1588,7 +1582,12 @@ class JarvisBarOverlay:
         finally:
             if self._running and self._root is not None:
                 try:
-                    self._root.after(WATCHDOG_INTERVAL_MS, self._schedule_frame_watchdog)
+                    wd_ms = (
+                        pacing.WATCHDOG_IDLE_MS
+                        if getattr(self, "_is_settled_idle", False)
+                        else WATCHDOG_INTERVAL_MS
+                    )
+                    self._root.after(wd_ms, self._schedule_frame_watchdog)
                 except Exception:  # noqa: BLE001
                     log.warning("JarvisBar frame watchdog re-arm skipped", exc_info=True)
 
@@ -1649,8 +1648,18 @@ class JarvisBarOverlay:
         return True
 
     def _loop_waker_run(self) -> None:
+        stop_ev = getattr(self, "_waker_stop", None)
         while self._running:
-            time.sleep(LOOP_WAKER_POLL_S)
+            wait_s = (
+                pacing.LOOP_WAKER_IDLE_S
+                if getattr(self, "_is_settled_idle", False)
+                else LOOP_WAKER_POLL_S
+            )
+            if stop_ev is not None:
+                if stop_ev.wait(wait_s):
+                    break
+            else:
+                time.sleep(wait_s)
             try:
                 self._kick_if_asleep()
             except Exception:  # noqa: BLE001 — the waker must outlive any one check
@@ -1703,7 +1712,12 @@ class JarvisBarOverlay:
         finally:
             if self._running and self._root is not None:
                 try:
-                    self._root.after(Z_ORDER_GUARD_INTERVAL_MS, self._schedule_z_order_guard)
+                    z_ms = (
+                        pacing.Z_ORDER_GUARD_IDLE_MS
+                        if getattr(self, "_is_settled_idle", False)
+                        else Z_ORDER_GUARD_INTERVAL_MS
+                    )
+                    self._root.after(z_ms, self._schedule_z_order_guard)
                 except Exception:  # noqa: BLE001
                     log.warning("JarvisBar Z-order guard re-arm skipped", exc_info=True)
 
@@ -1771,7 +1785,12 @@ class JarvisBarOverlay:
         finally:
             if self._running and self._root is not None:
                 try:
-                    self._root.after(CURSOR_MONITOR_POLL_MS, self._schedule_cursor_monitor_guard)
+                    cm_ms = (
+                        pacing.CURSOR_MONITOR_IDLE_MS
+                        if getattr(self, "_is_settled_idle", False)
+                        else CURSOR_MONITOR_POLL_MS
+                    )
+                    self._root.after(cm_ms, self._schedule_cursor_monitor_guard)
                 except Exception:  # noqa: BLE001
                     log.warning("JarvisBar cursor-monitor guard re-arm skipped", exc_info=True)
 
@@ -2030,7 +2049,7 @@ class JarvisBarOverlay:
             if action == "talk":
                 self._call_ring_started_t = time.perf_counter()
             if action == "compose":
-                callback = self._on_compose or self._on_show_window
+                callback = self._on_compose
                 if callback is not None:
                     callback()
                 return

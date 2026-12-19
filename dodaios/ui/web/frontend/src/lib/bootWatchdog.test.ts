@@ -27,10 +27,14 @@ function indexHtmlPath(): string {
 }
 
 const HTML = readFileSync(indexHtmlPath(), "utf8");
+const inlineScripts = Array.from(
+  new DOMParser().parseFromString(HTML, "text/html").querySelectorAll("script:not([src])"),
+  element => element.textContent ?? "",
+);
 
 test("an interface reload identifies itself without claiming the assistant restarted", () => {
-  const script = (HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? []).find((s) =>
-    s.includes('localStorage.getItem("jarvis.assistantName")'),
+  const script = inlineScripts.find((s) =>
+    s.includes('var updating = false;'),
   );
   expect(script).toBeDefined();
   document.body.innerHTML =
@@ -41,11 +45,11 @@ test("an interface reload identifies itself without claiming the assistant resta
     removeItem: (key: string) => void session.delete(key),
   };
   // eslint-disable-next-line no-new-func
-  new Function("localStorage", "sessionStorage", script!.slice(8, -9))(
+  new Function("localStorage", "sessionStorage", script!)(
     { getItem: () => "Nova" },
     sessionStub,
   );
-  expect(document.querySelector("#jarvis-boot-splash .name")?.textContent).toBe("Nova");
+  expect(document.querySelector("#jarvis-boot-splash .name")?.textContent).toBe("Dodaios");
   expect(document.querySelector("#jarvis-boot-splash .sub")?.textContent).toBe(
     "Updating interface…",
   );
@@ -53,8 +57,8 @@ test("an interface reload identifies itself without claiming the assistant resta
 });
 
 test("a native recovery query identifies a late reload and is cleared", () => {
-  const script = (HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? []).find((s) =>
-    s.includes('localStorage.getItem("jarvis.assistantName")'),
+  const script = inlineScripts.find((s) =>
+    s.includes('var updating = false;'),
   );
   expect(script).toBeDefined();
   document.body.innerHTML =
@@ -66,7 +70,7 @@ test("a native recovery query identifies a late reload and is cleared", () => {
     search: "?dev=1&jarvis_recovery=1",
   };
   // eslint-disable-next-line no-new-func
-  new Function("localStorage", "sessionStorage", "location", "history", script!.slice(8, -9))(
+  new Function("localStorage", "sessionStorage", "location", "history", script!)(
     { getItem: () => "Nova" },
     { getItem: () => null, removeItem: () => undefined },
     locationStub,
@@ -80,11 +84,11 @@ test("a native recovery query identifies a late reload and is cleared", () => {
 
 /** The one inline script that owns the reload guard. */
 function watchdogSource(): string {
-  const scripts = HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? [];
+  const scripts = inlineScripts;
   const found = scripts.find((s) => s.includes("jarvis:blank-reloaded"));
   if (!found)
     throw new Error("index.html no longer carries the blank-window watchdog");
-  return found.replace(/^<script>/, "").replace(/<\/script>$/, "");
+  return found;
 }
 
 interface Run {
@@ -154,12 +158,12 @@ describe("the blank-window watchdog in index.html", () => {
     document.body.innerHTML = "";
   });
 
-  test("an app that mounts is left alone — and releases the guard for later", () => {
+  test("an app that mounts is left alone — and releases the guard for later", async () => {
     setRoot(SPLASH);
     const run = runWatchdog();
     run.store.set("jarvis:blank-reloaded", "1");
     setRoot("<main>the deck</main>");
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(run.reloads()).toBe(0);
     // A rebuild later in the same session gets its own reload again.
     expect(run.store.has("jarvis:blank-reloaded")).toBe(false);
@@ -286,15 +290,15 @@ describe("the blank-window watchdog in index.html", () => {
     expect(run.reloads()).toBe(1);
   });
 
-  test("a later crash that has already spent its reload explains itself", () => {
+  test("a later crash that has already spent its reload explains itself", async () => {
     setRoot(SPLASH);
     const run = runWatchdog();
     setRoot("<main>the deck</main>");
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     run.store.set("jarvis:blank-reloaded", "1");
 
     setRoot("");
-    vi.advanceTimersByTime(3_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(run.reloads()).toBe(0);
     expect(document.getElementById("root")!.textContent).toContain(
       "The interface did not load.",

@@ -10,6 +10,8 @@ from typing import Any, Literal
 
 import tomlkit
 
+from dodaios.core.realtime_drift_pin import follow_realtime_choice
+
 Access = Literal["api_key", "subscription"]
 PROVIDER = "gemini-live"
 #: The voices the official client offers for a subscription call. It has no
@@ -142,5 +144,10 @@ def set_google_live_access(access: str, *, path: Path | None = None) -> None:
             doc["brain"]["realtime"] = tomlkit.table()
         doc["google"]["live_access"] = access
         doc["brain"]["realtime"]["provider"] = PROVIDER
+        if "model" in doc["brain"]["realtime"] and doc["brain"]["realtime"]["model"]:
+            doc["brain"]["realtime"]["model"] = ""
         cw._write_doc(target, doc, bom)
     cw.clear_config_cache()
+    # A saved GPT-Live profile pins brain.realtime in the drift-guard
+    # reference; move the pin too, or the guard reverts this choice.
+    follow_realtime_choice({"provider": PROVIDER, "model": ""})

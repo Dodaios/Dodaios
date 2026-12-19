@@ -10,6 +10,7 @@ model summary is scheduled for a pane its CLI has already named.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,152 @@ def test_codex_s_thread_name_is_the_title(tmp_path, monkeypatch) -> None:
 
     _write_jsonl(index, [{"id": "abc", "thread_name": "Paste bug — fixed"}])
     assert cli_title.title_for(term) == "Paste bug — fixed"
+
+
+def test_opencode_pane_takes_its_native_session_title_and_ignores_placeholder(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    data_dir = tmp_path / "opencode"
+    data_dir.mkdir(parents=True)
+    db = data_dir / "opencode.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT)")
+    con.execute(
+        "INSERT INTO session (id, title) VALUES (?, ?)",
+        ("ses_pane", "New session - 2026-12-09T15:46:22.738Z"),
+    )
+    con.commit()
+    con.close()
+
+    term = _pane(
+        agent="opencode",
+        display_name="OpenCode",
+        resume=ResumeHandle(kind="opencode_session", id="ses_pane", captured_at=0.0),
+    )
+    assert cli_title.title_for(term) == ""
+
+    con = sqlite3.connect(db)
+    con.execute(
+        "UPDATE session SET title = ? WHERE id = ?", ("Wire native CLI titles", "ses_pane")
+    )
+    con.commit()
+    con.close()
+    assert cli_title.title_for(term) == "Wire native CLI titles"
+
+
+def test_codex_falls_back_to_state_sqlite_name_and_ignores_raw_prompt_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    db = tmp_path / "state_5.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT)")
+    con.execute(
+        "INSERT INTO threads (id, name, title) VALUES (?, ?, ?)",
+        ("codex-named", "Fix SQLite Fallback", "please look at this very long raw user prompt"),
+    )
+    con.execute(
+        "INSERT INTO threads (id, name, title) VALUES (?, ?, ?)",
+        ("codex-exec-only", None, "raw prompt that must never become a native title"),
+    )
+    con.commit()
+    con.close()
+
+    assert cli_title.read_session_title_now("codex", "codex-named") == "Fix SQLite Fallback"
+    assert cli_title.read_session_title_now("codex", "codex-exec-only") == ""
+
+
+def test_grok_reads_generated_title_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setattr(cli_title.agent_sessions, "_grok_home", lambda home=None: tmp_path)
+    summary_dir = tmp_path / "sessions" / "proj-a" / "grok-sid-1"
+    summary_dir.mkdir(parents=True)
+    summary_file = summary_dir / "summary.json"
+    summary_file.write_text(json.dumps({"generated_title": "Grok Native Title"}), encoding="utf-8")
+
+    assert cli_title.read_session_title_now("grok-build", "grok-sid-1") == "Grok Native Title"
+
+    summary_file.write_text(
+        json.dumps(
+            {"session_summary": "Grok Summary Title", "generated_title": "Grok Native Title"}
+        ),
+        encoding="utf-8",
+    )
+    assert cli_title.read_session_title_now("grok-build", "grok-sid-1") == "Grok Summary Title"
+
+
+def test_devin_reads_sessions_db_title_and_filters_placeholders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    db_dir = tmp_path / "devin" / "cli"
+    db_dir.mkdir(parents=True)
+    db = db_dir / "sessions.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT)")
+    con.execute("INSERT INTO sessions (id, title) VALUES (?, ?)", ("dev-1", "Refactor Auth Guard"))
+    con.execute("INSERT INTO sessions (id, title) VALUES (?, ?)", ("dev-2", "New Session"))
+    con.execute(
+        "INSERT INTO sessions (id, title) VALUES (?, ?)",
+        ("dev-3", "<jarvis_turn_settings>\nReasoning effort: high"),
+    )
+    con.commit()
+    con.close()
+
+    assert cli_title.read_session_title_now("devin", "dev-1") == "Refactor Auth Guard"
+    assert cli_title.read_session_title_now("devin", "dev-2") == ""
+    assert cli_title.read_session_title_now("devin", "dev-3") == ""
+
+
+def test_kimi_ignores_raw_prompt_slice_and_keeps_custom_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setattr(cli_title.agent_sessions, "_kimi_root", lambda home=None: tmp_path)
+    auto_dir = tmp_path / "sessions" / "proj-a" / "kimi-auto"
+    auto_dir.mkdir(parents=True)
+    (auto_dir / "state.json").write_text(
+        json.dumps({"title": "please check my build error", "isCustomTitle": False}),
+        encoding="utf-8",
+    )
+    custom_dir = tmp_path / "sessions" / "proj-a" / "kimi-custom"
+    custom_dir.mkdir(parents=True)
+    (custom_dir / "state.json").write_text(
+        json.dumps({"title": "Renamed Kimi Topic", "isCustomTitle": True}),
+        encoding="utf-8",
+    )
+    harness_dir = tmp_path / "sessions" / "proj-a" / "kimi-harness"
+    harness_dir.mkdir(parents=True)
+    (harness_dir / "state.json").write_text(
+        json.dumps({"title": "<jarvis_turn_settings> prompt"}),
+        encoding="utf-8",
+    )
+
+    assert cli_title.read_session_title_now("kimi", "kimi-auto") == ""
+    assert cli_title.read_session_title_now("kimi", "kimi-custom") == "Renamed Kimi Topic"
+    assert cli_title.read_session_title_now("kimi", "kimi-harness") == ""
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("  Fix   sidebar   title \n", "Fix sidebar title"),
+        ("New Session", ""),
+        ("New Agent", ""),
+        ("New session - 2026-12-09T15:46:22.738Z", ""),
+        ("<jarvis_turn_settings> foo", ""),
+        ("", ""),
+    ],
+)
+def test_clean_native_title_drops_placeholders_and_harness_tags(raw: str, expected: str) -> None:
+    assert cli_title.clean_native_title(raw) == expected
 
 
 # ------------------------------------------------------------ recap engine

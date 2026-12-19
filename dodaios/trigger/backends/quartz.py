@@ -281,11 +281,11 @@ class QuartzHotkeyBackend:
         """Gate the named push-to-talk combos behind :class:`SoloHold`.
 
         ``cancels`` maps a registered combo string to its ``SoloHoldHooks`` (or
-        to a bare callback that cancels its recording when another key joins
-        after the press fired). Call it
-        after ``register`` and before ``start``: the tap asks for primary
-        clicks only when a gated combo exists (a Command-click is a shortcut
-        too). Never raises.
+        to a bare callback). Call it after ``register`` and before ``start``:
+        the tap asks for primary clicks only when a gated combo exists so a
+        Command-click inside the solo-hold window is treated as a shortcut
+        (once the hold is confirmed active, clicks and other keys leave the
+        dictation running until release). Never raises.
         """
         for combo in self._combos:
             combo["solo"] = (
@@ -298,7 +298,7 @@ class QuartzHotkeyBackend:
         return any(combo.get("solo") is not None for combo in self._combos)
 
     def _spoil_solo(self) -> None:
-        """A key-down or a click while a gated chord is down: it is a shortcut."""
+        """Notify gated chords of foreign input (only spoils a pending hold)."""
         for combo in self._combos:
             solo = combo.get("solo")
             if solo is not None and combo["down"]:

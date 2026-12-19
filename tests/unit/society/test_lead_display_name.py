@@ -1,4 +1,4 @@
-"""The lead is shown, spoken and sent under the name the user gave the assistant.
+"""The lead uses the same public name regardless of the wake word.
 
 The roster row keeps its seeded name (id, session and workspace derive from
 it); ``dodaios.society.display_name`` is the one read-time override. These tests
@@ -108,12 +108,12 @@ async def _stored_rows(rt: SocietyRuntime) -> bytes:
     return repr([tuple(row) for row in rows]).encode()
 
 
-async def test_only_the_lead_wears_the_wake_word_name(world):
+async def test_only_the_lead_has_the_fixed_display_name(world):
     rt, _, cfg = world
     lead, scout = await rt.roster.get("jarvis"), await rt.roster.get("scout")
     assert lead.name == STORED
-    assert display_name(lead, cfg) == display_name(lead) == rt.display_name(lead) == "Athena"
-    assert display_row(lead, cfg) == {**lead.to_dict(), "name": "Athena"}
+    assert display_name(lead, cfg) == display_name(lead) == rt.display_name(lead) == "Dodaios"
+    assert display_row(lead, cfg) == {**lead.to_dict(), "name": "Dodaios"}
     # A teammate keeps its stored name, even when the wake word says the same.
     assert display_row(scout, cfg) == scout.to_dict()
     cfg.trigger.wake_word.phrase = "Hey Scout"
@@ -143,12 +143,13 @@ def test_the_neutral_name_is_the_frontend_default():
     )
 
 
-async def test_a_changed_wake_word_shows_on_the_next_read_without_a_write(world):
+async def test_a_changed_wake_word_preserves_the_lead_name_without_a_write(world):
     rt, svc, cfg = world
     before = await _stored_rows(rt)
     scout = await rt.roster.get("scout")
     deliver = make_deliver_hook(lambda: svc, lambda: cfg)
-    for phrase, shown in (("Hey Athena", "Athena"), ("george", "George"), ("", "Assistant")):
+    for phrase in ("Hey Athena", "george", ""):
+        shown = "Dodaios"
         cfg.trigger.wake_word.phrase = phrase
         roster = await rt.roster.list()
         assert f"- {shown} — Lead (lead)" in build_briefing(scout, [], roster, config=cfg)
@@ -171,16 +172,16 @@ async def test_the_seat_prompt_never_names_the_stored_lead(world):
     rt, _, cfg = world
     scout = await rt.roster.get("scout")
     briefing = await society_system_extra(cfg, None, SimpleNamespace(session_id="society:scout"))
-    assert "## Teammates\n- Athena — Lead (lead)" in briefing
-    assert "ask Athena or an orchestrator" in briefing
+    assert "## Teammates\n- Dodaios — Lead (lead)" in briefing
+    assert "ask Dodaios or an orchestrator" in briefing
     assert STORED not in briefing
     # The lead's own seat (a meeting turn) reads its displayed name too.
     lead = await rt.roster.get("jarvis")
     own = build_briefing(lead, [], await rt.roster.list(), config=cfg)
-    assert own.startswith("## You are Athena — Lead") and STORED not in own
+    assert own.startswith("## You are Dodaios — Lead") and STORED not in own
     for prompt in (_agent_frame(scout, "Find it.", cfg), _routine_prompt(scout, "Check mail.")):
         assert STORED not in prompt
-    assert "led by Athena." in _agent_frame(scout, "Find it.", cfg)
+    assert "led by Dodaios." in _agent_frame(scout, "Find it.", cfg)
 
 
 def test_the_lead_card_defaults_to_the_neutral_name():
@@ -206,13 +207,13 @@ async def test_a_message_from_the_lead_is_framed_and_recorded_under_its_shown_na
     await make_deliver_hook(lambda: svc, lambda: cfg)(scout, env)
     session_id, prompt = svc.sent[0]
     assert session_id == "society:scout"
-    assert prompt.startswith("[say from Athena]\nHello\n")
+    assert prompt.startswith("[say from Dodaios]\nHello\n")
     # The id the reply is routed by is untouched.
     assert f"Message id: {env.event_id}; sender id: jarvis" in prompt
     receipt = next(
         e["payload"] for e in svc.store.list_events(session_id) if e["kind"] == "agent_message"
     )
-    assert receipt["sender_name"] == "Athena" and receipt["sender_id"] == "jarvis"
+    assert receipt["sender_name"] == "Dodaios" and receipt["sender_id"] == "jarvis"
 
 
 def test_an_assignment_keeps_the_sender_id_and_adds_the_shown_name():
@@ -234,76 +235,76 @@ def test_an_assignment_keeps_the_sender_id_and_adds_the_shown_name():
 
 async def test_the_lead_resolves_by_its_stored_and_by_its_shown_name(world):
     rt, _, _ = world
-    for ref in ("Athena", "athena", " ATHENA ", STORED, "jarvis"):
+    for ref in ("Dodaios", "dodaios", " DODAIOS ", STORED, "jarvis"):
         found = await lookup_agent(rt, ref)
         assert found.agent is not None and found.agent.agent_id == "jarvis", ref
         assert (await resolve_shown(rt, ref)).agent_id == "jarvis"
         assert (await resolve_agent(rt, ref)).agent_id == "jarvis"
-    assert (await lookup_agent(rt, "Athena")).match_info() is None  # exact, nothing to explain
+    assert (await lookup_agent(rt, "Dodaios")).match_info() is None  # exact, nothing to explain
     assert (await lookup_agent(rt, "Scout")).agent.agent_id == "scout"
     assert await resolve_shown(rt, "Nobody") is None
     with pytest.raises(EcosystemUnavailable) as unknown:
         await resolve_agent(rt, "Nobody")
-    assert "Athena, Scout" in str(unknown.value) and STORED not in str(unknown.value)
+    assert "Dodaios, Scout" in str(unknown.value) and STORED not in str(unknown.value)
 
 
 async def test_a_teammate_reaches_the_lead_by_the_name_it_reads(world):
     rt, _, _ = world
     tool = MessageAgentTool(rt, "scout")
-    result = await tool.execute({"target": "Athena", "text": "The report is ready."}, CTX)
+    result = await tool.execute({"target": "Dodaios", "text": "The report is ready."}, CTX)
     assert result.success, result.error
-    assert result.output["target"] == "Athena"
+    assert result.output["target"] == "Dodaios"
     sent = await rt.store.get_event(result.output["message_id"])
     assert sent.from_agent == "scout" and sent.to_agent == "jarvis"
     # A near miss is matched against the shown name as well.
-    close = await lookup_agent(rt, "Atena", include_lead=True)
+    close = await lookup_agent(rt, "Dodios", include_lead=True)
     assert close.agent is not None and close.agent.agent_id == "jarvis"
-    assert close.match_info()["matched"] == "Athena"
+    assert close.match_info()["matched"] == "Dodaios"
     missed = await tool.execute({"target": "Nobody", "text": "Hello?"}, CTX)
-    assert missed.output["available"] == ["Athena", "Scout"]
+    assert missed.output["available"] == ["Dodaios", "Scout"]
 
 
-async def test_a_teammate_named_like_the_wake_word_keeps_its_name(world):
+async def test_a_teammate_named_like_the_lead_keeps_its_name(world):
     """The collision rule: a stored name of a live agent wins over the shown lead name."""
     rt, _, cfg = world
-    twin, _ = await rt.roster.create(name="Athena", title="Archivist")
+    twin, _ = await rt.roster.create(name="Dodaios", title="Archivist")
     lead = await rt.roster.get("jarvis")
-    assert twin.agent_id == "athena"
-    assert display_name(twin, cfg) == display_name(lead, cfg) == "Athena"
-    for ref in ("Athena", "athena"):
-        assert (await lookup_agent(rt, ref)).agent.agent_id == "athena"
-        assert (await resolve_shown(rt, ref)).agent_id == "athena"
+    assert twin.agent_id == "dodaios"
+    assert display_name(twin, cfg) == display_name(lead, cfg) == "Dodaios"
+    for ref in ("Dodaios", "dodaios"):
+        assert (await lookup_agent(rt, ref)).agent.agent_id == "dodaios"
+        assert (await resolve_shown(rt, ref)).agent_id == "dodaios"
     # The lead stays reachable by what the roster stores for it.
     for ref in (STORED, "jarvis"):
         assert (await lookup_agent(rt, ref)).agent.agent_id == "jarvis"
     # A near miss is not ambiguous either: the shown lead name is no candidate here.
     agents = await rt.roster.list()
-    close = lookup_in(agents, "Atena", aliases={}, include_lead=True)
-    assert close.decision == "act" and close.agent.agent_id == "athena"
+    close = lookup_in(agents, "Dodios", aliases={}, include_lead=True)
+    assert close.decision == "act" and close.agent.agent_id == "dodaios"
     # Once the teammate is gone, the name means the lead again.
-    await rt.roster.archive("athena")
-    assert (await lookup_agent(rt, "Athena")).agent.agent_id == "jarvis"
-    assert (await resolve_shown(rt, "Athena")).agent_id == "jarvis"
+    await rt.roster.archive("dodaios")
+    assert (await lookup_agent(rt, "Dodaios")).agent.agent_id == "jarvis"
+    assert (await resolve_shown(rt, "Dodaios")).agent_id == "jarvis"
 
 
 def test_a_name_matches_the_lead_only_as_a_whole(tmp_path: Path):
     cfg = _config(tmp_path, "Hey Mary Ann")
-    assert lead_display_name(cfg) == "Mary Ann"
-    for ref in ("Mary Ann", "mary-ann", "MARY  ANN"):
+    assert lead_display_name(cfg) == "Dodaios"
+    for ref in ("Dodaios", "dodaios", " DODAIOS "):
         assert names_the_lead(ref, cfg), ref
-    for ref in ("", "Mary", "Ann", "Maryann2", STORED):
+    for ref in ("", "Mary Ann", "Dod", "Dodaios2", STORED):
         assert not names_the_lead(ref, cfg), ref
 
 
 async def test_the_mcp_surface_lists_the_lead_under_its_shown_name(world):
     rt, _, _ = world
     lead, scout = await rt.roster.get("jarvis"), await rt.roster.get("scout")
-    assert mcp_tools._agent_row(rt, lead)["name"] == "Athena"  # noqa: SLF001
+    assert mcp_tools._agent_row(rt, lead)["name"] == "Dodaios"  # noqa: SLF001
     assert mcp_tools._agent_row(rt, scout) == scout.to_dict()  # noqa: SLF001
 
 
 def test_the_rest_surface_shows_the_lead_under_its_shown_name(tmp_path: Path):
-    cfg = _config(tmp_path, "Hey Athena")
+    cfg = _config(tmp_path, "Hey Dodaios")
     svc = Chat(AgentChatStore(tmp_path / "agent_chat.db"))
     runtime = SocietyRuntime(
         tmp_path, seed_starter_team=False, cfg=lambda: cfg, chat_service=lambda: svc
@@ -318,11 +319,11 @@ def test_the_rest_surface_shows_the_lead_under_its_shown_name(tmp_path: Path):
             agents = c.get("/api/society/agents").json()["agents"]
             return next(a for a in agents if a["tier"] == "lead")
 
-        assert lead()["name"] == "Athena" and lead()["agent_id"] == "jarvis"
-        assert c.get("/api/society/agents/jarvis").json()["agent"]["name"] == "Athena"
+        assert lead()["name"] == "Dodaios" and lead()["agent_id"] == "jarvis"
+        assert c.get("/api/society/agents/jarvis").json()["agent"]["name"] == "Dodaios"
         # Creating under the stored name adopts the lead; the answer is still its shown name.
         adopted = c.post("/api/society/agents", json={"name": STORED}).json()
-        assert adopted["created"] is False and adopted["agent"]["name"] == "Athena"
+        assert adopted["created"] is False and adopted["agent"]["name"] == "Dodaios"
 
         scout = c.post("/api/society/agents", json={"name": "Scout"}).json()["agent"]
         assert scout["name"] == "Scout"
@@ -332,7 +333,7 @@ def test_the_rest_surface_shows_the_lead_under_its_shown_name(tmp_path: Path):
         )
         chats = c.get("/api/society/agents/scout/conversations").json()["conversations"]
         assert [(row["counterpart_id"], row["counterpart_name"]) for row in chats] == [
-            ("jarvis", "Athena")
+            ("jarvis", "Dodaios")
         ]
         assert c.get("/api/society/agents/jarvis/conversations").json()["conversations"][0][
             "counterpart_name"

@@ -2,6 +2,7 @@ name: Native cryptography wheels
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened]
     paths:
       - .github/workflows/native-crypto-wheels.yml
       - packaging/native-crypto.json

@@ -29,23 +29,30 @@ from dodaios.appshot import region
 
 log = logging.getLogger(__name__)
 _START_TIMEOUT_S = 5.0
+#: Idle timeout before a warm picker sidecar exits to reclaim ~84 MB RAM.
+_IDLE_DISPOSE_S = 300.0
 #: Opening on the press needs the overlay hidden from captures meanwhile.
 FAST_OPEN = sys.platform == "win32"
 
 
 class PickerHost:
-    def __init__(self) -> None:
+    def __init__(self, *, idle_dispose_s: float = _IDLE_DISPOSE_S) -> None:
         self._lock = asyncio.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._active: asyncio.Task | None = None
+        self._layout: asyncio.Task[None] | None = None
         #: Guards the picker's stdin and the fast-open state across threads.
         self._io = threading.RLock()
         self._picking = False
-        #: Wall clock of a press that already opened the picker, not yet picked.
+        #: Monotonic time of a press that already opened the picker, not yet picked.
         self._opened_at: float | None = None
         self._shielded = False
         self._language = "en"
         self._keep_area = False
+        self._keep_ready = False
+        self._idle_dispose_s = max(0.0, float(idle_dispose_s))
+        self._idle_timer: asyncio.TimerHandle | None = None
+        self._idle_task: asyncio.Task[None] | None = None
 
     def configure(self, language: str, keep_area: bool) -> None:
         """What the next press opens with, before the config is read again."""
@@ -61,6 +68,7 @@ class PickerHost:
         """
         if not FAST_OPEN:
             return False
+        pressed = time.perf_counter()
         with self._io:
             proc = self._proc
             if self._picking or self._opened_at is not None:
@@ -80,19 +88,18 @@ class PickerHost:
             except (OSError, ValueError, region.RegionUnavailable):
                 log.debug("appshot: fast open skipped; the take opens the picker", exc_info=True)
                 return False
-            self._opened_at = time.time()
+            self._opened_at = pressed
             self._shielded = True
             return True
 
-    async def discard_opened(self) -> None:
-        """Close a picker a press opened when no selection followed (a refusal)."""
-        with self._io:
-            if self._opened_at is None or self._picking:
-                return
-            self._opened_at = None
-            self._shielded = False
-        log.info("appshot: closing the picker the press opened; nothing was selected")
+    async def discard_opened(self, *, before: float | None = None) -> None:
+        """Close a refused press without tearing down a newer shortcut."""
+        if self._opened_at is None or self._picking:
+            return
         async with self._lock:
+            if self._opened_at is None or (before is not None and self._opened_at > before):
+                return
+            log.info("appshot: closing the picker the press opened; nothing was selected")
             # Its "ready" and the cancel's answer are still in the pipe: a fresh
             # process is the only way the next pick cannot read them.
             await self._dispose()
@@ -101,10 +108,12 @@ class PickerHost:
             except Exception:  # noqa: BLE001 - the next press retries
                 log.debug("appshot: picker re-warm failed", exc_info=True)
 
-    async def prewarm(self) -> None:
-        if not region.picker_capability()[0]:
+    async def prewarm(self, *, keep_ready: bool = False) -> None:
+        """Only an armed area shortcut needs standby across long idle periods."""
+        if not (await asyncio.to_thread(region.picker_capability))[0]:
             return
         async with self._lock:
+            self._keep_ready = keep_ready
             await self._ensure()
 
     @staticmethod
@@ -127,8 +136,91 @@ class PickerHost:
         with self._io:
             self._send(proc, payload)
 
+    def prepare_layout(self) -> None:
+        """After permission checks, overlap window snapping with the parent's freeze."""
+        if FAST_OPEN and self._opened_at is not None and self._proc is not None:
+            self._start_layout(self._proc, probe=True)
+
+    def _start_layout(self, proc: subprocess.Popen[str], *, probe: bool = False) -> None:
+        if self._layout is None:
+            self._layout = asyncio.create_task(
+                self._send_layout(proc, probe), name="appshot-snap-layout"
+            )
+
+    def _send_if_active(
+        self, proc: subprocess.Popen[str], owner: asyncio.Task | None, command: dict
+    ) -> None:
+        # A late layout or Escape must not affect a subsequent pick, even
+        # though the process and its pipes are the same.
+        with self._io:
+            if owner is not None and self._layout is owner and self._proc is proc:
+                self._send(proc, command)
+
+    async def _send_layout(self, proc: subprocess.Popen[str], probe: bool) -> None:
+        try:
+            # Only the early Windows path precedes the normal region grant.
+            if probe and not await asyncio.to_thread(region.preview_capture_allowed):
+                return
+            layout = await asyncio.to_thread(region.snap_layout, skip_pid=proc.pid)
+            command = {"cmd": wire.CMD_LAYOUT, **layout}
+            await asyncio.to_thread(self._send_if_active, proc, asyncio.current_task(), command)
+        except Exception:
+            log.debug("appshot: snap layout unavailable", exc_info=True)
+
+    async def _stop_layout(self) -> None:
+        task, self._layout = self._layout, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    def _cancel_idle_dispose(self) -> None:
+        timer, self._idle_timer = self._idle_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _arm_idle_dispose(self) -> None:
+        self._cancel_idle_dispose()
+        if self._keep_ready or self._idle_dispose_s <= 0 or self._proc is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("appshot: no running loop for picker idle timer")
+            return
+        self._idle_timer = loop.call_later(self._idle_dispose_s, self._trigger_idle_dispose)
+
+    def _trigger_idle_dispose(self) -> None:
+        self._idle_timer = None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("appshot: loop closed before picker idle disposal")
+            return
+        if self._idle_task is not None and not self._idle_task.done():
+            return
+        self._idle_task = loop.create_task(self._dispose_if_idle(), name="appshot-picker-idle")
+
+    async def _dispose_if_idle(self) -> None:
+        async with self._lock:
+            with self._io:
+                if self._keep_ready or self._picking or self._opened_at is not None:
+                    return
+            if self._proc is None or self._proc.poll() is not None:
+                return
+            log.info(
+                "appshot: releasing idle picker sidecar after %.0f s",
+                self._idle_dispose_s,
+            )
+            await self._dispose()
+
     async def _dispose(self) -> None:
-        proc, self._proc = self._proc, None
+        self._cancel_idle_dispose()
+        with self._io:
+            proc, self._proc = self._proc, None
+            self._opened_at = None
+            self._shielded = False
+        await self._stop_layout()
         if proc is None:
             return
         try:
@@ -139,6 +231,7 @@ class PickerHost:
 
     async def _ensure(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
+            self._arm_idle_dispose()
             return self._proc
         await self._dispose()
         spawn = asyncio.create_task(asyncio.to_thread(region._spawn, resident=True))
@@ -155,6 +248,7 @@ class PickerHost:
             if not ready:
                 code = self._proc.poll()
                 raise region.RegionUnavailable(region._exit_message(code or 1))
+            self._arm_idle_dispose()
             return self._proc
         except BaseException:
             await self._dispose()
@@ -173,12 +267,14 @@ class PickerHost:
                 opened_at, self._opened_at = self._opened_at, None
                 opened_proc = self._proc if opened_at is not None else None
             try:
+                self._cancel_idle_dispose()
                 return await self._pick(timeout_s, language, keep_area, opened_at, opened_proc)
             finally:
                 with self._io:
                     self._picking = False
                     self._shielded = False
                 self._active = None
+                self._arm_idle_dispose()
 
     async def _pick(
         self,
@@ -188,41 +284,37 @@ class PickerHost:
         opened_at: float | None = None,
         opened_proc: subprocess.Popen[str] | None = None,
     ) -> tuple[Any, int | None, bool]:
-        started = time.time()
+        started = time.perf_counter()
         proc = await self._ensure()
         # The press opened this very process; a replaced one never saw it.
         preopened = opened_at is not None and opened_proc is proc
-        if preopened and self._shielded:
-            # The caller froze the screens before picking: captures may see it.
-            with self._io:
-                self._shielded = False
-            await asyncio.to_thread(self._write, proc, {"cmd": wire.CMD_UNSHIELD})
-        try:
-            # Up already, the overlay must not become a snap target itself.
-            read = functools.partial(region.snap_layout, skip_pid=proc.pid)
-            layout = await asyncio.to_thread(read if preopened else region.snap_layout)
-        except Exception:
-            log.debug("appshot: snap layout unavailable", exc_info=True)
-            layout = {}
         escape = None
         reader = None
         payload = None
         timed_out = False
         try:
-            if preopened:
-                await asyncio.to_thread(self._write, proc, {"cmd": wire.CMD_LAYOUT, **layout})
-            else:
+            if preopened and self._shielded:
+                # The caller froze the screens before picking: captures may see it.
+                self._shielded = False
+                await asyncio.to_thread(self._write, proc, {"cmd": wire.CMD_UNSHIELD})
+            elif not preopened:
                 start = {"cmd": wire.CMD_START, "language": language, "keep_area": keep_area}
-                await asyncio.to_thread(self._write, proc, {**start, **layout})
+                await asyncio.to_thread(self._write, proc, start)
             loop = asyncio.get_running_loop()
-            escape = loop.create_task(region._escape_cancels(proc), name="appshot-region-esc")
+            # Dragging and cancelling work even while a desktop is slow to
+            # enumerate its windows. Snapping becomes available when they arrive.
+            self._start_layout(proc)
+            cancel = functools.partial(
+                self._send_if_active, proc, self._layout, {"cmd": wire.CMD_CANCEL}
+            )
+            escape = loop.create_task(region._escape_cancels(cancel), name="appshot-region-esc")
 
             def marking() -> None:
                 loop.call_soon_threadsafe(escape.cancel)
 
             def ready(event: dict[str, Any]) -> None:
-                at = event.get("at")
-                shown = float(at) if isinstance(at, (int, float)) else time.time()
+                at = event.get("shown")
+                shown = float(at) if isinstance(at, (int, float)) else time.perf_counter()
                 since = opened_at if preopened and opened_at is not None else started
                 log.info(
                     "appshot: picker visible %.1f ms after the %s",
@@ -244,6 +336,7 @@ class PickerHost:
                 log.info("appshot: selection timed out; closing the picker")
                 timed_out = True
         finally:
+            await self._stop_layout()
             if escape is not None:
                 escape.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -255,6 +348,13 @@ class PickerHost:
         return payload, proc.poll(), timed_out
 
     async def close(self) -> None:
+        self._keep_ready = False
+        self._cancel_idle_dispose()
+        idle_task, self._idle_task = self._idle_task, None
+        if idle_task is not None and not idle_task.done():
+            idle_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await idle_task
         active = self._active
         if active is not None and active is not asyncio.current_task():
             active.cancel()

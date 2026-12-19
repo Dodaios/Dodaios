@@ -89,4 +89,32 @@ describe("voiceApi", () => {
     expect((failure as Error).message).toBe("Voice is not running on this computer.");
     expect((failure as { status?: number }).status).toBe(503);
   });
+
+  it("sends inline chat binding with POST /api/voice/call when provided", async () => {
+    const fetchMock = answer({ armed: true, reason: "ok" });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await requestVoiceCall({ sessionId: "chat-1", voiceSessionId: "voice-1" });
+    expect(result).toEqual({ armed: true, reason: "ok" });
+    const [url, init] = (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toBe("/api/voice/call");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      bind: true,
+      session_id: "chat-1",
+      voice_session_id: "voice-1",
+    });
+  });
+
+  it("sends an empty POST /api/voice/call when no binding is requested", async () => {
+    const fetchMock = answer({ armed: true, reason: "ok" });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await requestVoiceCall();
+    const [url, init] = (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toBe("/api/voice/call");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBeUndefined();
+  });
 });
+

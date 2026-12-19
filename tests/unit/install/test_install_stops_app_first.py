@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from dodaios.ui.relauncher import pid_alive
+from dodaios.desktop_shell.relauncher import pid_alive
 
 REPO = Path(__file__).resolve().parents[3]
 INSTALL_SH = REPO / "install" / "install.sh"

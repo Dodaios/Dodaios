@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dodaios.ui import relauncher
+from dodaios.desktop_shell import relauncher
 
 
 def _write_pending(root: Path) -> tuple[str, str]:
