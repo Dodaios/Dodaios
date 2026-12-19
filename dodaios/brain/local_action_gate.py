@@ -612,6 +612,65 @@ def _match_browser_url_fast_path(normalized: str) -> LocalActionPlan | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Workspace status fast path (Lote 13.3a): "git status" / "which workspaces
+# are open" answer from the registry + one read-only git call — zero LLM.
+# STT-friendly: optional leading filler, "git's", split stems ("stat us").
+# ---------------------------------------------------------------------------
+
+_FILLER = r"(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|bitte\s+|por\s+favor\s+|porfa\s+)?"
+
+_GIT_STATUS_RE = re.compile(
+    _FILLER
+    + r"(?:(?:what(?:'s|\s+is|\s+s)?|how\s+is|wie\s+ist|was\s+ist|qual\s+(?:e|é)\s+o|"
+    r"como\s+(?:esta|está|e))\s+)?"
+    + r"(?:(?:the|der|die|das|el|la|o|a)\s+)?"
+    + r"(?:git(?:'s)?|repo(?:sitory)?|reposit[oó]rio)\s+"
+    + r"(?:status|stat\s+us|stats|stands?|estado)\b\s*[?.!]*$",
+    re.I,
+)
+_REPO_STATE_RE = re.compile(
+    _FILLER
+    + r"(?:estado|status|stand)\s+(?:del|do|de|vom|van|des)\s+"
+    + r"(?:repos?(?:itorio)?|repository|git)\b\s*[?.!]*$",
+    re.I,
+)
+_WORKSPACES_LIST_RE = re.compile(
+    _FILLER
+    + r"(?:which|what|list|show|tell\s+me|welche|was\s+fuer|was\s+für|zeig\w*|"
+    + r"mostra\w*|lista\w*|quais|que|cu[aá]les)\b"
+    + r"[^?!.]*\bwork\s*spaces\b"
+    # "show workspace settings/folder" is a different request — not a listing.
+    + r"(?!\s+(?:settings|einstellungen|config|folder|ordner|datei))"
+    + r"[^?!.]*\s*[?.!]*$",
+    re.I,
+)
+
+
+def _match_quick_direct_fast_path(normalized: str) -> LocalActionPlan | None:
+    """The cheap one-call plans tried before any GUI/vision routing."""
+    return _match_browser_url_fast_path(normalized) or _match_workspace_status_fast_path(
+        normalized
+    )
+
+
+def _match_workspace_status_fast_path(normalized: str) -> LocalActionPlan | None:
+    """Deterministic git-status / workspace-list plan, or None to fall through."""
+    if _GIT_STATUS_RE.match(normalized) or _REPO_STATE_RE.match(normalized):
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(LocalToolCall(name="workspace_status", args={"section": "git"}),),
+        )
+    if _WORKSPACES_LIST_RE.match(normalized):
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(
+                LocalToolCall(name="workspace_status", args={"section": "workspaces"}),
+            ),
+        )
+    return None
+
+
 def is_open_app_intent(text: str) -> bool:
     """True for a request to OPEN / LAUNCH an application or window on the
     desktop — in any conjugation or phrasing — that a sandboxed sub-agent worker
@@ -1017,12 +1076,13 @@ def match_local_action(
     if direct is not None:
         return direct
 
-    # Browser+URL goals are a single argv launch — checked BEFORE the
-    # visual-target / desktop-control branches, which would otherwise send
-    # them into the multi-minute vision loop (2026-06-10 latency collapse).
-    browser_url = _match_browser_url_fast_path(normalized)
-    if browser_url is not None:
-        return browser_url
+    # Single-call read-only goals (browser+URL launch, git/workspace status)
+    # are checked BEFORE the visual-target / desktop-control branches, which
+    # would otherwise send them into the multi-minute vision loop
+    # (2026-06-10 latency collapse; Lote 13.3a for the status questions).
+    quick_direct = _match_quick_direct_fast_path(normalized)
+    if quick_direct is not None:
+        return quick_direct
 
     if _matches_visual_target(normalized):
         return LocalActionPlan(

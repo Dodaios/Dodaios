@@ -665,7 +665,7 @@ def test_unsupported_response_lang_en_in_plan() -> None:
     [
         ("pt", "Ainda não consigo fazer isso."),  # i18n-allow: PT TTS
         ("es", "Eso todavía no lo sé hacer."),  # i18n-allow: Spanish TTS
-        ("fr", "I can't do that yet."),
+        ("ja", "I can't do that yet."),
     ],
 )
 def test_unsupported_response_speaks_the_turn_language(lang: str, opening: str) -> None:
@@ -1281,3 +1281,72 @@ def test_english_open_with_punctuation_launches_directly(utterance: str, app: st
 )
 def test_english_negated_open_launches_nothing(utterance: str) -> None:
     assert match_local_action(utterance, "en", _registry=None) is None
+
+
+# ---------------------------------------------------------------------------
+# Workspace status fast path (Lote 13.3a): git status / workspace listing are
+# read-only questions answered deterministically — no LLM, no vision loop.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "git status",
+        "what's the git status",
+        "git's status",
+        "git stat us",
+        "repo status",
+        "repository status",
+        "wie ist der git status",
+        "was ist der git Stand",
+        "estado del repositorio",
+        "status del repo",
+        "status do git",
+        "por favor git status",
+    ],
+)
+def test_git_status_fast_path(utterance: str) -> None:
+    plan = match_local_action(utterance, _registry=None)
+    assert plan is not None, utterance
+    assert plan.mode is LocalActionMode.DIRECT
+    assert plan.tool_calls == (
+        LocalToolCall(name="workspace_status", args={"section": "git"}),
+    )
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "which workspaces are open",
+        "list all workspaces",
+        "show me the workspaces",
+        "tell me which workspaces are open",
+        "welche workspaces sind offen",
+        "quais workspaces estão abertos",
+        "cuáles workspaces hay",
+    ],
+)
+def test_workspaces_list_fast_path(utterance: str) -> None:
+    plan = match_local_action(utterance, _registry=None)
+    assert plan is not None, utterance
+    assert plan.mode is LocalActionMode.DIRECT
+    assert plan.tool_calls == (
+        LocalToolCall(name="workspace_status", args={"section": "workspaces"}),
+    )
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "show workspace settings",
+        "open the workspaces folder",
+        "git commit",
+        "git push origin main",
+        "workspace status report please write it down",
+    ],
+)
+def test_workspace_status_does_not_overmatch(utterance: str) -> None:
+    plan = match_local_action(utterance, _registry=None)
+    names = [c.name for c in plan.tool_calls] if plan else []
+    assert "workspace_status" not in names, utterance

@@ -140,6 +140,11 @@ def test_force_spawn_heuristic_triggers_when_tool_present() -> None:
     # spawn phrases). This test targets the lazy-resolver fix — that the tool is
     # present so the heuristic CAN trigger — so it forces permissive mode.
     brain._config.brain.routing.force_spawn_mode = "permissive"
+    # ``build_default_brain`` loads the REAL user config: on a machine whose
+    # brain.primary is neither claude-api nor gemini and has no worker
+    # provider, ``_heavy_worker_provider_viable`` is False and every spawn
+    # assertion below fails for an environmental reason, not a code one.
+    brain._config.brain.primary = "claude-api"
     assert brain._should_force_spawn("baue mir eine landing page") is True
     assert brain._should_force_spawn("erstelle einen neuen branch") is True
     assert brain._should_force_spawn("implementiere den login flow") is True

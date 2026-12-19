@@ -618,13 +618,9 @@ def _load_tools_for_tier(
     return tools
 
 
-def _load_local_action_tools(
-    *,
-    bus: Any,
-    harness_manager: Any,
-    config: Any,
-) -> dict[str, Any]:
+def _load_local_action_tools(*, bus: Any, harness_manager: Any, config: Any) -> dict[str, Any]:
     """Load hidden tools for the deterministic local-action fast path."""
+    from dodaios.brain.workspace_status import WorkspaceStatusTool
     from dodaios.plugins.tool.dispatch_to_harness import DispatchToHarnessTool
     from dodaios.plugins.tool.hotkey import HotkeyTool
     from dodaios.plugins.tool.open_app import OpenAppTool
@@ -645,6 +641,8 @@ def _load_local_action_tools(
         # "wo bist du" / "reset orb"). Publishes OrbResetRequested
         # on the bus; the orb-side bridge handles the Tk-thread dispatch.
         "reset_orb_position": ResetOrbPositionTool(bus=bus),
+        # Lote 13.3a: "git status" / "which workspaces" — read-only, no LLM.
+        "workspace_status": WorkspaceStatusTool(),
     }
 
 
