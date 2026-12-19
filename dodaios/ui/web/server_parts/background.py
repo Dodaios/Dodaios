@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import os
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +30,13 @@ def _follow_main_saved() -> bool:
     except Exception as exc:  # noqa: BLE001 -- an unreadable file means "not opted in"
         logger.debug("Follow main: the configuration could not be read: {}", exc)
         return False
+
+
+def _follow_main_restart_gap_s() -> float:
+    """``[agentic_ide] follow_main_restart_gap_minutes`` as saved now, in seconds."""
+    from dodaios.core.config import load_config
+
+    return float(getattr(load_config().agentic_ide, "follow_main_restart_gap_minutes", 0.0)) * 60.0
 
 
 if TYPE_CHECKING:
@@ -135,22 +145,27 @@ class BackgroundServicesMixin(_HostBase):
     def _start_main_follower(self) -> None:
         """Keep a git checkout's app on the newest main, when the person opted in.
 
-        The follower is a daemon thread whose first look waits well past boot;
-        here it is only created. ``[agentic_ide] follow_main`` is re-read every
-        round, so the toggle takes effect without a restart.
+        Offloaded to a short-lived starter thread so importing ``main_follow``
+        (~115 ms) never stalls the live event loop after APP_INTERACTIVE.
         """
 
         def enabled() -> bool:
             return bool(getattr(self.cfg.agentic_ide, "follow_main", False)) or _follow_main_saved()
 
-        try:
-            from dodaios.core.main_follow import start_follower
+        def _kick() -> None:
+            try:
+                from dodaios.core.main_follow import start_follower
 
-            start_follower(
-                enabled=enabled, idle=self._nothing_a_restart_would_end, restart=self._restart_app
-            )
-        except Exception as exc:  # noqa: BLE001 -- following main is a convenience, never a boot blocker
-            logger.opt(exception=exc).warning("Follow main did not start.")
+                start_follower(
+                    enabled=enabled,
+                    idle=self._nothing_a_restart_would_end,
+                    restart=self._restart_app,
+                    restart_gap_s=_follow_main_restart_gap_s,
+                )
+            except Exception as exc:  # noqa: BLE001 -- following main is a convenience, never a boot blocker
+                logger.opt(exception=exc).warning("Follow main did not start.")
+
+        threading.Thread(target=_kick, name="main-follow-init", daemon=True).start()
 
     def _nothing_a_restart_would_end(self) -> bool:
         """Whether the app may restart by itself right now without costing anybody work."""
@@ -190,27 +205,41 @@ class BackgroundServicesMixin(_HostBase):
     def _start_microphone_rescue(self) -> None:
         """Restart by itself when the audio system stops answering for the microphone.
 
-        Best-effort, exactly once, off the boot path: the task only looks at a
-        flag every few seconds (see ``dodaios.audio.stuck_rescue``).
+        Skipped completely when local voice is disabled (``JARVIS_VOICE=0``) so
+        headless and voice-off boots never import ``numpy``/``sounddevice``.
+        When voice is active, the heavy audio import runs off the event loop.
         """
+        if os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false"):
+            return
         # ``getattr``: tests build a server without its constructor.
         if getattr(self, "_microphone_rescue_task", None) is not None:
             return
         try:
-            from dodaios.audio.capture import stuck_microphone
-            from dodaios.audio.stuck_rescue import MicrophoneRescue
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # No running event loop in synchronous unit tests.
+            return
 
-            rescue = MicrophoneRescue(
-                stuck=stuck_microphone,
-                idle=self._nothing_a_restart_would_end,
-                restart=self._restart_app,
-                data_dir=Path(self.cfg.memory.data_dir),
-            )
-            self._microphone_rescue_task = asyncio.get_running_loop().create_task(
-                rescue.run(), name="microphone-rescue"
-            )
-        except Exception as exc:  # noqa: BLE001 -- a safety net must never block boot
-            logger.opt(exception=exc).warning("Microphone rescue did not start.")
+        async def _run_rescue() -> None:
+            def _build_rescue() -> Any:
+                from dodaios.audio.capture import stuck_microphone
+                from dodaios.audio.stuck_rescue import MicrophoneRescue
+
+                return MicrophoneRescue(
+                    stuck=stuck_microphone,
+                    idle=self._nothing_a_restart_would_end,
+                    restart=self._restart_app,
+                    data_dir=Path(self.cfg.memory.data_dir),
+                )
+
+            try:
+                rescue = await asyncio.to_thread(_build_rescue)
+                await rescue.run()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 -- a safety net must never block boot
+                logger.opt(exception=exc).warning("Microphone rescue did not start.")
+
+        self._microphone_rescue_task = loop.create_task(_run_rescue(), name="microphone-rescue")
 
     async def _stop_microphone_rescue(self) -> None:
         task = getattr(self, "_microphone_rescue_task", None)
@@ -446,9 +475,16 @@ class BackgroundServicesMixin(_HostBase):
             )
         try:
             await asyncio.sleep(server_module().REALTIME_WARM_BOOT_DELAY_S)
+            from dodaios.core import boot_queue
             from dodaios.realtime.factory import realtime_warm_selected_transports
 
-            await realtime_warm_selected_transports(self.cfg)
+            # In turn with the rest of the start-up work (ADR-0049), but ahead
+            # of what waits there: a person's first call needs it.
+            await boot_queue.run(
+                "realtime-transport-warm",
+                functools.partial(realtime_warm_selected_transports, self.cfg),
+                priority=boot_queue.FIRST,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 -- warming is advisory, never fatal

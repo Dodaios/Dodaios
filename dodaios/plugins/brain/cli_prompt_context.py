@@ -4,7 +4,9 @@ Codex and Antigravity flatten an assistant turn into one plain prompt for an
 official CLI. They intentionally do not forward the full router system prompt:
 that prompt is large, tool-heavy, and misleading for read-only conversational
 CLI calls. User standing instructions are different: they are the agent-instructions
-file and must still reach the answering model.
+file and must still reach the answering model. So is what the assistant remembers
+from earlier conversations (the memory vault and its notebooks): without it, a
+switch to a subscription brain left the model guessing about its own past work.
 """
 from __future__ import annotations
 

@@ -132,6 +132,28 @@ def _copy_private_file(src: str, dst: str) -> None:
                 os.remove(tmp)
 
 
+def _copy_private_file(src: str, dst: str) -> None:
+    """Copy a credential file atomically so it is never world-readable on POSIX."""
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    tmp = f"{dst}.{os.getpid()}.tmp"
+    with suppress(OSError):
+        os.remove(tmp)
+    data = Path(src).read_bytes()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    committed = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, dst)
+        committed = True
+    finally:
+        if not committed:
+            with suppress(OSError):
+                os.remove(tmp)
+
+
 def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> str | None:
     """Build/refresh an isolated CLI home so agy/gemini never boot the user's
     per-turn hooks or MCP servers — the actual lag fix.

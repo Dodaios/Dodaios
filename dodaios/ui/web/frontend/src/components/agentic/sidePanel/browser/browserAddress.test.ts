@@ -1,5 +1,21 @@
-import { describe, expect, it } from "vitest";
-import { browserFrameSandbox, localPreviewUrl, normalizeBrowserAddress, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  BROWSER_URL_KEY,
+  browserFrameSandbox,
+  getBrowserSearchEngine,
+  isTransientChallengeUrl,
+  localPreviewUrl,
+  normalizeBrowserAddress,
+  readBrowserInput,
+  rememberBrowserAddress,
+  restoredBrowserAddress,
+  setBrowserSearchEngine,
+  wordFromBrokenAddress,
+} from "./browserAddress";
+
+beforeEach(() => {
+  localStorage.clear();
+});
 
 describe("normalizeBrowserAddress", () => {
   it("sends bare ports and local hosts over http", () => {
@@ -23,15 +39,27 @@ describe("normalizeBrowserAddress", () => {
 });
 
 describe("readBrowserInput", () => {
-  it("searches for a single word and for text with spaces, as a browser bar does", () => {
+  it("searches with DuckDuckGo by default for a single word and for text with spaces", () => {
     expect(readBrowserInput("weather")).toEqual({
-      kind: "search", query: "weather", url: "https://www.google.com/search?q=weather",
+      kind: "search", query: "weather", url: "https://duckduckgo.com/?q=weather",
     });
     expect(readBrowserInput("  flüge münchen dubai ")).toEqual({ // i18n-allow: a typed search
       kind: "search", query: "flüge münchen dubai", // i18n-allow: a typed search
-      url: "https://www.google.com/search?q=fl%C3%BCge%20m%C3%BCnchen%20dubai",
+      url: "https://duckduckgo.com/?q=fl%C3%BCge%20m%C3%BCnchen%20dubai",
     });
     expect(readBrowserInput("javascript: alert(1)")?.kind).toBe("search");
+  });
+
+  it("respects the chosen search engine preference", () => {
+    expect(getBrowserSearchEngine()).toBe("duckduckgo");
+    setBrowserSearchEngine("ecosia");
+    expect(getBrowserSearchEngine()).toBe("ecosia");
+    expect(readBrowserInput("vite docs")).toEqual({
+      kind: "search", query: "vite docs", url: "https://www.ecosia.org/search?q=vite%20docs",
+    });
+    expect(readBrowserInput("vite docs", "google")).toEqual({
+      kind: "search", query: "vite docs", url: "https://www.google.com/search?q=vite%20docs",
+    });
   });
 
   it("keeps addresses, local hosts and bare ports as addresses", () => {
@@ -43,6 +71,32 @@ describe("readBrowserInput", () => {
     expect(readBrowserInput("http://intranet/")).toEqual({ kind: "address", url: "http://intranet/" });
     expect(readBrowserInput("javascript:alert(1)")).toBeNull();
     expect(readBrowserInput("   ")).toBeNull();
+  });
+});
+
+describe("transient challenge URL handling", () => {
+  it("detects Google /sorry and Cloudflare challenge URLs without flagging normal pages", () => {
+    expect(isTransientChallengeUrl("https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dtest")).toBe(true);
+    expect(isTransientChallengeUrl("https://www.google.de/sorry/index?q=abc")).toBe(true);
+    expect(isTransientChallengeUrl("https://ipv4.google.com/sorry")).toBe(true);
+    expect(isTransientChallengeUrl("https://example.com/cdn-cgi/challenge-platform/h/b/orchestrate")).toBe(true);
+    expect(isTransientChallengeUrl("https://duckduckgo.com/?q=test")).toBe(false);
+    expect(isTransientChallengeUrl("https://github.com/sorry/repo")).toBe(false);
+    expect(isTransientChallengeUrl("https://www.google.com/")).toBe(false);
+  });
+
+  it("drops stored challenge URLs on restore and wipes storage when redirected to a challenge", () => {
+    localStorage.setItem(
+      BROWSER_URL_KEY,
+      "https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dweather",
+    );
+    expect(restoredBrowserAddress()).toBe("");
+    expect(localStorage.getItem(BROWSER_URL_KEY)).toBeNull();
+
+    rememberBrowserAddress("https://www.google.com/search?q=weather");
+    expect(localStorage.getItem(BROWSER_URL_KEY)).toBe("https://www.google.com/search?q=weather");
+    rememberBrowserAddress("https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dweather");
+    expect(localStorage.getItem(BROWSER_URL_KEY)).toBeNull();
   });
 });
 

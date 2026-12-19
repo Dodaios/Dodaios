@@ -6,7 +6,6 @@ import { useHomeStore } from "@/store/home";
 import { useNodePeek } from "@/store/nodePeek";
 import { useAssistantPanelStore } from "@/store/assistantPanel";
 import { ASSISTANT_PANEL_ID } from "@/components/home/AssistantPanelToggle";
-import { AssistantPetBadge } from "@/components/home/AssistantPetBadge";
 import { moveKeepingPlace } from "@/components/nodes/peek/moveKeepingPlace";
 import { AssistantChat } from "@/components/home/AssistantChat";
 import { startNewTextChat } from "@/lib/newChat";
@@ -91,7 +90,6 @@ export function HomeView() {
   return (
     <div className="home-view relative flex h-full min-h-0" data-testid="home-view">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {ownConversation && <AssistantPetBadge className={showPanel ? "max-lg:hidden" : undefined} />}
         <div ref={home} className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="home-conversation-column">
           {placed && createPortal(<AssistantChat />, conversation)}
         </div>

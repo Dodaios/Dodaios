@@ -8,6 +8,7 @@ export interface VoiceTranscriptSnapshot {
   end_ms: number;
   revision: number;
   attachments?: unknown;
+  estimated_spoken_chars?: number | null;
 }
 
 export interface ReasoningSummarySnapshot {

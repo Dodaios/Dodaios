@@ -108,6 +108,10 @@ def test_the_freeze_ships_the_console_program_under_both_names(
 ) -> None:
     calls = _exec_spec(monkeypatch, spec_root, platform)
 
+    analysis = next(kwargs for name, _args, kwargs in calls if name == "Analysis")
+    notices = {Path(file).name for file, dest in analysis["datas"] if dest == "external-licenses"}
+    assert notices == {"THIRD_PARTY_NOTICES.txt", "inventory.json"}
+
     executables = [kwargs for name, _args, kwargs in calls if name == "EXE"]
     built = [(kwargs["name"], kwargs["console"]) for kwargs in executables]
     gui = Path(branding.WINDOWS_BRANDED_LAUNCHER_FILE_NAME).stem
@@ -186,6 +190,13 @@ def test_the_paths_the_analysis_names_are_absolute_and_exist(
     ]
     assert [source.as_posix() for source in sources if not source.is_absolute()] == []
 
+    # The interpreter notice comes from the actual build environment.
+    for source, target in kwargs["datas"]:
+        if target == "licenses/cpython":
+            runtime_notice = Path(source)
+            assert runtime_notice.is_file()
+            assert runtime_notice.name == "LICENSE.txt"
+            sources.remove(runtime_notice)
     named = [source.relative_to(spec_root) for source in sources]
     assert named[: len(scripts)] == [Path("dodaios/__main__.py")]
 

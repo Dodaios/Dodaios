@@ -1,5 +1,40 @@
 {
   "factory": {
+    "alpine": {
+      "original_workpiece": "Resultado original",
+      "receipt_unavailable": "Esta versión se borró, se eliminó o ya no está disponible en este proyecto.",
+      "overview": "Vista general de la región",
+      "agent_message": "Mensaje del agente",
+      "agent_response": "Respuesta del agente",
+      "stream_offline": "Esperando la aplicación local de Unreal",
+      "reconnect": "Volver a conectar",
+      "order": "Orden",
+      "all_orders": "Todas las órdenes",
+      "day": "Últimas 24 h · {n} resultados",
+      "more": "Más resultados",
+      "title": "Astillero del fiordo",
+      "summit": "Cumbre",
+      "valley": "Valle",
+      "harbor": "Puerto",
+      "vacant": "Parcela disponible",
+      "plot": "Parcela {n}",
+      "place": "Construir aquí",
+      "projects": "Proyectos",
+      "choose": "Selecciona un proyecto",
+      "assigned": "Proyecto asignado",
+      "storage": "No se pudo guardar la base en este dispositivo.",
+      "camera": "WASD para mover · Q / E para girar · Rueda para acercar",
+      "output": "Resultados",
+      "recent": "Último cambio",
+      "crew": "Equipo",
+      "open": "Ver resultado",
+      "workbench": "Órdenes",
+      "offline": "Conexión interrumpida",
+      "pending": "Esperando datos del proyecto",
+      "lots": "Parcelas",
+      "previous": "Parcela anterior",
+      "next": "Parcela siguiente"
+    },
     "machine": {
       "caster": "Puesto de colada",
       "press": "Prensa",
@@ -116,7 +151,10 @@
       "hint": "Haz clic para mirar alrededor · W A S D para caminar · Espacio para saltar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano",
       "hint_looking": "W A S D para caminar · Espacio para saltar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano · Esc libera el puntero",
       "view_first": "Primera persona",
-      "view_third": "Tercera persona"
+      "view_third": "Tercera persona",
+      "sound_on": "Sonido activado",
+      "sound_off": "Sonido desactivado",
+      "workshops_nav": "Talleres"
     },
     "prompt": {
       "alight": "Bajar en la parada {n}",
@@ -228,6 +266,24 @@
     "fallback": {
       "title": "La Fábrica necesita gráficos 3D",
       "body": "Este equipo o esta ventana no tiene gráficos 3D ahora mismo. Tus pedidos siguen en el terminal de mano y desde allí puedes responder a los agentes."
+    },
+    "workshops": {
+      "w01": "01 Fundición de sintaxis",
+      "w02": "02 Ensamblaje de código",
+      "w03": "03 Superficie de app",
+      "w04": "04 Diagrama de vidrio",
+      "w05": "05 Laminador de sonido",
+      "w06": "06 Imprenta de imagen",
+      "w07": "07 Taller de cine",
+      "w08": "08 Taller 3D",
+      "w09": "09 Mundo de juego",
+      "w10": "10 Montaje final"
+    },
+    "camera": {
+      "overview": "Vista general",
+      "walk": "Pasarela",
+      "tram": "Tranvía",
+      "follow": "Seguir pieza"
     }
   }
 }

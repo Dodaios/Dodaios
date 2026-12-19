@@ -335,6 +335,30 @@ def _subject(message: str) -> str:
     return next((line.strip() for line in message.splitlines() if line.strip()), "")
 
 
+def confirmed_commit_ids(events: Iterable[dict[str, Any]]) -> set[str]:
+    """Only Git's creation summaries, never subjects or hashes mentioned in passing."""
+    calls: set[tuple[str, str]] = set()
+    ids: set[str] = set()
+    for event in events:
+        payload = event.get("payload") or {}
+        if not payload.get("call_id"):
+            continue
+        key = (str(payload.get("agent_id") or ""), str(payload["call_id"]))
+        if event["kind"] == "tool_call":
+            calls.discard(key)
+            if _SHELL_TOOL.search(str(payload.get("name") or "")) and re.search(
+                r"\b(?:commit|agent_land)\b", _command_text(payload.get("input")), re.I
+            ):
+                calls.add(key)
+        elif event["kind"] == "tool_result" and key in calls:
+            output = payload.get("output")
+            if isinstance(output, dict):
+                output = output.get("stdout") or output.get("output")
+            if isinstance(output, str):
+                ids.update(_COMMIT_SUMMARY.findall(output))
+    return ids
+
+
 def agent_commit_refs(events: Iterable[dict[str, Any]]) -> CommitRefs:
     """The commits an agent's shell commands made, by id (from the output) and subject.
 

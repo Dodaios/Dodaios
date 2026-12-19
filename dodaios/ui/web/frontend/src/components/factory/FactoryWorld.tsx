@@ -53,6 +53,7 @@ export function FactoryWorld({ orders, quality, say, still, inputEnabled, callba
         onHud: (state) => latest.current.callbacks.onHud(state),
         onOpen: (sessionId) => latest.current.callbacks.onOpen(sessionId),
         onTalk: (sessionId) => latest.current.callbacks.onTalk(sessionId),
+        onAnswer: (sessionId) => latest.current.callbacks.onAnswer?.(sessionId),
         onHandheld: () => latest.current.callbacks.onHandheld(),
       },
     });

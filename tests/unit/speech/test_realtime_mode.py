@@ -456,6 +456,15 @@ async def test_unsafe_output_cancel_stops_playback_and_returns_to_listening(
     assert built["session"].end_reason == HANGUP_HOTKEY
 
 
+def _native_output_pipe() -> SpeechPipeline:
+    """Use the desktop transport for the synthetic speaker and cancel tests."""
+    pipe = _pipe()
+    # Discovery can scan every provider before the fake speaker is reached.
+    # The unpinned routing test exercises that path separately.
+    pipe._session_browser_audio = False
+    return pipe
+
+
 @pytest.mark.asyncio
 async def test_error_spoken_renders_through_realtime_scoped_surface_tts(
     monkeypatch: pytest.MonkeyPatch,
@@ -464,7 +473,7 @@ async def test_error_spoken_renders_through_realtime_scoped_surface_tts(
     a REALTIME-scoped surface TTS for the active provider instead of blindly
     speaking through the pipeline's separately configured [tts] instance, and
     the spoken-voice label is read from the instance that actually spoke."""
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     pipeline_pcm = b"\x07\x00" * 32
     surface_pcm = b"\x08\x00" * 32
     pipeline_tts = _FakeTTS(pipeline_pcm)
@@ -532,7 +541,7 @@ async def test_error_spoken_while_muted_is_held_and_delivered_on_unmute(
     0.5 s before the surface fallback and the whole answer was never heard).
     Mute means quiet NOW — the reply is held and spoken the moment the user
     unmutes, within the same session."""
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     surface_pcm = b"\x09\x00" * 32
     surface_tts = _FakeTTS(surface_pcm)
     monkeypatch.setattr(
@@ -593,7 +602,7 @@ async def test_held_muted_reply_stays_text_only_when_session_ends_muted(
     """Ending the session while still muted keeps the held reply text-only
     (the transcript carries it) and tears down cleanly — no late audio, no
     leaked watcher task."""
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     surface_tts = _FakeTTS(b"\x0a\x00" * 32)
     monkeypatch.setattr(
         "dodaios.plugins.tts.build_realtime_surface_tts",
@@ -647,7 +656,7 @@ async def test_tts_cancel_stops_surface_generator_before_it_can_reopen_output(
     untracked zombie speech and blocking the realtime callback behind it.
     """
 
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     first_pcm = b"\x11\x00" * 32
     zombie_pcm = b"\x22\x00" * 32
     synthesis_started = asyncio.Event()
@@ -752,7 +761,7 @@ async def test_tts_cancel_invalidates_surface_render_before_task_creation(
 ) -> None:
     """A cancel during the speaking-state callback prevents late synthesis."""
 
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     surface_tts = _FakeTTS(b"\x33\x00" * 32)
     speaking_state_entered = asyncio.Event()
     release_speaking_state = asyncio.Event()
@@ -820,7 +829,7 @@ async def test_error_spoken_without_realtime_scoped_tts_never_borrows_pipeline_v
     provider without a same-family TTS sibling keeps the emergency re-render
     TEXT-ONLY. The pipeline's [tts] instance is never a last resort — its
     credentials belong to a different, independent mode."""
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     pipeline_tts = _FakeTTS(b"\x07\x00" * 32)
     pipe._tts = pipeline_tts
     spoken_delivered = asyncio.Event()
@@ -897,7 +906,7 @@ async def test_error_spoken_voice_hint_is_capability_gated(
     aborted readback re-spoken by Charon): the realtime session's voice hint is
     honored when the resolved surface TTS offers that voice, and silently
     dropped when it does not — a capability check, never a provider pin."""
-    pipe = _pipe()
+    pipe = _native_output_pipe()
     pipe._tts = _FakeTTS(b"\x07\x00" * 32)
     surface_tts = _VoiceAwareTTS(b"\x08\x00" * 32, catalogue)
     spoken_delivered = asyncio.Event()

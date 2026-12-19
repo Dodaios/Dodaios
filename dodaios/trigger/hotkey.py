@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -132,13 +133,13 @@ SELF_INPUT_SUPPRESSED_EVENTS: frozenset[str] = frozenset(
     }
 )
 
-#: Push-to-talk events whose modifier-only combos fire only while held alone
-#: (``backends/solo_hold.py``). Each needs three consumers: ``<name>_early``
-#: (the key went down alone: start at once, on approval), ``<name>_abandon``
-#: (a key joined or the key went up inside the window: take the early start
-#: back without a trace) and ``<name>_cancel`` (a key joined after the press
-#: was confirmed: discard the recording instead of letting the release submit
-#: it). ``<name>_press`` is the confirmation.
+#: Push-to-talk events whose modifier-only combos must start alone
+#: (``backends/solo_hold.py``). ``<name>_early`` starts at once when the chord
+#: goes down alone, ``<name>_abandon`` takes that early start back without a
+#: trace when another key or click joins (or the chord goes up) inside the
+#: confirmation window, and ``<name>_press`` confirms the dictation — after
+#: which other keys and mouse clicks leave the recording running until
+#: ``<name>_release``.
 SOLO_HOLD_EVENTS: frozenset[str] = frozenset({"dictate"})
 
 
@@ -714,6 +715,17 @@ def _darwin_modifier_snapshot() -> frozenset[str] | None:
     return frozenset(tokens)
 
 
+class _TimedEdge(str):
+    """Preserve the public string event and carry the microphone clock with it."""
+
+    observed_ns: int
+
+    def __new__(cls, name: str, observed_ns: int) -> _TimedEdge:
+        edge = super().__new__(cls, name)
+        edge.observed_ns = observed_ns
+        return edge
+
+
 class HotkeyTrigger:
     """Manages several named hotkey bindings at once.
 
@@ -738,7 +750,8 @@ class HotkeyTrigger:
                     ...
 
     A binding named in ``push_to_talk`` emits ``<name>_press`` / ``<name>_release``
-    on the two key edges; every other binding emits its bare name on release.
+    on the two key edges. Windows dictation toggles fire on press. Other
+    toggle bindings emit their bare name on release.
     """
 
     def __init__(
@@ -747,6 +760,7 @@ class HotkeyTrigger:
         push_to_talk: frozenset[str] | set[str] = frozenset(),
     ) -> None:
         self._bindings_cfg = bindings
+        self.edge_feedback: Callable[[str, float], None] | None = None
         # Grant-driven re-arm (backends that wait for a permission only).
         self._unsubscribe_grant: Callable[[], None] | None = None
         self._grant_task: asyncio.Task[None] | None = None
@@ -813,7 +827,20 @@ class HotkeyTrigger:
                 loop = self._loop
                 if loop is None or loop.is_closed():
                     return
-                loop.call_soon_threadsafe(self._push_nowait, event_name)
+                observed = time.monotonic()
+                # Capture uses wall-clock nanoseconds. Do not mix this stamp
+                # with monotonic time, which is for latency measurements.
+                edge = _TimedEdge(event_name, time.time_ns()) if event_name.startswith(
+                    "dictate"
+                ) else event_name
+                # Only a non-blocking visual cue runs on the input thread. The
+                # normal queue still owns capture, permissions and cancellation.
+                if self.edge_feedback is not None:
+                    try:
+                        self.edge_feedback(edge, observed)
+                    except Exception:  # noqa: BLE001  # broad-except: keep the OS poller alive
+                        log.debug("Hotkey visual feedback unavailable", exc_info=True)
+                loop.call_soon_threadsafe(self._push_nowait, edge, observed)
             except RuntimeError:
                 # The loop closed between the check and the call — shutdown.
                 log.debug("Hotkey %r dropped: the event loop is closing.", event_name)
@@ -911,7 +938,13 @@ class HotkeyTrigger:
             return frozenset(held)
         return None
 
-    def _push_nowait(self, event_name: str) -> None:
+    def _push_nowait(self, event_name: str, observed: float | None = None) -> None:
+        if observed is not None and self.edge_feedback is not None:
+            elapsed_ms = (time.monotonic() - observed) * 1000
+            log.log(
+                logging.WARNING if elapsed_ms >= 100 else logging.DEBUG,
+                "Voice shortcut %s reached the event loop in %.1f ms", event_name, elapsed_ms,
+            )
         try:
             self._queue.put_nowait(event_name)
         except asyncio.QueueFull:
@@ -924,13 +957,13 @@ class HotkeyTrigger:
                 pass
 
     def _solo_hold_cancels(self) -> dict[str, SoloHoldHooks]:
-        """Modifier-only hold keys that must fire only while held alone.
+        """Modifier-only hold keys that must start alone before confirming.
 
-        Maps each such normalized combo to its ``<name>_cancel`` /
-        ``<name>_early`` / ``<name>_abandon`` handlers. Only
-        the events in ``SOLO_HOLD_EVENTS`` are gated, and only when every combo
-        of the binding is modifiers alone: ``cmd`` is also the first key of
-        every Command shortcut, ``cmd+d`` is not (see ``backends/solo_hold.py``).
+        Maps each such normalized combo to its ``SoloHoldHooks`` handlers. Only
+        the events in ``SOLO_HOLD_EVENTS`` are gated, and only when the combo
+        is modifiers alone: ``cmd`` is also the first key of every Command
+        shortcut, ``cmd+d`` is not (see ``backends/solo_hold.py``). Once the
+        hold is confirmed, other keys and clicks no longer cancel it.
         """
         cancels: dict[str, SoloHoldHooks] = {}
         for event_name, combos in self._bindings_cfg.items():
@@ -965,23 +998,26 @@ class HotkeyTrigger:
         except Exception:  # noqa: BLE001 - the plain chord still works
             log.warning("Hold-key shortcut guard could not be armed.", exc_info=True)
 
-    def _build_bindings(self) -> tuple[list[list], list[str]]:
+    def _build_bindings(self, backend: HotkeyBackend | None = None) -> tuple[list[list], list[str]]:
         """Build the normalized ``[combo, on_press, on_release]`` rows.
 
-        Backend-agnostic: the combo is normalized to the ``global-hotkeys`` form
-        (the Windows path stays byte-identical, AD-7); the ``pynput`` backend
-        translates that form to its own key tokens.
+        The Windows poller accepts a fourth flag for first-key release.
+        Keep the three-column protocol for every other listener.
         """
         bindings: list[list] = []
         combo_strings: list[str] = []
         for event_name, combos in self._bindings_cfg.items():
+            windows_dictation = isinstance(backend, _gh_backend.GlobalHotkeysBackend) and (
+                event_name in {"dictate", "dictate_toggle"}
+            )
             if event_name in self._ptt_events:
-                # Push-to-talk: observe BOTH edges. The down edge starts the
-                # recording, the up edge submits it. on_press fires repeatedly
-                # while the chord is held down (key-repeat polling), so the
-                # consumer of ``<name>_press`` must be idempotent.
                 on_press = self._make_handler(f"{event_name}_press")
                 on_release = self._make_handler(f"{event_name}_release")
+            elif windows_dictation:
+                # HotkeyChecker fires once per down transition. Waiting for
+                # key-up adds the entire second hold to the recorded audio.
+                on_press = self._make_handler(event_name)
+                on_release = None
             else:
                 # Toggle binding: the handler goes on on_release so a held key
                 # fires exactly once (no key-repeat storm).
@@ -989,7 +1025,10 @@ class HotkeyTrigger:
                 on_release = self._make_handler(event_name)
             for combo in combos:
                 normalized = _normalize_combo(combo)
-                bindings.append([normalized, on_press, on_release])
+                row = [normalized, on_press, on_release]
+                if windows_dictation:
+                    row.append(True)
+                bindings.append(row)
                 combo_strings.append(normalized)
         return bindings, combo_strings
 
@@ -1011,7 +1050,7 @@ class HotkeyTrigger:
             self._backend = None
             return self
 
-        bindings, combo_strings = self._build_bindings()
+        bindings, combo_strings = self._build_bindings(backend)
 
         # ``register`` degrades internally (logs + leaves the backend inert) on a
         # missing package or an unrecoverable registration failure — it never
@@ -1202,6 +1241,7 @@ class HotkeyTrigger:
 
     async def __aexit__(self, *exc_info) -> None:
         self._closing = True
+        self.edge_feedback = None
         unsubscribe, self._unsubscribe_grant = self._unsubscribe_grant, None
         if unsubscribe is not None:
             unsubscribe()
@@ -1257,7 +1297,7 @@ class HotkeyTrigger:
         if backend is None:
             return  # entered degraded (no package) — nothing to re-arm
 
-        new_bindings, combo_strings = self._build_bindings()
+        new_bindings, combo_strings = self._build_bindings(backend)
         grant_task = self._grant_task
         if grant_task is not None and not grant_task.done():
             # A grant-driven start is in a worker thread: let it finish before the

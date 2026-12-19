@@ -7,6 +7,8 @@
       "listening": "A ouvir",
       "start": "Iniciar ditado",
       "stop": "Parar ditado",
+      "sound": "Tocar um som ao iniciar e terminar o ditado",
+      "sound_master_off": "Os efeitos sonoros estão desligados para toda a aplicação nas Definições.",
       "unavailable": "O ditado não está configurado neste computador.",
       "cannot_type": "De momento não é possível escrever texto noutras aplicações.",
       "engine_no_key": "Não há nenhuma chave guardada para {configured}, por isso a fala é reconhecida neste computador.",

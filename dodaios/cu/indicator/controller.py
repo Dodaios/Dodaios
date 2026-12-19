@@ -62,6 +62,8 @@ _SHOW_ACK_TIMEOUT_S = 1.2
 #: flight, see ``renderer._SNAP_TOTAL_MS``) plus slack. The resting card that
 #: follows reports itself open and closed, and holds the sidecar meanwhile.
 _SNAP_LIFETIME_S = 3.4
+#: Idle timeout before an appshot-warm indicator sidecar exits to reclaim ~70 MB RAM.
+_APPSHOT_WARM_IDLE_S = 300.0
 
 
 def screen_indicator_capability() -> tuple[bool, str]:
@@ -131,6 +133,7 @@ class CUIndicatorController:
         # At least one appshot card in the corner stack is up.
         self._card_open = False
         self._appshot_warm = False
+        self._appshot_warm_timer: asyncio.TimerHandle | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         # The finished picture for the current card. It can be ready before the
         # effect reached the sidecar, so ``snap`` re-sends it after the card.
@@ -284,6 +287,31 @@ class CUIndicatorController:
         if proc is not None:
             await asyncio.to_thread(self._reap, proc)
 
+    def _cancel_appshot_warm_timer(self) -> None:
+        timer, self._appshot_warm_timer = self._appshot_warm_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _arm_appshot_warm_timer(self) -> None:
+        self._cancel_appshot_warm_timer()
+        if not self._appshot_warm:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("[cu-indicator] no running loop for appshot warm timer")
+            return
+        self._appshot_warm_timer = loop.call_later(
+            _APPSHOT_WARM_IDLE_S, self._expire_appshot_warm
+        )
+
+    def _expire_appshot_warm(self) -> None:
+        self._appshot_warm_timer = None
+        if not self._appshot_warm:
+            return
+        self._appshot_warm = False
+        self._schedule_idle_quit()
+
     # ---------------------------------------------------------- appshot snap
     async def warm_for_appshots(self, enabled: bool) -> None:
         """Retain an idle GUI runtime without showing a border or taking pixels."""
@@ -291,8 +319,10 @@ class CUIndicatorController:
         async with self._lock:
             self._appshot_warm = enabled and self._border_capability()[0]
             if not self._appshot_warm:
+                self._cancel_appshot_warm_timer()
                 self._schedule_idle_quit()
                 return
+            self._arm_appshot_warm_timer()
             if self._proc is not None and self._proc.poll() is None:
                 return  # Never hide an existing mission border or Appshot card.
             spawn = asyncio.create_task(asyncio.to_thread(self._spawn_sidecar))
@@ -312,6 +342,7 @@ class CUIndicatorController:
     async def close(self) -> None:
         """Stop owned tasks and reap the helper when the application exits."""
         self._appshot_warm = False
+        self._cancel_appshot_warm_timer()
         task, self._idle_quit_task = self._idle_quit_task, None
         if task is not None:
             task.cancel()
@@ -331,6 +362,8 @@ class CUIndicatorController:
         self._snap_until = max(self._snap_until, time.monotonic() + _SNAP_LIFETIME_S)
         self._card_image_b64 = None  # a new capture: the old picture is not its picture
         self._card_image_id = ""
+        if self._appshot_warm:
+            self._arm_appshot_warm_timer()
 
     async def snap(
         self,

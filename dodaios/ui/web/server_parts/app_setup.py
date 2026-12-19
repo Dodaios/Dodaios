@@ -24,6 +24,7 @@ def _include_own_work_routes(app: FastAPI) -> None:
     """The pages on what the assistant does on its own. Each state slot is filled
     at startup (``lifecycle``); until then its routes answer 503."""
     from ..folio_routes import router as folio_router
+    from ..learning_book_routes import router as learning_book_router
     from ..self_build_routes import router as self_build_router
     from ..self_change_routes import router as self_change_router
     from ..self_improvement_routes import router as self_improvement_router
@@ -40,6 +41,8 @@ def _include_own_work_routes(app: FastAPI) -> None:
     # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
     app.state.folio = None
     app.include_router(folio_router)
+    # The learning book (/api/learning-book): the four loops above on one page, read-only.
+    app.include_router(learning_book_router)
     _include_work_resume_route(app)
 
 
@@ -52,6 +55,33 @@ def _include_work_resume_route(app: FastAPI) -> None:
     app.include_router(router)
     app.include_router(cu_runs_router)
     app.include_router(webauthn_router)
+    _include_synced_routes(app)
+
+
+def _include_synced_routes(app: FastAPI) -> None:
+    """Routers that arrived from the upstream merge (docs/upstream-sync.md)."""
+    from ..agentic_ide_debug_routes import router as agentic_ide_debug_router
+    from ..agentic_ide_view_routes import router as agentic_ide_view_router
+    from ..browser_import_routes import router as browser_import_router
+    from ..checkpoint_routes import router as checkpoint_router
+    from ..control_plane_mcp_routes import router as control_plane_mcp_router
+    from ..environments_routes import router as environments_router
+    from ..keep_awake_routes import router as keep_awake_router
+    from ..keybindings_routes import router as keybindings_router
+    from ..remote_tunnel_routes import router as remote_tunnel_router
+
+    for router in (
+        agentic_ide_debug_router,
+        agentic_ide_view_router,
+        browser_import_router,
+        checkpoint_router,
+        control_plane_mcp_router,
+        environments_router,
+        keep_awake_router,
+        keybindings_router,
+        remote_tunnel_router,
+    ):
+        app.include_router(router)
 
 
 class AppSetupMixin(_HostBase):

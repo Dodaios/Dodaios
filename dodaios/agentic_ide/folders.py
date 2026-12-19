@@ -557,6 +557,189 @@ def list_workspace_dir(
     )
 
 
+_TOKEN_SPLIT_RE = re.compile(r"[\s/\\._-]+")
+
+
+def _edit_distance_le_one(a: str, b: str) -> bool:
+    """Return True when ``a`` and ``b`` differ by at most one edit or swap."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if a == b:
+        return True
+    if la == lb:
+        diffs = [i for i in range(la) if a[i] != b[i]]
+        if len(diffs) == 1:
+            return True
+        if len(diffs) == 2:
+            i, j = diffs
+            return j == i + 1 and a[i] == b[j] and a[j] == b[i]
+        return False
+    shorter, longer = (a, b) if la < lb else (b, a)
+    i = j = 0
+    skipped = False
+    while i < len(shorter) and j < len(longer):
+        if shorter[i] == longer[j]:
+            i += 1
+            j += 1
+        elif skipped:
+            return False
+        else:
+            skipped = True
+            j += 1
+    return True
+
+
+def _subsequence_penalty(needle: str, target: str) -> int | None:
+    """Tight ordered subsequence match; returns a lower-is-better penalty or None."""
+    if len(needle) < 3 or len(needle) > len(target):
+        return None
+    pos = -1
+    first = -1
+    boundary_hits = 0
+    for ch in needle:
+        nxt = target.find(ch, pos + 1)
+        if nxt < 0:
+            return None
+        if first < 0:
+            first = nxt
+        if nxt == 0 or target[nxt - 1] in " _-./\\":
+            boundary_hits += 1
+        pos = nxt
+    span = pos - first + 1
+    if len(needle) / span < 0.45 and boundary_hits * 2 < len(needle):
+        return None
+    return max(0, span - len(needle) - boundary_hits * 2)
+
+
+def _token_matches_words(token: str, words: list[str]) -> int | None:
+    """Match one query token against tokenized words; lower score is better."""
+    best: int | None = None
+    for word in words:
+        if word == token:
+            return 0
+        if word.startswith(token):
+            best = 1 if best is None else min(best, 1)
+        elif token in word:
+            best = 2 if best is None else min(best, 2)
+        elif len(token) >= 4 and _edit_distance_le_one(token, word):
+            best = 3 if best is None else min(best, 3)
+    return best
+
+
+def _score_dot_query(needle: str, lowered: str) -> tuple[int, int] | None:
+    """Explicit dot-prefixed queries match only dot-prefixed folders."""
+    if not lowered.startswith("."):
+        return None
+    if lowered == needle:
+        return (0, 0)
+    if lowered.startswith(needle):
+        return (1, len(lowered) - len(needle))
+    return (2, 1) if needle in lowered else None
+
+
+def _score_multi_token(
+    query_tokens: list[str],
+    name_words: list[str],
+    rel_lower: str,
+) -> tuple[int, int] | None:
+    """Match multi-word queries across the folder name and its relative path."""
+    name_scores = [_token_matches_words(tok, name_words) for tok in query_tokens]
+    if all(score is not None for score in name_scores):
+        return (3, sum(score for score in name_scores if score is not None))
+    if not any(score is not None for score in name_scores):
+        return None
+    path_words = [w for w in _TOKEN_SPLIT_RE.split(rel_lower) if w]
+    path_scores = [_token_matches_words(tok, path_words) for tok in query_tokens]
+    if all(score is not None for score in path_scores):
+        return (3, 20 + sum(score for score in path_scores if score is not None))
+    return None
+
+
+def _score_fuzzy(
+    needle: str,
+    single_token: bool,
+    lowered: str,
+    name_words: list[str],
+) -> tuple[int, int] | None:
+    """Match acronyms, one-edit typos, and tight ordered subsequences."""
+    if len(needle) >= 2 and len(name_words) >= 2:
+        initials = "".join(w[0] for w in name_words)
+        if initials.startswith(needle):
+            return (4, 0)
+        if needle in initials:
+            return (4, 1)
+    if not single_token:
+        return None
+    if len(needle) >= 4 and (
+        _edit_distance_le_one(needle, lowered)
+        or any(_edit_distance_le_one(needle, w) for w in name_words)
+    ):
+        return (4, 2)
+    penalty = _subsequence_penalty(needle, lowered)
+    return (4, 10 + penalty) if penalty is not None else None
+
+
+def _score_folder_match(
+    needle: str,
+    query_tokens: list[str],
+    lowered: str,
+    rel_lower: str,
+) -> tuple[int, int] | None:
+    """Hybrid lexical + multi-token path + fuzzy score for one folder.
+
+    Returns ``(tier, sub_rank)`` where lower is better, or ``None`` for no match.
+    """
+    if needle.startswith("."):
+        return _score_dot_query(needle, lowered)
+    if lowered == needle:
+        return (0, 0)
+    if lowered.startswith(needle):
+        return (1, len(lowered) - len(needle))
+
+    name_words = [w for w in _TOKEN_SPLIT_RE.split(lowered) if w]
+    if any(w.startswith(needle) for w in name_words):
+        return (2, 0)
+    if needle in lowered:
+        return (2, 1)
+    if len(query_tokens) >= 2:
+        token_hit = _score_multi_token(query_tokens, name_words, rel_lower)
+        if token_hit is not None:
+            return token_hit
+    return _score_fuzzy(needle, len(query_tokens) == 1, lowered, name_words)
+
+
+def _default_search_roots() -> list[Path]:
+    home = Path.home()
+    roots = [home]
+    for extra in ("Desktop", "Documents", "Projects", "Code", "dev", "src", "repos"):
+        candidate = home / extra
+        if candidate.is_dir():
+            roots.append(candidate)
+    return roots
+
+
+def _inspect_search_candidate(
+    item: os.DirEntry[str],
+    needle: str,
+) -> tuple[Path, bool] | None:
+    """Return ``(path, hidden)`` for a searchable directory entry, or None to skip."""
+    name = item.name
+    if name in _SKIP_DIRS:
+        return None
+    # Hidden folders are matched only when the query itself starts with a dot
+    # (".claude", ".config") and are never walked into (".cache", "AppData").
+    hidden, system_internal = _hidden_state(item)
+    if system_internal or (hidden and not (needle.startswith(".") and _is_hidden(name))):
+        return None
+    try:
+        if not item.is_dir(follow_symlinks=False):
+            return None
+    except OSError:
+        return None
+    return Path(item.path), hidden
+
+
 def search_folders(
     query: str,
     *,
@@ -564,7 +747,7 @@ def search_folders(
     limit: int = 40,
     max_depth: int = 5,
 ) -> list[FolderEntry]:
-    """Folders whose name matches ``query``, searched breadth-first.
+    """Folders matching ``query`` via hybrid search, walked breadth-first.
 
     Breadth-first on purpose: the folder a person is looking for is almost always
     a few levels down from home or from a code directory, so widening before
@@ -573,87 +756,77 @@ def search_folders(
     because an unbounded walk of a home directory on a spinning disk or a network
     share would block for minutes.
 
-    Ranking puts exact name matches first, then prefix matches, then substring
-    matches; within each tier projects and repositories come before plain
-    folders, because that is what someone opening a coding workspace wants.
+    Hybrid ranking combines exact, prefix, word-boundary, substring, multi-token
+    name/path matching, initials, and typo-tolerant fuzzy matches. Within each
+    tier, repositories and projects rank ahead of plain folders.
     """
     needle = query.strip().lower()
     if not needle:
         return []
-
-    if roots is None:
-        home = Path.home()
-        roots = [home]
-        for extra in ("Desktop", "Documents", "Projects", "Code", "dev", "src", "repos"):
-            candidate = home / extra
-            if candidate.is_dir():
-                roots.append(candidate)
+    query_tokens = [tok for tok in _TOKEN_SPLIT_RE.split(needle) if tok]
+    search_roots = _default_search_roots() if roots is None else roots
 
     # Visit budget: generous enough to cover a real code tree, small enough that
     # the worst case stays well inside a request timeout.
     budget = 20_000
     seen: set[str] = set()
-    hits: list[tuple[int, int, str, FolderEntry]] = []
+    matched_paths: set[str] = set()
+    hits: list[tuple[int, int, int, int, str, FolderEntry]] = []
+    strong_hits = 0
 
-    queue: deque[tuple[Path, int]] = deque((root, 0) for root in roots)
-    while queue and budget > 0 and len(hits) < limit * 4:
-        current, depth = queue.popleft()
+    queue: deque[tuple[Path, int, str]] = deque(
+        (root, 0, root.name.lower()) for root in search_roots
+    )
+    while queue and budget > 0 and strong_hits < limit * 4:
+        current, depth, rel_prefix = queue.popleft()
         key = str(current).lower()
-        if key in seen:
+        if key in seen or depth > max_depth:
             continue
         seen.add(key)
-        if depth > max_depth:
-            continue
         try:
             with os.scandir(current) as it:
                 for item in it:
                     budget -= 1
                     if budget <= 0:
                         break
-                    name = item.name
-                    if name in _SKIP_DIRS:
+                    candidate = _inspect_search_candidate(item, needle)
+                    if candidate is None:
                         continue
-                    # Hidden folders are matched only when the query itself
-                    # starts with a dot (".claude", ".config") — that is the
-                    # one time a person means one — and are never walked into:
-                    # ".cache" alone can hold more entries than the budget, and
-                    # so can "AppData", which Windows hides by attribute.
-                    hidden, system_internal = _hidden_state(item)
-                    if system_internal:
-                        continue
-                    if hidden and not (needle.startswith(".") and _is_hidden(name)):
-                        continue
-                    try:
-                        if not item.is_dir(follow_symlinks=False):
-                            continue
-                    except OSError:
-                        continue
-                    child = Path(item.path)
-                    lowered = name.lower()
-                    if needle in lowered:
-                        tier = 0 if lowered == needle else 1 if lowered.startswith(needle) else 2
-                        is_project, is_repo = _looks_like_project(child)
-                        kind = 0 if is_repo else 1 if is_project else 2
-                        hits.append(
-                            (
-                                tier,
-                                kind,
-                                lowered,
-                                FolderEntry(
-                                    name=name,
-                                    path=str(child),
-                                    is_project=is_project,
-                                    is_repo=is_repo,
-                                ),
+                    child, hidden = candidate
+                    lowered = item.name.lower()
+                    rel_lower = f"{rel_prefix}/{lowered}" if rel_prefix else lowered
+                    score = _score_folder_match(needle, query_tokens, lowered, rel_lower)
+                    if score is not None:
+                        child_key = str(child).lower()
+                        if child_key not in matched_paths:
+                            matched_paths.add(child_key)
+                            tier, sub_rank = score
+                            if tier <= 2:
+                                strong_hits += 1
+                            is_project, is_repo = _looks_like_project(child)
+                            kind = 0 if is_repo else 1 if is_project else 2
+                            hits.append(
+                                (
+                                    tier,
+                                    kind,
+                                    sub_rank,
+                                    depth,
+                                    lowered,
+                                    FolderEntry(
+                                        name=item.name,
+                                        path=str(child),
+                                        is_project=is_project,
+                                        is_repo=is_repo,
+                                    ),
+                                )
                             )
-                        )
                     if depth < max_depth and not hidden:
-                        queue.append((child, depth + 1))
+                        queue.append((child, depth + 1, rel_lower))
         except (PermissionError, OSError):
             continue
 
-    hits.sort(key=lambda h: (h[0], h[1], h[2]))
-    return [entry for _t, _k, _n, entry in hits[:limit]]
+    hits.sort(key=lambda h: (h[0], h[1], h[2], h[3], h[4]))
+    return [entry for _t, _k, _s, _d, _n, entry in hits[:limit]]
 
 
 def create_folder(parent: str | Path | None, name: str) -> tuple[FolderEntry | None, str | None]:

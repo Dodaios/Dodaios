@@ -253,7 +253,7 @@ describe("IdeSidePanel", () => {
     expect(await screen.findByTestId("ide-browser-live")).toBeTruthy();
     expect(screen.queryByTestId("ide-browser-searched")).toBeNull();
     expect(calls.some((call) => call.path === "/api/settings/open-external")).toBe(false);
-    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBe("https://www.google.com/search?q=github%20login");
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBe("https://duckduckgo.com/?q=github%20login");
   });
 
   it("leaves a new panel empty even while the assistant is browsing", async () => {

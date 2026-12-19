@@ -47,7 +47,7 @@ def test_init_runs_full_subscribe_block_without_nameerror() -> None:
     # If any subscribed event name in __init__ is undefined, this construction
     # raises NameError and the test fails — exactly the bug we are guarding.
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=_FakeTTS(), bus=bus)
 
     assert pipeline is not None
     # The subscribe block actually executed (handlers landed on the bus).
@@ -58,7 +58,7 @@ def test_init_subscribes_the_known_announcement_and_audio_events() -> None:
     """Each of these subscriptions is one line that must reference an imported
     name; asserting they registered proves every such line resolved."""
     bus = EventBus()
-    SpeechPipeline(tts=_FakeTTS(), bus=bus, enable_whisper_wake=False)
+    SpeechPipeline(tts=_FakeTTS(), bus=bus)
 
     for event_type in (
         AnnouncementRequested,

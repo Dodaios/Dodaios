@@ -159,7 +159,13 @@ async def prepare(owner, term, images: tuple[ReferencedImage, ...]) -> tuple[str
     for image, path in zip(images, paths, strict=True):
         ref = drops.reference(path, agent=term.agent)
         lines.append(f"- {image.id}: {ref} (SHA-256 {image.sha256})")
-        attachments.append(DropAnalysis(name=image.name, reference=ref, kind="image"))
+        raw_name = drops.safe_name(image.filename) if getattr(image, "filename", "") else ""
+        if raw_name and not Path(raw_name).suffix:
+            raw_name += Path(image.name).suffix
+        display_name = raw_name or image.name
+        attachments.append(
+            DropAnalysis(name=display_name, reference=ref, kind="image", image_ref=image.id)
+        )
         receipts.append(
             {
                 "image_ref": image.id,

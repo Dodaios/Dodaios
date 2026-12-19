@@ -1,5 +1,40 @@
 {
   "factory": {
+    "alpine": {
+      "original_workpiece": "Resultado original",
+      "receipt_unavailable": "Esta versão foi apagada, removida ou não está mais acessível neste projeto.",
+      "overview": "Visão geral da região",
+      "agent_message": "Mensagem do agente",
+      "agent_response": "Resposta do agente",
+      "stream_offline": "Aguardando o aplicativo local do Unreal",
+      "reconnect": "Reconectar",
+      "order": "Ordem",
+      "all_orders": "Todas as ordens",
+      "day": "Últimas 24 h · {n} resultados",
+      "more": "Mais resultados",
+      "title": "Estaleiro do fiorde",
+      "summit": "Cume",
+      "valley": "Vale",
+      "harbor": "Porto",
+      "vacant": "Terreno disponível",
+      "plot": "Terreno {n}",
+      "place": "Construir aqui",
+      "projects": "Projetos",
+      "choose": "Selecione um projeto",
+      "assigned": "Projeto atribuído",
+      "storage": "Não foi possível salvar a base neste dispositivo.",
+      "camera": "WASD para mover · Q / E para girar · Role para ampliar",
+      "output": "Resultados",
+      "recent": "Última alteração",
+      "crew": "Equipe",
+      "open": "Ver resultado",
+      "workbench": "Ordens",
+      "offline": "Conexão interrompida",
+      "pending": "Aguardando dados do projeto",
+      "lots": "Terrenos",
+      "previous": "Terreno anterior",
+      "next": "Próximo terreno"
+    },
     "machine": {
       "caster": "Posto de vazamento",
       "press": "Prensa",
@@ -116,7 +151,10 @@
       "hint": "Clique para olhar em volta · W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão",
       "hint_looking": "W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão · Esc libera o ponteiro",
       "view_first": "Primeira pessoa",
-      "view_third": "Terceira pessoa"
+      "view_third": "Terceira pessoa",
+      "sound_on": "Som ligado",
+      "sound_off": "Som desligado",
+      "workshops_nav": "Oficinas"
     },
     "prompt": {
       "alight": "Descer na parada {n}",
@@ -228,6 +266,24 @@
     "fallback": {
       "title": "A Fábrica precisa de gráficos 3D",
       "body": "Este computador ou esta janela está sem gráficos 3D agora. Seus pedidos continuam no terminal de mão, e você pode responder aos agentes por lá."
+    },
+    "workshops": {
+      "w01": "01 Fundição de sintaxe",
+      "w02": "02 Montagem de código",
+      "w03": "03 Superfície de app",
+      "w04": "04 Diagrama de vidro",
+      "w05": "05 Laminador de som",
+      "w06": "06 Gráfica de imagem",
+      "w07": "07 Estúdio de filme",
+      "w08": "08 Oficina 3D",
+      "w09": "09 Mundo de jogo",
+      "w10": "10 Montagem final"
+    },
+    "camera": {
+      "overview": "Visão geral",
+      "walk": "Passarela",
+      "tram": "Bonde",
+      "follow": "Seguir peça"
     }
   }
 }

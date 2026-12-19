@@ -72,6 +72,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from dodaios.core.agent_brief import CHANGE_EVIDENCE, FIELD_TERMS
+
 from . import conversation as conversation_module
 from .task_kind import (
     KIND_IMPLEMENT,
@@ -96,7 +98,7 @@ You write the prompt Dodaios sends to a coding agent (Claude Code or Codex) \
 running in the user's repository. Words that address the agent ("tell T2 \
 to ...") are the handover, not its task. The agent sees only your text: \
 replace references to the conversation with what they stand for, and state \
-the user's goal and constraints, not an implementation.
+the user's goal and constraints, not an implementation. {FIELD_TERMS}
 
 English Markdown, no preamble or code fence, at most {TARGET_MAX_CHARS} \
 characters. `## Task` is required; optional: `## Key files` (`@path` from the \
@@ -108,7 +110,8 @@ repository defines)."""
 # checks its own work and ships it; the person's wishes can ask for less.
 _KIND_RULES: dict[str, str] = {
     KIND_IMPLEMENT: (
-        "Kind: implementation. Unless the person's wishes say otherwise, the change ends "
+        f"Kind: implementation. {CHANGE_EVIDENCE} "
+        "Unless the person's wishes say otherwise, the change ends "
         "shipped: `## Done when` closes with the agent's own review and, with tests and CI "
         "green, commit, push and merge the way the repository lands work. No git limits "
         "the user did not ask for."
@@ -183,6 +186,7 @@ def user_block(
     conversation: Sequence[tuple[str, str]] | None = None,
     tree: str = "",
     wishes: str = "",
+    field_of_work: str = "",
 ) -> str:
     """Everything the composer knows, laid out for one model call.
 
@@ -200,6 +204,10 @@ def user_block(
     ``wishes`` are the person's standing wishes for every brief
     (``dodaios.core.brief_wishes``), in their own words; they sit beside the
     request, where the writer reads them last.
+
+    ``field_of_work`` is the field the request belongs to and that field's
+    terms for what the person described (``dodaios.briefs.field_terms``), so
+    the brief can name the thing the way the code and its documentation do.
     """
     parts: list[str] = []
 
@@ -250,6 +258,11 @@ def user_block(
         parts.append(
             "THE PERSON'S STANDING WISHES FOR EVERY BRIEF (their words; they win over the "
             "rules in your instructions)\n" + wishes.strip()
+        )
+    if field_of_work.strip():
+        parts.append(
+            field_of_work.strip()
+            + "\nName what the user described by these terms where they surely fit."
         )
     parts.append(f"Target: {agent_display} in terminal {terminal_name}.")
     parts.append(f"WHAT THE USER SAID (speech transcript)\n{utterance}")

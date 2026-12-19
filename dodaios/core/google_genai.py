@@ -856,10 +856,10 @@ async def build_vertex_client_async(
     """Async twin of :func:`build_vertex_client`.
 
     Pinning means there is no probe to keep off the event loop. What this twin
-    does keep off it is the ONE-TIME credential resolution on the project path:
-    a cold cache is filled in a worker thread first, so the client built below
-    already carries the shared credentials and the handshake that follows pays
-    for the socket alone.
+    does keep off it is the ONE-TIME credential resolution on the project path
+    and the synchronous ``genai.Client`` construction: a cold cache is filled
+    in a worker thread first, so the client built below already carries the
+    shared credentials and TLS context without blocking the audio loop.
     """
     await _ensure_shared_tls_off_loop()
     if not api_key and cached_vertex_credentials() is None:
@@ -869,7 +869,9 @@ async def build_vertex_client_async(
         settings = _project_for("vertex")
         if settings is not None and settings.configured:
             await asyncio.to_thread(vertex_credentials)
-    return build_vertex_client(api_key, http_options=http_options, realtime=realtime)
+    return await asyncio.to_thread(
+        build_vertex_client, api_key, http_options=http_options, realtime=realtime
+    )
 
 
 def build_genai_client(
@@ -911,16 +913,22 @@ async def build_genai_client_async(
     """Async twin of :func:`build_genai_client` for event-loop callers.
 
     The realtime surface opens sessions inside the loop; resolving the route
-    with the async probe keeps a first-ever ``AQ.`` key from blocking the
-    loop for the probe round-trip.
+    with the async probe and constructing ``genai.Client`` off-loop keeps a
+    first-ever ``AQ.`` key and synchronous SDK setup off the audio loop.
     """
-    from google import genai
-
     resolved = route or await resolve_google_key_route_async(api_key)
     await _ensure_shared_tls_off_loop()
-    return genai.Client(
-        **_client_kwargs(api_key, resolved, _with_shared_tls(http_options), _project_for(resolved))
-    )
+
+    def _build() -> Any:
+        from google import genai
+
+        return genai.Client(
+            **_client_kwargs(
+                api_key, resolved, _with_shared_tls(http_options), _project_for(resolved)
+            )
+        )
+
+    return await asyncio.to_thread(_build)
 
 
 def reset_route_cache() -> None:

@@ -38,6 +38,10 @@ function readCache(): CachedDesign | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedDesign>;
     if (typeof parsed.css !== "string" || !parsed.design || typeof parsed.design.id !== "string") return null;
+    if (parsed.design.id === "winter") {
+      window.localStorage.removeItem(DESIGN_CACHE_KEY);
+      return null;
+    }
     return { css: parsed.css, design: parsed.design };
   } catch {
     return null; // storage blocked or an old, unreadable copy: start standard
@@ -60,6 +64,7 @@ export function paintDesign(design: Design | null): void {
   let style = document.getElementById(DESIGN_STYLE_ID) as HTMLStyleElement | null;
   if (!design) {
     root.classList.remove(DESIGN_CLASS);
+    delete root.dataset.design;
     style?.remove();
     writeCache(null, "");
     return;
@@ -72,6 +77,7 @@ export function paintDesign(design: Design | null): void {
   }
   if (style.textContent !== css) style.textContent = css;
   root.classList.add(DESIGN_CLASS);
+  root.dataset.design = design.id;
   writeCache(design, css);
 }
 

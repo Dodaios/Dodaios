@@ -528,6 +528,54 @@ async def _live_continuation_map(request: Request, health: _Enrichment) -> dict[
     return out
 
 
+def _enrich_mission_summary(
+    summary: dict[str, Any], mission_row: dict[str, Any], continuation: dict[str, str]
+) -> None:
+    status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
+    summary["status"] = status
+    summary["waiting_capacity"] = (
+        str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
+    )
+    summary["mission_id"] = mission_row.get("full_id")
+    full_id = mission_row.get("full_id")
+    child_id = continuation.get(str(full_id)) if full_id else None
+    if child_id:
+        summary["active_child_id"] = child_id
+        summary["active_child_slug"] = f"mission_{child_id[:13]}"
+    # The stored prompt leads with the standing quality directive the
+    # dispatcher prepends ("Deliver a complete, polished, …"); every
+    # card and graph node would show that boilerplate instead of the
+    # user's actual ask. `clean_request_body` exists precisely for
+    # UI previews — see its docstring in stream_evidence.py.
+    summary["utterance"] = (
+        summary["utterance"]
+        or clean_request_body(str(mission_row.get("prompt") or ""))
+        or None
+    )
+    summary["summary"] = mission_row.get("terminal_summary")
+    summary["terminal_reason"] = mission_row.get("terminal_reason")
+    summary["terminal_event"] = mission_row.get("terminal_event")
+    if status == "error":
+        summary["error"] = mission_row.get("terminal_reason")
+    # Running missions tick wall-clock from created_ms: right after
+    # dispatch created_ms == updated_ms, so updated-minus-created
+    # rendered a frozen "RUNNING 0.0s" until the next mission event
+    # (live mission 019eae15-5a31). The frontend polls every 3 s,
+    # so now-minus-created ticks without a client-side timer. A
+    # still-running mission also has no completion timestamp —
+    # the card then falls back to started_at for its time label.
+    running = status == "running"
+    if mission_row["updated_ms"] and not running:
+        summary["completed_at"] = mission_row["updated_ms"] / 1000.0
+    if mission_row["created_ms"]:
+        end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
+        if end_ms:
+            summary["duration_s"] = max(
+                0.0,
+                (end_ms - mission_row["created_ms"]) / 1000.0,
+            )
+
+
 @dataclass(frozen=True)
 class _Listing:
     revision: tuple[Any, ...]
@@ -624,51 +672,9 @@ async def list_outputs(request: Request) -> OutputsResponse:
             "active_child_slug": None,
         }
         if mission_row is not None:
-            status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
-            summary["status"] = status
-            summary["waiting_capacity"] = (
-                str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
-            )
-            summary["mission_id"] = mission_row.get("full_id")
-            full_id = mission_row.get("full_id")
-            child_id = continuation.get(str(full_id)) if full_id else None
-            if child_id:
-                summary["active_child_id"] = child_id
-                summary["active_child_slug"] = f"mission_{child_id[:13]}"
-            # The stored prompt leads with the standing quality directive the
-            # dispatcher prepends ("Deliver a complete, polished, …"); every
-            # card and graph node would show that boilerplate instead of the
-            # user's actual ask. `clean_request_body` exists precisely for
-            # UI previews — see its docstring in stream_evidence.py.
-            summary["utterance"] = (
-                summary["utterance"]
-                or clean_request_body(str(mission_row.get("prompt") or ""))
-                or None
-            )
-            summary["summary"] = mission_row.get("terminal_summary")
-            summary["terminal_reason"] = mission_row.get("terminal_reason")
-            summary["terminal_event"] = mission_row.get("terminal_event")
-            if status == "error":
-                summary["error"] = mission_row.get("terminal_reason")
-            # Running missions tick wall-clock from created_ms: right after
-            # dispatch created_ms == updated_ms, so updated-minus-created
-            # rendered a frozen "RUNNING 0.0s" until the next mission event
-            # (live mission 019eae15-5a31). The frontend polls every 3 s,
-            # so now-minus-created ticks without a client-side timer. A
-            # still-running mission also has no completion timestamp —
-            # the card then falls back to started_at for its time label.
-            running = status == "running"
-            if mission_row["updated_ms"] and not running:
-                summary["completed_at"] = mission_row["updated_ms"] / 1000.0
-            if mission_row["created_ms"]:
-                if running:
-                    ticking[len(sessions)] = mission_row["created_ms"]
-                end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
-                if end_ms:
-                    summary["duration_s"] = max(
-                        0.0,
-                        (end_ms - mission_row["created_ms"]) / 1000.0,
-                    )
+            _enrich_mission_summary(summary, mission_row, continuation)
+            if summary["status"] == "running" and mission_row["created_ms"]:
+                ticking[len(sessions)] = mission_row["created_ms"]
         artifact_count = item.count
         summary["artifact_count"] = artifact_count
         summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (
@@ -1252,20 +1258,25 @@ async def get_output_artifact_raw(slug: str, path: str, request: Request) -> dic
 
 @router.get("/{slug}/files/{path:path}/download")
 async def download_output_artifact(
-    slug: str, path: str, request: Request, disposition: str = "attachment"
-) -> FileResponse:
+    slug: str, path: str, request: Request, disposition: str = "attachment", preview: str = ""
+) -> Response:
     """Serve a single artifact file for download or inline viewing.
 
     ``disposition=attachment`` (default) → browser saves to Downloads;
     ``disposition=inline`` → browser renders natively (PDF/HTML/image/text).
-    Streams the file (no 1 MiB inline ceiling). Sandboxed via the deliverable
+    Inline chat tiles may request a bounded raster copy with preview=chat.
+    Otherwise stream the original (no 1 MiB inline ceiling). Apply the deliverable
     allowlist in ``_resolve_artifact_target``.
     """
     if disposition not in ("attachment", "inline"):
         disposition = "attachment"
-    target = _resolve_artifact_target(request, slug, path)
+    target = await asyncio.to_thread(_resolve_artifact_target, request, slug, path)
     media_type, _ = mimetypes.guess_type(target.name)
     headers = {"X-Content-Type-Options": "nosniff"}
+    # Chat media archives are content-addressed (SHA-256 of scope + bytes), so
+    # once written they are immutable and can be served straight from browser cache.
+    if slug.startswith("chat-media-"):
+        headers["Cache-Control"] = "private, max-age=31536000, immutable"
     # A worker-written file rendered inline lives in the app origin, so every
     # inline response gets the sandboxing no-script CSP the /view route uses.
     # A list of "active" types is a trap: XHTML, XML with an XHTML namespace
@@ -1274,6 +1285,15 @@ async def download_output_artifact(
     # document, and the viewer renders out of the app origin anyway.
     if disposition == "inline" and media_type not in _INLINE_PLUGIN_TYPES:
         headers["Content-Security-Policy"] = VIEW_HEADER_CSP
+    if disposition == "inline" and preview == "chat" and "range" not in request.headers:
+        from dodaios.ui.web.chat_thumbnail import thumbnail
+
+        small = await thumbnail(slug, target)
+        if small is not None:
+            data, mime = small
+            headers["Cache-Control"] = "private, max-age=31536000, immutable"
+            headers["Content-Disposition"] = "inline"
+            return Response(data, media_type=mime, headers=headers)
     return FileResponse(
         target,
         media_type=media_type or "application/octet-stream",
@@ -1656,6 +1676,32 @@ def _available_openers() -> list[dict[str, str]]:
     return out
 
 
+_FEATURED_EDITORS: tuple[str, ...] = ("code", "cursor")
+
+
+def featured_editor_launchers() -> list[dict[str, Any]]:
+    """Featured code editors (VS Code, Cursor) with install status.
+
+    Another installed editor only stands in when neither featured editor is on
+    this computer.
+    """
+    labels = dict(_OPENER_EDITORS)
+    installed = [
+        entry["id"] for entry in _available_openers() if entry["id"] in labels
+    ]
+    editors: list[dict[str, Any]] = [
+        {"id": oid, "label": labels[oid], "installed": oid in installed}
+        for oid in _FEATURED_EDITORS
+    ]
+    if not any(editor["installed"] for editor in editors):
+        editors += [
+            {"id": oid, "label": labels[oid], "installed": True}
+            for oid in installed
+            if oid not in _FEATURED_EDITORS
+        ][:2]
+    return editors
+
+
 class OpenWithBody(BaseModel):
     opener: str
 
@@ -1855,6 +1901,7 @@ async def delete_output(slug: str, request: Request) -> dict[str, Any]:
     except OSError as exc:
         logger.warning("outputs: deleting run %s failed: %s", slug, exc)
         raise HTTPException(status_code=500, detail=f"delete failed: {exc}") from exc
+    request.app.state.output_listing = None
     logger.info("outputs: deleted run %s (%d folder(s))", slug, removed)
     return {"deleted": "run", "slug": slug}
 
@@ -1888,5 +1935,6 @@ async def delete_output_artifact(slug: str, path: str, request: Request) -> dict
     except OSError as exc:
         logger.warning("outputs: deleting %s/%s failed: %s", slug, path, exc)
         raise HTTPException(status_code=500, detail=f"delete failed: {exc}") from exc
+    request.app.state.output_listing = None
     logger.info("outputs: deleted %s/%s (%s)", slug, path, deleted)
     return {"deleted": deleted, "slug": slug, "path": path}

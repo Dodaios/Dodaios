@@ -65,6 +65,22 @@ describe("the numeric keypad", () => {
   });
 });
 
+describe("keys a mouse or keyboard utility sends", () => {
+  it("counts Ctrl+= typed with no key position", () => {
+    expect(appZoomIntentFor(key({ key: "=", code: "", ctrlKey: true }), PC)).toBe("in");
+    expect(appZoomIntentFor(key({ key: "-", code: "", ctrlKey: true }), PC)).toBe("out");
+    expect(appZoomIntentFor(key({ key: "=", code: "", metaKey: true }), MAC)).toBe("in");
+  });
+
+  it("zooms with a device's own zoom buttons, on any chord setting", () => {
+    expect(appZoomIntentFor(key({ key: "ZoomIn", code: "" }), PC)).toBe("in");
+    expect(appZoomIntentFor(key({ key: "ZoomOut", code: "" }), MAC)).toBe("out");
+    const none = { in: "", out: "", reset: "" };
+    expect(appZoomIntentFor(key({ key: "ZoomIn", code: "" }), none)).toBe("in");
+    expect(appZoomIntentFor(key({ key: "ZoomIn", code: "", ctrlKey: true }), PC)).toBeNull();
+  });
+});
+
 describe("the platform modifier", () => {
   it("is Command on a Mac and Ctrl elsewhere", () => {
     expect(appZoomIntentFor(key({ key: "=", code: "Equal", metaKey: true }), MAC)).toBe("in");

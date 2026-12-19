@@ -6,6 +6,8 @@ import hashlib
 import json
 import re
 
+from dodaios.core.agent_orchestration import is_coding_agent_inspection
+
 _NEW_PANE = re.compile(
     r"\b(?:new|fresh|neu(?:e[nsrm]?|en)?|weiteren?)\s+"
     r"(?P<cli>(?:[\w-]+\s+){0,4}?)"
@@ -17,41 +19,8 @@ _NEGATED = re.compile(
     re.IGNORECASE,
 )
 
-# Caption vocabulary. In German the lookup verb can be split by the thread
-# title, or the ASR can insert spaces and fillers before the final verb.
-_AGENT_REFERENCE = re.compile(r"\b(?:agents?|agenten|panes?|threads?)\b", re.IGNORECASE)
-_INSPECTION = re.compile(
-    r"\b(?:drauf\s*(?:schauen|gucken|sehen|schau|guck)|"
-    r"an\s*schauen|nach\s*schauen|"
-    r"(?:schau|guck|sieh|schauen|gucken)\b[^.!?;]{0,100}\b(?:an|nach|drauf)|"
-    r"wie\s+weit|was\s+macht|"
-    r"look\s+(?:at|in\s+on)|check(?:\s+in)?\s+on|inspect|"
-    r"mirar|revisar|consultar|verificar|olhar)\b",
-    re.IGNORECASE,
-)  # i18n-allow: caption vocabulary
-_LAUNCH = re.compile(
-    r"\b(?:(?:start|launch|spawn|create|open|send|starte[ns]?|"
-    r"erstell\w*|öffne\w*|schick\w*|lanz\w*|cri\w*)\b"  # i18n-allow: caption vocabulary
-    r"[^.!?;]{0,75}\b(?:agents?|agenten|panes?|threads?)|"
-    r"(?:agents?|agenten)\b[^.!?;]{0,35}\b(?:losschicken|starten|erstellen|"
-    r"los\s+schicken|iniciar))\b",
-    re.IGNORECASE,
-)  # i18n-allow: caption vocabulary
 
-
-def is_coding_agent_inspection(utterance: str) -> bool:
-    """Recognize a clear read of an existing agent from the latest caption.
-
-    This is a veto on inferred dispatch, not a general action classifier. A
-    positive launch clause keeps mixed orders available to the tool model.
-    """
-    if not (_AGENT_REFERENCE.search(utterance) and _INSPECTION.search(utterance)):
-        return False
-    for match in _LAUNCH.finditer(utterance):
-        before = utterance[max(0, match.start() - 80):match.start()]
-        if not _NEGATED.search(before) and not _NEGATED.search(match[0]):
-            return False
-    return True
+__all__ = ["dispatch_context", "is_coding_agent_inspection"]
 
 
 def dispatch_context(utterance: str, config: dict, trace_id: str) -> dict:
@@ -80,6 +49,10 @@ def dispatch_context(utterance: str, config: dict, trace_id: str) -> dict:
     turn = config.get("task_revision", config.get("turn_id", trace_id))
     seed = json.dumps([conversation, turn], ensure_ascii=False)
     scopes = {"_dispatch_scope": hashlib.sha256(seed.encode()).hexdigest()}
+    if conversation:
+        scopes["_conversation_scope"] = hashlib.sha256(
+            f"conv:{conversation}".encode()
+        ).hexdigest()
     # A chat's MCP calls each have a trace of their own. What the turn was last
     # told recognises its repeated creations; it must not widen the guards on
     # existing agents, which read the dispatch scope only.

@@ -41,12 +41,14 @@ class ScriptedService(AgentChatService):
         self.authors: list[dict[str, str] | None] = []
         self.steps: dict[str, list[Any]] = {}
         self.hold: asyncio.Event | None = None
+        self.runner_started = asyncio.Event()
 
     async def send(self, session_id: str, text: str, *args: Any, **kwargs: Any) -> str:
         self.authors.append(kwargs.get("author"))
 
         async def runner(handle: Any, prompt: str) -> None:
             self.prompts.append((session_id, prompt))
+            self.runner_started.set()
             if self.hold is not None:
                 await self.hold.wait()
             queue = self.steps.get(session_id) or []
@@ -97,7 +99,16 @@ class Rig:
     async def settle(self) -> None:
         for _ in range(400):
             await asyncio.sleep(0.01)
-            busy = self.service.running_session_ids() or self.orchestrator.threads._tasks
+            queues = getattr(self.service, "_society_send_queues", {})
+            queued = any(
+                q.items or q.starting or (q.drain is not None and not q.drain.done())
+                for q in queues.values()
+            )
+            busy = (
+                self.service.running_session_ids()
+                or self.orchestrator.threads._tasks
+                or queued
+            )
             if not busy:
                 return
         raise AssertionError("the threads did not settle")
@@ -109,11 +120,13 @@ async def rig(tmp_path, monkeypatch):
 
     from dodaios.agent_chat import launch_models
     from dodaios.agent_chat import service as chat_service
-    from dodaios.agentic_ide import activity
+    from dodaios.agentic_ide import activity, ui_prefs
     from dodaios.agentic_ide import session as session_mod
     from dodaios.society import coding_threads
 
     task_state.reset()
+    monkeypatch.setattr(ui_prefs, "_store_path", lambda: tmp_path / "ui_prefs.json")
+    ui_prefs.reset()
     monkeypatch.setattr(activity, "STAMP_FRESH_S", 3600.0)
     monkeypatch.setattr(library, "_root", lambda: tmp_path / "library")
     monkeypatch.setattr(resume_store, "_store_path", lambda: tmp_path / "snapshot.json")
@@ -1421,3 +1434,96 @@ async def test_without_a_run_recorder_the_brief_goes_out_as_the_lead_wrote_it(ri
     await create(rig)
     await rig.settle()
     assert [text for _sid, text in rig.service.prompts] == ["Fix the failing tests"]
+
+
+async def test_omitted_mode_follows_active_grid_view_and_spawns_pane(rig: Rig):
+    """When the person is in Grid view, an agent spawned without mode opens in Grid."""
+    from dodaios.agentic_ide import ui_prefs
+
+    panes = len(rig.workspace.terminals)
+    ui_prefs.set_ide_view("grid", on_screen=True)
+    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    assert result["status"] == "created" and result["mode"] == "grid", result
+    assert len(rig.workspace.terminals) == panes + 1
+    assert all(a["terminal_id"].startswith("pane:") for a in result["agents"])
+    assert rig.threads() == []
+
+
+async def test_omitted_mode_follows_remembered_grid_view_when_away_from_ide(rig: Rig):
+    """When the person left Grid view for another page, new agents still open in Grid."""
+    from dodaios.agentic_ide import ui_prefs
+
+    panes = len(rig.workspace.terminals)
+    ui_prefs.set_ide_view("grid", on_screen=True)
+    ui_prefs.set_ide_view("grid", on_screen=False)
+    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    assert result["status"] == "created" and result["mode"] == "grid", result
+    assert len(rig.workspace.terminals) == panes + 1
+    assert rig.threads() == []
+
+
+async def test_explicit_chat_mode_still_spawns_thread_while_in_grid_view(rig: Rig):
+    """Explicit mode='chat' opens a thread even when the user's active view is Grid."""
+    from dodaios.agentic_ide import ui_prefs
+
+    ui_prefs.set_ide_view("grid", on_screen=True)
+    result = await create(rig, mode="chat", prompt="Check the build in chat")
+    await rig.settle()
+    assert result["success"] is True
+    assert len(rig.threads()) == 1
+    assert str(result["agents"][0]["terminal_id"]).startswith("thread:")
+
+
+# ----------------------------------------- while_busy='queue' on chat threads
+
+
+def _make_png_ref(monkeypatch, *, scope: str = "scope-1") -> tuple[Any, str]:
+    import io
+
+    from PIL import Image
+
+    from dodaios.core import image_references
+
+    store = image_references.ImageReferences(schedule_expiry=False)
+    monkeypatch.setattr(image_references, "_STORE", store)
+    out = io.BytesIO()
+    Image.new("RGB", (24, 16), "blue").save(out, format="PNG")
+    ref = store.add(scope, out.getvalue(), "image/png", source="upload")
+    return store, ref
+
+
+async def test_queue_on_idle_thread_delivers_immediately(rig: Rig, monkeypatch):
+    _, ref = _make_png_ref(monkeypatch, scope="scope-idle")
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await rig.settle()
+
+    sent = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Run immediately on idle thread",
+            "image_refs": [ref],
+            "_image_scope": "scope-idle",
+            "while_busy": "queue",
+            "request_id": uuid4().hex,
+        }
+    )
+
+    assert sent["status"] == "accepted", sent
+    assert sent["submitted"] is True
+    assert sent["input_written"] is True
+    assert sent["completed"] is False
+    assert sent["images"][0]["image_ref"] == ref
+    await rig.settle()
+    assert len(rig.service.prompts) == 2
+    assert rig.service.prompts[1][1].startswith("Run immediately on idle thread")
+    # Nothing was queued, so no message_queued notice was emitted.
+    notices = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "notice" and (e.get("payload") or {}).get("kind") == "message_queued"
+    ]
+    assert notices == []
+

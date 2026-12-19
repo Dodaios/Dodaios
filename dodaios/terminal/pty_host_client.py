@@ -606,7 +606,7 @@ def _start_host(
     """
     import dodaios
     from dodaios.core.frozen import is_frozen
-    from dodaios.ui.relauncher import spawn_detached
+    from dodaios.desktop_shell.relauncher import spawn_detached
 
     # The host must import THIS jarvis, whichever interpreter path found it.
     package_root = str(Path(dodaios.__file__).resolve().parent.parent)

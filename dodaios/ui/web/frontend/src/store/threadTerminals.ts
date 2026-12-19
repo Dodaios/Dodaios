@@ -19,6 +19,7 @@ export interface ThreadShell {
   folder: string;
   /** Shown as "Terminal N"; counted per folder. */
   number: number;
+  action?: { label: string; command: string };
 }
 
 const HEIGHT_KEY = "jarvis.ide.threadDrawerHeight.v1";
@@ -52,7 +53,9 @@ interface ThreadTerminalsState {
    */
   toggle: () => void;
   /** Open one more shell in the current folder and bring it forward. */
-  addShell: () => void;
+  addShell: (action?: ThreadShell["action"]) => boolean;
+  /** A remounted drawer must never rerun a command that the first shell received. */
+  takeInput: (id: string) => string | undefined;
   /** End a shell; the drawer goes down with the folder's last one. */
   closeShell: (id: string) => void;
   select: (id: string) => void;
@@ -86,17 +89,25 @@ export const useThreadTerminalsStore = create<ThreadTerminalsState>((set, get) =
     if (shellsIn(state.shells, state.folder).length === 0) get().addShell();
     else set({ open: true });
   },
-  addShell: () => {
+  addShell: (action) => {
     const { folder, shells, active } = get();
-    if (!folder) return;
+    if (!folder) return false;
     const here = shellsIn(shells, folder);
     if (here.length >= MAX_FOLDER_SHELLS) {
       set({ open: true });
-      return;
+      return false;
     }
     const id = `thread-shell-${crypto.randomUUID()}`;
     const number = Math.max(0, ...here.map((shell) => shell.number)) + 1;
-    set({ open: true, shells: [...shells, { id, folder, number }], active: { ...active, [folder]: id } });
+    set({ open: true, shells: [...shells, { id, folder, number, action }], active: { ...active, [folder]: id } });
+    return true;
+  },
+  takeInput: (id) => {
+    const { shells } = get();
+    const action = shells.find((shell) => shell.id === id)?.action;
+    if (!action?.command) return undefined;
+    set({ shells: shells.map((shell) => shell.id !== id ? shell : { ...shell, action: { ...action, command: "" } }) });
+    return action.command + "\r";
   },
   closeShell: (id) => {
     const { shells, active, folder, open } = get();

@@ -8,7 +8,8 @@
  * 2026 T3 Tools Inc. — third_party/t3code/LICENSE. Changes: folders are
  * labelled by their own name, and the paths come from inline code spans.
  */
-import { fileRefInCode, type FileRef } from "./chatPaths";
+import { localPathFromChatHref } from "./chatLinks";
+import { fileRefInCode, splitLocation, type FileRef } from "./chatPaths";
 
 /** The comparable form of a path: forward slashes, no trailing slash. */
 export function fileRefKey(path: string): string {
@@ -93,4 +94,31 @@ export function fileRefsInMarkdown(markdown: string): string[] {
     if (ref) paths.push(ref.path);
   }
   return paths;
+}
+
+/** A Markdown link or picture target: `](<C:/My Files/a.png>)`, `](/tmp/a.png)`. */
+const LINK_TARGET = /\]\((?:<([^>\n]+)>|([^)\s]+))\)/g;
+const ABSOLUTE = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i;
+/** A bound on the lookups one click can cause. */
+const MAX_NAMED_FOLDERS = 5;
+
+/**
+ * The folders a Markdown text names in full: the folders themselves first,
+ * then the folders of the files it names in full. "All files are in
+ * `C:\out\`: `logo.png`" means `logo.png` is looked for in `C:\out`.
+ */
+export function namedFolders(markdown: string): string[] {
+  const prose = markdown.replace(FENCED_BLOCK, "");
+  const linked = Array.from(prose.matchAll(LINK_TARGET), (match) => localPathFromChatHref(match[1] ?? match[2]))
+    .flatMap((path) => (path ? [splitLocation(path).path] : []));
+  const folders: string[] = [];
+  const parents: string[] = [];
+  for (const path of [...fileRefsInMarkdown(prose), ...linked]) {
+    if (!ABSOLUTE.test(path)) continue;
+    const key = fileRefKey(path);
+    const name = fileRefName(key);
+    if (/[\\/]$/.test(path) || !/.\.[a-z0-9]{1,10}$/i.test(name)) folders.push(key);
+    else parents.push(key.slice(0, key.lastIndexOf("/")));
+  }
+  return [...new Set([...folders, ...parents])].filter(Boolean).slice(0, MAX_NAMED_FOLDERS);
 }

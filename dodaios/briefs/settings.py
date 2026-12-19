@@ -28,6 +28,7 @@ class BriefSettings:
     lead_answers_questions: bool = True
     acceptance: bool = True
     record: bool = True
+    field_terms: bool = True
 
 
 _CURRENT: BriefSettings = BriefSettings()
@@ -49,6 +50,7 @@ def configure(config: Any) -> BriefSettings:
             ),
             acceptance=bool(getattr(section, "acceptance", defaults.acceptance)),
             record=bool(getattr(section, "record", defaults.record)),
+            field_terms=bool(getattr(section, "field_terms", defaults.field_terms)),
         )
     except Exception:  # noqa: BLE001 - a broken section must not stop the app from starting
         log.warning("brief settings: [briefs] is not readable, defaults apply", exc_info=True)

@@ -229,7 +229,7 @@
       "longevity": "self_renewing",
       "auth": {
         "mode": "hosted_mcp_oauth_dcr",
-        "discovery_url": "https://observability.mcp.cloudflare.com/.well-known/oauth-protected-resource",
+        "discovery_url": "https://observability.mcp.cloudflare.com/.well-known/oauth-protected-resource/mcp",
         "mcp_url": "https://observability.mcp.cloudflare.com/mcp",
         "refresh_supported": true,
         "capabilities": [

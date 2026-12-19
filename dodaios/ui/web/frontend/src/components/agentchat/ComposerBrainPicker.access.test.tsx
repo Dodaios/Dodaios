@@ -61,3 +61,16 @@ test("search keeps both access paths explicit and selecting a result remembers i
   expect(onChange).toHaveBeenCalledWith("openai-codex\u0001model");
   expect(JSON.parse(localStorage.getItem(MODEL_ACCESS_KEY)!)).toEqual({ openai: "subscription" });
 });
+
+test("favorites filter opens directly on the access path that holds the starred model", async () => {
+  const { onChange } = mount();
+  const panel = await open();
+  // Star the API-key model, then switch back to Subscription and enable the star filter.
+  fireEvent.click(within(panel).getByRole("radio", { name: "API key" }));
+  fireEvent.click(within(panel).getByTestId("composer-model-star"));
+  fireEvent.click(within(panel).getByRole("radio", { name: "Subscription" }));
+  fireEvent.click(within(panel).getByTestId("composer-model-rail-favorites"));
+  expect(within(panel).getAllByRole("option").map((o) => o.getAttribute("data-value"))).toEqual(["openai\u0001model"]);
+  expect(within(panel).queryByRole("radiogroup")).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});

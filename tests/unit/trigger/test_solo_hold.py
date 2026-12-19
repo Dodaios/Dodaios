@@ -93,14 +93,18 @@ def test_a_key_before_the_delay_makes_it_a_shortcut() -> None:
     assert events == []
 
 
-def test_a_key_after_the_press_cancels_and_the_release_stays_silent() -> None:
+def test_input_after_the_press_keeps_dictating_until_release() -> None:
+    """Once confirmed, clicking or pressing other keys must not abort dictation."""
     events: list[str] = []
     gate = _gate(events)
     gate.down(alone=True)
     _last_timer().fire()
-    gate.spoil()
+    gate.spoil()  # mouse click or another key during active dictation
+    gate.spoil()  # repeated clicks/keys still do not abort
+    assert gate.state == "active"
+    assert events == ["press"]
     gate.up()
-    assert events == ["press", "cancel"]
+    assert events == ["press", "release"]
 
 
 def test_a_quick_tap_fires_nothing() -> None:
@@ -182,14 +186,15 @@ def test_early_start_is_taken_back_by_a_tap() -> None:
     assert events == ["early", "abandon"]
 
 
-def test_early_start_a_key_after_the_window_cancels_as_before() -> None:
+def test_early_start_input_after_the_window_keeps_dictating_until_release() -> None:
     events: list[str] = []
     gate = _early_gate(events)
     gate.down(alone=True)
     _last_timer().fire()
-    gate.spoil()  # cmd held a moment, then tab
+    gate.spoil()  # mouse click or another key after confirmation
+    assert events == ["early", "press"]
     gate.up()
-    assert events == ["early", "press", "cancel"]
+    assert events == ["early", "press", "release"]
 
 
 def test_early_start_never_fires_with_other_input_held() -> None:
@@ -251,15 +256,97 @@ def test_quartz_cmd_held_alone_dictates() -> None:
     assert events == ["press", "release"]
 
 
-def test_quartz_cmd_tab_after_the_press_cancels() -> None:
+def test_quartz_other_key_after_confirmation_keeps_dictating_until_release() -> None:
     events: list[str] = []
     backend = _quartz(events)
     backend._handle_flags(_FLAG_CMD)
     _last_timer().fire()
     backend._handle_key_down(_KC_TAB)
     backend._handle_key_up(_KC_TAB)
+    backend._handle_key_down(_KC_C)
+    backend._handle_key_up(_KC_C)
+    assert events == ["press"]
     backend._handle_flags(0)
-    assert events == ["press", "cancel"]
+    assert events == ["press", "release"]
+
+
+def test_quartz_mouse_click_after_confirmation_keeps_dictating_until_release() -> None:
+    events: list[str] = []
+    backend = _quartz(events)
+    backend._handle_flags(_FLAG_CMD)
+    _last_timer().fire()
+    backend._spoil_solo()  # primary click while actively dictating
+    backend._spoil_solo()  # another click while actively dictating
+    assert events == ["press"]
+    backend._handle_flags(0)
+    assert events == ["press", "release"]
+
+
+def test_quartz_extra_modifier_after_confirmation_keeps_dictating_until_release() -> None:
+    events: list[str] = []
+    backend = _quartz(events)
+    backend._handle_flags(_FLAG_CMD)
+    _last_timer().fire()
+    backend._handle_flags(_FLAG_CMD | _FLAG_SHIFT)
+    backend._handle_flags(_FLAG_CMD)
+    assert events == ["press"]
+    backend._handle_flags(0)
+    assert events == ["press", "release"]
+
+
+def test_quartz_multi_modifier_dictation_survives_clicks_and_keys_until_release() -> None:
+    """A modifier combination like Ctrl+Option keeps dictating through clicks and keys."""
+    flag_ctrl = 1 << 18
+    flag_alt = 1 << 19
+    events: list[str] = []
+    backend = QuartzHotkeyBackend()
+    backend._permission_check = lambda: True
+    backend.register(
+        [["control + alt", lambda: events.append("press"), lambda: events.append("release")]]
+    )
+    backend.set_solo_hold(
+        {
+            "control + alt": SoloHoldHooks(
+                cancel=lambda: events.append("cancel"),
+                early=lambda: events.append("early"),
+                abandon=lambda: events.append("abandon"),
+            )
+        }
+    )
+
+    backend._handle_flags(flag_ctrl | flag_alt)
+    assert events == ["early"]
+    _last_timer().fire()
+    assert events == ["early", "press"]
+
+    # Clicking around with the mouse, pressing another key (mapped or unmapped),
+    # and tapping an extra modifier must not abort the active dictation.
+    backend._spoil_solo()
+    backend._handle_key_down(_KC_C)
+    backend._handle_key_up(_KC_C)
+    backend._handle_key_down(0xFF)  # unmapped keycode
+    backend._handle_flags(flag_ctrl | flag_alt | _FLAG_SHIFT)
+    backend._handle_flags(flag_ctrl | flag_alt)
+    assert events == ["early", "press"]
+
+    # Releasing the dictation chord submits the recording.
+    backend._handle_flags(0)
+    assert events == ["early", "press", "release"]
+
+
+def test_quartz_release_while_other_key_or_modifier_held_still_submits() -> None:
+    events: list[str] = []
+    backend = _quartz_early(events)
+    backend._handle_flags(_FLAG_CMD)
+    _last_timer().fire()
+    backend._handle_key_down(_KC_C)
+    backend._handle_flags(_FLAG_CMD | _FLAG_SHIFT)
+    # Releasing Command while Shift and 'c' are still held ends and submits dictation.
+    backend._handle_flags(_FLAG_SHIFT)
+    assert events == ["early", "press", "release"]
+    backend._handle_key_up(_KC_C)
+    backend._handle_flags(0)
+    assert events == ["early", "press", "release"]
 
 
 def test_quartz_a_second_modifier_makes_it_a_shortcut() -> None:
@@ -329,6 +416,22 @@ def test_quartz_early_cmd_starts_at_the_key_down() -> None:
     assert events == ["early", "press", "release"]
 
 
+def test_quartz_early_clicks_and_keys_after_confirmation_still_submit_on_release() -> None:
+    events: list[str] = []
+    backend = _quartz_early(events)
+    backend._handle_flags(_FLAG_CMD)
+    assert events == ["early"]
+    _last_timer().fire()
+    backend._spoil_solo()  # mouse click while dictating
+    backend._handle_key_down(_KC_C)
+    backend._handle_key_up(_KC_C)
+    backend._handle_flags(_FLAG_CMD | _FLAG_SHIFT)
+    backend._handle_flags(_FLAG_CMD)
+    assert events == ["early", "press"]
+    backend._handle_flags(0)
+    assert events == ["early", "press", "release"]
+
+
 def test_quartz_early_cmd_c_takes_the_start_back() -> None:
     events: list[str] = []
     backend = _quartz_early(events)
@@ -356,6 +459,62 @@ def test_quartz_stop_forgets_a_pending_hold() -> None:
     backend.stop()
     _last_timer().fire()
     assert events == []
+
+
+def test_quartz_tap_callback_mouse_clicks_and_keys_during_active_dictation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise the real Quartz event-tap callback with left/right clicks and keys."""
+    from tests.fakes.fake_quartz_tap import FakeQuartz
+    from tests.fakes.fake_tcc import TccService, install_port, make_darwin_port
+
+    port, tcc = make_darwin_port()
+    tcc.grant(TccService.INPUT_MONITORING)
+    install_port(monkeypatch, port)
+    fake = FakeQuartz(tcc).install(monkeypatch)
+
+    events: list[str] = []
+    backend = QuartzHotkeyBackend()
+    backend.register(
+        [["window", lambda: events.append("press"), lambda: events.append("release")]]
+    )
+    backend.set_solo_hold(
+        {
+            "window": SoloHoldHooks(
+                cancel=lambda: events.append("cancel"),
+                early=lambda: events.append("early"),
+                abandon=lambda: events.append("abandon"),
+            )
+        }
+    )
+    try:
+        backend.start()
+        # Inside the 0.3s window: Command+LeftClick is still treated as a shortcut.
+        assert fake.deliver_flags(_FLAG_CMD) is True
+        assert fake.deliver_primary_click(button="left") is True
+        assert fake.deliver_flags(0) is True
+        assert events == ["early", "abandon"]
+
+        # Confirmed active dictation: left/right clicks and other keys never abort it.
+        events.clear()
+        assert fake.deliver_flags(_FLAG_CMD) is True
+        assert events == ["early"]
+        _last_timer().fire()
+        assert events == ["early", "press"]
+
+        assert fake.deliver_primary_click(button="left") is True
+        assert fake.deliver_primary_click(button="right") is True
+        assert fake.deliver_key(_KC_C, down=True) is True
+        assert fake.deliver_key(_KC_C, down=False) is True
+        assert fake.deliver_flags(_FLAG_CMD | _FLAG_SHIFT) is True
+        assert fake.deliver_flags(_FLAG_CMD) is True
+        assert events == ["early", "press"]
+
+        # Only releasing Command ends the dictation.
+        assert fake.deliver_flags(0) is True
+        assert events == ["early", "press", "release"]
+    finally:
+        backend.stop()
 
 
 # ---------------------------------------------------------------- pynput
@@ -394,15 +553,16 @@ def test_pynput_right_super_held_alone_dictates() -> None:
     assert events == ["press", "release"]
 
 
-def test_pynput_key_after_the_press_cancels() -> None:
+def test_pynput_key_after_the_press_keeps_dictating_until_release() -> None:
     events: list[str] = []
     backend = _pynput(events)
     backend._on_press_key(_Key(name="cmd"))
     _last_timer().fire()
     backend._on_press_key(_Key(name="tab"))
     backend._on_release_key(_Key(name="tab"))
+    assert events == ["press"]
     backend._on_release_key(_Key(name="cmd"))
-    assert events == ["press", "cancel"]
+    assert events == ["press", "release"]
 
 
 # ---------------------------------------------------------------- the trigger

@@ -1,0 +1,424 @@
+# Requests about server-side software work, as people say them; see tests/eval/test_field_terms.py.
+
+# --- backend and apis -----------------------------------------------------------
+- id: api-idempotency-en
+  said: ugh customers say they got charged twice when they double click the pay button, can you look at the checkout endpoint
+  # A double charge at checkout is a payment problem first; the API's
+  # idempotency key is read as well (backend_api comes second).
+  field: payments_ecommerce
+  terms: [idempotency key]
+- id: api-idempotency-de
+  said: die Bestellung wird manchmal doppelt angelegt wenn das Handy kurz hängt, schau dir mal den API Aufruf an
+  field: backend_api
+  terms: [idempotency key]
+- id: api-timeout-es
+  said: la app a veces se queda cargando cuando llama al backend, quiero que corte despues de unos segundos
+  field: backend_api
+  terms: [request timeout]
+- id: api-rate-limit-pt
+  said: a api do fornecedor bloqueia a gente depois de umas 100 requisicoes, acho que tem limite de requisicoes por minuto, ajusta o cliente pra respeitar isso
+  field: backend_api
+  terms: [rate limiting]
+- id: api-cache-en
+  said: the admin dashboard still shows the old prices for like 10 minutes after we change them through the api
+  field: backend_api
+  terms: [cache invalidation]
+- id: api-cors-de
+  said: mit curl geht alles aber das Frontend kann die API nicht aufrufen, im Browser wird die Anfrage blockiert
+  field: backend_api
+  terms: [CORS policy]
+- id: api-pagination-es
+  said: en la siguiente pagina salen elementos repetidos y faltan otros, revisa el endpoint que devuelve la lista
+  field: backend_api
+  terms: [cursor pagination]
+- id: api-webhook-en
+  said: the payment provider says our signature doesn't match, so the callback from the payment provider never arrives in our backend
+  field: backend_api
+  terms: [webhook signature verification]
+- id: api-breaking-pt
+  said: renomeei um campo na api e os apps antigos pararam de funcionar, como faço sem quebrar os clientes antigos
+  field: backend_api
+  terms: [breaking API change]
+- id: api-retry-en
+  said: when the shipping api is down for a second our call just fails, it should wait before retrying and try again automatically
+  field: backend_api
+  terms: [retry with exponential backoff]
+
+- id: api-429-en
+  said: Request failed with status code 429 when we sync the contacts
+  field: backend_api
+  terms: [rate limiting]
+- id: api-webhook-twice-en
+  said: the payment webhook is processed twice and the customer gets two emails
+  field: backend_api
+  terms: [idempotency key]
+- id: api-pagination-en
+  said: the api returns all 50000 rows at once, can we page it
+  field: backend_api
+  terms: [cursor pagination]
+- id: api-cache-de
+  said: irgendwie zeigt die Seite nach dem Ändern noch die alten Preise an, erst nach ein paar Minuten kommt der neue Stand, das kommt aus der API
+  field: backend_api
+  terms: [cache invalidation]
+
+# --- databases -------------------------------------------------------------------
+- id: db-lost-update-en
+  said: sometimes when two people save at the same time one change is just gone
+  field: databases
+  terms: [lost update]
+- id: db-lost-update-de
+  said: wenn zwei Leute gleichzeitig denselben Kunden bearbeiten ist eine Änderung einfach weg, das liegt irgendwo an der Datenbank
+  field: databases
+  terms: [lost update]
+- id: db-index-es
+  said: la consulta de pedidos se vuelve mas lenta cuantos mas registros tiene la tabla, ya tarda varios segundos
+  field: databases
+  terms: [missing index (full table scan)]
+- id: db-n-plus-one-pt
+  said: a pagina de pedidos faz centenas de consultas no banco de dados, parece uma consulta por linha da tabela
+  field: databases
+  terms: [N+1 query problem]
+- id: db-n-plus-one-en
+  said: the orders page is crazy slow, the logs show it fires hundreds of queries, basically one query per order item
+  field: databases
+  terms: [N+1 query problem]
+- id: db-deadlock-de
+  said: in der Datenbank kommt ab und zu deadlock detected, zwei Transaktionen blockieren sich gegenseitig
+  field: databases
+  terms: [database deadlock]
+- id: db-atomic-en
+  said: if the import crashes halfway the data is half saved, can you make it all or nothing in postgres
+  field: databases
+  terms: [atomic transaction]
+- id: db-encoding-es
+  said: en la base de datos los acentos salen raros y aparecen caracteres raros en lugar de la ñ
+  field: databases
+  terms: [character encoding mismatch]
+- id: db-orphans-pt
+  said: quando apago um cliente continuam os registros de pedidos dele no banco de dados, ficam dados orfaos
+  field: databases
+  terms: [orphaned rows]
+- id: db-migration-en
+  said: after adding the new column it is null for all the old records, the database migration should fill it in
+  field: databases
+  terms: [schema migration]
+- id: db-pool-de
+  said: nach einer Weile hängt die Datenbank und im Log steht zu viele Verbindungen
+  field: databases
+  terms: [connection pool exhaustion]
+
+- id: db-unique-de
+  said: Wenn ich auf Speichern klicke, wird der Eintrag doppelt angelegt
+  field: databases
+  terms: [missing unique constraint]
+- id: db-pool-error-en
+  said: "psycopg2.OperationalError: FATAL: sorry, too many clients already"
+  field: databases
+  terms: [connection pool exhaustion]
+- id: db-lost-update-de-filler
+  said: äh also wenn zwei Kollegen gleichzeitig im selben Auftrag was ändern dann ist die Änderung von einem einfach weg
+  field: databases
+  terms: [lost update]
+- id: db-lost-update-pt
+  said: quando duas pessoas salvam ao mesmo tempo uma alteracao some
+  field: databases
+  terms: [lost update]
+- id: db-index-en
+  said: make the dashboard load faster, the SQL query takes 5 seconds
+  field: databases
+  terms: [missing index (full table scan)]
+- id: db-migration-de
+  said: Ich brauche eine Migration, die neue Spalte ist für alle alten Einträge leer
+  field: databases
+  terms: [schema migration]
+- id: db-deadlock-en
+  said: postgres keeps saying deadlock detected when two transactions update the same rows
+  field: databases
+  terms: [database deadlock]
+
+# --- concurrency -----------------------------------------------------------------
+- id: conc-shared-state-en
+  said: the counter ends up too low when several threads update it, it should be the number of processed files
+  field: concurrency
+  terms: [shared mutable state]
+- id: conc-deadlock-de
+  said: unser Python Service friert manchmal ein ohne Fehlermeldung, ich glaube zwei Threads warten aufeinander wegen einem Lock
+  field: concurrency
+  terms: [thread deadlock]
+- id: conc-event-loop-es
+  said: el servidor no responde mientras corre la exportacion, y todo el codigo es async
+  field: concurrency
+  terms: [blocking the event loop]
+- id: conc-cancel-pt
+  said: o botao cancelar nao faz nada, a tarefa continua rodando em segundo plano depois de cancelar
+  field: concurrency
+  terms: [task cancellation]
+- id: conc-race-en
+  said: it sometimes works sometimes not, depends on which async task finishes first
+  field: concurrency
+  terms: [race condition]
+- id: conc-missing-await-en
+  said: the handler returns before the data is saved, i think we call an async function somewhere and forget it
+  field: concurrency
+  terms: [missing await]
+- id: conc-backpressure-de
+  said: der Producer ist schneller als der Consumer, die Queue wächst endlos bis irgendwann der Speicher voll ist
+  field: concurrency
+  terms: [back-pressure]
+- id: conc-starvation-es
+  said: algunas tareas nunca se ejecutan porque los hilos estan ocupados, se quedan atascadas detras de una tarea larga
+  field: concurrency
+  terms: [thread pool starvation]
+
+- id: conc-deadlock-en
+  said: we get a deadlock when two threads take the locks in a different order
+  field: concurrency
+  terms: [thread deadlock]
+- id: conc-race-requests-en
+  said: the number of active users in the report is off when two requests update it concurrently
+  field: concurrency
+  terms: [race condition]
+- id: conc-await-error-en
+  said: "RuntimeWarning: coroutine 'fetch' was never awaited"
+  field: concurrency
+  terms: [missing await]
+- id: conc-counter-es
+  said: el contador de visitas sale mal cuando hay varios hilos
+  field: concurrency
+  terms: [shared mutable state]
+- id: conc-deadlock-pt
+  said: o worker em segundo plano trava sem erro nenhum, acho que duas threads estao esperando um pelo outro
+  field: concurrency
+  terms: [thread deadlock]
+
+# --- security and authentication -------------------------------------------------
+- id: sec-session-en
+  said: after about an hour i'm suddenly logged out while typing, the refresh token thing is probably broken
+  field: security_auth
+  terms: [session expiry and token refresh]
+- id: sec-authz-de
+  said: wenn ich in der URL die ID ändere sehe ich die Rechnungen von anderen Kunden, das ist doch eine Sicherheitslücke
+  field: security_auth
+  terms: [missing authorization check]
+- id: sec-xss-es
+  said: si alguien pone un script en el comentario se ejecuta cuando otro usuario abre la pagina, es un problema de seguridad
+  field: security_auth
+  terms: [cross-site scripting]
+- id: sec-hashing-pt
+  said: as senhas estao salvas em texto puro no banco, preciso guardar as senhas de forma segura
+  field: security_auth
+  terms: [password hashing]
+- id: sec-injection-en
+  said: if someone types an apostrophe in the search box the page errors out, the query is built with string concat, is that a security issue
+  field: security_auth
+  terms: [SQL injection]
+- id: sec-leak-de
+  said: das Passwort der Datenbank landet im Logfile, das darf nicht geloggt werden, ist ein Sicherheitsproblem
+  field: security_auth
+  terms: [secret leakage]
+- id: sec-oauth-pt
+  said: o login com google da erro, diz que a url de callback nao bate com a cadastrada
+  field: security_auth
+  terms: [OAuth redirect URI mismatch]
+- id: sec-csrf-en
+  said: a malicious website can submit a form to our app and delete the account because the user is still logged in
+  field: security_auth
+  terms: [CSRF protection]
+- id: sec-bruteforce-es
+  said: alguien prueba miles de contraseñas en el login, hay que bloquear la cuenta despues de varios intentos fallidos
+  field: security_auth
+  terms: [brute-force protection]
+
+- id: sec-session-de
+  said: Nach einer Stunde werde ich automatisch ausgeloggt
+  field: security_auth
+  terms: [session expiry and token refresh]
+- id: sec-session-pt
+  said: quando o token expira o usuario é deslogado depois de uma hora e perde o que estava digitando
+  field: security_auth
+  terms: [session expiry and token refresh]
+- id: sec-session-en-filler
+  said: hey so like the thing where you login and after a while you get kicked out, can you make it not do that
+  field: security_auth
+  terms: [session expiry and token refresh]
+- id: sec-leak-en
+  said: in the logs we print the whole request including the access token, that's a security issue
+  field: security_auth
+  terms: [secret leakage]
+- id: sec-idor-en
+  said: someone could change the order id in the url and see other people's orders
+  field: security_auth
+  terms: [missing authorization check]
+
+# --- devops and ci ---------------------------------------------------------------
+- id: ops-flaky-en
+  said: the pipeline fails randomly like every third run, when i rerun the job it passes, super annoying
+  field: devops_ci
+  terms: [flaky test]
+- id: ops-env-de
+  said: lokal läuft alles aber in Produktion crasht die App beim Start, ich glaube eine Umgebungsvariable fehlt
+  field: devops_ci
+  terms: [missing environment variable]
+- id: ops-health-es
+  said: despues del despliegue el contenedor se reinicia constantemente y kubernetes lo marca como unhealthy
+  field: devops_ci
+  terms: [readiness health check]
+- id: ops-image-pt
+  said: a imagem docker esta enorme, quase 3 gb, e cada build instala as dependencias de novo
+  field: devops_ci
+  terms: [container image layers]
+- id: ops-cron-en
+  said: the nightly backup job runs an hour late since the clocks changed, the crontab is on the prod server
+  field: devops_ci
+  terms: [cron schedule and time zone]
+- id: ops-rollback-de
+  said: das letzte Deployment hat alles kaputt gemacht, wie kommen wir schnell zurück auf die vorherige Version
+  field: devops_ci
+  terms: [deployment rollback]
+- id: ops-lockfile-en
+  said: ci broke this morning without changing anything, i think a new version of some dependency broke the build
+  field: devops_ci
+  terms: [lockfile drift]
+- id: ops-disk-es
+  said: el servidor de produccion se quedo sin espacio, los logs llenan el disco cada semana
+  field: devops_ci
+  terms: [disk full]
+- id: ops-cache-pt
+  said: o build do ci usa codigo antigo, as mudancas nao estao no build e so funciona se limpar o cache
+  field: devops_ci
+  terms: [stale build cache]
+
+- id: ops-disk-error-en
+  said: "OSError: [Errno 28] No space left on device"
+  field: devops_ci
+  terms: [disk full]
+- id: ops-health-de
+  said: der Container startet ständig neu nach dem Deployment, Kubernetes sagt unhealthy
+  field: devops_ci
+  terms: [readiness health check]
+- id: ops-flaky-pt
+  said: o pipeline falha as vezes no ci mas quando rodo de novo passa
+  field: devops_ci
+  terms: [flaky test]
+- id: ops-cron-dst-en
+  said: our nightly cron job didn't run after the DST change
+  field: devops_ci
+  terms: [cron schedule and time zone]
+- id: ops-cache-en
+  said: the build uses old code even though I pushed the changes, only works after I clear the cache in ci
+  field: devops_ci
+  terms: [stale build cache]
+
+# --- networking ------------------------------------------------------------------
+- id: net-dns-en
+  said: with the ip it works but not with the hostname, the container says could not resolve host
+  field: networking
+  terms: [DNS resolution]
+- id: net-tls-de
+  said: seit heute kommt ein Fehler, das SSL Zertifikat ist abgelaufen und im Browser steht nicht sicher
+  field: networking
+  terms: [TLS certificate expiry and chain]
+- id: net-firewall-es
+  said: en localhost funciona pero desde otro ordenador de la red no puedo conectar, sale conexion rechazada
+  field: networking
+  terms: [firewall and port forwarding]
+- id: net-websocket-pt
+  said: as atualizacoes em tempo real param depois de uns minutos parado, a conexao cai e o socket nao reconecta
+  field: networking
+  terms: [WebSocket reconnect and heartbeat]
+- id: net-proxy-en
+  said: at work behind the corporate proxy pip install can't connect at all, at home it works fine
+  field: networking
+  terms: [proxy configuration]
+- id: net-reset-de
+  said: die erste Anfrage nach der Nacht schlägt immer fehl mit connection reset by peer
+  field: networking
+  terms: [idle connection reset]
+- id: net-mtu-en
+  said: over the vpn small requests work but large file uploads just hang forever
+  field: networking
+  terms: [MTU mismatch]
+- id: net-latency-es
+  said: con una conexion rapida igual va lento desde otro pais, la app hace muchas peticiones pequeñas una tras otra
+  field: networking
+  terms: [round-trip latency]
+
+- id: net-dns-error-en
+  said: "curl: (6) Could not resolve host: api.example.com"
+  field: networking
+  terms: [DNS resolution]
+- id: net-tls-es
+  said: el certificado ssl esta caducado y el navegador dice no seguro
+  field: networking
+  terms: [TLS certificate expiry and chain]
+- id: net-websocket-en
+  said: the realtime dashboard stops getting updates after a few minutes idle, the socket doesn't reconnect
+  field: networking
+  terms: [WebSocket reconnect and heartbeat]
+- id: net-firewall-en
+  said: my server works on localhost but other devices on my network can't connect to it
+  field: networking
+  terms: [firewall and port forwarding]
+- id: net-handshake-en
+  said: SSL handshake failed when calling the payment API
+  field: networking
+  terms: [TLS certificate expiry and chain]
+
+# --- requests that belong to none of these fields --------------------------------
+- id: none-docstring-en
+  said: add a docstring to this function
+  field: null
+- id: none-commit-message-en
+  said: make the commit message shorter
+  field: null
+- id: none-rename-en
+  said: rename the variable userName to displayName across the project
+  field: null
+- id: none-unit-test-en
+  said: write a unit test for the parse_date helper and keep it small
+  field: null
+- id: none-button-es
+  said: mueve el botón de guardar un poco a la derecha y ponlo en azul
+  field: null
+- id: none-font-pt
+  said: aumenta o tamanho da fonte no cabeçalho e deixa o título em negrito
+  field: null
+- id: none-refactor-de
+  said: kannst du die Klasse in kleinere Funktionen aufteilen und Typ Hinweise ergänzen
+  field: null
+- id: none-container-color-en
+  said: the background color of the container should be a bit lighter
+  field: null
+- id: none-port-language-en
+  said: port this helper from javascript to typescript
+  field: null
+- id: none-save-button-en
+  said: the save button doesn't work on mobile
+  field: null
+- id: none-same-time-en
+  said: show both panels at the same time on wide screens
+  field: null
+- id: none-index-html-en
+  said: add an index.html to the build output, it's missing index.html
+  field: null
+- id: none-readme-en
+  said: update the README with the new install steps
+  field: null
+- id: none-logging-format-en
+  said: the logs folder is messy, clean up the logging format
+  field: null
+- id: none-rename-config-en
+  said: rename the config key max_retries to retry_limit
+  field: null
+- id: none-login-label-es
+  said: cambia el texto del botón de iniciar sesión
+  field: null
+- id: none-form-field-pt
+  said: adiciona um campo de telefone no formulário de cadastro
+  field: null
+- id: none-dark-mode-de
+  said: Füge bitte einen Dark Mode hinzu
+  field: null
+- id: none-save-two-files-de
+  said: Ich will zwei Dateien gleichzeitig speichern können
+  field: null

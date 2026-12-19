@@ -21,8 +21,8 @@ from fastapi.testclient import TestClient
 
 from dodaios.core import config as config_module
 from dodaios.core.config import UIConfig
+from dodaios.looks import install
 from dodaios.marketplace import catalog_data, community_source
-from dodaios.ui.looks import install
 from dodaios.ui.web.marketplace_routes import router as market_router
 
 LOOK_ID = "neat-ring"

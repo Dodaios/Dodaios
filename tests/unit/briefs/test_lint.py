@@ -57,7 +57,7 @@ def test_a_file_the_agent_is_asked_to_create_is_not_a_missing_path(project):
     assert "path_not_found" not in _codes(found)
 
 
-def test_a_procedure_is_found_and_a_list_of_requirements_is_not():
+def test_a_procedure_is_noted_without_blocking_and_a_list_of_requirements_is_not():
     script = BriefDraft(
         task="Fix the upload.\n1. Open sync/client.py.\n2. Run `pytest tests`.\n3. Then commit.",
         criteria=GOOD.criteria,
@@ -69,11 +69,13 @@ def test_a_procedure_is_found_and_a_list_of_requirements_is_not():
         ),
         criteria=GOOD.criteria,
     )
-    assert "step_script" in _codes(lint.check(_order(script)))
-    assert "step_script" not in _codes(lint.check(_order(wants)))
+    found = lint.check(_order(script))
+    assert "step_script" in _codes(found, SEVERITY_NOTE)
+    assert "step_script" not in _codes(found)
+    assert "step_script" not in _codes(lint.check(_order(wants)), SEVERITY_NOTE)
 
 
-def test_a_suspicion_must_be_called_one():
+def test_a_suspicion_is_noted_without_blocking():
     guess = BriefDraft(
         task="Fix the upload. The cause is most likely the retry loop.", criteria=GOOD.criteria
     )
@@ -81,24 +83,29 @@ def test_a_suspicion_must_be_called_one():
         task="Fix the upload. Unverified hypothesis: the retry loop is probably the cause.",
         criteria=GOOD.criteria,
     )
-    assert "guess_as_fact" in _codes(lint.check(_order(guess)))
-    assert "guess_as_fact" not in _codes(lint.check(_order(labelled)))
+    found = lint.check(_order(guess))
+    assert "guess_as_fact" in _codes(found, SEVERITY_NOTE)
+    assert "guess_as_fact" not in _codes(found)
+    assert "guess_as_fact" not in _codes(lint.check(_order(labelled)), SEVERITY_NOTE)
 
 
-def test_a_change_needs_a_done_that_belongs_to_it():
+def test_missing_or_generic_done_is_noted_without_blocking():
     none = BriefDraft(task="Fix the upload so that no note is lost.")
     generic = BriefDraft(task=none.task, criteria="Tests and typecheck pass.")
-    assert "no_done" in _codes(lint.check(_order(none)))
-    assert "generic_done" in _codes(lint.check(_order(generic)))
-    assert not {"no_done", "generic_done"} & _codes(lint.check(_order(GOOD)))
+    none_found = lint.check(_order(none))
+    generic_found = lint.check(_order(generic))
+    assert "no_done" in _codes(none_found, SEVERITY_NOTE) and "no_done" not in _codes(none_found)
+    assert "generic_done" in _codes(generic_found, SEVERITY_NOTE)
+    assert "generic_done" not in _codes(generic_found)
+    assert not {"no_done", "generic_done"} & _codes(lint.check(_order(GOOD)), SEVERITY_NOTE)
 
 
 def test_a_question_needs_no_done():
     draft = BriefDraft(task="Explain how the upload retries work; change nothing.")
-    assert "no_done" not in _codes(lint.check(_order(draft)))
+    assert "no_done" not in _codes(lint.check(_order(draft)), SEVERITY_NOTE)
 
 
-def test_shouting_reasoning_requests_and_open_words_are_found():
+def test_shouting_reasoning_requests_and_open_words_are_noted_not_blocking():
     draft = BriefDraft(
         task=(
             "Fix the upload and make it better. IMPORTANT: do NOT break anything. NEVER skip "
@@ -106,8 +113,9 @@ def test_shouting_reasoning_requests_and_open_words_are_found():
         ),
         criteria=GOOD.criteria,
     )
-    codes = _codes(lint.check(_order(draft)))
-    assert {"shouting", "reasoning_request", "left_open"} <= codes
+    found = lint.check(_order(draft))
+    assert {"shouting", "reasoning_request", "left_open"} <= _codes(found, SEVERITY_NOTE)
+    assert _codes(found) == set()
 
 
 def test_a_git_brake_is_the_persons_to_set():
@@ -138,6 +146,23 @@ def test_a_pointer_into_the_conversation_is_found():
     assert "conversation_pointer" in _codes(lint.check(_order(draft)))
 
 
+def test_chat_ui_phrases_are_not_flagged_as_conversation_pointers():
+    draft = BriefDraft(
+        task=(
+            "Add a compact status indicator inside each thread chip so the user can tell in the "
+            "chat message whether that coding agent is working, and shrink screenshots in the "
+            "chat timeline."
+        ),
+        criteria=GOOD.criteria,
+    )
+    assert "conversation_pointer" not in _codes(lint.check(_order(draft)))
+    real = BriefDraft(
+        task="Fix the problem mentioned in the chat earlier.",
+        criteria=GOOD.criteria,
+    )
+    assert "conversation_pointer" in _codes(lint.check(_order(real)))
+
+
 def test_a_follow_up_is_not_held_to_a_first_orders_rules(project):
     draft = BriefDraft(task="Thanks. As discussed, please also fix the typo in the label.")
     facts = repo_facts.lookup(project, draft.task)
@@ -147,26 +172,31 @@ def test_a_follow_up_is_not_held_to_a_first_orders_rules(project):
     assert _codes(found) == set()
 
 
-def test_a_plan_request_is_a_fault_only_for_a_model_that_stops_on_it():
+def test_a_plan_request_is_noted_only_for_a_model_that_stops_on_it():
     draft = BriefDraft(
         task="Fix the upload. First write a plan, then share status updates.",
         criteria=GOOD.criteria,
     )
-    assert "plan_request" in _codes(lint.check(_order(draft), profiles=[profiles.CODEX]))
-    assert "plan_request" not in _codes(lint.check(_order(draft), profiles=[profiles.GEMINI]))
+    codex_found = lint.check(_order(draft), profiles=[profiles.CODEX])
+    assert "plan_request" in _codes(codex_found, SEVERITY_NOTE)
+    assert "plan_request" not in _codes(codex_found)
+    assert "plan_request" not in _codes(
+        lint.check(_order(draft), profiles=[profiles.GEMINI]), SEVERITY_NOTE
+    )
 
 
-def test_a_brief_without_a_starting_point_is_sent_back_when_the_repository_has_one(project):
+def test_a_brief_without_a_starting_point_is_noted_when_the_repository_has_one(project):
     draft = BriefDraft(
         task="The upload of a note times out on a slow connection. Make it survive that.",
         criteria=GOOD.criteria,
     )
     facts = repo_facts.lookup(project, draft.task)
     found = lint.check(_order(draft, said="fix the upload", folder=str(project)), facts=facts)
-    assert "no_starting_point" in _codes(found)
+    assert "no_starting_point" in _codes(found, SEVERITY_NOTE)
+    assert "no_starting_point" not in _codes(found)
     unknown = BriefDraft(task=draft.task + " Starting point unknown.", criteria=GOOD.criteria)
     again = lint.check(_order(unknown, said="fix the upload", folder=str(project)), facts=facts)
-    assert "no_starting_point" not in _codes(again)
+    assert "no_starting_point" not in _codes(again, SEVERITY_NOTE)
 
 
 def test_repeating_a_standing_rule_is_only_noted():
@@ -186,7 +216,7 @@ def test_looking_into_something_includes_the_fix_unless_the_person_limits_it():
     assert lint.kind_of(_order(draft, said=only_look)) != "implement"
 
 
-def test_a_brief_for_a_coding_agent_is_written_in_english_unless_they_wish_otherwise():
+def test_a_non_english_brief_is_noted_unless_they_wish_otherwise():
     german = BriefDraft(
         task=(
             "Mach den Upload der Notizen robust, damit keine Notiz "  # i18n-allow
@@ -198,12 +228,14 @@ def test_a_brief_for_a_coding_agent_is_written_in_english_unless_they_wish_other
             "Timeout nicht verloren ist."  # i18n-allow
         ),
     )
-    assert "not_english" in _codes(lint.check(_order(german)))
+    found = lint.check(_order(german))
+    assert "not_english" in _codes(found, SEVERITY_NOTE)
+    assert "not_english" not in _codes(found)
     wished = Order(
         writer="lead", draft=german, recipient=Recipient(),
         wishes="Schreib die Prompts auf Deutsch",  # i18n-allow
     )
-    assert "not_english" not in _codes(lint.check(wished))
+    assert "not_english" not in _codes(lint.check(wished), SEVERITY_NOTE)
     quoting = BriefDraft(
         task=(
             "Uploads lose the note on a timeout. The person said: "
@@ -212,8 +244,8 @@ def test_a_brief_for_a_coding_agent_is_written_in_english_unless_they_wish_other
         ),
         criteria=GOOD.criteria,
     )
-    assert "not_english" not in _codes(lint.check(_order(quoting)))
-    assert "not_english" not in _codes(lint.check(_order(GOOD)))
+    assert "not_english" not in _codes(lint.check(_order(quoting)), SEVERITY_NOTE)
+    assert "not_english" not in _codes(lint.check(_order(GOOD)), SEVERITY_NOTE)
 
 
 def test_a_german_request_that_ends_on_its_verb_is_still_a_change():

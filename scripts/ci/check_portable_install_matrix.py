@@ -61,7 +61,7 @@ REQUIREMENTS_TXT = REPO_ROOT / "requirements.txt"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 UV_LOCK = REPO_ROOT / "uv.lock"
 
-EXPECTED_UV_VERSION = "0.11.19"
+EXPECTED_UV_VERSION = "0.13.15"
 PUBLIC_PYPI = "https://pypi.org/simple"
 PYTHON_VERSIONS = ("3.11", "3.12", "3.13", "3.14")
 DEFAULT_JOBS = 4
@@ -300,27 +300,6 @@ SDIST_EXCEPTIONS = (
             "pytweening-1.2.0.tar.gz"
         ),
         profiles=frozenset({"full"}),
-    ),
-    # Vosk's base dependency srt is also a single pure-Python module. Windows
-    # ARM64 marker-excludes Vosk, so srt must not appear in that target cell.
-    SdistException(
-        name="srt",
-        version="3.5.3",
-        sha256="4884315043a4f0740fd1f878ed6caa376ac06d70e135f306a6dc44632eed0cc0",
-        url=(
-            "https://files.pythonhosted.org/packages/66/b7/"
-            "4a1bc231e0681ebf339337b0cd05b91dc6a0d701fa852bb812e244b7a030/"
-            "srt-3.5.3.tar.gz"
-        ),
-        targets=frozenset(
-            {
-                "linux-x86_64",
-                "linux-arm64",
-                "macos-x86_64",
-                "macos-arm64",
-                "windows-x86_64",
-            }
-        ),
     ),
 )
 

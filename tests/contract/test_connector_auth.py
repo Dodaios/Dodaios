@@ -20,6 +20,7 @@ from dodaios.marketplace.catalog_data import _PACKAGE_SEED_PATH, load_catalog
 from dodaios.marketplace.plugin_registry import PluginToolRegistry
 from dodaios.marketplace.token_store import InMemoryBackend, Tokens, TokenStore
 from dodaios.plugins.tool.connected_server import ConnectedRestClient
+from tests.fakes.legacy_connectors import legacy_plugin
 
 
 @pytest.mark.asyncio
@@ -81,7 +82,7 @@ async def test_local_auth_persists_only_after_successful_capability_probe(monkey
 
 @pytest.mark.asyncio
 async def test_connected_rest_tools_reach_live_registry_and_require_approval():
-    plugin = load_catalog(_PACKAGE_SEED_PATH).by_id("outlook")
+    plugin = legacy_plugin("outlook")
     store = TokenStore(InMemoryBackend())
     store.save("outlook", Tokens(access="fixture"))
     registry = PluginToolRegistry(

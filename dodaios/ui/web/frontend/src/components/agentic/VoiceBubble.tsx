@@ -74,6 +74,7 @@ import {
   fetchSpeakerMute,
   requestVoiceHangup,
   toggleSpeakerMute,
+  warmVoiceCall,
 } from "@/lib/voiceApi";
 import {
   attachToTerminal,
@@ -654,6 +655,8 @@ export function VoiceBubble({
           type="button"
           data-testid="voice-orb-button"
           onClick={() => void toggleCall()}
+          onPointerEnter={() => { if (!active) warmVoiceCall(); }}
+          onFocus={() => { if (!active) warmVoiceCall(); }}
           onDragEnter={(event) => {
             event.preventDefault();
             if (dragCarriesFiles(event.dataTransfer)) setDropPhase("over");
@@ -875,6 +878,8 @@ export function VoiceBubble({
           disabled={busy || connecting}
           aria-pressed={active}
           onClick={() => void toggleCall()}
+          onPointerEnter={() => { if (!active) warmVoiceCall(); }}
+          onFocus={() => { if (!active) warmVoiceCall(); }}
           title={
             active
               ? t("agentic_grid.voice_bubble.mic_stop")

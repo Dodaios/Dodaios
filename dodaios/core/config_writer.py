@@ -3786,3 +3786,126 @@ from dodaios.core.appearance_writer import (  # noqa: E402, F401
     set_pet_expressiveness,
     set_pet_id,
 )
+
+
+def set_agentic_ide_provider_failover(
+    *,
+    enabled: bool | None = None,
+    order: list[str] | None = None,
+    thresholds: dict[str, float] | None = None,
+    weekly_thresholds: dict[str, float] | None = None,
+    return_policy: str | None = None,
+    wait_if_reset_under_s: int | None = None,
+    path: Path = DEFAULT_CONFIG_FILE,
+) -> None:
+    """Persist ``[agentic_ide] provider_failover*`` settings atomically."""
+    if enabled is not None:
+        _patch_table(path, "agentic_ide", "provider_failover", bool(enabled))
+    if order is not None:
+        clean_order = [str(item).strip().lower() for item in order if str(item).strip()]
+        _patch_table(path, "agentic_ide", "provider_failover_order", clean_order)
+    if thresholds is not None:
+        clean_t = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_thresholds", clean_t)
+    if weekly_thresholds is not None:
+        clean_w = {
+            str(k).strip().lower(): max(50.0, min(100.0, float(v)))
+            for k, v in weekly_thresholds.items()
+            if str(k).strip()
+        }
+        _patch_table(path, "agentic_ide", "provider_failover_weekly_thresholds", clean_w)
+    if return_policy is not None:
+        policy = str(return_policy).strip().lower()
+        if policy in {"stay", "return_on_reset"}:
+            _patch_table(path, "agentic_ide", "provider_failover_return_policy", policy)
+    if wait_if_reset_under_s is not None:
+        clamped = max(0, min(1800, int(wait_if_reset_under_s)))
+        _patch_table(path, "agentic_ide", "provider_failover_wait_if_reset_under_s", clamped)
+
+
+def set_keep_awake(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist ``[agentic_ide] keep_awake`` in jarvis.toml.
+
+    Applied live via :func:`dodaios.core.power_awake.keep_awake_manager`.
+    """
+    _patch_table(path, "agentic_ide", "keep_awake", bool(enabled))
+
+
+def get_keybindings(*, path: Path = DEFAULT_CONFIG_FILE) -> dict[str, str]:
+    """Read user UI keybinding overrides from ``[ui.keybindings]`` in jarvis.toml."""
+    if path == DEFAULT_CONFIG_FILE:
+        from dodaios.core.config import resolve_config_path  # noqa: PLC0415
+
+        path = resolve_config_path()
+    if not path.exists():
+        return {}
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith(_BOM):
+        raw = raw[len(_BOM) :]
+    doc: TOMLDocument = tomlkit.parse(raw)
+    ui = doc.get("ui")
+    if not isinstance(ui, dict):
+        return {}
+    kb = ui.get("keybindings")
+    if not isinstance(kb, dict):
+        return {}
+    return {
+        str(k).strip(): str(v).strip()
+        for k, v in kb.items()
+        if str(k).strip() and str(v).strip()
+    }
+
+
+def set_keybindings(
+    overrides: dict[str, str], *, path: Path = DEFAULT_CONFIG_FILE
+) -> dict[str, str]:
+    """Persist ``[ui.keybindings]`` overrides atomically in jarvis.toml."""
+    cleaned = {
+        str(k).strip(): str(v).strip()
+        for k, v in overrides.items()
+        if str(k).strip() and str(v).strip()
+    }
+    path = _ensure_writable_config_path(path)
+    with _WRITE_LOCK:
+        raw = path.read_text(encoding="utf-8")
+        had_bom = raw.startswith(_BOM)
+        if had_bom:
+            raw = raw[len(_BOM) :]
+        doc: TOMLDocument = tomlkit.parse(raw)
+        ui = doc.get("ui")
+        if ui is None:
+            ui = tomlkit.table()
+            doc["ui"] = ui
+        kb = tomlkit.table()
+        for key, value in sorted(cleaned.items()):
+            kb[key] = value
+        ui["keybindings"] = kb
+        out = tomlkit.dumps(doc)
+        if had_bom:
+            out = _BOM + out
+        _atomic_write(path, out)
+    clear_config_cache()
+    return cleaned
+
+
+def set_read_only_plugins(plugins: list[str], *, path: Path = DEFAULT_CONFIG_FILE) -> list[str]:
+    """Persist ``[marketplace] read_only_plugins``."""
+    from .safety_config_writer import write_read_only_plugins
+
+    return write_read_only_plugins(_patch_table, plugins, path=path)
+
+
+def patch_table(
+    path: Path,
+    table: str,
+    key: str,
+    value: str | bool | int | float | list[str],
+    *,
+    extra: dict[str, str | bool | int | float | list[str]] | None = None,
+) -> None:
+    """Public atomic wrapper for setting ``[table] key = value`` in ``jarvis.toml``."""
+    _patch_table(path, table, key, value, extra=extra)

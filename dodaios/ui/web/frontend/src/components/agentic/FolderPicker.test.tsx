@@ -517,6 +517,13 @@ describe("typing a name", () => {
     expect(matchByName(entries, "shop").map((e) => e.name)).toEqual(["Shop", "shop-2", "old-shop"]);
     expect(matchByName(entries, "")).toBe(entries);
   });
+
+  it("matches multi-token words, initials, and tight subsequences", () => {
+    const entries = [{ name: "Personal Jarvis" }, { name: "webshop" }, { name: "notes" }];
+    expect(matchByName(entries, "pers jar").map((e) => e.name)).toEqual(["Personal Jarvis"]);
+    expect(matchByName(entries, "pj").map((e) => e.name)).toEqual(["Personal Jarvis"]);
+    expect(matchByName(entries, "jrvis").map((e) => e.name)).toEqual(["Personal Jarvis"]);
+  });
 });
 
 describe("typing a path", () => {

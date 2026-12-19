@@ -9,6 +9,7 @@
     "audio_unavailable": "Antigravity benötigt ein Mikrofon und Lautsprecher auf diesem Computer.",
     "local_only": "Öffne Dodaios auf dem Computer mit Mikrofon und Lautsprechern.",
     "busy": "Ein Gespräch mit Antigravity ist bereits geöffnet.",
+    "tools_unavailable": "Die Dodaios-Tools starten noch. Warte einen Moment und versuche den Anruf erneut.",
     "greeting": "Hallo, hier ist {assistant}. Was kann ich für dich tun?"
   },
   "brain": {
@@ -278,6 +279,7 @@
     }
   },
   "realtime": {
+    "reply_missing": "Ich habe dich gehört, aber die Antwort ist ausgeblieben. Der Anruf läuft noch. Du kannst mich bitten, weiterzumachen.",
     "local_output_failure": "Ich konnte das gerade nicht abspielen. Der Lautsprecher war weg.",
     "output_language_failure": "Ich konnte gerade keine sichere Antwort auf Deutsch erzeugen.",
     "handshake_failure": {
@@ -566,7 +568,7 @@
       "hang_up": "Auflegen",
       "speaker_mute": "Stimme stumm",
       "speaker_unmute": "Stimme an",
-      "compose": "Neuer Chat",
+      "compose": "Chat",
       "stop_dictation": "Diktat beenden",
       "prompt_pause": "Prompt-Modus pausieren",
       "prompt_resume": "Prompt-Modus fortsetzen"
@@ -717,7 +719,7 @@
       "local_review": "Die Änderung wartet auf dem lokalen Branch {branch} auf deine Durchsicht.",
       "pull_opened": "Pull Request #{number} eröffnet.",
       "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
-      "pull_held": "Pull Request als Entwurf gehalten und Auto-Merge abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "pull_held": "Auto-Merge am offenen Pull Request abgeschaltet, damit nichts ungesehen gemergt wird.",
       "ci_failed": "Prüfungen am Pull Request sind fehlgeschlagen ({checks}); zurück an den Agenten.",
       "merge_refused": "Nicht gemergt: {reason}",
       "merged": "Unverändert gemergt.",
@@ -735,7 +737,7 @@
       "sealed": "Gestartet, weil du es freigegeben hast.",
       "only": "Gewählt, weil es gerade der einzige Vorschlag ist, der von selbst starten darf.",
       "new": "Gewählt, weil hier noch kein Lauf dieser Art von Arbeit abgeschlossen ist.",
-      "fewest": "Gewählt, weil Folio über diese Art von Arbeit hier am wenigsten weiß. Bisher abgeschlossene Läufe dieser Art: {n}.",
+      "fewest": "Gewählt, weil es hier weniger abgeschlossene Läufe dieser Art gibt. Bisher waren es {n}.",
       "uncertain": "Gewählt, weil der Ausgang dieser Art von Arbeit hier am unsichersten ist: {clean} von {n} Läufen unverändert gemergt.",
       "unmastered": "Gewählt, weil jede andere Art von Arbeit, die starten könnte, hier beherrscht wird. Bisher abgeschlossene Läufe dieser Art: {n}.",
       "mastered": "Gewählt, obwohl diese Art von Arbeit hier beherrscht wird ({clean} der letzten {n} Läufe unverändert gemergt): Nichts anderes darf von selbst starten.",
@@ -764,5 +766,73 @@
     "option_switch_metered": "Verbrauchsabhängige Abrechnung · anderer Anbieter",
     "fired": "Nutzungslimit zurückgesetzt — die Unterhaltung wurde auf {provider} {model} automatisch fortgesetzt.",
     "expired": "Konnte nicht automatisch fortgesetzt werden: {provider} {model} ist weiterhin limitiert oder nicht verfügbar."
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "Dein Kalender ist heute frei",
+      "body": "Heute sind nur {busy_minutes} Min. verplant, mit einem {free_hours}-Stunden-Zeitfenster, {unread_count} ungelesenen Nachrichten und {open_items_count} offenen Punkten. Soll ich in deinen E-Mails nach Plänen suchen oder einen Fokusplan vorschlagen?"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "Vorbereitung vor {title}",
+      "body": "{title} beginnt in {minutes_until} Min. – es gibt {unread_count} ungelesene Nachrichten von Teilnehmenden und {open_items_count} offene Punkte dazu. Möchtest du ein kurzes Briefing?"
+    },
+    "commitment_calendar_missing": {
+      "title": "Fehlt im Kalender: {title}",
+      "body": "{title} ist für {when} geplant, steht aber noch nicht in deinem Kalender. Soll ich einen Kalendereintrag entwerfen?"
+    },
+    "commitment_calendar_clash": {
+      "title": "Terminkonflikt mit {title}",
+      "body": "{title} ({when}) überschneidet sich mit {clash_title} in deinem Kalender. Soll ich die Details prüfen oder beim Auflösen helfen?"
+    },
+    "unanswered_thread": {
+      "title": "Wartet auf deine Antwort: {sender}",
+      "body": "{sender} hat vor {age_hours} Std. in „{subject}“ eine direkte Frage gestellt und noch keine Antwort erhalten. Soll ich eine kurze Antwort entwerfen?"
+    },
+    "stalled_goal": {
+      "title": "Ziel vor Frist gefährdet: {title}",
+      "body": "{title} ist in {days_left} Tag(en) fällig und kam zuletzt nicht voran (Kalenderauslastung {load_pct}%). Möchtest du Fokuszeit reservieren oder einen kleinen ersten Schritt festlegen?"
+    },
+    "schedule_clash": {
+      "title": "Doppelbelegung: {first_title} und {second_title}",
+      "body": "{first_title} und {second_title} überschneiden sich um {overlap_minutes} Min. Soll ich Ausweichtermine suchen oder eine kurze Nachricht zum Verschieben entwerfen?"
+    },
+    "schedule_overload": {
+      "title": "Voller Terminplan am {day}",
+      "body": "Am {day} stehen {total_hours} Std. Termine an, davon {contiguous_hours} Std. am Stück. Soll ich eine Pufferzeit einplanen oder prüfen, was verschoben werden kann?"
+    },
+    "dev_ci_blocker": {
+      "title": "Blockierter Arbeitsstrang: {title}",
+      "body": "Bei {title} blockieren fehlgeschlagene Prüfungen oder Konflikte den Fortschritt. Soll ich die Fehlerursache analysieren oder einen Behebungsplan entwerfen?"
+    },
+    "dev_review_waiting": {
+      "title": "Review steht aus: {title}",
+      "body": "{title} wartet seit {wait_hours} Std. auf ein Review. Möchtest du eine kurze Zusammenfassung der Änderungen und offenen Kommentare?"
+    },
+    "option": {
+      "find_plans_in_emails": "E-Mails nach Plänen durchsuchen",
+      "build_day_plan": "Tagesplan erstellen",
+      "block_focus_time": "Fokuszeit blocken",
+      "build_prep_brief": "Briefing erstellen",
+      "summarize_attendee_context": "Kontext zu Teilnehmenden zusammenfassen",
+      "draft_talking_points": "Stichpunkte entwerfen",
+      "resolve_calendar_clash": "Terminkonflikt lösen",
+      "draft_calendar_event": "Kalendereintrag entwerfen",
+      "inspect_source_email": "Quellnachricht prüfen",
+      "draft_concise_reply": "Kurze Antwort entwerfen",
+      "summarize_thread_questions": "Offene Fragen zusammenfassen",
+      "remind_tomorrow_morning": "Morgen früh erinnern",
+      "reserve_focus_slot": "Fokuszeit reservieren",
+      "break_into_first_step": "In einen ersten Schritt zerlegen",
+      "draft_blocker_nudge": "Kurze Rückfrage entwerfen",
+      "find_alternative_slots": "Ausweichtermine suchen",
+      "draft_reschedule_note": "Nachricht zum Verschieben entwerfen",
+      "add_buffer_block": "Pufferzeit einplanen",
+      "diagnose_ci_failure": "CI-Fehler analysieren",
+      "summarize_pr_review": "PR-Review zusammenfassen",
+      "draft_fix_plan": "Behebungsplan entwerfen"
+    },
+    "digest": {
+      "header": "Stille Hintergrundnotizen seit dem letzten Briefing"
+    }
   }
 }

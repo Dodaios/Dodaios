@@ -20,7 +20,7 @@ from dodaios.cli.app_update import (
     run_update,
 )
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-from dodaios.ui.relauncher import UPDATE_RESULT_FILENAME
+from dodaios.desktop_shell.relauncher import UPDATE_RESULT_FILENAME
 
 
 class FakeChildren:

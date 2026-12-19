@@ -78,3 +78,43 @@ describe("BrowserCanvas wheel", () => {
     expect(scrolls(control)).toHaveLength(1);
   });
 });
+
+describe("BrowserCanvas drag text selection, copy, and HiDPI mapping", () => {
+  it("dispatches pointer_down, pointer_move, pointer_up and suppresses duplicate click", () => {
+    const { canvas, control } = mount();
+    fireEvent.mouseDown(canvas, { clientX: 100, clientY: 120, button: 0, detail: 1 });
+    vi.advanceTimersByTime(20);
+    fireEvent.mouseMove(canvas, { clientX: 240, clientY: 120, buttons: 1 });
+    fireEvent.mouseUp(canvas, { clientX: 240, clientY: 120, button: 0, detail: 1 });
+    fireEvent.click(canvas, { clientX: 240, clientY: 120, button: 0, detail: 1 });
+
+    expect(control.mock.calls).toEqual([
+      ["pointer_down", { x: 100, y: 120, button: "left" }],
+      ["pointer_move", { x: 240, y: 120, button: "left" }],
+      ["pointer_up", { x: 240, y: 120, button: "left" }],
+    ]);
+  });
+
+  it("maps HiDPI 2x canvas pixels back into logical CSS viewport coordinates", () => {
+    const { canvas, control } = mount();
+    canvas.width = 2560;
+    canvas.height = 1600;
+    canvas.dataset.browserCssWidth = "1280";
+    canvas.dataset.browserCssHeight = "800";
+
+    fireEvent.mouseDown(canvas, { clientX: 320, clientY: 200, button: 0, detail: 1 });
+    fireEvent.mouseUp(canvas, { clientX: 320, clientY: 200, button: 0, detail: 1 });
+
+    expect(control.mock.calls).toEqual([
+      ["pointer_down", { x: 320, y: 200, button: "left" }],
+      ["pointer_up", { x: 320, y: 200, button: "left" }],
+    ]);
+  });
+
+  it("sends copy control on Ctrl+C", () => {
+    const { canvas, control } = mount();
+    canvas.focus();
+    fireEvent.keyDown(canvas, { key: "c", ctrlKey: true });
+    expect(control).toHaveBeenCalledWith("copy");
+  });
+});

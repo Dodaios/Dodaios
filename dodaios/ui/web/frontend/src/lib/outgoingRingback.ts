@@ -8,11 +8,15 @@ export class OutgoingRingback {
   private source: AudioBufferSourceNode | null = null;
   private timer = 0;
   private started = false;
+  private readonly buffer: Promise<AudioBuffer | null>;
 
-  constructor(private ctx: AudioContext) {
+  constructor(private ctx: AudioContext, private onGate?: (until: number) => void) {
     this.mic = ctx.createGain();
     this.gain = ctx.createGain();
     this.gain.connect(ctx.destination);
+    // Fetch and decode while the microphone opens. Playback still requires
+    // an armed capture graph, a positive volume and enabled sound effects.
+    this.buffer = this.load();
   }
 
   setVolume(volume: number): void {
@@ -24,26 +28,34 @@ export class OutgoingRingback {
     }
     if (this.started) return;
     this.started = true;
-    this.timer = window.setTimeout(() => void this.load(), 250);
+    this.timer = window.setTimeout(() => {
+      void this.buffer.then(buffer => { if (buffer) void this.play(buffer, true); });
+    }, 250);
   }
 
-  private async load(): Promise<void> {
+  private async load(): Promise<AudioBuffer | null> {
     try {
       const response = await fetch(recording, { signal: this.abort.signal });
-      if (!response.ok) return;
-      const buffer = await this.ctx.decodeAudioData(await response.arrayBuffer());
-      await this.play(buffer);
+      if (!response.ok || this.abort.signal.aborted) return null;
+      const bytes = await response.arrayBuffer();
+      return this.abort.signal.aborted ? null : await this.ctx.decodeAudioData(bytes);
     } catch {
       // A cancelled start or unavailable audio asset leaves the call usable.
       this.stop();
+      return null;
     }
   }
 
-  private async play(buffer: AudioBuffer): Promise<void> {
+  private async play(buffer: AudioBuffer, first = false): Promise<void> {
     if (this.abort.signal.aborted) return;
     try {
-      const effects = await fetch("/api/settings/sound-effects", { signal: this.abort.signal });
-      if (!effects.ok || (await effects.json()).enabled !== true || this.abort.signal.aborted) return;
+      // The desktop sends a positive ringback volume only for an outgoing
+      // call with effects enabled and an unmuted speaker. Recheck changes
+      // between pulses without a second HTTP round trip before the first.
+      if (!first) {
+        const effects = await fetch("/api/settings/sound-effects", { signal: this.abort.signal });
+        if (!effects.ok || (await effects.json()).enabled !== true || this.abort.signal.aborted) return;
+      }
       const source = this.ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(this.gain);
@@ -58,14 +70,12 @@ export class OutgoingRingback {
       // Both prerecorders (PCM and WebRTC) take their input from this gain.
       // Leave speech in the pauses untouched, including the opening words.
       this.mic.gain.setValueAtTime(0, now);
-      this.openMicAfter(now + buffer.duration);
+      const until = now + buffer.duration + (this.ctx.outputLatency || 0) + 0.25;
+      this.mic.gain.setValueAtTime(1, until);
+      this.onGate?.(until);
     } catch {
       this.stop();
     }
-  }
-
-  private openMicAfter(time: number): void {
-    this.mic.gain.setValueAtTime(1, time + (this.ctx.outputLatency || 0) + 0.25);
   }
 
   stop(): void {
@@ -77,9 +87,13 @@ export class OutgoingRingback {
       this.source.stop();
       this.source.disconnect();
       this.source = null;
-      this.mic.gain.cancelScheduledValues(this.ctx.currentTime);
-      this.openMicAfter(this.ctx.currentTime);
     }
+    // Pickup can also land just after onended, inside the echo guard.
+    // Release only the ringback gate. The user's mute is downstream.
+    const now = this.ctx.currentTime;
+    this.mic.gain.cancelScheduledValues(now);
+    this.mic.gain.setValueAtTime(1, now);
+    this.onGate?.(now);
     this.gain.disconnect();
   }
 }

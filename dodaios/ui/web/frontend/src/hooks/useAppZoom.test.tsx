@@ -5,14 +5,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, renderHook, waitFor } from "@testing-library/react";
 
-import { resetAppZoomApplyState, useAppZoom, useAppZoomSupport, useZoomIndicator } from "./useAppZoom";
+import {
+  APP_ZOOM_RETRY_MS,
+  resetAppZoomApplyState,
+  useAppZoom,
+  useAppZoomSupport,
+  useZoomIndicator,
+} from "./useAppZoom";
 import {
   APP_ZOOM_STORAGE_KEY,
   readAppZoomSettings,
   useAppZoomSettings,
 } from "@/store/appZoomSettings";
 
-type Host = { __JARVIS_EMBEDDED_DESKTOP?: boolean };
+type Host = {
+  __JARVIS_EMBEDDED_DESKTOP?: boolean;
+  dodaiosDesktop?: { shell: string; setZoom: (factor: number) => Promise<unknown> };
+};
 
 function answer(body: unknown) {
   return vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }));
@@ -35,6 +44,55 @@ describe("useAppZoom", () => {
     cleanup();
     vi.unstubAllGlobals();
     delete (window as Host).__JARVIS_EMBEDDED_DESKTOP;
+    delete (window as Host).dodaiosDesktop;
+  });
+
+  it("zooms the Electron window over its own bridge, without the backend", async () => {
+    const fetchMock = answer({ ok: false, reason: "no_desktop_shell" });
+    vi.stubGlobal("fetch", fetchMock);
+    const setZoom = vi.fn(async (factor: number) => ({ ok: true, zoom: factor }));
+    (window as Host).dodaiosDesktop = { shell: "electron", setZoom };
+    renderHook(() => useAppZoom());
+    await waitFor(() => expect(useAppZoomSupport.getState().support).toBe("native"));
+
+    fireEvent.keyDown(document.body, { key: "+", code: "BracketRight", ctrlKey: true });
+    await waitFor(() => expect(setZoom.mock.calls.map((call) => call[0])).toEqual([1, 1.1]));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the keys and the wheel after a request that failed, and tries again", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answers = [
+      { ok: false, reason: "shell_not_running" },
+      { ok: false, reason: "zoom_failed" },
+      { ok: true, zoom: 1 },
+    ];
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(answers.shift() ?? { ok: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useAppZoom());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(useAppZoomSupport.getState().support).toBe("unknown");
+
+    // Still the app's: claimed, stepped, and never handed to the engine.
+    expect(fireEvent.keyDown(document.body, { key: "+", code: "BracketRight", ctrlKey: true })).toBe(false);
+    expect(fireEvent.wheel(document.body, { deltaY: -100, ctrlKey: true })).toBe(false);
+    expect(useAppZoomSettings.getState().level).toBe(1.25);
+    await waitFor(() => expect(useAppZoomSupport.getState().support).toBe("native"), {
+      timeout: APP_ZOOM_RETRY_MS * 4,
+    });
+    expect(sentFactors(fetchMock).at(-1)).toBe(1.25);
+    warn.mockRestore();
+  });
+
+  it("treats a backend error page as a hiccup, not as an engine that cannot zoom", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 503 })));
+    renderHook(() => useAppZoom());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(useAppZoomSupport.getState().support).toBe("unknown");
+    expect(fireEvent.keyDown(document.body, { key: "+", code: "BracketRight", ctrlKey: true })).toBe(false);
+    warn.mockRestore();
   });
 
   it("zooms the window in on Ctrl+Plus (German key) and out on Ctrl+Minus", async () => {

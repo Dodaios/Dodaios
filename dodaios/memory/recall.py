@@ -19,6 +19,8 @@ from typing import Any
 
 import aiosqlite
 
+from dodaios.core.sqlite_tuning import tune_async_connection
+
 from .migration_runner import run_migrations
 
 SCHEMA_FILE = Path(__file__).parent / "schema.sql"
@@ -80,6 +82,7 @@ class RecallStore:
             return
         conn = await aiosqlite.connect(self._db_path, isolation_level=None)
         self._conn = conn
+        await tune_async_connection(conn)
         _OPEN_STORES.add(self)
         try:
             conn.row_factory = aiosqlite.Row

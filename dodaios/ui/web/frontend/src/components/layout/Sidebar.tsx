@@ -20,7 +20,7 @@ import { apiKeysHealthError } from "@/lib/apiKeysTab";
 // The update button renders nothing on most launches; loaded on its own so
 // the title-strip module it lives in stays out of the sidebar's chunk.
 const UpdateButton = lazy(() =>
-  import("@/components/layout/TopBar").then((m) => ({ default: m.UpdateButton })),
+  import("@/components/layout/UpdateButton").then((m) => ({ default: m.UpdateButton })),
 );
 
 export interface SidebarProps {

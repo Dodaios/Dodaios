@@ -66,8 +66,33 @@ export interface ApprovalCardInfo {
   preview?: ApprovalPreview;
 }
 
-export type PreviewClass = "mail" | "calendar" | "message" | "file_delete" | "file_write" | "shell" | "payment";
+export type PreviewClass =
+  | "mail"
+  | "calendar"
+  | "message"
+  | "social"
+  | "share"
+  | "call"
+  | "file_delete"
+  | "file_write"
+  | "shell"
+  | "payment";
 export type PreviewKind = "text" | "multiline" | "time" | "path" | "code" | "people";
+
+export interface DraftSenderOption {
+  address: string;
+  channel: string;
+  label: string;
+}
+
+export interface DraftMeta {
+  isDraft: boolean;
+  channel: string;
+  senders: DraftSenderOption[];
+  replyQuote: string;
+  canSaveDraft: boolean;
+  maxChars?: number;
+}
 
 export interface PreviewItem {
   text: string;
@@ -104,7 +129,13 @@ export interface ApprovalPreview {
   irreversible: boolean;
   fields: PreviewField[];
   diff?: PreviewDiff;
+  draft?: DraftMeta;
   compact: string;
+}
+
+/** Whether a preview should render as an inline editable outbound Draft Card. */
+export function isOutboundDraftPreview(preview?: ApprovalPreview | null): boolean {
+  return Boolean(preview?.draft?.isDraft);
 }
 
 /** What the person changed on the card: field key -> (before, after). */
@@ -134,7 +165,18 @@ export interface SavedApprovalRule {
   target?: string;
 }
 
-const PREVIEW_CLASSES = new Set<PreviewClass>(["mail", "calendar", "message", "file_delete", "file_write", "shell", "payment"]);
+const PREVIEW_CLASSES = new Set<PreviewClass>([
+  "mail",
+  "calendar",
+  "message",
+  "social",
+  "share",
+  "call",
+  "file_delete",
+  "file_write",
+  "shell",
+  "payment",
+]);
 const PREVIEW_KINDS = new Set<PreviewKind>(["text", "multiline", "time", "path", "code", "people"]);
 const KINDS = new Set<ApprovalSourceKind>(["terminal", "files", "browser", "computer", "plan", "agent", "connector", "tool"]);
 const HARD_LIMITS = new Set<HardLimit>(["money", "credentials", "permanent_delete", "new_recipient"]);
@@ -196,7 +238,38 @@ function previewPart(raw: unknown): { preview: ApprovalPreview } | Record<string
       return line && (op === "+" || op === "-" || op === " " || op === "@") ? [{ op, text: text(line.text) }] : [];
     }),
   } : undefined;
-  return { preview: { cls, irreversible: row.irreversible === true, fields, ...(diff ? { diff } : {}), compact: text(row.compact) } };
+  const dr = record(row.draft);
+  const draft: DraftMeta | undefined = dr ? {
+    isDraft: dr.is_draft === true,
+    channel: text(dr.channel),
+    senders: (Array.isArray(dr.senders) ? dr.senders : []).flatMap((s): DraftSenderOption[] => {
+      const entry = record(s);
+      const address = text(entry?.address);
+      if (!address) return [];
+      return [{ address, channel: text(entry?.channel) || "mail", label: text(entry?.label) || text(entry?.channel) || address }];
+    }),
+    replyQuote: text(dr.reply_quote),
+    canSaveDraft: dr.can_save_draft === true,
+    ...(typeof dr.max_chars === "number" && dr.max_chars > 0 ? { maxChars: dr.max_chars } : {}),
+  } : undefined;
+  return {
+    preview: {
+      cls,
+      irreversible: row.irreversible === true,
+      fields,
+      ...(diff ? { diff } : {}),
+      ...(draft ? { draft } : {}),
+      compact: text(row.compact),
+    },
+  };
+}
+
+export function parsePreview(raw: unknown): ApprovalPreview | undefined {
+  return previewPart(raw).preview;
+}
+
+export function parseOutboundChecks(raw: unknown): OutboundCheck[] | undefined {
+  return Array.isArray(raw) ? parseChecks(raw) : undefined;
 }
 
 function parseChecks(raw: unknown[]): OutboundCheck[] {

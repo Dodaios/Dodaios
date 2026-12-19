@@ -221,7 +221,7 @@ class CommunityLookEntry(_Tolerant):
     """A published look (``kind: "look"``, docs/looks.md).
 
     The registry pins the archive's SHA-256 and size; the app downloads only
-    from the hosts ``dodaios.ui.looks.install.ALLOWED_HOSTS`` names and checks
+    from the hosts ``dodaios.looks.install.ALLOWED_HOSTS`` names and checks
     the archive again as a pack before anything is unpacked into place.
     """
 
@@ -244,7 +244,7 @@ class CommunityLookEntry(_Tolerant):
     @field_validator("name")
     @classmethod
     def _look_id(cls, value: str) -> str:
-        from dodaios.ui.looks.manifest import LOOK_ID_RE, RESERVED_IDS
+        from dodaios.looks.manifest import LOOK_ID_RE, RESERVED_IDS
 
         if not LOOK_ID_RE.fullmatch(value) or value in RESERVED_IDS:
             raise ValueError("not a look id")
@@ -253,7 +253,7 @@ class CommunityLookEntry(_Tolerant):
     @field_validator("archive_url")
     @classmethod
     def _archive_host(cls, value: str) -> str:
-        from dodaios.ui.looks.install import allowed_url
+        from dodaios.looks.install import allowed_url
 
         if not allowed_url(value):
             raise ValueError("archive_url must be https on an allowed host")
@@ -262,7 +262,7 @@ class CommunityLookEntry(_Tolerant):
     @field_validator("preview_url")
     @classmethod
     def _preview_host(cls, value: str | None) -> str | None:
-        from dodaios.ui.looks.install import allowed_url
+        from dodaios.looks.install import allowed_url
 
         # A preview from anywhere else is dropped, never fetched.
         return value if value is None or allowed_url(value) else None
@@ -278,7 +278,7 @@ class CommunityLookEntry(_Tolerant):
     @field_validator("size_bytes")
     @classmethod
     def _size(cls, value: int) -> int:
-        from dodaios.ui.looks.install import MAX_ARCHIVE_BYTES
+        from dodaios.looks.install import MAX_ARCHIVE_BYTES
 
         if not 0 < value <= MAX_ARCHIVE_BYTES:
             raise ValueError("size_bytes is out of range")

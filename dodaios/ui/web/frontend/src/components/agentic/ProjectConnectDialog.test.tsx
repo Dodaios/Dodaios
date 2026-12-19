@@ -3,14 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectConnectDialog } from "./ProjectConnectDialog";
 
 const api = vi.hoisted(() => ({
-  fetchFolders: vi.fn(), fetchRecents: vi.fn(), fetchNativePickerSupport: vi.fn(),
-  searchFolders: vi.fn(), createFolder: vi.fn(), forgetRecent: vi.fn(),
-  openNativePicker: vi.fn(), resolveDroppedFolder: vi.fn(),
+  fetchFolders: vi.fn(),
+  fetchRecents: vi.fn(),
+  fetchNativePickerSupport: vi.fn(),
+  searchFolders: vi.fn(),
+  createFolder: vi.fn(),
+  forgetRecent: vi.fn(),
+  openNativePicker: vi.fn(),
+  resolveDroppedFolder: vi.fn(),
 }));
 vi.mock("@/lib/agenticIdeApi", () => api);
 
 const folder = { name: "notes", path: "/code/notes", is_project: false, is_repo: false };
-const listing = (path: string | null = null) => ({ path, parent: path ? "/code" : null, entries: path ? [] : [folder], error: null });
+const listing = (path: string | null = null) => ({
+  path,
+  parent: path ? "/code" : null,
+  entries: path ? [] : [folder],
+  error: null,
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -21,53 +31,53 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-async function selectFolder() {
-  fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+async function selectNotesFolder() {
   fireEvent.click(await screen.findByText("notes", { exact: true }));
-  fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
-  await screen.findByRole("button", { name: "Change" });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Connect project" }).hasAttribute("disabled")).toBe(
+      false,
+    ),
+  );
 }
 
 describe("ProjectConnectDialog", () => {
-  it("starts compact, focuses the name, and requires a confirmed folder", async () => {
-    const onConnect = vi.fn();
+  it("opens directly into the folder picker, focuses search, and connects in one step", async () => {
+    const onConnect = vi.fn().mockResolvedValue(undefined);
     render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
-    expect(screen.getByRole("button", { name: "Connect project" }).hasAttribute("disabled")).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Project name" }));
-    expect(api.fetchFolders).not.toHaveBeenCalled();
-    await selectFolder();
+    expect(screen.getByRole("button", { name: "Connect project" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+    expect(document.activeElement).toBe(screen.getByTestId("folder-search"));
+    await selectNotesFolder();
     expect(onConnect).not.toHaveBeenCalled();
-    expect(screen.getByRole("textbox", { name: "Project name" }).getAttribute("placeholder")).toBe("notes");
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/code/notes", undefined));
   });
 
-  it("keeps the confirmed folder and custom name when browsing is cancelled", async () => {
+  it("supports setting an optional custom project name inline in the footer", async () => {
     const onConnect = vi.fn().mockResolvedValue(undefined);
     render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Project name" }), { target: { value: "  Research  " } });
-    await selectFolder();
-    fireEvent.click(screen.getByRole("button", { name: "Change" }));
-    api.fetchFolders.mockResolvedValueOnce({ ...listing(), entries: [{ ...folder, name: "other", path: "/code/other" }] });
-    // Changing the candidate never changes the project until it is confirmed.
-    fireEvent.change(await screen.findByPlaceholderText(/Search/), { target: { value: "/code/other" } });
-    await waitFor(() => expect(api.fetchFolders).toHaveBeenCalledWith("/code/other", false));
-    fireEvent.click(screen.getByRole("button", { name: "Back to project" }));
+    await selectNotesFolder();
+    fireEvent.click(screen.getByRole("button", { name: "Project name" }));
+    const nameInput = screen.getByRole("textbox", { name: "Project name" });
+    expect(nameInput.getAttribute("placeholder")).toBe("notes");
+    fireEvent.change(nameInput, { target: { value: "  Research  " } });
+    fireEvent.keyDown(nameInput, { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/code/notes", "Research"));
   });
 
   it("refuses a stale folder and allows another selection", async () => {
-    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
-    fireEvent.click(await screen.findByText("notes", { exact: true }));
+    const onConnect = vi.fn().mockResolvedValue(undefined);
+    render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
+    await selectNotesFolder();
     await waitFor(() => expect(api.fetchFolders).toHaveBeenCalledWith("/code/notes", false));
     api.fetchFolders.mockResolvedValueOnce({ ...listing(), error: "Folder no longer exists." });
-    fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Folder no longer exists.");
-    expect(screen.getByRole("dialog", { name: "Choose a folder" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
-    await screen.findByRole("button", { name: "Change" });
+    expect(onConnect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/code/notes", undefined));
   });
 
   it("prevents duplicate submissions and dismissal while saving, then shows retryable errors", async () => {
@@ -75,48 +85,58 @@ describe("ProjectConnectDialog", () => {
     const onClose = vi.fn();
     const onConnect = vi.fn(() => new Promise<void>((_, fail) => { reject = fail; }));
     render(<ProjectConnectDialog onClose={onClose} onConnect={onConnect} />);
-    await selectFolder();
-    const form = screen.getByRole("textbox", { name: "Project name" }).closest("form")!;
-    fireEvent.submit(form);
-    fireEvent.submit(form);
+    await selectNotesFolder();
+    const connectBtn = screen.getByRole("button", { name: "Connect project" });
+    fireEvent.click(connectBtn);
+    fireEvent.click(connectBtn);
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(1));
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(onConnect).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Close" }).hasAttribute("disabled")).toBe(true);
     await act(async () => reject(new Error("Connection failed. Try again.")));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Connection failed. Try again.");
-    expect(screen.getByRole("button", { name: "Connect project" }).hasAttribute("disabled")).toBe(false);
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "Connection failed. Try again.",
+    );
+    expect(screen.getByRole("button", { name: "Connect project" }).hasAttribute("disabled")).toBe(
+      false,
+    );
     onConnect.mockResolvedValueOnce(undefined);
-    fireEvent.submit(form);
+    fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(2));
   });
 
-  it("uses Escape to return from browsing before dismissing the dialog", async () => {
+  it("uses Escape to close inline rename before dismissing the dialog", async () => {
     const onClose = vi.fn();
     render(<ProjectConnectDialog onClose={onClose} onConnect={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
-    await screen.findByText("notes", { exact: true });
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(screen.getByRole("dialog", { name: "Connect project" })).toBeTruthy();
+    await selectNotesFolder();
+    fireEvent.click(screen.getByRole("button", { name: "Project name" }));
+    const nameInput = screen.getByRole("textbox", { name: "Project name" });
+    fireEvent.keyDown(nameInput, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("creates and confirms a new folder without connecting it prematurely", async () => {
+  it("creates a new folder directly and connects it on confirmation", async () => {
     const onConnect = vi.fn().mockResolvedValue(undefined);
-    api.createFolder.mockResolvedValue({ folder: { ...folder, name: "research", path: "/code/research" }, error: null });
+    api.createFolder.mockResolvedValue({
+      folder: { ...folder, name: "research", path: "/code/research" },
+      error: null,
+    });
     render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
-    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
     await screen.findByText("notes", { exact: true });
     fireEvent.click(screen.getByRole("button", { name: "New folder" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Name of the new folder" }), { target: { value: "research" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Name of the new folder" }), {
+      target: { value: "research" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(api.createFolder).toHaveBeenCalledWith({ parent: null, name: "research" }));
+    await waitFor(() =>
+      expect(api.createFolder).toHaveBeenCalledWith({ parent: null, name: "research" }),
+    );
     await waitFor(() => expect(api.fetchFolders).toHaveBeenCalledWith("/code/research", false));
     expect(onConnect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
-    await screen.findByRole("button", { name: "Change" });
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/code/research", undefined));
   });
@@ -126,13 +146,12 @@ describe("ProjectConnectDialog", () => {
     api.openNativePicker.mockResolvedValue({ cancelled: true });
     const onConnect = vi.fn().mockResolvedValue(undefined);
     render(<ProjectConnectDialog onClose={vi.fn()} onConnect={onConnect} />);
-    await selectFolder();
-    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await selectNotesFolder();
     fireEvent.click(await screen.findByTestId("native-browse"));
     await waitFor(() => expect(api.openNativePicker).toHaveBeenCalledWith("/code/notes"));
-    await waitFor(() => expect(screen.getByTestId("native-browse").hasAttribute("disabled")).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
-    await screen.findByRole("button", { name: "Change" });
+    await waitFor(() =>
+      expect(screen.getByTestId("native-browse").hasAttribute("disabled")).toBe(false),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(onConnect).toHaveBeenCalledWith("/code/notes", undefined));
   });

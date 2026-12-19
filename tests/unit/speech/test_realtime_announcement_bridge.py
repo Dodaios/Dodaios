@@ -65,7 +65,7 @@ def _pipeline(*, accepted: bool) -> tuple[
     tts = _FakeTTS()
     player = _FakePlayer()
     realtime = _FakeRealtimeHandle(accepted=accepted)
-    pipeline = SpeechPipeline(tts=tts, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=tts)
     pipeline._player = player  # type: ignore[assignment]
     pipeline._active_voice_mode = "realtime"
     pipeline._active_realtime_handle = realtime

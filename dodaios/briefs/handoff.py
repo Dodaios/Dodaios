@@ -110,7 +110,7 @@ def who_asks(args: dict[str, Any]) -> tuple[str, str, str]:
         return WRITER_LEAD, str(turn.session_id or ""), words
     return (
         WRITER_VOICE,
-        str(args.get("_dispatch_scope") or ""),
+        str(args.get("_conversation_scope") or args.get("_dispatch_scope") or ""),
         str(args.get(WORDS_KEY) or ""),
     )
 

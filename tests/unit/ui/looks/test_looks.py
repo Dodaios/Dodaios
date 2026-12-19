@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.ui.looks import loader
-from dodaios.ui.looks.manifest import (
+from dodaios.looks import loader
+from dodaios.looks.manifest import (
     LOOK_FORMAT,
     MAX_PACK_BYTES,
     LookManifestError,

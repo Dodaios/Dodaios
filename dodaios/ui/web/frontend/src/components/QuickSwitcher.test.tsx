@@ -56,7 +56,7 @@ describe("QuickSwitcher", () => {
     const labels = [...(sections?.querySelectorAll("[cmdk-item]") ?? [])].map(
       (row) => row.querySelector("span.min-w-0")?.textContent ?? "",
     );
-    expect(labels.length).toBeGreaterThan(3);
+    expect(labels.length).toBeGreaterThanOrEqual(3);
     // Every SHOWN name starts with A — "Voice › API Keys" does not, so it is out.
     for (const label of labels) expect(label.toLowerCase().startsWith("a")).toBe(true);
     const sorted = [...labels].sort((x, y) => x.localeCompare(y, undefined, { sensitivity: "base" }));

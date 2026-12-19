@@ -71,7 +71,7 @@ worktree off `origin/main` (AGENTS.md).
 
 ## Phase 5 — hygiene (proposal first)
 
-- [x] **T9. Retention** (R6) — [ADR-0048](../../adr/0048-chat-tool-output-retention.md).
+- [x] **T9. Retention** (R6) — [ADR-0050](../../adr/0050-chat-tool-output-retention.md).
   The owner approved implementing it; it stays opt-in
   (`[memory] chat_tool_output_retention_days`, default 0) because it mutates
   stored history. `dodaios/agent_chat/retention.py`.

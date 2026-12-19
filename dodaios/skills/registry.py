@@ -15,6 +15,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
+from dodaios.core.file_watch import ChangeFilter
+
 from .loader import discover_skills
 from .schema import (
     Skill,
@@ -563,15 +565,15 @@ class SkillRegistry:
         self._loop = loop or asyncio.get_event_loop()
 
         registry_self = self
+        # A reload reads every skill file, and an observer reports reads too:
+        # reloading on any event made this registry reload itself for ever.
+        changes = ChangeFilter(lambda name: name.endswith(".md"))
+        changes.remember([self.root])
 
         class _Handler(FileSystemEventHandler):  # type: ignore[misc]
             def on_any_event(self, event: Any) -> None:  # noqa: D401
-                if getattr(event, "is_directory", False):
-                    return
-                src = getattr(event, "src_path", "")
-                if not str(src).endswith(".md"):
-                    return
-                registry_self._schedule_reload()
+                if changes.is_change(event):
+                    registry_self._schedule_reload()
 
         observer = Observer()  # type: ignore[operator]
         observer.schedule(_Handler(), str(self.root), recursive=True)

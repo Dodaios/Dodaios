@@ -189,6 +189,32 @@ describe("selectAll", () => {
     expect(el.selectionStart).toBe(0);
     expect(el.selectionEnd).toBe("select all of this".length);
   });
+
+  it("stays inside the enclosing data-select-all scope on plain content", () => {
+    const sidebar = document.createElement("aside");
+    sidebar.textContent = "Sidebar";
+    const scope = document.createElement("div");
+    scope.setAttribute("data-select-all", "");
+    const link = document.createElement("a");
+    link.textContent = "release-cut.yml";
+    scope.appendChild(link);
+    document.body.append(sidebar, scope);
+
+    expect(selectAll(captureEditSnapshot(link))).toBe(true);
+    expect(window.getSelection()?.toString()).toBe("release-cut.yml");
+  });
+
+  it("selects only the editable contenteditable host", () => {
+    const outside = document.createElement("p");
+    outside.textContent = "Outside";
+    const editor = document.createElement("div");
+    editor.setAttribute("contenteditable", "true");
+    editor.textContent = "Draft text";
+    document.body.append(outside, editor);
+
+    expect(selectAll(captureEditSnapshot(editor))).toBe(true);
+    expect(window.getSelection()?.toString()).toBe("Draft text");
+  });
 });
 
 describe("capabilitiesFor", () => {
