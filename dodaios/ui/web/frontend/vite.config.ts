@@ -385,7 +385,7 @@ function optimizeIndexHtml(): Plugin {
  */
 const START_GROUPS: Record<string, string[]> = {
   "start-chat": [
-    "src/components/dodaiosChat/DodaiosChatView.tsx",
+    "src/components/society/chat/AgentChatPanel.tsx",
     "src/components/home/AssistantPanel.tsx",
     "src/components/home/chatBrowser/ChatBrowserStage.tsx",
   ],
