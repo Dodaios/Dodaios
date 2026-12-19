@@ -377,12 +377,25 @@ class RestoreMixin(_HostBase):
                 loop, on_loop, self._reattach_hosted(deferred_hosted), "agent-chat-reattach"
             )
         if deferred_remote and loop is not None:
-            for session_id, turn_id, _started, _last, _rec in deferred_remote:
+            from dodaios.core import background_service
+
+            # The temporary service hands the database back to the desktop.
+            # Reserve its cloud sessions so queue recovery cannot overtake them.
+            # Independent servers own their sessions across client lifetimes.
+            marker = background_service.read_marker() or {}
+            temporary = marker.get("pid") == os.getpid() and not marker.get("persistent")
+            ready = []
+            for item in deferred_remote:
+                session_id, turn_id, _, _, record = item
                 self._hold_for_reattach(session_id, turn_id)
+                if not temporary or record.get("kind") == "ssh_detached":
+                    ready.append(item)
+            if not ready:
+                return
             self._remote_reattach_task = self._schedule_on_loop(
                 loop,
                 on_loop,
-                self._reattach_remote_turns(deferred_remote),
+                self._reattach_remote_turns(ready),
                 "agent-chat-remote-reattach",
             )
 
@@ -775,6 +788,9 @@ class RestoreMixin(_HostBase):
 
     async def ensure_remote_reattach(self, session_id: str, *, force: bool = False) -> bool:
         """Keep task creation and wake-ups on the loop, and history reads off it."""
+        from dodaios.agent_chat.cloud_sync import watch_open_chat
+
+        watch_open_chat(self, session_id, force)
         run = self._running.get(session_id)
         if run is not None and (run.task is None or not run.task.done()):
             wake = getattr(run, "wake", None)

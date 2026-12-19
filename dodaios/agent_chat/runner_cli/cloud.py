@@ -88,6 +88,9 @@ class CloudCapability:
     requires_env: bool = False
     supports_env: bool = False
     portal_url: str = ""
+    #: One cloud session's web page is this prefix plus the vendor's session id
+    #: (``cloud_session_url``); the thread list's cloud mark links there.
+    session_url_prefix: str = ""
     supports_apply: bool = False
     supports_diff: bool = False
     supports_model: bool = True
@@ -124,6 +127,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         requires_env=False,
         supports_env=False,
         portal_url="https://claude.ai/code",
+        session_url_prefix="https://claude.ai/code/",
         supports_apply=True,
         supports_diff=False,
         supports_model=True,
@@ -144,6 +148,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         requires_env=False,
         supports_env=False,
         portal_url="https://chatgpt.com/codex",
+        session_url_prefix="https://chatgpt.com/codex/tasks/",
         supports_apply=True,
         supports_diff=True,
         supports_model=True,
@@ -160,6 +165,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         requires_env=False,
         supports_env=False,
         portal_url="https://app.devin.ai",
+        session_url_prefix="https://app.devin.ai/sessions/",
         supports_apply=False,
         supports_diff=False,
         supports_model=True,
@@ -214,6 +220,21 @@ def validate_cloud_target(value: str, surface: str, runner: str = "") -> str:
     return make_cloud_target(cloud_env_from_target(value))
 
 
+def handover_placement(computer_id: str | None, source_runner: str, target_runner: str) -> str:
+    """Where a thread runs once its context is handed from ``source_runner`` to ``target_runner``.
+
+    A provider cloud belongs to one provider: a Claude cloud session cannot
+    host a Codex turn. A cloud thread therefore moves to the target's own cloud
+    when the target has one (the environment id named the old provider's
+    environment and is dropped), and back to this computer when it has none.
+    A handover within one runner, or a thread on a machine, stays where it is.
+    """
+    current = (computer_id or "").strip()
+    if not is_cloud_target(current) or source_runner == target_runner:
+        return current
+    return CLOUD_TARGET if supports_cloud(target_runner) else ""
+
+
 def cloud_capability(runner: str) -> CloudCapability | None:
     """Return the cloud capability of ``runner``, or ``None`` when unsupported.
 
@@ -250,13 +271,8 @@ def cloud_session_url(runner: str, vendor_session: str | None) -> str:
         return ""
     if sid.startswith(("https://", "http://")):
         return sid
-    if runner == "claude-cli":
-        return f"https://claude.ai/code/{sid}"
-    if runner == "codex-cli":
-        return f"https://chatgpt.com/codex/tasks/{sid}"
-    if runner == "devin-cli":
-        return f"https://app.devin.ai/sessions/{sid}"
-    return ""
+    cap = RUNNER_CLOUD.get(runner)
+    return f"{cap.session_url_prefix}{sid}" if cap and cap.session_url_prefix else ""
 
 
 def _parse_codex_environments(payload: Any) -> list[dict[str, str]]:
@@ -527,6 +543,17 @@ def _codex_cloud_environments(cwd: Path | None) -> list[dict[str, str]]:
     return _parse_codex_environments(payload)
 
 
+def _configuration_repo_ids(row: dict[str, Any]) -> str:
+    repositories = row.get("repositories")
+    if not isinstance(repositories, list):
+        return ""
+    return ",".join(
+        str(r["repositoryId"])
+        for r in repositories
+        if isinstance(r, dict) and r.get("repositoryId")
+    )
+
+
 def _parse_caas_environments(payload: Any, *, scope: str = "") -> list[dict[str, str]]:
     """Normalize Codex Cloud CaaS ``/environment-configs`` responses."""
     rows: list[Any]
@@ -554,7 +581,11 @@ def _parse_caas_environments(payload: Any, *, scope: str = "") -> list[dict[str,
         detail = (
             ", ".join(hints) if hints else ("workspace" if scope == "workspace" else "Codex Cloud")
         )
-        out.append({"id": env_id, "label": label, "detail": detail, "provider": "caas"})
+        entry = {"id": env_id, "label": label, "detail": detail, "provider": "caas"}
+        ids = _configuration_repo_ids(row)
+        if ids:
+            entry["repository_ids"] = ids
+        out.append(entry)
     return out
 
 

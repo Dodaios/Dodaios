@@ -282,7 +282,12 @@ async def test_a_restarted_app_carries_on_the_thread_turn_the_host_kept(
     monkeypatch.setattr(turn_host_client, "spool_dir", lambda: tmp_path / "spool")
     monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: False)
 
+    # A worker can schedule reattachment before run_sync returns to the
+    # caller. Observe the reservation while the host lookup is still pending.
+    host_reply = asyncio.Event()
+
     async def no_live_host(*, start: bool = True) -> None:
+        await host_reply.wait()
         return None
 
     monkeypatch.setattr(turn_host_client, "get_client", no_live_host)
@@ -309,7 +314,10 @@ async def test_a_restarted_app_carries_on_the_thread_turn_the_host_kept(
 
         svc = await anyio.to_thread.run_sync(lambda: AgentChatService(AgentChatStore(db)))
     # Held as running until the host was asked: no second CLI on the conversation.
-    assert svc.is_running(kept.session_id) and svc.is_running(lost.session_id)
+    try:
+        assert svc.is_running(kept.session_id) and svc.is_running(lost.session_id)
+    finally:
+        host_reply.set()
     await svc.wait_reattached()
     run = svc._running.get(kept.session_id)
     if run is not None and run.task is not None:

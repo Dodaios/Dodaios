@@ -1433,7 +1433,9 @@ async def test_codex_cloud_ws_end_to_end_approvals_questions_elicitations_and_re
         assert start_call["approvalPolicy"] == "on-request"
         assert start_call["sandbox"] == "workspace-write"
         assert start_call["approvalsReviewer"] == "user"
-        assert start_call["environments"] == [{"environmentId": "asenvcfg_99", "cwd": "/workspace"}]
+        assert start_call["environments"] == [
+            {"environmentConfigId": "asenvcfg_99", "cwd": "/workspace"}
+        ]
 
         assert server_replies["srv-cmd-1"] == {"decision": "accept"}
         assert server_replies["srv-file-1"] == {"decision": "acceptForSession"}
@@ -1566,21 +1568,30 @@ def _model_recording_server(rpc_log: list[tuple[str, dict[str, Any]]]) -> Any:
                 result = {"thread": {"id": "thr-model-1"}}
             elif method == "thread/resume":
                 result = {"thread": {"id": params["threadId"]}}
+            elif method == "thread/turns/list":
+                assert params["itemsView"] == "full"
+                result = {
+                    "data": [
+                        {"id": "other", "items": [{"type": "agentMessage", "text": "Stale"}]},
+                        {"id": "turn-m", "items": [{"type": "agentMessage", "text": "Recovered"}]},
+                    ]
+                }
             elif method == "turn/start":
                 result = {"turn": {"id": "turn-m"}}
             else:
                 continue
             await ws.send(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}))
-            if method == "turn/start":
+            if method == "turn/start" and not any(m == "thread/resume" for m, _ in rpc_log):
                 await ws.send(
                     json.dumps(
                         {
                             "jsonrpc": "2.0",
                             "method": "item/agentMessage/delta",
-                            "params": {"delta": "Done."},
+                            "params": {"itemId": "msg-1", "delta": "Done."},
                         }
                     )
                 )
+            if method == "turn/start":
                 await ws.send(
                     json.dumps(
                         {
@@ -1595,8 +1606,9 @@ def _model_recording_server(rpc_log: list[tuple[str, dict[str, Any]]]) -> Any:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("selection", ["", "account~asenvcfg_1", "account~cecfg_2"])
 async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, selection: str
 ) -> None:
     """The thread's model reaches Codex Cloud on start and again on a follow-up."""
     from websockets.asyncio.server import serve
@@ -1615,6 +1627,7 @@ async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
                 caas_environments=(
                     {
                         "id": "asenvcfg_1",
+                        "repository_ids": "github-123",
                         "label": "Dodaios/Dodaios",
                         "detail": "Dodaios/Dodaios",
                         "provider": "caas",
@@ -1623,6 +1636,7 @@ async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
             ),
         )
 
+        monkeypatch.setattr(cloud_runner, "_github_numeric_repo_id", lambda repo: 123)
         handle = _InteractiveHandle()
         st, err, sid = await cloud_runner.run_async_cloud_turn(
             handle,
@@ -1632,16 +1646,27 @@ async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
             model="gpt-6.3-astra",
             effort="high",
             resume=None,
-            cloud_env="",
+            cloud_env=selection,
             cloud_repo="Dodaios/Dodaios",
             cloud_branch="main",
         )
         assert (st, err, sid) == ("done", None, "thr-model-1")
         start = next(p for m, p in rpc_log if m == "thread/start")
         assert start["model"] == "gpt-6.3-astra"
-        assert start["environments"] == [{"environmentId": "asenvcfg_1", "cwd": "/workspace"}]
+        assert start["deferredEnvironment"] is True
+        assert start["environments"] == [
+            {
+                "environmentConfigId": selection or "asenvcfg_1",
+                "cwd": "/workspace",
+                "overrides": {"repositories": [{"repositoryId": "github-123", "ref": "main"}]},
+            }
+        ]
         first_turn = next(p for m, p in rpc_log if m == "turn/start")
         assert first_turn["effort"] == "high"
+        assert (
+            next(e for e in handle.events if e["kind"] == "text_delta")["payload"]["message_id"]
+            == "msg-1"
+        )
         assert not any(e["kind"] == "notice" for e in handle.events)
 
         rpc_log.clear()
@@ -1657,6 +1682,10 @@ async def test_codex_cloud_ws_sends_the_picked_model_and_effort(
             cloud_env="",
         )
         assert (st2, err2, sid2) == ("done", None, "thr-model-1")
+        assert [e["payload"]["text"] for e in follow.events if e["kind"] == "assistant_text"] == [
+            "Recovered"
+        ]
+        assert sum(m == "turn/start" for m, _ in rpc_log) == 1
         turn = next(p for m, p in rpc_log if m == "turn/start")
         assert (turn["model"], turn["effort"]) == ("gpt-6.3-astra-mini", "low")
 

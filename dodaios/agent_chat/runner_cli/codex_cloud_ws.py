@@ -30,8 +30,16 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.image_activity import native_result, operation
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_chat.questions import CANCELLED, SINGLE, TEXT, QuestionOption, QuestionSpec
+from dodaios.agent_chat.questions import (
+    CANCELLED,
+    MAX_QUESTIONS,
+    SINGLE,
+    TEXT,
+    QuestionOption,
+    QuestionSpec,
+)
 from dodaios.agent_chat.runner_cli.cloud_prompts import (
     answer_elicitation_prompt,
     ask_cloud_approval,
@@ -41,6 +49,14 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_ws")
 
+_TOOL_ITEMS = {
+    "commandExecution",
+    "fileChange",
+    "mcpToolCall",
+    "webSearch",
+    "imageView",
+    "imageGeneration",
+}
 _DEFAULT_WS_URL: Final[str] = "wss://codex-cloud-backend.chatgpt.com/"
 _WS_OPEN_TIMEOUT_S: Final[float] = 5.0
 _RPC_TIMEOUT_S: Final[float] = 15.0
@@ -72,6 +88,7 @@ class CodexWsOutcome:
     error: str | None = None
     thread_id: str | None = None
     fallback_reason: str = ""
+    retryable: bool = False
 
 
 class _RpcError(RuntimeError):
@@ -91,8 +108,18 @@ def codex_cloud_ws_enabled() -> bool:
 
 def codex_cloud_ws_url() -> str:
     """Endpoint URL for Codex Cloud App-Server WebSocket (overrideable in tests)."""
-    custom = (os.environ.get("DODAIOS_CODEX_CLOUD_WS_URL") or "").strip()
+    # The desktop adopts the new prefix at import. Tests may set it after import.
+    custom = (
+        os.environ.get("DODAIOS_CODEX_CLOUD_WS_URL")
+        or os.environ.get("JARVIS_CODEX_CLOUD_WS_URL")
+        or ""
+    ).strip()
     return custom or _DEFAULT_WS_URL
+
+
+def is_cloud_environment_config(value: str) -> bool:
+    """Saved configs may include an account prefix. They are not live executor IDs."""
+    return value.rsplit("~", 1)[-1].startswith(("asenvcfg_", "cecfg_"))
 
 
 def is_durable_codex_thread_id(vendor_session: str | None) -> bool:
@@ -170,7 +197,23 @@ def _tool_item_summary(item_type: str, item: dict[str, Any]) -> str:
     return _tool_item_name(item_type, item)
 
 
+def _mcp_output(item: dict[str, Any], is_error: bool) -> tuple[str, bool]:
+    err = item.get("error")
+    if err:
+        return str(err), True
+    res = item.get("result")
+    if isinstance(res, dict) and operation(_tool_item_name("mcpToolCall", item), item):
+        return json.dumps(res, ensure_ascii=False), is_error or bool(res.get("isError"))
+    return (
+        json.dumps(res, ensure_ascii=False)[:4000]
+        if isinstance(res, (dict, list))
+        else str(res or "done")
+    ), is_error
+
+
 def _tool_item_output(item_type: str, item: dict[str, Any]) -> tuple[str, bool]:
+    if item_type in ("imageGeneration", "imageView"):
+        return native_result(item)
     status = str(item.get("status") or "").lower()
     is_error = status in ("failed", "declined", "error")
     if item_type == "commandExecution":
@@ -182,15 +225,7 @@ def _tool_item_output(item_type: str, item: dict[str, Any]) -> tuple[str, bool]:
     if item_type == "fileChange":
         return status or "done", is_error
     if item_type == "mcpToolCall":
-        err = item.get("error")
-        if err:
-            return str(err), True
-        res = item.get("result")
-        return (
-            json.dumps(res, ensure_ascii=False)[:4000]
-            if isinstance(res, (dict, list))
-            else str(res or "done")
-        ), is_error
+        return _mcp_output(item, is_error)
     return str(item.get("text") or status or "done"), is_error
 
 
@@ -200,7 +235,7 @@ def _parse_codex_user_input_specs(
     """Convert Codex ``item/tool/requestUserInput`` questions into ``QuestionSpec``s."""
     ids: list[str] = []
     specs: list[QuestionSpec] = []
-    for idx, row in enumerate(raw_questions[:4]):
+    for idx, row in enumerate(raw_questions[:MAX_QUESTIONS]):
         if not isinstance(row, dict):
             continue
         qid = str(row.get("id") or f"q{idx}")
@@ -314,8 +349,38 @@ class _CodexCloudWsClient:
         self._resolved_prompt_ids: set[str] = set()
         self._emitted_tool_ids: set[str] = set()
         self._tool_started_at: dict[str, float] = {}
+        self.restoring = False
+        self.completed_items: set[str] = set()
         self._streamed_text = False
         self._emitted_answer = False
+        from dodaios.agent_chat.usage_telemetry import LiveUsageTracker
+
+        self.usage: dict[str, int] = {}
+        self._usage_tracker = LiveUsageTracker(
+            turn_id=handle.turn_id,
+            runner="codex-cli",
+            context_model=str(getattr(handle.session, "model", "") or ""),
+        )
+
+    def _foreign_turn(self, params: dict[str, Any]) -> bool:
+        turn = params.get("turn")
+        tid = params.get("turnId") or (turn.get("id") if isinstance(turn, dict) else "")
+        thread = params.get("threadId")
+        return bool((tid and tid != self.active_turn_id) or (thread and thread != self.thread_id))
+
+    def restore(self, thread_id: str, turn_id: str) -> None:
+        """Seed replay filters before the socket reader can emit a notification."""
+        self.restoring = True
+        self.thread_id = thread_id
+        self.active_turn_id = turn_id
+        for event in getattr(self.handle, "history", ()):
+            payload = event.get("payload") or {}
+            if payload.get("turn_id") != self.handle.turn_id:
+                continue
+            if event["kind"] == "tool_call":
+                self._emitted_tool_ids.add(str(payload.get("call_id")))
+            elif event["kind"] in ("assistant_text", "reasoning", "tool_result"):
+                self.completed_items.add(str(payload.get("message_id") or payload.get("call_id")))
 
     def _key(self, req_id: Any) -> str:
         return json.dumps(req_id, sort_keys=True)
@@ -424,6 +489,8 @@ class _CodexCloudWsClient:
         has_id = "id" in msg and msg["id"] is not None
         raw_params = msg.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+        if self.restoring and isinstance(method, str) and self._foreign_turn(params):
+            return
         if isinstance(method, str) and has_id:
             self._spawn_server_request(msg["id"], method, params)
             return
@@ -588,6 +655,19 @@ class _CodexCloudWsClient:
             cancel_event=cancel_ev,
         )
 
+    async def _emit_stream_delta(self, kind: str, delta: str, item_id: str = "") -> None:
+        if not delta:
+            return
+        if kind == "text_delta":
+            self._streamed_text = True
+        payload = {"turn_id": self.handle.turn_id, "text": delta}
+        if item_id:
+            payload["message_id"] = item_id
+        await self.handle.emit(make_event(kind, payload))
+        usage_ev = self._usage_tracker.note_stream_text(delta)
+        if usage_ev is not None:
+            await self.handle.emit(usage_ev)
+
     async def _handle_notification(self, method: str, params: dict[str, Any]) -> None:
         if method == "serverRequest/resolved":
             req_id = params.get("requestId") if "requestId" in params else params.get("request_id")
@@ -595,19 +675,17 @@ class _CodexCloudWsClient:
                 self.resolve_prompt_externally(req_id)
             return
         if method == "item/agentMessage/delta":
-            delta = str(params.get("delta") or "")
-            if delta:
-                self._streamed_text = True
-                await self.handle.emit(
-                    make_event("text_delta", {"turn_id": self.handle.turn_id, "text": delta})
-                )
+            await self._emit_stream_delta(
+                "text_delta",
+                str(params.get("delta") or ""),
+                _string_field(params, "itemId", "item_id"),
+            )
             return
         if method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
-            delta = str(params.get("delta") or "")
-            if delta:
-                await self.handle.emit(
-                    make_event("reasoning_delta", {"turn_id": self.handle.turn_id, "text": delta})
-                )
+            await self._emit_stream_delta("reasoning_delta", str(params.get("delta") or ""))
+            return
+        if method in ("thread/tokenUsage/updated", "turn/tokenUsage/updated"):
+            await self._handle_token_usage_updated(params)
             return
         if method == "item/started":
             await self._handle_item_started(params.get("item"))
@@ -616,7 +694,7 @@ class _CodexCloudWsClient:
             await self._handle_item_completed(params.get("item"))
             return
         if method == "turn/completed":
-            self._finish_from_turn_completed(params)
+            await self._finish_from_turn_completed(params)
             return
         if method == "error" and not params.get("willRetry"):
             err = params.get("error")
@@ -634,7 +712,7 @@ class _CodexCloudWsClient:
         if not isinstance(raw_item, dict):
             return
         itype = str(raw_item.get("type") or "")
-        if itype not in ("commandExecution", "fileChange", "mcpToolCall", "webSearch"):
+        if itype not in _TOOL_ITEMS:
             return
         item_id = _string_field(raw_item, "id") or f"ws-item-{uuid.uuid4().hex[:8]}"
         if item_id in self._emitted_tool_ids:
@@ -648,29 +726,78 @@ class _CodexCloudWsClient:
                     "turn_id": self.handle.turn_id,
                     "call_id": item_id,
                     "name": _tool_item_name(itype, raw_item),
-                    "input": raw_item,
+                    "input": (
+                        {}
+                        if itype == "imageGeneration"
+                        else {k: v for k, v in raw_item.items() if k != "result"}
+                    ),
                     "summary": _tool_item_summary(itype, raw_item),
                 },
             )
         )
+
+    @staticmethod
+    def _extract_reasoning_text(raw_item: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for field in ("summary", "content"):
+            val = raw_item.get(field)
+            if isinstance(val, list):
+                for entry in val:
+                    text = (
+                        entry.strip()
+                        if isinstance(entry, str)
+                        else str(entry.get("text") or "").strip()
+                        if isinstance(entry, dict)
+                        else ""
+                    )
+                    if text:
+                        parts.append(text)
+            elif isinstance(val, str) and val.strip():
+                parts.append(val.strip())
+        if not parts:
+            fallback = str(raw_item.get("text") or "").strip()
+            if fallback:
+                parts.append(fallback)
+        return "\n\n".join(parts)
 
     async def _handle_item_completed(self, raw_item: Any) -> None:
         if not isinstance(raw_item, dict):
             return
         itype = str(raw_item.get("type") or "")
         item_id = _string_field(raw_item, "id") or f"ws-item-{uuid.uuid4().hex[:8]}"
+        if self.restoring:
+            if item_id in self.completed_items:
+                return
+            self.completed_items.add(item_id)
         if itype == "agentMessage":
             text = str(raw_item.get("text") or "").strip()
             if text:
                 self._emitted_answer = True
+                payload: dict[str, Any] = {
+                    "turn_id": self.handle.turn_id,
+                    "message_id": item_id,
+                    "text": text,
+                }
+                if str(raw_item.get("phase") or "").strip().lower() == "commentary":
+                    payload["phase"] = "commentary"
+                await self.handle.emit(make_event("assistant_text", payload))
+            return
+        if itype == "reasoning":
+            reasoning_text = self._extract_reasoning_text(raw_item)
+            if reasoning_text:
                 await self.handle.emit(
                     make_event(
-                        "assistant_text",
-                        {"turn_id": self.handle.turn_id, "message_id": item_id, "text": text},
+                        "reasoning",
+                        {
+                            "turn_id": self.handle.turn_id,
+                            "message_id": item_id,
+                            "text": reasoning_text,
+                            "duration_ms": None,
+                        },
                     )
                 )
             return
-        if itype in ("commandExecution", "fileChange", "mcpToolCall", "webSearch"):
+        if itype in _TOOL_ITEMS:
             await self._handle_item_started(raw_item)
             output, is_error = _tool_item_output(itype, raw_item)
             started = self._tool_started_at.pop(item_id, None)
@@ -688,9 +815,78 @@ class _CodexCloudWsClient:
                 )
             )
 
-    def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
+    async def _handle_token_usage_updated(self, params: dict[str, Any]) -> None:
+        from dodaios.agent_chat.usage_telemetry import normalize_usage, usage_context_tokens
+
+        raw = params.get("tokenUsage") or params.get("usage") or params
+        if not isinstance(raw, dict):
+            return
+        last = raw.get("last") or raw.get("last_token_usage")
+        total = raw.get("total") or raw.get("total_token_usage") or raw
+        norm_total = normalize_usage(total, input_includes_cache=True)
+        # Only explicit per-step ``last`` represents current context fullness;
+        # ``total`` is cumulative across every model call in the turn.
+        norm_last = (
+            normalize_usage(last, input_includes_cache=True) if isinstance(last, dict) else {}
+        )
+        ctx_used = usage_context_tokens(norm_last) if norm_last else 0
+        raw_win = raw.get("modelContextWindow") or raw.get("model_context_window")
+        ctx_win = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
+        if norm_total:
+            self.usage.update(norm_total)
+        ev = self._usage_tracker.note_cumulative_usage(
+            norm_total,
+            context_used=ctx_used or None,
+            context_window=ctx_win,
+        )
+        if ev is not None:
+            await self.handle.emit(ev)
+
+    async def recover_missing_answer(self) -> None:
+        """Read only this turn when the live stream delivered completion without text."""
+        if self._emitted_answer or self._streamed_text or not self.active_turn_id:
+            return
+        errors = (*self._ws_error_types, _RpcError, ConnectionError)
+        for delay in (0.0, 0.6, 1.5):
+            if delay:
+                await asyncio.sleep(delay)
+            if self._emitted_answer or self._streamed_text:
+                return
+            try:
+                result = await self.call(
+                    "thread/turns/list",
+                    {
+                        "threadId": self.thread_id,
+                        "itemsView": "full",
+                        "limit": 3,
+                        "sortDirection": "desc",
+                    },
+                    timeout_s=5.0,
+                )
+            except errors as exc:
+                log.info("Could not read completed cloud turn: %s", exc)
+                return
+            if self._emitted_answer or self._streamed_text:
+                return
+            for turn in result.get("data") or []:
+                if not isinstance(turn, dict) or turn.get("id") != self.active_turn_id:
+                    continue
+                for item in turn.get("items") or []:
+                    if isinstance(item, dict) and item.get("type") == "agentMessage":
+                        await self._handle_item_completed(item)
+                if self._emitted_answer:
+                    return
+
+    async def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
         raw_turn = params.get("turn")
         turn: dict[str, Any] = raw_turn if isinstance(raw_turn, dict) else params
+        if isinstance(turn.get("usage"), dict) or isinstance(params.get("usage"), dict):
+            await self._handle_token_usage_updated(
+                {"usage": turn.get("usage") or params.get("usage")}
+            )
+        ctx_ev = self._usage_tracker.finish_context_event()
+        if ctx_ev is not None:
+            await self.handle.emit(ctx_ev)
         status = str(turn.get("status") or "completed").lower()
         if status == "interrupted":
             self.turn_status = "cancelled"
@@ -716,6 +912,7 @@ def _build_thread_start_params(
     permission_mode: str,
     model: str,
     environment_id: str,
+    checkout: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     approval_policy, sandbox, reviewer = codex_ws_policy(permission_mode)
     params: dict[str, Any] = {
@@ -725,7 +922,12 @@ def _build_thread_start_params(
     }
     if model:
         params["model"] = model
-    if environment_id:
+    if is_cloud_environment_config(environment_id):
+        params["environments"] = [{"environmentConfigId": environment_id, "cwd": "/workspace"}]
+        if checkout:
+            params["environments"][0]["overrides"] = {"repositories": [checkout]}
+        params["deferredEnvironment"] = True
+    elif environment_id:
         params["environments"] = [{"environmentId": environment_id, "cwd": "/workspace"}]
     return params
 
@@ -816,16 +1018,21 @@ async def run_codex_cloud_ws_turn(
     account_id: str = "",
     resume: str | None = None,
     environment_id: str = "",
+    checkout: dict[str, str] | None = None,
     permission_mode: str = "",
     model: str = "",
     effort: str = "",
     cancel: asyncio.Event | None = None,
+    existing_turn: str = "",
+    submit_only: bool = False,
 ) -> CodexWsOutcome:
     """Attempt one interactive Codex Cloud turn over the App-Server WebSocket.
 
     Returns ``admitted=False`` on any pre-admission failure so the caller can
     fall back to WHAM cleanly without risking a duplicate remote task.
     """
+    if existing_turn and (not resume or prompt):
+        raise ValueError("Reattachment requires a thread and no new input")
     if not access_token or not codex_cloud_ws_enabled():
         return CodexWsOutcome(
             attempted=False, admitted=False, fallback_reason="disabled_or_no_auth"
@@ -853,10 +1060,13 @@ async def run_codex_cloud_ws_turn(
     except ws_errors as exc:
         log.debug("codex cloud ws connect failed (%s): %s", url, exc)
         return CodexWsOutcome(
-            attempted=True, admitted=False, fallback_reason=f"connect_failed: {exc}"
+            attempted=True, admitted=False, fallback_reason=f"connect_failed: {exc}",
+            retryable=isinstance(exc, OSError | TimeoutError),
         )
 
     client = _CodexCloudWsClient(ws, handle, new_thread=not resume, ws_error_types=ws_errors)
+    if existing_turn:
+        client.restore(resume or "", existing_turn)
     reader_task = asyncio.create_task(client.read_loop(), name="codex-cloud-ws-reader")
     try:
         admitted_or_fallback = await _admit_ws_turn(
@@ -864,12 +1074,19 @@ async def run_codex_cloud_ws_turn(
             prompt=prompt,
             resume=resume,
             environment_id=environment_id,
+            checkout=checkout,
             permission_mode=permission_mode,
             model=model,
             effort=effort,
         )
         if admitted_or_fallback is not None:
             return admitted_or_fallback
+
+        if submit_only:
+            # Handoffs verify the submitted prompt via a separate read connection.
+            return CodexWsOutcome(
+                attempted=True, admitted=bool(client.active_turn_id), thread_id=client.thread_id
+            )
 
         if not resume:
             await handle.emit(
@@ -891,20 +1108,23 @@ async def run_codex_cloud_ws_turn(
                 log.debug("codex cloud ws on_conversation hook failed: %s", exc)
 
         cancelled = await _wait_for_turn_or_cancel(client, cancel)
+        thread_id = client.thread_id or resume
         if cancelled:
             return CodexWsOutcome(
                 attempted=True,
                 admitted=True,
                 status="cancelled",
                 error=None,
-                thread_id=client.thread_id or resume,
+                thread_id=thread_id,
             )
+        if client.turn_status == "done":
+            await client.recover_missing_answer()
         return CodexWsOutcome(
             attempted=True,
             admitted=True,
             status=client.turn_status,
             error=client.turn_error,
-            thread_id=client.thread_id or resume,
+            thread_id=thread_id,
         )
     finally:
         await client.close_prompts()
@@ -922,6 +1142,7 @@ async def _admit_ws_turn(
     prompt: str,
     resume: str | None,
     environment_id: str,
+    checkout: dict[str, str] | None = None,
     permission_mode: str,
     model: str,
     effort: str,
@@ -948,12 +1169,15 @@ async def _admit_ws_turn(
 
         if resume:
             res = await client.call("thread/resume", {"threadId": resume})
+            if client.restoring:
+                return await _restore_snapshot(client, res)
             client.thread_id = _extract_thread_id(res) or resume
         else:
             start_params = _build_thread_start_params(
                 permission_mode=permission_mode,
                 model=model,
                 environment_id=environment_id,
+                checkout=checkout,
             )
             res = await client.call("thread/start", start_params)
             client.thread_id = _extract_thread_id(res)
@@ -973,6 +1197,15 @@ async def _admit_ws_turn(
         )
         turn_res = await client.call("turn/start", turn_params)
         client.active_turn_id = _extract_turn_id(turn_res)
+        hook = getattr(client.handle, "on_remote_turn", None)
+        if callable(hook) and client.active_turn_id:
+            hook("codex_cloud", {
+                "runner": "codex-cli",
+                "vendor_session": client.thread_id,
+                "transport": "websocket",
+                "remote_turn_id": client.active_turn_id,
+                "started_at": time.time(),
+            })
         return None
     except catch_errors as exc:
         log.debug("codex cloud ws pre-admission failed: %s", exc)
@@ -980,4 +1213,92 @@ async def _admit_ws_turn(
             attempted=True,
             admitted=False,
             fallback_reason=f"pre_admission_failed: {exc}",
+            retryable=isinstance(exc, OSError | TimeoutError),
         )
+
+
+async def _restore_snapshot(
+    client: _CodexCloudWsClient, result: dict[str, Any]
+) -> CodexWsOutcome | None:
+    """Collect work done while away, then follow only the original remote turn."""
+    thread = result.get("thread")
+    if isinstance(thread, dict) and _extract_thread_id(result) == client.thread_id:
+        for turn in thread.get("turns") or ():
+            if not isinstance(turn, dict) or turn.get("id") != client.active_turn_id:
+                continue
+            status = turn.get("status")
+            for item in turn.get("items") or ():
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                if item.get("status") == "inProgress":
+                    await client._handle_item_started(item)
+                else:
+                    await client._handle_item_completed(item)
+            if status in ("completed", "failed", "interrupted"):
+                await client._finish_from_turn_completed({"turn": turn})
+                return None
+            if status == "inProgress":
+                return None
+            break
+    return CodexWsOutcome(
+        attempted=True, admitted=False, fallback_reason="Original cloud turn unavailable"
+    )
+
+
+def _read_rpc(ws: Any, request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    ws.send(json.dumps({"id": request_id, "method": method, "params": params}))
+    deadline = time.monotonic() + _RPC_TIMEOUT_S
+    while time.monotonic() < deadline:
+        frame = json.loads(ws.recv(timeout=max(0.01, deadline - time.monotonic())))
+        if not isinstance(frame, dict) or frame.get("id") != request_id or "method" in frame:
+            continue
+        result = frame.get("result")
+        if not isinstance(result, dict):
+            raise OSError(f"Cloud read failed for {method}")
+        return result
+    raise TimeoutError(method)
+
+
+def read_ws_turn(thread_id: str, access: str, account_id: str) -> dict[str, Any]:
+    """Read the latest durable turn without resuming or submitting work."""
+    if not access:
+        raise OSError("Cloud credentials unavailable")
+    try:
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect
+    except ImportError as exc:
+        raise OSError("Cloud transport unavailable") from exc
+    try:
+        with connect(
+            codex_cloud_ws_url(),
+            additional_headers=_ws_headers(access, account_id),
+            open_timeout=_WS_OPEN_TIMEOUT_S,
+            max_size=_WS_MAX_SIZE,
+        ) as ws:
+            _read_rpc(
+                ws,
+                1,
+                "initialize",
+                {
+                    "clientInfo": {"name": "dodaios", "version": "1.0.0"},
+                    "capabilities": {"experimentalApi": True},
+                },
+            )
+            ws.send(json.dumps({"method": "initialized"}))
+            result = _read_rpc(
+                ws,
+                2,
+                "thread/turns/list",
+                {
+                    "threadId": thread_id,
+                    "itemsView": "full",
+                    "limit": 1,
+                    "sortDirection": "desc",
+                },
+            )
+    except (WebSocketException, ValueError) as exc:
+        raise OSError("Cloud thread unavailable") from exc
+    rows = result.get("data")
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        raise OSError("Cloud turn unavailable")
+    return rows[0]

@@ -14,7 +14,6 @@ import pytest
 from fastapi import HTTPException
 
 from dodaios.agent_chat.runner_cli import agy as agy_mod
-from dodaios.agent_chat.runner_cli import claude_cloud_stream as claude_stream_mod
 from dodaios.agent_chat.runner_cli import cloud as cloud_mod
 from dodaios.agent_chat.runner_cli import cloud_runner, codex_cloud_wham
 from dodaios.agent_chat.runner_cli import drive as drive_mod
@@ -22,19 +21,6 @@ from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.society.remote import placement_for_session
 from dodaios.ui.web.agent_chat_routes.helpers import _validate_computer
-
-
-@pytest.fixture(autouse=True)
-def _no_real_cloud_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Never read the developer's real Claude or Codex login in these tests.
-
-    With real credentials on disk, a cloud turn would stream from claude.ai or
-    create a real Codex Cloud task. Tests that need auth patch it back in.
-    """
-    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: None)
-    monkeypatch.setattr(claude_stream_mod, "load_claude_cloud_auth", lambda _env=None: None)
-    monkeypatch.setattr(cloud_mod, "_codex_auth_tokens", lambda _env=None: ("", ""))
-    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env=None: ("", ""))
 
 
 class _FakeHandle:
@@ -256,12 +242,13 @@ async def test_unconfirmed_first_cloud_post_never_repeats_creation_via_cli(tmp_p
     monkeypatch.setattr(
         cloud_runner, "_run_subproc", lambda *a, **kw: pytest.fail("duplicate submission")
     )
+    handle = _FakeHandle()
     status, error, sid = await cloud_runner.run_async_cloud_turn(
-        _FakeHandle(),
+        handle,
         runner="codex-cli",
         prompt="Hello",
         cwd=tmp_path,
-        model="",
+        model="picked-model",
         effort="",
         resume=None,
         cloud_env="env_test",
@@ -269,6 +256,7 @@ async def test_unconfirmed_first_cloud_post_never_repeats_creation_via_cli(tmp_p
         cloud_branch="main",
     )
     assert status == "error" and error and sid is None
+    assert not any(e["kind"] == "notice" for e in handle.events)
     assert len(posts) == 1 and "new_task" in posts[0]
 
 
@@ -311,6 +299,18 @@ def test_cloud_capability_contract_covers_every_runner_honestly() -> None:
         "hermes-acp",
     ):
         assert cloud_mod.cloud_capability(runner) is None
+
+
+def test_cloud_session_url_follows_each_cloud_s_session_prefix() -> None:
+    """The thread list's cloud mark and the backend build one session's page alike."""
+    assert cloud_mod.cloud_session_url("claude-cli", "session_01ABC") == "https://claude.ai/code/session_01ABC"
+    assert cloud_mod.cloud_session_url("codex-cli", "task_e_1") == "https://chatgpt.com/codex/tasks/task_e_1"
+    assert cloud_mod.cloud_session_url("devin-cli", "d1") == "https://app.devin.ai/sessions/d1"
+    assert cloud_mod.cloud_session_url("devin-cli", "https://app.devin.ai/sessions/d2") == "https://app.devin.ai/sessions/d2"
+    assert cloud_mod.cloud_session_url("claude-cli", "") == ""
+    assert cloud_mod.cloud_session_url("opencode-cli", "x") == ""
+    for runner, cap in cloud_mod.RUNNER_CLOUD.items():
+        assert cap.to_dict()["session_url_prefix"].startswith(cap.portal_url), runner
 
 
 def test_cloud_target_and_repo_validation() -> None:
@@ -1232,3 +1232,80 @@ def test_parse_wham_task_details_captures_model_version() -> None:
         },
     )
     assert details.model_version == "gpt-5.6-sol"
+
+
+def test_wham_worklog_reasoning_never_leaks_into_assistant_messages() -> None:
+    """Assistant-authored worklog messages with reasoning content_type stay out of answers."""
+    details = codex_cloud_wham.parse_wham_task_details(
+        "task_2",
+        {
+            "task": {"title": "Reasoning separation"},
+            "current_assistant_turn": {
+                "id": "a2",
+                "turn_status": "completed",
+                "worklog": {
+                    "messages": [
+                        {
+                            "author": {"role": "assistant"},
+                            "content": {"content_type": "thoughts", "parts": ["Hidden thought."]},
+                        },
+                        {
+                            "author": {"role": "assistant"},
+                            "content": {"content_type": "text", "parts": ["Visible answer."]},
+                        },
+                    ]
+                },
+            },
+        },
+    )
+    assert details.assistant_messages == ("Visible answer.",)
+    assert "Hidden thought." in details.worklog_steps
+
+
+
+
+
+def test_saved_cloud_edits_status_diff_and_apply(monkeypatch, tmp_path):
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+    edits = [
+        {"path": "/workspace/repo/new.txt", "kind": {"type": "add"}, "diff": "hello"},
+        {"path": "/workspace/repo/old.txt", "kind": {"type": "delete"}, "diff": "gone\n"},
+        {"path": "/workspace/repo/modified.txt", "kind": {"type": "update"},
+         "diff": "@@ -1 +1 @@\n-before\n+after\n"},
+    ]
+    turn = {"status": "completed", "items": [
+        {"type": "fileChange", "status": "completed", "changes": edits},
+        {"type": "agentMessage", "text": "Finished"},
+    ]}
+    monkeypatch.setattr(cloud_runner, "read_ws_turn", lambda *args: turn)
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _: {})
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _: ("token", "account"))
+    args = ("codex-cli", "thread-1", tmp_path)
+    (tmp_path / "old.txt").write_bytes(b"gone\n")
+    (tmp_path / "modified.txt").write_bytes(b"before\n")
+    status = cloud_runner.read_cloud_status(*args)
+    assert status["status"] == "ready" and status["can_apply"] and status["can_diff"]
+    assert status["summary"] == "Finished"
+    assert "+hello" in cloud_runner.read_cloud_diff(*args)["diff"]
+    assert cloud_runner.apply_cloud_result(*args)["applied"]
+    assert (tmp_path / "new.txt").read_bytes() == b"hello"
+    assert not (tmp_path / "old.txt").exists()
+    assert (tmp_path / "modified.txt").read_bytes() == b"after\n"
+    turn["status"] = "inProgress"
+    assert not cloud_runner.read_cloud_status(*args)["can_apply"]
+    with pytest.raises(ValueError):
+        cloud_runner.apply_cloud_result(*args)
+
+
+@pytest.mark.parametrize("path", ["/workspace/another/file", "/workspace/repo/../file",
+                                  "/workspace/repo/.git/config", "/outside/file", "file"])
+def test_cloud_patch_never_returns_partial_edits(path):
+    from dodaios.agent_chat.runner_cli.cloud_patch import saved_turn_patch
+
+    changes = [{"path": p, "kind": {"type": "add"}, "diff": "line\n"}
+               for p in ("/workspace/repo/a.txt", path)]
+    assert not saved_turn_patch({"items": [
+        {"type": "fileChange", "status": "completed", "changes": changes}
+    ]})
