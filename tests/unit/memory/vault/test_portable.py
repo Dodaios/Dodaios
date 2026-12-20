@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import zipfile
 
 import pytest
@@ -323,3 +324,291 @@ def test_another_apps_mem_bundle_is_refused_and_says_why():
     files["manifest.json"] = json.dumps(manifest).encode()
     with pytest.raises(BundleError, match="unsupported bundle version '2.0.0'"):
         read_bundle(_zipped(files))
+
+
+# -- a bundle another tool has changed ---------------------------------------------
+
+
+def _resealed(files: dict[str, bytes]) -> dict[str, bytes]:
+    """``files`` with the CHECKSUMS and the manifest a tool writes after changing a file."""
+    data = {n: body for n, body in files.items() if n not in ("manifest.json", "CHECKSUMS")}
+    checksums = "".join(f"{_sha256(body)}  {n}\n" for n, body in sorted(data.items())).encode()
+    manifest = json.loads(files["manifest.json"])
+    manifest["files"] = [
+        {"path": n, "sha256": _sha256(body), "bytes": len(body)} for n, body in sorted(data.items())
+    ]
+    manifest["counts"] = {
+        "tombstone" if n == "audit/tombstones.jsonl" else n[len("items/") : -len(".jsonl")]: (
+            body.count(b"\n")
+        )
+        for n, body in data.items()
+    }
+    manifest["bundleDigest"] = _sha256(checksums)
+    sealed = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    return {**data, "CHECKSUMS": checksums, "manifest.json": sealed}
+
+
+def _tombstone(kind: str, target: str, op: str = "delete", reason: str = "asked there") -> bytes:
+    """One line of ``audit/tombstones.jsonl`` as a tool of the format writes it."""
+    row = {
+        "id": f"tomb_{target}",
+        "op": op,
+        "targetKind": kind,
+        "targetID": target,
+        "deletedAt": "2026-04-01T08:00:00Z",
+        "actor": "another-tool",
+        "reason": reason,
+        "derived": {
+            "sentenceIDs": [],
+            "factIDs": [],
+            "edgeIDs": [],
+            "entityIDs": [],
+            "chunkIDs": [],
+            "episodeLinkCount": 0,
+            "embeddingCacheKeys": [],
+        },
+    }
+    line = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return (line + "\n").encode()
+
+
+def _state(vault: MemoryVault) -> tuple:
+    """All a vault holds, to tell whether an import changed anything."""
+    return (
+        [m.to_dict() for m in vault.list(include_closed=True)],
+        vault.tombstones(),
+        vault.audit_log(),
+    )
+
+
+def test_a_deletion_another_tool_recorded_is_applied_and_its_row_stays_out(source, tmp_path):
+    # A tool of the format carries our files along as they are. Asked to delete
+    # one of our memories it writes a tombstone of the format: the row stays in
+    # the file of memories, and our own list of forgotten memories does not
+    # have it.
+    files = bundle_files(source)
+    gone = next(m for m in source.list() if m.kind == "preference")
+    files["audit/tombstones.jsonl"] += _tombstone("dodaios.memory", gone.id)
+    files["audit/tombstones.jsonl"] += _tombstone("episode", "ep_1")
+    assert gone.id.encode() in files["items/dodaios.memory.jsonl"]
+    assert gone.id.encode() not in files["items/dodaios.tombstone.jsonl"]
+    changed = _zipped(_resealed(files))
+
+    with MemoryVault(tmp_path / "b.db", clock=_clock) as target:
+        report = import_bundle(target, changed)
+
+        # Alex is in both lists and counts once; the episode is not ours.
+        assert report.added == 2 and report.forgotten == 2 and not report.errors
+        assert {m.text for m in target.list()} == {"I live in Berlin."}
+        assert not target.has(gone.id)
+        assert {
+            "id": gone.id,
+            "content_hash": gone.content_hash,
+            "forgotten_at": "2026-04-01T08:00:00Z",
+            "reason": "asked there",
+        } in target.tombstones()
+        assert target.remember(gone.text, gone.kind, origin="inferred").action == "blocked"
+        assert import_bundle(target, changed).added == 0 and not target.has(gone.id)
+
+    with MemoryVault(tmp_path / "c.db", clock=_clock) as holder:
+        # A vault that has the memory, from the bundle as it was before.
+        import_bundle(holder, export_zip_bytes(source))
+        assert holder.has(gone.id)
+
+        import_bundle(holder, changed)
+
+        assert not holder.has(gone.id) and holder.search("German") == []
+
+
+def test_a_deletion_whose_row_is_gone_takes_the_hash_from_the_vault_or_goes_by_id(source, tmp_path):
+    before = export_zip_bytes(source)
+    files = bundle_files(source)
+    gone = next(m for m in source.list() if m.kind == "preference")
+    # The format's other way to delete, which also removes the text: the same here.
+    files["audit/tombstones.jsonl"] += _tombstone("dodaios.memory", gone.id, op="redact")
+    memories = files["items/dodaios.memory.jsonl"].splitlines(keepends=True)
+    files["items/dodaios.memory.jsonl"] = b"".join(
+        line for line in memories if gone.id.encode() not in line
+    )
+    changed = _zipped(_resealed(files))
+
+    with MemoryVault(tmp_path / "b.db", clock=_clock) as holder:
+        import_bundle(holder, before)
+
+        import_bundle(holder, changed)
+
+        assert not holder.has(gone.id)
+        assert _forgotten_hash(holder, gone.id) == gone.content_hash
+        knows = export_zip_bytes(holder)
+
+    with MemoryVault(tmp_path / "c.db", clock=_clock) as fresh:
+        import_bundle(fresh, changed)
+        assert _forgotten_hash(fresh, gone.id) == ""
+
+        # The id keeps the row out when an older bundle still has it, and the
+        # deletion travels on in the next export.
+        assert import_bundle(fresh, before).added == 0 and not fresh.has(gone.id)
+        again = export_zip_bytes(fresh)
+
+        # A bundle that knows the hash adds it, and the sentence is blocked.
+        import_bundle(fresh, knows)
+        assert _forgotten_hash(fresh, gone.id) == gone.content_hash
+        assert fresh.remember(gone.text, gone.kind, origin="inferred").action == "blocked"
+
+    with MemoryVault(tmp_path / "d.db", clock=_clock) as third:
+        carried = import_bundle(third, again)
+        assert carried.added == 2 and carried.forgotten == 2 and not carried.errors
+        assert import_bundle(third, before).added == 0 and not third.has(gone.id)
+
+
+def _forgotten_hash(vault: MemoryVault, memory_id: str) -> str:
+    return next(row["content_hash"] for row in vault.tombstones() if row["id"] == memory_id)
+
+
+def test_a_later_version_of_a_deleted_one_can_still_be_forgotten(source, tmp_path):
+    # Another tool deleted the older version only. The newer one named it as
+    # the version it replaced, and a pointer at a row that is not there breaks
+    # forgetting the memory in the app.
+    files = bundle_files(source)
+    older = next(m for m in source.list(include_closed=True) if "Hamburg" in m.text)
+    files["audit/tombstones.jsonl"] += _tombstone("dodaios.memory", older.id)
+    changed = _zipped(_resealed(files))
+
+    with MemoryVault(tmp_path / "b.db", clock=_clock) as target:
+        import_bundle(target, changed)
+        newer = next(m for m in target.list() if m.kind == "profile")
+
+        assert not target.has(older.id) and newer.supersedes_id is None
+        assert [m.text for m in target.history(newer.id)] == ["I live in Berlin."]
+        assert target.forget(newer.id) == 1 and target.search("Berlin") == []
+
+
+def test_a_record_ends_at_a_line_feed_and_nowhere_else(source, tmp_path):
+    # JSON may hold U+2028, U+2029 and U+0085 unescaped inside a string, and a
+    # tool of the format writes them that way. They do not end a record.
+    reason = "one\u2028two\u2029three\u0085four"
+    files = bundle_files(source)
+    gone = next(m for m in source.list() if m.kind == "preference")
+    files["audit/tombstones.jsonl"] += _tombstone("episode", "ep_1", reason=reason)
+    files["audit/tombstones.jsonl"] += _tombstone("dodaios.memory", gone.id, reason=reason)
+    assert reason.encode() in files["audit/tombstones.jsonl"]
+
+    with MemoryVault(tmp_path / "b.db", clock=_clock) as target:
+        report = import_bundle(target, _zipped(_resealed(files)))
+
+        assert report.forgotten == 2 and not report.errors
+        assert reason in {row["reason"] for row in target.tombstones()}
+        again = export_zip_bytes(target)
+
+    # The vault's own export now has that reason in it, and reads back.
+    with MemoryVault(tmp_path / "c.db", clock=_clock) as third:
+        assert import_bundle(third, again).forgotten == 2
+
+
+_STANDARD = "audit/tombstones.jsonl"
+_OWN = "items/dodaios.tombstone.jsonl"
+#: A value nested deeper than a JSON reader follows.
+_DEEP = b"[" * 100_000 + b"]" * 100_000
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [
+        (_STANDARD, b'{"op":"delete","targetKind":"dodaios.memory"}\n'),
+        (_STANDARD, b'{"op":"delete","targetKind":"dodaios.memory","targetID":""}\n'),
+        (_STANDARD, b'{"op":"delete","targetID":"mem_1"}\n'),
+        (_STANDARD, b'{"op":"expire","targetKind":"dodaios.memory","targetID":"mem_1"}\n'),
+        (_STANDARD, b'{"op":"delete","targetKind":"dodaios.entity","targetID":"ent_1"}\n'),
+        (_STANDARD, b'{"op":"delete","targetKind":"dodaios.memory","targetID":"\\ud83d"}\n'),
+        (_STANDARD, b'{"targetKind":"episode","targetID":' + _DEEP + b"}\n"),
+        (_STANDARD, b'["mem_1"]\n'),
+        (_STANDARD, b"mem_1\n"),
+        (_OWN, b'{"content_hash":"sha256:00"}\n'),
+        (_OWN, b'{"id":"mem_1"}\n'),
+        (_OWN, b'{"id":"mem_1","content_hash":"sha256:00","reason":"\\ud83d"}\n'),
+        ("items/dodaios.memory.jsonl", b"mem_1\n"),
+    ],
+    ids=[
+        "no-target",
+        "empty-target",
+        "no-kind",
+        "unknown-op",
+        "another-record-of-ours",
+        "half-a-character",
+        "nested-too-deep",
+        "not-an-object",
+        "not-json",
+        "own-row-without-id",
+        "own-row-without-hash",
+        "own-row-with-half-a-character",
+        "memories-not-json",
+    ],
+)
+def test_a_deletion_that_cannot_be_applied_refuses_the_bundle_and_changes_nothing(
+    source, tmp_path, name, line
+):
+    files = bundle_files(source)
+    files[name] += line
+    unclear = _zipped(_resealed(files))
+
+    with MemoryVault(tmp_path / "b.db", clock=_clock) as target:
+        target.remember("Secret crush on Alex.", "relationship")
+        before = _state(target)
+
+        with pytest.raises(BundleError, match=re.escape(name)):
+            import_bundle(target, unclear)
+
+        # Not even the deletion the bundle has in good order was applied.
+        assert _state(target) == before and target.search("Alex")
+
+
+def _damaged(files: dict[str, bytes], how: str) -> dict[str, bytes]:
+    """``files`` no longer as the manifest has them, in one of the ways below."""
+    files = dict(files)
+    manifest = json.loads(files["manifest.json"])
+    memories = "items/dodaios.memory.jsonl"
+    if how == "no CHECKSUMS":
+        del files["CHECKSUMS"]
+    elif how == "other CHECKSUMS":
+        files["CHECKSUMS"] += b"0" * 64 + b"  attachments/photo.bin\n"
+    elif how == "file changed":
+        # The file and CHECKSUMS agree, and the manifest has the hash of that
+        # CHECKSUMS: only its list of files still has the hash of the old file.
+        body = files[memories].replace(b"Berlin", b"Munich")
+        old, new = _sha256(files[memories]).encode(), _sha256(body).encode()
+        files.update({memories: body, "CHECKSUMS": files["CHECKSUMS"].replace(old, new)})
+        manifest["bundleDigest"] = _sha256(files["CHECKSUMS"])
+    elif how == "file added":
+        files["items/dodaios.note.jsonl"] = b'{"id":"note_1"}\n'
+    elif how == "file removed":
+        del files["items/dodaios.entity.jsonl"]
+    elif how == "no list of files":
+        del manifest["files"]
+    files["manifest.json"] = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    return files
+
+
+@pytest.mark.parametrize(
+    ("how", "says"),
+    [
+        ("no CHECKSUMS", "missing CHECKSUMS"),
+        ("other CHECKSUMS", "checksum mismatch: CHECKSUMS"),
+        ("file changed", "checksum mismatch: items/dodaios.memory.jsonl"),
+        ("file added", "file not listed in manifest.json: items/dodaios.note.jsonl"),
+        ("file removed", "missing file listed in manifest.json: items/dodaios.entity.jsonl"),
+        ("no list of files", "does not list the files"),
+    ],
+)
+def test_a_bundle_that_is_not_as_its_manifest_has_it_is_refused_and_changes_nothing(
+    source, tmp_path, how, says
+):
+    damaged = _zipped(_damaged(bundle_files(source), how))
+
+    with MemoryVault(tmp_path / "b.db", clock=_clock) as target:
+        target.remember("Secret crush on Alex.", "relationship")
+        before = _state(target)
+
+        with pytest.raises(BundleError, match=re.escape(says)):
+            import_bundle(target, damaged)
+
+        assert _state(target) == before and target.search("Alex")
