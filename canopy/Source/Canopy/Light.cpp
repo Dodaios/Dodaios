@@ -200,7 +200,7 @@ void Light::ValleyNight(const Library& Beyond, const Placement& DistrictParts)
         {
             Lamp(Point(0., 1.09, 2.19), 346.f, 8.f, Brass, Car);
             Lamp(Point(0., -.61, 2.15), 295.f, 5.f, Linen, Car);
-            Beam(Point(0., -2.54, 2.22), Point(0., -9.74, -.12), 1600.f, 149.f, 9.f, 24.f, Linen, Car);
+            Beam(Point(0., -3.15, .55), Point(0., -9.74, -.12), 1600.f, 149.f, 9.f, 24.f, Linen, Car);
         }
     }
     for (double X : {-41.9, -37.5, -33.1})

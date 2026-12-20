@@ -48,7 +48,7 @@ Pausing or changing simulation speed affects the world clock and motion. The und
 - **Foundry Quay** replaces the timber shell with a brick railway works around an oak courtyard, with warehouses and a waterfront skyline. Follow the train across the arch bridge.
 - **Sienna Mesa** places the studio below stratified cliffs, solar arrays and a cable line. Ride with a suspended cabin to the upper station.
 
-In Redwood Grove, open the camera menu and select **Ride the ferry** to follow the two hulls into the inlet. The launch slows down at the landing, rests for eight seconds and accelerates away. A moving surface grid simulates the wake and foam around the boat. Six points on the hulls sample the same swells as the water material. The boat follows a fixed navigation route.
+In Redwood Grove, open the camera menu and select **Ride the ferry** to follow the two hulls into the inlet. The launch slows down at the landing, rests for eight seconds and accelerates away. A moving surface grid simulates the wake and foam around the boat. Six points on the hulls sample the same swells as the water material. Press **W/S** to accelerate, brake or reverse and **A/D** to steer within the marked ferry channel. The available steering range narrows near the landing. Press **V** to cycle between the helm, passenger aisle, bow and chase cameras. Select the ferry again to return control to the automatic pilot.
 
 The [HORIZON 01 design notes](Docs/Horizon-01.md) include the river illustration and four-view blueprint for the catamaran.
 

@@ -41,11 +41,22 @@ def verify_ferry(boat, pivot, deps):
                 raise AssertionError(f"Missing submerged hull at {(x, y)}")
     if mesh.ray_cast((0, 0, -1), (0, 0, 1), 1)[0] is not None:
         raise AssertionError("The water channel between the hulls must be clear")
-    # Check only the annulus, stopping short of the rear seats.
-    for x, z, rim in ((0, 1.885, False), (1.25, 1.885, True), (0, 3.14, True)):
-        hit = mesh.ray_cast((x, 4.3, z), (0, -1, 0), 1.2)[0]
-        if (hit is not None) != rim:
-            raise AssertionError(f"Unexpected stern ring profile at {(x, z)}")
+    # Verify both lounge arms, a clear aisle and headroom under the roof.
+    for x, y, low, high in (
+        (0, 3.53, 1.04, 1.08),
+        (-0.85, 2.65, 1.04, 1.08),
+        (0.85, 2.65, 1.04, 1.08),
+        (0, 2.5, 0.63, 0.65),
+    ):
+        hit = mesh.ray_cast((x, y, 3), (0, 0, -1), 3)[0]
+        if hit is None or not low < hit.z < high:
+            raise AssertionError(f"Unexpected boarding deck at {(x, y)}")
+    for x in (-0.16, 0, 0.16):
+        for i in range(32):
+            if mesh.ray_cast((x, -1 + i * 0.1, 0.66), (0, 0, 1), 1.32)[0] is not None:
+                raise AssertionError("Obstructed cabin aisle")
+    if mesh.ray_cast((-0.57, -0.92, 1.68), (0, -1, 0), 0.95)[0] is not None:
+        raise AssertionError("Blocked helm sightline")
 
 
 def verify():

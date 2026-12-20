@@ -14,6 +14,7 @@ public:
 private:
     Route Channel;
     Estuary::Wake Surface;
+    Estuary::Helm Pilot;
     double Berth = 0.;
     int64 Tick = -1;
     UMaterialInstanceDynamic* Material;
@@ -28,7 +29,7 @@ private:
     TArray<T> Previous, Current;
     void Emit(const Estuary::Hull& Hull, const T& Pose, double Time);
     void Scatter(double Time);
-    Estuary::Hull Position(double Seconds, T& Pose) const;
+    Estuary::Hull Position(T& Pose) const;
     void Upload();
 };
 } // namespace Canopy

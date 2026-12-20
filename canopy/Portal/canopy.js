@@ -1539,6 +1539,10 @@ function chooseView(key, seat = -1, automatic = false) {
   send("drift", false);
   if (seat >= 0) send(key, seat);
   else send("view", key);
+  if (key === "ferry") {
+    ferryView = 1;
+    if (!automatic) help(t("helm"), 8500);
+  }
   if (!automatic) audio.accent("select");
 }
 function cycleView(delta) {
@@ -1978,6 +1982,14 @@ glass.addEventListener(
 );
 const keys = new Set();
 let lastKey = 0;
+let ferryView = 1;
+let lastHelm = -Infinity;
+function steerFerry(now) {
+  stopTour();
+  lastHelm = now;
+  const axis = (plus, minus) => Number(keys.has(plus)) - Number(keys.has(minus));
+  send("helm", ferryView, { x: axis("d", "a"), y: axis("w", "s") });
+}
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === "INPUT") return;
   const key = e.key.toLowerCase();
@@ -1999,6 +2011,14 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (key === " " && e.target.tagName === "BUTTON") return;
+  if (s.stats.view === "ferry" && key === "v") {
+    e.preventDefault();
+    if (!e.repeat) {
+      ferryView = (ferryView % 4) + 1;
+      steerFerry(clock());
+    }
+    return;
+  }
   const shortcuts = {
     h: "hide",
     p: "photo",
@@ -2026,7 +2046,11 @@ window.addEventListener("keydown", (e) => {
     keys.add(key);
   }
 });
-window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener("keyup", (e) => {
+  const key = e.key.toLowerCase();
+  if (keys.delete(key) && s.scene === "world" && s.stats.view === "ferry" && /^[wasd]$/.test(key))
+    steerFerry(clock());
+});
 window.addEventListener("blur", () => {
   keys.clear();
   pressed = null;
@@ -2041,7 +2065,9 @@ function motion(now) {
   const down = (k) => (keys.has(k) ? 1 : 0);
   let x = down("a") - down("d"),
     y = down("w") - down("s");
-  if (x || y) userMove("pan", x * dt * 0.43, y * dt * 0.32);
+  if (s.stats.view === "ferry" && (x || y)) {
+    if (now - lastHelm >= 45) steerFerry(now);
+  } else if (x || y) userMove("pan", x * dt * 0.43, y * dt * 0.32);
   x = down("e") - down("q");
   y = down("arrowdown") - down("arrowup");
   if (x || y) userMove("orbit", x * dt * 0.35, y * dt * 0.34);

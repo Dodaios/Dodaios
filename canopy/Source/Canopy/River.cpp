@@ -47,14 +47,16 @@ River::River(Fabric& Scene, Library& District) : Material(Scene.Finish(TEXT("Riv
     }
 }
 
-Estuary::Hull River::Position(double Seconds, T& Pose) const
+Estuary::Hull River::Position(T& Pose) const
 {
-    const auto Trip = Estuary::Sail(Seconds, Channel.Length * .01, Berth);
+    const auto& Trip = Pilot.Trip;
     const double S = Trip.Meters * 100.;
-    const V At = Channel.At(S);
-    const V Forward = (Channel.At(S + 245.) - Channel.At(S - 245.)).GetSafeNormal2D();
+    const V Along = (Channel.At(S + 245.) - Channel.At(S - 245.)).GetSafeNormal2D();
+    const V Side = V::CrossProduct(V::UpVector, Along);
+    const V At = Channel.At(S) + Side * (Pilot.Offset * 100.);
+    const V Forward = Along * FMath::Cos(Pilot.Angle) + Side * FMath::Sin(Pilot.Angle);
     Pose = T(FRotationMatrix::MakeFromYZ(Forward, V::UpVector).ToQuat(), At);
-    return {At.X * .01, At.Y * .01, Forward.X, Forward.Y, Trip.Speed};
+    return {At.X * .01, At.Y * .01, Forward.X, Forward.Y, FMath::Abs(Trip.Speed)};
 }
 
 void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
@@ -69,7 +71,11 @@ void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
         while (Tick < Target)
         {
             const double Time = ++Tick * Wake::Dt;
-            const auto Hull = Position(Time, Pose);
+            const bool Driving = Camera.Scene == TEXT("ferry") && Camera.Piloting;
+            const bool Fresh = FPlatformTime::Seconds() - Camera.InputTime < .24;
+            Pilot.Step(Time, Wake::Dt, Channel.Length * .01, Berth, Driving, Fresh ? Camera.Rudder : 0.,
+                       Fresh ? Camera.Throttle : 0.);
+            const auto Hull = Position(Pose);
             Surface.Step(Hull, Time);
             if (Beads)
                 Emit(Hull, Pose, Time);
@@ -78,16 +84,14 @@ void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
         if (Beads)
             Scatter(Seconds);
     }
-    Position(Seconds, Pose);
-    const V Course = Pose.GetUnitAxis(EAxis::Y);
-    const V At = Pose.GetLocation();
+    Position(Pose);
     Pose.AddToTranslation(V(0., 0., 100. * Surface.Heave.Value));
     Pose.SetRotation(Pose.GetRotation() * FQuat(V::RightVector, Surface.Roll.Value) *
                      FQuat(V::ForwardVector, Surface.Pitch.Value));
     Boat->SetRelativeTransform(Pose);
     Material->SetScalarParameterValue(TEXT("Seconds"), Seconds);
     if (Camera.Scene == TEXT("ferry"))
-        Camera.Attach(At, Course);
+        Camera.Ferry(Pose);
 }
 
 void River::Emit(const Estuary::Hull& Hull, const T& Pose, double Time)

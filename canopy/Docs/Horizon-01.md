@@ -1,15 +1,14 @@
-# HORIZON 01 · Singularity Ferry
+# Horizon 01
 
-These two original design references describe the passenger ferry
-for the Redwood Grove estuary. They are kept together so a modeler can check
-the silhouette, proportions and materials against the same design.
+The 8.40 m by 3.60 m launch has twin hulls, a central roof spine, a port helm,
+six seats in three rows and an open horseshoe lounge. The aft arch opens onto
+the boarding deck. The steering wheel and instrument panel are static geometry.
+The player drives through the keyboard controls in the [guide](../GUIDE.md).
 
-## River view
+## Earlier concept art
 
-The split bow frames a clear central channel. A curved glass canopy covers
-six passenger seats. Pearl ceramic panels meet narrow metal rails along the
-two hulls. The ring at the stern surrounds a suspended dark core, the visual
-signature of the fictional drive.
+The following images document the original ring-drive design. The current
+boat replaces the ring with the open seating area and twin waterjets.
 
 ![HORIZON 01 in the redwood inlet](Horizon-01/Horizon-01.png)
 
@@ -24,7 +23,7 @@ The dimensions describe the concept and are not an engineering specification.
 ## Integration points
 
 The running scene uses Blender geometry from `Art/redwood_ferry.py`, placed
-by `Art/redwood_transit.py`. The hull and stern ring are checked by
+by `Art/redwood_transit.py`. The hull, aisle, helm sightline and aft seating are checked by
 `Art/redwood_check.py`.
 The `GroveFerry` anchor follows a sampled route, with the six hull samples
 and wake controlled by `Source/Canopy/Wake.h` and `Source/Canopy/River.cpp`.

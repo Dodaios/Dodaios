@@ -539,6 +539,23 @@ async function districtPlayer(context, onplaying = false, media) {
   return { ...player, key, present, control, deadlines };
 }
 
+test("ferry helm keeps the camera attached and releases the throttle", async (context) => {
+  const { control, window, key, writes } = await districtPlayer(context);
+  control.deliver({ ...frame, view: "ferry" });
+  key("w");
+  key("d");
+  for (const value of [2, 3, 4, 1]) {
+    key("v");
+    assert.deepEqual(writes.at(-1), { type: "helm", value, x: 1, y: 1 });
+  }
+  for (const key of ["w", "d"]) window.dispatchEvent(new window.KeyboardEvent("keyup", { key }));
+  assert.deepEqual(writes.at(-1), { type: "helm", value: 1, x: 0, y: 0 });
+  control.deliver(frame);
+  const count = writes.length;
+  key("v");
+  assert.equal(writes.length, count);
+});
+
 const work = {
   id: "c".repeat(24),
   source: "agent",

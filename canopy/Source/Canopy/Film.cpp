@@ -198,6 +198,8 @@ bool Film::Take(FString Name, int Id, bool Cut)
                 Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
+    Piloting = false;
+    FerryView = 0;
     Scene = Name;
     Seat = Id;
     End = Destination;
@@ -217,6 +219,22 @@ void Film::Steer(const J& Event)
     const double DX = FMath::Clamp(Num(Event, TEXT("x")), -1., 1.);
     const double DY = FMath::Clamp(Num(Event, TEXT("y")), -1., 1.);
     const FString Op = Word(Event, TEXT("type"));
+    if (Op == TEXT("helm") && Scene == TEXT("ferry"))
+    {
+        Piloting = true;
+        Rudder = DX;
+        Throttle = DY;
+        InputTime = FPlatformTime::Seconds();
+        const int Next = FMath::Clamp(int(Num(Event, TEXT("value"))), 1, 4);
+        if (Next != FerryView)
+        {
+            FerryView = Next;
+            InTransit = false;
+            Snapped = true;
+            Track = V::ZeroVector;
+        }
+        return;
+    }
     if (Op != TEXT("pan") && Op != TEXT("orbit") && Op != TEXT("zoom") && Op != TEXT("rise"))
         return;
     // Interrupt a preset flight where the viewer actually is. Never jump
@@ -292,6 +310,19 @@ void Film::Steer(const J& Event)
     Ease = 17.;
     Scene = TEXT("free");
 }
+void Film::Ferry(const T& Pose)
+{
+    if (FerryView == 2 || FerryView == 3)
+    {
+        const auto Local = [&](double X, double Y, double Z) { return Pose.TransformPosition(Point(X, Y, Z)); };
+        End = FerryView == 2 ? Shot(Local(-.57, -.92, 1.71), Local(-.40, -2., 1.41), 91.)
+                             : Shot(Local(0., 2.38, 1.74), Local(0., -1., 1.32), 90.);
+        Now = End;
+        return;
+    }
+    Attach(Pose.GetLocation(), Pose.GetUnitAxis(EAxis::Y));
+}
+
 void Film::Attach(V Position, V Direction)
 {
     if (!Following)
@@ -317,8 +348,13 @@ void Film::Attach(V Position, V Direction)
     }
     else if (Scene == TEXT("ferry"))
     {
-        Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
-                      Position - Front * 116. + V(0., 0., 91.), 58.);
+        if (FerryView == 1)
+            Target = Shot(Position - Front * 1110. + V(0., 0., 595.), Position + Front * 105. + V(0., 0., 92.), 63.);
+        else if (FerryView == 4)
+            Target = Shot(Position + Front * 1090. + Side * 570. + V(0., 0., 520.), Position + V(0., 0., 94.), 53.);
+        else
+            Target = Shot(Position - Front * 1340. - Side * 970. + V(0., 0., 575.),
+                          Position - Front * 116. + V(0., 0., 91.), 58.);
     }
     else if (Map == 1)
         Target = Shot(Position - Front * 817. + Side * 148. + V(0., 0., 234.),
@@ -519,7 +555,8 @@ void Film::Move(float Delta)
         Now.Fov = FMath::Lerp(Now.Fov, End.Fov, Weight);
     }
     Eye = Now.Position();
-    Eye.Z = FMath::Max(Eye.Z, 26.);
+    if (Scene != TEXT("ferry") || (FerryView != 2 && FerryView != 3))
+        Eye.Z = FMath::Max(Eye.Z, 26.);
     if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free")) && Now.Range < 1080.)
     {
         // Keep a narrow screen-sized bundle of rays unobstructed. Retraction

@@ -21,6 +21,10 @@ public:
     void FrameTeam(const TArray<int32>& Crew, const TArray<V>& Sites, bool Cut);
     void Steer(const J& Event);
     void Attach(V Position, V Forward);
+    void Ferry(const T& Pose);
+    bool Piloting = false;
+    double Rudder = 0., Throttle = 0., InputTime = 0.;
+    int FerryView = 0;
     void Move(float Seconds);
     void Obstacle(Library* Section);
     bool InFrame(V Center, double Radius) const;

@@ -48,6 +48,48 @@ inline Passage Sail(double Seconds, double Length, double Pier)
     return {Pier + Cruise * (T - Ramp * .5), Cruise};
 }
 
+// Pilot input is measured in simulated seconds. The surveyed channel narrows
+// at the landing so even hard rudder cannot carry the bow through the pier.
+struct Helm
+{
+    Passage Trip{};
+    double Offset = 0., Angle = 0., Clock = 0.;
+    bool Manual = false;
+
+    void Step(double Time, double Dt, double Length, double Pier, bool Driving, double Rudder, double Throttle)
+    {
+        if (!Manual)
+            Trip = Sail(Time + Clock, Length, Pier);
+        if (Driving)
+        {
+            Trip.Speed = std::clamp(Trip.Speed + Throttle * Dt * 1.65, -1.2, 4.);
+            if (Throttle == 0.)
+                Trip.Speed *= std::exp(-.65 * Dt);
+            Trip.Meters += Trip.Speed * Dt;
+        }
+        else if (Manual)
+        {
+            // Invert the acceleration and deceleration ramps to rejoin at the same position.
+            const double D = std::fmod(std::fmod(Trip.Meters - Pier, Length) + Length, Length);
+            double Phase = D / 2.7 + 3.;
+            if (D < 8.1)
+                Phase = std::sqrt(12. * D / 2.7);
+            else if (Length - D < 8.1)
+                Phase = Length / 2.7 + 6. - std::sqrt(12. * (Length - D) / 2.7);
+            Clock = Phase + Length / 2.7 + 14. - (Length - Pier) / 2.7 - 3. - Time;
+        }
+        Manual = Driving;
+        const double Gap = std::abs(std::remainder(Trip.Meters - Pier, Length));
+        const double Width = std::clamp((Gap - 15.) / 18., 0., 1.);
+        const double Turn = Driving ? Rudder * Width * .42 : 0.;
+        Angle += (Turn - Angle) * (1. - std::exp(-4. * Dt));
+        Offset += std::sin(Angle) * Trip.Speed * Dt;
+        if (!Driving)
+            Offset *= std::exp(-Dt);
+        Offset = std::clamp(Offset, -2.2 * Width, 2.2 * Width);
+    }
+};
+
 struct Spring
 {
     double Value = 0., Velocity = 0.;

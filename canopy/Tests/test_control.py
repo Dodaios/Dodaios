@@ -10,6 +10,14 @@ from station.control import SEATS, Seats, Tunnel, parse_command
 
 
 class CommandTests(unittest.TestCase):
+    def test_helm(self):
+        for view in range(1, 5):
+            command = dict(type="helm", value=view, x=-1, y=1)
+            self.assertEqual(parse_command(command), command)
+        for value in (0, 5, True, 1.5, "1"):
+            self.assertIsNone(parse_command(dict(type="helm", value=value)))
+        self.assertIsNone(parse_command(dict(type="helm", value=1, x=math.nan)))
+
     def test_numeric_bounds_and_strict_types(self):
         for kind, low, high in (("time", 0, 24), ("rise", -1, 1), ("rate", 0.12, 3)):
             for value in (low, (low + high) / 2, high):
