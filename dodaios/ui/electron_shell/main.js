@@ -20,7 +20,7 @@ const {
   applyWindowIdentity,
   readDesktopIdentity,
 } = require("./app_identity");
-const { allowStartupPaint } = require("./startup_paint");
+const { allowStartupPaint, disableFalseWindowOcclusion } = require("./startup_paint");
 const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
@@ -84,6 +84,8 @@ if (process.platform === "linux" && envStr("DODAIOS_ELECTRON_NO_SANDBOX", "0") =
   app.commandLine.appendSwitch("no-sandbox");
   app.commandLine.appendSwitch("disable-gpu-sandbox");
 }
+
+disableFalseWindowOcclusion(app.commandLine);
 
 function sameAppOrigin(urlStr, appUrl = APP_URL) {
   try {
