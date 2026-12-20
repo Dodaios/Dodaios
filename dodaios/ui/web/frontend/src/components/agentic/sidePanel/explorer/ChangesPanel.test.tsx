@@ -100,3 +100,21 @@ it("keeps historical code when today's file cannot be read", async () => {
   expect((await screen.findAllByText("next")).length).toBe(2);
   expect(screen.queryByText("Open PR")).toBeNull();
 });
+
+it("shows the whole file with the change in place from a gap or the header toggle, and back", async () => {
+  const timeline = useThreadChatStore.getState().timeline;
+  useThreadChatStore.setState({ timeline: { ...timeline, items: [turn("solo", ["src/full.ts"])] } });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ text: "l1\nl2\nl3\nnext\nl5\nl6\n" })));
+  render(<ChangesPanel />);
+  fireEvent.click(await screen.findByText("3 unchanged lines"));
+  expect(await screen.findByText("l6")).toBeTruthy();
+  const rows = [...screen.getByTestId("explorer-diff").querySelectorAll("[data-kind]")];
+  expect(rows.map((row) => row.getAttribute("data-kind") + ":" + row.lastElementChild?.textContent))
+    .toEqual(["ctx:l1", "ctx:l2", "ctx:l3", "del:old", "add:next", "ctx:l5", "ctx:l6"]);
+  const toggle = screen.getByTestId("review-full-file");
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByTestId("diff-expand-context")).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.queryByText("l6")).toBeNull();
+  expect(screen.getByText("3 unchanged lines")).toBeTruthy();
+});

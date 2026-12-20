@@ -8757,7 +8757,9 @@
       "stale": "刷新失败，显示上次的结果。",
       "open": "打开文件",
       "unchanged": "{count} 行未更改",
-      "one_line": "1 行未更改"
+      "one_line": "1 行未更改",
+      "full_file": "显示完整文件",
+      "full_unavailable": "无法为此更改显示完整文件，仅显示已更改的行。"
     },
     "aria": "侧边面板",
     "tabs_aria": "侧边面板标签页",

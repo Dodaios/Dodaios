@@ -8757,7 +8757,9 @@
       "stale": "Falha ao atualizar. Exibindo o resultado anterior.",
       "open": "Abrir arquivo",
       "unchanged": "{count} linhas inalteradas",
-      "one_line": "1 linha inalterada"
+      "one_line": "1 linha inalterada",
+      "full_file": "Mostrar o arquivo completo",
+      "full_unavailable": "Não é possível mostrar o arquivo completo para esta alteração. São mostradas as linhas alteradas."
     },
     "aria": "Painel lateral",
     "tabs_aria": "Separadores do painel lateral",
