@@ -41,7 +41,7 @@ GRAPHQL_URL = "https://api.github.com/graphql"
 REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
 #: How long the repository list is reused (it changes rarely).
 REPOS_TTL_S = 300.0
-#: Most repositories listed (three pages of 100).
+#: Background pickers only need the three most recent pages.
 MAX_REPOS = 300
 
 _POOL = SyncHttpClientPool(timeout_s=20.0)
@@ -218,9 +218,11 @@ _repos_lock = threading.Lock()
 _repos_cache: dict[str, tuple[float, str, list[RepoChoice]]] = {}
 
 
-def list_repositories(cred: Credential, *, refresh: bool = False) -> tuple[str, list[RepoChoice]]:
+def list_repositories(
+    cred: Credential, *, refresh: bool = False, complete: bool = False
+) -> tuple[str, list[RepoChoice]]:
     """(login, the person's repositories newest-push first), cached for minutes."""
-    key = f"{cred.source}:{hash(cred.token)}"
+    key = f"{cred.source}:{hash(cred.token)}:{complete}"
     with _repos_lock:
         cached = _repos_cache.get(key)
         if cached and not refresh and time.time() - cached[0] < REPOS_TTL_S:
@@ -228,7 +230,8 @@ def list_repositories(cred: Credential, *, refresh: bool = False) -> tuple[str, 
     login = ""
     repos: list[RepoChoice] = []
     after: str | None = None
-    while len(repos) < MAX_REPOS:
+    cursors: set[str] = set()
+    while complete or len(repos) < MAX_REPOS:
         data = graphql(cred.token, _REPOS_QUERY, {"after": after}).get("data") or {}
         viewer = data.get("viewer") or {}
         login = str(viewer.get("login") or login)
@@ -249,6 +252,9 @@ def list_repositories(cred: Credential, *, refresh: bool = False) -> tuple[str, 
         if not info.get("hasNextPage"):
             break
         after = info.get("endCursor")
+        if not after or after in cursors:
+            raise GitHubError("GitHub did not return the next page of repositories.")
+        cursors.add(after)
     with _repos_lock:
         _repos_cache[key] = (time.time(), login, repos)
     return login, list(repos)

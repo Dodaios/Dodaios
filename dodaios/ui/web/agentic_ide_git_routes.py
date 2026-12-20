@@ -866,7 +866,7 @@ class BindingRequest(BaseModel):
 
 
 @router.get("/github/repos", summary="The person's GitHub repositories")
-def github_repositories(refresh: bool = Query(False)) -> dict:
+def github_repositories(refresh: bool = Query(False), complete: bool = False) -> dict:
     """What the Git tab's one-time "which repository is this folder?" list shows.
 
     Uses the existing GitHub connection (Plugins → GitHub, else the GitHub
@@ -877,7 +877,7 @@ def github_repositories(refresh: bool = Query(False)) -> dict:
     if cred is None:
         return {"connected": False, "source": "", "login": "", "repos": [], "reason": ""}
     try:
-        login, repos = github_link.list_repositories(cred, refresh=refresh)
+        login, repos = github_link.list_repositories(cred, refresh=refresh, complete=complete)
     except github_link.GitHubError as exc:
         # The GitHub error is returned to the UI as the reason field.
         return {

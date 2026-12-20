@@ -196,8 +196,11 @@ export interface GitHubRepoList {
   reason: string;
 }
 
-export function fetchGitHubRepos(refresh = false): Promise<GitHubRepoList> {
-  return call<GitHubRepoList>(`/api/agentic-ide/git/github/repos${refresh ? "?refresh=true" : ""}`);
+export function fetchGitHubRepos(refresh = false, complete = false): Promise<GitHubRepoList> {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "true");
+  if (complete) params.set("complete", "true");
+  return call<GitHubRepoList>(`/api/agentic-ide/git/github/repos${params.size ? `?${params}` : ""}`);
 }
 
 /** Remember which repository this workspace's folder is; `""` forgets it. */
