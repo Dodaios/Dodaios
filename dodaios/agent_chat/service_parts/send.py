@@ -328,6 +328,7 @@ class SendMixin(_HostBase):
 
             release_turn_awake(st.turn_id)
             st.run.ready.set()
+            await self._close_checkpoint(st)
             raise
         st.run.ready.set()
         return st.turn_id
@@ -777,6 +778,7 @@ class SendMixin(_HostBase):
             await self._send_announce_turn(st)
             await self._send_lead_and_language(st)
             await self._send_make_handle(st)
+            await self._start_checkpoint(st)
         except BaseException as exc:
             try:
                 if st.fast_ack is not None:
@@ -821,6 +823,7 @@ class SendMixin(_HostBase):
                         stored_session and stored_session.permission_mode in ("plan", "read-only")
                     ),
                 )
+            await self._close_checkpoint(st)
             if hasattr(self, "_controls"):
                 try:
                     await self._controls.turn_completed(
@@ -1109,7 +1112,6 @@ class SendMixin(_HostBase):
             await self._send_attempt(st, active_handle, run_prompt)
 
         try:
-            await self._start_checkpoint(st)
             await self._send_turn_loop(st, origin, completion, run_handle, run_attempt)
         except asyncio.CancelledError:
             if st.run.detached:
@@ -1172,8 +1174,7 @@ class SendMixin(_HostBase):
             try:
                 await self._send_turn_cleanup(st, origin, origin_token)
             finally:
-                if st.checkpoint_start is not None:
-                    await asyncio.to_thread(st.checkpoint_start.close)
+                await self._close_checkpoint(st)
 
     def _start_fast_ack(self, st: _SendState) -> Any:
         """Start a fast confirmation bubble for direct Dodaios Chat turns."""
@@ -1480,6 +1481,11 @@ class SendMixin(_HostBase):
         except (GitError, OSError, ValueError):
             _s.log.exception("agent chat: no starting checkpoint for %s", st.turn_id)
 
+    async def _close_checkpoint(self, st: _SendState) -> None:
+        if st.checkpoint_start is not None:
+            await asyncio.to_thread(st.checkpoint_start.close)
+            st.checkpoint_start = None
+
     async def _capture_turn_checkpoint(self, st: _SendState, cwd: str) -> None:
         """Best-effort per-turn git checkpoint on coding threads with a local cwd."""
         if st.checkpoint_start is None or not cwd or st.run.detached:
@@ -1548,9 +1554,7 @@ class SendMixin(_HostBase):
 
             send_queue.wake(self, session_id)
         await self._capture_turn_checkpoint(st, st.session.cwd)
-        if st.checkpoint_start is not None:
-            await asyncio.to_thread(st.checkpoint_start.close)
-            st.checkpoint_start = None
+        await self._close_checkpoint(st)
         _s.current_chat_turn.reset(origin_token)
         await self._send_report_completion(st, origin)
         if st.session.surface == "jarvis" and not st.run.detached:
