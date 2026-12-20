@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { MediaViewerContent } from "./MediaPreview";
-import { imageActivity, type Tile } from "./imageActivity";
+import { imageActivity, type InspectionPlacement, type Tile } from "./imageActivity";
 import type { TurnItem } from "./reduce";
 
 function ActivityPicture({ tile, index }: { tile: Tile; index: number }) {
@@ -43,7 +43,7 @@ function ActivityPicture({ tile, index }: { tile: Tile; index: number }) {
   </div>;
 }
 
-function ImageActivityStrip({ items, pending }: ReturnType<typeof imageActivity>) {
+export function ImageActivityStrip({ items, pending }: Pick<ReturnType<typeof imageActivity>, "items" | "pending">) {
   const t = useT();
   if (!items.length && !pending.length) return null;
   const labels = pending.map(mode => mode === "inspect" ? t("chat_media.inspecting") : t("chat_media.generating"));
@@ -64,7 +64,7 @@ function ImageActivityStrip({ items, pending }: ReturnType<typeof imageActivity>
 }
 
 /** Keep original answer text available to exports and copy. Only fold automatic receipts on screen. */
-export function useImageActivity(turn: TurnItem) {
-  const activity = useMemo(() => imageActivity(turn.blocks, turn.status), [turn.blocks, turn.status]);
+export function useImageActivity(turn: TurnItem, inspections: InspectionPlacement = "turn") {
+  const activity = useMemo(() => imageActivity(turn.blocks, turn.status, inspections), [turn.blocks, turn.status, inspections]);
   return { ...activity, strip: <ImageActivityStrip {...activity} /> };
 }

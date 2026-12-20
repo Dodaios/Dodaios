@@ -39,8 +39,11 @@ export interface Tile {
   draft: boolean;
 }
 
-export function imageActivity(blocks: TurnBlock[], status: TurnStatus) {
+export type InspectionPlacement = "turn" | "work";
+
+export function imageActivity(blocks: TurnBlock[], status: TurnStatus, inspections: InspectionPlacement = "turn") {
   const tiles = new Map<string, Tile>();
+  const grouped = new Set<string>();
   const pending = new Set<Mode>();
   const receipts = new Map<TurnBlock, string>();
   const inline = new Set<string>();
@@ -52,7 +55,12 @@ export function imageActivity(blocks: TurnBlock[], status: TurnStatus) {
         if (child.kind === "tool") collect(child, running && subagent.status === "running");
       }
     }
-    if (!image || block.isError) return;
+    if (!image || block.isError || block.approval?.decision === "deny") return;
+    if (inspections === "work" && image.mode === "inspect") {
+      // The work group owns these, including when its parent turn is folded.
+      for (const src of image.urls) grouped.add(src);
+      return;
+    }
     const live = running && block.output === null;
     if (!live && block.output === null) return;
     if (live) pending.add(image.mode);
@@ -80,7 +88,7 @@ export function imageActivity(blocks: TurnBlock[], status: TurnStatus) {
   // An authored inline answer wins over its automatic delivery receipt.
   const hidden = new Set<string>();
   for (const [block, src] of receipts) {
-    if (block.kind === "text" && tiles.has(src)) hidden.add(block.id);
+    if (block.kind === "text" && (tiles.has(src) || grouped.has(src))) hidden.add(block.id);
   }
   const visible = hidden.size ? blocks.filter(block => block.kind !== "text" || !hidden.has(block.id)) : blocks;
   const items = [...tiles.values()].filter(tile => !inline.has(tile.src));

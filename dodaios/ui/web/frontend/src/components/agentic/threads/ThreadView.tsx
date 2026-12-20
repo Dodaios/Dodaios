@@ -27,6 +27,7 @@ import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
 import { ThreadOverview } from "./ThreadOverview";
 import { overviewFit } from "./threadOverviewModel";
 import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
+import { ThreadImageFolder } from "./threadPictures";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { CurrentSubagents, OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
@@ -540,6 +541,7 @@ export function ThreadView({ onScreen, column }: {
       </div>
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}><PrepareSubagent.Provider value={discovery.prepare}>
       <CurrentSubagents.Provider value={agent ? null : agents}>
+        <ThreadImageFolder.Provider value={!computerId && !showingExcerpt && session?.session_id === activeSessionId ? session?.cwd ?? "" : ""}>
         {agent
           ? <ThreadTimeline key="subagent" items={agentItems} showTaskFirst={!!agent.prompt} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
@@ -554,6 +556,7 @@ export function ThreadView({ onScreen, column }: {
             revertDisabled={turnBusy || forking || showingExcerpt}
             canForkWorktree={canForkWorktree} />
           </ImageEditContext.Provider>}
+        </ThreadImageFolder.Provider>
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
