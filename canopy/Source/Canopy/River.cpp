@@ -56,7 +56,7 @@ Estuary::Hull River::Position(T& Pose) const
     const V At = Channel.At(S) + Side * (Pilot.Offset * 100.);
     const V Forward = Along * FMath::Cos(Pilot.Angle) + Side * FMath::Sin(Pilot.Angle);
     Pose = T(FRotationMatrix::MakeFromYZ(Forward, V::UpVector).ToQuat(), At);
-    return {At.X * .01, At.Y * .01, Forward.X, Forward.Y, FMath::Abs(Trip.Speed)};
+    return {At.X * .01, At.Y * .01, Forward.X, Forward.Y, Trip.Speed};
 }
 
 void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)

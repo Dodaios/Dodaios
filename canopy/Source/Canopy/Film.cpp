@@ -315,7 +315,7 @@ void Film::Ferry(const T& Pose)
     if (FerryView == 2 || FerryView == 3)
     {
         const auto Local = [&](double X, double Y, double Z) { return Pose.TransformPosition(Point(X, Y, Z)); };
-        End = FerryView == 2 ? Shot(Local(-.57, -.92, 1.71), Local(-.40, -2., 1.41), 91.)
+        End = FerryView == 2 ? Shot(Local(-.57, -.87, 1.68), Local(-.40, -2., 1.23), 94.)
                              : Shot(Local(0., 2.38, 1.74), Local(0., -1., 1.32), 90.);
         Now = End;
         return;
@@ -349,7 +349,7 @@ void Film::Attach(V Position, V Direction)
     else if (Scene == TEXT("ferry"))
     {
         if (FerryView == 1)
-            Target = Shot(Position - Front * 1110. + V(0., 0., 595.), Position + Front * 105. + V(0., 0., 92.), 63.);
+            Target = Shot(Position - Front * 1250. + V(0., 0., 620.), Position + V(0., 0., 67.), 64.);
         else if (FerryView == 4)
             Target = Shot(Position + Front * 1090. + Side * 570. + V(0., 0., 520.), Position + V(0., 0., 94.), 53.);
         else

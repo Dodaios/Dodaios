@@ -150,7 +150,8 @@ public:
         // The hull is 7.9 m long. Apply pressure along both submerged strakes,
         // introduce air at the bows and in each propeller jet, then let it decay.
         std::fill(Pressure.begin(), Pressure.end(), 0.f);
-        const float Speed = float(Boat.Speed / 2.7);
+        const float Speed = float(std::abs(Boat.Speed) / 2.7);
+        const double Jet = Boat.Speed / 2.7;
         const int X0 = int(Boat.X / Cell - Left), Y0 = int(Boat.Y / Cell - Bottom);
         for (int Y = Y0 - 29; Y <= Y0 + 29; ++Y)
             for (int X = X0 - 29; X <= X0 + 29; ++X)
@@ -164,7 +165,9 @@ public:
                 const double Section = std::max(0., 1. - Body);
                 Pressure[I] = float(.34 * Section * Section);
                 const double Bow =
-                    std::max(0., 1. - (Along - 2.72) * (Along - 2.72) - (Side - .31) * (Side - .31) / .16);
+                    Boat.Speed < 0.
+                        ? 0.
+                        : std::max(0., 1. - (Along - 2.72) * (Along - 2.72) - (Side - .31) * (Side - .31) / .16);
                 const double Stern = std::max(0., 1. - (Along + 3.64) * (Along + 3.64) - Side * Side / .35);
                 if (Stern > 0.)
                     Pressure[I] += float(.062 * Speed * Stern * std::sin(Time * 14. + 21. * Side));
@@ -177,8 +180,8 @@ public:
                         std::copysign(1., Across) * Speed * (Bow > 0. ? 1.24 + .32 * Pulse : .08 * Pulse);
                     auto& P = Water[I];
                     P.Air = std::max(P.Air, Speed * float((.92 * Bow + .71 * Stern) * (.85 + .15 * Pulse)));
-                    P.DriftX = float(Out * Boat.FrontY - .58 * Speed * Stern * Boat.FrontX);
-                    P.DriftY = float(-Out * Boat.FrontX - .58 * Speed * Stern * Boat.FrontY);
+                    P.DriftX = float(Out * Boat.FrontY - .58 * Jet * Stern * Boat.FrontX);
+                    P.DriftY = float(-Out * Boat.FrontX - .58 * Jet * Stern * Boat.FrontY);
                 }
             }
         std::fill(Next.begin(), Next.end(), Sample{});
