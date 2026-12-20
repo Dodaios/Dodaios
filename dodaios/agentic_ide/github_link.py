@@ -218,6 +218,21 @@ _repos_lock = threading.Lock()
 _repos_cache: dict[str, tuple[float, str, list[RepoChoice]]] = {}
 
 
+def _repository_choices(page: dict) -> list[RepoChoice]:
+    return [
+        RepoChoice(
+            name=str(node["nameWithOwner"]),
+            description=str(node.get("description") or "")[:200],
+            private=bool(node.get("isPrivate")),
+            fork=bool(node.get("isFork")),
+            url=str(node.get("url") or ""),
+            pushed_at=str(node.get("pushedAt") or ""),
+        )
+        for node in page.get("nodes") or []
+        if isinstance(node, dict) and node.get("nameWithOwner")
+    ]
+
+
 def list_repositories(
     cred: Credential, *, refresh: bool = False, complete: bool = False
 ) -> tuple[str, list[RepoChoice]]:
@@ -236,18 +251,7 @@ def list_repositories(
         viewer = data.get("viewer") or {}
         login = str(viewer.get("login") or login)
         page = viewer.get("repositories") or {}
-        for node in page.get("nodes") or []:
-            if isinstance(node, dict) and node.get("nameWithOwner"):
-                repos.append(
-                    RepoChoice(
-                        name=str(node["nameWithOwner"]),
-                        description=str(node.get("description") or "")[:200],
-                        private=bool(node.get("isPrivate")),
-                        fork=bool(node.get("isFork")),
-                        url=str(node.get("url") or ""),
-                        pushed_at=str(node.get("pushedAt") or ""),
-                    )
-                )
+        repos.extend(_repository_choices(page))
         info = page.get("pageInfo") or {}
         if not info.get("hasNextPage"):
             break
