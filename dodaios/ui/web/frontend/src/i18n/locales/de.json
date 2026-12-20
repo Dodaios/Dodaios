@@ -991,6 +991,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "package": "Starte den installierten Campus hier. Öffne zur Erstinstallation {installer} für diesen Computer. Bei der portablen Version öffne zuerst Canopy und versuche es erneut.",
       "window": "Campus in einem eigenen Fenster öffnen",
       "continue": "Canopy in diesem Fenster öffnen",
       "continue_hint": "Die Vorschau kann den Campus direkt im eigenen Fenster öffnen. Dafür muss Canopy auf diesem Computer laufen.",

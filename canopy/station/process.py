@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -14,6 +15,19 @@ from station.installer import Installer, release_is_bound
 log = logging.getLogger(__name__)
 NO_WINDOW_CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DIMENSIONS = {"4k": (3840, 2160), "1440": (2560, 1440), "1080": (1920, 1080)}
+
+
+def renderer_environment() -> dict[str, str] | None:
+    """Keep PyInstaller's private Linux libraries out of Unreal and EpicWebHelper."""
+    if sys.platform != "linux" or not getattr(sys, "frozen", False):
+        return None
+    env = os.environ.copy()
+    original = env.pop("LD_LIBRARY_PATH_ORIG", "")
+    if original:
+        env["LD_LIBRARY_PATH"] = original
+    else:
+        env.pop("LD_LIBRARY_PATH", None)
+    return env
 
 
 def bundled_package() -> Path | None:
@@ -169,6 +183,7 @@ class Game:
                 self.process = await asyncio.create_subprocess_exec(
                     *args,
                     cwd=str(Path(args[0]).parent),
+                    env=renderer_environment(),
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,

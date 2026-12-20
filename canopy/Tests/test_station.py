@@ -518,6 +518,26 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             lambda: not self.station.surfaces and not self.station.controllers
         )
 
+    async def test_native_player_keeps_all_render_sizes_and_districts(self):
+        await self.install()
+        self.assertEqual(self.station.game.resolution, "4k")
+        for quality, width, height in (
+            ("4k", 3840, 2160), ("1440", 2560, 1440), ("1080", 1920, 1080)
+        ):
+            response = await self.post("/manage/quality?mode=" + quality)
+            self.assertEqual(response.status, 200)
+            for district in range(4):
+                viewer = await self.viewer(district)
+                command = self.renderers[-1].command
+                self.assertIn(f"-ResX={width}", command)
+                self.assertIn(f"-ResY={height}", command)
+                self.assertIn("-ForceRes", command)
+                self.assertIn("-RenderOffscreen", command)
+                self.assertIn(f"-CanopyMap={district}", command)
+                self.assertIn("-PixelStreamingWebRTCFps=60", command)
+                await viewer.close()
+                await self.manage("stop")
+
     async def test_limited_receiver_gets_a_conservative_stream_only_on_cold_start(self):
         await self.install()
         viewer = await self.viewer(profile="compat")

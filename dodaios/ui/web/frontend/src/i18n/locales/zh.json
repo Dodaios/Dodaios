@@ -991,6 +991,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "package": "在此启动已安装的园区。首次安装时，请打开适用于此电脑的 {installer}。如果使用便携版，请先打开 Canopy，然后重试。",
       "window": "在独立窗口中打开园区",
       "continue": "在此窗口打开 Canopy",
       "continue_hint": "此预览可直接在此窗口打开园区。请确保 Canopy 已在此计算机上运行。",

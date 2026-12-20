@@ -134,9 +134,19 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
     return root / _LAUNCHER
 
 
-def _environment() -> dict[str, str]:
+def _environment(platform: str) -> dict[str, str]:
     # Do not pass account credentials or PYTHONPATH to the independent
     # process. It locates the per-user workspace through its own marker.
+    if platform != "win32":
+        desktop = {
+            "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "DISPLAY", "XAUTHORITY",
+            "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS",
+        }
+        return {
+            **{key: value for key, value in os.environ.items() if key in desktop},
+            "PATH": os.defpath,
+            "PYINSTALLER_RESET_ENVIRONMENT": "1",
+        }
     names = {
         "APPDATA",
         "LOCALAPPDATA",
@@ -169,21 +179,25 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def start_installed_studio() -> None:
-    """Start only the pinned per-user station. Never execute an installer."""
+def start_installed_studio(platform: str) -> None:
+    """Start only a verified station. Never execute an installer."""
     global _process
     with _LOCK, ExitStack() as locks:
         if _process is not None and _process.poll() is None:
             return
-        local = user_dirs.real_local_app_data()
-        if not local:
-            raise ValueError("Unavailable local app folder")
-        root = Path(local) / "Dodaios" / "Canopy" / "Station"
-        program = _verified_program(root, locks)
+        if platform == "win32":
+            local = user_dirs.real_local_app_data()
+            if not local:
+                raise ValueError("Unavailable local app folder")
+            program = _verified_program(Path(local) / "Dodaios" / "Canopy" / "Station", locks)
+        else:
+            from dodaios.ui.web.canopy_unix import verified_program
+
+            program = verified_program(platform)
         _process = subprocess.Popen(
             [str(program), "--no-open"],
-            cwd=root,
-            env=_environment(),
+            cwd=program.parent,
+            env=_environment(platform),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
