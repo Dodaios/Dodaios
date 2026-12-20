@@ -991,6 +991,12 @@ class Station:
             return
         if not isinstance(event, dict) or event.get("type") != "stats":
             return
+        if event.get("materialError") is True and event.get("ready") is False:
+            if self.game.state != "materials":
+                self.revoke_selection()
+                self.game.state = "materials"
+                LOG.error("Unreal could not load the campus materials for this renderer")
+            return
         ticket = event.get("cameraSerial")
         if ticket is not None and (type(ticket) is not int or not 0 <= ticket <= 2**31 - 1):
             return

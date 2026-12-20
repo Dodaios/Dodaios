@@ -518,6 +518,25 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             lambda: not self.station.surfaces and not self.station.controllers
         )
 
+    async def test_unavailable_surfaces_are_not_reported_as_a_playable_world(self):
+        await self.install()
+        viewer = await self.viewer()
+        try:
+            failure = {"type": "stats", "ready": False, "materialError": True}
+            self.station.on_stats({**failure, "materialError": "not a boolean"})
+            self.assertNotEqual(self.station.game.state, "materials")
+            with self.assertLogs(server.LOG, "ERROR") as errors:
+                self.station.on_stats(failure)
+                self.station.on_stats(failure)
+            self.assertEqual(len(errors.records), 1)
+            self.assertEqual(self.station.status()["phase_game"], "materials")
+            self.assertFalse(self.station.render_attached())
+            await self.manage("restart")
+            self.station.on_stats({"type": "stats", "ready": True, "map": 0, "view": "home"})
+            self.assertEqual(self.station.game.state, "playing")
+        finally:
+            await viewer.close()
+
     async def test_native_player_keeps_all_render_sizes_and_districts(self):
         await self.install()
         self.assertEqual(self.station.game.resolution, "4k")

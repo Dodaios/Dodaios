@@ -10,14 +10,70 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+import numpy as np
 from PIL import Image, ImageStat
-from playwright.sync_api import Page, sync_playwright
 from station.installer import host_target
 from station.process import DIMENSIONS
+from Tools.build_native import MATERIALS
 from Tools.freeze_unix import LAUNCHERS, NO_WINDOW_CREATIONFLAGS, ROOT, station_digest
 from Tools.verify_release import require, verify
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
+
+
+def appearance(image: Image.Image) -> list:
+    """Measure colour and fine detail in a 16 by 9 grid of the unobstructed scene."""
+    rgb = np.asarray(image.convert("RGB").resize((1024, 576)), dtype=np.float32)
+    tiles = rgb.reshape(9, 64, 16, 64, 3).transpose(0, 2, 1, 3, 4)
+    colour = tiles.mean(axis=(2, 3))
+    detail = sum(np.abs(np.diff(tiles, axis=axis)).mean(axis=(2, 3, 4)) for axis in (2, 3)) / 2
+    return np.concatenate([colour, detail[..., None]], axis=2).round(2).tolist()
+
+
+def compare_windows(frames: list[dict], reference: dict, version: str) -> None:
+    """Reject broad visual changes without requiring identical temporal noise or moving props."""
+    require(
+        reference["platform"] == "Windows" and reference["version"] == version,
+        "Use the Windows reference from the same release",
+    )
+    for frame, expected in zip(frames, reference["frames"], strict=True):
+        for key in ("district", "view", "mode", "width", "height", "triangles"):
+            require(frame[key] == expected[key], f"Different {key} in {frame['screenshot']}")
+        current = np.asarray(frame["appearance"])
+        baseline = np.asarray(expected["appearance"])
+        require(
+            current.shape == baseline.shape == (9, 16, 4) and np.isfinite(baseline).all(),
+            "Invalid appearance measurements",
+        )
+        # Per-channel colour values are in 8-bit units. Ignore small changes
+        # in flat regions and allow local movement in up to a tenth of the tiles.
+        colour = np.abs(current[:, :, :3] - baseline[:, :, :3]).max(axis=2)
+        detail = np.abs(current[:, :, 3] - baseline[:, :, 3])
+        changed = (colour > 22) | (detail > np.maximum(2, baseline[:, :, 3] * 0.45))
+        require(
+            changed.mean() <= 0.1,
+            f"Colour or surface detail differs in {changed.sum()} tiles of {frame['screenshot']}",
+        )
+
+
+def verify_renderer(log: str) -> None:
+    require("workstation paint confirmed" in log, "Missing desktop monitor paint")
+    require(f"Canopy surfaces ready: {len(MATERIALS)} on " in log, "Unverified surface shaders")
+    for line in log.splitlines():
+        if "LogMaterial:" in line and any(
+            message in line.lower()
+            for message in (
+                "default material will be used",
+                "missing cached shadermap",
+                "failed to compile material",
+                "missing shader map",
+            )
+        ):
+            raise ValueError("Material fallback in the Unreal log")
 
 
 def exercise(page: Page, origin: str, output: Path) -> list[dict]:
@@ -62,6 +118,7 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                     raise RuntimeError(f"No native scene at {mode}, district {district}")
                 page.wait_for_timeout(200)
             page.locator("#hud").wait_for()
+            page.locator("#entrance").wait_for(state="hidden")
             page.locator("#transfer").wait_for(state="hidden", timeout=65000)
             page.wait_for_function(
                 """([w, h]) => {
@@ -77,16 +134,20 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                     .totalVideoFrames >= n + 10""",
                 arg=before,
             )
-            if not frames:
-                for state in ("resume", "pause"):
-                    page.locator("#pause").click()
-                    page.locator(f'#pause[data-tip="{state}"]').wait_for()
+            page.locator("#pause").click()
+            page.locator('#pause[data-tip="resume"]').wait_for()
+            page.keyboard.press("h")
+            page.locator("#hud").wait_for(state="hidden")
             name = f"{len(frames)}-{mode}-{district}.png"
             page.screenshot(path=output / name)
+            page.keyboard.press("h")
+            page.locator("#pause").click()
+            page.locator('#pause[data-tip="pause"]').wait_for()
             with Image.open(output / name) as image:
                 require(image.size == (width, height), "Incorrect browser viewport")
                 center = image.crop((width // 4, height // 4, 3 * width // 4, 3 * height // 4))
                 require(ImageStat.Stat(center.convert("L")).stddev[0] > 8, "Blank campus")
+                tiles = appearance(image)
             require(not errors, "Player script error")
             frames.append(
                 {
@@ -96,6 +157,7 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                     "height": height,
                     "triangles": stats["triangles"],
                     "view": stats["view"],
+                    "appearance": tiles,
                     "screenshot": name,
                 }
             )
@@ -106,7 +168,9 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
     return frames
 
 
-def qualify(build: Path, output: Path, channel: str | None) -> None:
+def qualify(build: Path, output: Path, channel: str | None, reference: Path | None) -> None:
+    from playwright.sync_api import sync_playwright
+
     target = host_target()
     release = build / "Release"
     info = verify(release, ROOT, portable=target != "Windows")
@@ -197,8 +261,18 @@ def qualify(build: Path, output: Path, channel: str | None) -> None:
         require(len(logs) == len(DIMENSIONS), "Missing renderer launch log")
         for path in logs:
             log = path.read_text(encoding="utf-8", errors="replace")
-            require("workstation paint confirmed" in log, "Missing desktop monitor paint")
-        result = {"platform": target, "package": info["package_sha256"], "frames": frames}
+            verify_renderer(log)
+        if reference:
+            compare_windows(
+                frames, json.loads(reference.read_text(encoding="utf-8")), info["version"]
+            )
+        result = {
+            "platform": target,
+            "package": info["package_sha256"],
+            "frames": frames,
+            "version": info["version"],
+            "compared_to_windows": reference is not None,
+        }
         (output / "render.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 
 
@@ -207,5 +281,10 @@ if __name__ == "__main__":
     parser.add_argument("build", type=Path, help="Local build_native output (trusted builds only)")
     parser.add_argument("--out", type=Path, required=True, help="Fresh evidence directory")
     parser.add_argument("--channel", choices=("chrome", "msedge", "chromium"))
+    parser.add_argument(
+        "--windows-reference", type=Path, help="Windows render.json for this revision"
+    )
     args = parser.parse_args()
-    qualify(args.build.resolve(strict=True), args.out.resolve(), args.channel)
+    qualify(
+        args.build.resolve(strict=True), args.out.resolve(), args.channel, args.windows_reference
+    )

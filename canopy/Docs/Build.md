@@ -191,12 +191,27 @@ python -m playwright install --only-shell chromium
 python -m Tools.qualify_native Out/Linux --out Out/Linux/Render
 ```
 
-Check `render.json` and the local images. The test opens the frozen station,
+Capture Windows first. Copy just its `render.json` to the other builders and
+pass `--windows-reference /path/to/render.json` on each comparison run.
+Use the same revision and browser codec. Keep the report with each release.
+The `compared_to_windows` field is false for an independent capture.
+
+The test waits for the entrance and travel overlays to disappear, pauses
+the scene and hides the controls. It checks all seven cooked material
+shaders and the workstation paint on each renderer start. It compares
+geometry and 144 regions of colour and edge detail to the Windows reference.
+This catches broad losses of surface detail even when geometry still has
+strong contrast. Small differences from moving objects and GPU rounding
+are expected. Check local images for smaller defects and monitor readability.
+
+The test opens the frozen station,
 installs the packaged game, exercises pause and resume, visits all four
 districts in 4K and changes resolution twice. It checks Unreal viewport
 dimensions, decoded video dimensions, moving video, visible content and
-the workstation paint. Compare the same camera views on all three hosts for
-missing meshes, substituted materials, lighting or unreadable monitors.
+the workstation paint. If the renderer rejects missing surfaces, check
+`Logs/Theatre.log` for the specific surface and active shader platform.
+Regenerate a damaged source material with `--regenerate-materials` and
+repeat the target cook. A different video resolution cannot repair a missing shader.
 Keep screenshots and logs local. A hosted Canopy run checks the package
 pipeline and player without graphics hardware. It cannot certify GPU output.
 

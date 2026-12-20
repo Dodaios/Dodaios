@@ -17,7 +17,7 @@ from dodaios.platform import user_dirs
 CANOPY_SETUP_SIZE = 712723698
 CANOPY_SETUP_SHA256 = "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70d260ecad29ad0e"
 # The station with the renderer restart fix uses the same cooked game.
-_QUALITY_SETUP = (712724562, "c1b87e60f800c6c907bdb82a5c8b1480e6f99da1bdfae2c63f302589066da4b9")
+_QUALITY_SETUP = (712726764, "166c4e70c388b5d4191e66e5ea4b05649aa539fdbe7e3c0040191b2c6825ddb0")
 _INSTALLER = "Canopy-Setup.exe"
 _SAVE_LOCK = threading.Lock()
 
