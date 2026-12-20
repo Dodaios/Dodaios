@@ -67,6 +67,25 @@ describe("time machine in a reopened thread", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("previews the recorded undo selected from the history menu before redo", async () => {
+    const history = { ...changes, actions: [{ id: "undo-1", redo: true, time: 1000 }] };
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(response(history))
+      .mockResolvedValueOnce(response({ ...history, redo: true }))
+      .mockResolvedValueOnce(response(review));
+    show();
+    fireEvent.click(await button("Time machine"));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Change history" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Redo changes/ }));
+    await waitFor(() => expect(screen.getByText("Selected changes · 2")).toBeTruthy());
+    fireEvent.click(await button("Preview changes"));
+    expect(await button("Redo changes")).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({
+      source: "undo-1", selected: ["0.0", "0.1"], decisions: {},
+    });
+  });
+
   it("locks apply while another turn runs", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response(changes)).mockResolvedValueOnce(response(review));
     show("tree", true);

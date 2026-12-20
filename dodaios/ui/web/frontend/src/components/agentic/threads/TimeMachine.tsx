@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, FileCode2, History, Loader2, Rotat
 import { useEffect, useMemo, useState } from "react";
 import type { TurnItem } from "@/components/agentchat/reduce";
 import { Button } from "@/components/ui/button";
+import { BrandedSelect } from "@/components/ui/select";
 import { fill, useT, useUiLanguage } from "@/i18n";
 import { changeApi, type Changes, type ChangeFile, type Conflict, type Review } from "@/lib/turnChanges";
 import { cn } from "@/lib/utils";
@@ -121,13 +122,17 @@ function Machine({ sessionId, turn, disabled, writing, setWriting }: Props & { w
       {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{t(`thread_turn.time_${error}`)}</p>}
       {busy && <Loader2 className="h-4 w-4 animate-spin" />}
       {data && !review && <>
-        {data.actions.length > 0 && <select aria-label={t("thread_turn.time_history_label")} className="max-w-full rounded-lg border border-border bg-card px-3 py-2 text-sm"
-          value={source} disabled={busy} onChange={(event) => { back(); setSource(event.target.value); }}>
-          <option value="turn">{t("thread_turn.time_original")}</option>
-          {data.actions.map((op) => <option value={op.id} key={op.id}>
-            {op.redo ? t("thread_turn.time_redo") : t("thread_turn.time_undo")} · {new Date(op.time).toLocaleString(locale)}
-          </option>)}
-        </select>}
+        {data.actions.length > 0 && <BrandedSelect
+          ariaLabel={t("thread_turn.time_history_label")} className="w-full max-w-sm"
+          value={source} disabled={busy} onValueChange={(value) => { back(); setSource(value); }}
+          options={[
+            { value: "turn", label: t("thread_turn.time_original") },
+            ...data.actions.map((op) => ({
+              value: op.id,
+              label: `${op.redo ? t("thread_turn.time_redo") : t("thread_turn.time_undo")} · ${new Date(op.time).toLocaleString(locale)}`,
+            })),
+          ]}
+        />}
         {!data.files.length && <p className="text-sm text-muted-foreground">{t("thread_turn.turn_diff_empty")}</p>}
         {data.files.map((file) => <FileSelection key={file.path} file={file} picked={picked} disabled={busy}
           toggle={(keys, on) => setPicked((prev) => on ? [...new Set([...prev, ...keys])] : prev.filter((key) => !keys.includes(key)))} />)}
