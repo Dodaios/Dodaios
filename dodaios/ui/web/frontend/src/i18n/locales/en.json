@@ -11560,6 +11560,7 @@
     "forked_thread": "Forked chat",
     "forked_from": "Forked from {thread}",
     "runs_in_cloud": "Runs in the provider's cloud",
+    "runs_on_computer": "Runs on {computer}",
     "open_cloud_session": "Open in {cloud}",
     "pr_state_open": "Open",
     "pr_state_draft": "Draft",

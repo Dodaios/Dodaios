@@ -11560,6 +11560,7 @@
     "forked_thread": "Chat bifurcado",
     "forked_from": "Bifurcado de {thread}",
     "runs_in_cloud": "Roda na nuvem do provedor",
+    "runs_on_computer": "Roda em {computer}",
     "open_cloud_session": "Abrir em {cloud}",
     "pr_state_open": "Aberto",
     "pr_state_draft": "Rascunho",

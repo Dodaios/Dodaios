@@ -11560,6 +11560,7 @@
     "forked_thread": "分叉对话",
     "forked_from": "分叉自 {thread}",
     "runs_in_cloud": "在服务商的云端运行",
+    "runs_on_computer": "在 {computer} 上运行",
     "open_cloud_session": "在 {cloud} 中打开",
     "pr_state_open": "打开",
     "pr_state_draft": "草稿",

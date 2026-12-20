@@ -30,6 +30,7 @@ import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
 import { EnvironmentStrip, type EnvironmentFilter } from "./EnvironmentStrip";
 import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
+import { useComputerChoices } from "@/hooks/useComputers";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
@@ -252,6 +253,8 @@ export function ThreadTree() {
     }
     return map;
   }, [catalog]);
+  const computers = useComputerChoices();
+  const computerName = useMemo(() => new Map(computers.map((computer) => [computer.id, computer.name])), [computers]);
   const titleById = useMemo(() => {
     const map = new Map<string, string>();
     for (const row of sessions) map.set(row.session_id, threadTitle(row));
@@ -484,6 +487,8 @@ export function ThreadTree() {
     const mark = agentOf.get(session.provider);
     const inCloud = isCloudTarget(session.computer_id);
     const cloud = inCloud ? cloudOf.get(session.provider) : undefined;
+    const elsewhere = session.computer_id && !inCloud
+      ? computerName.get(session.computer_id) || t("ide_panes.grid.another_computer") : undefined;
     const worktree = threadWorktree(session.cwd, project.path);
     const menuOpen = menu?.sessionId === session.session_id && menu.list === list;
     if (renaming?.sessionId === session.session_id && renaming.list === list) {
@@ -610,11 +615,13 @@ export function ThreadTree() {
             : <StatusMark status={status} />}
         </span>
       </button>
-      {/* A thread in its provider's cloud says so at the far right; a click opens
-          the session in that cloud's web app. It stands outside the row's button,
-          so the click opens the cloud page and not the thread. */}
+      {/* A thread that does not run on this computer says so at the far right:
+          in its provider's cloud (a click opens the session in that cloud's web
+          app) or on another connected computer. It stands outside the row's
+          button, so the click opens the cloud page and not the thread. */}
       {inCloud && <CloudMark testId={`thread-${tag}cloud-${session.session_id}`}
         href={cloudSessionUrl(cloud, session.vendor_session) || undefined} cloudLabel={cloud?.label} />}
+      {elsewhere && <CloudMark testId={`thread-${tag}cloud-${session.session_id}`} computer={elsewhere} />}
       <div data-testid={`thread-${tag}actions-${session.session_id}`} className={cn(
         "flex shrink-0 items-center overflow-hidden",
         menuOpen ? "w-auto pr-1" : ROW_HOVER_SHOWN,
