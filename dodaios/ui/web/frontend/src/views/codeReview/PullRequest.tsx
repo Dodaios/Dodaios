@@ -23,7 +23,7 @@ export function StatusIcon({ status }: { status?: string }) {
 }
 
 // Contributor content never mounts chat actions, live embeds or remote tracking images.
-function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string }) {
   return <div className="cr-prose prose prose-sm prose-neutral max-w-none dark:prose-invert">
     <ReactMarkdown skipHtml components={{
       img: ({ alt }) => <span>{alt}</span>,

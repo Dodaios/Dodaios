@@ -3,7 +3,7 @@ import { useT } from "@/i18n";
 
 export type Ref = { repo: string; number: number };
 export type Agent = { thread: string; title: string; name: string; model: string };
-type Actor = { login: string } | null;
+type Actor = { login: string; __typename?: string } | null;
 type Connection<T> = { nodes: T[]; totalCount: number };
 export type Check = {
   name?: string; context?: string; status?: string; state?: string; conclusion?: string;
@@ -33,6 +33,10 @@ export type Detail = Row & {
   labels: { nodes: { name: string; color: string }[] };
   reviewRequests: { nodes: { requestedReviewer: { login?: string; __typename: string } | null }[] };
   comments: Connection<Note>; reviews: Connection<Note>; reviewThreads: Connection<Thread>;
+  /** Absent from an older backend. */
+  url?: string; mergedAt?: string | null; closedAt?: string | null; mergedBy?: Actor;
+  headRef?: { id: string } | null; headRepository?: { nameWithOwner: string } | null;
+  isMergeQueueEnabled?: boolean; isInMergeQueue?: boolean;
 };
 export type LineNote = { path: string; line: number; side: "LEFT" | "RIGHT"; body: string };
 export type FileChange = {
@@ -73,7 +77,7 @@ export const getDetail = (pr: Ref) => read<Detail>("/detail", { repo: pr.repo, n
 export const getFiles = (pr: Detail, page: number) =>
   read<{ rows: FileChange[] }>("/files", { ...revision(pr), page });
 export const submit = (pr: Detail, decision: Decision) =>
-  read<{ ok: boolean }>("/submit", {}, { ...revision(pr), ...decision });
+  read<{ ok: boolean; opened?: number }>("/submit", {}, { ...revision(pr), ...decision });
 
 export function useText() {
   const t = useT();

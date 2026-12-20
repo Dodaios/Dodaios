@@ -98,12 +98,12 @@ export function IdeSidePanelFrame({ children, markInUse = false, appearance, onS
     collapseBelow: COLLAPSE_BELOW_PX,
     onCollapse: () => setOpen(false),
   };
-  // Reviewing a file tree beside code needs more room than the other tools.
-  // Keep the two drag widths independent, including across reloads.
+  // Reviewing a file tree beside code, or a pull request, needs more room than
+  // the other tools. Keep the two drag widths independent, including across reloads.
   const normalPane = useResizablePane({ ...paneOptions, storageKey: WIDTH_KEY, defaultSize: DEFAULT_PX });
   const reviewPane = useResizablePane({ ...paneOptions, storageKey: WIDTH_KEY + ".changes", defaultSize: 760 });
-  const changesActive = useIdeSidePanelStore((state) => state.active === "changes");
-  const pane = frameWidth >= 1120 && !layout && changesActive ? reviewPane : normalPane;
+  const reviewing = useIdeSidePanelStore((state) => state.active === "changes" || state.active === "pull-request");
+  const pane = frameWidth >= 1120 && !layout && reviewing ? reviewPane : normalPane;
   // Past this point a release closes the panel: fade it as the hint.
   const closing = pane.isResizing && pane.size < COLLAPSE_BELOW_PX;
   // Keep a wider stored preference intact while the window is narrow.

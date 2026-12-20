@@ -149,7 +149,7 @@ def test_disconnected_and_invalid_inputs(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert client.get(ROOT + "/detail?repo=org/..&number=7").status_code == 422
-    assert client.post(ROOT + "/submit", json={**REF, "action": "MERGE"}).status_code == 422
+    assert client.post(ROOT + "/submit", json={**REF, "action": "SHIP"}).status_code == 422
     monkeypatch.setattr(github_link, "credential", lambda: None)
     response = client.get(ROOT + "/inbox?scope=mine")
     assert response.status_code == 403
@@ -194,3 +194,108 @@ def test_files_omit_external_urls_and_handle_missing_patches(
     file = client.get(ROOT + "/files", params=REF).json()["rows"][0]
     assert file["patch"] is None and "raw_url" not in file
     assert client.get(ROOT + "/files", params={**REF, "head": BASE}).status_code == 409
+
+
+def _mutations(monkeypatch: pytest.MonkeyPatch, current: dict) -> list[tuple[str, dict]]:
+    sent: list[tuple[str, dict]] = []
+
+    def answer(token: str, query: str, variables: dict | None = None) -> dict:
+        if query.lstrip().startswith("mutation"):
+            sent.append((query, variables["input"]))
+            name = query.split("{")[1].split("(")[0].strip()
+            return {"data": {name: {"revertPullRequest": {"number": 9}, "clientMutationId": None}}}
+        return {"data": {"repository": {"pullRequest": current}}}
+
+    monkeypatch.setattr(github_link, "graphql", answer)
+    return sent
+
+
+@pytest.mark.parametrize(
+    ("action", "extra", "mutation", "params"),
+    [
+        (
+            "MERGE",
+            {"method": "SQUASH"},
+            "mergePullRequest",
+            {"pullRequestId": "test", "expectedHeadOid": HEAD, "mergeMethod": "SQUASH"},
+        ),
+        ("READY", {}, "markPullRequestReadyForReview", {"pullRequestId": "test"}),
+        ("DRAFT", {}, "convertPullRequestToDraft", {"pullRequestId": "test"}),
+        ("CLOSE", {}, "closePullRequest", {"pullRequestId": "test"}),
+        ("DEQUEUE", {}, "dequeuePullRequest", {"id": "test"}),
+        (
+            "UPDATE_BRANCH",
+            {"method": "REBASE"},
+            "updatePullRequestBranch",
+            {"pullRequestId": "test", "expectedHeadOid": HEAD, "updateMethod": "REBASE"},
+        ),
+        (
+            "NOTE",
+            {"text": " Looks good "},
+            "addComment",
+            {"subjectId": "test", "body": "Looks good"},
+        ),
+        ("BODY", {"text": ""}, "updatePullRequest", {"pullRequestId": "test", "body": ""}),
+    ],
+)
+def test_lifecycle_decisions_are_bound_to_the_visible_head(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    extra: dict,
+    mutation: str,
+    params: dict,
+) -> None:
+    sent = _mutations(monkeypatch, dict(PR))
+    response = client.post(ROOT + "/submit", json={**REF, "action": action, **extra})
+    assert response.status_code == 200
+    assert [(query.split("{")[1].split("(")[0].strip(), body) for query, body in sent] == [
+        (mutation, params)
+    ]
+    stale = {**REF, "head": BASE, "action": action}
+    assert client.post(ROOT + "/submit", json=stale).status_code == 409
+
+
+def test_merge_joins_the_queue_when_the_base_has_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _mutations(monkeypatch, {**PR, "isMergeQueueEnabled": True})
+    assert client.post(ROOT + "/submit", json={**REF, "action": "MERGE"}).status_code == 200
+    assert "enqueuePullRequest" in sent[0][0]
+    assert sent[0][1] == {"pullRequestId": "test", "expectedHeadOid": HEAD}
+
+
+def test_finished_pull_requests_only_take_their_own_decisions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    merged = {**PR, "state": "MERGED", "headRef": {"id": "ref"}}
+    sent = _mutations(monkeypatch, merged)
+    url = ROOT + "/submit"
+    assert client.post(url, json={**REF, "action": "MERGE"}).status_code == 409
+    assert client.post(url, json={**REF, "action": "REOPEN"}).status_code == 409
+    assert client.post(url, json={**REF, "action": "REVERT"}).json() == {"ok": True, "opened": 9}
+    assert client.post(url, json={**REF, "action": "DELETE_BRANCH"}).status_code == 200
+    assert [body for _, body in sent] == [{"pullRequestId": "test"}, {"refId": "ref"}]
+    merged["headRef"] = None
+    assert client.post(url, json={**REF, "action": "DELETE_BRANCH"}).status_code == 409
+
+
+def test_invalid_or_refused_decisions_change_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _mutations(monkeypatch, dict(PR))
+    url = ROOT + "/submit"
+    assert client.post(url, json={**REF, "action": "NOTE", "text": " "}).status_code == 422
+    body = {**REF, "action": "UPDATE_BRANCH", "method": "SQUASH"}
+    assert client.post(url, json=body).status_code == 422
+    assert not sent
+    monkeypatch.setattr(
+        github_link,
+        "graphql",
+        lambda _t, query, _v=None: (
+            {"data": {"closePullRequest": None}, "errors": [{}]}
+            if query.lstrip().startswith("mutation")
+            else {"data": {"repository": {"pullRequest": PR}}}
+        ),
+    )
+    assert client.post(url, json={**REF, "action": "CLOSE"}).status_code == 403

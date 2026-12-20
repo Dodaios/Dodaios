@@ -39,8 +39,10 @@ query($owner:String!, $name:String!, $number:Int!) {
     nameWithOwner viewerPermission squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
     labels(first:100) { nodes { name } }
     pullRequest(number:$number) {
-      id number title body state isDraft createdAt updatedAt author { login }
+      id number url title body state isDraft createdAt updatedAt mergedAt closedAt
+      author { login } mergedBy { login }
       headRefName baseRefName headRefOid baseRefOid additions deletions changedFiles
+      headRef { id } headRepository { nameWithOwner } isMergeQueueEnabled isInMergeQueue
       mergeCommit { oid }
       history: commits(first:100) {
         totalCount pageInfo { endCursor hasNextPage }
@@ -53,11 +55,15 @@ query($owner:String!, $name:String!, $number:Int!) {
       reviewRequests(first:50) { nodes { requestedReviewer {
         __typename ... on User { login } ... on Bot { login }
       }}}
-      comments(last:50) { totalCount nodes { author { login } body createdAt url } }
-      reviews(last:50) { totalCount nodes { author { login } state body createdAt url } }
+      comments(last:50) { totalCount nodes { author { login __typename } body createdAt url } }
+      reviews(last:50) {
+        totalCount nodes { author { login __typename } state body createdAt url }
+      }
       reviewThreads(first:50) { totalCount nodes {
         path line originalLine diffSide isOutdated isResolved
-        comments(last:20) { totalCount nodes { author { login } body createdAt url } }
+        comments(last:20) {
+          totalCount nodes { author { login __typename } body createdAt url }
+        }
       }}
       commits(last:1) { nodes { commit { statusCheckRollup {
         state contexts(first:100) { totalCount nodes {
@@ -73,7 +79,10 @@ query($owner:String!, $name:String!, $number:Int!) {
 _HEAD = """
 query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
-    pullRequest(number:$number) { id headRefOid baseRefOid state viewerDidAuthor isDraft }
+    pullRequest(number:$number) {
+      id headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
+      headRef { id }
+    }
   }
 }
 """
@@ -142,8 +151,9 @@ def github_main(token: str, repo: str, sha: str) -> bool | None:
     except GitHubError as exc:
         logger.debug("Review main comparison unavailable: {}", exc.code)
         return None
-    return {"identical": True, "behind": True, "ahead": False,
-            "diverged": False}.get(answer.get("status"))
+    return {"identical": True, "behind": True, "ahead": False, "diverged": False}.get(
+        answer.get("status")
+    )
 
 
 def _revision(token: str, repo: str, number: int, head: str, base: str) -> dict[str, Any]:
@@ -236,6 +246,59 @@ def _review_body(
     return body
 
 
+#: GraphQL mutation and input type behind each lifecycle decision.
+_MUTATIONS = {
+    "ENABLE": ("enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput"),
+    "DISABLE": ("disablePullRequestAutoMerge", "DisablePullRequestAutoMergeInput"),
+    "TITLE": ("updatePullRequest", "UpdatePullRequestInput"),
+    "BODY": ("updatePullRequest", "UpdatePullRequestInput"),
+    "MERGE": ("mergePullRequest", "MergePullRequestInput"),
+    "ENQUEUE": ("enqueuePullRequest", "EnqueuePullRequestInput"),
+    "DEQUEUE": ("dequeuePullRequest", "DequeuePullRequestInput"),
+    "READY": ("markPullRequestReadyForReview", "MarkPullRequestReadyForReviewInput"),
+    "DRAFT": ("convertPullRequestToDraft", "ConvertPullRequestToDraftInput"),
+    "UPDATE_BRANCH": ("updatePullRequestBranch", "UpdatePullRequestBranchInput"),
+    "CLOSE": ("closePullRequest", "ClosePullRequestInput"),
+    "REOPEN": ("reopenPullRequest", "ReopenPullRequestInput"),
+    "NOTE": ("addComment", "AddCommentInput"),
+    "DELETE_BRANCH": ("deleteRef", "DeleteRefInput"),
+    "REVERT": ("revertPullRequest", "RevertPullRequestInput"),
+}
+#: The states a decision applies to; everything else needs an open pull request.
+_STATES = {"REOPEN": ("CLOSED",), "DELETE_BRANCH": ("MERGED", "CLOSED"), "REVERT": ("MERGED",)}
+
+
+def _mutation_input(pr: dict[str, Any], action: str, head: str, text: str, method: str) -> Any:
+    pid = pr["id"]
+    if action == "ENABLE":
+        return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
+    if action == "MERGE":
+        if pr.get("isMergeQueueEnabled"):
+            # A queue merges in its own way; joining it is the merge the person asked for.
+            return _mutation_input(pr, "ENQUEUE", head, text, method)
+        return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
+    if action == "ENQUEUE":
+        return {"pullRequestId": pid, "expectedHeadOid": head}
+    if action == "DEQUEUE":
+        return {"id": pid}
+    if action == "TITLE" and text.strip():
+        return {"pullRequestId": pid, "title": text.strip()}
+    if action == "BODY":
+        return {"pullRequestId": pid, "body": text}
+    if action == "UPDATE_BRANCH" and method in ("MERGE", "REBASE"):
+        return {"pullRequestId": pid, "expectedHeadOid": head, "updateMethod": method}
+    if action == "NOTE" and text.strip():
+        return {"subjectId": pid, "body": text.strip()}
+    if action == "DELETE_BRANCH":
+        ref = pr.get("headRef") or {}
+        if not ref.get("id"):
+            raise GitHubError("The branch is already gone.", code="stale")
+        return {"refId": ref["id"]}
+    if action in ("DISABLE", "READY", "DRAFT", "CLOSE", "REOPEN", "REVERT"):
+        return {"pullRequestId": pid}
+    raise GitHubError("Unknown decision.", code="invalid")
+
+
 def submit(
     token: str,
     repo: str,
@@ -246,38 +309,30 @@ def submit(
     text: str,
     method: str,
     comments: list[dict[str, Any]],
-) -> None:
+) -> dict[str, Any]:
     """One user-confirmed decision, bound to the revision visible in the review."""
     pr = _revision(token, repo, number, head, base)
-    if pr["state"] != "OPEN":
-        raise GitHubError("This pull request is closed.", code="stale")
+    if pr["state"] not in _STATES.get(action, ("OPEN",)):
+        raise GitHubError("This pull request changed state.", code="stale")
     if action in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
         body = _review_body(pr, action, head, text, comments)
         _rest(token, f"{repo}/pulls/{number}/reviews", body)
-        return
+        return {}
     if action == "REVIEWER" and text.strip():
         _rest(token, f"{repo}/pulls/{number}/requested_reviewers", {"reviewers": [text.strip()]})
-        return
+        return {}
     if action in ("ADD_LABEL", "REMOVE_LABEL") and text.strip():
         _change_label(token, repo, pr["id"], text.strip(), add=action == "ADD_LABEL")
-        return
-    if action == "ENABLE":
-        query = """mutation($input:EnablePullRequestAutoMergeInput!) {
-          enablePullRequestAutoMerge(input:$input) { pullRequest { id } }
-        }"""
-        params = {"pullRequestId": pr["id"], "expectedHeadOid": head, "mergeMethod": method}
-    elif action == "DISABLE":
-        query = """mutation($input:DisablePullRequestAutoMergeInput!) {
-          disablePullRequestAutoMerge(input:$input) { pullRequest { id } }
-        }"""
-        params = {"pullRequestId": pr["id"]}
-    elif action == "TITLE" and text.strip():
-        query = """mutation($input:UpdatePullRequestInput!) {
-          updatePullRequest(input:$input) { pullRequest { id } }
-        }"""
-        params = {"pullRequestId": pr["id"], "title": text.strip()}
-    else:
-        raise GitHubError("Unknown decision.", code="invalid")
+        return {}
+    params = _mutation_input(pr, action, head, text, method)
+    queued = action == "MERGE" and pr.get("isMergeQueueEnabled")
+    name, kind = _MUTATIONS["ENQUEUE" if queued else action]
+    picked = "revertPullRequest { number }" if action == "REVERT" else "clientMutationId"
+    query = f"mutation($input:{kind}!) {{ {name}(input:$input) {{ {picked} }} }}"
     result = github_link.graphql(token, query, {"input": params})
-    if result.get("errors") or not result.get("data"):
+    answer = (result.get("data") or {}).get(name)
+    if result.get("errors") or not isinstance(answer, dict):
+        logger.debug("Pull request decision refused: {}", str(result.get("errors"))[:300])
         raise GitHubError("Could not apply the decision.", code="refused")
+    opened = (answer.get("revertPullRequest") or {}).get("number")
+    return {"opened": opened} if opened else {}

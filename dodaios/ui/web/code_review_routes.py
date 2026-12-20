@@ -219,6 +219,17 @@ class Decision(BaseModel):
         "REVIEWER",
         "ADD_LABEL",
         "REMOVE_LABEL",
+        "BODY",
+        "MERGE",
+        "DEQUEUE",
+        "READY",
+        "DRAFT",
+        "UPDATE_BRANCH",
+        "CLOSE",
+        "REOPEN",
+        "NOTE",
+        "DELETE_BRANCH",
+        "REVERT",
     ]
     method: Literal["MERGE", "SQUASH", "REBASE"] = "MERGE"
     text: str = Field("", max_length=65536)
@@ -227,5 +238,4 @@ class Decision(BaseModel):
 
 @router.post("/submit")
 def submit(token: Token, body: Decision) -> dict:
-    code_review.submit(token, **body.model_dump())
-    return {"ok": True}
+    return {"ok": True, **code_review.submit(token, **body.model_dump())}

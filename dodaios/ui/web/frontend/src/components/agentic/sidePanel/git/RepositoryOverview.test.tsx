@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RepositoryOverview, resetGitOverviewCache } from "./RepositoryOverview";
 import type { BranchRow, Checkout, CiStatus, PullRequest, RepoOverview } from "./gitOverviewApi";
 import { openExternalUrl } from "@/lib/openExternal";
+import { usePullRequestPanelStore } from "@/store/idePullRequest";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 
@@ -166,7 +167,13 @@ const REPOS = {
 };
 const ACTION = /\/api\/agentic-ide\/git\/(fetch|pull|commit|switch|prepare|branch\/push|branch\/pull-request|branch\/update|branch\/delete)$/;
 
+/** A pull request opens in the side panel's Pull request tab, never in a browser. */
+function expectPullRequestShown(repo: string, number: number) {
+  expect(usePullRequestPanelStore.getState().current).toEqual({ repo, number });
+}
+
 beforeEach(() => {
+  usePullRequestPanelStore.setState({ current: null });
   answer = OVERVIEW;
   status = 200;
   gate = null;
@@ -271,7 +278,7 @@ describe("RepositoryOverview — what needs attention", () => {
     expect(rows[1].textContent).toContain("approved");
     expect(within(rows[0]).getByTestId("git-ci").querySelector("[data-ci-state]")?.getAttribute("data-ci-state")).toBe("failure");
     fireEvent.click(within(rows[0]).getByTestId("git-pr-open"));
-    expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/12");
+    expectPullRequestShown("o/r", 12);
   });
 
   it("removes merged branches only after showing which, and reports what was kept", async () => {
@@ -352,11 +359,11 @@ describe("RepositoryOverview — branches", () => {
     expect(within(row("feature/queued")).queryByTestId("git-ci")).toBeNull();
   });
 
-  it("opens the pull request and the CI run in the browser", async () => {
+  it("opens the pull request in its tab and the CI run in the browser", async () => {
     render(<RepositoryOverview />);
     await screen.findAllByTestId("git-branch-row");
     fireEvent.click(within(row("feature/wip")).getByTestId("git-pr"));
-    expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/7");
+    expectPullRequestShown("o/r", 7);
     fireEvent.click(within(row("feature/dropped")).getByTestId("git-ci"));
     expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/o/r/actions/runs/4");
   });
@@ -468,7 +475,7 @@ describe("RepositoryOverview — branches", () => {
     fireEvent.click(within(details).getByTestId("git-open-github"));
     expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/o/r/tree/feature/wip");
     fireEvent.click(within(details).getByTestId("git-open-pr"));
-    expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/o/r/pull/7");
+    expectPullRequestShown("o/r", 7);
     expect(within(details).getByTestId("git-branch-base").textContent).toBe("1 ahead of origin/main, 0 behind");
 
     // Not checked out anywhere: nothing local to open, a switch instead; not on GitHub either.
