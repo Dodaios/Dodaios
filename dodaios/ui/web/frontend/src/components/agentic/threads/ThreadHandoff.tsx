@@ -9,9 +9,11 @@ import { cn } from "@/lib/utils";
 
 interface Destination {
   target: string;
+  runner: string;
   label: string;
   mode: "computer" | "bundle" | "environment";
   seat?: string;
+  computer?: string;
   user?: string;
   pin?: string;
   portal?: string;
@@ -20,6 +22,9 @@ interface Destination {
 interface Preview extends Destination {
   id: string;
   digest: string;
+  changes?: string;
+  archive?: string;
+  base?: string;
   prompt: string;
   files: string[];
   omitted: string[];
@@ -32,7 +37,14 @@ interface Preview extends Destination {
   repo?: string;
   branch?: string;
 }
+interface RecordText {
+  seq: number;
+  text: string;
+  messages: number;
+  excluded: number[];
+}
 interface Result {
+  verified?: boolean;
   phase: "sending" | "verifying" | "unknown" | "running" | "failed" | "done";
   answer?: string;
   exit?: string;
@@ -46,7 +58,7 @@ const button = "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-
 const primary = cn(button, "bg-foreground text-background hover:bg-foreground/90");
 const field = "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus-visible:outline-ring";
 const details = "max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-secondary/60 p-3 font-mono text-xs leading-relaxed select-text";
-const errors = new Set(["missing", "environment", "offline", "busy", "permissions", "changed", "unsafe", "size", "repository", "publish", "login", "setup", "untracked", "restart"]);
+const errors = new Set(["brief_failed", "missing", "environment", "offline", "busy", "permissions", "changed", "unsafe", "size", "repository", "publish", "login", "setup", "untracked", "restart"]);
 
 /** A refusal: a stable reason plus the files the person has to change. */
 class Refusal extends Error {
@@ -62,6 +74,7 @@ async function request<T>(sid: string, data?: Record<string, unknown>): Promise<
   // No route at all: the app updated its window but still runs the previous
   // backend until it restarts. Retrying cannot help; a restart does.
   if (res.status === 404 && result?.detail === "Not Found") throw new Refusal("restart");
+  if (res.status === 413 || result?.detail?.[0]?.type === "string_too_long") throw new Refusal("size");
   if (!res.ok) throw new Refusal(String(result?.detail ?? ""), Array.isArray(result?.files) ? result.files.map(String) : []);
   return result;
 }
@@ -94,6 +107,9 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   const [choices, setChoices] = useState<Destination[]>([]);
   const [target, setTarget] = useState("");
   const [text, setText] = useState("");
+  const [record, setRecord] = useState<RecordText>();
+  const [preparing, setPreparing] = useState(false);
+  const [manual, setManual] = useState(false);
   const [environment, setEnvironment] = useState("");
   const [environments, setEnvironments] = useState<CloudEnvironmentOption[]>([]);
   const [preview, setPreview] = useState<Preview>();
@@ -113,7 +129,9 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   const pending = useRef(false);
   const dest = choices.find((v) => v.target === target);
   const result = job ?? found;
-  const safe = result?.phase === "running" || result?.phase === "done";
+  const completed = result?.phase === "running" || result?.phase === "done";
+  const safe = completed && result?.verified === true;
+  const context = { text, history: record?.text, seq: record?.seq };
 
   useEffect(() => {
     let live = true;
@@ -155,7 +173,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     setPatch(""); setConsent(false); setPreview(undefined); setFound(undefined); setError(""); setErrorFiles([]);
   }
   async function review(withNew: boolean) {
-    setPreview(await request<Preview>(sid, { action: "preview", target, environment, text, new_files: withNew }));
+    setPreview(await request<Preview>(sid, { action: "preview", target, environment, ...context, new_files: withNew }));
   }
   async function restart() {
     setRestarting(true);
@@ -169,6 +187,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
   }
   async function load() {
     reset();
+    setRecord(undefined); setManual(false);
     setTab("cloud"); setTarget(""); setChoices([]); setText(""); setNewFiles(true);
     const receipt = await request<Receipt>(sid);
     if (receipt.id) {
@@ -177,9 +196,25 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
       return;
     }
     setJob(undefined);
-    const options = await request<{ choices: Destination[]; text: string }>(sid, { action: "options" });
-    setChoices(options.choices); setText(options.text);
-    if (!options.choices.some((c) => c.mode !== "computer")) setTab("computer");
+    const options = await request<RecordText & { choices: Destination[]; runner: string }>(sid, { action: "options" });
+    if (!options.runner || options.seq == null) throw new Refusal("restart");
+    const allowed = options.choices.filter((c) => c.mode === "computer" || c.runner === options.runner);
+    setChoices(allowed);
+    setRecord(options);
+    if (!allowed.some((c) => c.mode !== "computer")) setTab("computer");
+  }
+  async function prepareBrief() {
+    setPreparing(true);
+    try {
+      const prepared = await request<RecordText & { brief: string }>(sid, { action: "brief", seq: record?.seq });
+      if (!prepared.brief?.trim()) throw new Refusal("brief_failed");
+      setText(prepared.brief);
+      setRecord(prepared);
+    } catch (e) {
+      // A failed read-only turn can itself advance the event sequence.
+      await load();
+      throw e;
+    } finally { setPreparing(false); }
   }
   function openCloud(anchor: HTMLButtonElement | null) {
     opener.current = anchor;
@@ -200,7 +235,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
     setJob({ ...preview, phase: "sending" });
     reset();
     try {
-      setJob(await request<Receipt>(sid, { action: "start", target, text, environment, id, digest, confirm: true, new_files: newFiles }));
+      setJob(await request<Receipt>(sid, { action: "start", target, ...context, environment, id, digest, confirm: true, new_files: newFiles }));
     } catch (e) {
       const receipt = await request<Receipt>(sid);
       setJob(receipt.id ? { ...receipt, phase: "unknown" } : undefined);
@@ -210,7 +245,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
 
   const status = (phase: Result["phase"]) => <span role="status" className={cn("flex items-center gap-2 text-sm font-medium",
     safe ? "text-emerald-500" : "text-amber-500")}>
-    {safe ? <CheckCircle2 size={16} /> : <Laptop size={16} />}{word(phase)}
+    {safe ? <CheckCircle2 size={16} /> : <Laptop size={16} />}{word(completed && !safe ? reader ? "read_only" : "unverified" : phase)}
   </span>;
   const agree = (label: string) => <label className="flex items-start gap-2 text-sm">
     <input className="mt-1 shrink-0" type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
@@ -230,7 +265,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
         <Dialog.Content onCloseAutoFocus={(event) => {
           if (opener.current?.isConnected) { event.preventDefault(); opener.current.focus(); }
           opener.current = null;
-        }} className="fixed left-1/2 top-1/2 z-[141] max-h-[88vh] w-[min(34rem,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
+        }} className="fixed left-1/2 top-1/2 z-[141] max-h-[88vh] w-[min(40rem,94vw)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
           <div className="flex items-center justify-between gap-2">
             <Dialog.Title className="text-base font-semibold">{word(!job && tab === "cloud" ? "cloud_action" : "title")}</Dialog.Title>
             <Dialog.Close aria-label={word("close")} className="rounded p-1 hover:bg-secondary"><X size={17} /></Dialog.Close>
@@ -238,14 +273,14 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
           <Dialog.Description className="text-muted-foreground">{word(job ? (safe ? "accepted" : "locked") : reader ? "reader" : "about")}</Dialog.Description>
           {!job && !preview && <>
             <div className="flex flex-wrap gap-2">
-              {(["cloud", "computer", "recover"] as const).map((next) => <button key={next} disabled={busy}
+              {(["cloud", "computer", "recover"] as const).filter((v) => v !== "cloud" || choices.some((c) => c.mode !== "computer")).map((next) => <button key={next} disabled={busy}
                 className={cn(button, tab === next && "bg-secondary")}
                 aria-pressed={tab === next} onClick={() => { reset(); setTarget(""); setTab(next); }}>
                 {next === "recover" ? word("recover") : t(next === "cloud" ? "ide_threads.machine_cloud" : "ide_threads.machine_computers")}
               </button>)}
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {choices.filter((c) => tab === "cloud" ? c.mode !== "computer" : c.mode === "computer").map((c) =>
+            <div className={cn("grid gap-2", tab !== "cloud" && "sm:grid-cols-2")}>
+              {choices.filter((c, i) => tab === "cloud" ? c.mode !== "computer" : c.mode === "computer" && (!reader || choices.findIndex((v) => v.computer === c.computer) === i)).map((c) =>
                 <button key={c.target} disabled={busy || c.available === false} aria-pressed={target === c.target}
                   onClick={() => void run(() => pick(c))}
                   className={cn("flex min-w-0 items-center gap-2 rounded-xl border border-border p-3 text-left hover:bg-secondary disabled:opacity-50",
@@ -266,16 +301,30 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
                 ariaLabel={word("env")} placeholder={word("env")} onValueChange={setEnvironment}
                 disabled={busy || !environments.length}
                 options={environments.map((e) => ({ value: e.id, label: e.label, hint: e.detail }))} />}
-              {running ? <p>{word("busy")}</p> : <>
-                <label className="block space-y-1"><span>{word("context")}</span>
-                  <textarea rows={5} className={field} value={text} maxLength={8000} disabled={busy} onChange={(e) => setText(e.target.value)} />
-                </label>
+              {preparing ? <p role="status">{word("preparing")}</p> : running ? <p>{word("busy")}</p> : record && <>
+                {!text && !manual ? <div className="space-y-3 rounded-xl bg-secondary/60 p-4">
+                  <p>{word("brief_help")}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button className={primary} disabled={busy} onClick={() => void run(prepareBrief)}>{word("prepare")}</button>
+                    <button className={button} disabled={busy} onClick={() => { setManual(true); setError(""); }}>{word("manual")}</button>
+                  </div>
+                </div> : <label className="block space-y-1">
+                  <span className="font-medium">{word(manual ? "manual" : "context")}</span>
+                  <textarea rows={7} className={field} value={text} disabled={busy} onChange={(e) => { if (!e.target.value) setManual(true); setText(e.target.value); }} />
+                </label>}
+                <details>
+                  <summary className="cursor-pointer font-medium">{word("history")} ({record.messages})</summary>
+                  <textarea aria-label={word("history")} rows={7} className={field} value={record.text} disabled={busy}
+                    onChange={(e) => setRecord({ ...record, text: e.target.value })} />
+                </details>
+                <p className="text-xs text-muted-foreground">{word("exclusions")}</p>
+                {!!record.excluded.length && <p className="break-all text-amber-500">{word("left")} ? {record.excluded.join(", ")}</p>}
                 <label className="flex items-start gap-2 text-sm">
                   <input className="mt-1 shrink-0" type="checkbox" checked={newFiles} disabled={busy}
                     data-testid="thread-handoff-new-files" onChange={(e) => { reset(); setNewFiles(e.target.checked); }} />
                   {word("new_files")}
                 </label>
-                <button className={primary} disabled={busy || !dest || !text.trim() || (dest.mode === "environment" && !environment)}
+                <button className={primary} disabled={busy || !dest || !record.text.trim() || !text.trim() || (dest.mode === "environment" && !environment)}
                   onClick={() => void run(() => review(newFiles))}>{word("review")}</button>
               </>}
             </>}
@@ -287,7 +336,12 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
               {preview.branch && <> · <span className="font-mono">{preview.repo ? preview.repo + " " : ""}{preview.branch}</span></>}
             </p>}
             <p>{word(preview.mode === "bundle" && preview.source === "github" ? "github" : preview.mode)}</p>
+            <p className="break-all font-mono text-xs">{preview.base && preview.base !== preview.head && preview.base + " ? "}{preview.head}</p>
+            {preview.changes && <pre className={details}>{preview.changes}</pre>}
             <pre className={details}>{preview.prompt}</pre>
+            {preview.archive && <details><summary className="cursor-pointer">{word("history")} ? {preview.archive}</summary>
+              <pre className={details}>{record?.text}</pre></details>}
+            <p className="text-xs text-muted-foreground">{word("exclusions")}</p>
             {preview.files.length > 0 && <details><summary className="cursor-pointer">{word("files")} ({preview.files.length} · {Math.ceil(preview.bytes / 1024)} KiB)</summary>
               <pre className={details}>{preview.files.join("\n")}</pre></details>}
             {preview.omitted.length > 0 && <details open><summary className="cursor-pointer text-amber-500">{word("left")} ({preview.omitted.length})</summary>
@@ -329,7 +383,7 @@ export function ThreadHandoff({ sid, running, children }: { sid: string; running
           {error && <div role="alert" className="space-y-2 text-destructive">
             <p>{word(error)}</p>
             {errorFiles.length > 0 && <pre className={details} data-testid="thread-handoff-files">{errorFiles.join("\n")}</pre>}
-            {newFiles && dest && !preview && (error === "untracked" || error === "unsafe" || error === "size") &&
+            {newFiles && dest && text.trim() && !preview && (error === "untracked" || error === "unsafe" || error === "size") &&
               <button type="button" className={button} disabled={busy}
                 onClick={() => { setNewFiles(false); void run(() => review(false)); }}>{word("leave_new")}</button>}
             {(error === "restart" || error === "restart_failed") && <button type="button" className={button}
