@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronRight, CodeXml, ExternalLink, Eye, FileText, LoaderCircle, PackageOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
-import { Markdown } from "@/views/codeReview/PullRequest";
+import { Markdown } from "@/views/codeReview/Markdown";
 import { errorKey, getArtifacts, keyOf, urlOf, type Artifact, type Detail } from "@/views/codeReview/api";
 import { useT } from "@/i18n";
 import { GHOST_XS, Segmented, useAgo, usePrText } from "./pullRequestParts";

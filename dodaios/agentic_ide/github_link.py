@@ -78,7 +78,33 @@ def _app_token() -> str | None:
     return tokens.access
 
 
+#: How long the GitHub CLI's answer is reused: every review request asks for a
+#: credential, and starting ``gh`` each time costs a process per request.
+_GH_TOKEN_TTL_S = 120.0
+_gh_lock = threading.Lock()
+_gh_cached: tuple[float, str | None] | None = None
+
+
 def _gh_token() -> str | None:
+    global _gh_cached
+    now = time.monotonic()
+    with _gh_lock:
+        if _gh_cached is not None and now - _gh_cached[0] < _GH_TOKEN_TTL_S:
+            return _gh_cached[1]
+    token = _read_gh_token()
+    with _gh_lock:
+        _gh_cached = (time.monotonic(), token)
+    return token
+
+
+def forget_gh_token() -> None:
+    """GitHub refused the token: ask the CLI again next time."""
+    global _gh_cached
+    with _gh_lock:
+        _gh_cached = None
+
+
+def _read_gh_token() -> str | None:
     if shutil.which("gh") is None:
         return None
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
@@ -131,6 +157,7 @@ def graphql(token: str, query: str, variables: dict[str, Any] | None = None) -> 
         logger.debug("GitHub link: request failed: {}", type(exc).__name__)
         raise GitHubError("GitHub could not be reached.", code="unreachable") from exc
     if response.status_code == 401:
+        forget_gh_token()
         raise GitHubError(
             "The GitHub connection has expired. Connect GitHub again.", code="not_connected"
         )
@@ -294,10 +321,18 @@ fragment pr on PullRequest {
 _MINE_SEARCH = "is:pr is:open author:@me archived:false sort:updated-desc"
 _REVIEW_SEARCH = "is:pr is:open review-requested:@me archived:false sort:updated-desc"
 
-_CHECKS = {"SUCCESS": "passing", "FAILURE": "failing", "ERROR": "failing",
-           "PENDING": "running", "EXPECTED": "running"}
-_REVIEWS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested",
-            "REVIEW_REQUIRED": "review_required"}
+_CHECKS = {
+    "SUCCESS": "passing",
+    "FAILURE": "failing",
+    "ERROR": "failing",
+    "PENDING": "running",
+    "EXPECTED": "running",
+}
+_REVIEWS = {
+    "APPROVED": "approved",
+    "CHANGES_REQUESTED": "changes_requested",
+    "REVIEW_REQUIRED": "review_required",
+}
 
 
 @dataclass(slots=True)
@@ -372,9 +407,16 @@ def open_pull_requests(
 def pull_request_dicts(rows: list[OpenPullRequest]) -> list[dict[str, Any]]:
     return [
         {
-            "repo": row.repo, "number": row.number, "title": row.title, "url": row.url,
-            "author": row.author, "draft": row.draft, "updated_at": row.updated_at,
-            "checks": row.checks, "review": row.review, "conflicts": row.conflicts,
+            "repo": row.repo,
+            "number": row.number,
+            "title": row.title,
+            "url": row.url,
+            "author": row.author,
+            "draft": row.draft,
+            "updated_at": row.updated_at,
+            "checks": row.checks,
+            "review": row.review,
+            "conflicts": row.conflicts,
             "queued": row.queued,
         }
         for row in rows

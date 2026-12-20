@@ -8,6 +8,7 @@ import type { Detail } from "@/views/codeReview/api";
 import { detail, HEAD } from "./pullRequest.fixture";
 import { PullRequestTab } from "./PullRequestTab";
 import { CONFIRM_MS } from "./useInlineConfirm";
+import { showPullRequest } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 
 vi.mock("@/views/codeReview/ReviewChat", () => ({ ReviewChat: () => <div data-testid="review-chat" /> }));
 const thread = vi.hoisted(() => vi.fn());
@@ -15,6 +16,10 @@ vi.mock("@/components/agentic/threads/openCodingThread", () => ({ openCodingThre
 
 let current: Detail;
 let linked: Record<string, string> = {};
+/** What the next submit answers; the default is GitHub accepting it. */
+let refusal: Response | null = null;
+/** Reads of the pull request after a submit stay unanswered. */
+let holdReads = false;
 const posts: Record<string, unknown>[] = [];
 const git: { path: string; body: Record<string, unknown> }[] = [];
 const json = (body: object, status = 200) =>
@@ -33,18 +38,20 @@ beforeEach(async () => {
   posts.length = 0;
   git.length = 0;
   linked = {};
+  refusal = null;
+  holdReads = false;
   current = detail();
   usePullRequestPanelStore.setState({ current: { repo: "org/app", number: 12 }, recent: [] });
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
     const url = new URL(raw, "https://local.test");
-    if (url.pathname.endsWith("/detail")) return json(current);
+    if (url.pathname.endsWith("/detail")) return holdReads ? new Promise<Response>(() => {}) : json(current);
     if (url.pathname.endsWith("/artifacts")) return json({ more: false, rows: [
       { number: 1, name: "Release notes", type: "generic", author: "bot", updatedAt: "2026-12-01T00:00:00Z", markdown: "**Ship it**", html: null },
       { number: 2, name: "Coverage", type: "embedded_html", author: null, updatedAt: null, markdown: null, html: "<h1>92%</h1>" },
     ] });
     if (url.pathname.endsWith("/submit")) {
       posts.push(JSON.parse(String(init?.body)));
-      return json({ ok: true });
+      return refusal ?? json({ ok: true });
     }
     if (url.pathname.endsWith("/github/linked")) return json({ linked: {}, folders: linked });
     if (url.pathname === "/api/agentic-ide/git/fetch" || url.pathname === "/api/agentic-ide/git/prepare") {
@@ -314,5 +321,52 @@ describe("the Pull request tab", () => {
     expect(usePullRequestPanelStore.getState().recent.map((ref) => ref.number)).toEqual([12, 3]);
     fireEvent.click(screen.getByTestId("pr-back"));
     expect(screen.getByTestId("pr-picker")).toBeTruthy();
+  });
+
+  it("shows an accepted decision at once and reads only this pull request again", async () => {
+    current = detail({ isDraft: true });
+    mount();
+    const ready = await screen.findByTestId("pr-primary");
+    holdReads = true;
+    fireEvent.click(ready);
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "READY" }));
+    // The read behind it has not answered yet: what shows is GitHub's acceptance.
+    await waitFor(() => expect(screen.getByTestId("pr-primary").textContent).toBe("Merge"));
+    const reads = vi.mocked(fetch).mock.calls.map(([raw]) => new URL(String(raw), "https://local.test"));
+    expect(reads.every((url) => !url.pathname.endsWith("/inbox"))).toBe(true);
+    expect(reads.filter((url) => url.pathname.endsWith("/detail")).every((url) => url.searchParams.get("lean") === "1")).toBe(true);
+  });
+
+  it("asks for a restart when the running server predates a decision", async () => {
+    current = detail({ isDraft: true });
+    refusal = json({ detail: [{ type: "literal_error", loc: ["body", "action"] }] }, 422);
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-primary"));
+    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("This needs the updated app. Restart Dodaios, then try again."));
+    expect(screen.getByTestId("pr-primary").textContent).toBe("Ready for review");
+  });
+
+  it("asks for a connected folder before checking out", async () => {
+    current = detail({ headRef: { id: "ref" }, headRepository: { nameWithOwner: "org/app" } });
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-checkout"));
+    fireEvent.click(screen.getByTestId("pr-checkout-worktree"));
+    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("Connect a folder of org/app first, then check it out."));
+    expect(git).toEqual([]);
+  });
+
+  it("loads the diff only when the Code tab opens", async () => {
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-tab-code"));
+    expect(await screen.findByLabelText("Filter loaded files")).toBeTruthy();
+  });
+
+  it("starts reading a clicked pull request before its tab is drawn, and reads it once", async () => {
+    usePullRequestPanelStore.setState({ current: null, recent: [] });
+    showPullRequest({ repo: "org/app", number: 12 });
+    mount();
+    expect(await screen.findByTestId("pr-title")).toBeTruthy();
+    const reads = vi.mocked(fetch).mock.calls.filter(([raw]) => String(raw).includes("/detail"));
+    expect(reads).toHaveLength(1);
   });
 });

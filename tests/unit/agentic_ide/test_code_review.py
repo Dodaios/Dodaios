@@ -360,3 +360,40 @@ def test_artifacts_keep_only_what_the_panel_can_show(
 
     monkeypatch.setattr(code_review, "_rest", missing)
     assert client.get(ROOT + "/artifacts", params=REF).json() == {"rows": [], "more": False}
+
+
+def test_lean_detail_skips_local_git_and_the_main_comparison(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pr = {**PR, "number": 7, "createdAt": "2026-03-02T08:00:00Z", "mergeCommit": None}
+    monkeypatch.setattr(
+        github_link,
+        "graphql",
+        lambda *_: {
+            "data": {
+                "viewer": {"login": "me"},
+                "repository": {"nameWithOwner": "org/project", "pullRequest": dict(pr)},
+            }
+        },
+    )
+    slow = []
+    monkeypatch.setattr(
+        code_review.review_work, "pr_local_main", lambda *args: slow.append("git") or True
+    )
+    monkeypatch.setattr(code_review, "github_main", lambda *args: slow.append("compare") or True)
+    lean = client.get(ROOT + "/detail", params={"repo": "org/project", "number": 7, "lean": 1})
+    assert lean.status_code == 200
+    assert "localMain" not in lean.json() and not slow
+    full = client.get(ROOT + "/detail", params={"repo": "org/project", "number": 7})
+    assert full.json()["localMain"] is True and slow == ["git", "compare"]
+
+
+def test_the_cli_token_is_reused_until_github_refuses_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+    monkeypatch.setattr(github_link, "_read_gh_token", lambda: asked.append(1) or "token")
+    github_link.forget_gh_token()
+    assert github_link._gh_token() == github_link._gh_token() == "token"
+    assert len(asked) == 1
+    github_link.forget_gh_token()
+    assert github_link._gh_token() == "token" and len(asked) == 2
+    github_link.forget_gh_token()

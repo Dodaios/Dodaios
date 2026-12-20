@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight, Bot, Check, ChevronDown, CircleDot, Copy, FolderGit2, GitBranch, GitMerge, GitPullRequest,
   GitPullRequestClosed, GitPullRequestDraft, Link2, ListOrdered, MessageCircleQuestion, MessageSquare, MoreHorizontal,
@@ -13,7 +13,7 @@ import { fetchLinkedFolders, fetchRemotes, prepareGit } from "@/lib/gitApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { openWebLink, showPullRequest } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { errorKey, submit, urlOf, type Decision, type Detail } from "@/views/codeReview/api";
-import { canWrite, mergeBlocked, viewerApproved, type MergeMethod, type PrimaryControl } from "./pullRequestModel";
+import { canWrite, mergeBlocked, panelKey, settle, viewerApproved, type MergeMethod, type PrimaryControl } from "./pullRequestModel";
 import { POPUP, usePopover, usePrText } from "./pullRequestParts";
 import { useInlineConfirm } from "./useInlineConfirm";
 
@@ -37,6 +37,7 @@ export function useDecision(pr: Detail) {
     const toast = useEventStore.getState().pushToast;
     try {
       const answer = await submit(pr, decision);
+      client.setQueryData<Detail>(panelKey(pr), (shown) => (shown ? settle(shown, decision) : shown));
       if (ANNOUNCED.has(decision.action)) {
         const queued = decision.action === "MERGE" && pr.isMergeQueueEnabled;
         toast("success", t(queued ? "done.ENQUEUE" : `done.${decision.action}`));
@@ -49,7 +50,8 @@ export function useDecision(pr: Detail) {
     } finally {
       busy.current = false;
       setPending(null);
-      void client.invalidateQueries({ queryKey: ["code-review"] });
+      // Only this pull request is read again; the Code Review page reads its own when it opens.
+      void client.invalidateQueries({ queryKey: panelKey(pr) });
     }
   };
   return { pending, run };
@@ -194,17 +196,23 @@ async function copy(text: string, done: string, failed: string) {
  */
 export function CheckoutMenu({ pr }: { pr: Detail }) {
   const t = usePrText();
+  const client = useQueryClient();
   const { open, setOpen, box } = usePopover();
   const [busy, setBusy] = useState(false);
-  const folders = useQuery({ queryKey: ["git", "linked-folders"], queryFn: ({ signal }) => fetchLinkedFolders(signal), staleTime: 60_000, retry: false });
-  const folder = folders.data?.[pr.repo.toLowerCase()];
   const fork = !!pr.headRepository && pr.headRepository.nameWithOwner.toLowerCase() !== pr.repo.toLowerCase();
-  if (pr.state !== "OPEN" || !folder || fork || !pr.headRef) return null;
+  if (pr.state !== "OPEN" || fork || !pr.headRef) return null;
   const checkout = async (worktree: boolean) => {
     setOpen(false);
     setBusy(true);
     const toast = useEventStore.getState().pushToast;
     try {
+      // Which folder holds the repository costs a git call per project: asked on use, not on every open.
+      const folders = await client.fetchQuery({ queryKey: ["git", "linked-folders"], queryFn: ({ signal }) => fetchLinkedFolders(signal), staleTime: 300_000 });
+      const folder = folders?.[pr.repo.toLowerCase()];
+      if (!folder) {
+        toast("info", t("checkout_no_folder", { repo: pr.repo }));
+        return;
+      }
       await fetchRemotes(folder);
       const done = await prepareGit(folder, worktree
         ? { mode: "new_worktree", branch: pr.headRefName, base: `origin/${pr.headRefName}` }

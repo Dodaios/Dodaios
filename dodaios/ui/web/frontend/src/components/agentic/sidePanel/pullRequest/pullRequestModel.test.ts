@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Detail } from "@/views/codeReview/api";
 import { detail, HEAD } from "./pullRequest.fixture";
 import {
-  checkStatus, checksOf, checksState, checksSummary, conversation, mergeBlocked, mergeMethods, ordered, pickMergeMethod,
+  settle, checkStatus, checksOf, checksState, checksSummary, conversation, mergeBlocked, mergeMethods, ordered, pickMergeMethod,
   primaryControl, showsItem, timeline, viewerApproved,
 } from "./pullRequestModel";
 import { pullRequestOfUrl } from "@/store/idePullRequest";
@@ -127,5 +127,31 @@ describe("pull request links", () => {
       "https://github.com/org/../pull/1", "https://github.com/org/app/pull/0", "javascript:alert(1)"]) {
       expect(pullRequestOfUrl(other)).toBeNull();
     }
+  });
+});
+
+describe("an accepted decision", () => {
+  const at = "2026-12-02T08:00:00Z";
+  it("shows on the pull request before GitHub is read again", () => {
+    const pr = detail({ isDraft: true, labels: { nodes: [{ name: "bug", color: "d73a4a" }] },
+      repository: { ...detail().repository, labels: { nodes: [{ name: "ide", color: "0e8a16" }] } } });
+    expect(settle(pr, { action: "READY" }).isDraft).toBe(false);
+    expect(settle(pr, { action: "ENABLE", method: "SQUASH" }).autoMergeRequest).toEqual({ mergeMethod: "SQUASH" });
+    expect(settle(pr, { action: "MERGE" }, at)).toMatchObject({ state: "MERGED", mergedAt: at, mergedBy: { login: "me" } });
+    expect(settle({ ...pr, isMergeQueueEnabled: true }, { action: "MERGE" })).toMatchObject({ state: "OPEN", isInMergeQueue: true });
+    expect(settle(pr, { action: "ADD_LABEL", text: "ide" }).labels.nodes).toEqual([{ name: "bug", color: "d73a4a" }, { name: "ide", color: "0e8a16" }]);
+    expect(settle(pr, { action: "REMOVE_LABEL", text: "bug" }).labels.nodes).toEqual([]);
+    expect(settle(pr, { action: "APPROVE" }, at).reviews.nodes.at(-1)).toMatchObject({ state: "APPROVED", author: { login: "me" } });
+    expect(settle(pr, { action: "NOTE", text: " Thanks " }, at).comments.nodes.at(-1)).toMatchObject({ body: "Thanks", createdAt: at });
+  });
+
+  it("settles only the review thread it names", () => {
+    const thread = (id: string) => ({ id, path: "a.ts", line: 1, originalLine: 1, diffSide: "RIGHT", isResolved: false, isOutdated: false,
+      comments: { nodes: [], totalCount: 0 } });
+    const pr = detail({ reviewThreads: { totalCount: 2, nodes: [thread("A"), thread("B")] } });
+    const resolved = settle(pr, { action: "RESOLVE", thread: "B" });
+    expect(resolved.reviewThreads.nodes.map((entry) => entry.isResolved)).toEqual([false, true]);
+    const replied = settle(pr, { action: "REPLY", thread: "A", text: "Done" });
+    expect(replied.reviewThreads.nodes[0].comments).toMatchObject({ totalCount: 1, nodes: [{ body: "Done" }] });
   });
 });

@@ -76,13 +76,35 @@ export async function read<T>(path: string, params: Record<string, string | numb
   } : { cache: "no-store" });
   if (!result.headers.get("content-type")?.includes("application/json")) throw new Error("unavailable");
   const value = await result.json();
-  if (!result.ok) throw new Error(value.detail === "Not Found" ? "unavailable" : value.detail);
+  // A rejected field list is the request of a newer app than the server running it.
+  if (!result.ok) throw new Error(value.detail === "Not Found" ? "unavailable" : typeof value.detail === "string" ? value.detail : "app_outdated");
   return value;
 }
 
 export const getInbox = (scope: string, after: string, search: string) =>
   read<Page>("/inbox", { scope, after, search });
-export const getDetail = (pr: Ref) => read<Detail>("/detail", { repo: pr.repo, number: pr.number });
+/** `lean` leaves out the local git and main checks only the Code Review page shows. */
+export const getDetail = (pr: Ref, lean = false) =>
+  read<Detail>("/detail", { repo: pr.repo, number: pr.number, ...(lean ? { lean: 1 } : {}) });
+const prefetched = new Map<string, { at: number; answer: Promise<Detail> }>();
+/** How long a read started by a click waits to be picked up by the tab it opened. */
+const PREFETCH_MS = 15_000;
+
+/** Start reading a pull request the moment its link is clicked, while its tab's code still loads. */
+export function prefetchDetail(pr: Ref): void {
+  const answer = getDetail(pr, true);
+  // The tab that takes it reports a failure; an untaken one is just dropped.
+  answer.catch(() => undefined);
+  prefetched.set(keyOf(pr), { at: Date.now(), answer });
+}
+
+/** The read a click started for this pull request, once, if it is recent. */
+export function takePrefetched(pr: Ref): Promise<Detail> | undefined {
+  const hit = prefetched.get(keyOf(pr));
+  prefetched.delete(keyOf(pr));
+  return hit && Date.now() - hit.at < PREFETCH_MS ? hit.answer : undefined;
+}
+
 export const getFiles = (pr: Detail, page: number) =>
   read<{ rows: FileChange[] }>("/files", { ...revision(pr), page });
 export const getArtifacts = (pr: Detail, page: number) =>
@@ -97,7 +119,7 @@ export function useText() {
 
 export function errorKey(error: unknown) {
   const code = error instanceof Error ? error.message : "";
-  return ["stale", "not_connected", "unreachable", "repo_missing", "rate_limited", "refused", "unavailable"].includes(code)
+  return ["stale", "not_connected", "unreachable", "repo_missing", "rate_limited", "refused", "unavailable", "app_outdated"].includes(code)
     ? code : "failed";
 }
 
