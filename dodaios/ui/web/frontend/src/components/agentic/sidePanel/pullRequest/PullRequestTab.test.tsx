@@ -14,7 +14,9 @@ const thread = vi.hoisted(() => vi.fn());
 vi.mock("@/components/agentic/threads/openCodingThread", () => ({ openCodingThread: thread, showCodingThreads: vi.fn() }));
 
 let current: Detail;
+let linked: Record<string, string> = {};
 const posts: Record<string, unknown>[] = [];
+const git: { path: string; body: Record<string, unknown> }[] = [];
 const json = (body: object, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -22,18 +24,32 @@ function mount() {
   render(<QueryClientProvider client={new QueryClient()}><PullRequestTab /></QueryClientProvider>);
 }
 
+const note = (login: string, createdAt: string, extra: object = {}) =>
+  ({ author: { login }, body: `from ${login}`, createdAt, url: `https://github.com/c/${login}/${createdAt}`, ...extra });
+
 beforeEach(async () => {
   await loadDeferredLocalePartition("ide", "en");
   localStorage.clear();
   posts.length = 0;
+  git.length = 0;
+  linked = {};
   current = detail();
   usePullRequestPanelStore.setState({ current: { repo: "org/app", number: 12 }, recent: [] });
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
     const url = new URL(raw, "https://local.test");
     if (url.pathname.endsWith("/detail")) return json(current);
+    if (url.pathname.endsWith("/artifacts")) return json({ more: false, rows: [
+      { number: 1, name: "Release notes", type: "generic", author: "bot", updatedAt: "2026-12-01T00:00:00Z", markdown: "**Ship it**", html: null },
+      { number: 2, name: "Coverage", type: "embedded_html", author: null, updatedAt: null, markdown: null, html: "<h1>92%</h1>" },
+    ] });
     if (url.pathname.endsWith("/submit")) {
       posts.push(JSON.parse(String(init?.body)));
       return json({ ok: true });
+    }
+    if (url.pathname.endsWith("/github/linked")) return json({ linked: {}, folders: linked });
+    if (url.pathname === "/api/agentic-ide/git/fetch" || url.pathname === "/api/agentic-ide/git/prepare") {
+      git.push({ path: url.pathname, body: JSON.parse(String(init?.body)) });
+      return json({ ok: true, folder: "/work/app-pr", branch: "feature/panel", created: true, message: "Worktree ready" });
     }
     return json({ detail: "Not Found" }, 404);
   }));
@@ -50,12 +66,14 @@ describe("the Pull request tab", () => {
   it("shows the pull request the way it stands on GitHub", async () => {
     mount();
     expect((await screen.findByTestId("pr-title")).textContent).toBe("Add a panel");
-    expect(screen.getByTestId("pr-open-github").textContent).toContain("org/app#12");
-    expect(screen.getByTestId("pr-branches").textContent).toBe("main←feature/panel");
-    expect(screen.getByTestId("pr-size").textContent).toBe("3 files+10−2");
+    expect(screen.getByTestId("pr-open-repo").textContent).toBe("org/app");
+    expect(screen.getByTestId("pr-open-github").textContent).toBe("#12");
+    expect(screen.getByTestId("pr-branches").textContent).toBe("mainfeature/panel");
+    expect(screen.getByTestId("pr-size").textContent).toBe("3 files+10 −2");
     expect(screen.getByTestId("pr-copy-checkout").textContent).toBe("gh pr checkout 12");
-    expect(screen.getByTestId("pr-checks-summary").textContent).toBe("All 2 checks passed");
+    expect(screen.getByTestId("pr-checks-summary").textContent).toBe("All checks passed");
     expect(screen.getByTestId("pr-primary").textContent).toBe("Merge");
+    expect(screen.queryByTestId("pr-checkout")).toBeNull();
     expect(within(screen.getByTestId("pr-comments")).getByText("No comments yet.")).toBeTruthy();
   });
 
@@ -121,6 +139,8 @@ describe("the Pull request tab", () => {
     current = detail({ commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING", contexts: { totalCount: 1, nodes: [{ name: "test", status: "IN_PROGRESS" }] } } } }] } });
     mount();
     expect((await screen.findByTestId("pr-checks-summary")).textContent).toBe("1 of 1 running");
+    fireEvent.click(screen.getByTestId("pr-checks-summary"));
+    expect(within(screen.getByTestId("pr-checks-popover")).getByText("test")).toBeTruthy();
     const auto = screen.getByTestId("pr-primary");
     expect(auto.textContent).toBe("Auto-merge");
     fireEvent.click(auto);
@@ -129,7 +149,7 @@ describe("the Pull request tab", () => {
     cleanup();
     current = detail({ isDraft: true });
     mount();
-    fireEvent.click(await screen.findByText("Ready for review"));
+    fireEvent.click(await screen.findByTestId("pr-primary"));
     await waitFor(() => expect(posts[1]).toMatchObject({ action: "READY" }));
   });
 
@@ -154,30 +174,113 @@ describe("the Pull request tab", () => {
     await waitFor(() => expect(posts[1]).toMatchObject({ action: "DELETE_BRANCH" }));
   });
 
-  it("approves in two clicks and posts comments to GitHub", async () => {
+  it("updates a branch that fell behind from the warning beside its base", async () => {
+    current = detail({ mergeStateStatus: "BEHIND" });
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-behind"));
+    fireEvent.click(screen.getByTestId("pr-update-rebase"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "UPDATE_BRANCH", method: "REBASE" }));
+  });
+
+  it("approves in two clicks and comments from the composer in the corner", async () => {
     mount();
     const approve = await screen.findByTestId("pr-approve");
     fireEvent.click(approve);
     expect(approve.textContent).toBe("Confirm approve?");
     fireEvent.click(approve);
     await waitFor(() => expect(posts[0]).toMatchObject({ action: "APPROVE" }));
-    fireEvent.change(screen.getByLabelText("Leave a comment"), { target: { value: "Ship it" } });
+    fireEvent.click(screen.getByTestId("pr-composer-open"));
+    fireEvent.change(screen.getByTestId("pr-composer-comment"), { target: { value: "Ship it" } });
     fireEvent.click(screen.getByTestId("pr-comment-send"));
     await waitFor(() => expect(posts[1]).toMatchObject({ action: "NOTE", text: "Ship it" }));
+    await waitFor(() => expect(screen.queryByTestId("pr-composer")).toBeNull());
   });
 
-  it("hides bot comments on request and orders the rest", async () => {
-    const note = (login: string, createdAt: string) => ({ author: { login }, body: `from ${login}`, createdAt, url: `https://github.com/c/${login}` });
-    current = detail({ comments: { totalCount: 2, nodes: [note("sam", "2026-12-01T10:00:00Z"), note("ci[bot]", "2026-12-01T11:00:00Z")] } });
+  it("submits a review with a verdict from the composer", async () => {
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-composer-open"));
+    fireEvent.click(screen.getByTestId("pr-composer-mode-review"));
+    fireEvent.click(screen.getByTestId("pr-verdict-REQUEST_CHANGES"));
+    const send = screen.getByTestId("pr-review-send");
+    expect(send.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(screen.getByTestId("pr-composer-review"), { target: { value: "Needs a test" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "REQUEST_CHANGES", text: "Needs a test", comments: [] }));
+  });
+
+  it("hides bot comments by default and lists the rest newest first", async () => {
+    current = detail({ comments: { totalCount: 3, nodes: [note("sam", "2026-12-01T10:00:00Z"), note("ci[bot]", "2026-12-01T11:00:00Z"), note("kim", "2026-12-01T12:00:00Z")] } });
     mount();
     await screen.findByTestId("pr-comments");
-    expect(screen.getAllByTestId("pr-comment").map((item) => item.textContent?.includes("from ci[bot]"))).toEqual([true, false]);
-    fireEvent.click(screen.getByTestId("pr-comment-order"));
-    expect(screen.getAllByTestId("pr-comment")[0].textContent).toContain("from sam");
+    expect(screen.getAllByTestId("pr-comment").map((item) => item.textContent?.includes("from kim"))).toEqual([true, false]);
+    expect(screen.getByTestId("pr-comment-filter").textContent).toBe("1 hidden");
     fireEvent.click(screen.getByTestId("pr-comment-filter"));
     fireEvent.click(screen.getByTestId("pr-filter-bots"));
-    expect(screen.getAllByTestId("pr-comment")).toHaveLength(1);
-    expect(screen.getByTestId("pr-comment-filter").textContent).toBe("1 hidden");
+    expect(screen.getAllByTestId("pr-comment")).toHaveLength(3);
+    fireEvent.click(screen.getByTestId("pr-comment-order"));
+    expect(screen.getAllByTestId("pr-comment")[0].textContent).toContain("from sam");
+  });
+
+  it("answers and resolves a review thread in place", async () => {
+    current = detail({ reviewThreads: { totalCount: 1, nodes: [{
+      id: "PRRT_1", path: "src/panel.ts", line: 4, originalLine: 4, diffSide: "RIGHT", isResolved: false, isOutdated: false,
+      viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: false,
+      comments: { totalCount: 2, nodes: [note("kim", "2026-12-01T10:00:00Z"), note("sam", "2026-12-01T11:00:00Z")] },
+    }] } });
+    mount();
+    const card = await screen.findByTestId("pr-comment");
+    expect(card.textContent).toContain("src/panel.ts:4");
+    expect(card.textContent).toContain("from kim");
+    expect(card.textContent).toContain("from sam");
+    fireEvent.click(within(card).getByTestId("pr-thread-reply"));
+    fireEvent.change(within(card).getByTestId("pr-thread-reply-input"), { target: { value: "Done" } });
+    fireEvent.click(within(card).getByTestId("pr-thread-reply-send"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "REPLY", thread: "PRRT_1", text: "Done" }));
+    fireEvent.click(within(card).getByTestId("pr-thread-resolve"));
+    await waitFor(() => expect(posts[1]).toMatchObject({ action: "RESOLVE", thread: "PRRT_1" }));
+  });
+
+  it("edits the title in place and toggles labels from the picker", async () => {
+    current = detail({ repository: { ...detail().repository, labels: { nodes: [{ name: "bug", color: "d73a4a" }, { name: "ide", color: "0e8a16" }] } },
+      labels: { nodes: [{ name: "bug", color: "d73a4a" }] } });
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-edit-title"));
+    fireEvent.change(screen.getByTestId("pr-title-input"), { target: { value: "Add the panel" } });
+    fireEvent.submit(screen.getByTestId("pr-title-input"));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "TITLE", text: "Add the panel" }));
+    fireEvent.click(screen.getByTestId("pr-add-label"));
+    const [bug, ide] = screen.getAllByTestId("pr-label-choice");
+    expect(bug.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(ide);
+    await waitFor(() => expect(posts[1]).toMatchObject({ action: "ADD_LABEL", text: "ide" }));
+    fireEvent.click(bug);
+    await waitFor(() => expect(posts[2]).toMatchObject({ action: "REMOVE_LABEL", text: "bug" }));
+  });
+
+  it("checks a pull request out in a worktree of its connected folder", async () => {
+    linked = { "org/app": "/work/app" };
+    current = detail({ headRef: { id: "ref" }, headRepository: { nameWithOwner: "org/app" } });
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-checkout"));
+    fireEvent.click(screen.getByTestId("pr-checkout-worktree"));
+    await waitFor(() => expect(git).toHaveLength(2));
+    expect(git[1]).toEqual({ path: "/api/agentic-ide/git/prepare",
+      body: { folder: "/work/app", mode: "new_worktree", branch: "feature/panel", base: "origin/feature/panel" } });
+    cleanup();
+    current = detail({ headRef: { id: "ref" }, headRepository: { nameWithOwner: "someone/fork" } });
+    mount();
+    await screen.findByTestId("pr-title");
+    expect(screen.queryByTestId("pr-checkout")).toBeNull();
+  });
+
+  it("shows the artifacts of the current head, HTML only on request and sandboxed", async () => {
+    mount();
+    fireEvent.click(await screen.findByTestId("pr-tab-artifacts"));
+    const cards = await screen.findAllByTestId("pr-artifact");
+    expect(cards[0].textContent).toContain("Ship it");
+    expect(cards[1].querySelector("iframe")).toBeNull();
+    fireEvent.click(within(cards[1]).getByTestId("pr-artifact-mode-preview"));
+    expect(cards[1].querySelector("iframe")?.getAttribute("sandbox")).toBe("");
   });
 
   it("lays out the history and resolves conflicts through the agent's thread", async () => {
@@ -187,6 +290,8 @@ describe("the Pull request tab", () => {
     fireEvent.click(await screen.findByTestId("pr-primary"));
     expect(thread).toHaveBeenCalledWith("t1");
     fireEvent.click(screen.getByTestId("pr-tab-timeline"));
+    expect(screen.getAllByTestId("pr-timeline-entry").map((entry) => entry.dataset.kind)).toEqual(["commit", "opened"]);
+    fireEvent.click(screen.getByTestId("pr-timeline-order"));
     expect(screen.getAllByTestId("pr-timeline-entry").map((entry) => entry.dataset.kind)).toEqual(["opened", "commit"]);
   });
 
@@ -196,7 +301,7 @@ describe("the Pull request tab", () => {
     expect((await screen.findByTestId("pr-error")).textContent).toContain("Connect GitHub");
   });
 
-  it("opens a pasted pull request from the picker", async () => {
+  it("opens a pasted pull request from the picker and goes back to it", async () => {
     usePullRequestPanelStore.setState({ current: null, recent: [{ repo: "org/old", number: 3 }] });
     mount();
     expect(screen.getByTestId("pr-recent").textContent).toContain("org/old#3");
@@ -207,5 +312,7 @@ describe("the Pull request tab", () => {
     fireEvent.submit(screen.getByTestId("pr-picker-input"));
     expect(await screen.findByTestId("pr-title")).toBeTruthy();
     expect(usePullRequestPanelStore.getState().recent.map((ref) => ref.number)).toEqual([12, 3]);
+    fireEvent.click(screen.getByTestId("pr-back"));
+    expect(screen.getByTestId("pr-picker")).toBeTruthy();
   });
 });

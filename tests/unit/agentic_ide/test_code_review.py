@@ -299,3 +299,64 @@ def test_invalid_or_refused_decisions_change_nothing(
         ),
     )
     assert client.post(url, json={**REF, "action": "CLOSE"}).status_code == 403
+
+
+def test_review_threads_are_answered_and_resolved_by_id(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _mutations(monkeypatch, {**PR, "state": "MERGED"})
+    url = ROOT + "/submit"
+    reply = {**REF, "action": "REPLY", "thread": "PRRT_1", "text": " Fixed "}
+    assert client.post(url, json=reply).status_code == 200
+    assert (
+        client.post(url, json={**REF, "action": "RESOLVE", "thread": "PRRT_1"}).status_code == 200
+    )
+    assert client.post(url, json={**REF, "action": "RESOLVE"}).status_code == 422
+    assert client.post(url, json={**REF, "action": "RESOLVE", "thread": "a b"}).status_code == 422
+    assert [(query.split("{")[1].split("(")[0].strip(), body) for query, body in sent] == [
+        (
+            "addPullRequestReviewThreadReply",
+            {"pullRequestReviewThreadId": "PRRT_1", "body": "Fixed"},
+        ),
+        ("resolveReviewThread", {"threadId": "PRRT_1"}),
+    ]
+
+
+def test_artifacts_keep_only_what_the_panel_can_show(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+
+    def answer(_token: str, endpoint: str) -> list:
+        asked.append(endpoint)
+        return [
+            {
+                "number": 1,
+                "name": "Notes",
+                "type": "generic",
+                "body": "# Hi",
+                "updated_by_actor": {"login": "bot"},
+                "updated_at": "2026-12-01T00:00:00Z",
+            },
+            {"number": 2, "name": "Report", "type": "embedded_html", "body": "x" * 600_000},
+        ]
+
+    monkeypatch.setattr(code_review, "_rest", answer)
+    rows = client.get(ROOT + "/artifacts", params=REF).json()["rows"]
+    assert asked == [f"org/project/pulls/7/artifacts?per_page=10&page=1&commit_oid={HEAD}"]
+    assert rows[0] == {
+        "number": 1,
+        "name": "Notes",
+        "type": "generic",
+        "author": "bot",
+        "updatedAt": "2026-12-01T00:00:00Z",
+        "markdown": "# Hi",
+        "html": None,
+    }
+    assert rows[1]["html"] is None and rows[1]["markdown"] is None
+
+    def missing(_token: str, _endpoint: str) -> list:
+        raise github_link.GitHubError("gone", code="repo_missing")
+
+    monkeypatch.setattr(code_review, "_rest", missing)
+    assert client.get(ROOT + "/artifacts", params=REF).json() == {"rows": [], "more": False}

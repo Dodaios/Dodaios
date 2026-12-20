@@ -97,7 +97,7 @@ describe("the conversation", () => {
   it("filters bots and settled threads and orders by time", () => {
     const items = conversation(pr);
     const shown = items.filter((item) => showsItem(item, { bots: false, settled: false }));
-    expect(shown.map((item) => item.author)).toEqual(["sam", "me", "me"]);
+    expect(shown.map((item) => item.author?.login)).toEqual(["sam", "me", "me"]);
     expect(ordered(shown, "newest")[0].createdAt).toBe("2026-12-01T13:00:00Z");
   });
 

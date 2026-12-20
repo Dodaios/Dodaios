@@ -1,270 +1,295 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ArrowDownUp, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, CircleMinus, ListFilter, MessageSquare,
-  Pencil, Plus, Tag, Users, X, XCircle,
-} from "lucide-react";
-import { useT } from "@/i18n";
+import { useEffect, useState } from "react";
+import { ArrowDownUp, Bot, Check, ListFilter, Pencil, Plus, Tag, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useRunLocale } from "@/components/runs/format";
-import { agoLabel } from "@/components/agentic/sidePanel/git/gitBadges";
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
-import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { Markdown } from "@/views/codeReview/PullRequest";
 import { urlOf, type Detail } from "@/views/codeReview/api";
 import {
-  canWrite, conversation, groupChecks, ordered, showsItem,
-  type CheckStatus, type CommentFilter, type ConversationItem, type PullRequestCheck,
+  canWrite, conversation, ordered, reviewers, showsItem,
+  type CommentFilter, type ConversationItem, type PullRequestCheck, type ReviewOutcome,
 } from "./pullRequestModel";
-import { usePrText, type RunDecision } from "./PullRequestActions";
+import {
+  Avatar, CheckIcon, DecisionGlyph, GHOST_XS, ICON_XS, LabelChip, MetaRow, POPUP, Section, useAgo, usePopover, usePrText,
+} from "./pullRequestParts";
+import type { RunDecision } from "./PullRequestActions";
 
-const FILTER_KEY = "dodaios.agenticIde.pullRequest.comments.v1";
+const FILTER_KEY = "dodaios.agenticIde.pullRequest.comments.v2";
+/** Conversations drawn before "show older". */
+export const COMMENT_PAGE = 10;
 
-function storedFilter(): { filter: CommentFilter; order: "newest" | "oldest" } {
+function storedFilter(): CommentFilter {
   try {
-    const raw = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "null") as Partial<CommentFilter & { order: string }> | null;
-    return {
-      filter: { bots: raw?.bots !== false, settled: raw?.settled !== false },
-      order: raw?.order === "oldest" ? "oldest" : "newest",
-    };
+    const raw = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "null") as Partial<CommentFilter> | null;
+    return { bots: raw?.bots === true, settled: raw?.settled === true };
   } catch {
-    return { filter: { bots: true, settled: true }, order: "newest" };
+    return { bots: false, settled: false };
   }
 }
 
-export function useAgo() {
-  const lang = useRunLocale();
-  const t = useT();
-  return (iso: string) => {
-    const at = Date.parse(iso);
-    return Number.isFinite(at) ? agoLabel(at / 1000, lang, t) : "";
-  };
+/** Sections stay folded the way the reader left them while the panel lives. */
+const folded = new Map<string, boolean>();
+function useFold(key: string, initial: boolean): [boolean, () => void] {
+  const [open, setOpen] = useState(() => folded.get(key) ?? initial);
+  return [open, () => { folded.set(key, !open); setOpen(!open); }];
 }
 
-function MetaRow({ icon, label, children, action }: { icon: ReactNode; label: string; children: ReactNode; action?: ReactNode }) {
-  return <div className="flex min-h-8 items-start gap-3 py-1 text-[12.5px]">
-    <span className="flex w-24 shrink-0 items-center gap-1.5 pt-0.5 text-muted-foreground [&>svg]:h-3.5 [&>svg]:w-3.5">{icon}{label}</span>
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 pt-0.5">{children}{action}</div>
-  </div>;
-}
-
-const ICON_BUTTON = "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
-export function Section({ title, open, toggle, extra, children, testId }: {
-  title: ReactNode; open: boolean; toggle: () => void; extra?: ReactNode; children: ReactNode; testId: string;
-}) {
-  return <section data-testid={testId} className="border-t border-border/70 py-2">
-    <div className="flex min-h-8 items-center gap-1">
-      <button type="button" aria-expanded={open} onClick={toggle}
-        className="flex min-w-0 flex-1 items-center gap-1 text-left text-[12.5px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {open ? <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
-        {title}
-      </button>
-      {extra}
-    </div>
-    {open && <div className="pb-1 pt-1">{children}</div>}
-  </section>;
-}
-
-const CHECK_LOOK: Record<CheckStatus, { icon: typeof CheckCircle2; tone: string }> = {
-  success: { icon: CheckCircle2, tone: "text-success" },
-  failure: { icon: XCircle, tone: "text-destructive" },
-  action: { icon: CircleDashed, tone: "text-warning" },
-  pending: { icon: CircleDashed, tone: "text-warning motion-safe:animate-spin" },
-  skipped: { icon: CircleMinus, tone: "text-muted-foreground" },
+const RING: Record<ReviewOutcome, string> = {
+  approved: "ring-success", "changes-requested": "ring-amber-500", commented: "ring-border", dismissed: "ring-border",
 };
 
-export function CheckIcon({ status, className }: { status: CheckStatus; className?: string }) {
-  const look = CHECK_LOOK[status];
-  return <look.icon aria-hidden className={cn("h-3.5 w-3.5 shrink-0", look.tone, className)} />;
-}
-
-function Checks({ checks }: { checks: PullRequestCheck[] }) {
+function ReviewerPicker({ run }: { run: RunDecision }) {
   const t = usePrText();
-  const groups = groupChecks(checks);
-  if (checks.length === 0) return <p className="px-1 text-[12px] text-muted-foreground">{t("checks_none")}</p>;
-  return <div className="space-y-2">
-    {(["attention", "running", "done"] as const).filter((group) => groups[group].length > 0).map((group) =>
-      <div key={group}>
-        <p className="px-1 pb-0.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{t(`checks_group.${group}`)} · {groups[group].length}</p>
-        <ul>
-          {groups[group].map((check, index) => <li key={`${check.name}:${index}`}>
-            <button type="button" data-testid="pr-check" disabled={!check.url} onClick={() => void openWebLink(check.url)}
-              className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-[12px] hover:bg-secondary/60 disabled:hover:bg-transparent">
-              <CheckIcon status={check.status} />
-              <span className="min-w-0 flex-1 truncate">{check.name}</span>
-              <span className="shrink-0 text-muted-foreground">{t(`check.${check.status}`)}</span>
-            </button>
-          </li>)}
-        </ul>
-      </div>)}
+  const { open, setOpen, box } = usePopover();
+  const [login, setLogin] = useState("");
+  const send = async () => {
+    if (login.trim() && await run({ action: "REVIEWER", text: login.trim() })) { setLogin(""); setOpen(false); }
+  };
+  return <div ref={box} className="relative">
+    <button type="button" data-testid="pr-add-reviewer" aria-label={t("add_reviewer")} title={t("add_reviewer")}
+      className={ICON_XS} onClick={() => setOpen(!open)}><Plus className="h-3.5 w-3.5" /></button>
+    {open && <form className={cn(POPUP, "absolute left-0 top-full mt-1 w-56 p-2")} onSubmit={(event) => { event.preventDefault(); void send(); }}>
+      <input autoFocus aria-label={t("reviewer_login")} placeholder={t("reviewer_login")} value={login} maxLength={100}
+        onChange={(event) => setLogin(event.target.value)} data-testid="pr-reviewer-input"
+        className="h-7 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-muted-foreground" />
+    </form>}
   </div>;
 }
 
-function Comment({ item }: { item: ConversationItem }) {
+function LabelPicker({ pr, run }: { pr: Detail; run: RunDecision }) {
+  const t = usePrText();
+  const { open, setOpen, box } = usePopover();
+  const [filter, setFilter] = useState("");
+  const applied = new Set(pr.labels.nodes.map((label) => label.name));
+  const choices = (pr.repository.labels?.nodes ?? []).filter((label) => label.name.toLowerCase().includes(filter.toLowerCase()));
+  return <div ref={box} className="relative">
+    <button type="button" data-testid="pr-add-label" aria-label={t("edit_labels")} title={t("edit_labels")}
+      className={ICON_XS} onClick={() => setOpen(!open)}><Tag className="h-3.5 w-3.5" /></button>
+    {open && <div className={cn(POPUP, "absolute left-0 top-full mt-1 w-60")}>
+      <input autoFocus aria-label={t("filter_labels")} placeholder={t("filter_labels")} value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+        className="mb-1 h-7 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-muted-foreground" />
+      <div className="max-h-60 overflow-y-auto">
+        {choices.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("no_labels")}</p>}
+        {choices.map((label) => {
+          const on = applied.has(label.name);
+          return <button key={label.name} type="button" role="menuitemcheckbox" aria-checked={on} data-testid="pr-label-choice"
+            onClick={() => void run({ action: on ? "REMOVE_LABEL" : "ADD_LABEL", text: label.name })}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary">
+            <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">{on && <Check className="h-3.5 w-3.5" />}</span>
+            <LabelChip name={label.name} color={label.color} />
+          </button>;
+        })}
+      </div>
+    </div>}
+  </div>;
+}
+
+function Reply({ thread, run, pending }: { thread: string; run: RunDecision; pending: string | null }) {
+  const t = usePrText();
+  const [text, setText] = useState<string | null>(null);
+  if (text === null) {
+    return <button type="button" data-testid="pr-thread-reply" className={GHOST_XS} onClick={() => setText("")}>{t("reply")}</button>;
+  }
+  const send = async () => { if (text.trim() && await run({ action: "REPLY", thread, text })) setText(null); };
+  return <form className="mt-2 w-full" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+    <textarea autoFocus rows={2} aria-label={t("reply")} placeholder={t("reply_placeholder")} value={text} maxLength={65536}
+      onChange={(event) => setText(event.target.value)} data-testid="pr-thread-reply-input"
+      onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void send(); } }}
+      className="block w-full resize-y rounded-md border border-border bg-background p-2 text-xs outline-none focus:border-muted-foreground" />
+    <div className="mt-1.5 flex justify-end gap-1">
+      <button type="button" className={GHOST_XS} onClick={() => setText(null)}>{t("cancel")}</button>
+      <button type="submit" data-testid="pr-thread-reply-send" disabled={!text.trim() || pending !== null}
+        className="inline-flex h-6 items-center rounded-md bg-secondary px-2 text-xs font-medium hover:bg-surface-raised disabled:opacity-50">
+        {pending === "REPLY" ? t("sending") : t("reply")}
+      </button>
+    </div>
+  </form>;
+}
+
+function ConversationCard({ item, run, pending }: { item: ConversationItem; run: RunDecision; pending: string | null }) {
   const t = usePrText();
   const ago = useAgo();
+  const [first, ...replies] = item.notes;
   const verdict = item.state && item.state !== "COMMENTED" ? t(`review_state.${item.state}`) : "";
-  return <article data-testid="pr-comment" className="rounded-lg border border-border/70 bg-background/40 px-3 py-2">
-    <header className="mb-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
-      {item.bot && <Bot className="h-3 w-3" aria-hidden />}
-      <strong className="font-medium text-foreground">{item.author || t("ghost")}</strong>
-      {verdict && <span className={cn(item.state === "APPROVED" && "text-success", item.state === "CHANGES_REQUESTED" && "text-destructive")}>{verdict}</span>}
-      {item.path && <span className="min-w-0 truncate font-mono">{item.path}</span>}
-      {item.settled && <span>· {t(item.kind === "review" ? "dismissed" : "resolved")}</span>}
-      {item.outdated && <span>· {t("outdated")}</span>}
-      <button type="button" className="ml-auto shrink-0 hover:text-foreground hover:underline" disabled={!item.url}
-        onClick={() => void openWebLink(item.url)}>{ago(item.createdAt)}</button>
-    </header>
-    {item.body.trim() ? <div className="text-[12.5px] [&_.cr-prose]:text-[12.5px]"><Markdown text={item.body} /></div> : null}
+  const thread = item.thread;
+  return <article data-testid="pr-comment" className={cn("rounded-lg border border-border/60", item.settled && "opacity-75")}>
+    <div className="px-3 py-2.5">
+      <h3 className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+        <span className="inline-flex min-w-0 items-center gap-1.5 self-center font-medium text-foreground">
+          <Avatar actor={item.author} />
+          <span className="truncate">{item.author?.login ?? t("ghost")}</span>
+          {item.bot && <Bot className="h-3 w-3 shrink-0 text-muted-foreground" aria-label={t("bot")} />}
+        </span>
+        {verdict && <span className={cn(item.state === "APPROVED" && "text-success", item.state === "CHANGES_REQUESTED" && "text-amber-600 dark:text-amber-400")}>{verdict}</span>}
+        <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" disabled={!item.url}
+          title={new Date(item.createdAt).toLocaleString()} onClick={() => void openWebLink(item.url)}>
+          <time dateTime={item.createdAt}>{ago(item.createdAt)}</time>
+        </button>
+        {item.settled && <span className="text-muted-foreground">{t(item.kind === "review" ? "dismissed" : "resolved")}</span>}
+      </h3>
+      {item.path && <div className="mt-2 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <span className="truncate font-mono" title={item.path}>{item.path}</span>
+        {item.outdated && <span className="shrink-0">{t("outdated")}</span>}
+      </div>}
+      {first && <div className="mt-2 text-xs [&_.cr-prose]:text-xs"><Markdown text={first.body} /></div>}
+    </div>
+    {replies.length > 0 && <div className="space-y-3 border-t border-border/60 px-3 py-2.5">
+      {replies.map((note) => <div key={note.url || note.createdAt}>
+        <div className="flex items-baseline gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 self-center font-medium"><Avatar actor={note.author} size={14} />{note.author?.login ?? t("ghost")}</span>
+          <button type="button" className="text-muted-foreground hover:text-foreground hover:underline" onClick={() => void openWebLink(note.url)}>{ago(note.createdAt)}</button>
+        </div>
+        <div className="mt-1 text-xs [&_.cr-prose]:text-xs"><Markdown text={note.body} /></div>
+      </div>)}
+    </div>}
+    {thread && (thread.canReply || thread.canResolve || thread.canUnresolve || thread.more > 0) &&
+      <div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5">
+        {thread.more > 0 && <button type="button" className={GHOST_XS} onClick={() => void openWebLink(item.url)}>{t("more_replies", { count: thread.more })}</button>}
+        {thread.canReply && <Reply thread={thread.id} run={run} pending={pending} />}
+        <span className="flex-1" />
+        {item.settled ? thread.canUnresolve && <button type="button" data-testid="pr-thread-unresolve" disabled={pending !== null}
+          className={GHOST_XS} onClick={() => void run({ action: "UNRESOLVE", thread: thread.id })}>{t("unresolve")}</button>
+          : thread.canResolve && <button type="button" data-testid="pr-thread-resolve" disabled={pending !== null}
+            className={GHOST_XS} onClick={() => void run({ action: "RESOLVE", thread: thread.id })}>
+            <Check className="h-3 w-3" />{t("resolve_thread")}
+          </button>}
+      </div>}
   </article>;
 }
 
 function FilterMenu({ filter, setFilter, hidden }: { filter: CommentFilter; setFilter: (next: CommentFilter) => void; hidden: number }) {
   const t = usePrText();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
-  }, [open]);
+  const { open, setOpen, box } = usePopover();
   const option = (key: keyof CommentFilter, label: string) =>
-    <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[12.5px] hover:bg-secondary">
-      <input type="checkbox" checked={filter[key]} data-testid={`pr-filter-${key}`}
-        onChange={(event) => setFilter({ ...filter, [key]: event.target.checked })} />
-      {label}
-    </label>;
+    <button type="button" role="menuitemcheckbox" aria-checked={filter[key]} data-testid={`pr-filter-${key}`}
+      onClick={() => setFilter({ ...filter, [key]: !filter[key] })}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary">
+      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">{filter[key] && <Check className="h-3.5 w-3.5" />}</span>{label}
+    </button>;
   return <div ref={box} className="relative">
-    <button type="button" data-testid="pr-comment-filter" aria-expanded={open} onClick={() => setOpen((value) => !value)}
-      className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] text-muted-foreground hover:bg-secondary hover:text-foreground">
-      <ListFilter className="h-3 w-3" />{hidden > 0 ? t("hidden", { count: hidden }) : t("filter")}
+    <button type="button" data-testid="pr-comment-filter" aria-label={t("filter_comments")} aria-expanded={open}
+      onClick={() => setOpen(!open)} className={GHOST_XS}>
+      <ListFilter aria-hidden className="h-3 w-3" />{hidden > 0 ? t("hidden", { count: hidden }) : t("filter")}
     </button>
-    {open && <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-lg border border-border bg-popover p-1 shadow-float">
+    {open && <div role="menu" className={cn(POPUP, "absolute right-0 top-full mt-1 w-52")}>
+      <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">{t("show")}</p>
       {option("bots", t("filter_bots"))}
       {option("settled", t("filter_settled"))}
     </div>}
   </div>;
 }
 
-function Composer({ run, pending }: { run: RunDecision; pending: string | null }) {
-  const t = usePrText();
-  const [text, setText] = useState("");
-  const send = async () => {
-    if (!text.trim()) return;
-    if (await run({ action: "NOTE", text })) setText("");
-  };
-  return <form data-testid="pr-composer" className="mt-2 rounded-lg border border-border bg-background/60 p-2 focus-within:border-muted-foreground"
-    onSubmit={(event) => { event.preventDefault(); void send(); }}>
-    <textarea aria-label={t("comment_placeholder")} placeholder={t("comment_placeholder")} rows={2} value={text}
-      onChange={(event) => setText(event.target.value)} maxLength={65536}
-      onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void send(); } }}
-      className="block w-full resize-y bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground" />
-    <div className="mt-1 flex justify-end">
-      <button type="submit" data-testid="pr-comment-send" disabled={!text.trim() || pending !== null}
-        className="inline-flex h-7 items-center gap-1.5 rounded-md bg-secondary px-2.5 text-[12px] font-medium hover:bg-surface-raised disabled:opacity-50">
-        <MessageSquare className="h-3.5 w-3.5" />{pending === "NOTE" ? t("sending") : t("comment")}
-      </button>
-    </div>
-  </form>;
-}
-
 function Description({ pr, run, pending }: { pr: Detail; run: RunDecision; pending: string | null }) {
   const t = usePrText();
-  const [open, setOpen] = useState(true);
+  const [open, toggle] = useFold("description", true);
   const [editing, setEditing] = useState<string | null>(null);
-  const save = async () => {
-    if (editing !== null && await run({ action: "BODY", text: editing })) setEditing(null);
-  };
-  return <Section testId="pr-description" title={t("description")} open={open} toggle={() => setOpen(!open)}
-    extra={pr.viewerCanUpdate && pr.state === "OPEN" && editing === null && <button type="button" aria-label={t("edit_description")}
-      data-testid="pr-edit-description" className={ICON_BUTTON} onClick={() => { setOpen(true); setEditing(pr.body ?? ""); }}>
-      <Pencil className="h-3.5 w-3.5" />
-    </button>}>
+  const save = async () => { if (editing !== null && await run({ action: "BODY", text: editing })) setEditing(null); };
+  const editable = pr.viewerCanUpdate && pr.state === "OPEN";
+  return <Section testId="pr-description" title={t("description")} open={open} toggle={toggle}>
     {editing !== null ? <div>
-      <textarea aria-label={t("description")} rows={8} value={editing} onChange={(event) => setEditing(event.target.value)} maxLength={65536}
-        className="block w-full resize-y rounded-md border border-border bg-background p-2 font-mono text-[12px] outline-none focus:border-muted-foreground" />
-      <div className="mt-1.5 flex justify-end gap-2">
-        <button type="button" className="h-7 rounded-md px-2.5 text-[12px] hover:bg-secondary" onClick={() => setEditing(null)}>{t("cancel")}</button>
-        <button type="button" data-testid="pr-save-description" disabled={pending !== null}
-          className="h-7 rounded-md bg-accent px-2.5 text-[12px] font-medium text-accent-foreground hover:bg-accent/90 disabled:opacity-50"
-          onClick={() => void save()}>{pending === "BODY" ? t("saving") : t("save")}</button>
+      <textarea autoFocus aria-label={t("description")} placeholder={t("describe")} rows={8} value={editing} maxLength={65536}
+        onChange={(event) => setEditing(event.target.value)}
+        className="block w-full resize-y rounded-md border border-border bg-background p-2 font-mono text-xs outline-none focus:border-muted-foreground" />
+      <div className="mt-1.5 flex justify-end gap-1">
+        <button type="button" className={GHOST_XS} onClick={() => setEditing(null)}>{t("cancel")}</button>
+        <button type="button" data-testid="pr-save-description" disabled={pending !== null} onClick={() => void save()}
+          className="inline-flex h-6 items-center rounded-md bg-accent px-2 text-xs font-medium text-accent-foreground hover:bg-accent/90 disabled:opacity-50">
+          {pending === "BODY" ? t("saving") : t("save")}
+        </button>
       </div>
-    </div> : <div className="text-[12.5px] [&_.cr-prose]:text-[12.5px]">
-      {pr.body?.trim() ? <Markdown text={pr.body} /> : <p className="italic text-muted-foreground">{t("no_description")}</p>}
+    </div> : <div className="group flex items-start gap-1">
+      <div className="min-w-0 flex-1 text-xs [&_.cr-prose]:text-[13px]">
+        {pr.body?.trim() ? <Markdown text={pr.body} /> : <p className="italic text-muted-foreground">{t("no_description")}</p>}
+      </div>
+      {editable && <button type="button" aria-label={t("edit_description")} data-testid="pr-edit-description"
+        className={cn(ICON_XS, "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")} onClick={() => setEditing(pr.body ?? "")}>
+        <Pencil className="h-3.5 w-3.5" />
+      </button>}
     </div>}
   </Section>;
 }
 
-/** Who reviews it, its labels, its description, its checks and its conversation. */
-export function PullRequestSummary({ pr, checks, run, pending, onEdit }: {
-  pr: Detail; checks: PullRequestCheck[]; run: RunDecision; pending: string | null; onEdit: (action: string, value?: string) => void;
+/** Reviewers and labels, then the description, the checks and the conversation. */
+export function PullRequestSummary({ pr, checks, run, pending }: {
+  pr: Detail; checks: PullRequestCheck[]; run: RunDecision; pending: string | null;
 }) {
   const t = usePrText();
-  const [checksOpen, setChecksOpen] = useState(() => checks.some((check) => check.status === "failure"));
-  const [commentsOpen, setCommentsOpen] = useState(true);
-  const [{ filter, order }, setView] = useState(storedFilter);
+  const [checksOpen, toggleChecks] = useFold("checks", false);
+  const [commentsOpen, toggleComments] = useFold("comments", true);
+  const [filter, setFilter] = useState(storedFilter);
+  const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  const [shown, setShown] = useState(COMMENT_PAGE);
   useEffect(() => {
     try {
-      localStorage.setItem(FILTER_KEY, JSON.stringify({ ...filter, order }));
+      localStorage.setItem(FILTER_KEY, JSON.stringify(filter));
     } catch {
       /* a convenience only */
     }
-  }, [filter, order]);
-  const manage = pr.state === "OPEN" && (canWrite(pr) || pr.repository.viewerPermission === "TRIAGE");
-  const requested = pr.reviewRequests.nodes.map((request) => request.requestedReviewer?.login ?? t("team"));
+  }, [filter]);
+  const isOpen = pr.state === "OPEN";
+  const manage = isOpen && (canWrite(pr) || pr.repository.viewerPermission === "TRIAGE");
+  const people = reviewers(pr);
   const items = conversation(pr);
-  const shown = ordered(items.filter((item) => showsItem(item, filter)), order);
-  const hidden = items.length - shown.length;
-  const total = pr.comments.totalCount + pr.reviewThreads.nodes.reduce((sum, thread) => sum + thread.comments.totalCount, 0)
-    + pr.reviews.nodes.filter((review) => review.body.trim() || review.state !== "COMMENTED").length;
-  return <div className="px-4 pb-6">
-    <div className="py-2">
-      <MetaRow icon={<Users />} label={t("reviewers")}
-        action={pr.state === "OPEN" && (manage || pr.viewerDidAuthor) && <button type="button" data-testid="pr-add-reviewer"
-          aria-label={t("add_reviewer")} className={ICON_BUTTON} onClick={() => onEdit("REVIEWER")}><Plus className="h-3.5 w-3.5" /></button>}>
-        {requested.length ? requested.map((login) => <span key={login} className="rounded-full bg-secondary px-2 py-0.5 text-[11.5px]">{login}</span>)
-          : <span className="text-muted-foreground">{t("none")}</span>}
-        {pr.reviewDecision && <span className={cn("text-[11.5px]", pr.reviewDecision === "APPROVED" ? "text-success"
-          : pr.reviewDecision === "CHANGES_REQUESTED" ? "text-destructive" : "text-muted-foreground")}>{t(`decision.${pr.reviewDecision}`)}</span>}
+  const visible = items.filter((item) => showsItem(item, filter));
+  // The newest conversations are the ones kept when the list is long.
+  const recent = ordered(visible, "newest").slice(0, shown);
+  const list = order === "newest" ? recent : [...recent].reverse();
+  const count = pr.comments.totalCount + pr.reviewThreads.nodes.reduce((sum, thread) => sum + thread.comments.totalCount, 0)
+    + pr.reviews.nodes.filter((review) => review.body.trim()).length;
+  return <div data-testid="pr-summary">
+    <section className="space-y-2 px-4 pb-1 pt-2.5">
+      <MetaRow icon={<Users />} label={t("reviewers")}>
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {people.length === 0 && !pr.reviewDecision && <span className="text-muted-foreground">{t("none")}</span>}
+          {people.length > 0 && <span className="flex items-center -space-x-1" data-testid="pr-reviewers">
+            {people.map((entry) => <span key={entry.login} title={entry.outcome ? `${entry.login}: ${t(`outcome.${entry.outcome}`)}` : entry.login}
+              className={cn("relative rounded-full hover:z-10", entry.outcome && "ring-2 ring-offset-1 ring-offset-background", entry.outcome && RING[entry.outcome], entry.stale && "opacity-60")}>
+              <Avatar actor={entry} size={18} />
+              <span className="sr-only">{entry.login}{entry.outcome ? `: ${t(`outcome.${entry.outcome}`)}` : ""}</span>
+            </span>)}
+          </span>}
+          {pr.reviewDecision && <DecisionGlyph decision={pr.reviewDecision} labeled />}
+          {isOpen && (manage || pr.viewerDidAuthor) && <ReviewerPicker run={run} />}
+        </span>
       </MetaRow>
-      <MetaRow icon={<Tag />} label={t("labels")}
-        action={manage && <button type="button" data-testid="pr-add-label" aria-label={t("add_label")} className={ICON_BUTTON}
-          onClick={() => onEdit("ADD_LABEL")}><Plus className="h-3.5 w-3.5" /></button>}>
-        {pr.labels.nodes.length ? pr.labels.nodes.map((label) => <span key={label.name} data-testid="pr-label"
-          className="inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px]"
-          style={{ borderColor: `#${label.color}66`, backgroundColor: `#${label.color}22` }}>
-          <span className="truncate">{label.name}</span>
-          {manage && <button type="button" aria-label={`${t("remove_label")} ${label.name}`} className="text-muted-foreground hover:text-foreground"
-            onClick={() => onEdit("REMOVE_LABEL", label.name)}><X className="h-3 w-3" /></button>}
-        </span>) : <span className="text-muted-foreground">{t("none")}</span>}
-      </MetaRow>
-      {!!pr.agents?.length && <MetaRow icon={<Bot />} label={t("agent")}>
-        {pr.agents.map((agent) => <button key={agent.thread} type="button" data-testid="pr-agent-thread"
-          className="max-w-full truncate text-left text-accent hover:underline" onClick={() => openCodingThread(agent.thread)}>
-          {agent.name || agent.title}{agent.model ? ` · ${agent.model}` : ""}
-        </button>)}
+      {(pr.labels.nodes.length > 0 || manage) && <MetaRow icon={<Tag />} label={t("labels")}>
+        <span className="flex min-w-0 flex-wrap items-center gap-1">
+          {pr.labels.nodes.length === 0 && <span className="text-muted-foreground">{t("none")}</span>}
+          {pr.labels.nodes.map((label) => <LabelChip key={label.name} name={label.name} color={label.color} />)}
+          {manage && <LabelPicker pr={pr} run={run} />}
+        </span>
       </MetaRow>}
-    </div>
+    </section>
     <Description pr={pr} run={run} pending={pending} />
-    <Section testId="pr-checks" title={<>{t("checks")} <span className="font-normal text-muted-foreground">{checks.length}</span></>}
-      open={checksOpen} toggle={() => setChecksOpen(!checksOpen)}>
-      <Checks checks={checks} />
+    <Section testId="pr-checks" title={t("checks")} open={checksOpen} toggle={toggleChecks}>
+      {checks.length === 0 ? <p className="text-xs text-muted-foreground">{t("checks_none_reported")}</p>
+        : checks.map((check, index) => <button key={`${index}:${check.name}`} type="button" data-testid="pr-check" disabled={!check.url}
+          onClick={() => void openWebLink(check.url)}
+          className="flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 hover:bg-secondary/60 disabled:hover:bg-transparent [&>svg]:mt-0.5">
+          <CheckIcon status={check.status} />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{check.name}</span>
+          <span className="shrink-0 text-muted-foreground">{t(`check.${check.status}`)}</span>
+        </button>)}
     </Section>
-    <Section testId="pr-comments" title={t("comments", { count: total })} open={commentsOpen} toggle={() => setCommentsOpen(!commentsOpen)}
-      extra={<>
-        <FilterMenu filter={filter} hidden={hidden} setFilter={(next) => setView({ filter: next, order })} />
-        <button type="button" data-testid="pr-comment-order" onClick={() => setView({ filter, order: order === "newest" ? "oldest" : "newest" })}
-          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] text-muted-foreground hover:bg-secondary hover:text-foreground">
-          <ArrowDownUp className="h-3 w-3" />{t(order === "newest" ? "newest_first" : "oldest_first")}
+    <Section testId="pr-comments" title={t("comments", { count })} open={commentsOpen} toggle={toggleComments}
+      actions={<div className="flex shrink-0 items-center gap-1">
+        <FilterMenu filter={filter} setFilter={setFilter} hidden={items.length - visible.length} />
+        <button type="button" data-testid="pr-comment-order" className={GHOST_XS}
+          aria-label={t(order === "newest" ? "show_oldest_first" : "show_newest_first")}
+          onClick={() => setOrder(order === "newest" ? "oldest" : "newest")}>
+          <ArrowDownUp aria-hidden className="h-3 w-3" />{t(order === "newest" ? "newest_first" : "oldest_first")}
         </button>
-      </>}>
-      {items.length === 0 ? <p className="px-1 text-[12px] text-muted-foreground">{t("no_comments")}</p>
-        : shown.length === 0 ? <p className="px-1 text-[12px] text-muted-foreground">{t("all_hidden", { count: hidden })}</p>
-          : <div className="space-y-2">{shown.map((item) => <Comment key={item.key} item={item} />)}</div>}
-      {total > items.length && <button type="button" className="mt-2 text-[12px] text-accent hover:underline"
-        onClick={() => void openWebLink(urlOf(pr))}>{t("more_on_github")}</button>}
-      {pr.state === "OPEN" && <Composer run={run} pending={pending} />}
+      </div>}>
+      {items.length === 0 ? <p className="py-2 text-xs text-muted-foreground">{t("no_comments")}</p>
+        : visible.length === 0 ? <p className="py-2 text-xs text-muted-foreground">
+          {items.length === 1 ? t("only_hidden") : t("all_hidden", { count: items.length })}
+        </p> : <div className="space-y-3">
+          {list.map((item) => <ConversationCard key={item.key} item={item} run={run} pending={pending} />)}
+          {visible.length > shown && <button type="button" data-testid="pr-comments-older" className={cn(GHOST_XS, "w-full justify-center")}
+            onClick={() => setShown(shown + COMMENT_PAGE)}>{t("show_older", { count: visible.length - shown })}</button>}
+          {count > items.reduce((sum, item) => sum + item.notes.length, 0) &&
+            <button type="button" className={cn(GHOST_XS, "w-full justify-center")} onClick={() => void openWebLink(urlOf(pr))}>{t("more_on_github")}</button>}
+        </div>}
     </Section>
   </div>;
 }

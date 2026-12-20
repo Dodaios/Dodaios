@@ -114,46 +114,102 @@ export function viewerApproved(pr: Detail): boolean {
 export const isBot = (author: Note["author"]) =>
   !!author && (author.__typename === "Bot" || author.login.endsWith("[bot]"));
 
-export interface ConversationItem {
-  key: string;
-  kind: "comment" | "review" | "thread";
-  author: string;
-  bot: boolean;
+export interface ConversationNote {
+  author: Note["author"];
   body: string;
   createdAt: string;
   url: string;
+}
+
+/** One card of the conversation: a comment, a review, or a review thread with its replies. */
+export interface ConversationItem {
+  key: string;
+  kind: "comment" | "review" | "thread";
+  author: Note["author"];
+  bot: boolean;
+  createdAt: string;
+  url: string;
+  notes: ConversationNote[];
   state?: string;
   path?: string;
-  /** A resolved review thread or a dismissed review: the filter can hide it. */
+  /** A resolved review thread or a dismissed review: the filter hides it by default. */
   settled: boolean;
   outdated?: boolean;
+  thread?: { id: string; canReply: boolean; canResolve: boolean; canUnresolve: boolean; more: number };
 }
 
 export function conversation(pr: Detail): ConversationItem[] {
-  const item = (note: Note, kind: ConversationItem["kind"], extra: Partial<ConversationItem> = {}): ConversationItem => ({
-    key: `${kind}:${note.url || note.createdAt}`, kind, author: note.author?.login ?? "",
-    bot: isBot(note.author), body: note.body, createdAt: note.createdAt, url: note.url,
-    settled: false, ...extra,
+  const single = (note: Note, kind: "comment" | "review", extra: Partial<ConversationItem> = {}): ConversationItem => ({
+    key: `${kind}:${note.url || note.createdAt}`, kind, author: note.author, bot: isBot(note.author),
+    createdAt: note.createdAt, url: note.url, notes: note.body.trim() ? [note] : [], settled: false, ...extra,
   });
   return [
-    ...pr.comments.nodes.map((note) => item(note, "comment")),
-    // An empty "commented" review only carries line comments, which are listed with their file.
+    ...pr.comments.nodes.map((note) => single(note, "comment")),
+    // An empty "commented" review only carries line comments, which are listed with their thread.
     ...pr.reviews.nodes.filter((review) => review.body.trim() || review.state !== "COMMENTED")
-      .map((review) => item(review, "review", { state: review.state, settled: review.state === "DISMISSED" })),
-    ...pr.reviewThreads.nodes.flatMap((thread) => thread.comments.nodes.map((note) => item(note, "thread", {
-      path: `${thread.path}${thread.line ?? thread.originalLine ? `:${thread.line ?? thread.originalLine}` : ""}`,
-      settled: thread.isResolved, outdated: thread.isOutdated,
-    }))),
+      .map((review) => single(review, "review", { state: review.state, settled: review.state === "DISMISSED" })),
+    ...pr.reviewThreads.nodes.filter((thread) => thread.comments.nodes.length > 0).map((thread) => {
+      const first = thread.comments.nodes[0];
+      const line = thread.line ?? thread.originalLine;
+      return {
+        key: `thread:${thread.id ?? first.url}`, kind: "thread" as const, author: first.author, bot: isBot(first.author),
+        createdAt: first.createdAt, url: first.url, notes: thread.comments.nodes,
+        path: `${thread.path}${line ? `:${line}` : ""}`, settled: thread.isResolved, outdated: thread.isOutdated,
+        thread: thread.id ? {
+          id: thread.id, canReply: !!thread.viewerCanReply, canResolve: !!thread.viewerCanResolve,
+          canUnresolve: !!thread.viewerCanUnresolve, more: thread.comments.totalCount - thread.comments.nodes.length,
+        } : undefined,
+      };
+    }),
   ];
 }
 
 export interface CommentFilter {
+  /** Show comments from bots. */
   bots: boolean;
+  /** Show resolved threads and dismissed reviews. */
   settled: boolean;
 }
 
 export const showsItem = (item: ConversationItem, filter: CommentFilter) =>
   (filter.bots || !item.bot) && (filter.settled || !item.settled);
+
+export type ReviewOutcome = "approved" | "changes-requested" | "commented" | "dismissed";
+
+const OUTCOME: Record<string, ReviewOutcome> = {
+  APPROVED: "approved", CHANGES_REQUESTED: "changes-requested", COMMENTED: "commented", DISMISSED: "dismissed",
+};
+
+export interface ReviewerEntry {
+  login: string;
+  avatarUrl?: string;
+  outcome: ReviewOutcome | null;
+  /** The verdict was given on an older head. */
+  stale: boolean;
+}
+
+/** Everyone who reviewed, with their latest verdict, then everyone still asked to. */
+export function reviewers(pr: Detail): ReviewerEntry[] {
+  const latest = new Map<string, ReviewerEntry & { at: string }>();
+  const newestCommit = (pr.history?.nodes ?? []).map(({ commit }) => commit.committedDate ?? "").sort().at(-1) ?? "";
+  for (const review of pr.reviews.nodes) {
+    const login = review.author?.login;
+    const outcome = review.state ? OUTCOME[review.state] : undefined;
+    if (!login || !outcome || login === pr.author?.login) continue;
+    const known = latest.get(login);
+    // A comment does not replace a verdict.
+    if (known && (known.at > review.createdAt || (outcome === "commented" && known.outcome !== "commented"))) continue;
+    latest.set(login, { login, avatarUrl: review.author?.avatarUrl, outcome, at: review.createdAt,
+      stale: outcome === "approved" && !!newestCommit && review.createdAt < newestCommit });
+  }
+  const entries: ReviewerEntry[] = [...latest.values()].map(({ at: _at, ...entry }) => entry);
+  for (const request of pr.reviewRequests.nodes) {
+    const login = request.requestedReviewer?.login;
+    if (!login || latest.has(login)) continue;
+    entries.push({ login, avatarUrl: request.requestedReviewer?.avatarUrl, outcome: null, stale: false });
+  }
+  return entries;
+}
 
 export function ordered<T extends { createdAt: string }>(items: T[], order: "newest" | "oldest"): T[] {
   const sorted = [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -182,7 +238,7 @@ export function timeline(pr: Detail): TimelineEntry[] {
     })),
     ...conversation(pr).map((item) => ({
       key: item.key, at: item.createdAt, kind: item.kind === "review" ? "review" as const : "comment" as const,
-      actor: item.author, text: item.body, url: item.url, state: item.state, path: item.path,
+      actor: item.author?.login ?? "", text: item.notes[0]?.body ?? "", url: item.url, state: item.state, path: item.path,
     })),
   ];
   if (pr.state === "MERGED" && pr.mergedAt) {

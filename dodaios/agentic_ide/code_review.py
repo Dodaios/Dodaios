@@ -37,10 +37,10 @@ query($owner:String!, $name:String!, $number:Int!) {
   viewer { login }
   repository(owner:$owner, name:$name) {
     nameWithOwner viewerPermission squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
-    labels(first:100) { nodes { name } }
+    isPrivate labels(first:100) { nodes { name color description } }
     pullRequest(number:$number) {
       id number url title body state isDraft createdAt updatedAt mergedAt closedAt
-      author { login } mergedBy { login }
+      author { ...Who } mergedBy { login }
       headRefName baseRefName headRefOid baseRefOid additions deletions changedFiles
       headRef { id } headRepository { nameWithOwner } isMergeQueueEnabled isInMergeQueue
       mergeCommit { oid }
@@ -53,16 +53,17 @@ query($owner:String!, $name:String!, $number:Int!) {
       mergeQueueEntry { position }
       labels(first:50) { nodes { id name color } }
       reviewRequests(first:50) { nodes { requestedReviewer {
-        __typename ... on User { login } ... on Bot { login }
+        __typename ... on User { login avatarUrl(size:48) } ... on Bot { login avatarUrl(size:48) }
       }}}
-      comments(last:50) { totalCount nodes { author { login __typename } body createdAt url } }
+      comments(last:50) { totalCount nodes { author { ...Who } body createdAt url } }
       reviews(last:50) {
-        totalCount nodes { author { login __typename } state body createdAt url }
+        totalCount nodes { author { ...Who } state body createdAt url }
       }
       reviewThreads(first:50) { totalCount nodes {
-        path line originalLine diffSide isOutdated isResolved
+        id path line originalLine diffSide isOutdated isResolved
+        viewerCanReply viewerCanResolve viewerCanUnresolve
         comments(last:20) {
-          totalCount nodes { author { login __typename } body createdAt url }
+          totalCount nodes { author { ...Who } body createdAt url }
         }
       }}
       commits(last:1) { nodes { commit { statusCheckRollup {
@@ -74,6 +75,7 @@ query($owner:String!, $name:String!, $number:Int!) {
     }
   }
 }
+fragment Who on Actor { login avatarUrl(size:48) __typename }
 """
 
 _HEAD = """
@@ -207,6 +209,47 @@ def files(token: str, repo: str, number: int, head: str, base: str, page: int) -
     return {"rows": rows}
 
 
+#: Pull request artifacts larger than this are left on GitHub.
+_ARTIFACT_HTML_BYTES = 512 * 1024
+_ARTIFACT_MARKDOWN_CHARS = 65536
+
+
+def artifacts(token: str, repo: str, number: int, head: str, page: int) -> dict[str, Any]:
+    """What tools attached to this head of the pull request: notes and HTML reports."""
+    _variables(repo, number)
+    try:
+        data = _rest(
+            token, f"{repo}/pulls/{number}/artifacts?per_page=10&page={page}&commit_oid={head}"
+        )
+    except GitHubError as exc:
+        if exc.code != "repo_missing":
+            raise
+        # Repositories without artifacts answer 404 rather than an empty list.
+        return {"rows": [], "more": False}
+    if not isinstance(data, list):
+        raise GitHubError("Unexpected artifacts response.")
+    rows = []
+    for entry in data:
+        body = str(entry.get("body") or "")
+        kind = entry.get("type")
+        rows.append(
+            {
+                "number": entry.get("number"),
+                "name": entry.get("name") or "",
+                "type": kind,
+                "author": (entry.get("updated_by_actor") or {}).get("login"),
+                "updatedAt": entry.get("updated_at"),
+                "markdown": body
+                if kind == "generic" and len(body) <= _ARTIFACT_MARKDOWN_CHARS
+                else None,
+                "html": body
+                if kind == "embedded_html" and len(body.encode()) <= _ARTIFACT_HTML_BYTES
+                else None,
+            }
+        )
+    return {"rows": rows, "more": len(data) == 10}
+
+
 def _change_label(token: str, repo: str, pr_id: str, name: str, *, add: bool) -> None:
     owner, project = repo.split("/")
     lookup = """query($owner:String!, $project:String!, $name:String!) {
@@ -263,13 +306,38 @@ _MUTATIONS = {
     "NOTE": ("addComment", "AddCommentInput"),
     "DELETE_BRANCH": ("deleteRef", "DeleteRefInput"),
     "REVERT": ("revertPullRequest", "RevertPullRequestInput"),
+    "REPLY": ("addPullRequestReviewThreadReply", "AddPullRequestReviewThreadReplyInput"),
+    "RESOLVE": ("resolveReviewThread", "ResolveReviewThreadInput"),
+    "UNRESOLVE": ("unresolveReviewThread", "UnresolveReviewThreadInput"),
 }
+_ANY_STATE = ("OPEN", "CLOSED", "MERGED")
 #: The states a decision applies to; everything else needs an open pull request.
-_STATES = {"REOPEN": ("CLOSED",), "DELETE_BRANCH": ("MERGED", "CLOSED"), "REVERT": ("MERGED",)}
+_STATES = {
+    "REOPEN": ("CLOSED",),
+    "DELETE_BRANCH": ("MERGED", "CLOSED"),
+    "REVERT": ("MERGED",),
+    "NOTE": _ANY_STATE,
+    "REPLY": _ANY_STATE,
+    "RESOLVE": _ANY_STATE,
+    "UNRESOLVE": _ANY_STATE,
+}
 
 
-def _mutation_input(pr: dict[str, Any], action: str, head: str, text: str, method: str) -> Any:
+def _thread_input(action: str, text: str, thread: str) -> dict[str, str]:
+    """A review thread is answered or settled by its own id, not the pull request's."""
+    if not thread or (action == "REPLY" and not text.strip()):
+        raise GitHubError("A thread and an answer are required.", code="invalid")
+    if action == "REPLY":
+        return {"pullRequestReviewThreadId": thread, "body": text.strip()}
+    return {"threadId": thread}
+
+
+def _mutation_input(
+    pr: dict[str, Any], action: str, head: str, text: str, method: str, thread: str = ""
+) -> Any:
     pid = pr["id"]
+    if action in ("REPLY", "RESOLVE", "UNRESOLVE"):
+        return _thread_input(action, text, thread)
     if action == "ENABLE":
         return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
     if action == "MERGE":
@@ -309,6 +377,7 @@ def submit(
     text: str,
     method: str,
     comments: list[dict[str, Any]],
+    thread: str = "",
 ) -> dict[str, Any]:
     """One user-confirmed decision, bound to the revision visible in the review."""
     pr = _revision(token, repo, number, head, base)
@@ -324,7 +393,7 @@ def submit(
     if action in ("ADD_LABEL", "REMOVE_LABEL") and text.strip():
         _change_label(token, repo, pr["id"], text.strip(), add=action == "ADD_LABEL")
         return {}
-    params = _mutation_input(pr, action, head, text, method)
+    params = _mutation_input(pr, action, head, text, method, thread)
     queued = action == "MERGE" and pr.get("isMergeQueueEnabled")
     name, kind = _MUTATIONS["ENQUEUE" if queued else action]
     picked = "revertPullRequest { number }" if action == "REVERT" else "clientMutationId"

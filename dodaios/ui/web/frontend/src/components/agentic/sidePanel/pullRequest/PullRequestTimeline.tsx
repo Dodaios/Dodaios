@@ -3,8 +3,7 @@ import { cn } from "@/lib/utils";
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { urlOf, type Detail } from "@/views/codeReview/api";
 import { timeline, type TimelineEntry } from "./pullRequestModel";
-import { usePrText } from "./PullRequestActions";
-import { useAgo } from "./PullRequestSummary";
+import { useAgo, usePrText } from "./pullRequestParts";
 
 function look(entry: TimelineEntry) {
   if (entry.kind === "commit") return { icon: GitCommitHorizontal, tone: "text-muted-foreground" };
@@ -18,12 +17,12 @@ function look(entry: TimelineEntry) {
 }
 
 /** Commits, reviews, comments and the merge, in the order they happened. */
-export function PullRequestTimeline({ pr }: { pr: Detail }) {
+export function PullRequestTimeline({ pr, order }: { pr: Detail; order: "newest" | "oldest" }) {
   const t = usePrText();
   const ago = useAgo();
-  const entries = timeline(pr);
+  const entries = order === "newest" ? timeline(pr).reverse() : timeline(pr);
   const more = (pr.history?.totalCount ?? 0) > (pr.history?.nodes.length ?? 0);
-  return <ol data-testid="pr-timeline" className="relative px-4 py-3">
+  return <ol data-testid="pr-timeline" className="relative px-4 py-3 text-xs">
     {entries.map((entry) => {
       const { icon: Icon, tone } = look(entry);
       const summary = entry.kind === "commit" ? entry.text
@@ -36,12 +35,12 @@ export function PullRequestTimeline({ pr }: { pr: Detail }) {
           <Icon className="h-3.5 w-3.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-1.5 text-[12.5px]">
+          <div className="flex min-w-0 items-baseline gap-1.5 text-xs">
             {entry.actor && <strong className="shrink-0 font-medium">{entry.actor}</strong>}
             <span className={cn("min-w-0 truncate", entry.kind === "commit" ? "text-foreground" : "text-muted-foreground")}>{summary}</span>
             {entry.sha && <code className="shrink-0 font-mono text-[11px] text-muted-foreground">{entry.sha.slice(0, 7)}</code>}
             <button type="button" disabled={!entry.url} onClick={() => void openWebLink(entry.url)}
-              className="ml-auto shrink-0 text-[11.5px] text-muted-foreground hover:text-foreground hover:underline disabled:hover:no-underline">{ago(entry.at)}</button>
+              className="ml-auto shrink-0 text-[11px] text-muted-foreground hover:text-foreground hover:underline disabled:hover:no-underline">{ago(entry.at)}</button>
           </div>
           {(entry.kind === "comment" || entry.kind === "review") && entry.text.trim() &&
             <p className="mt-0.5 line-clamp-2 text-[12px] text-muted-foreground">{entry.text}</p>}
