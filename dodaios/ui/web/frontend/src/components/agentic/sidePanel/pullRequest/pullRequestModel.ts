@@ -1,4 +1,4 @@
-import { rollup, type Check, type Detail, type Note } from "@/views/codeReview/api";
+import { rollup, type Check, type Decision, type Detail, type Note } from "@/views/codeReview/api";
 
 /** What one CI check says, folded to the states a reader acts on. */
 export type CheckStatus = "success" | "failure" | "pending" | "action" | "skipped";
@@ -251,3 +251,50 @@ export function timeline(pr: Detail): TimelineEntry[] {
 
 /** `gh pr checkout` needs the repository when the terminal is not inside it. */
 export const checkoutCommand = (pr: Detail) => `gh pr checkout ${pr.number} --repo ${pr.repo}`;
+
+export const panelKey = (ref: { repo: string; number: number }) =>
+  ["code-review", "panel", `${ref.repo.toLowerCase()}#${ref.number}`] as const;
+
+/**
+ * The pull request as it stands right after GitHub accepted `decision`, so the
+ * tab shows the outcome at once while the fresh read runs behind it.
+ */
+export function settle(pr: Detail, decision: Decision, now = new Date().toISOString()): Detail {
+  const text = decision.text?.trim() ?? "";
+  const me = { login: pr.login };
+  const note = (state?: string) => ({ author: me, body: text, createdAt: now, url: "", ...(state ? { state } : {}) });
+  const threads = (change: (thread: Detail["reviewThreads"]["nodes"][number]) => Detail["reviewThreads"]["nodes"][number]) => ({
+    ...pr.reviewThreads, nodes: pr.reviewThreads.nodes.map((thread) => (thread.id === decision.thread ? change(thread) : thread)),
+  });
+  switch (decision.action) {
+    case "READY": return { ...pr, isDraft: false };
+    case "DRAFT": return { ...pr, isDraft: true };
+    case "ENABLE": return { ...pr, autoMergeRequest: { mergeMethod: decision.method ?? "MERGE" } };
+    case "DISABLE": return { ...pr, autoMergeRequest: null };
+    case "MERGE": return pr.isMergeQueueEnabled ? { ...pr, isInMergeQueue: true }
+      : { ...pr, state: "MERGED", mergedAt: now, mergedBy: me, autoMergeRequest: null };
+    case "DEQUEUE": return { ...pr, isInMergeQueue: false, mergeQueueEntry: null, autoMergeRequest: null };
+    case "CLOSE": return { ...pr, state: "CLOSED", closedAt: now };
+    case "REOPEN": return { ...pr, state: "OPEN", closedAt: null };
+    case "TITLE": return text ? { ...pr, title: text } : pr;
+    case "BODY": return { ...pr, body: decision.text ?? "" };
+    case "DELETE_BRANCH": return { ...pr, headRef: null };
+    case "ADD_LABEL": {
+      const color = pr.repository.labels?.nodes.find((label) => label.name === text)?.color ?? "";
+      return { ...pr, labels: { nodes: [...pr.labels.nodes.filter((label) => label.name !== text), { name: text, color }] } };
+    }
+    case "REMOVE_LABEL": return { ...pr, labels: { nodes: pr.labels.nodes.filter((label) => label.name !== text) } };
+    case "REVIEWER": return { ...pr, reviewRequests: { nodes: [...pr.reviewRequests.nodes, { requestedReviewer: { __typename: "User", login: text } }] } };
+    case "NOTE": return { ...pr, comments: { nodes: [...pr.comments.nodes, note()], totalCount: pr.comments.totalCount + 1 } };
+    case "APPROVE": case "REQUEST_CHANGES": case "COMMENT": {
+      const state = decision.action === "APPROVE" ? "APPROVED" : decision.action === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
+      return { ...pr, reviews: { nodes: [...pr.reviews.nodes, note(state)], totalCount: pr.reviews.totalCount + 1 } };
+    }
+    case "REPLY": return { ...pr, reviewThreads: threads((thread) => ({
+      ...thread, comments: { nodes: [...thread.comments.nodes, note()], totalCount: thread.comments.totalCount + 1 },
+    })) };
+    case "RESOLVE": return { ...pr, reviewThreads: threads((thread) => ({ ...thread, isResolved: true })) };
+    case "UNRESOLVE": return { ...pr, reviewThreads: threads((thread) => ({ ...thread, isResolved: false })) };
+    default: return pr;
+  }
+}

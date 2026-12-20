@@ -1,11 +1,11 @@
 import { useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { ArrowLeft, Check, CheckCircle2, CircleDashed, CircleX, GitMerge, GitPullRequest, Github, Link2, Pencil, Pin, PinOff, Plus, X } from "lucide-react";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
-import { openExternalUrl, safeHttpUrl } from "@/lib/openExternal";
+import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { useUiLanguage } from "@/i18n";
 import { Changes } from "./Changes";
+import { Markdown } from "./Markdown";
 import { DecisionDialog } from "./DecisionDialog";
 import { useLabels, type Work } from "./agentWork";
 import { CheckList, CommitList, Count, MainStatus, Tabs, type Section } from "./ReviewParts";
@@ -20,17 +20,6 @@ export function StatusIcon({ status }: { status?: string }) {
   return status ? <span title={status} aria-label={status} className={cn("inline-flex shrink-0", ok ? "cr-plus" : bad ? "cr-minus" : "text-muted-foreground")}>
     <Icon size={14} />
   </span> : null;
-}
-
-// Contributor content never mounts chat actions, live embeds or remote tracking images.
-export function Markdown({ text }: { text: string }) {
-  return <div className="cr-prose prose prose-sm prose-neutral max-w-none dark:prose-invert">
-    <ReactMarkdown skipHtml components={{
-      img: ({ alt }) => <span>{alt}</span>,
-      a: ({ href, children }) => safeHttpUrl(href) ?
-        <button className="cr-link" onClick={() => void openExternalUrl(href!)}>{children}</button> : <span>{children}</span>,
-    }}>{text}</ReactMarkdown>
-  </div>;
 }
 
 function Activity({ pr, jump }: { pr: Detail; jump: () => void }) {

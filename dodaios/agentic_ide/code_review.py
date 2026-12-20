@@ -123,7 +123,9 @@ def inbox(token: str, scope: str, after: str = "", search: str = "") -> dict[str
     }
 
 
-def detail(token: str, repo: str, number: int) -> dict[str, Any]:
+def detail(token: str, repo: str, number: int, *, local: bool = True) -> dict[str, Any]:
+    """The pull request as GitHub has it. ``local`` adds whether its head is on the
+    local and GitHub main: git in the connected folder and one more GitHub call."""
     result = github_link.graphql(token, _DETAIL, _variables(repo, number))
     data = result.get("data") or {}
     repository = data.get("repository") or {}
@@ -133,9 +135,16 @@ def detail(token: str, repo: str, number: int) -> dict[str, Any]:
     merge = (pr.get("mergeCommit") or {}).get("oid", "") if pr["state"] == "MERGED" else ""
     head = pr["headRefOid"]
     target = repository["nameWithOwner"]
+    facts = (
+        {
+            "localMain": review_work.pr_local_main(target, head, merge),
+            "githubMain": github_main(token, target, merge or head),
+        }
+        if local
+        else {}
+    )
     return {
-        "localMain": review_work.pr_local_main(target, head, merge),
-        "githubMain": github_main(token, target, merge or head),
+        **facts,
         **pr,
         "repo": repository["nameWithOwner"],
         "repository": repository,

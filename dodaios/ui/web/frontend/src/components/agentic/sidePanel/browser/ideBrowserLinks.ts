@@ -8,6 +8,7 @@ import { openExternalUrl } from "@/lib/openExternal";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { pullRequestOfUrl, usePullRequestPanelStore, type PullRequestRef } from "@/store/idePullRequest";
+import { prefetchDetail } from "@/views/codeReview/api";
 
 export interface IdeBrowserLink {
   id: number;
@@ -96,6 +97,7 @@ export function showInIdeBrowser(url: string): boolean {
 
 /** Show a GitHub pull request in the side panel's own Pull request tab. */
 export function showPullRequest(ref: PullRequestRef): boolean {
+  prefetchDetail(ref);
   usePullRequestPanelStore.getState().show(ref);
   if (!IDE_SECTIONS.includes(useEventStore.getState().activeSection)) showCodingThreads();
   useIdeSidePanelStore.getState().openTab("pull-request");

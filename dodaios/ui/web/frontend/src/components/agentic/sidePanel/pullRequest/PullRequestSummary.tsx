@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowDownUp, Bot, Check, ListFilter, Pencil, Plus, Tag, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
-import { Markdown } from "@/views/codeReview/PullRequest";
+import { Markdown } from "@/views/codeReview/Markdown";
 import { urlOf, type Detail } from "@/views/codeReview/api";
 import {
   canWrite, conversation, ordered, reviewers, showsItem,

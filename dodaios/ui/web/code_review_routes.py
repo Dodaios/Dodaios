@@ -179,9 +179,11 @@ def inbox(
 
 
 @router.get("/detail")
-def detail(request: Request, token: Token, repo: Repo, number: Number) -> dict:
-    result = code_review.detail(token, repo, number)
-    _attribute(request, [result], investigate=True)
+def detail(request: Request, token: Token, repo: Repo, number: Number, lean: bool = False) -> dict:
+    """``lean`` (the IDE's Pull request tab, read every 30 s) skips the local git
+    checks, the main comparison and the search of thread history."""
+    result = code_review.detail(token, repo, number, local=not lean)
+    _attribute(request, [result], investigate=not lean)
     return result
 
 

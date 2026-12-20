@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat.session_reader import cleared_seq
@@ -47,10 +48,14 @@ def review_threads(
     found: list[dict[str, Any]] = []
     if not pulls:
         return found
+    numbers = sorted({number for _, number in pulls})
     with store._lock:
+        # Only the asked numbers: the full table under the store lock stalls every chat.
         rows = store._conn.execute(
             "SELECT p.repo, p.number, s.session_id, s.title FROM agent_chat_thread_prs p "
-            "JOIN agent_chat_sessions s USING(session_id) WHERE s.surface='agent'"
+            "JOIN agent_chat_sessions s USING(session_id) WHERE s.surface='agent' "
+            "AND p.number IN (SELECT value FROM json_each(?))",
+            (json.dumps(numbers),),
         ).fetchall()
     for row in rows:
         key = (row["repo"].casefold(), row["number"])

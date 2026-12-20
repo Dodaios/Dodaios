@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type FormEvent, type UIEvent } from "react";
+import { lazy, Suspense, useContext, useRef, useState, type FormEvent, type UIEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDownUp, ArrowLeft, Check, Copy, ExternalLink, FileDiff, GitCommitHorizontal, GitPullRequest, LoaderCircle, Lock,
@@ -10,13 +10,11 @@ import { pullRequestOfUrl, usePullRequestPanelStore, type PullRequestRef } from 
 import { openWebLink } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { PULL_REQUEST_TONE } from "@/components/agentic/pullRequestTone";
 import { useT } from "@/i18n";
-import { Changes } from "@/views/codeReview/Changes";
-import { ReviewChat } from "@/views/codeReview/ReviewChat";
-import { errorKey, getDetail, keyOf, urlOf, type Detail, type LineNote } from "@/views/codeReview/api";
+import { errorKey, getDetail, keyOf, takePrefetched, urlOf, type Detail, type LineNote } from "@/views/codeReview/api";
 import "@/views/codeReview/review.css";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import {
-  checksOf, checksState, checksSummary, groupChecks, mergeMethods, pickMergeMethod, primaryControl,
+  checksOf, checksState, checksSummary, groupChecks, mergeMethods, panelKey, pickMergeMethod, primaryControl,
   type MergeMethod, type PullRequestCheck,
 } from "./pullRequestModel";
 import {
@@ -28,8 +26,15 @@ import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummary } from "./PullRequestSummary";
 import { PullRequestTimeline } from "./PullRequestTimeline";
 
+// The diff and the agent chat are heavy and only some readers open them: they load on first use.
+const Changes = lazy(async () => ({ default: (await import("@/views/codeReview/Changes")).Changes }));
+const ReviewChat = lazy(async () => ({ default: (await import("@/views/codeReview/ReviewChat")).ReviewChat }));
+
 /** How often an open pull request is read again while the tab is on screen. */
 export const POLL_MS = 30_000;
+/** A pull request read before shows at once when its tab comes back. */
+const KEEP_MS = 30 * 60_000;
+
 const METHOD_KEY = "dodaios.agenticIde.pullRequest.mergeMethod.";
 /** Scrolled this far past the title, the header folds to one line. */
 const CONDENSE_PX = 96;
@@ -131,6 +136,13 @@ function ChecksStatus({ checks }: { checks: PullRequestCheck[] }) {
         </button>)}
       </div>)}
     </div>}
+  </div>;
+}
+
+function Loading() {
+  const t = usePrText();
+  return <div role="status" aria-busy="true" className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+    <LoaderCircle className="h-3.5 w-3.5 animate-spin" />{t("loading")}
   </div>;
 }
 
@@ -258,12 +270,12 @@ function PullRequestDetail({ pr, refresh, refreshing, onBack }: { pr: Detail; re
       {pr.partial && <p className="px-4 pt-2 text-xs text-muted-foreground">{t("partial")}</p>}
       {view === "summary" && <PullRequestSummary pr={pr} checks={checks} run={run} pending={pending} />}
       {view === "timeline" && <PullRequestTimeline pr={pr} order={order} />}
-      {view === "code" && <Changes pr={pr} notes={notes} update={updateNotes} refresh={refresh} />}
+      {view === "code" && <Suspense fallback={<Loading />}><Changes pr={pr} notes={notes} update={updateNotes} refresh={refresh} /></Suspense>}
       {view === "artifacts" && <PullRequestArtifacts pr={pr} />}
     </div>
     {asking && <div data-testid="pr-ask" className="absolute inset-x-0 bottom-14 z-20 px-2">
       <div className="flex justify-end"><button type="button" aria-label={t("close_ask")} className={ICON_XS} onClick={() => setAsking(false)}><X className="h-3.5 w-3.5" /></button></div>
-      <ReviewChat pr={pr} />
+      <Suspense fallback={<Loading />}><ReviewChat pr={pr} /></Suspense>
     </div>}
     <PullRequestComposer pr={pr} notes={notes} clearNotes={() => updateNotes([])} run={run} pending={pending} openRequest={finishReview} />
   </div>;
@@ -289,9 +301,9 @@ function Failure({ target, error, retry, onBack }: { target: PullRequestRef; err
 function PullRequestView({ target, onBack }: { target: PullRequestRef; onBack: () => void }) {
   const onScreen = useContext(SidePanelOnScreen);
   const detail = useQuery({
-    queryKey: ["code-review", "panel", keyOf(target)],
-    queryFn: () => getDetail(target),
-    retry: false, staleTime: 10_000, refetchOnWindowFocus: false,
+    queryKey: panelKey(target),
+    queryFn: () => takePrefetched(target) ?? getDetail(target, true),
+    retry: false, staleTime: 10_000, gcTime: KEEP_MS, refetchOnWindowFocus: false,
     refetchInterval: (query) => (onScreen && query.state.data?.state === "OPEN" ? POLL_MS : false),
   });
   const refresh = () => void detail.refetch();
