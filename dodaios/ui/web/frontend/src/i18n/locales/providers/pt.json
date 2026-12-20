@@ -65,6 +65,7 @@
     "key_saved_toast": "Chave {0} guardada para todas as funcionalidades.",
     "key_removed_toast": "Chave {0} removida.",
     "key_format_warning": "Isto parece uma {0}, não uma chave {1}.",
+    "gateway_model": "Modelo padrão do fornecedor. Ao escolher um modelo, a seleção é guardada e é realizado um teste que pode ter custos.",
     "key_test_label": "Verificar a chave",
     "key_test_hint": "Envia um pedido curto com esta chave.",
     "separate_agents": "Os agentes usam a sua própria chave",

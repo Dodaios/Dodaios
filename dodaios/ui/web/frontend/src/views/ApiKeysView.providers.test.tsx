@@ -118,6 +118,15 @@ beforeEach(() => {
     "/api/providers/families": () => routeOverrides.families ?? { families: FAMILIES },
     "/api/providers/section-health": { sections: {}, checked_at: 0, cached: false },
     "/api/providers/ollama/local-models/inventory": () => routeOverrides.inventory ?? { models: [] },
+    "/api/providers/openrouter/models": {
+      source: "live", current_model: "vendor/legacy:free",
+      models: [{ id: "vendor/legacy:free", label: "Legacy" }, { id: "hidden", label: "Hidden" }, { id: "custom:free", label: "Current" }],
+    },
+    "/api/providers/openrouter/test": {
+      provider: "openrouter", model: "vendor/legacy:free", status: "model_unavailable",
+      detail: "HTTP 400 · Nvidia · DEPRECATED function cannot be invoked.", integration_ok: true,
+    },
+    "/api/providers/openrouter/model": { ok: true, provider: "openrouter", model: "custom:free" },
     "/api/providers/ollama/test": { provider: "ollama", status: "ok", latency_ms: 25, integration_ok: true },
     "/api/providers/ollama/ollama-runtime": { status: { installed: true, running: false }, install: { running: false } },
     "/api/jarvis-agent/model": { ok: true },
@@ -293,6 +302,35 @@ describe("ApiKeysView — Live calls", () => {
     expect(screen.queryByTestId("voice-read-aloud")).toBeNull();
     fireEvent.click(screen.getByTestId("live-model-picker"));
     expect(screen.queryByRole("option", { name: "OpenAI TTS" })).toBeNull();
+  });
+
+  it("shows the gateway model and failure, then lets the user pin a visible model", async () => {
+    const id = "openrouter";
+    prefs.hidden_models = { [id]: ["hidden"] };
+    routeOverrides.providers = { providers: [{
+      ...PROVIDERS[2], id, label: "OpenRouter", gateway_model_picker: true,
+      secret_keys: ["openrouter_api_key"], secrets_set: { openrouter_api_key: true },
+    }] };
+    routeOverrides.families = { families: [{
+      ...FAMILIES[1], id, logo_id: id, label: "OpenRouter", key_slot: "openrouter_api_key",
+      provider_ids: [id], agent_ids: [id], separate_keys: [],
+    }] };
+    routeOverrides.agents = { ...AGENTS, mapping: [{ ...AGENTS.mapping[2], jarvis: id, label: "OpenRouter" }] };
+    requestApiKeysTab("agents", null, id);
+    renderPage();
+    const panel = within(await screen.findByTestId("agent-provider-detail-openrouter"));
+    await panel.findByText("Legacy");
+    expect(calls.filter((c) => c.url.endsWith("/test") || c.url.endsWith("/model"))).toEqual([]);
+    fireEvent.click(panel.getByRole("button", { name: "Test" }));
+    const result = await panel.findByTestId("provider-test-result-openrouter");
+    expect(result.textContent).toContain("vendor/legacy:free");
+    expect(result.textContent).toContain("HTTP 400 · Nvidia");
+    fireEvent.click(panel.getByRole("button", { name: "Model" }));
+    expect(panel.queryByText("Hidden")).toBeNull();
+    fireEvent.click(panel.getByText("Current"));
+    await waitFor(() => expect(panel.queryByTestId("provider-test-result-openrouter")).toBeNull());
+    expect(calls.find((c) => c.method === "PUT" && c.url.endsWith("/openrouter/model"))?.body)
+      .toEqual({ model: "custom:free", persist: true });
   });
 
   it("opens on Agents the first time", async () => {

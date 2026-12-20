@@ -124,6 +124,7 @@ export interface ProviderDescriptor {
   /** The model the recommendation points at (e.g. "gemini-3.5-flash"), shown as
    *  an "empfohlen" marker in the model picker. null = provider-level only. */
   recommended_model?: string | null;
+  gateway_model_picker?: boolean;
   /** Inverse of `recommended`: a short caution that renders a "Not recommended"
    *  badge with this text as its tooltip (e.g. NVIDIA NIM's slow free tier).
    *  Presentation hint only. null/absent = no caution. */
@@ -1457,6 +1458,7 @@ export type ProviderTestStatus =
 
 export interface ProviderTestResult {
   provider: string;
+  model?: string;
   status: ProviderTestStatus;
   detail: string;
   latency_ms: number;
