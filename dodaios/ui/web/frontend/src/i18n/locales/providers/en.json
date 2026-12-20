@@ -65,6 +65,7 @@
     "key_saved_toast": "{0} key saved for every feature.",
     "key_removed_toast": "{0} key removed.",
     "key_format_warning": "This looks like a {0}, not a {1} key.",
+    "gateway_model": "Provider default. Choosing a model saves it and runs a test that may incur charges.",
     "key_test_label": "Check the key",
     "key_test_hint": "Sends one short request with this key.",
     "separate_agents": "Agents use their own key",

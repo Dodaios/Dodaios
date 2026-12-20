@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
 
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
+
 log = logging.getLogger(__name__)
 
 # ── Status vocabulary — SINGLE SOURCE OF TRUTH ────────────────────────────────
@@ -171,6 +173,21 @@ def _has_billing(msg: str) -> bool:
     return any(m in msg for m in _BILLING_MARKERS)
 
 
+def _gateway_error(code: int | None, msg: str) -> str:
+    """Only specific upstream responses mean the selected deployment is unavailable."""
+    if code == 410 and "model" in msg and "end of life" in msg:
+        return "HTTP 410 · The model has reached its end of life. Choose another model."
+    if code == 400 and "nvidia" in msg and "deprecated function cannot be invoked" in msg:
+        return "HTTP 400 · Nvidia · DEPRECATED function cannot be invoked. Choose another model."
+    return ""
+
+
+def _model_error(code: int | None, msg: str) -> str | None:
+    if code == 404:
+        return MODEL_UNAVAILABLE if "model" in msg else ERROR
+    return MODEL_UNAVAILABLE if _gateway_error(code, msg) else None
+
+
 def classify_provider_error(message: str | None) -> str:
     """Map a raw provider error *message* to a :data:`PROVIDER_TEST_STATUSES` value.
 
@@ -199,8 +216,8 @@ def classify_provider_error(message: str | None) -> str:
         return NO_CREDITS if _has_billing(msg) else BAD_KEY
     if code == 429:
         return NO_CREDITS if _has_billing(msg) else RATE_LIMITED
-    if code == 404:
-        return MODEL_UNAVAILABLE if "model" in msg else ERROR
+    if model_error := _model_error(code, msg):
+        return model_error
     if code is not None and 500 <= code <= 599:
         # Provider-side outage — not the user's key.
         return UNREACHABLE
@@ -263,6 +280,9 @@ def explain_provider_error(message: str | None) -> str:
     """
     if not message:
         return ""
+    code = _HTTP_CODE_RE.search(message)
+    if code and (detail := _gateway_error(int(code.group(1)), message.lower())):
+        return detail
     if not any(m in message.lower() for m in _GOOGLE_FREE_TIER_DAY_MARKERS):
         return ""
 
@@ -302,6 +322,8 @@ class ProviderTestResult:
     status: str
     detail: str = ""
     latency_ms: float = 0.0
+    model: str = ""
+    skipped: bool = False
 
 
 def _is_credential_present(spec: Any) -> bool:
@@ -310,7 +332,7 @@ def _is_credential_present(spec: Any) -> bool:
     return is_credential_present(spec)
 
 
-def _resolve_brain_model(cfg: Any, provider: str) -> str:
+def resolve_brain_model(cfg: Any, provider: str) -> str:
     """The model the runtime would actually run for a brain provider.
 
     Mirrors the manager's resolution order (explicit config override, then the
@@ -593,6 +615,29 @@ async def _test_subscription_auth(
     return None
 
 
+async def _test_brain(
+    provider: str, cfg: Any, model: str | None,
+    probe: Callable[[str, str], Awaitable[Any]], catalog: Any,
+) -> ProviderTestResult:
+    if not model and provider in GATEWAY_DEFAULTS:
+        from dodaios.brain.gateway_models import gateway_model
+
+        model = await gateway_model(cfg, provider, catalog=catalog)
+        if not model:
+            return ProviderTestResult(
+                provider, MODEL_UNAVAILABLE,
+                "Choose a model before testing. No enabled, verified free model is available.",
+                skipped=True,
+            )
+    model = model or resolve_brain_model(cfg, provider)
+    hr = await probe(provider, model)
+    error = getattr(hr, "error", None)
+    return ProviderTestResult(
+        provider, OK if hr.ok else classify_provider_error(error),
+        error or "", getattr(hr, "duration_ms", 0.0), model,
+    )
+
+
 async def run_provider_test(
     spec: Any,
     cfg: Any,
@@ -606,6 +651,7 @@ async def run_provider_test(
     antigravity_status: Callable[[], Any] | None = None,
     timeout_s: float = 60.0,
     model: str | None = None,
+    catalog: Any = None,
 ) -> ProviderTestResult:
     """Run a REAL minimal call against ``spec``'s provider and classify it.
 
@@ -699,14 +745,7 @@ async def run_provider_test(
             )
 
     if spec.tier == "brain":
-        probe_model = model or _resolve_brain_model(cfg, provider)
-        hr = await brain_probe(provider, probe_model)
-        if getattr(hr, "ok", False):
-            return ProviderTestResult(provider, OK, "", getattr(hr, "duration_ms", 0.0))
-        err = getattr(hr, "error", None)
-        return ProviderTestResult(
-            provider, classify_provider_error(err), err or "", getattr(hr, "duration_ms", 0.0),
-        )
+        return await _test_brain(provider, cfg, model, brain_probe, catalog)
 
     if spec.tier == "tts":
         builder = make_tts or _default_make_tts

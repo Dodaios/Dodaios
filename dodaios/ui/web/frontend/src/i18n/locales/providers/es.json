@@ -65,6 +65,7 @@
     "key_saved_toast": "Clave de {0} guardada para todas las funciones.",
     "key_removed_toast": "Clave de {0} eliminada.",
     "key_format_warning": "Parece una {0}, no una clave de {1}.",
+    "gateway_model": "Modelo predeterminado del proveedor. Al elegir un modelo se guarda y se ejecuta una prueba que puede generar cargos.",
     "key_test_label": "Comprobar la clave",
     "key_test_hint": "Envía una petición corta con esta clave.",
     "separate_agents": "Los agentes usan su propia clave",

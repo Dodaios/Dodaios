@@ -34,10 +34,12 @@ from dodaios.brain import background_policy
 from dodaios.brain import provider_health_ledger as _health_ledger
 from dodaios.brain import provider_test as _provider_test
 from dodaios.brain import section_health as _section_health
+from dodaios.brain.gateway_models import gateway_model
 from dodaios.brain.model_catalog import ModelInfo, catalog_spec, classify_model
 from dodaios.codex_auth import CodexAuthService
 from dodaios.core import config as cfg_mod
 from dodaios.core.events import SecretConfigured
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
 from dodaios.core.swr_cache import SwrCache
 
 # The canonical slug is re-exported even though this module no longer uses it
@@ -154,6 +156,7 @@ assert set(get_args(ProviderTestStatusLiteral)) == set(_provider_test.PROVIDER_T
 
 class ProviderTestResponse(BaseModel):
     provider: str
+    model: str = ""
     status: ProviderTestStatusLiteral
     detail: str = ""
     latency_ms: float = 0.0
@@ -702,6 +705,7 @@ def _spec_to_payload(
         # Local/self-hosted cards: editable server URL
         # (PUT /providers/{id}/base-url); None base_url = vendor default.
         "supports_base_url": spec.supports_base_url,
+        "gateway_model_picker": spec.id in GATEWAY_DEFAULTS,
         "default_base_url": spec.default_base_url,
         "base_url": _stored_base_url(spec, cfg=cfg),
         # Whether this card's server can be TOLD to fetch a model
@@ -1369,7 +1373,9 @@ def _tier_test_ceiling_s(spec: ProviderSpec) -> float:
     return _tier_test_budget_s(spec) + 15.0
 
 
-async def _run_tier_test(spec: ProviderSpec, cfg: Any, *, model: str | None = None) -> Any:
+async def _run_tier_test(
+    spec: ProviderSpec, cfg: Any, *, model: str | None = None, catalog: Any = None
+) -> Any:
     """Dispatch a card to the probe that can actually judge it.
 
     Every tier but one is judged by ``run_provider_test``. A dictation card is
@@ -1389,19 +1395,12 @@ async def _run_tier_test(spec: ProviderSpec, cfg: Any, *, model: str | None = No
 
         return await probe_polish_family(family, cfg, model=model or "")
     return await _provider_test.run_provider_test(
-        spec, cfg, model=model, timeout_s=_tier_test_budget_s(spec)
+        spec, cfg, model=model, timeout_s=_tier_test_budget_s(spec), catalog=catalog
     )
 
 
 def _human_detail(result: Any) -> str:
-    """The card text for a provider-test *result*.
-
-    One seam for every surface that shows a failure to the user (the per-card
-    Test button, the section-health banner, the model-picker probe), so a shape
-    that has been put into words is worded the same everywhere. An unrecognised
-    error keeps its raw text — losing it would trade a confusing message for an
-    unactionable one.
-    """
+    """Use the same explanation for Test, section health and the picker."""
     raw = getattr(result, "detail", "") or ""
     return _provider_test.explain_provider_error(raw) or raw
 
@@ -1431,7 +1430,8 @@ async def test_provider_connection(provider_id: str, request: Request) -> Provid
     # honest "unreachable" instead of a hung HTTP request.
     ceiling = _tier_test_ceiling_s(spec)
     try:
-        result = await asyncio.wait_for(_run_tier_test(spec, cfg), timeout=ceiling)
+        catalog = getattr(request.app.state, "model_catalog", None)
+        result = await asyncio.wait_for(_run_tier_test(spec, cfg, catalog=catalog), timeout=ceiling)
     except TimeoutError:
         result = _provider_test.ProviderTestResult(
             provider=spec.id,
@@ -1441,16 +1441,20 @@ async def test_provider_connection(provider_id: str, request: Request) -> Provid
         )
     # The status dots read the passive health record, never a probe of their
     # own; this user-clicked verdict is the freshest evidence there is.
-    _record_test_verdict(spec, result.status)
+    model = getattr(result, "model", "")
+    skipped = getattr(result, "skipped", False)
+    if not skipped:
+        _record_test_verdict(spec, result.status, model=model or None)
     # This exact result is newer than any cached rollup. Drop it so the UI
     # refresh reads the verdict just recorded.
     _invalidate_section_health_state(request)
     return ProviderTestResponse(
         provider=result.provider,
+        model=model,
         status=result.status,
         detail=_human_detail(result),
         latency_ms=round(result.latency_ms, 1),
-        integration_ok=result.status in _provider_test.INTEGRATION_OK_STATUSES,
+        integration_ok=not skipped and result.status in _provider_test.INTEGRATION_OK_STATUSES,
     )
 
 
@@ -2345,14 +2349,7 @@ def _get_model_catalog(request: Request):
 def _current_brain_model(cfg: Any, provider: str) -> str:
     """The model currently in effect for ``provider`` (override or frontier
     default), so the picker can highlight the active selection."""
-    from dodaios.brain.manager import get_tier_default_model
-
-    pc = None
-    providers = getattr(getattr(cfg, "brain", None), "providers", None)
-    if isinstance(providers, dict):
-        pc = providers.get(provider)
-    model = getattr(pc, "model", None) if pc is not None else None
-    return model or get_tier_default_model("router", provider) or ""
+    return _provider_test.resolve_brain_model(cfg, provider)
 
 
 def _provider_cu_model(cfg: Any, provider: str) -> str:
@@ -2585,7 +2582,10 @@ async def list_brain_models(
     # before it is installed. Filtered here rather than in the catalog so the
     # catalog stays the complete list a download route can work from.
     models = _derived_alias_free(provider_id, _installed_local_models(provider_id, result.models))
-    current = _current_selection(cfg, provider_id, cat)
+    if provider_id in GATEWAY_DEFAULTS:
+        current = await gateway_model(cfg, provider_id, catalog=catalog, result=result)
+    else:
+        current = _current_selection(cfg, provider_id, cat)
     # Safety net: for a curated TTS/STT list, never echo a value that isn't in the
     # list (e.g. a stale global value belonging to a different provider) — show the
     # placeholder instead. Brain keeps its value (custom model ids are allowed).
@@ -2639,18 +2639,23 @@ async def _apply_brain_model(
     )
     probe_payload: BrainModelProbe | None = None
     if probe:
-        probe_model = model or _current_brain_model(cfg, provider_id)
-        result = await _probe_brain_model(provider_id, probe_model)
         picked_spec = get_spec(provider_id)
-        if picked_spec is not None:
-            # The user just picked this model: the probe is their action and
-            # its verdict feeds the same record the status dots read.
+        if provider_id in GATEWAY_DEFAULTS and picked_spec is not None:
+            result = await _run_tier_test(
+                picked_spec, cfg, model=model, catalog=_get_model_catalog(request)
+            )
+            probe_model = result.model
+        else:
+            probe_model = model or _current_brain_model(cfg, provider_id)
+            result = await _probe_brain_model(provider_id, probe_model)
+        skipped = getattr(result, "skipped", False)
+        if picked_spec is not None and not skipped:
             _record_test_verdict(picked_spec, result.status, model=probe_model)
         probe_payload = BrainModelProbe(
             status=result.status,
             detail=_human_detail(result),
             latency_ms=round(result.latency_ms, 1),
-            integration_ok=result.status in _provider_test.INTEGRATION_OK_STATUSES,
+            integration_ok=not skipped and result.status in _provider_test.INTEGRATION_OK_STATUSES,
         )
 
     await _emit(
