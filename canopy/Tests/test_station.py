@@ -560,6 +560,27 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.station.game.software_profile)
         await primary.close()
 
+    async def test_new_renderer_can_receive_the_first_desk_frame_after_camera_use(self):
+        await self.install()
+        viewer = await self.viewer()
+        try:
+            initial = {
+                "type": "stats", "ready": True, "map": 0, "selected": -1,
+                "view": "home", "cameraSerial": 0,
+            }
+            for action in ("quality?mode=1440", "restart"):
+                self.station.on_stats(initial)
+                self.station.request_camera({"type": "view", "value": "atrium"})
+                self.station.on_stats({**initial, "view": "atrium", "cameraSerial": 1})
+                self.assertEqual(self.station.stats["view"], "atrium")
+                await self.manage(action)
+                self.station.on_stats({**initial, "ready": False})
+                self.assertIsNone(self.station.camera_pending)
+                self.assertIs(self.station.stats.get("ready"), False)
+                self.assertFalse(self.station.selected_uid)
+        finally:
+            await viewer.close()
+
     async def test_cold_install_quality_restart_stop_and_uninstall(self):
         self.assertFalse(self.station.game.alive)
         self.assertFalse((self.base / "Runtime").exists())

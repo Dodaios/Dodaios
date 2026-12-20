@@ -159,7 +159,7 @@ def qualify(build: Path, output: Path, channel: str | None) -> None:
                     try:
                         with socket.create_connection(("127.0.0.1", port), timeout=1):
                             break
-                    except ConnectionRefusedError:
+                    except (ConnectionRefusedError, TimeoutError):
                         if time.monotonic() >= deadline:
                             raise
                         time.sleep(0.25)
@@ -192,8 +192,12 @@ def qualify(build: Path, output: Path, channel: str | None) -> None:
                     http.dispose()
                     if (base / "Logs").is_dir():
                         shutil.copytree(base / "Logs", output / "Logs")
-        log = (output / "Logs/Theatre.log").read_text(encoding="utf-8", errors="replace")
-        require("workstation paint confirmed" in log, "Missing desktop monitor paint")
+        # Unreal rotates Theatre.log on every resolution change.
+        logs = list((output / "Logs").glob("Theatre*.log"))
+        require(len(logs) == len(DIMENSIONS), "Missing renderer launch log")
+        for path in logs:
+            log = path.read_text(encoding="utf-8", errors="replace")
+            require("workstation paint confirmed" in log, "Missing desktop monitor paint")
         result = {"platform": target, "package": info["package_sha256"], "frames": frames}
         (output / "render.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 

@@ -192,7 +192,8 @@ def test_start_rejects_linked_station_even_if_bytes_match(
 
 
 @pytest.mark.parametrize(
-    "release", ["_ARRIVAL_SHA256", "_SHADERS_SHA256", "_ESTUARY_SHA256", "_STUDIO_SHA256"]
+    "release",
+    ["_ARRIVAL_SHA256", "_SHADERS_SHA256", "_ESTUARY_SHA256", "_STUDIO_SHA256", "_QUALITY_SHA256"],
 )
 def test_earlier_station_keeps_its_own_game_inventory(
     installed: list[tuple], source: Path, monkeypatch: pytest.MonkeyPatch, release: str,
@@ -284,6 +285,20 @@ def test_offline_package_is_available_before_installation(source: Path) -> None:
     assert result.status_code == 200 and not source.parent.exists()
     assert Path(result.json()["saved_path"]).read_bytes() == _BYTES
     assert cached.read_bytes() == _BYTES
+
+
+def test_quality_update_is_bound_to_its_own_installer_bytes(
+    source: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update = b"Second test installer"
+    pin = (len(update), hashlib.sha256(update).hexdigest())
+    monkeypatch.setattr(canopy_download, "_QUALITY_SETUP", pin)
+    source.write_bytes(b"X" * len(update))
+    assert _client().post(_PATH).status_code == 409
+    source.write_bytes(update)
+    result = _client().post(_PATH)
+    assert result.status_code == 200
+    assert Path(result.json()["saved_path"]).read_bytes() == update
 
 
 def test_damaged_offline_package_is_never_published(source: Path) -> None:
