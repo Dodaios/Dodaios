@@ -37,6 +37,7 @@ public:
         double Yaw = 0., Height = 0., SpeedZ = 0., Distance = 0., Remaining = 0.;
     } Pilot;
     V Spawn = V::ZeroVector;
+    FBox ShuttleBounds = FBox(ForceInit);
     Shot Now;
     Shot End;
     FString Scene = TEXT("home");

@@ -64,7 +64,8 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     Rail = Route();
     Exhibited.Reset();
     Ready = false;
-    Arrived = Seconds;
+    Arrived = LastShuttleTime = Seconds;
+    ShuttleDelay = 0.;
     Build(Space, Camera, Id);
     if (Ready && !Current.IsEmpty())
     {
@@ -145,6 +146,8 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     Guide = MakeUnique<Neighbors>(Draw, Desks->Neighbors);
     Camera.Site(Id, Desks);
     Camera.Spawn = Shell->Marks.FindChecked(TEXT("WalkA_00")).Location.GetLocation();
+    if (Id != 2)
+        Camera.Spawn.Y += 300.; // Clear the stair landing behind the guide.
     Camera.Landscape = Beyond;
     Camera.Studio = Studio;
     Camera.Obstacle(Studio);
@@ -323,13 +326,22 @@ void Setting::Step(double Seconds, Film& Camera)
     }
     if (Tug.Parent && Van)
     {
-        double Shuttle = FMath::Fmod(Seconds + 11., 61.) / 30.5;
+        double Shuttle = FMath::Fmod(Seconds - ShuttleDelay + 11., 61.) / 30.5;
         double X = FMath::SmoothStep(.11, 1., Shuttle > 1. ? 2. - Shuttle : Shuttle);
         auto* A = Van->Marks.Find(TEXT("Van_000"));
         auto* B = Van->Marks.Find(TEXT("Van_128"));
         if (A && B)
         {
             auto Location = FMath::Lerp(A->Location.GetLocation(), B->Location.GetLocation(), X);
+            // Reserve the chassis footprint plus the guide's shoulder clearance.
+            const V Margin(222., 110., 175.);
+            const FBox Next(Location - Margin, Location + Margin);
+            if (Camera.Scene == TEXT("player") && Camera.ShuttleBounds.IsValid && Next.IsInside(Camera.Pilot.Feet))
+                ShuttleDelay += Seconds - LastShuttleTime;
+            else
+                Camera.ShuttleBounds = Next;
+            LastShuttleTime = Seconds;
+            Location = Camera.ShuttleBounds.GetCenter();
             Tug.Parent->SetRelativeLocation(Location);
             for (int I = 0; I < Tug.Pivots.Num(); ++I)
                 if (Tug.Pivots[I] && Van->Nodes[I].Name.ToString().StartsWith(TEXT("tire")))

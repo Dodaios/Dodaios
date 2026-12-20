@@ -32,6 +32,7 @@ Film::Film(UWorld* Space)
 void Film::Site(int Zone, Library* Stations)
 {
     Desks = Stations;
+    ShuttleBounds.Init();
     Walls.Reset();
     Obstacle(Stations);
     Map = Zone;
@@ -548,6 +549,8 @@ void Film::AdvancePlayer(double Delta)
         if (Step.IsNearlyZero())
             return;
         const V Next = Pilot.Feet + Step;
+        if (ShuttleBounds.IsValid && ShuttleBounds.IsInside(Next))
+            return;
         const V Ahead = Step.GetSafeNormal() * 29.;
         const V Side(-Ahead.Y * .7, Ahead.X * .7, 0.);
         for (double Z : {25., 77., 147.})

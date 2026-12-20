@@ -20,7 +20,7 @@ struct Setting
     ~Setting();
     void Build(UWorld* Space, Film& Camera, int32 Id);
     void Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds);
-    double Arrived = 0.;
+    double Arrived = 0., ShuttleDelay = 0., LastShuttleTime = 0.;
     void Step(double Seconds, Film& Camera);
     bool Model(const FString& Code, double Seconds);
     FString Exhibited;
