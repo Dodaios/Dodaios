@@ -7,7 +7,7 @@ import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agentic
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
-import { isWindowPaused } from "@/lib/windowActivity";
+import { isWindowPaused, isWindowVisible } from "@/lib/windowActivity";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { ChatLibraryError, deleteProject, openProject, openProjectIn, patchProject, reorderProjects, revealProject } from "@/lib/chatLibraryApi";
@@ -218,11 +218,6 @@ export function ThreadTree() {
     const store = useThreadChatStore.getState();
     if (!store.catalog || store.catalogStale) void store.loadCatalog();
     void store.loadSessions();
-    // A window nobody looks at reads nothing; the next look is at most one interval away.
-    const timer = window.setInterval(() => {
-      if (!document.hidden && !isWindowPaused()) void useThreadChatStore.getState().loadSessions();
-    }, onCoding ? POLL_MS : IDLE_POLL_MS);
-    return () => window.clearInterval(timer);
   }, [onCoding]);
 
   const visible = useMemo(() => projects.filter((project) => !project.archived && !project.scratch), [projects]);
@@ -273,6 +268,18 @@ export function ThreadTree() {
     () => sessions.filter((session) => projectOfRow.has(session.session_id) && !(session.session_id in archived)),
     [sessions, projectOfRow, archived],
   );
+  // Keep the existing batched fallback for missed finish events while work is
+  // visible in an unfocused window. Idle and hidden windows need no extra reads.
+  const showProgress = useMemo(
+    () => !isGrid && !paired && listed.some((row) => row.running),
+    [isGrid, paired, listed],
+  );
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (isWindowVisible() && (showProgress || !isWindowPaused())) void useThreadChatStore.getState().loadSessions();
+    }, onCoding ? POLL_MS : IDLE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [onCoding, showProgress]);
   const pinnedRows = useMemo(
     () => listed.filter((session) => session.session_id in pinned).sort((a, b) => (pinned[b.session_id] ?? 0) - (pinned[a.session_id] ?? 0)),
     [listed, pinned],
@@ -869,7 +876,7 @@ export function ThreadTree() {
     {review.focus && !reviewedId && <ReviewLocation focus={review.focus} reveal={review.reveal}/>}
     {/* Both Chat threads and Grid workspaces stay mounted so switching between
         Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
-    <div data-testid="sidebar-chat-list" hidden={isGrid || paired} className={cn((isGrid || paired) && "hidden")}>
+    <div data-testid="sidebar-chat-list" hidden={isGrid || paired} className={cn("sidebar-chat-list", (isGrid || paired) && "hidden")}>
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
     {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {
