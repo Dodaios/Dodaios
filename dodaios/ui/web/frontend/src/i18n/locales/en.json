@@ -10464,6 +10464,26 @@
     "paid_usage": "Paid run on {provider} / {model}: actual {cost} (estimated {estimate}, cap {cap}).",
     "paid_usage_automatic": "Automatic paid run on {provider} / {model}: actual {cost} (estimated {estimate}, cap {cap})."
   },
+  "ide_project_sources": {
+    "sources": "Sources",
+    "new_project": "New project",
+    "new_hint": "Start a Git repository from a name",
+    "local_folder": "Local folder",
+    "local_hint": "Browse a folder on disk",
+    "url_hint": "Clone a public HTTPS repository",
+    "github_repo": "GitHub repository",
+    "github_hint": "Clone by owner/repository",
+    "navigate": "Navigate",
+    "select": "Select",
+    "empty": "No matching sources",
+    "clone": "Clone",
+    "create": "Create project",
+    "exists": "Folder already exists. Open it via Local folder.",
+    "invalid_name": "Enter a project name without path separators.",
+    "invalid_url": "Enter a public HTTPS repository URL.",
+    "failed": "Could not prepare this project. Check Git and the source, then try again.",
+    "git_url": "Git URL"
+  },
   "ide_projects": {
     "connect_failed": "Could not connect this folder. Try again.",
     "choose_folder_error": "Choose a folder to continue.",

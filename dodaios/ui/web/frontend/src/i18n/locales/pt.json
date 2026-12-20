@@ -10464,6 +10464,26 @@
     "paid_usage": "Execução paga em {provider} / {model}: real {cost} (estimado {estimate}, limite {cap}).",
     "paid_usage_automatic": "Execução paga automática em {provider} / {model}: real {cost} (estimado {estimate}, limite {cap})."
   },
+  "ide_project_sources": {
+    "sources": "Fontes",
+    "new_project": "Novo projeto",
+    "new_hint": "Criar um repositório Git com um nome",
+    "local_folder": "Pasta local",
+    "local_hint": "Procurar uma pasta no dispositivo",
+    "url_hint": "Clonar um repositório público por HTTPS",
+    "github_repo": "Repositório do GitHub",
+    "github_hint": "Clonar por proprietário/repositório",
+    "navigate": "Navegar",
+    "select": "Selecionar",
+    "empty": "Nenhuma fonte encontrada",
+    "clone": "Clonar",
+    "create": "Criar projeto",
+    "exists": "A pasta já existe. Abre-a em Pasta local.",
+    "invalid_name": "Introduz um nome de projeto sem separadores de caminho.",
+    "invalid_url": "Introduz o URL HTTPS de um repositório público.",
+    "failed": "Não foi possível preparar o projeto. Verifica o Git e a fonte e tenta novamente.",
+    "git_url": "Git URL"
+  },
   "ide_projects": {
     "connect_failed": "Não foi possível ligar esta pasta. Tenta outra vez.",
     "choose_folder_error": "Escolhe uma pasta para continuar.",

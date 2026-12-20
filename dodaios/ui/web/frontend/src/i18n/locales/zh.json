@@ -10464,6 +10464,26 @@
     "paid_usage": "在 {provider} / {model} 上的付费运行：实际 {cost}（预估 {estimate}，上限 {cap}）。",
     "paid_usage_automatic": "在 {provider} / {model} 上的自动付费运行：实际 {cost}（预估 {estimate}，上限 {cap}）。"
   },
+  "ide_project_sources": {
+    "sources": "来源",
+    "new_project": "新建项目",
+    "new_hint": "输入名称创建 Git 仓库",
+    "local_folder": "本地文件夹",
+    "local_hint": "浏览设备上的文件夹",
+    "url_hint": "通过 HTTPS 克隆公开仓库",
+    "github_repo": "GitHub 仓库",
+    "github_hint": "通过所有者/仓库名克隆",
+    "navigate": "导航",
+    "select": "选择",
+    "empty": "没有匹配的来源",
+    "clone": "克隆",
+    "create": "创建项目",
+    "exists": "文件夹已存在。请从本地文件夹打开。",
+    "invalid_name": "请输入不含路径分隔符的项目名称。",
+    "invalid_url": "请输入公开仓库的 HTTPS 地址。",
+    "failed": "无法准备项目。请检查 Git 和来源后重试。",
+    "git_url": "Git URL"
+  },
   "ide_projects": {
     "connect_failed": "无法连接此文件夹，请重试。",
     "choose_folder_error": "请选择一个文件夹以继续。",
