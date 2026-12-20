@@ -9,6 +9,12 @@
  * Syncs `document.documentElement.dataset.windowPaused = "true"` whenever the
  * window is hidden, minimized, or unfocused past the grace window so CSS
  * animations pause cleanly at zero GPU cost without touching React state.
+ *
+ * The Electron shell is the authority for that window. A click in the side
+ * browser blurs this renderer without leaving the window, and Windows can
+ * report `document.hidden` while the window is still on screen. Either signal
+ * used to freeze loading spinners until another click. They do not pause
+ * animations while the shell says the window is visible and focused.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 
@@ -35,6 +41,13 @@ let desktopInactive = false;
 let blurPaused = false;
 let blurTimer: ReturnType<typeof setTimeout> | null = null;
 let paused = false;
+let hasDesktopBridge = false;
+let desktopSnapshot: {
+  visible: boolean;
+  focused: boolean;
+  minimized: boolean;
+  occluded: boolean;
+} | null = null;
 let desktopUnsubscribe: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
@@ -47,8 +60,38 @@ function syncDomAttribute(nextPaused: boolean): void {
   }
 }
 
+function desktopKeepsAnimations(): boolean {
+  return (
+    desktopSnapshot !== null &&
+    desktopSnapshot.visible &&
+    desktopSnapshot.focused &&
+    !desktopSnapshot.minimized &&
+    !desktopSnapshot.occluded
+  );
+}
+
+function windowStillOnScreen(): boolean {
+  return (
+    hasDesktopBridge &&
+    desktopSnapshot !== null &&
+    desktopSnapshot.visible &&
+    !desktopSnapshot.minimized &&
+    !desktopSnapshot.occluded
+  );
+}
+
 function recompute(): void {
-  const nextPaused = docHidden || desktopInactive || blurPaused;
+  // A visible Electron window ignores a stuck `document.hidden`. Unfocused
+  // still pauses after the blur grace. A renderer blur from the side browser
+  // never reaches this path: the shell did not report the window unfocused.
+  let nextPaused: boolean;
+  if (desktopKeepsAnimations()) {
+    nextPaused = false;
+  } else if (windowStillOnScreen()) {
+    nextPaused = blurPaused;
+  } else {
+    nextPaused = docHidden || desktopInactive || blurPaused;
+  }
   if (nextPaused === paused) return;
   paused = nextPaused;
   syncDomAttribute(paused);
@@ -88,6 +131,13 @@ function handleBlur(): void {
   }, BLUR_PAUSE_DELAY_MS);
 }
 
+function handleDomBlur(): void {
+  // The shell reports real window focus. This renderer's blur also fires
+  // when the person clicks the side browser, which must keep spinners turning.
+  if (hasDesktopBridge) return;
+  handleBlur();
+}
+
 function handlePageHide(): void {
   docHidden = true;
   recompute();
@@ -100,27 +150,44 @@ function handlePageShow(): void {
   recompute();
 }
 
-function handleDesktopActivity(payload: WindowActivityPayload): void {
+function rememberDesktop(payload: WindowActivityPayload): void {
   if (typeof payload === "boolean") {
+    desktopSnapshot = {
+      visible: payload,
+      focused: payload,
+      minimized: !payload,
+      occluded: false,
+    };
     desktopInactive = !payload;
-  } else if (payload && typeof payload === "object") {
-    const minimizedOrHidden =
-      payload.minimized === true ||
-      payload.occluded === true ||
-      payload.visible === false ||
-      payload.active === false;
-    if (minimizedOrHidden) {
-      desktopInactive = true;
-    } else if (payload.focused === false) {
-      desktopInactive = false;
-      handleBlur();
-      return;
-    } else {
-      desktopInactive = false;
+    if (payload) {
       clearBlurTimer();
       blurPaused = false;
     }
+    return;
   }
+  if (!payload || typeof payload !== "object") return;
+  const minimized = payload.minimized === true;
+  const occluded = payload.occluded === true;
+  const hidden =
+    payload.visible === false || payload.active === false || minimized || occluded;
+  const visible = !hidden;
+  const focused = visible && payload.focused !== false && payload.active !== false;
+  desktopSnapshot = { visible, focused, minimized, occluded };
+  if (hidden) {
+    desktopInactive = true;
+    return;
+  }
+  desktopInactive = false;
+  if (payload.focused === false) {
+    handleBlur();
+    return;
+  }
+  clearBlurTimer();
+  blurPaused = false;
+}
+
+function handleDesktopActivity(payload: WindowActivityPayload): void {
+  rememberDesktop(payload);
   recompute();
 }
 
@@ -133,11 +200,16 @@ function ensureInitialized(): void {
 
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("focus", handleFocus);
-  window.addEventListener("blur", handleBlur);
+  window.addEventListener("blur", handleDomBlur);
   window.addEventListener("pagehide", handlePageHide);
   window.addEventListener("pageshow", handlePageShow);
 
   const bridge = (window as Window & { dodaiosDesktop?: DodaiosDesktopBridge }).dodaiosDesktop;
+  hasDesktopBridge = Boolean(
+    bridge &&
+      (typeof bridge.onWindowActivity === "function" ||
+        typeof bridge.getWindowActivity === "function"),
+  );
   desktopUnsubscribe = bridge?.onWindowActivity?.(handleDesktopActivity) ?? null;
   // Sync initial Electron window state if the window started minimized/backgrounded.
   void bridge?.getWindowActivity?.().then(handleDesktopActivity).catch(() => undefined);
@@ -202,7 +274,7 @@ export function resetWindowActivityForTests(): void {
   if (initialized && typeof window !== "undefined" && typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     window.removeEventListener("focus", handleFocus);
-    window.removeEventListener("blur", handleBlur);
+    window.removeEventListener("blur", handleDomBlur);
     window.removeEventListener("pagehide", handlePageHide);
     window.removeEventListener("pageshow", handlePageShow);
     desktopUnsubscribe?.();
@@ -212,6 +284,8 @@ export function resetWindowActivityForTests(): void {
   docHidden = typeof document !== "undefined" && document.hidden === true;
   desktopInactive = false;
   blurPaused = false;
+  hasDesktopBridge = false;
+  desktopSnapshot = null;
   paused = docHidden;
   syncDomAttribute(paused);
   for (const listener of listeners) listener();

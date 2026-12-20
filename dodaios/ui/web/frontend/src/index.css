@@ -20,7 +20,9 @@
 
 /* Pause every CSS animation/pseudo-element while the desktop window is hidden
    or minimized (`windowActivity.ts` toggles `data-window-paused` on <html>) so
-   idle background windows burn zero GPU/compositor ticks. */
+   idle background windows burn zero GPU/compositor ticks. The attribute is
+   set only when the window itself is gone or idle. Focus in the side browser
+   does not count: that used to freeze the loading spinners in place. */
 html[data-window-paused="true"] *,
 html[data-window-paused="true"] *::before,
 html[data-window-paused="true"] *::after {
