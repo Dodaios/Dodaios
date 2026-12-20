@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -295,3 +296,32 @@ def test_multi_line_insert_and_delete_do_not_consume_the_following_line():
         assert len(all_edits) == 2
         assert inverse(change, all_edits[:1], after, {}, []) == partial
         assert inverse(change, all_edits, after, {}, []) == before
+
+
+def test_same_size_edit_in_one_timestamp_tick_is_checkpointed(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "core.trustctime", "false")
+    _git(repo, "config", "core.checkStat", "minimal")
+    app = repo / "app.py"
+    stamp = (1_700_000_000, 1_700_000_000)
+    app.write_bytes(b"v1\n")
+    os.utime(app, stamp)
+    _git(repo, "add", "app.py")
+    index = repo / ".git" / "index"
+    os.utime(index, stamp)
+    staged = index.read_bytes()
+    start = TurnStart()
+    try:
+        start.capture(str(repo))
+        app.write_bytes(b"v2\n")
+        os.utime(app, stamp)
+        cp = capture_turn_checkpoint(repo, "session", "turn", start)
+    finally:
+        start.close()
+    assert cp and cp.files_changed == 1
+    assert _git(repo, "show", f"{cp.before}:app.py") == "v1\n"
+    assert _git(repo, "show", f"{cp.commit}:app.py") == "v2\n"
+    assert index.read_bytes() == staged
+    assert index.stat().st_mtime == stamp[1]

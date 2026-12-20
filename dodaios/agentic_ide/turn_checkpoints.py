@@ -168,10 +168,11 @@ def _snapshot_tree(repo_root: Path, head: str) -> str:
     """Write the current working tree (tracked + untracked non-ignored) via a temp index."""
     with tempfile.TemporaryDirectory(prefix="turn-checkpoint-") as scratch:
         index_env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        # Seed the private index with stat data so unchanged files need no rehash.
+        # Preserve the index timestamp. Git uses it to recheck same-size edits
+        # made within the filesystem's timestamp resolution (racy-clean entries).
         index = repo_root / _git(["rev-parse", "--git-path", "index"], repo_root).strip()
         if index.is_file():
-            shutil.copyfile(index, index_env["GIT_INDEX_FILE"])
+            shutil.copy2(index, index_env["GIT_INDEX_FILE"])
         elif head:
             _git(["read-tree", head], repo_root, env=index_env, what="read HEAD into temp index")
         _git(
