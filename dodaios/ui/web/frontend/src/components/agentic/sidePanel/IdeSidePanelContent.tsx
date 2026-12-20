@@ -195,7 +195,7 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
                   className="flex min-w-0 items-center gap-1.5 focus-visible:outline-none"
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                  <span className="truncate font-medium">{label}</span>
+                  <span className="truncate font-medium">{tab?.title ? <tab.title fallback={label} /> : label}</span>
                 </button>
                 <button
                   type="button"

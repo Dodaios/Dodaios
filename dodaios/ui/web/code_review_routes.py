@@ -197,6 +197,13 @@ def files(
     return code_review.files(token, repo, number, head, base, page)
 
 
+@router.get("/artifacts")
+def artifacts(
+    token: Token, repo: Repo, number: Number, head: Sha, page: int = Query(1, ge=1, le=50)
+) -> dict:
+    return code_review.artifacts(token, repo, number, head, page)
+
+
 class LineComment(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     side: Literal["LEFT", "RIGHT"]
@@ -219,13 +226,27 @@ class Decision(BaseModel):
         "REVIEWER",
         "ADD_LABEL",
         "REMOVE_LABEL",
+        "BODY",
+        "MERGE",
+        "DEQUEUE",
+        "READY",
+        "DRAFT",
+        "UPDATE_BRANCH",
+        "CLOSE",
+        "REOPEN",
+        "NOTE",
+        "DELETE_BRANCH",
+        "REVERT",
+        "REPLY",
+        "RESOLVE",
+        "UNRESOLVE",
     ]
     method: Literal["MERGE", "SQUASH", "REBASE"] = "MERGE"
     text: str = Field("", max_length=65536)
     comments: list[LineComment] = Field(default_factory=list, max_length=100)
+    thread: str = Field("", max_length=200, pattern=r"^[A-Za-z0-9_=-]*$")
 
 
 @router.post("/submit")
 def submit(token: Token, body: Decision) -> dict:
-    code_review.submit(token, **body.model_dump())
-    return {"ok": True}
+    return {"ok": True, **code_review.submit(token, **body.model_dump())}

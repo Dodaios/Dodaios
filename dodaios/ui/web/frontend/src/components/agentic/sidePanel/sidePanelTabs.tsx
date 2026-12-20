@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
+import { Activity, Bot, Bug, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, GitPullRequest, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
 import { useIdeSidePanelStore, type SidePanelTabId } from "@/store/ideSidePanel";
+import { usePullRequestPanelStore } from "@/store/idePullRequest";
 import { useT } from "@/i18n";
 import { leaves } from "@/store/sidePanelLayout";
 import type { ExplorerView } from "@/store/ideExplorer";
@@ -72,6 +73,15 @@ const DebugTab = panelModule(async () => ({
 const FileTab = panelModule(async () => ({
   default: (await import("./file/FileTab")).FileTab,
 }));
+const PullRequestTab = panelModule(async () => ({
+  default: (await import("./pullRequest/PullRequestTab")).PullRequestTab,
+}));
+
+/** The Pull request tab is named after the pull request it shows. */
+function PullRequestTitle({ fallback }: { fallback: string }) {
+  const current = usePullRequestPanelStore((state) => state.current);
+  return <>{current ? `#${current.number}` : fallback}</>;
+}
 
 /** One function the side panel can show. */
 export interface SidePanelTabDef {
@@ -91,6 +101,8 @@ export interface SidePanelTabDef {
    * keeps its state (a browser page would otherwise reload on every switch).
    */
   keepAlive?: boolean;
+  /** A live name for the tab strip, in place of the label. */
+  title?: ComponentType<{ fallback: string }>;
 }
 
 /**
@@ -251,6 +263,19 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     ),
     // Keep the long-lived Monaco instance and model cache alive across tab switches so reopening is < 1 ms.
     keepAlive: true,
+  },
+  {
+    id: "pull-request",
+    labelKey: "ide_side_panel.tabs.pull_request",
+    shortcut: "P",
+    icon: GitPullRequest,
+    preload: PullRequestTab.preload,
+    render: () => (
+      <Suspense fallback={<PanelLoading />}>
+        <PullRequestTab />
+      </Suspense>
+    ),
+    title: PullRequestTitle,
   },
 ];
 

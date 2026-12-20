@@ -11,6 +11,7 @@ import {
 } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
+import { usePullRequestPanelStore } from "@/store/idePullRequest";
 import { AppSettingsGroup } from "@/views/settings/AppSettingsGroup";
 import { LinkOpenDialog } from "./LinkOpenDialog";
 
@@ -19,7 +20,7 @@ vi.mock("@/hooks/useTheme", async (importOriginal) => ({
   useTheme: () => ({ theme: "dark" as const, preference: "dark" as const, setPreference: vi.fn(), toggle: vi.fn() }),
 }));
 
-const URL_ = "https://github.com/example/app/pull/7";
+const URL_ = "https://github.com/example/app/issues/7";
 
 /** The app mounts the dialog while a link waits for the choice. */
 function Host() {
@@ -61,7 +62,7 @@ describe("where a clicked link opens", () => {
     let opened: Promise<boolean> = Promise.resolve(false);
     await act(async () => { opened = openLink(URL_); });
     expect(await screen.findByText("Where should links open?")).toBeTruthy();
-    expect(screen.getByTestId("link-open-address").textContent).toBe("github.com/example/app/pull/7");
+    expect(screen.getByTestId("link-open-address").textContent).toBe("github.com/example/app/issues/7");
     expect(await screen.findByText("Open in Google Chrome")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("link-open-confirm"));
@@ -110,6 +111,18 @@ describe("where a clicked link opens", () => {
     await act(async () => { await openLink(URL_); });
     expect(useEventStore.getState().activeSection).toBe("agentic-ide");
     expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(URL_);
+  });
+
+  it("a pull request opens in the side panel's Pull request tab without asking", async () => {
+    desktop();
+    useEventStore.setState({ activeSection: "settings" });
+    await act(async () => { await openLink("https://github.com/example/app/pull/7/files"); });
+    expect(useLinkChoiceStore.getState().asking).toBeNull();
+    expect(external.open).not.toHaveBeenCalled();
+    expect(usePullRequestPanelStore.getState().current).toEqual({ repo: "example/app", number: 7 });
+    expect(useIdeSidePanelStore.getState().active).toBe("pull-request");
+    expect(useIdeSidePanelStore.getState().open).toBe(true);
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
   });
 
   it("anything but a web address leaves the app as before", async () => {
