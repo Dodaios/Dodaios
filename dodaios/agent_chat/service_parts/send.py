@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from dodaios.agent_chat.surface_kits import SurfaceKit
     from dodaios.agent_chat.tool_catalog import ToolChoice
     from dodaios.agent_chat.turn_completion import TurnCompletion
+    from dodaios.agentic_ide.turn_checkpoints import TurnStart
 else:
     _HostBase = object
 
@@ -104,6 +105,7 @@ class _SendState:
     lead_pre: Any = None
     fast_ack: Any = None
     handle: TurnHandle = field(init=False)
+    checkpoint_start: TurnStart | None = None
 
 
 class SendMixin(_HostBase):
@@ -326,6 +328,7 @@ class SendMixin(_HostBase):
 
             release_turn_awake(st.turn_id)
             st.run.ready.set()
+            await self._close_checkpoint(st)
             raise
         st.run.ready.set()
         return st.turn_id
@@ -775,6 +778,7 @@ class SendMixin(_HostBase):
             await self._send_announce_turn(st)
             await self._send_lead_and_language(st)
             await self._send_make_handle(st)
+            await self._start_checkpoint(st)
         except BaseException as exc:
             try:
                 if st.fast_ack is not None:
@@ -819,6 +823,7 @@ class SendMixin(_HostBase):
                         stored_session and stored_session.permission_mode in ("plan", "read-only")
                     ),
                 )
+            await self._close_checkpoint(st)
             if hasattr(self, "_controls"):
                 try:
                     await self._controls.turn_completed(
@@ -1060,9 +1065,7 @@ class SendMixin(_HostBase):
             goal_turn=st.native_goal,
             opened_by=_s._opened_by(st.session, st.author, st.history),
             control_service=self,
-            on_steer=lambda writer, _sid=session_id, _tid=turn_id: self._set_steerer(
-                _sid, _tid, writer
-            ),
+            on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
             on_remote_turn=lambda kind, state: self._note_remote_turn(
                 session_id, turn_id, kind, state
@@ -1168,7 +1171,10 @@ class SendMixin(_HostBase):
         finally:
             if fast_ack is not None:
                 await fast_ack.close()
-            await self._send_turn_cleanup(st, origin, origin_token)
+            try:
+                await self._send_turn_cleanup(st, origin, origin_token)
+            finally:
+                await self._close_checkpoint(st)
 
     def _start_fast_ack(self, st: _SendState) -> Any:
         """Start a fast confirmation bubble for direct Dodaios Chat turns."""
@@ -1462,15 +1468,33 @@ class SendMixin(_HostBase):
         except Exception:  # noqa: BLE001  # broad-except: the move waits on; the next send makes it
             _s.log.exception("agent chat: waiting move of %s failed", session_id)
 
+    async def _start_checkpoint(self, st: _SendState) -> None:
+        """Bracket the shared runner loop, including retries, for local coding turns."""
+        if st.session.surface != "agent" or not st.session.cwd or st.session.computer_id:
+            return
+        from dodaios.agentic_ide.git_ops import GitError
+        from dodaios.agentic_ide.turn_checkpoints import TurnStart
+
+        st.checkpoint_start = TurnStart()
+        try:
+            await asyncio.to_thread(st.checkpoint_start.capture, st.session.cwd)
+        except (GitError, OSError, ValueError):
+            _s.log.exception("agent chat: no starting checkpoint for %s", st.turn_id)
+
+    async def _close_checkpoint(self, st: _SendState) -> None:
+        if st.checkpoint_start is not None:
+            await asyncio.to_thread(st.checkpoint_start.close)
+            st.checkpoint_start = None
+
     async def _capture_turn_checkpoint(self, st: _SendState, cwd: str) -> None:
         """Best-effort per-turn git checkpoint on coding threads with a local cwd."""
-        if st.session.surface != "agent" or not cwd or st.run.detached:
+        if st.checkpoint_start is None or not cwd or st.run.detached:
             return
         try:
             from dodaios.agentic_ide.turn_checkpoints import capture_turn_checkpoint
 
             checkpoint = await asyncio.to_thread(
-                capture_turn_checkpoint, cwd, st.session_id, st.turn_id
+                capture_turn_checkpoint, cwd, st.session_id, st.turn_id, st.checkpoint_start
             )
             if checkpoint is None:
                 return
@@ -1483,6 +1507,8 @@ class SendMixin(_HostBase):
                         "ref": checkpoint.ref,
                         "commit": checkpoint.commit,
                         "files_changed": checkpoint.files_changed,
+                        "before": checkpoint.before,
+                        "workspace": checkpoint.workspace,
                     },
                 ),
             )
@@ -1517,7 +1543,6 @@ class SendMixin(_HostBase):
         release_turn_awake(turn_id)
         await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
-        checkpoint_cwd = (stored_session.cwd if stored_session else st.session.cwd) or ""
         st.set_chat_read_only(
             session_id,
             bool(stored_session and stored_session.permission_mode in ("plan", "read-only")),
@@ -1528,7 +1553,8 @@ class SendMixin(_HostBase):
             from dodaios.agent_chat import send_queue
 
             send_queue.wake(self, session_id)
-        await self._capture_turn_checkpoint(st, checkpoint_cwd)
+        await self._capture_turn_checkpoint(st, st.session.cwd)
+        await self._close_checkpoint(st)
         _s.current_chat_turn.reset(origin_token)
         await self._send_report_completion(st, origin)
         if st.session.surface == "jarvis" and not st.run.detached:
