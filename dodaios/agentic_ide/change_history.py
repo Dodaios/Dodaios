@@ -86,7 +86,7 @@ def safe_path(root: Path, folder: Path, name: str) -> Path:
         parent /= part
         try:
             info = parent.lstat()
-        except FileNotFoundError:
+        except FileNotFoundError:  # A deleted leaf can be restored under an existing parent.
             break
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise ChangeError("unsupported")
@@ -177,7 +177,7 @@ def _read_turn(root: Path, folder: Path, before: str, commit: str) -> list[Chang
             if path in crlf and previous and "\r" not in previous:
                 previous = previous.replace("\n", "\r\n")
             files.append(Change(path, previous, _text(new, blobs), mode))
-        except (ChangeError, UnicodeError, OSError):
+        except (ChangeError, UnicodeError, OSError):  # Report this file as blocked in the diff.
             files.append(Change(path, None, None, blocked=True))
     return files
 

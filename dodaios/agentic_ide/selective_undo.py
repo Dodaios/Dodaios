@@ -40,7 +40,7 @@ def _read(book: History, change: Change) -> tuple[str | None, int]:
         with path.open("rb") as handle:
             text = validate(handle.read(MAX_BYTES + 1).decode("utf-8"))
         return text, stat.S_IMODE(info.st_mode)
-    except FileNotFoundError:
+    except FileNotFoundError:  # Absence is an input to preview and stale-file detection.
         return None, change.mode
 
 
@@ -109,23 +109,30 @@ class Plan:
             for item in self.inputs:
                 _check(book, item)
             written = []
+            committed = False
             try:
                 for item in self.updates:
                     _write(book, item)
                     written.append(item)
-                return book.save(written)
-            except Exception:
-                # Roll back only our own exact outputs. An external edit always wins.
-                failed = False
-                for item in reversed(written):
-                    try:
-                        _write(book, Change(item.path, item.after, item.before, item.mode))
-                    except (OSError, ValueError):
-                        logger.exception("Could not roll back selective undo of {}", item.path)
-                        failed = True
-                if failed:
-                    raise ChangeError("partial") from None
-                raise
+                action = book.save(written)
+                committed = True
+                return action
+            finally:
+                if not committed:
+                    _rollback(book, written)
+
+
+def _rollback(book: History, written: list[Change]) -> None:
+    """Roll back only our own exact outputs. An external edit always wins."""
+    failed = False
+    for item in reversed(written):
+        try:
+            _write(book, Change(item.path, item.after, item.before, item.mode))
+        except (OSError, ValueError):
+            logger.exception("Could not roll back selective undo of {}", item.path)
+            failed = True
+    if failed:
+        raise ChangeError("partial")
 
 
 def plan(book: History, selected: list[str], decisions: dict[str, str], state: str) -> Plan:
