@@ -15,7 +15,7 @@ export interface ReadAloudState {
   /** The answer being read (the caller's key), or null when nothing reads. */
   id: string | null;
   phase: ReadAloudPhase | null;
-  error: string;
+  error: "" | "empty" | "access" | "limit" | "voice" | "playback";
   /** Optional coding-thread session id, so the top bar can jump back to it. */
   sessionId: string | null;
 }
@@ -28,6 +28,7 @@ const IDLE: ReadAloudState = { id: null, phase: null, error: "", sessionId: null
 let state: ReadAloudState = IDLE;
 const listeners = new Set<() => void>();
 let session = 0;
+let request: AbortController | null = null;
 let activeMarkdown = "";
 let audio: HTMLAudioElement | null = null;
 let finishPlayback: (() => void) | null = null;
@@ -46,7 +47,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 /** The read-aloud state for one answer: idle unless that answer is the one reading. */
-export function useReadAloud(id: string): { phase: ReadAloudPhase | null; error: string } {
+export function useReadAloud(id: string): { phase: ReadAloudPhase | null; error: ReadAloudState["error"] } {
   const current = useSyncExternalStore(subscribe, () => state);
   return current.id === id ? { phase: current.phase, error: current.error } : { phase: null, error: "" };
 }
@@ -275,18 +276,27 @@ export function speechStretches(text: string): string[] {
   return out;
 }
 
-async function synthesise(text: string, language: string): Promise<{ url: string; language: string }> {
+class ReadAloudFailure extends Error {
+  constructor(readonly reason: Exclude<ReadAloudState["error"], "">) {
+    super(reason);
+  }
+}
+
+async function synthesise(text: string, language: string, signal: AbortSignal) {
   const res = await fetch("/api/tts/read-aloud", {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, language }),
   });
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { detail?: string };
-    throw new Error(body.detail || `HTTP ${res.status}`);
+    const status = res.headers.get("X-Voice-Status");
+    if (status === "429") throw new ReadAloudFailure("limit");
+    if (status === "401" || status === "403") throw new ReadAloudFailure("access");
+    throw new ReadAloudFailure(res.status === 400 ? "empty" : "voice");
   }
   const blob = await res.blob();
-  return { url: URL.createObjectURL(blob), language: res.headers.get("X-Read-Language") ?? language };
+  return { blob, language: res.headers.get("X-Read-Language") ?? language };
 }
 
 function play(url: string): Promise<void> {
@@ -303,7 +313,7 @@ function play(url: string): Promise<void> {
     finishPlayback = onFinish;
     failPlayback = onFail;
     element.onended = onFinish;
-    element.onerror = () => onFail(new Error("The audio could not be played."));
+    element.onerror = () => onFail(new ReadAloudFailure("playback"));
     Promise.resolve(element.play()).catch((err) => {
       // Calling pause() while play() is still settling rejects with AbortError in Chromium.
       if (state.phase === "paused" && audio === element) return;
@@ -353,6 +363,8 @@ export function resumeReadAloud(): void {
 /** Stops whatever is being read and discards its position and buffered audio. */
 export function stopReadAloud(): void {
   session++;
+  request?.abort();
+  request = null;
   activeMarkdown = "";
   audio?.pause();
   audio = null;
@@ -380,24 +392,25 @@ export async function toggleReadAloud(id: string, markdown: string, options?: Re
   }
   stopReadAloud();
   const stretches = speechStretches(speakableText(markdown));
-  if (!stretches.length) return;
+
   const mine = session;
   const sessionId = options?.sessionId ?? null;
   activeMarkdown = markdown;
   set({ id, phase: "loading", error: "", sessionId });
   let language = "";
-  const urls: string[] = [];
+  const controller = new AbortController();
+  request = controller;
   try {
-    let next = synthesise(stretches[0], language);
+    if (!stretches.length) throw new ReadAloudFailure("empty");
+    let next = synthesise(stretches[0], language, controller.signal);
     for (let index = 0; index < stretches.length; index++) {
       const part = await next;
-      urls.push(part.url);
       if (mine !== session) return;
       language = part.language;
       if (index + 1 < stretches.length) {
-        next = synthesise(stretches[index + 1], language);
-        // A stop before it is awaited must neither leak its audio nor leave an unhandled rejection.
-        next.then((later) => { if (mine !== session) URL.revokeObjectURL(later.url); }, () => undefined);
+        next = synthesise(stretches[index + 1], language, controller.signal);
+        // The current stretch may stop or fail before we await the next one.
+        void next.catch(() => undefined);
       }
       if (state.phase === "paused") {
         await new Promise<void>((resolve) => { resumeGate = resolve; });
@@ -405,7 +418,14 @@ export async function toggleReadAloud(id: string, markdown: string, options?: Re
         if (mine !== session) return;
       }
       set({ id, phase: "playing", error: "", sessionId });
-      await play(part.url);
+      const url = URL.createObjectURL(part.blob);
+      try {
+        await play(url);
+      } catch {
+        throw new ReadAloudFailure("playback");
+      } finally {
+        URL.revokeObjectURL(url);
+      }
       if (mine !== session) return;
     }
     if (mine === session) { activeMarkdown = ""; set(IDLE); }
@@ -413,9 +433,11 @@ export async function toggleReadAloud(id: string, markdown: string, options?: Re
     if (mine !== session) return;
     audio = null;
     activeMarkdown = "";
-    set({ id, phase: "error", error: error instanceof Error ? error.message : String(error), sessionId: null });
+    const reason = error instanceof ReadAloudFailure ? error.reason : "voice";
+    set({ id, phase: "error", error: reason, sessionId: null });
     errorTimer = window.setTimeout(() => { if (mine === session) set(IDLE); }, 5000);
   } finally {
-    urls.forEach((url) => URL.revokeObjectURL(url));
+    controller.abort();
+    if (request === controller) request = null;
   }
 }

@@ -461,6 +461,8 @@ def _effective_primary_voice(family: str, tts_cfg: Any) -> str | None:
     profile matching (today's behavior).
     """
     voice_de = (getattr(tts_cfg, "voice_de", None) or "").strip()
+    if family == "grok-voice":
+        return voice_de if voice_de in _GROK_VOICES else "leo"
     if family == "gemini-flash-tts":
         return voice_de if voice_de in _GEMINI_VOICES else "Charon"
     return None
@@ -609,6 +611,17 @@ def _build_provider(tts_cfg: Any, provider: str) -> Any:
             getattr(tts_cfg, "voice_en", None)
         )
         return PiperLocalTTS(gender=profile, speed=tts_cfg.speed)
+
+    if provider in _GROK_TTS_ALIASES:
+        from dodaios.plugins.tts.grok_voice_tts import GrokVoiceTTS
+
+        return GrokVoiceTTS(
+            default_voice=_resolve_voice_for_provider(
+                tts_cfg.voice_de, "grok-voice", "leo", _GROK_VOICES,
+            ),
+            language=tts_cfg.language_code or "auto",
+            speed=tts_cfg.speed,
+        )
 
     if provider in _VERTEX_TTS_ALIASES:
         try:
