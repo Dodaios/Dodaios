@@ -448,9 +448,7 @@ export function TurnDiffButton({
                 {t("thread_turn.turn_diff_title")}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-xs text-muted-foreground">
-                {diff
-                  ? fill(t("thread_turn.turn_diff_files_count"), { count: String(diff.files.length) })
-                  : t("thread_turn.view_turn_diff")}
+                {t("thread_turn.time_legacy")}
               </Dialog.Description>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

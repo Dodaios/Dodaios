@@ -55,7 +55,8 @@ import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { CopyButton, ForkButton, ReadAloudButton, RevertTurnButton, TurnDiffButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { TimeMachine } from "./TimeMachine";
+import { CopyButton, ForkButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 import { SentQuoteBlocks } from "./ComposerQuoteStrip";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { splitLeadingQuotes } from "./threadQuotes";
@@ -996,12 +997,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
           {onFork && <ForkButton onFork={(options) => (options ? onFork(turn.id, options) : onFork(turn.id))} disabled={forkDisabled} canForkWorktree={canForkWorktree} hasCheckpoint={Boolean(turn.checkpoint)} isEarlierTurn={isEarlierTurn} />}
-          {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
-            <>
-              <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
-              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={revertDisabled ?? forkDisabled} />
-            </>
-          )}
+          {sessionId && !sessionId.startsWith("agent:") && (turn.checkpoint || revertDisabled !== undefined) &&
+            <TimeMachine key={turn.id} turn={turn} sessionId={sessionId} disabled={revertDisabled ?? forkDisabled} />}
         </div>
       </>}
     </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
@@ -1055,12 +1052,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
           {onFork && <ForkButton onFork={(options) => (options ? onFork(turn.id, options) : onFork(turn.id))} disabled={forkDisabled} canForkWorktree={canForkWorktree} hasCheckpoint={Boolean(turn.checkpoint)} isEarlierTurn={isEarlierTurn} />}
-          {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
-            <>
-              <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
-              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={revertDisabled ?? forkDisabled} />
-            </>
-          )}
+          {sessionId && !sessionId.startsWith("agent:") && (turn.checkpoint || revertDisabled !== undefined) &&
+            <TimeMachine key={turn.id} turn={turn} sessionId={sessionId} disabled={revertDisabled ?? forkDisabled} />}
         </div>
       </>}
   </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;

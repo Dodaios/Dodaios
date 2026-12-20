@@ -15,10 +15,13 @@ Adapted from pingdotgg/t3code (MIT License — ``third_party/t3code/LICENSE``).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
+import shutil
 import tempfile
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -54,6 +57,8 @@ class TurnCheckpoint:
     head: str
     created_at: int
     files_changed: int = 0
+    before: str = ""
+    workspace: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -94,6 +99,7 @@ class TurnCheckpointDiff:
     files: list[TurnDiffFile]
     patch: str
     truncated: bool = False
+    exact: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -143,13 +149,37 @@ def _head_commit(repo_root: Path) -> str:
     return probe.stdout.strip() if probe.returncode == 0 else ""
 
 
+def _disable_filters(root: Path) -> list[str]:
+    """A passive checkpoint must never launch repository clean or process drivers."""
+    probe = git_ops._run(
+        ["config", "--name-only", "--get-regexp", r"^filter\..*\.(clean|process)$"], root
+    )
+    if probe.returncode not in (0, 1):
+        raise GitError("Cannot check workspace filters.")
+    flags = []
+    for key in probe.stdout.splitlines():
+        if not re.fullmatch(r"filter\.[\w.-]+\.(clean|process)", key):
+            raise GitError("Unsupported filter name.")
+        flags.extend(["-c", key + "=", "-c", key.rsplit(".", 1)[0] + ".required=false"])
+    return flags
+
+
 def _snapshot_tree(repo_root: Path, head: str) -> str:
     """Write the current working tree (tracked + untracked non-ignored) via a temp index."""
     with tempfile.TemporaryDirectory(prefix="turn-checkpoint-") as scratch:
         index_env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        if head:
+        # Seed the private index with stat data so unchanged files need no rehash.
+        index = repo_root / _git(["rev-parse", "--git-path", "index"], repo_root).strip()
+        if index.is_file():
+            shutil.copyfile(index, index_env["GIT_INDEX_FILE"])
+        elif head:
             _git(["read-tree", head], repo_root, env=index_env, what="read HEAD into temp index")
-        _git(["add", "--all"], repo_root, env=index_env, what="stage files into temp index")
+        _git(
+            [*_disable_filters(repo_root), "add", "--all"],
+            repo_root,
+            env=index_env,
+            what="stage files into temp index",
+        )
         return _git(["write-tree"], repo_root, env=index_env, what="write checkpoint tree").strip()
 
 
@@ -187,10 +217,59 @@ def _commit_tree(repo_root: Path, tree: str, head: str, subject: str) -> str:
     ).strip()
 
 
+# Only registration and selective writes are serialized. Concurrent runners may
+# work in one checkout, but neither can claim the resulting diff as its own.
+workspace_lock = threading.Lock()
+_active: dict[Path, set[TurnStart]] = {}
+
+
+def workspace_id(folder: str | Path) -> str:
+    return hashlib.sha256(str(Path(folder).resolve()).encode()).hexdigest()
+
+
+def workspace_busy(root: Path) -> bool:
+    return bool(_active.get(root))
+
+
+@dataclass(eq=False)
+class TurnStart:
+    root: Path | None = None
+    tree: str = ""
+    overlap: bool = False
+    closed: bool = False
+
+    def capture(self, folder: str) -> None:
+        root = _repo_root(folder)
+        if root is None:
+            return
+        with workspace_lock:
+            if self.closed:
+                return
+            self.root = root.resolve()
+            active = _active.setdefault(self.root, set())
+            if active:
+                for other in active:
+                    other.overlap = True
+                self.overlap = True
+            active.add(self)
+        self.tree = _snapshot_tree(root, _head_commit(root))
+
+    def close(self) -> None:
+        with workspace_lock:
+            self.closed = True
+            if self.root is not None:
+                active = _active.get(self.root)
+                if active and self in active:
+                    active.remove(self)
+                    if not active:
+                        del _active[self.root]
+
+
 def capture_turn_checkpoint(
     folder: str | Path,
     session_id: str,
     turn_id: str,
+    start: TurnStart | None = None,
 ) -> TurnCheckpoint | None:
     """Snapshot ``folder`` after a finished coding turn; returns ``None`` for non-git folders."""
     repo_root = _repo_root(folder)
@@ -198,7 +277,15 @@ def capture_turn_checkpoint(
         return None
     head = _head_commit(repo_root)
     saved_tree = _snapshot_tree(repo_root, head)
-    if head:
+    before = ""
+    workspace = ""
+    ref = checkpoint_ref_for(session_id, turn_id)
+    if start and start.tree and start.root == repo_root.resolve() and not start.overlap:
+        before = start.tree
+        workspace = workspace_id(folder)
+        _git(["update-ref", f"refs/dodaios/turn-bases/{before}", before], repo_root)
+        files_changed = len(_diff_trees(repo_root, before, saved_tree))
+    elif head:
         head_tree = _git(["rev-parse", f"{head}^{{tree}}"], repo_root).strip()
         files_changed = len(_diff_trees(repo_root, head_tree, saved_tree))
     else:
@@ -208,6 +295,8 @@ def capture_turn_checkpoint(
             "session_id": session_id,
             "turn_id": turn_id,
             "files_changed": files_changed,
+            "before": before,
+            "workspace": workspace,
             "created_at_ns": time.time_ns(),
         },
         ensure_ascii=True,
@@ -215,7 +304,6 @@ def capture_turn_checkpoint(
     commit = _commit_tree(repo_root, saved_tree, head, subject)
     written = _git(["show", "-s", "--format=%ct", commit], repo_root).strip()
     created_at = int(written) if written.isdigit() else int(time.time())
-    ref = checkpoint_ref_for(session_id, turn_id)
     _git(["update-ref", ref, commit], repo_root, what="save checkpoint ref")
     return TurnCheckpoint(
         session_id=session_id,
@@ -225,12 +313,12 @@ def capture_turn_checkpoint(
         head=head,
         created_at=created_at,
         files_changed=files_changed,
+        before=before,
+        workspace=workspace,
     )
 
 
-def _list_checkpoints_with_ns(
-    repo_root: Path, session_id: str
-) -> list[tuple[TurnCheckpoint, int]]:
+def _list_checkpoints_with_ns(repo_root: Path, session_id: str) -> list[tuple[TurnCheckpoint, int]]:
     """Read saved turn checkpoints for ``session_id`` with sub-second ordering timestamps."""
     safe_session = safe_ref_segment(session_id, "session")
     session_prefix = f"{CHECKPOINT_REF_PREFIX}{safe_session}/"
@@ -273,6 +361,8 @@ def _list_checkpoints_with_ns(
                     head=parent.split(" ")[0] if parent else "",
                     created_at=created_at,
                     files_changed=int(meta.get("files_changed") or 0),
+                    before=str(meta.get("before") or ""),
+                    workspace=str(meta.get("workspace") or ""),
                 ),
                 created_at_ns,
             )
@@ -311,7 +401,7 @@ def get_turn_checkpoint_diff(
     *,
     max_chars: int = 80_000,
 ) -> TurnCheckpointDiff:
-    """Return the turn-scoped diff between ``turn_id`` and its predecessor checkpoint.
+    """Use a recorded start tree when available. Legacy turns use the preceding checkpoint.
 
     If ``turn_id`` is the first checkpoint in the session, diffs against its parent
     commit (``<ref>^``), or Git's empty tree when the checkpoint is a root commit.
@@ -331,7 +421,10 @@ def get_turn_checkpoint_diff(
     if target_idx is None:
         raise GitError(f"Checkpoint {target_ref!r} was not found.", code="not_found")
 
-    if target_idx > 0:
+    target = ordered[target_idx][0]
+    if target.before and re.fullmatch(r"[a-f0-9]{40,64}", target.before):
+        base_ref = base_arg = target.before
+    elif target_idx > 0:
         base_ref = ordered[target_idx - 1][0].ref
         base_arg = base_ref
     else:
@@ -344,14 +437,14 @@ def get_turn_checkpoint_diff(
             base_arg = _EMPTY_TREE
 
     numstat = _git(
-        ["diff", "--no-color", "--numstat", base_arg, target_ref],
+        ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--numstat", base_arg, target_ref],
         repo_root,
         what="stat turn checkpoint diff",
     )
     files = _parse_numstat(numstat)
 
     patch = _git(
-        ["diff", "--no-color", base_arg, target_ref],
+        ["diff", "--no-ext-diff", "--no-textconv", "--no-color", base_arg, target_ref],
         repo_root,
         what="diff turn checkpoint",
     )
@@ -367,6 +460,7 @@ def get_turn_checkpoint_diff(
         files=files,
         patch=patch,
         truncated=truncated,
+        exact=bool(target.before),
     )
 
 
