@@ -10469,6 +10469,26 @@
     "paid_usage": "Kostenpflichtiger Lauf auf {provider} / {model}: tatsächlich {cost} (geschätzt {estimate}, Grenze {cap}).",
     "paid_usage_automatic": "Automatischer kostenpflichtiger Lauf auf {provider} / {model}: tatsächlich {cost} (geschätzt {estimate}, Grenze {cap})."
   },
+  "ide_project_sources": {
+    "sources": "Quellen",
+    "new_project": "Neues Projekt",
+    "new_hint": "Git-Repository mit Namen anlegen",
+    "local_folder": "Lokaler Ordner",
+    "local_hint": "Ordner auf diesem Gerät auswählen",
+    "url_hint": "Öffentliches Repository über HTTPS klonen",
+    "github_repo": "GitHub-Repository",
+    "github_hint": "Über Eigentümer/Repository klonen",
+    "navigate": "Navigieren",
+    "select": "Auswählen",
+    "empty": "Keine passende Quelle",
+    "clone": "Klonen",
+    "create": "Projekt erstellen",
+    "exists": "Ordner existiert bereits. Öffne ihn über „Lokaler Ordner“.",
+    "invalid_name": "Gib einen Projektnamen ohne Pfadtrenner ein.",
+    "invalid_url": "Gib die HTTPS-URL eines öffentlichen Repositorys ein.",
+    "failed": "Projekt konnte nicht vorbereitet werden. Prüfe Git und die Quelle und versuche es erneut.",
+    "git_url": "Git-URL"
+  },
   "ide_projects": {
     "connect_failed": "Dieser Ordner konnte nicht verbunden werden. Versuch es noch einmal.",
     "choose_folder_error": "Wähle einen Ordner, um fortzufahren.",

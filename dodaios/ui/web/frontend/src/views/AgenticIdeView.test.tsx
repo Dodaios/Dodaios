@@ -64,12 +64,15 @@ afterEach(cleanup);
 
 describe("Agentic IDE project flow", () => {
   it("connects a folder as a project without opening a coding session", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    Element.prototype.scrollIntoView = vi.fn();
     openProject.mockResolvedValue(project);
     api.fetchIdeProjects.mockResolvedValueOnce({ projects: [], active_project_id: null, active_workspace_id: null, max_terminals: 8 })
       .mockResolvedValue({ projects: [project], active_project_id: null, active_workspace_id: null, max_terminals: 8 });
     render(<AgenticIdeView />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect folder" }));
     expect(api.fetchIdeAgents).toHaveBeenCalledWith(true);
+    fireEvent.click(await screen.findByRole("option", { name: /Local folder/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Pick folder" }));
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(openProject).toHaveBeenCalledWith("/code/app", undefined));

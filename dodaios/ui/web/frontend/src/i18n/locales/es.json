@@ -10469,6 +10469,26 @@
     "paid_usage": "Ejecución de pago en {provider} / {model}: real {cost} (estimado {estimate}, límite {cap}).",
     "paid_usage_automatic": "Ejecución de pago automática en {provider} / {model}: real {cost} (estimado {estimate}, límite {cap})."
   },
+  "ide_project_sources": {
+    "sources": "Fuentes",
+    "new_project": "Nuevo proyecto",
+    "new_hint": "Crear un repositorio Git con un nombre",
+    "local_folder": "Carpeta local",
+    "local_hint": "Explorar una carpeta del equipo",
+    "url_hint": "Clonar un repositorio público por HTTPS",
+    "github_repo": "Repositorio de GitHub",
+    "github_hint": "Clonar por propietario/repositorio",
+    "navigate": "Navegar",
+    "select": "Seleccionar",
+    "empty": "No hay fuentes coincidentes",
+    "clone": "Clonar",
+    "create": "Crear proyecto",
+    "exists": "La carpeta ya existe. Ábrela desde Carpeta local.",
+    "invalid_name": "Escribe un nombre de proyecto sin separadores de ruta.",
+    "invalid_url": "Introduce la URL HTTPS de un repositorio público.",
+    "failed": "No se pudo preparar el proyecto. Comprueba Git y la fuente e inténtalo de nuevo.",
+    "git_url": "Git URL"
+  },
   "ide_projects": {
     "connect_failed": "No se pudo conectar esta carpeta. Inténtalo de nuevo.",
     "choose_folder_error": "Elige una carpeta para continuar.",
