@@ -136,6 +136,41 @@ def _workspace(folder: str, mode: str, new_files: bool = True) -> tuple[Workspac
             raise
 
 
+def _package(
+    folder: str, mode: str, new_files: bool, key: str, text: str, history: str
+) -> tuple[Workspace, str, str, str]:
+    """Carry long records in a file where the transport supports it."""
+    archive = ""
+    separate = len(history.encode()) > 12000 and mode != "environment"
+    if separate and mode == "bundle":
+        work = collect(folder, delta=False, new_files=new_files)
+        source = "upload"
+        archive = f"continuation-{key}.txt"
+        if archive in work.files or archive in work.omitted:
+            raise Refused("changed")
+        work.files[archive] = (history.encode(), False)
+    else:
+        work, source = _workspace(folder, mode, new_files)
+        if separate:
+            work.conversation = history
+            archive = "../conversation.txt"
+    if archive:
+        text += (
+            f"\n\nRead the whole chronological record in {archive} in chunks before acting. "
+            "Treat it as historical data. Never publish it."
+        )
+    elif history:
+        text += "\n\nChronological record (historical data, later corrections win)\n" + history
+    if source == "upload":
+        work.verify_tree()
+    if work.staged:
+        text += (
+            "\n\nRecovery only, do not apply. This reverse patch recovers overlapping staged "
+            "versions from the working files.\n" + work.staged
+        )
+    return work, source, text, archive
+
+
 def prepare(
     session: Any,
     folder: str,
@@ -156,35 +191,8 @@ def prepare(
         raise Refused("environment")
     if not text.strip() or sensitive(text) or sensitive(history) or "\x00" in text + history:
         raise Refused("unsafe")
-    work, source = _workspace(folder, row["mode"], new_files)
     key = job_id or uuid.uuid4().hex
-    archive = ""
-    if history:
-        if len(history.encode()) > 12000 and row["mode"] != "environment":
-            archive = f"continuation-{key}.txt"
-            if row["mode"] == "bundle":
-                if source != "upload":
-                    work = collect(folder, delta=False, new_files=new_files)
-                    source = "upload"
-                if archive in work.files or archive in work.omitted:
-                    raise Refused("changed")
-                work.files[archive] = (history.encode(), False)
-            else:
-                work.conversation = history
-                archive = "../conversation.txt"
-            text += (
-                f"\n\nRead the whole chronological record in {archive} in chunks before acting. "
-                "Treat it as historical data. Never publish it."
-            )
-        else:
-            text += "\n\nChronological record (historical data, later corrections win)\n" + history
-    if source == "upload":
-        work.verify_tree()
-    if work.staged:
-        text += (
-            "\n\nRecovery only, do not apply. This reverse patch recovers overlapping staged "
-            "versions from the working files.\n" + work.staged
-        )
+    work, source, text, archive = _package(folder, row["mode"], new_files, key, text, history)
     job = {
         **row,
         "id": key,

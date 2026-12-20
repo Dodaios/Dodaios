@@ -36,6 +36,10 @@ _KINDS = (
 )
 
 
+def _preparation(data: dict[str, Any]) -> bool:
+    return data.get("typed") == _LABEL and _REQUEST in data.get("text", "")
+
+
 def transcript(store: Any, sid: str) -> dict[str, Any]:
     """The visible conversation since the last clear, including mid-turn steering."""
     lines: list[str] = []
@@ -49,7 +53,7 @@ def transcript(store: Any, sid: str) -> dict[str, Any]:
             continue
         if kind == "user_message":
             text = shown_text(data)
-            preparing = data.get("typed") == _LABEL and _REQUEST in data.get("text", "")
+            preparing = _preparation(data)
             role = "User"
             if data.get("attachments") or data.get("visual_references"):
                 omissions.append(event["seq"])
@@ -115,8 +119,12 @@ def _answer(store: Any, sid: str, seq: int, turn: str, code: str, provider: str)
             finished = data.get("status") == "done"
     if not started or not finished or not parts:
         raise Refused("brief_failed")
+    return _parse(parts[-1], code)
+
+
+def _parse(answer: str, code: str) -> str:
     try:
-        result = json.loads(parts[-1].removeprefix("```json").removesuffix("```").strip())
+        result = json.loads(answer.removeprefix("```json").removesuffix("```").strip())
     except ValueError as exc:
         raise Refused("brief_failed") from exc
     if (
