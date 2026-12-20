@@ -4885,14 +4885,10 @@ def _read_aloud_language(text: str, requested: str, cfg: Any) -> str:
 
 @router.post("/tts/read-aloud")
 async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
-    """Speak a stretch of an answer with the person's own voice settings.
+    """Return one WAV stretch and its language so the next stretch keeps the same voice."""
+    import httpx
 
-    The read-aloud button under an agent's answer calls this. It builds the
-    TTS the voice pipeline would build (the configured provider, crossed to a
-    family that has a key, with its fallback) and returns ``audio/wav``. The
-    detected language comes back in ``X-Read-Language`` so the next stretch of
-    the same answer keeps the same voice.
-    """
+    from dodaios.plugins.tts import build_tts_from_config
     from dodaios.plugins.tts.reasoning_strip import strip_reasoning_markup
 
     text = strip_reasoning_markup(body.text)
@@ -4904,10 +4900,8 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
         raise HTTPException(status_code=503, detail="The voice settings are unavailable.")
     lang = _read_aloud_language(text, body.language, cfg)
 
-    from dodaios.plugins.tts import build_tts_from_config
-
     try:
-        tts = build_tts_from_config(tts_cfg)
+        tts = await asyncio.to_thread(build_tts_from_config, tts_cfg)
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(status_code=409, detail=f"No voice is set up: {exc}") from exc
 
@@ -4917,6 +4911,12 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
         async for chunk in tts.synthesize(text, language_code=_READ_ALOUD_BCP47[lang]):
             pcm += bytes(chunk.pcm)
             sample_rate = chunk.sample_rate
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        raise HTTPException(
+            status_code=502, detail=f"Voice provider returned HTTP {status}.",
+            headers={"X-Voice-Status": str(status)},
+        ) from exc
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(status_code=502, detail=f"Reading aloud failed: {exc}") from exc
     finally:
@@ -4924,7 +4924,7 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
         if aclose is not None:
             await aclose()
 
-    if not pcm:
+    if len(pcm) % 2 or pcm.count(0) == len(pcm):
         raise HTTPException(
             status_code=502,
             detail="The voice produced no audio. Check the voice provider in Settings.",
