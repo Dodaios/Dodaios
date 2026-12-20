@@ -11571,6 +11571,7 @@
     "forked_thread": "Geforkter Chat",
     "forked_from": "Geforkt von {thread}",
     "runs_in_cloud": "Läuft in der Cloud des Anbieters",
+    "runs_on_computer": "Läuft auf {computer}",
     "open_cloud_session": "In {cloud} öffnen",
     "pr_state_open": "Offen",
     "pr_state_draft": "Entwurf",

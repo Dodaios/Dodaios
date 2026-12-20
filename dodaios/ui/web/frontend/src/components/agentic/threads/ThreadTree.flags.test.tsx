@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
+import { computersApi } from "@/lib/computersApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -39,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const flagMenu = (id: string) => {
@@ -96,6 +98,23 @@ it("marks a thread that runs in its provider's cloud at the right of its row, an
   // A thread Dodaios opened in the cloud carries both marks.
   expect(screen.getByTestId("thread-cloud-s2")).toBeTruthy();
   expect(screen.getByTestId("thread-started-by-s2")).toBeTruthy();
+  expect(screen.queryByTestId("thread-cloud-s3")).toBeNull();
+});
+
+it("marks a thread on another connected computer with the cloud mark and names that computer", async () => {
+  vi.spyOn(computersApi, "list").mockResolvedValue([{ id: "c_srv", name: "Build server" }] as never);
+  useThreadChatStore.setState({ sessions: [
+    { ...session("s1", "Fix login"), computer_id: "c_srv" },
+    { ...session("s2", "Ship docs"), computer_id: "c_gone" },
+    { ...session("s3", "Local work"), computer_id: "" },
+  ] });
+  render(<ThreadTree />);
+  // Not a link: the session has no web page to open, the row itself opens it.
+  const mark = screen.getByTestId("thread-cloud-s1");
+  expect(mark.tagName).toBe("SPAN");
+  await waitFor(() => expect(mark.getAttribute("title")).toBe("Runs on Build server"));
+  // A computer the list no longer knows still gets the mark.
+  expect(screen.getByTestId("thread-cloud-s2").getAttribute("title")).toBe("Runs on another computer");
   expect(screen.queryByTestId("thread-cloud-s3")).toBeNull();
 });
 
