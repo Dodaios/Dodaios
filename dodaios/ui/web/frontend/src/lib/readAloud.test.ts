@@ -252,6 +252,28 @@ describe("pause and resume playback", () => {
     expect(readAloudPhase("turn-b")).toBeNull();
   });
 
+  it("releases a failed clip, cancels prefetch and plays again from the start", async () => {
+    installAudioHarness();
+    const longText = "There is another sentence. ".repeat(20);
+    const first = toggleReadAloud("retry", longText);
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    audios[0].onerror?.();
+    await first;
+    expect(readAloudPhase("retry")).toBe("error");
+    expect(fetchSpy.mock.calls[1][1]?.signal?.aborted).toBe(true);
+    expect(revoked).toEqual(["blob:stretch-1"]);
+
+    const replay = toggleReadAloud("retry", longText);
+    await flush();
+    expect(fetchSpy.mock.calls[2][1]?.body).toBe(fetchSpy.mock.calls[0][1]?.body);
+    expect(readAloudPhase("retry")).toBe("playing");
+    stopReadAloud();
+    await replay;
+    expect(audios[1].pauseCalls).toBe(1);
+    expect(revoked).toEqual(["blob:stretch-1", "blob:stretch-2"]);
+  });
+
   it("cancels cleanly when clicked while the initial stretch is still loading", async () => {
     let resolveFirst!: (res: Response) => void;
     installAudioHarness(() => new Promise<Response>((resolve) => { resolveFirst = resolve; }));
