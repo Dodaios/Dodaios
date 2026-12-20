@@ -1,6 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TurnBlock, TurnItem } from "@/components/agentchat/reduce";
+import { workspaceFileUrl } from "@/lib/agenticIdeApi";
+import { folderViewId } from "@/store/panelWorkspace";
+import { ThreadImageFolder } from "./threadPictures";
 import { callPictures, ThreadTimeline } from "./ThreadTimeline";
 
 const viewed: TurnBlock = {
@@ -18,6 +21,45 @@ function turn(blocks: TurnBlock[]): TurnItem {
 }
 
 afterEach(cleanup);
+
+describe("workspace image inspections", () => {
+  const read = { ...viewed, image: { mode: "inspect" as const, urls: [] } };
+  const thread = (folder: string, blocks: TurnBlock[]) =>
+    <ThreadImageFolder.Provider value={folder}>
+      <ThreadTimeline items={[{ ...turn(blocks), status: "running" }]} sessionId="s1" bottomInset={0} />
+    </ThreadImageFolder.Provider>;
+
+  it.each([
+    ["/repo", "/repo/plots/draft #1.png"],
+    ["C:\\Repo", "c:\\repo\\plots\\draft #1.png"],
+  ])("waits for success and deduplicates absolute and relative reads in %s", (folder, path) => {
+    const first = { ...read, input: { path } };
+    const again = { ...read, callId: "c2", input: { arguments: { file_path: "./plots/draft #1.png" } } };
+    const view = render(thread(folder, [{ ...first, output: null }]));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByTestId("image-activity").textContent).toContain("Inspecting image");
+    const src = workspaceFileUrl(folderViewId(folder), "plots/draft #1.png");
+    for (const blocks of [[first, { ...again, output: null }], [{ ...first, output: null }, again], [first, again]]) {
+      view.rerender(thread(folder, blocks));
+      expect(screen.getByRole("img").getAttribute("src")).toBe(src);
+      expect(screen.getByTestId("image-activity").querySelector("[role=status]")).toBeNull();
+    }
+  });
+
+  it("keeps local files out of unscoped threads, failed reads, ordinary text and unrelated calls", () => {
+    const view = render(thread("", [read]));
+    expect(screen.queryByRole("img")).toBeNull();
+    view.rerender(thread("/repo", [
+      viewed,
+      { ...read, callId: "failed", isError: true },
+      { ...read, callId: "invalid", input: { image_paths: [
+        "../outside.png", "/repo/../outside.png", "/other/one.png", "https://example.test/a.png",
+        "file:///repo/shot.png", "//host/share/a.png", "C:\\other\\shot.png", "report.md", "page.svg",
+      ] }, output: "See /repo/shot.png" },
+    ]));
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+});
 
 describe("pictures a tool brought back", () => {
   it("belong to the call that brought them, not to the answer", () => {

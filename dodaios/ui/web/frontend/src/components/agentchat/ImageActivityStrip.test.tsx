@@ -66,24 +66,79 @@ it("keeps the original load alive if the cached preview goes missing", () => {
   expect(original.style.opacity).not.toBe("0");
 });
 
-it("replaces a real draft, keeps concurrent calls separate and drops late frames", () => {
+it.each(["work", "chat"] as const)("replaces a real draft, separates concurrent calls and drops late frames in %s", tone => {
   const events = [start(), generate()];
-  const view = render(<ThreadTurn turn={turn(...events)} />);
+  const view = render(<ThreadTurn tone={tone} turn={turn(...events)} />);
   expect(strip().getByRole("status")).toBeTruthy();
   expect(strip().queryByRole("img")).toBeNull();
   events.push(inspect(), partial(), partial(frame + "A"));
   const next = frame.slice(0, -1) + "A";
   events.push(partial(next));
-  view.rerender(<ThreadTurn turn={turn(...events)} />);
-  expect(strip().getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([next, thumb("a"), thumb("b")]);
+  view.rerender(<ThreadTurn tone={tone} turn={turn(...events)} />);
+  const strips = () => screen.getAllByTestId("image-activity").map(row =>
+    within(row).getAllByRole("img").map(img => img.getAttribute("src")));
+  expect(strips()).toEqual(tone === "chat"
+    ? [[next, thumb("a"), thumb("b")]]
+    : [[thumb("a"), thumb("b")], [next]]);
   events.push(event("tool_result", { call_id: "g", output: "ok", image_urls: [src("c")] }),
     event("assistant_text", { message_id: "media-123", text: "![image](<" + src("c") + ">)" }),
     partial(), event("tool_result", { output: "ok" }), event("turn_finished", { status: "done" }));
   for (const log of [events, events.filter(e => e.seq !== 0)]) {
-    view.rerender(<ThreadTurn turn={turn(...log)} />);
-    expect(screen.getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([thumb("c"), thumb("a"), thumb("b")]);
-    expect(strip().queryByRole("status")).toBeNull();
+    view.rerender(<ThreadTurn tone={tone} turn={turn(...log)} />);
+    if (tone === "work") {
+      expect(screen.getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([thumb("c")]);
+      fireEvent.click(screen.getByTestId("thread-worked-for"));
+      expect(strips()).toEqual([[thumb("a"), thumb("b")], [thumb("c")]]);
+      fireEvent.click(screen.getByTestId("thread-worked-for"));
+    } else {
+      expect(screen.getAllByRole("img").map(img => img.getAttribute("src"))).toEqual([thumb("c"), thumb("a"), thumb("b")]);
+    }
+    expect(screen.queryByRole("status")).toBeNull();
   }
+});
+
+it("keeps successful reads in viewing order below their group, even during a repeat read", () => {
+  const read = (call_id: string, urls: string[] = []) =>
+    event("tool_call", { call_id, name: "Read", image_mode: "inspect", image_urls: urls });
+  const done = (call_id: string, url: string) => event("tool_result", { call_id, output: "ok", image_urls: [url] });
+  const events = [start(), read("first")];
+  const view = render(<ThreadTurn turn={turn(...events)} />);
+  expect(strip().getByRole("status")).toBeTruthy();
+  expect(screen.queryByRole("img")).toBeNull();
+  events.push(read("second"), done("second", src("b")), done("first", src("a")),
+    read("missing", [src("d")]), event("tool_result", { call_id: "missing", is_error: true }),
+    read("again", [src("a")]));
+  view.rerender(<ThreadTurn turn={turn(...events)} />);
+  const pictures = () => strip().getAllByRole("img").map(img => img.getAttribute("src"));
+  expect(pictures()).toEqual([thumb("a"), thumb("b")]);
+  expect(strip().queryByRole("status")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /steps so far/i }));
+  expect(screen.getByTestId("thread-steps")).toBeTruthy();
+  expect(pictures()).toEqual([thumb("a"), thumb("b")]);
+  expect(screen.getAllByRole("img")).toHaveLength(2);
+});
+
+it("folds inspections with their own group and keeps authored images between their captions", () => {
+  const events = [start(), inspect(), event("tool_result", { output: "ok" }),
+    event("assistant_text", { message_id: "note", phase: "commentary", text: "Checking the next layout." }),
+    event("tool_call", { call_id: "again", name: "read_file", image_mode: "inspect" }),
+    event("tool_result", { call_id: "again", output: "ok", image_urls: [src("a")] }),
+    event("assistant_text", { message_id: "answer", text: "Before\n\n![Menu](" + src("a") + ")\n\nAfter" })];
+  const view = render(<ThreadTurn turn={turn(...events)} />);
+  const groups = screen.getAllByTestId("image-activity");
+  expect(groups.map(group => within(group).getAllByRole("img").length)).toEqual([2, 1]);
+  const note = screen.getByText("Checking the next layout.");
+  expect(groups[0].compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(groups[1].compareDocumentPosition(note) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  events.push(event("turn_finished", { status: "done" }));
+  view.rerender(<ThreadTurn turn={turn(...events)} />);
+  expect(screen.queryByTestId("image-activity")).toBeNull();
+  const answer = screen.getByRole("img", { name: "Menu" });
+  expect(answer.compareDocumentPosition(screen.getByText("Before")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(answer.compareDocumentPosition(screen.getByText("After")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByTestId("thread-worked-for"));
+  expect(within(screen.getByTestId("thread-worked-steps")).getAllByTestId("image-activity")).toHaveLength(2);
+  expect(screen.getByRole("img", { name: "Menu" })).toBe(answer);
 });
 
 it("clears drafts on stop, cancellation, failure, and a failed tool", () => {
