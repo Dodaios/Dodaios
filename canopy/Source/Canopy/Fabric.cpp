@@ -475,6 +475,12 @@ Library* Fabric::Load(const FString& Name)
             Offset = End;
             continue;
         }
+        if (Name == TEXT("stations") && GroupName.StartsWith(TEXT("Guide_")))
+        {
+            Set->Neighbors.Add(GroupName.RightChop(6), Mesh);
+            Offset = End;
+            continue;
+        }
         if (Name == TEXT("redwood") && GroupName.StartsWith(TEXT("Neighbor_")))
         {
             Set->Neighbors.Add(GroupName.RightChop(9), Mesh);

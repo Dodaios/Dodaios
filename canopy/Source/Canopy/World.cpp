@@ -49,6 +49,7 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     Daylight.Reset();
     Water.Reset();
     Residents.Reset();
+    Guide.Reset();
     Draw.ClearStage();
     Landscape = Placement();
     Raceway = Placement();
@@ -141,7 +142,9 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     People = MakeUnique<Team>(Draw, Desks, Shell, *Screens, Studio);
     Press = MakeUnique<Publication>(*this);
     Line = MakeUnique<Workshop>(*this);
+    Guide = MakeUnique<Neighbors>(Draw, Desks->Neighbors);
     Camera.Site(Id, Desks);
+    Camera.Spawn = Shell->Marks.FindChecked(TEXT("WalkA_00")).Location.GetLocation();
     Camera.Landscape = Beyond;
     Camera.Studio = Studio;
     Camera.Obstacle(Studio);
@@ -664,6 +667,7 @@ void World::Tick(float DeltaSeconds)
     {
         Floor->Step(SceneTime, Camera);
         Camera.Move(DT);
+        Floor->Guide->Play(Camera, DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
         Floor->Screens->Tick(SceneTime, Camera);
         Floor->Press->Update(SceneTime, Camera);

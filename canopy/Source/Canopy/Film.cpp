@@ -90,7 +90,20 @@ void Film::FrameTeam(const TArray<int32>& Crew, const TArray<V>& Sites, bool Cut
 bool Film::Take(FString Name, int Id, bool Cut)
 {
     Shot Destination;
-    if (Name == TEXT("home"))
+    if (Name == TEXT("player"))
+    {
+        Pilot = Player{};
+        Pilot.Feet = Spawn;
+        Pilot.Yaw = Map == 2 ? 0. : 90.;
+        Destination.Focus = Spawn + V(0., 0., 122.);
+        Destination.Range = 420.;
+        Destination.Pitch = -14.;
+        Destination.Yaw = Pilot.Yaw;
+        Destination.Fov = 70.;
+        Drift = false;
+        Cut = true;
+    }
+    else if (Name == TEXT("home"))
     {
         if (Map == 2)
             Destination = Shot(Point(-31., -108., 86.), Point(0., -1.8, 2.6), 37.52);
@@ -217,6 +230,24 @@ void Film::Steer(const J& Event)
     const double DX = FMath::Clamp(Num(Event, TEXT("x")), -1., 1.);
     const double DY = FMath::Clamp(Num(Event, TEXT("y")), -1., 1.);
     const FString Op = Word(Event, TEXT("type"));
+    if (Scene == TEXT("player"))
+    {
+        if (Op == TEXT("stride"))
+        {
+            Pilot.Input = V(DY, DX, 0.).GetClampedToMaxSize(1.) * (Flag(Event, TEXT("value")) ? 354. : 174.);
+            Pilot.Remaining = .18;
+        }
+        else if (Op == TEXT("jump") && Pilot.Height == 0.)
+            Pilot.SpeedZ = 345.;
+        else if (Op == TEXT("orbit") || Op == TEXT("pan"))
+        {
+            End.Yaw = FRotator::NormalizeAxis(End.Yaw + DX * 200.);
+            End.Pitch = FMath::Clamp(End.Pitch - DY * 135., -65., 12.);
+        }
+        else if (Op == TEXT("zoom"))
+            End.Range = FMath::Clamp(End.Range * FMath::Exp(Num(Event, TEXT("value"))), 240., 720.);
+        return;
+    }
     if (Op != TEXT("pan") && Op != TEXT("orbit") && Op != TEXT("zoom") && Op != TEXT("rise"))
         return;
     // Interrupt a preset flight where the viewer actually is. Never jump
@@ -500,11 +531,59 @@ double Film::Ground(const V& Position) const
     return FMath::Lerp(FMath::Lerp(Cap(I, K), Cap(I + 1, K), SX - I),
                        FMath::Lerp(Cap(I, K + 1), Cap(I + 1, K + 1), SX - I), SY - K);
 }
+void Film::AdvancePlayer(double Delta)
+{
+    const V Before = Pilot.Feet;
+    const V Travel = R(0., End.Yaw, 0.).RotateVector(Pilot.Input) * FMath::Min(Delta, Pilot.Remaining);
+    Pilot.Remaining = FMath::Max(0., Pilot.Remaining - Delta);
+    auto Free = [this](const V& A, const V& B)
+    {
+        float Fraction = 1.f;
+        for (const auto& Wall : Walls)
+            Fraction = Wall->Free(A, B, Fraction);
+        return Fraction;
+    };
+    auto Slide = [&](V Step)
+    {
+        if (Step.IsNearlyZero())
+            return;
+        const V Next = Pilot.Feet + Step;
+        const V Ahead = Step.GetSafeNormal() * 29.;
+        const V Side(-Ahead.Y * .7, Ahead.X * .7, 0.);
+        for (double Z : {25., 77., 147.})
+            for (double Offset : {-1., 0., 1.})
+            {
+                const V Start = Pilot.Feet + Side * Offset + V(0., 0., Z + Pilot.Height);
+                if (Free(Start, Start + Step + Ahead) < 1.f)
+                    return;
+            }
+        const V Top = Next + V(0., 0., 22.);
+        const float Floor = Free(Top, Next - V(0., 0., 27.));
+        if (Floor < 1.f)
+            Pilot.Feet = Top - V(0., 0., 49. * Floor);
+    };
+    const int Steps = FMath::Max(1, FMath::CeilToInt(Travel.Size() / 10.));
+    for (int I = 0; I < Steps; ++I)
+    {
+        Slide(V(Travel.X / Steps, 0., 0.));
+        Slide(V(0., Travel.Y / Steps, 0.));
+    }
+    Pilot.Distance = (Pilot.Feet - Before).Size2D();
+    if (Pilot.Distance > .001)
+        Pilot.Yaw = FMath::FixedTurn(Pilot.Yaw, (Pilot.Feet - Before).Rotation().Yaw, Delta * 720.);
+    Pilot.Height = FMath::Max(0., Pilot.Height + Delta * (Pilot.SpeedZ - 490. * Delta));
+    Pilot.SpeedZ = Pilot.Height > 0. ? Pilot.SpeedZ - 980. * Delta : 0.;
+    End.Focus = Pilot.Feet + V(0., 0., 122. + Pilot.Height * .72);
+    Ease = 19.;
+}
+
 void Film::Move(float Delta)
 {
     if (Viewer && Viewer->GetViewTarget() != Rig)
         Viewer->SetViewTarget(Rig);
-    if (Drift && !Following)
+    if (Scene == TEXT("player"))
+        AdvancePlayer(Delta);
+    else if (Drift && !Following)
         End.Yaw += 1.38 * Delta;
     if (InTransit)
         Fly(Delta);
@@ -520,7 +599,8 @@ void Film::Move(float Delta)
     }
     Eye = Now.Position();
     Eye.Z = FMath::Max(Eye.Z, 26.);
-    if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free")) && Now.Range < 1080.)
+    if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free") || Scene == TEXT("player")) &&
+        Now.Range < 1080.)
     {
         // Keep a narrow screen-sized bundle of rays unobstructed. Retraction
         // is immediate, recovery eases out so posts cannot cause lens pumping.
@@ -532,7 +612,7 @@ void Film::Move(float Delta)
             for (const V& Shift : {V::ZeroVector, Side, -Side, V(0., 0., 27.), V(0., 0., -23.)})
                 Fraction = Wall->Free(Now.Focus + Shift, Eye + Shift, Fraction);
         }
-        const double Guard = Scene == TEXT("walk") ? 87. : 18.;
+        const double Guard = Scene != TEXT("free") ? 87. : 18.;
         double Safe =
             Fraction >= 1.f ? 1. : FMath::Clamp(FMath::Max(Guard / Now.Range, Fraction - 18. / Now.Range), .03, 1.);
         Clearance = Safe <= Clearance ? Safe : FMath::Lerp(Clearance, Safe, 1. - FMath::Exp(-5.3 * Delta));

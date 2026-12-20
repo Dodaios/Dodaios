@@ -46,7 +46,7 @@ struct Setting
     Library* Van = nullptr;
     Route Circuit, Rail;
     TUniquePtr<River> Water;
-    TUniquePtr<Neighbors> Residents;
+    TUniquePtr<Neighbors> Residents, Guide;
     J Orders;
     bool DeskPermission = false;
     TSharedPtr<class DeskBrowser> Desktop;

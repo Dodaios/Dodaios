@@ -24,7 +24,7 @@ struct Sight
     {
         const float Top = FMath::Max3(A.Z, B.Z, C.Z);
         const float Base = FMath::Min3(A.Z, B.Z, C.Z);
-        if (Top < 1.f || Base > 1400.f)
+        if (Top < -1.f || Base > 1400.f)
             return;
         const F U = B - A, V = C - A;
         // Ignore screw heads, book lettering and other sub-palm details.

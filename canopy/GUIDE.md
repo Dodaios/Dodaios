@@ -23,6 +23,8 @@ The renderer negotiates a local H.264 stream when the receiver advertises suppor
 | Gesture | Result |
 | --- | --- |
 | Click a robot, an active marker or an entry in the crew list | Go to that desk |
+| V or Third person in the camera menu | Enter the studio as the guide. V or Escape returns to the overview. |
+| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Click the image for mouse look (Escape releases the pointer), or drag to turn. Use the wheel to zoom. |
 | Left drag or W A S D | Move across the floor plan |
 | Right drag, Q E or up and down arrows | Orbit and tilt |
 | Wheel or + and − | Zoom toward a point or along the camera axis |

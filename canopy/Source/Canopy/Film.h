@@ -31,6 +31,12 @@ public:
     ACameraActor* Rig;
     UCameraComponent* Lens;
     APlayerController* Viewer = nullptr;
+    struct Player
+    {
+        V Feet = V::ZeroVector, Input = V::ZeroVector;
+        double Yaw = 0., Height = 0., SpeedZ = 0., Distance = 0., Remaining = 0.;
+    } Pilot;
+    V Spawn = V::ZeroVector;
     Shot Now;
     Shot End;
     FString Scene = TEXT("home");
@@ -60,6 +66,7 @@ private:
     double Ground(const V& Position) const;
     void RouteFlight();
     Shot SampleFlight(double U) const;
+    void AdvancePlayer(double Delta);
     void Fly(double Delta);
     bool Screen(V Place, FVector2D& UV) const;
 };
