@@ -59,8 +59,8 @@ def edits(change: Change, index: int) -> list[Edit]:
         count = 1 if tag == "replace" and b - a != d - c else max(b - a, d - c)
         for offset in range(count):
             i, j = min(a + offset, b), min(c + offset, d)
-            left = "".join(old[i : b if count == 1 else i + 1])
-            right = "".join(new[j : d if count == 1 else j + 1])
+            left = "".join(old[i : b if count == 1 else min(b, i + 1)])
+            right = "".join(new[j : d if count == 1 else min(d, j + 1)])
             context = new[c - 1] if c and not offset else ""
             result.append(Edit(f"{index}.{len(result)}", i, j, left, right, context))
     return result

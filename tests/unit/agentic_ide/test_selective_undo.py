@@ -281,3 +281,17 @@ def test_only_the_original_local_checkout_may_write(example):
     rig.store.update_session(sid, computer_id="elsewhere")
     assert client.post(url + "/apply", json=apply).status_code == 404
     assert b"ocean" in (Path(rig.cwd) / "app.py").read_bytes()
+
+
+def test_multi_line_insert_and_delete_do_not_consume_the_following_line():
+    short = "header\nfooter\n"
+    long = "header\nfirst\nsecond\nfooter\n"
+    for before, after, partial in (
+        (short, long, "header\nsecond\nfooter\n"),
+        (long, short, "header\nfirst\nfooter\n"),
+    ):
+        change = Change("x", before, after)
+        all_edits = edits(change, 0)
+        assert len(all_edits) == 2
+        assert inverse(change, all_edits[:1], after, {}, []) == partial
+        assert inverse(change, all_edits, after, {}, []) == before
