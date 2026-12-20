@@ -8762,7 +8762,9 @@
       "stale": "Could not refresh. Showing the previous result.",
       "open": "Open file",
       "unchanged": "{count} unchanged lines",
-      "one_line": "1 unchanged line"
+      "one_line": "1 unchanged line",
+      "full_file": "Show full file",
+      "full_unavailable": "The full file cannot be shown for this change. Showing the changed lines."
     },
     "aria": "Side panel",
     "tabs_aria": "Side panel tabs",

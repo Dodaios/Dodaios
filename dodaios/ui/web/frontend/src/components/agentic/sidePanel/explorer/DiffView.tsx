@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, UnfoldVertical } from "lucide-react";
 
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -92,7 +92,10 @@ export function DiffView({
   wrap = true,
   split = false,
   colors,
+  onExpandContext,
 }: {
+  /** Makes each hidden-lines separator a button that reveals the whole file; gets the first line below it. */
+  onExpandContext?: (line: number | null) => void;
   wrap?: boolean;
   split?: boolean;
   colors?: readonly (readonly { content: string; color?: string }[])[];
@@ -140,8 +143,14 @@ export function DiffView({
     <div data-testid="explorer-diff" className="font-mono text-[12px] leading-[1.55]">
       {hunks.map((hunk, index) => (
         <div key={`${hunk.header}-${index}`}>
-          {hunk.header && (
-            <div className="sticky top-0 z-[1] border-y border-border/60 bg-muted/80 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
+          {hunk.header && (onExpandContext
+            ? <button type="button" data-testid="diff-expand-context"
+              onClick={() => onExpandContext(hunk.lines.find((line) => line.new_no !== null)?.new_no ?? null)}
+              title={t("ide_side_panel.changes_review.full_file")}
+              className="sticky top-0 z-[1] flex w-full items-center gap-1.5 border-y border-border/60 bg-muted/80 px-3 py-1 text-left text-[11px] text-muted-foreground backdrop-blur-sm hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              <UnfoldVertical className="h-3 w-3 shrink-0" aria-hidden />{hunk.header}
+            </button>
+            : <div className="sticky top-0 z-[1] border-y border-border/60 bg-muted/80 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
               {hunk.header}
             </div>
           )}

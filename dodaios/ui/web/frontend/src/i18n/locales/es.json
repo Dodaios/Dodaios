@@ -8762,7 +8762,9 @@
       "stale": "No se pudo actualizar. Se muestra el resultado anterior.",
       "open": "Abrir archivo",
       "unchanged": "{count} líneas sin cambios",
-      "one_line": "1 línea sin cambios"
+      "one_line": "1 línea sin cambios",
+      "full_file": "Mostrar el archivo completo",
+      "full_unavailable": "No se puede mostrar el archivo completo para este cambio. Se muestran las líneas modificadas."
     },
     "aria": "Panel lateral",
     "tabs_aria": "Pestañas del panel lateral",
