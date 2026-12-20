@@ -10,11 +10,17 @@ repository, that worktree is exported, not the folder the thread was opened in.
 The review shows the folder and branch that travel. Plan and read-only sessions cannot dispatch. Use a connected project
 at the root of a Git repository with a commit and no unresolved conflicts.
 
-Choose the destination account or paired computer. Review the recent messages,
-remove private details and add a precise next step. Review the outgoing prompt,
-file list and exclusions or the complete patch before confirming. The destination
-uses its own model, permissions and usage allowance. Anyone with access to that
-destination may be able to read the exported work. Only send projects you trust.
+Choose **Ask the current agent** to spend one read-only turn in this thread.
+Opening the picker or reconnecting alone consumes no model turn. The current seat
+receives the chronological record and must return its final record code, objective,
+corrections, decisions, progress, files, tests, blockers and next steps.
+A missing or invalid response is reported. Use the manual option when the runtime
+cannot enforce a read-only turn or cannot read the temporary record.
+Check both the brief and the expandable conversation. Remove private details.
+Choose a destination and inspect the folder, source and base revisions, file
+list, exclusions and outgoing prompt before confirming. The destination uses its
+own model, permissions and usage allowance. Anyone with access to that destination
+may be able to read the exported work. Only send projects you trust.
 
 **Keep the source awake until the takeover message appears.** An accepted request
 or a URL alone is insufficient. The local composer stays paused across restarts.
@@ -25,13 +31,22 @@ that may have reached the destination is never automatically repeated.
 
 ## What travels
 
-Every coding runner can be the source. The export includes up to eight recent
-user and assistant messages (6,000 characters, editable up to 8,000). Tool output,
-internal reasoning, native session files, approval grants, account directories,
-ignored untracked files and credentials are outside the export. Name and content
-checks are conservative and cannot identify every possible secret. Inspect the
-source files before authorizing an export. An edited workspace, destination,
-account, permission mode or thread invalidates the review.
+The current runner determines the only provider cloud offered. All local coding
+sessions can send a portable checkpoint to a paired computer, including API,
+custom and ACP sources. Choose one of the supported unattended runtimes there.
+The record covers visible messages since the last clear, steering, question
+answers, plan decisions and available summaries. It excludes hidden reasoning,
+tool logs, attachments, native session files, approval grants, ignored new files
+and detected secrets. Affected event numbers appear beside the record. Check
+both text and files yourself. No scanner can find every secret.
+
+The record has no sliding window. Above 12,000 bytes the source reads a temporary
+file. Long computer records go beside the checkout. For a cloud session the
+record travels in the private synthetic commit as a named text file. Do not
+publish that commit. Environment tasks carry the record inline and refuse
+prompts above 256 KiB. Command-line limits can also prevent a cloud session.
+If the record is too big, use a computer or explicitly edit it before review.
+A changed thread, workspace, target, account or permission mode invalidates review.
 
 This starts an independent run at a turn boundary. In-flight tools, terminal
 processes, unsaved editor buffers and the original model's hidden state do not
@@ -41,30 +56,33 @@ computer running the original session to stay awake.
 
 | Destination | Requirements and transfer | Result |
 | --- | --- | --- |
-| Cloud session | Sign in to the subscription CLI. When the branch is published on GitHub at the current commit, the CLI runs with `--cloud` in a clean temporary checkout of that commit (shared objects, no project files, the GitHub remote) and local edits travel only as the reviewed patch in the prompt, as for a cloud task. Otherwise it uploads: `CCR_FORCE_BUNDLE=1` in a temporary project with one reviewed commit, no original remote or history. Large projects only work the GitHub way. | Confirmed by finding this request in the cloud history. Reopen the session with the same account. Review changes in the portal. |
-| Cloud task | Sign in and select a published environment with access to the matching GitHub repository. The local branch and its origin tracking ref must agree. A text patch up to 48 KiB includes staged, unstaged, deleted and up to 80 new files. | The existing experimental cloud adapter submits once. The agent must verify the base SHA and apply the patch. Receipt proves admission only. Check the applied patch and result in the portal. |
-| Paired computer | In Computers, connect and verify the host key. Install Git, a POSIX shell and a supported noninteractive CLI, then sign in there. Windows needs Git Bash and a process that survives the login session. | An isolated checkout in `~/jarvis-agents/.handoffs/<code>/project` runs in the background. A second SSH connection checks the worker or its exit record after the first connection closes. Keep the target awake. |
+| Cloud session | Sign in to the matching subscription CLI. Start a new session with a clean checkout of a published base on GitHub and an explicit patch, or upload a synthetic commit without history or remotes. | The provider must replay the full prompt and a successful workspace check. |
+| Cloud task | Select a matching environment with access to the GitHub repository. The task receives the branch, expected base and exact patch. | The experimental adapter submits once. A task ID or prompt receipt alone cannot confirm takeover. |
+| Paired computer | Verify the SSH host key. Install Git, a POSIX shell and a supported CLI, then sign in there. Windows needs Git Bash and a process that survives the login session. | Before launch, check the runtime login, uploaded bytes and Git tree. A fresh SSH connection checks the verified tree and worker or exit record after the first connection closes. Keep the target awake. |
 
-Both snapshot paths export the working tree including eligible untracked files,
-with no staging metadata. Limits are 25,000 paths, 2 MiB per file and 32 MiB total.
-A project over the total is refused before any file is read, with its largest
-folders named. The patch path takes at most 80 new files. A refusal lists the
-files to commit, ignore or remove.
-Clear **Include new files that are not committed yet** (or choose **Leave new
-files here and review again** on such a refusal) to send only tracked changes:
-files Git does not track stay on this computer.
-Review the omitted files, especially binary assets, symlinks and potential secrets.
-A missing dependency can prevent the remote build. For the patch path, local
-commits must already be published. No automatic push or environment creation occurs.
+The snapshot captures the resulting files including local commits, renames,
+deletions, binaries and staged and unstaged edits. It does not publish history
+or copy the index. If a staged file was edited again, a separate recovery
+patch preserves that staged version. The final working copy wins. A GitHub
+start needs an already published ancestor on the current branch, main or master.
+The patch is limited to 48 KiB and 80 new files. A full snapshot supports
+25,000 paths, 2 MiB per file and 32 MiB of project data. Check omitted files
+and links for missing dependencies. Uncheck **Include new files that are not
+committed yet** to omit untracked files explicitly.
+
+On cloud destinations the agent checks the base, applies the patch to the
+index and working tree and runs a specified clean-tree command. The source
+compares its tool result to an independently computed tree ID. If the provider
+omits that evidence, including on legacy task histories, the panel leaves
+takeover unconfirmed. Check the destination manually. Never resubmit just
+because the check is unavailable.
 
 For current task environments the adapter resolves the repository ID with
 GitHub after consent, checks membership and requests a branch override.
 Legacy environments must identify the exact repository slug. When the adapter
 cannot establish that match, select a different environment or destination.
 
-The destination registry accepts the session and task adapters and their
-noninteractive computer commands. Other CLI and ACP runners can export context
-but have no verified unattended command and receipt contract here. A remote
+A remote
 computer uses its own login, with default edit approvals or workspace-write
 sandboxing. It cannot answer an interactive question through a sleeping laptop.
 Cloud permissions and questions remain in the provider portal. Usage counts

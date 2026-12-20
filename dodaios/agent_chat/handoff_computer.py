@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import re
 import shlex
 import tempfile
@@ -34,8 +35,11 @@ def _bundle(workspace: Workspace) -> str:
 
 
 def prepare_script(path: str, binary: str) -> str:
+    login = {"codex": "codex login status", "claude": "claude auth status"}.get(binary, "true")
     return (
-        "set -eu\numask 077\n"
+        remote_os._source_agent_env() + "set -eu\numask 077\n"
+        "command -v base64 >/dev/null && command -v nohup >/dev/null || exit 78\n"
+        f"{login} </dev/null >/dev/null 2>&1 || exit 78\n"
         f"command -v git >/dev/null && command -v {shlex.quote(binary)} >/dev/null || exit 78\n"
         f'mkdir -p "$HOME/{ROOT}"\n'
         f'mkdir "$HOME/{path}"\n'
@@ -46,7 +50,8 @@ def unpack_script(path: str) -> str:
     return (
         f'set -eu\numask 077\ncd "$HOME/{path}"\n'
         "base64 -d < work.b64 > work.bundle\n"
-        "git -c core.hooksPath=/dev/null clone -q --template= work.bundle project\n"
+        "git -c core.autocrlf=false -c core.hooksPath=/dev/null clone -q "
+        "--template= work.bundle project\n"
         "cd project && git remote remove origin && git rev-parse HEAD > ../base\n"
     )
 
@@ -60,14 +65,14 @@ def github_unpack_script(path: str, workspace: Workspace) -> str:
     the remote is removed so the agent cannot push.
     """
     url = shlex.quote(f"https://github.com/{workspace.repo}.git")
-    git_ = "GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null"
+    git_ = "GIT_TERMINAL_PROMPT=0 git -c core.autocrlf=false -c core.hooksPath=/dev/null"
     return (
         f'set -eu\numask 077\ncd "$HOME/{path}"\n'
         f"{git_} clone -q --filter=blob:none --no-checkout --template= {url} project\n"
-        f"cd project\n{git_} checkout -q --detach {shlex.quote(workspace.head)}\n"
-        "if [ -s ../changes.patch ]; then git apply --whitespace=nowarn ../changes.patch; fi\n"
+        f"cd project\n{git_} checkout -q --detach {shlex.quote(workspace.base or workspace.head)}\n"
+        "if [ -s ../changes.patch ]; then git -c core.autocrlf=false "
+        "apply --index --whitespace=nowarn ../changes.patch; fi\n"
         "git remote remove origin\n"
-        f"{git_} add -A -- .\n"
         f"{git_} -c user.name=Dodaios -c user.email=checkpoint@localhost "
         "commit -q --allow-empty -m 'Reviewed workspace checkpoint'\n"
         "git rev-parse HEAD > ../base\n"
@@ -91,6 +96,10 @@ async def launch(
     else:
         files = [("work.b64", await asyncio.to_thread(_bundle, workspace))]
         unpack, unpack_s = unpack_script(path), 90
+    if workspace.conversation:
+        files.append(("conversation.txt", workspace.conversation))
+    if not workspace.tree:
+        await asyncio.to_thread(workspace.verify_tree)
     try:
         session = await get_service().connect(computer)
     except (ComputerError, ssh.SshError, OSError) as exc:
@@ -113,9 +122,24 @@ async def launch(
             has_initial_stdin=True,
             keep_stdin=False,
         )
+        checks = ""
         for name, data in [*files, ("stdin.init", prompt), ("worker.sh", script)]:
+            digest = hashlib.sha1(
+                f"blob {len(data.encode())}\0".encode() + data.encode(), usedforsecurity=False
+            ).hexdigest()
+            checks += f'test "$(git hash-object --no-filters {name})" = {digest}\n'
+
             await remote_os.upload_text(session, host, f"{path}/{name}", data, private=True)
-        setup = await remote_os.run_script(session, host, unpack, timeout_s=unpack_s)
+        verify = (
+            f'set -eu\ncd "$HOME/{path}"\n'
+            + checks
+            + unpack
+            + f'test "$(git write-tree)" = {shlex.quote(workspace.tree)}\n'
+            "git -c core.autocrlf=false diff --quiet HEAD --\n"
+            'test -z "$(git ls-files -o --exclude-standard)"\n'
+            "git write-tree > ../verified\n"
+        )
+        setup = await remote_os.run_script(session, host, verify, timeout_s=unpack_s)
         if setup.exit_status != 0:
             raise Refused("setup")
         started = await remote_os.run_script(
@@ -143,6 +167,7 @@ def read_script(job_id: str, *, patch: bool) -> str:
             'git diff --cached --no-textconv --no-ext-diff --no-color "$base" -- | head -c 524289\n'
         )
     return prefix + (
+        'if test -s verified; then printf "tree %s\\n" "$(cat verified)"; fi\n'
         "if test -s exit.code; then\n"
         '  printf "exit %s\\n" "$(cat exit.code)"\n'
         "  tail -c 16000 stdout.log\n"
@@ -168,13 +193,18 @@ async def inspect(computer: str, job_id: str, *, patch: bool = False) -> dict[st
             raise Refused("size")
         return reviewed_patch(result.stdout)
     first, _, output = result.stdout.partition("\n")
+    proof = ""
+    if first.startswith("tree "):
+        proof = first[5:].strip()
+        first, _, output = output.partition("\n")
     status = first.strip()
     if status == "running":
-        return {"phase": "running"}
+        return {"phase": "running", "proof": proof}
     if re.fullmatch("exit [0-9]+", status):
         return {
             "phase": "done" if status == "exit 0" else "failed",
             "answer": redact_secrets(output),
+            "proof": proof,
             "exit": status[5:],
         }
     return {"phase": "unknown"}

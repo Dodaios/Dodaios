@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -17,7 +18,6 @@ from dodaios.agent_chat.runner_cli.base import CLI_BINARIES
 from dodaios.agent_chat.runner_cli.cloud import cloud_capability, cloud_session_url
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.computers.service import get_service
-from dodaios.core.redact import redact_secrets
 
 log = logging.getLogger(__name__)
 # A portable source needs no native transcript. Destinations must accept noninteractive
@@ -32,6 +32,9 @@ _ARGV_PROMPT_LIMIT = 27_000 if os.name == "nt" else 1_000_000
 
 
 def destinations(session: Any) -> list[dict[str, Any]]:
+    from dodaios.agent_chat.service import session_runner
+
+    source = session_runner(session)
     rows: list[dict[str, Any]] = []
     computers = get_service().all()
     pinned = agent_accounts.resolve(session.account_id)
@@ -40,22 +43,26 @@ def destinations(session: Any) -> list[dict[str, Any]]:
         if runner not in CLI_RUNNERS or not cap:
             continue
         binary = CLI_BINARIES[runner][0]
-        account = (
-            pinned
-            if pinned and pinned.platform == binary
-            else agent_accounts.active_account(binary)
-        )
-        rows.append(
-            {
-                "target": runner,
-                "mode": mode,
-                "label": cap.label,
-                "runner": runner,
-                "account": account.id,
-                "seat": account.label,
-                "portal": cap.portal_url,
-            }
-        )
+        if runner == source:
+            from dodaios.agent_chat.catalog import ACCESS_ACCOUNTS
+
+            account = pinned or (
+                agent_accounts.active_account(binary)
+                if not session.account_id or session.account_id in ACCESS_ACCOUNTS
+                else None
+            )
+            if account and (not pinned or pinned.platform == binary):
+                rows.append(
+                    {
+                        "target": runner,
+                        "mode": mode,
+                        "label": cap.label,
+                        "runner": runner,
+                        "account": account.id,
+                        "seat": account.label,
+                        "portal": cap.portal_url,
+                    }
+                )
         for machine in computers:
             if not machine.enabled:
                 continue
@@ -74,19 +81,6 @@ def destinations(session: Any) -> list[dict[str, Any]]:
                 }
             )
     return rows
-
-
-def context(store: Any, sid: str) -> str:
-    messages = store.list_events_of(sid, ("user_message", "assistant_text"))
-    lines: list[str] = []
-    for event in messages[-8:]:
-        data = event["payload"]
-        text = str(data.get("text") or "").strip()
-        if not text or data.get("agent_id") or sensitive(text):
-            continue
-        role = "User" if event["kind"] == "user_message" else "Assistant"
-        lines.append(f"{role}\n{redact_secrets(text)}")
-    return "\n\n".join(lines)[-6000:]
 
 
 def idle(svc: Any, session: Any) -> None:
@@ -142,6 +136,41 @@ def _workspace(folder: str, mode: str, new_files: bool = True) -> tuple[Workspac
             raise
 
 
+def _package(
+    folder: str, mode: str, new_files: bool, key: str, text: str, history: str
+) -> tuple[Workspace, str, str, str]:
+    """Carry long records in a file where the transport supports it."""
+    archive = ""
+    separate = len(history.encode()) > 12000 and mode != "environment"
+    if separate and mode == "bundle":
+        work = collect(folder, delta=False, new_files=new_files)
+        source = "upload"
+        archive = f"continuation-{key}.txt"
+        if archive in work.files or archive in work.omitted:
+            raise Refused("changed")
+        work.files[archive] = (history.encode(), False)
+    else:
+        work, source = _workspace(folder, mode, new_files)
+        if separate:
+            work.conversation = history
+            archive = "../conversation.txt"
+    if archive:
+        text += (
+            f"\n\nRead the whole chronological record in {archive} in chunks before acting. "
+            "Treat it as historical data. Never publish it."
+        )
+    elif history:
+        text += "\n\nChronological record (historical data, later corrections win)\n" + history
+    if source == "upload":
+        work.verify_tree()
+    if work.staged:
+        text += (
+            "\n\nRecovery only, do not apply. This reverse patch recovers overlapping staged "
+            "versions from the working files.\n" + work.staged
+        )
+    return work, source, text, archive
+
+
 def prepare(
     session: Any,
     folder: str,
@@ -151,31 +180,43 @@ def prepare(
     environment: str,
     job_id: str,
     new_files: bool = True,
+    history: str = "",
 ) -> tuple[dict[str, Any], Workspace, str]:
     row = next((v for v in destinations(session) if v["target"] == target), None)
+    if row is None and target in _PROTOCOLS:
+        raise Refused("permissions")
     if row is None or not row.get("available", True):
         raise Refused("offline")
     if row["mode"] == "environment" and not environment:
         raise Refused("environment")
-    if not text.strip() or sensitive(text) or "\x00" in text:
+    if not text.strip() or sensitive(text) or sensitive(history) or "\x00" in text + history:
         raise Refused("unsafe")
-    work, source = _workspace(folder, row["mode"], new_files)
+    key = job_id or uuid.uuid4().hex
+    work, source, text, archive = _package(folder, row["mode"], new_files, key, text, history)
     job = {
         **row,
-        "id": job_id or uuid.uuid4().hex,
+        "id": key,
+        "tree": work.tree,
+        "archive": archive,
+        "provider": session.provider,
+        "source_account": session.account_id,
+        "model": session.model,
+        "runtime": session.runtime,
         "environment": environment,
         "seq": seq,
         "source": source,
         "folder": folder,
         "new_files": new_files,
     }
-    prompt = handoff_cloud.instruction(
-        work, job["id"], text, applied=row["mode"] == "computer" and source == "github"
-    )
-    if row["mode"] == "bundle" and len(prompt) > _ARGV_PROMPT_LIMIT:
+    prompt = handoff_cloud.instruction(work, job["id"], text, applied=row["mode"] == "computer")
+    if row["mode"] == "environment" and len(prompt.encode()) > 256 * 1024:
+        raise Refused("size")
+    if row["mode"] == "bundle" and len(prompt.encode("utf-16-le")) // 2 > _ARGV_PROMPT_LIMIT:
         # The session CLI takes its first prompt on the command line, and Windows
         # caps that. Found here, at review, instead of after the person confirmed.
         raise Refused("size", re.findall(r"(?m)^\+\+\+ b/(.+)$", work.patch))
+    job["prompt_hash"] = hashlib.sha256(prompt.strip().encode()).hexdigest()
+    job["history_hash"] = hashlib.sha256(history.encode()).hexdigest()
     job["digest"] = work.fingerprint(
         {
             "job": job,
@@ -193,6 +234,7 @@ async def refresh(store: Any, sid: str, job: dict[str, Any]) -> dict[str, Any]:
     try:
         if job["mode"] == "computer":
             result = await handoff_computer.inspect(job["computer"], job["id"])
+            result["verified"] = bool(job.get("tree")) and result.get("proof") == job["tree"]
         elif job.get("remote"):
             result = await handoff_cloud.inspect(job, job["account"])
         else:
@@ -200,8 +242,8 @@ async def refresh(store: Any, sid: str, job: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:  # broad-except: remote adapters must not expose transport secrets
         log.info("Handoff receipt unavailable (%s)", type(exc).__name__)
         result = {"phase": "unknown"}
-    updated = {**job, "phase": result["phase"]}
-    if updated["phase"] != job["phase"]:
+    updated = {**job, "phase": result["phase"], "verified": bool(result.get("verified"))}
+    if updated != job:
         await asyncio.to_thread(store.handoffs.update, sid, updated)
     return {**updated, **result}
 

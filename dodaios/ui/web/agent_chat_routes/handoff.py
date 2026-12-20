@@ -19,6 +19,7 @@ log = logging.getLogger(__name__)
 _REASONS = {
     key: key
     for key in (
+        "brief_failed",
         "missing",
         "environment",
         "offline",
@@ -42,10 +43,12 @@ _FILE_NAME = re.compile(r"[\x00-\x1f\x7f]")
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal[
-        "options", "preview", "start", "check", "read", "patch", "release", "environments"
+        "options", "brief", "preview", "start", "check", "read", "patch", "release", "environments"
     ]
     target: str = Field("", max_length=200)
-    text: str = Field("", max_length=8000)
+    text: str = Field("", max_length=4_000_000)
+    history: str = Field("", max_length=4_000_000)
+    seq: int | None = Field(None, ge=0)
     environment: str = Field("", pattern=r"^[a-zA-Z0-9._~-]{0,160}$")
     id: str = Field("", pattern=r"^(?:[0-9a-f]{32})?$")
     digest: str = Field("", pattern=r"^(?:[0-9a-f]{64})?$")
@@ -148,17 +151,23 @@ async def _transfer(
     if not session.cwd or not store.last_seq(sid):
         raise Refused("repository")
     folder = await _work_folder(request, svc, session)
+    seq = store.last_seq(sid)
+    if body.seq is not None and body.seq != seq:
+        raise Refused("changed")
     draft, work, prompt = await asyncio.to_thread(
         handoff.prepare,
         session,
         folder,
-        store.last_seq(sid),
+        seq,
         body.target,
         body.text,
         body.environment,
         body.id if body.action == "start" else "",
         body.new_files,
+        body.history,
     )
+    if store.last_seq(sid) != seq:
+        raise Refused("changed")
     if body.action == "preview":
         return {**draft, **work.describe(), "prompt": prompt}
     if not body.confirm or not body.id or draft["digest"] != body.digest:
@@ -176,10 +185,20 @@ async def post_handoff(request: Request, session_id: str, body: Action) -> Any:
     sid = session_id
     try:
         job = handoff.current(store, sid)
-        if body.action == "options":
+        if body.action in {"options", "brief"}:
+            from dodaios.agent_chat import handoff_brief
+            from dodaios.agent_chat.service import session_runner
+
+            seq = store.last_seq(sid)
+            if body.action == "brief":
+                if job or body.seq != seq:
+                    raise Refused("changed")
+                return await handoff_brief.generate(svc, session, seq)
             return {
+                "seq": seq,
+                "runner": await asyncio.to_thread(session_runner, session),
                 "choices": await asyncio.to_thread(handoff.destinations, session),
-                "text": await asyncio.to_thread(handoff.context, store, sid),
+                **await asyncio.to_thread(handoff_brief.transcript, store, sid),
             }
         if body.action in {"read", "patch", "environments"}:
             return await _read_target(session, body, job)
