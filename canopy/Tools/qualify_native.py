@@ -128,16 +128,33 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 arg=[width, height],
             )
             video = page.locator("#screen")
-            before = video.evaluate("v => v.getVideoPlaybackQuality().totalVideoFrames")
-            page.wait_for_function(
-                """n => document.querySelector('#screen').getVideoPlaybackQuality()
-                    .totalVideoFrames >= n + 10""",
-                arg=before,
-            )
             page.locator("#pause").click()
             page.locator('#pause[data-tip="resume"]').wait_for()
+            # Site() begins a gradual approach even when the reported view
+            # is already "home". An explicit Home takes the lens to its final
+            # pose. Wait for the flight and subsequent decoded frames.
+            page.keyboard.press("Home")
             page.keyboard.press("h")
             page.locator("#hud").wait_for(state="hidden")
+            before = video.evaluate("""v => {
+                const q = v.getVideoPlaybackQuality();
+                return [v.currentTime, q.totalVideoFrames - q.droppedVideoFrames];
+            }""")
+            page.wait_for_function(
+                """([t, n]) => {
+                    const v = document.querySelector('#screen');
+                    const q = v.getVideoPlaybackQuality();
+                    const shown = q.totalVideoFrames - q.droppedVideoFrames;
+                    return v.currentTime >= t + 2 && shown >= n + 30;
+                }""",
+                arg=before,
+            )
+            require(
+                stats.get("paused")
+                and stats.get("view") == "home"
+                and stats.get("map") == district,
+                "Camera or scene changed during capture",
+            )
             name = f"{len(frames)}-{mode}-{district}.png"
             page.screenshot(path=output / name)
             page.keyboard.press("h")
@@ -166,6 +183,20 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 flush=True,
             )
     return frames
+
+
+def request_exit(http, token: str) -> None:
+    # A slow resolution switch can outlive a failed test. The station rejects
+    # exit until that action finishes. Killing just the Windows bootstrapper
+    # would leave the station holding files in the disposable profile.
+    deadline = time.monotonic() + 180
+    while True:
+        response = http.post("/manage/exit", headers={"X-Canopy-Session": token}, max_redirects=0)
+        if response.ok:
+            return
+        if response.status != 409 or time.monotonic() >= deadline:
+            raise RuntimeError(f"Station rejected shutdown ({response.status})")
+        time.sleep(1)
 
 
 def qualify(build: Path, output: Path, channel: str | None, reference: Path | None) -> None:
@@ -246,9 +277,7 @@ def qualify(build: Path, output: Path, channel: str | None, reference: Path | No
             finally:
                 try:
                     if token and process.poll() is None:
-                        http.post(
-                            "/manage/exit", headers={"X-Canopy-Session": token}, max_redirects=0
-                        )
+                        request_exit(http, token)
                         require(process.wait(timeout=45) == 0, "Station shutdown failed")
                 finally:
                     if process.poll() is None:

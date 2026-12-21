@@ -1,13 +1,35 @@
 """Verify that a full-resolution, high-contrast frame alone cannot pass visual parity."""
 
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
-from Tools.qualify_native import MATERIALS, appearance, compare_windows, verify_renderer
+from Tools.qualify_native import (
+    MATERIALS,
+    appearance,
+    compare_windows,
+    request_exit,
+    verify_renderer,
+)
 
 
 class RenderQualityTests(unittest.TestCase):
+    def test_shutdown_waits_only_for_an_active_package_operation(self):
+        http = Mock()
+        http.post.side_effect = [
+            SimpleNamespace(ok=False, status=409),
+            SimpleNamespace(ok=True, status=200),
+            SimpleNamespace(ok=False, status=403),
+        ]
+        with patch("Tools.qualify_native.time.sleep") as wait:
+            request_exit(http, "test")
+            with self.assertRaisesRegex(RuntimeError, "403"):
+                request_exit(http, "test")
+        wait.assert_called_once_with(1)
+        self.assertEqual(http.post.call_count, 3)
+
     def test_shader_evidence_is_required_for_every_renderer(self):
         complete = f"Canopy surfaces ready: {len(MATERIALS)} on METAL_SM6"
         paint = "Canopy entry: workstation paint confirmed"
