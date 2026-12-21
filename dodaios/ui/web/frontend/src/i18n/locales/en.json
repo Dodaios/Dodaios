@@ -458,6 +458,7 @@
     "updated": "updated {ago}",
     "ghost": "ghost",
     "bot": "Bot",
+    "file": "{count} file",
     "files": "{count} files",
     "receives_from": "receives changes from",
     "behind": "This branch is behind {base}. Update it.",
@@ -1228,6 +1229,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "package": "Start the installed campus here. For first use, open {installer} for this computer. If you have the portable version, open it first, then retry.",
       "window": "Open the campus in its own window",
       "continue": "Open Canopy in this window",
       "continue_hint": "This preview can open the campus directly in this window. Make sure Canopy is running on this computer.",

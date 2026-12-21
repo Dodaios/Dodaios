@@ -62,6 +62,9 @@
 .cr-add { background: rgb(46 178 79 / .13); }
 .cr-del { background: rgb(237 77 80 / .13); }
 .cr-line:hover { background: rgb(97 156 255 / .15); }
+/* A narrow panel breaks long lines instead of scrolling them sideways. */
+.cr-wrap .cr-line { grid-template-columns: 36px 36px 22px minmax(0, 1fr); }
+.cr-wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cr-note { width: min(76cqw, 550px); padding: 10px; margin: 5px 16px; font-size: 13px; border-left: 2px solid hsl(var(--primary)); overflow-wrap: anywhere; }
 @container review (max-width: 765px) {
   .cr-layout { grid-template-columns: minmax(0, 1fr); }

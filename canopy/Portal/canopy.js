@@ -180,7 +180,7 @@ function updateGate() {
   const m = s.status;
   const operation = packageAction();
   const busy = s.arriving || !!operation || s.scene === "loading" || s.switching;
-  const problem = s.fail || m.error;
+  const problem = s.fail || m.error || (m.phase_game === "materials" && "materials");
   const repair = m.error === "runtime_changed" || m.phase_game === "damaged";
   const installed = !!m.installed;
   $("entrance").classList.toggle("preparing", busy);
@@ -195,7 +195,7 @@ function updateGate() {
         ? "repair"
         : !installed
           ? "install"
-          : ["error", "link", "unsupported"].includes(s.fail)
+          : ["error", "link", "unsupported", "materials"].includes(problem)
             ? "retry"
             : "enter",
   );
@@ -251,6 +251,7 @@ function updateGate() {
   } else if (problem) {
     tell = t(
       (repair && s.fail === "missing" ? "damaged" : s.fail) ||
+      (m.phase_game === "materials" && "materials") ||
         {
           runtime_changed: "damaged",
           missing_package: "missing",
@@ -323,7 +324,7 @@ async function reconnect(play) {
     previous !== "uninstall" &&
     s.status.installed &&
     !s.status.error &&
-    s.status.phase_game !== "damaged"
+    !["damaged", "materials"].includes(s.status.phase_game)
   )
     await enter();
 }
@@ -444,6 +445,7 @@ async function start() {
   s.waiting = true;
   try {
     if (!s.connected) return await reconnect(true);
+    if (s.status.phase_game === "materials") await net.manage("stop");
     s.fail = "";
     if (
       !s.status.installed ||
@@ -894,6 +896,10 @@ function eventFrame(m) {
       s.install = false;
     }
     if (s.install && m.phase === "error") s.install = false;
+    if (m.phase_game === "materials" && s.scene !== "gate" && !s.switching) {
+      onFailure("materials");
+      return;
+    }
     if (s.scene === "world" && m.phase_game === "idle" && last.phase_game !== "idle") {
       gate();
       return;
@@ -2207,7 +2213,7 @@ async function arrive() {
     s.status.installed &&
     !s.status.error &&
     !packageAction() &&
-    !["damaged", "missing", "error"].includes(s.status.phase_game)
+    !["damaged", "missing", "error", "materials"].includes(s.status.phase_game)
   ) {
     await start();
   } else {

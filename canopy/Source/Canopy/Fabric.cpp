@@ -8,6 +8,10 @@
 #include "Engine/World.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "MaterialShared.h"
+#include "Misc/App.h"
+#include "RHIGlobals.h"
+#include "RHIStrings.h"
 #include "MeshDescription.h"
 #include "MeshDescriptionBuilder.h"
 #include "MeshUVChannelInfo.h"
@@ -157,20 +161,35 @@ Fabric::Fabric(UWorld* Space)
     FParse::Value(FCommandLine::Get(), TEXT("CanopyRoot="), Home);
     Host = Space->SpawnActor<AActor>();
     Root = Pivot(nullptr, T::Identity);
+    const auto Platform = GetFeatureLevelShaderPlatform(Space->GetFeatureLevel());
     for (const TCHAR* Type : {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"),
                               TEXT("Viewport"), TEXT("River")})
     {
         FString Asset = FString::Printf(TEXT("/Game/Surfaces/%s.%s"), Type, Type);
         UMaterial* M = LoadObject<UMaterial>(nullptr, *Asset);
-        if (!M)
+        if (!M || M->IsDefaultMaterial())
         {
             UE_LOG(LogTemp, Error, TEXT("Canopy missing surface %s"), Type);
-            M = UMaterial::GetDefaultMaterial(MD_Surface);
+            return;
+        }
+        // A cooked asset can load even when the active GPU has no usable
+        // shader map for it. The editor may still be compiling asynchronously.
+        if (FPlatformProperties::RequiresCookedData() && FApp::CanEverRender())
+        {
+            const auto* Resource = M->GetMaterialResource(Platform);
+            if (!M->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes) || !Resource ||
+                !Resource->HasValidGameThreadShaderMap() || !Resource->IsGameThreadShaderMapComplete())
+            {
+                UE_LOG(LogTemp, Error, TEXT("Canopy unusable surface %s on %s"), Type, *LexToString(Platform));
+                return;
+            }
         }
         auto* Inst = UMaterialInstanceDynamic::Create(M, Host);
         Inst->AddToRoot();
         Materials.Add(Type, Inst);
     }
+    bSurfacesReady = true;
+    UE_LOG(LogTemp, Display, TEXT("Canopy surfaces ready: %d on %s"), Materials.Num(), *LexToString(Platform));
 }
 Fabric::~Fabric()
 {

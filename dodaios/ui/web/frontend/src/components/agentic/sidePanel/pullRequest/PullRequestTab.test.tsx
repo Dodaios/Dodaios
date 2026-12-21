@@ -355,10 +355,11 @@ describe("the Pull request tab", () => {
     expect(git).toEqual([]);
   });
 
-  it("loads the diff only when the Code tab opens", async () => {
+  it("loads the diff only when the Code tab opens, breaking long lines to the panel's width", async () => {
     mount();
     fireEvent.click(await screen.findByTestId("pr-tab-code"));
-    expect(await screen.findByLabelText("Filter loaded files")).toBeTruthy();
+    const filter = await screen.findByLabelText("Filter loaded files");
+    expect(filter.closest(".cr-changes")?.classList.contains("cr-wrap")).toBe(true);
   });
 
   it("starts reading a clicked pull request before its tab is drawn, and reads it once", async () => {

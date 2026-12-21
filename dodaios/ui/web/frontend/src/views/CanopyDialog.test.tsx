@@ -374,12 +374,10 @@ it("allows a manual retry after an interrupted save without retrying the launche
   ]);
 });
 
-it.each([
-  ["Win32", false], ["MacIntel", true], ["Linux", true],
-] as const)("leaves browser downloads intact on %s with bridge=%s", async (platform, embedded) => {
+it.each(["Win32", "MacIntel", "Linux"])("leaves browser downloads intact on %s", async (platform) => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform);
-  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", embedded);
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", false);
   request.mockResolvedValueOnce(Response.json(ready));
   render(<CanopyDialog onClose={vi.fn()} />);
   const frame = await screen.findByTitle("Canopy");
@@ -388,6 +386,27 @@ it.each([
   expect(screen.queryByRole("button", { name: translate("sidebar.canopy.save") })).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it.each([["MacIntel", "Canopy.pkg"], ["Linux x86_64", "Canopy.deb"]])(
+  "starts the native %s campus and never offers a Windows installer", async (platform, filename) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+    request.mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(Response.json({ started: true }))
+      .mockResolvedValueOnce(Response.json(ready));
+    render(<CanopyDialog onClose={vi.fn()} />);
+    const action = await startButton();
+    expect(screen.getByText(new RegExp(filename)).textContent).not.toContain(".exe");
+    fireEvent.click(action);
+    const frame = await screen.findByTitle("Canopy");
+    expect(frame.getAttribute("src")).toBe(origin + "/?lang=en&host=desktop&join=1");
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-downloads");
+    expect(screen.queryByRole("button", { name: translate("sidebar.canopy.save") })).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      origin + "/ready", "/api/downloads/canopy/start", origin + "/ready",
+    ]);
+  },
+);
 
 it("times out without polling or accepting a late response", async () => {
   vi.useFakeTimers();

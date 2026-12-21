@@ -7,8 +7,9 @@
  * period on blur so brief focus flickers never stutter).
  *
  * Syncs `document.documentElement.dataset.windowPaused = "true"` whenever the
- * window is hidden, minimized, or unfocused past the grace window so CSS
- * animations pause cleanly at zero GPU cost without touching React state.
+ * window is hidden, minimized, or unfocused past the grace window so
+ * decorative CSS animations pause without touching React state. Visible progress
+ * indicators can keep moving even when another window has focus.
  *
  * The Electron shell is the authority for that window. A click in the side
  * browser blurs this renderer without leaving the window, and Windows can
@@ -51,6 +52,10 @@ let desktopSnapshot: {
 let desktopUnsubscribe: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
+function currentVisibility(): boolean {
+  return desktopSnapshot?.visible ?? !docHidden;
+}
+
 function syncDomAttribute(nextPaused: boolean): void {
   if (typeof document === "undefined" || !document.documentElement) return;
   if (nextPaused) {
@@ -92,6 +97,8 @@ function recompute(): void {
   } else {
     nextPaused = docHidden || desktopInactive || blurPaused;
   }
+  // Blur -> minimize -> show inactive can change visibility without changing paused.
+  document.documentElement.toggleAttribute("data-window-visible", currentVisibility());
   if (nextPaused === paused) return;
   paused = nextPaused;
   syncDomAttribute(paused);
@@ -195,8 +202,7 @@ function ensureInitialized(): void {
   if (initialized || typeof window === "undefined" || typeof document === "undefined") return;
   initialized = true;
   docHidden = document.hidden === true;
-  paused = docHidden || desktopInactive || blurPaused;
-  syncDomAttribute(paused);
+  recompute();
 
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("focus", handleFocus);
@@ -213,6 +219,12 @@ function ensureInitialized(): void {
   desktopUnsubscribe = bridge?.onWindowActivity?.(handleDesktopActivity) ?? null;
   // Sync initial Electron window state if the window started minimized/backgrounded.
   void bridge?.getWindowActivity?.().then(handleDesktopActivity).catch(() => undefined);
+}
+
+/** Progress remains visible when another window has keyboard focus. */
+export function isWindowVisible(): boolean {
+  ensureInitialized();
+  return currentVisibility();
 }
 
 /** True while the window is hidden, minimized, occluded, or unfocused-idle. */
@@ -287,6 +299,7 @@ export function resetWindowActivityForTests(): void {
   hasDesktopBridge = false;
   desktopSnapshot = null;
   paused = docHidden;
+  if (typeof document !== "undefined") document.documentElement.removeAttribute("data-window-visible");
   syncDomAttribute(paused);
   for (const listener of listeners) listener();
 }

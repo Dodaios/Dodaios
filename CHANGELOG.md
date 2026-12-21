@@ -11,6 +11,48 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.3.1] — 2026-12-21
+
+This release carries every change of 7.3.0 below, which was tagged but not published.
+
+### Fixed
+
+- Send an edit made in the same second as the last commit to another computer: the copy for a thread there kept the committed version of a file whose size did not change (#2674)
+- Keep the spinners of running chats in the sidebar moving while the window is visible but not focused (#2666)
+
+---
+
+## [7.3.0] — 2026-12-21
+
+### Added
+
+- Open a GitHub pull request link in its own Pull request tab of the IDE side panel and take it up to the merge there: checks, reviews and line comments, conflicts, ready for review, auto-merge and the merge queue. The tab opens fast, and a server that is older than the app asks for a restart instead of failing (#2658, #2664)
+- Undo and redo chosen edits of a coding chat with a time machine: each reversal is reviewed against the current files, and a conflict needs a decision before anything is written (#2662)
+- Show the whole file with its changes in place in the Changes review (#2661)
+- Choose a project source before connecting a folder in the IDE (#2654)
+- Show installed Ollama models with their tool support, and let agents pick a visible model and a default worker model (#2647)
+- Pick a provider's model on the Agents page and see the exact model ID and upstream error (#2651)
+
+### Changed
+
+- Send only what changed for each turn of a thread on another computer: an unchanged turn sends nothing instead of the whole folder again (#2660)
+- Check a coding session handed over to another provider against a reviewed brief and its files before the new provider takes over (#2656)
+- Harden security across the local API, configuration, git and system calls, trust rules and marketplace plugins (#2640)
+
+### Fixed
+
+- Refuse a connected computer that is really this computer, so a thread never runs here while the app names another computer (#2663)
+- Show the cloud mark, with the computer's name, for every thread that runs on another computer (#2659)
+- Show images an agent inspected with their work group and fold them with the trace (#2657)
+- Read answers aloud in the Agentic IDE with Grok Voice again, and show playback errors (#2655)
+- Keep loading spinners moving in a visible desktop window (#2652)
+- Keep pinned provider and chat models, and show which gateway model a provider Test used (#2651)
+- Close the desktop window on macOS and Linux when the app behind it stops, even without a clean shutdown (#2643)
+- Size API key fields to the settings pane (#2647)
+- Keep a coding agent stopped when Stop is pressed during a provider failover (#2641)
+
+---
+
 ## [7.2.1] — 2026-12-17
 
 ### Changed

@@ -458,6 +458,7 @@
     "updated": "atualizado {ago}",
     "ghost": "conta excluída",
     "bot": "Bot",
+    "file": "{count} arquivo",
     "files": "{count} arquivos",
     "receives_from": "recebe alterações de",
     "behind": "Este branch está atrás de {base}. Atualize-o.",
@@ -1228,6 +1229,7 @@
   "sidebar": {
     "canopy": {
       "title": "Canopy",
+      "package": "Inicia o campus instalado aqui. Para instalar pela primeira vez, abre {installer} para este computador. Se usares a versão portátil, abre o Canopy e tenta novamente.",
       "window": "Abrir o campus em uma janela separada",
       "continue": "Abrir o Canopy nesta janela",
       "continue_hint": "A prévia pode abrir o campus diretamente nesta janela. Verifique se o Canopy está em execução neste computador.",
