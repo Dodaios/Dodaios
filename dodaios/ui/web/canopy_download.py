@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import stat
 import tempfile
@@ -21,6 +22,7 @@ _HORIZON_SETUP = (712723698, "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70
 _QUALITY_SETUP = (712726764, "166c4e70c388b5d4191e66e5ea4b05649aa539fdbe7e3c0040191b2c6825ddb0")
 _INSTALLER = "Canopy-Setup.exe"
 _SAVE_LOCK = threading.Lock()
+_LOG = logging.getLogger(__name__)
 
 
 def _linked(info: os.stat_result) -> bool:
@@ -158,6 +160,7 @@ def save_verified_installer() -> Path:
                     _require_directory(source.parent)
                     installed = source.lstat()
                 except FileNotFoundError:
+                    _LOG.debug("Canopy setup is offline. Reusing an earlier verified download.")
                     return previous
                 if _linked(installed) or installed.st_size != CANOPY_SETUP_SIZE:
                     return previous
