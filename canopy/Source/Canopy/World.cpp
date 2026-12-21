@@ -152,6 +152,7 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     Camera.Studio = Studio;
     Camera.Obstacle(Studio);
     Camera.Obstacle(Shell);
+    Camera.Obstacle(Beyond);
     Camera.Obstacle(Ledger);
     if (Id != 2)
         Camera.Obstacle(Draw.Load(TEXT("garden")));

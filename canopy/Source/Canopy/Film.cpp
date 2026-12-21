@@ -557,13 +557,19 @@ void Film::AdvancePlayer(double Delta)
             for (double Offset : {-1., 0., 1.})
             {
                 const V Start = Pilot.Feet + Side * Offset + V(0., 0., Z + Pilot.Height);
-                if (Free(Start, Start + Step + Ahead) < 1.f)
+                if (Free(Start, Start + Step + Ahead * (Z < 30. ? .25 : 1.)) < 1.f)
                     return;
             }
+        // Bridge boards and stone pavers have narrow joints. A sole spans
+        // those gaps but must still find support before crossing an edge.
         const V Top = Next + V(0., 0., 22.);
-        const float Floor = Free(Top, Next - V(0., 0., 27.));
+        const V Down(0., 0., 49.);
+        const V Toe = Ahead * .25;
+        float Floor = Free(Top, Top - Down);
+        if (Floor == 1.f)
+            Floor = Free(Top + Toe, Top + Toe - Down);
         if (Floor < 1.f)
-            Pilot.Feet = Top - V(0., 0., 49. * Floor);
+            Pilot.Feet = Top - Down * Floor;
     };
     const int Steps = FMath::Max(1, FMath::CeilToInt(Travel.Size() / 10.));
     for (int I = 0; I < Steps; ++I)

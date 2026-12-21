@@ -390,6 +390,9 @@ Library* Fabric::Load(const FString& Name)
     if (Name == TEXT("campus") || Name == TEXT("loft") || Name == TEXT("garden") || Name == TEXT("stations") ||
         Name == TEXT("archive") || Name == TEXT("review"))
         Set->Blockers = MakeShared<Sight>();
+    const bool Exterior = Name == TEXT("redwood") || Name == TEXT("mesa") || Name == TEXT("circuit");
+    if (Exterior)
+        Set->Blockers = MakeShared<Sight>();
     for (const auto& K : Doc->GetObjectField(TEXT("anchors"))->Values)
     {
         auto O = K.Value->AsObject();
@@ -487,6 +490,14 @@ Library* Fabric::Load(const FString& Name)
             Offset = End;
             continue;
         }
+        // Only index pedestrian surfaces at the studio entrances. The terrain
+        // and distant foliage have no place in the indoor sight grid.
+        const bool Pedestrian = !Exterior || GroupName == TEXT("Split-stone path") ||
+                                GroupName == TEXT("Entrance footbridge") || GroupName == TEXT("Creek footbridge") ||
+                                GroupName.StartsWith(TEXT("Landing ")) || GroupName.StartsWith(TEXT("Walkway ")) ||
+                                GroupName == TEXT("Woodland loop") || GroupName == TEXT("Civic avenue") ||
+                                GroupName == TEXT("Split flagstone") || GroupName == TEXT("Wash bridge") ||
+                                GroupName == TEXT("Visitor apron");
         const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
         if (Info->TryGetArrayField(TEXT("instances"), Items))
         {
@@ -500,7 +511,7 @@ Library* Fabric::Load(const FString& Name)
                     (GroupName == TEXT("Way light") || GroupName == TEXT("Path lantern") ||
                      GroupName == TEXT("Forest line interchange")))
                     Set->Luminaires.FindOrAdd(GroupName).Add(PlaceAt);
-                if (Set->Blockers && !Glass && Slot < 0)
+                if (Set->Blockers && Pedestrian && !Glass && Slot < 0)
                 {
                     const auto* Coords = reinterpret_cast<const Vertex*>(Binary.GetData() + Offset);
                     const auto* Faces = Binary.GetData() + Offset + int64(N) * sizeof(Vertex);
