@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [7.3.1] — 2026-12-21
+
 This release carries every change of 7.3.0 below, which was tagged but not published.
 
 ### Fixed
