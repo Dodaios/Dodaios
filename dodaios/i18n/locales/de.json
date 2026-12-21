@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "Im freigegebenen Plan sind Schritte offen. Der Agent hat keinen weiteren Fortschritt gemeldet. Prüfe vor dem Fortsetzen das letzte Ergebnis.",
+    "limit": "Im freigegebenen Plan sind Schritte offen. Das Limit für automatische Fortsetzungen ist erreicht. Prüfe den Stand und bitte den Agenten weiterzumachen."
+  },
   "google_voice": {
     "sign_in": "Melde dich in Antigravity erneut mit deinem persönlichen Google-Konto an und versuche es noch einmal.",
     "plan_required": "Für dieses Konto ist kein passendes persönliches Google-Abo freigeschaltet.",

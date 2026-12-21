@@ -77,6 +77,7 @@ class _SendState:
     author: dict[str, str] | None
     background_result: bool
     reply_to: dict[str, Any] | None = None
+    approved_plan: bool = False
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
     # The reservation: written once, by the reservation phase, never rebound afterwards.
@@ -254,6 +255,7 @@ class SendMixin(_HostBase):
         author: dict[str, str] | None = None,
         background_result: bool = False,
         reply_to: dict[str, Any] | None = None,
+        approved_plan: bool = False,
     ) -> str:
         """Persist the person's message and start the turn. Returns turn_id.
 
@@ -309,6 +311,7 @@ class SendMixin(_HostBase):
             author,
             background_result,
             reply_to,
+            approved_plan=approved_plan,
         )
         if await self._send_admit(st):
             return ""
@@ -1257,9 +1260,14 @@ class SendMixin(_HostBase):
         )
 
     def _send_turn_completion(self, st: _SendState, origin: _s.ChatTurn) -> TurnCompletion | None:
-        """The completion wrapper the lead and the society chats run their turn under."""
+        """Hold the finish event while a chat or approved build can continue."""
         from dodaios.agent_chat.turn_completion import TurnCompletion
 
+        if st.approved_plan and st.session.surface == "agent" and origin.direct_user:
+            return TurnCompletion(
+                self, st.handle, origin.user_text, context=st.prompt,
+                allow_correction=not st.read_only, approved_plan=True,
+            )
         return (
             TurnCompletion(
                 self,
@@ -1286,6 +1294,12 @@ class SendMixin(_HostBase):
     ) -> None:
         """Run the attempt, then as many continuations as the completion asks for."""
         run_prompt = st.prompt
+        if st.approved_plan:
+            run_prompt += (
+                "\n\nWork through the approved steps within existing permissions. "
+                "Keep the checklist current. Do not stop at a milestone. "
+                "If you cannot continue, explain the blocker and what is needed."
+            )
         for _ in range(_s.MAX_ASKS_PER_TURN + 2):
             if (
                 origin.direct_user
