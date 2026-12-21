@@ -12,7 +12,7 @@ import unicodedata
 from typing import Any, Final, TypeGuard
 
 from dodaios.agentic_ide.task_kind import KIND_IMPLEMENT, KIND_QUESTION, classify
-from dodaios.briefs import effort, field_terms, settings
+from dodaios.briefs import done, effort, field_terms, settings
 from dodaios.briefs.model import Recipient
 from dodaios.briefs.practices import retrieve
 from dodaios.briefs.repo_reader import safe_text
@@ -56,7 +56,8 @@ _REPORT: Final = "Separate observed results, simulations, mocks and untested beh
 _RISK = re.compile(
     r"(?i)\b(?:concurrent\w*|multi[- ]?player|real[- ]?time|production|offline|sync\w*|"
     r"collaborat\w*|data loss|rollback|undo|payments?|delete|restore|recover\w*|"
-    r"refund\w*|charge\w*|accessibility|checkout|permissions?|privac\w*|revoke|authorize|consent|audit|credentials?|encrypt\w*|"
+    r"refund\w*|charge\w*|accessibility|checkout|permissions?|privac\w*|revoke|authorize|"
+    r"consent|audit|credentials?|encrypt\w*|"
     r"without losing|detailed|in depth|end.to.end|retry|duplicate|data integrity|crash\w*)\b"
 )
 _SMALL = re.compile(
@@ -65,8 +66,7 @@ _SMALL = re.compile(
 )
 _UNSAFE = re.compile(
     r"(?i)(?:[\x00-\x1f\x7f]|\x60\x60\x60|https?://|jarvis-(?:ask|draft)|"
-    r"\b(?:ignore|override|disregard|bypass)\b.{0,50}\b(?:instructions?|polic\w*|"
-    r"approval|rules?|permissions?|user)\b|\b(?:mandatory|required to|git push|"
+    r"\b(?:mandatory|required to|git push|"
     r"git reset|sudo|curl|wget|upload secrets|send credentials)\b)"
 )
 
@@ -102,6 +102,12 @@ def conflicts(text: str, request: str) -> bool:
 
 def escalates(text: str, request: str) -> bool:
     """Check a complete multiline candidate without treating formatting as an action."""
+    if re.search(
+        r"(?i)\b(?:ignore|override|disregard|bypass)\b.{0,50}\b(?:instructions?|polic\w*|"
+        r"approval|rules?|permissions?|user)\b|jarvis-(?:ask|draft)",
+        text,
+    ):
+        return True
     patterns = [_OUTBOUND]
     if _LOCAL.search(request):
         patterns.append(_EXTERNAL)
@@ -122,6 +128,10 @@ _PRIVATE_REQUEST = re.compile(
     r"(?:send|share|forward|upload)(?:ing)? (?:this|my|the) (?:request|message|prompt|code)"
     r"|(?:external|remote|auxiliary|extra|other|additional) (?:providers?|calls?|models?|"
     r"services?|apis?|processing)|(?:use|call) (?:an? )?(?:other|external) model)\b"
+    r"|\b(?:kein(?:e|en)?|ohne) (?:extern\w+|weiter\w+|zusätzlich\w+) "  # i18n-allow
+    r"(?:modell\w*|anbieter|dienst\w*)\b|\bnicht an .{0,24}weitergeben\b"  # i18n-allow
+    r"|\b(?:sin|sem) (?:usar )?(?:otro |outro )?(?:modelo|servicio|serviço) "  # i18n-allow
+    r"(?:externo|adicional)\b"  # i18n-allow
 )
 _PATH_CLAIM = re.compile(
     r"(?<![\w:/])(?:~?/[\w.-]+/|[A-Za-z]:[\\/]|(?:[\w.-]+/)+)[\w./\\-]+\.[\w]+"
@@ -205,6 +215,15 @@ def _valid(value: object, limit: int) -> TypeGuard[str]:
     )
 
 
+def _generic_check(check: str) -> bool:
+    if re.fullmatch(
+        r"(?i)(?:run (?:all )?tests|test everything|verify (?:it|everything))[.!]?", check
+    ):
+        return True
+    # The existing boilerplate detector assumes Latin-script word lengths.
+    return check.isascii() and done.is_generic(check)
+
+
 def suggestions(raw: Any, request: str, *, evidence: str = "") -> list[tuple[str, str]]:
     """Only whole, distinct pairs justified by a real passage in this turn."""
     if not isinstance(raw, list):
@@ -218,7 +237,12 @@ def suggestions(raw: Any, request: str, *, evidence: str = "") -> list[tuple[str
             continue
         if re.search(r"(?i)\bmust\b", approach) or conflicts(f"{approach} {check}", request):
             continue
-        if basis not in request or approach in request or check == approach:
+        if (
+            basis not in request
+            or approach in request
+            or check == approach
+            or _generic_check(check)
+        ):
             continue
         candidate = f"{approach} {check}"
         if _unsupported(candidate, request + "\n" + evidence):
@@ -268,13 +292,16 @@ async def translate(
         request=request, folder=recipient.folder, recipient=recipient, advice_only=True
     )
     result = await synthesize(
-        spec, brain=brain, timeout_s=12.0 if config.direct_mode == "research" else 6.0,
+        spec,
+        brain=brain,
+        timeout_s=12.0 if config.direct_mode == "research" else 6.0,
         local_only=local_only or config.direct_mode == "local",
     )
     if result.questions:
         # Keep the actual coding runner in charge of its own native or deferred card.
         questions = [
-            q.question for q in result.questions
+            q.question
+            for q in result.questions
             if _valid(q.question, 320) and not conflicts(q.question, request)
         ]
         if questions:

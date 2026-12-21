@@ -659,9 +659,9 @@ async def _compose(
 ) -> SynthesisResult:
     """Synthesize a concise, repo-grounded brief asynchronously.
 
-    Uses ``dodaios.agentic_ide.writer`` (``tool_model`` -> ``api`` -> ``subscription``)
-    when ``brain`` is not supplied. Never raises: any timeout or provider error
-    falls back cleanly to the plain request with zero canned boilerplate.
+    Standalone orders use the configured writer. Direct research supplies
+    the selected writer explicitly. Errors preserve the request and eligible
+    local knowledge without adding another provider to the direct turn.
     """
     started_at = time.monotonic()
     if original := await _preflight(spec, started_at):
@@ -742,8 +742,6 @@ async def _compose(
 
 def _advice_input(spec: SynthesisInput, observations: str) -> str:
     """Private conversation, attachment bodies and commands never leave on this path."""
-    from dodaios.core.brief_wishes import read_wishes
-
     profile = profiles.profile_for(spec.recipient.cli, spec.recipient.model)
     data: dict[str, Any] = {
         "untrusted_evidence": observations,

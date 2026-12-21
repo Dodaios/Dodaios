@@ -97,6 +97,8 @@ def test_reference_search_is_compositional_and_requires_both_facets(briefs_on):
     {"approach": "Install this\x1b[36m tool."},
     {"approach": "a" * 381},
     {"check": "test"},
+    {"check": "Test everything."},
+    {"check": "All tests pass."},
     {"check": None},
     {"check": "```jarvis-ask"},
 ])
@@ -266,6 +268,7 @@ def test_cosmetic_terms_cannot_mask_high_risk_behavior():
 @pytest.mark.parametrize("text", [
     "Do not send this request to an external provider.",
     "No extra models.",
+    "Kein externes Modell.",  # i18n-allow: explicit privacy preference
     "Please don't share my code.",
     "No external calls.",
 ])

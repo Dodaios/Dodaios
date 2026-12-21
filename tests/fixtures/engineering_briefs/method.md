@@ -215,3 +215,26 @@ histories. Both B submissions reused the first ID despite conflicts. C direct
 failed startup with an integrity error. C synthesis explicitly requested
 reconciliation and blocked startup. For continued operation with safe rejection
 of ambiguity, the casual prompt produced the best result here.
+
+## Whole-route latency
+
+An additional measurement sent every request through FastAPI's in-process
+HTTP client, subscription to the event WebSocket, session store and API
+runner. Each request started a fresh session in a synthetic workspace.
+A local scripted provider recorded the start of its first completion and
+returned a fixed answer. One warm-up preceded each arm, followed by all 60
+cases. Three runs rotated the order of the arms. The prior version used
+the archived baseline. Automatic selection used an empty isolated profile.
+The writer arm used the checked-in direct recordings.
+
+| POST to first runner invocation, 180 requests per arm | Median ms | p95 ms |
+|---|---:|---:|
+| Prior direct chat | 8.83 | 23.07 |
+| Automatic, no writer selected | 27.77 | 167.60 |
+| Direct, recorded writer | 35.03 | 69.95 |
+
+The measurements include application scheduling and storage. The full
+regression suite was running on the same machine. The experiment does not
+isolate CPU contention, subprocess startup or cold vocabulary loading.
+Provider execution and network time are outside these numbers. The local
+arm's slower tail cannot establish that a live writer would be faster.

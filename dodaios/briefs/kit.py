@@ -11,8 +11,8 @@ receiving model wants to be written to, and the effort the job calls for.
 A writer gets the kit in two ways: by asking for it before it writes
 (``delegate`` with ``options.prepare``), or with the findings when its brief
 is sent back once (``dodaios.briefs.gate``). Either way it is facts and
-questions for the writer. None of it is sent to the agent, except the terms
-of the field the brief leaves unnamed (``dodaios.briefs.assemble``).
+questions for the writer. A thin handoff may also carry applicable local
+advice, separate from the terms and the original acceptance criteria.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ class Kit:
         return self.profiles[0] if self.profiles else NEUTRAL
 
     def as_dict(self) -> dict[str, Any]:
-        """The factual kit as the writer reads it: real repo facts, glossary, and effort only.
+        """Project evidence, glossary and optional technical advice for this request.
 
         Prescriptive style checklists (lenses, vague-word nags, standing-rule lectures)
         are omitted so frontier writers stay focused on facts rather than boilerplate.

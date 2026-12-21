@@ -1,56 +1,10 @@
-"""Turn a spoken instruction into a prompt a coding agent can actually work on.
+"""Compose an addressed terminal order from speech, attachments and project evidence.
 
-This is the part that makes the Agentic IDE worth having. Speaking at an agent
-and speaking at a *transcript relay* are very different products: dictated
-words arrive as one unpunctuated run of filler, pronouns and self-corrections
-("kannst du mal schnell, also ähm, das Wake-Ding angucken ob da was kaputt
-ist"), and pasting that into Claude Code produces a confused agent that starts
-by asking what you meant. What the user asked for is that *Jarvis* does the
-prompt engineering: it knows the repo, so it turns that sentence into a briefed
-task with the relevant files already attached.
-
-The prompt's SHAPE lives in ``prompt_blueprint`` and the guardrails it carries
-are chosen by ``task_kind``; this module is the orchestration around them:
-which files to offer, what to read of them, which model writes it, and what
-happens when any of that is unavailable.
-
-What the composed prompt contains, and why each part earns its place:
-
-* **A briefed task in markdown**, not the raw transcript. The task, the
-  neighbouring ``@files``, and a ``## Done when`` only when the user stated
-  one — dropping any section it cannot ground rather than padding it. The
-  agent opens those files; the brief does not narrate them.
-* **File references in the agent's own syntax** (``@path``), inside the Key
-  files list with a reason each. Both supported CLIs read ``@`` as "pull this
-  file into context", which removes the agent's entire opening round of blind
-  searching. Paths come from the workspace file index — never invented, and
-  every one is verified to exist before it ships.
-* **A look inside the top files** (``file_peek``): their outline plus the
-  lines that mention the task, so the writer picks the file that really holds
-  the behaviour and names a real symbol (``_fuse_ranked()`` instead of "the
-  ranking logic") without pasting the module. How deep it looks follows the
-  task kind. House rules stay out: the receiving agent already has them.
-
-Two-layer construction, because the product must work for a downloader with no
-API key at all (§3):
-
-1. **Composed** — a bounded call to the writer ``dodaios.agentic_ide.writer``
-   chose. Deliberately NOT the full frontier chain: that chain ends in small,
-   fast models so a core path never dies, and a prompt written by one of those
-   looks fine while being materially worse. Here the output IS the product, so
-   nothing below the quality tier writes a brief.
-   A writer that accepts the job and dies inside it (a depleted key answering
-   429, a CLI printing its own flag error, a hang) hands the brief to the next
-   rung instead of ending the composition — one dead credential must not cost
-   the feature while another provider is signed in and idle (AP-22). Every
-   attempt shares one budget, and the user is told which writer took over.
-2. **Deterministic fallback** — the same markdown skeleton filled by regex,
-   used when no provider qualifies, or when every writer in the chain fails,
-   times out, or comes back empty. It is *always* better than the raw
-   transcript, so the feature never depends on a model being available.
-
-The composer is honest about which layer produced the result (``composed_by``),
-because the readback the user hears should not claim more than happened.
+The task keeps the person's constraints. ``prompt_blueprint`` gives a
+writer the kind of work and, for substantial changes, specialist guidance.
+The fallback uses the same reference index as a direct coding thread.
+Only checked in-project files keep an active @ reference. A terminal order
+that cannot fit whole raises a session error before any text is typed.
 
 **On latency (maintainer decision 2026-08-19, supersedes 2026-08-18).** The
 job is: clean the spoken sentence, point at the neighbouring ``@files`` from
@@ -707,6 +661,7 @@ def _rescue_writer(tried: Sequence[str]):  # noqa: ANN202 - (Brain | None, str)
         cli_timeout_s=COMPOSE_TIMEOUT_S,
         exclude=tuple(tried),
         allow_subscription=False,
+        respect_pin=True,
     )
 
 
@@ -1000,9 +955,8 @@ async def compose(
     no notices at all — nothing is being written there, and a progress line
     about an instant operation is noise.
 
-    Never raises: every failure path lands on the deterministic prompt, because
-    "the agent got a rougher prompt" is a far better outcome than "your
-    instruction vanished".
+    Writer failures use the deterministic prompt. An oversized payload
+    raises SessionError before delivery so the person can choose a thread.
     """
     from . import prompt_blueprint as blueprint
     from .task_kind import classify

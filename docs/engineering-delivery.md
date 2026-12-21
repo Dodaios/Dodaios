@@ -75,13 +75,19 @@ Run from the worktree with the project's test dependencies installed.
 
 ```bash
 python -m pytest -q tests/contract/test_brief_delivery.py tests/contract/test_brief_pipeline_handoff.py
+python -m pytest -q tests/unit/agent_chat/test_engineering_route.py
 python -m pytest -q tests/unit/agent_chat/test_brief_transport.py tests/unit/agent_chat/test_send_queue.py
 python -m pytest -q tests/unit/agentic_ide/test_compose_progress_route.py tests/unit/agentic_ide/test_send_gate.py
 python -m pytest -q tests/unit/briefs/test_acceptance_and_record.py tests/test_provider_failover.py
 ```
 
 The tests exercise the real service, store, queue, route and request
-builders with scripted runners, a fake PTY and a replay API model.
+builders with scripted runners, a fake PTY and a replay API model. The HTTP
+test follows two turns through a separate ACP subprocess and confirms the
+session load and exact payloads. A second test carries a research question
+through a deferred card, skips a second translation of the answer and rejects
+another submission of the same card. Cancellation during writer setup also
+releases admission without recording an unsent message.
 They establish the payload at the application boundary. They cannot prove
 that a third-party service processes it once after an ambiguous disconnect,
 that a particular installation obeys its declared capabilities, or that a
