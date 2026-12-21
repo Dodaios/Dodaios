@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import numpy as np
 
+import numpy as np
 from Art.contact import VERTEX, basis, read, save, tessellate, triangles
 
 
@@ -30,9 +30,7 @@ class FloorTests(unittest.TestCase):
         self.obj = {
             "name": "test",
             "glass": False,
-            "instances": [
-                {"node": -1, "t": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]}
-            ],
+            "instances": [{"node": -1, "t": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]}],
         }
 
     def test_tessellation_preserves_winding_area_and_shared_diagonal(self):
@@ -47,9 +45,7 @@ class FloorTests(unittest.TestCase):
             a, b, c = top["xyz"][faces].transpose(1, 0, 2)
             area = np.cross(b - a, c - a)
             self.assertGreater(area[:, 2].min(), 0)
-            self.assertAlmostEqual(
-                float(np.sum(area[:, 2], dtype="f8") / 2.0), 210**2, delta=0.01
-            )
+            self.assertAlmostEqual(float(np.sum(area[:, 2], dtype="f8") / 2.0), 210**2, delta=0.01)
             self.assertTrue(np.all(top["rough"] == 94))
             np.testing.assert_array_equal(self.v[self.faces[2]], side[walls[0]])
 
