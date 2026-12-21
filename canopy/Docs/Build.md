@@ -10,7 +10,7 @@ overridden with `--frontend` or `DODAIOS_FRONTEND`.
 Select the tree in the desktop sidebar. Canopy opens in an independent
 window and prefers a different available display. Selecting the tree again
 should focus that same window without restarting the camera or the stream.
-The installed 0.5.9 player enters the campus once and keeps the loading
+The installed 0.6.0 player enters the campus once and keeps the loading
 art visible until the chosen district, first frame and initial workstation
 paint are ready. If the workstation renderer stalls, the scene can still
 open after a 16-second wait for its first paint.
@@ -120,6 +120,29 @@ materials and Unreal intermediates are shared within that checkout.
 `--skip-art` requires all 24 existing exports in `canopy/Saved/Scene`.
 Keep all other files out of this directory. The opt-in
 `--regenerate-materials` rebuilds the material assets in the working tree.
+
+Every native build runs `Tools/relief.py` and the editor's `CanopyBake`
+commandlet before cooking. The first generates a 4096² timber field and a
+2048² mineral field in `Intermediate/Relief`. The latter builds their linear
+texture assets with mipmaps and prepares static architectural meshes from
+the audited scene libraries. The cook includes the generated assets under
+`Content/Build`. Keep that directory local. Never substitute assets prepared
+from a different scene. Only the small material graphs under `Content/Surfaces`
+are tracked in source control.
+
+The shared mesh reader supplies the same normals, vertex pigments and two
+material channels to the runtime and the editor. The first UV pair contains
+roughness and metal content. The second holds a material identifier and
+emission or survey data. Nanite simplification must preserve those discrete
+values. Glass, foliage levels, moving parts, screens and submitted objects
+stay on their existing paths.
+
+For a graphics comparison, launch a staging station with a generated rehearsal
+profile. Pause the world, fix the time and camera, and compare the native PNG
+with the decoded frame at identical dimensions. Check moving cameras separately.
+Inspect the renderer log for `Canopy graphics` and the counts of prebuilt meshes,
+and verify the chosen profile on both sides of a district change. Use
+`Tools/native_stillness.py` to investigate repeated changes at rest.
 
 ## Check the result
 

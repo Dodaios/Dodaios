@@ -1,12 +1,13 @@
 """An accessible tidal landing, boat racks and sheltered street furniture."""
 
-from math import cos, pi, sin, tau
+from math import cos, pi, sin, sqrt, tau
 from random import Random
 
 from redwood_blocks import avenue
 from redwood_land import SOIL, UP, heading, v
 from redwood_survey import PIER, TIDE, elevation, gangway_level
 from redwood_transit import handrail
+from redwood_understory import blade
 from stations_kit import xf
 
 DECK = TIDE + 0.56
@@ -38,6 +39,45 @@ def canoe(b, key):
     b.box((0.278, 1.274, 0.376), (0.149, 0.512, 0.041), "persimmon", 0.065, n=4)
 
 
+def decking(b):
+    """Keep the original landing height and follow the rounded pontoon ends."""
+    b.box((PIER, -111.15, DECK - 0.271), (20.36, 4.52, 0.428), "heart", 0.291, n=3)
+    step = 20.36 / 100
+    half = (step - 0.008) / 2
+    profile = (
+        (-half, -0.057),
+        (half, -0.057),
+        (half, -0.007),
+        (half - 0.006, -0.001),
+        (0.006 - half, -0.001),
+        (-half, -0.007),
+    )
+
+    def reach(offset):
+        # A chord at each end of a board keeps both corners inside the hull.
+        over = max(0, abs(offset) - 9.889)
+        return 1.969 + sqrt(0.291**2 - over**2)
+
+    rng = Random(951)  # noqa: S311 - Reproducible timber colours.
+    for i in range(100):
+        x = (i - 49.5) * step
+        with b.at((PIER + x, -111.15, DECK)):
+            b.stack(
+                [[(dx, side * reach(x + dx), z) for dx, z in profile] for side in (1, -1)],
+                rng.choice(("wood", "wood", "wood", "beam", "slat")),
+            )
+            for side in (-1, 1):
+                y = side * (reach(x) - 0.144)
+                b.add(
+                    [
+                        (0.011 * cos(a * tau / 6), y + 0.011 * sin(a * tau / 6), 0.001)
+                        for a in range(6)
+                    ],
+                    [tuple(range(6))],
+                    "bronze",
+                )
+
+
 def pier(b):
     # A flush approach continues from the shore promenade over the high-water line.
     b.box((PIER, -82.11, -0.547), (3.748, 16.046, 0.271), "wood", 0.123, n=2)
@@ -57,10 +97,8 @@ def pier(b):
         for y in (-87.65, -92.64, -97.63, -102.62, -107.61):
             h = gangway_level(y)
             floor = elevation(x, y)
-            b.cyl(
-                (x, y, (h + floor) / 2 - 0.134), 0.197, h - floor + 0.346, "slat", n=8
-            )
-    b.box((PIER, -111.15, DECK - 0.243), (20.36, 4.52, 0.484), "wood", 0.291, n=3)
+            b.cyl((x, y, (h + floor) / 2 - 0.134), 0.197, h - floor + 0.346, "slat", n=8)
+    decking(b)
     for s in (-1, 1):
         x = PIER + 8.49 * s
         b.box((x, -106.569, DECK - 0.191), (1.426, 5.082, 0.395), "beam", 0.139, n=2)
@@ -91,12 +129,8 @@ def pier(b):
     for i in (-5.71, -2.62, 2.62, 5.71):
         x = PIER + i
         b.cyl((x, -109.321, DECK + 1.383), 0.123, 2.91, "wood", n=8)
-        b.rod(
-            (x, -109.312, DECK + 1.623), (x, -111.941, DECK + 3.023), 0.11, "beam", n=6
-        )
-        b.rod(
-            (x, -109.321, DECK + 2.759), (x, -112.156, DECK + 3.107), 0.115, "beam", n=6
-        )
+        b.rod((x, -109.312, DECK + 1.623), (x, -111.941, DECK + 3.023), 0.11, "beam", n=6)
+        b.rod((x, -109.321, DECK + 2.759), (x, -112.156, DECK + 3.107), 0.115, "beam", n=6)
     b.box(
         (PIER, -110.654, DECK + 3.087),
         (13.967, 3.349, 0.168),
@@ -138,11 +172,24 @@ def planter(b):
             d = v(cos(a), sin(a))
             s = UP.cross(d) * r.uniform(0.034, 0.091)
             q = p + UP * r.uniform(0.213, 0.419) + d * 0.127
-            b.add(
-                (p, q + s, q + d * 0.171 + UP * 0.11, q - s),
-                [(0, 1, 2), (0, 2, 3)],
-                r.choice(("leaf1", "leaf2", "reed", "willow")),
-            )
+            material = r.choice(("leaf1", "leaf2", "reed", "willow"))
+            if j < 4:
+                # Only the outer whorl needs a curled tip and a folded midrib.
+                tip = q + d * 0.247 - UP * (0.036 + 0.017 * j) + s * 0.49
+                rib = q + UP * 0.038 - d * 0.014
+                blade(
+                    b,
+                    (p, q - s, tip, q + s, rib),
+                    [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)],
+                    material,
+                )
+            else:
+                blade(
+                    b,
+                    (p, q - s, q + d * 0.171 + UP * 0.11, q + s),
+                    [(0, 1, 2), (0, 2, 3)],
+                    material,
+                )
 
 
 def bikes(b):
@@ -177,9 +224,7 @@ def bikes(b):
             b.rod((-0.297, -0.323, 1.081), (0.297, -0.323, 1.081), 0.026, "bronze", n=5)
         for y in (0.22, 0.73):
             b.cyl((x - 0.149, y, 0.311), 0.035, 0.689, "silver", n=6)
-        b.rod(
-            (x - 0.149, 0.218, 0.647), (x - 0.149, 0.739, 0.647), 0.037, "silver", n=6
-        )
+        b.rod((x - 0.149, 0.218, 0.647), (x - 0.149, 0.739, 0.647), 0.037, "silver", n=6)
 
 
 def streets(site, plan):
@@ -206,7 +251,5 @@ def streets(site, plan):
             )
             p += n * ((1.64 if outer else 2.12) + radius + 0.271)
             if plan.clear(p.x, p.y, radius) and abs(elevation(p.x, p.y) - SOIL) < 0.014:
-                site.instance(
-                    key, xf(p + UP * SOIL, heading(t) + (0 if outer else pi)), fn
-                )
+                site.instance(key, xf(p + UP * SOIL, heading(t) + (0 if outer else pi)), fn)
                 plan.reserve(p.x, p.y, radius)

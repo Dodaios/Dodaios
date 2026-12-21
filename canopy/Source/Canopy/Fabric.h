@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Graphics.h"
 #include "GameFramework/Actor.h"
 #include "Components/SceneComponent.h"
 
@@ -77,6 +78,7 @@ public:
     USceneComponent* Pivot(USceneComponent* Parent, const T& Rel);
     UInstancedStaticMeshComponent* Movers(UStaticMesh* Geometry);
     AActor* Host;
+    const Graphics Quality;
     USceneComponent* Root;
     UMaterialInstanceDynamic* Finish(const FString& Type) const;
     FString Home;
@@ -85,6 +87,8 @@ public:
 
 private:
     bool bSurfacesReady = false;
+    void Configure(UStaticMeshComponent* Part, USceneComponent* Anchor, UStaticMesh* Mesh, bool Glass,
+                   bool CaptureOnly = false) const;
     TMap<FString, TUniquePtr<Library>> Libraries;
     TMap<FString, UMaterialInstanceDynamic*> Materials;
     TArray<UStaticMesh*> Held;

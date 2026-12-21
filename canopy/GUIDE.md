@@ -18,6 +18,33 @@ The **30 fps** option reduces graphics work for extended observation. If all vie
 
 The renderer negotiates a local H.264 stream when the receiver advertises support. A launch from a VP-family receiver without H.264 uses a lower bandwidth profile with a 30 fps stream ceiling. The first client to start the renderer sets the shared stream profile. If controls keep updating while the picture stalls for seven seconds, the player attempts one video reconnection. Closing the studio and choosing a smaller resolution is available when playback keeps failing.
 
+## Graphics profiles
+
+Choose a profile next to the resolution on the title screen, or open **Settings**
+in the campus. The profiles set the rendering effects, output resolution and
+frame rate limit together. The rate is a ceiling. Camera position, graphics
+hardware, concurrent work and decoder capabilities affect actual playback.
+
+| Profile | Output | Limit | Rendering |
+|---|---|---|---|
+| Eco | 1920 × 1080 | 30 fps | Procedural surfaces, lower fog and shadow resolution |
+| Balanced | 2560 × 1440 | 60 fps | Filtered wood and mineral detail with moderate reflection and shadow settings |
+| Ultra | 3840 × 2160 | 60 fps | Full material relief, volumetric clouds and selected shadow-casting lights |
+| Cinematic | 3840 × 2160 | 30 fps | Finer fog, a higher quality video preset on compatible receivers and enhanced architectural lighting on supported GPUs |
+
+Ultra is the normal starting profile. Select a different resolution or the
+30 fps switch to override those parts of the profile. Select its card again
+to restore both defaults. All windows share the station's choices until it
+exits. Changing profile or resolution restarts the renderer for all viewers.
+If the picture stalls, return to the title screen and choose Eco.
+
+The Cinematic renderer can use Nanite on prepared structural meshes, Virtual
+Shadow Maps and software Lumen. On unsupported hardware the standard geometry,
+cascaded shadows and screen space reflections remain available. Look for the
+individual boards on the ferry landing, folded leaves on the promenade benches
+and shifting highlights on a courier's enamel. The workstation display keeps
+its own unlit material.
+
 ## Controls
 
 | Gesture | Result |
