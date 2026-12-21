@@ -202,6 +202,7 @@ def test_start_rejects_linked_station_even_if_bytes_match(
         "_KESTREL_UHD_SHA256",
         "_QUALITY_SHA256",
         "_KESTREL_FLIGHT_SHA256",
+        "_KESTREL_INTERIOR_SHA256",
     ],
 )
 def test_earlier_station_keeps_its_own_game_inventory(

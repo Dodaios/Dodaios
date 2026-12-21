@@ -74,6 +74,7 @@ $("transit").after(destination);
 $("transfer").setAttribute("role", "status");
 let restoringVideo = 0,
   allowVideoRetry = 0;
+let firstFrameDue = 0;
 let connecting = null;
 let removeTimer;
 const frames = new Map();
@@ -251,7 +252,7 @@ function updateGate() {
   } else if (problem) {
     tell = t(
       (repair && s.fail === "missing" ? "damaged" : s.fail) ||
-      (m.phase_game === "materials" && "materials") ||
+        (m.phase_game === "materials" && "materials") ||
         {
           runtime_changed: "damaged",
           missing_package: "missing",
@@ -329,6 +330,7 @@ async function reconnect(play) {
     await enter();
 }
 function onVideo() {
+  firstFrameDue = 0;
   s.video = true;
   s.latest = clock();
   if (restoringVideo) {
@@ -378,6 +380,7 @@ function finishIntro() {
 }
 function gate() {
   s.arriving = false;
+  firstFrameDue = 0;
   restoringVideo = allowVideoRetry = 0;
   clearTimeout(slowTimer);
   clearTimeout(openingTimer);
@@ -478,6 +481,7 @@ function armLoadingTimeout() {
   }
 }
 async function enter() {
+  firstFrameDue = 0;
   s.scene = "loading";
   reportDisplay();
   s.cameraReady = s.video = s.ready = s.changing = false;
@@ -940,6 +944,10 @@ function eventFrame(m) {
     const changed = receiveWorkshop(m.workshop);
     s.ready = m.ready;
     s.latest = clock();
+    if (s.scene === "loading" && !s.video && !document.hidden) {
+      if (!m.ready) firstFrameDue = 0;
+      else if (!firstFrameDue) firstFrameDue = s.latest + 8000;
+    }
     if (s.scene === "loading" && s.video && m.ready && m.map !== s.selected) {
       if (!s.changing) {
         s.changing = true;
@@ -2377,6 +2385,14 @@ function motion(now) {
 // without restarting the shared game, changing resolution or replaying a
 // stale desk selection. A persistent failure goes back to the quality menu.
 function recoverVideo(now) {
+  // Cold map loads have their own budget. Once the renderer is live, a
+  // missing first frame needs the same recovery as a stalled decoder.
+  if (s.scene === "loading" && !s.video && firstFrameDue && now >= firstFrameDue) {
+    if (!net.connected || now - s.latest > 5000) return onFailure("link");
+    if (restoringVideo) return onFailure("unsupported");
+    firstFrameDue = now + 12000;
+    return retryVideo(now);
+  }
   if (s.scene !== "world" || s.switching) return;
   if (restoringVideo) {
     if (now - restoringVideo > 16000) onFailure("unsupported");
@@ -2396,7 +2412,7 @@ function retryVideo(now) {
   forgetExcerpts();
   tellHost();
   if (s.drawer === "agent") changeDrawer("");
-  if (!s.changing) showTransfer();
+  if (s.scene === "world" && !s.changing) showTransfer();
   net.play(s.stats.map).catch(() => {
     if (restoringVideo === now) onFailure("unsupported");
   });
@@ -2410,6 +2426,7 @@ function tick() {
   recoverVideo(clock());
 }
 document.addEventListener("visibilitychange", () => {
+  firstFrameDue = 0;
   if (document.hidden) releaseFlight();
   reportDisplay();
   armLoadingTimeout();

@@ -19,7 +19,6 @@ def finishes(s):
     s.finish("Vanadium", (0.29, 0.267, 0.25), "metal", 0.198, 0.91)
     s.finish("Seal", (0.009, 0.013, 0.017), "rubber", 0.55)
     s.finish("Joint", (0.126, 0.138, 0.146), "metal", 0.32, 0.62)
-    s.finish("Hide", (0.48, 0.231, 0.086), "cloth")
     s.finish("Apron", (0.085, 0.119, 0.146), "stone", 0.67)
     s.finish("Platinum", (0.82, 0.91, 1), "glow", glow=3)
     s.finish("Guide", (1, 0.285, 0.032), "glow", glow=4)
@@ -371,23 +370,8 @@ def cabin(s, root):
     skin(s, opening, "Ceramic", pi + 0.88, tau + pi - 0.98, 54)
     for side in (-1, 1):
         wings(s, side)
-        for x in (-2.35, 0.72, 1.97):
-            y = side * 0.48
-            m = "Hide" if x > 0 else "Carbon"
-            s.box(p(x, y, 1.15), 0.75, 0.69, 0.22, m, r=0.11, bevel=0.047)
-            s.box(p(x + 0.31, y, 1.61), 0.22, 0.71, 1.06, m, r=0.09, bevel=0.067)
-            s.box(p(x + 0.27, y, 2.18), 0.27, 0.57, 0.29, m, r=0.11, bevel=0.061)
-            for k in (-1, 1):
-                s.box(p(x, y + k * 0.34, 1.38), 0.62, 0.066, 0.094, "Titanium", bevel=0.018)
-    s.box(p(0, 0, 0.756), 5.66, 1.43, 0.085, "Carbon", r=0.17)
     for x in (0.12, 1.37, 2.61):
         ring(s, (x, 1.052, 1.13, 1.77), 0.08, pi - 0.08, 0.032, "Steel")
-    for side in (-1, 1):
-        s.box(p(1.33, side * 0.56, 2.69), 2.42, 0.046, 0.048, "Guide", bevel=0.012)
-        for x in (0.12, 1.37, 2.45):
-            s.box(p(x, side * 0.7, 1.11), 0.19, 0.084, 0.056, "Guide", bevel=0.009)
-    for side in (-1, 1):
-        s.box(p(-1.21, side * 0.857, 1.716), 0.086, 0.16, 1.53, "Steel", r=0.032, bevel=0.024)
     kestrel_interior.consoles(s)
     s.rod(p(0.02, -0.642, 2.812), p(1.48, -0.642, 2.812), 0.035, "Steel", 24)
     for x in (-1.32, 0.02):

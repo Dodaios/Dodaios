@@ -375,9 +375,10 @@ test("a missing shader returns to the menu and only a manual retry restarts the 
   assert.ok(!requested.some(([path]) => path.startsWith("/manage/")));
   fire("#start");
   await until(() => channels.length === 3);
-  assert.deepEqual(requested.filter(([path]) => path.startsWith("/manage/")).map(([p]) => p), [
-    "/manage/stop",
-  ]);
+  assert.deepEqual(
+    requested.filter(([path]) => path.startsWith("/manage/")).map(([p]) => p),
+    ["/manage/stop"],
+  );
 });
 
 for (const [label, entry, status] of [
@@ -1893,6 +1894,54 @@ test("only bounded, live prewarm totals appear in the opening view", async (cont
   assert.notEqual(deadlines.get(140000), first);
   assert.equal(channels[1].readyState, 1);
 });
+
+for (const recovers of [true, false]) {
+  test("a missing first frame retries only the stream, recovered=" + recovers, async (context) => {
+    const { by, channels, until, requested, getPeer, document, window, advance } = await shell(
+      context,
+      {
+        entry: "&join=1",
+        status: ready,
+        manualClock: true,
+      },
+    );
+    await until(() => channels.length === 2);
+    const [control, original] = channels;
+    control.deliver({ ...frame, ready: false });
+    advance(30000);
+    control.deliver(frame);
+    await delay(470);
+    assert.equal(channels.length, 2);
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    advance(17000);
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    control.deliver(frame);
+    await delay(470);
+    assert.equal(channels.length, 2);
+    advance(8100);
+    control.deliver(frame);
+    await until(() => channels.length === 3);
+    assert.equal(original.readyState, 3);
+    assert.equal(channels[2].url.pathname, "/screen");
+    assert.equal(by("hud").hidden, true);
+    if (recovers) {
+      getPeer().ontrack({ track: { kind: "video" } });
+      by("screen").frame(100, { width: 1920, height: 1080, presentedFrames: 1 });
+      await until(() => by("entrance").hidden);
+      assert.equal(by("hud").hidden, false);
+    } else {
+      advance(12100);
+      control.deliver(frame);
+      await until(() => by("explain").textContent === lexicon.de.unsupported);
+      assert.equal(by("options").hidden, false);
+    }
+    assert.equal(control.readyState, 1);
+    assert.equal(channels.length, 3);
+    assert.ok(requested.every(([path]) => !path.startsWith("/manage/")));
+  });
+}
 
 test("a visible stalled decoder gets one media-only recovery with no extra commands", async (context) => {
   const { by, fire, document, window, channels, until, getPeer, advance, requested } = await shell(
