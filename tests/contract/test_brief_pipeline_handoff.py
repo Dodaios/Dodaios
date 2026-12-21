@@ -36,9 +36,12 @@ SAID = "der upload ist kaputt, mach das robust"  # i18n-allow: what the person d
 
 
 async def _create(rig: Rig, prompt: str, **args: Any) -> dict[str, Any]:
-    return await rig.orchestrator.run(
-        {"action": "create", "cli": "Codex", "prompt": prompt, "_person_words": SAID, **args}
-    )
+    # A new agent's place is always named; one that names none is asked back.
+    place = {"workspace_id": rig.workspace.id} if "folder" not in args else {}
+    return await rig.orchestrator.run({
+        "action": "create", "cli": "Codex", "prompt": prompt, "_person_words": SAID,
+        **place, **args,
+    })
 
 
 def _reports(rig: Rig, needle: str) -> list[str]:
