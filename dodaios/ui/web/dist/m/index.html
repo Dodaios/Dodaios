@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- The phone companion: ONE conversation on a phone screen. A separate,
+     tiny bundle (src/mobile) that shares no module with the desktop entry, so
+     the desktop's startup bundle is byte for byte what it was. Served by
+     mobile_routes.py at /m/; pairing arrives in the URL fragment (#pair=CODE),
+     which never reaches the server. -->
+<html lang="en" translate="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="google" content="notranslate" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/m/manifest.json" />
+    <link rel="icon" href="/m/icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/m/icon-192.png" />
+    <!-- Neutral, trademark-free title; the app replaces it with the assistant's name. -->
+    <title>Assistant</title>
+    <script type="module" crossorigin src="/assets/mobile-BAfoL_6g.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/react-CnzsbBC0.js">
+    <link rel="modulepreload" crossorigin href="/assets/icons-CTQhZcQy.js">
+    <link rel="modulepreload" crossorigin href="/assets/index-CnV2yGqs.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-B4Q-NQF-.css">
+    <link rel="stylesheet" crossorigin href="/assets/mobile-DR5YQgzR.css">
+      <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-latin-wght-normal-Dx4kXJAl.woff2" />
+  </head>
+  <body>
+    <div id="app" class="app" aria-live="polite"></div>
+  </body>
+</html>

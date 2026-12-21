@@ -1,0 +1,1 @@
+import{c as t}from"./index-CnV2yGqs.js";let r=0;const c=t(o=>({request:null,show:(e,n)=>o({request:{workspaceId:e,pane:n,nonce:++r}}),consume:e=>o(n=>{var s;return((s=n.request)==null?void 0:s.nonce)===e?{request:null}:{}})}));export{c as u};
