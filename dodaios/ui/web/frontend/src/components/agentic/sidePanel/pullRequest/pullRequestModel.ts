@@ -75,6 +75,19 @@ export function pickMergeMethod(allowed: MergeMethod[], saved: string | null): M
   return allowed.find((method) => method === saved) ?? allowed[0] ?? "MERGE";
 }
 
+/** Where the pull request stands on GitHub, the way GitHub's own symbol shows it. */
+export type ShownState = "open" | "draft" | "queued" | "merged" | "closed";
+
+export function shownState(pr: Detail): ShownState {
+  if (pr.state === "MERGED") return "merged";
+  if (pr.state === "CLOSED") return "closed";
+  if (pr.isInMergeQueue || pr.mergeQueueEntry) return "queued";
+  return pr.isDraft ? "draft" : "open";
+}
+
+/** The label that marks a pull request as waiting for a person's merge approval. */
+export const APPROVAL_LABEL = "awaiting-approval";
+
 export const canWrite = (pr: Detail) => ["ADMIN", "MAINTAIN", "WRITE"].includes(pr.repository.viewerPermission);
 
 /**
@@ -259,6 +272,10 @@ export const panelKey = (ref: { repo: string; number: number }) =>
  * The pull request as it stands right after GitHub accepted `decision`, so the
  * tab shows the outcome at once while the fresh read runs behind it.
  */
+/** A merge request is the approval the label waited for; the server takes it off. */
+const approved = (pr: Detail): Detail =>
+  ({ ...pr, labels: { nodes: pr.labels.nodes.filter((label) => label.name !== APPROVAL_LABEL) } });
+
 export function settle(pr: Detail, decision: Decision, now = new Date().toISOString()): Detail {
   const text = decision.text?.trim() ?? "";
   const me = { login: pr.login };
@@ -269,9 +286,10 @@ export function settle(pr: Detail, decision: Decision, now = new Date().toISOStr
   switch (decision.action) {
     case "READY": return { ...pr, isDraft: false };
     case "DRAFT": return { ...pr, isDraft: true };
-    case "ENABLE": return { ...pr, autoMergeRequest: { mergeMethod: decision.method ?? "MERGE" } };
+    case "ENABLE": return approved({ ...pr, autoMergeRequest: { mergeMethod: decision.method ?? "MERGE" } });
     case "DISABLE": return { ...pr, autoMergeRequest: null };
-    case "MERGE": return pr.isMergeQueueEnabled ? { ...pr, isInMergeQueue: true }
+    // With a queue, GitHub queues it once its checks pass: until then auto-merge is on.
+    case "MERGE": return pr.isMergeQueueEnabled ? approved({ ...pr, autoMergeRequest: { mergeMethod: decision.method ?? "MERGE" } })
       : { ...pr, state: "MERGED", mergedAt: now, mergedBy: me, autoMergeRequest: null };
     case "DEQUEUE": return { ...pr, isInMergeQueue: false, mergeQueueEntry: null, autoMergeRequest: null };
     case "CLOSE": return { ...pr, state: "CLOSED", closedAt: now };

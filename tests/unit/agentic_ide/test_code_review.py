@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.store_reviews import review_threads
-from dodaios.agentic_ide import code_review, github_link
+from dodaios.agentic_ide import code_review, github_link, github_status
+from dodaios.ui.web import agentic_ide_git_routes
 from dodaios.ui.web.code_review_routes import router
 
 ROOT = "/api/agentic-ide/git/github/review"
@@ -256,13 +257,72 @@ def test_lifecycle_decisions_are_bound_to_the_visible_head(
     assert client.post(ROOT + "/submit", json=stale).status_code == 409
 
 
-def test_merge_joins_the_queue_when_the_base_has_one(
+def test_a_decision_is_shown_in_the_thread_list_at_once(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sent = _mutations(monkeypatch, {**PR, "isMergeQueueEnabled": True})
+    marked: list[tuple] = []
+    monkeypatch.setattr(github_status, "changed_here", lambda *args: marked.append(args))
+    _mutations(monkeypatch, {**PR, "headRefName": "topic"})
+    answers = agentic_ide_git_routes._StatusCache()
+    answers._store(("thread-status", "t1"), {"panes": {}})
+    client.app.state.agentic_git_status_cache = answers  # type: ignore[attr-defined]
+
+    assert client.post(ROOT + "/submit", json={**REF, "action": "CLOSE"}).status_code == 200
+
+    assert marked == [("org/project", 7, "topic")]
+    assert not answers._answers
+
+
+def _queue_repo(monkeypatch: pytest.MonkeyPatch, refuse: set[str]) -> list[tuple[str, dict]]:
+    """A repository with a merge queue whose pull request waits for approval."""
+    current = {
+        **PR,
+        "isMergeQueueEnabled": True,
+        "labels": {"nodes": [{"name": "awaiting-approval"}]},
+    }
+    sent: list[tuple[str, dict]] = []
+
+    def answer(token: str, query: str, variables: dict | None = None) -> dict:
+        if query.lstrip().startswith("mutation"):
+            name = query.split("{")[1].split("(")[0].strip()
+            sent.append((name, variables["input"]))
+            if name in refuse:
+                return {"data": {name: None}, "errors": [{"type": "UNPROCESSABLE"}]}
+            return {"data": {name: {"clientMutationId": None}}}
+        if "label(name:" in query:
+            return {"data": {"repository": {"label": {"id": "LABEL"}}}}
+        return {"data": {"repository": {"pullRequest": current}}}
+
+    monkeypatch.setattr(github_link, "graphql", answer)
+    return sent
+
+
+def test_merge_with_a_queue_follows_the_repository_landing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _queue_repo(monkeypatch, refuse=set())
+    body = {**REF, "action": "MERGE", "method": "SQUASH"}
+    assert client.post(ROOT + "/submit", json=body).status_code == 200
+    assert sent == [
+        (
+            "enablePullRequestAutoMerge",
+            {"pullRequestId": "test", "expectedHeadOid": HEAD, "mergeMethod": "SQUASH"},
+        ),
+        ("removeLabelsFromLabelable", {"labelableId": "test", "labelIds": ["LABEL"]}),
+    ]
+
+
+def test_merge_joins_the_queue_directly_where_auto_merge_is_off(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _queue_repo(monkeypatch, refuse={"enablePullRequestAutoMerge"})
     assert client.post(ROOT + "/submit", json={**REF, "action": "MERGE"}).status_code == 200
-    assert "enqueuePullRequest" in sent[0][0]
-    assert sent[0][1] == {"pullRequestId": "test", "expectedHeadOid": HEAD}
+    assert [name for name, _ in sent] == [
+        "enablePullRequestAutoMerge",
+        "enqueuePullRequest",
+        "removeLabelsFromLabelable",
+    ]
+    assert sent[1][1] == {"pullRequestId": "test", "expectedHeadOid": HEAD}
 
 
 def test_finished_pull_requests_only_take_their_own_decisions(

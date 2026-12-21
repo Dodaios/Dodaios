@@ -493,7 +493,7 @@
       "action": "Esperando aprobación",
       "skipped": "Omitido"
     },
-    "merge_when_ready": "Fusionar cuando esté listo",
+    "merge_queue_hint": "Lo añade a la cola de fusión. GitHub lo fusiona cuando pasen sus checks.",
     "method": {
       "merge": "Fusionar",
       "squash": "Squash y fusionar",
@@ -558,7 +558,7 @@
     "confirm_delete_branch": "¿Confirmar eliminación?",
     "done": {
       "MERGE": "Pull request fusionado",
-      "ENQUEUE": "Añadido a la cola de fusión",
+      "ENQUEUE": "Fusión solicitada: GitHub lo añade a la cola de fusión en cuanto pasen sus checks.",
       "ENABLE": "Auto-merge activado",
       "DISABLE": "Auto-merge desactivado",
       "DEQUEUE": "Quitado de la cola de fusión",

@@ -493,7 +493,7 @@
       "action": "Awaiting action",
       "skipped": "Skipped"
     },
-    "merge_when_ready": "Merge when ready",
+    "merge_queue_hint": "Adds it to the merge queue. GitHub merges it once its checks pass.",
     "method": {
       "merge": "Merge",
       "squash": "Squash and merge",
@@ -558,7 +558,7 @@
     "confirm_delete_branch": "Confirm delete?",
     "done": {
       "MERGE": "Pull request merged",
-      "ENQUEUE": "Added to the merge queue",
+      "ENQUEUE": "Merge requested: GitHub adds it to the merge queue as soon as its checks pass.",
       "ENABLE": "Auto-merge enabled",
       "DISABLE": "Auto-merge disabled",
       "DEQUEUE": "Removed from the merge queue",

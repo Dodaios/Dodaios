@@ -6,7 +6,7 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.agentic_ide import github_link, review_work
+from dodaios.agentic_ide import github_link, github_status, review_work
 from dodaios.agentic_ide.github_link import GitHubError
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.http_pool import SyncHttpClientPool
@@ -82,8 +82,8 @@ _HEAD = """
 query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {
-      id headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
-      headRef { id }
+      id headRefName headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
+      headRef { id } labels(first:30) { nodes { name } }
     }
   }
 }
@@ -320,6 +320,8 @@ _MUTATIONS = {
     "UNRESOLVE": ("unresolveReviewThread", "UnresolveReviewThreadInput"),
 }
 _ANY_STATE = ("OPEN", "CLOSED", "MERGED")
+#: The label that marks a pull request as waiting for a person's merge approval.
+APPROVAL_LABEL = "awaiting-approval"
 #: The states a decision applies to; everything else needs an open pull request.
 _STATES = {
     "REOPEN": ("CLOSED",),
@@ -350,9 +352,6 @@ def _mutation_input(
     if action == "ENABLE":
         return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
     if action == "MERGE":
-        if pr.get("isMergeQueueEnabled"):
-            # A queue merges in its own way; joining it is the merge the person asked for.
-            return _mutation_input(pr, "ENQUEUE", head, text, method)
         return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
     if action == "ENQUEUE":
         return {"pullRequestId": pid, "expectedHeadOid": head}
@@ -392,6 +391,24 @@ def submit(
     pr = _revision(token, repo, number, head, base)
     if pr["state"] not in _STATES.get(action, ("OPEN",)):
         raise GitHubError("This pull request changed state.", code="stale")
+    result = _decide(token, repo, number, head, pr, action, text, method, comments, thread)
+    # The thread list and the pane headers show this pull request too.
+    github_status.changed_here(repo, number, str(pr.get("headRefName") or ""))
+    return result
+
+
+def _decide(
+    token: str,
+    repo: str,
+    number: int,
+    head: str,
+    pr: dict[str, Any],
+    action: str,
+    text: str,
+    method: str,
+    comments: list[dict[str, Any]],
+    thread: str,
+) -> dict[str, Any]:
     if action in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
         body = _review_body(pr, action, head, text, comments)
         _rest(token, f"{repo}/pulls/{number}/reviews", body)
@@ -402,9 +419,20 @@ def submit(
     if action in ("ADD_LABEL", "REMOVE_LABEL") and text.strip():
         _change_label(token, repo, pr["id"], text.strip(), add=action == "ADD_LABEL")
         return {}
-    params = _mutation_input(pr, action, head, text, method, thread)
-    queued = action == "MERGE" and pr.get("isMergeQueueEnabled")
-    name, kind = _MUTATIONS["ENQUEUE" if queued else action]
+    if action == "MERGE" and pr.get("isMergeQueueEnabled"):
+        _request_queue(token, pr, head, method)
+    else:
+        answer = _mutate(token, action, _mutation_input(pr, action, head, text, method, thread))
+        opened = (answer.get("revertPullRequest") or {}).get("number")
+        if opened:
+            return {"opened": opened}
+    if action in ("MERGE", "ENABLE"):
+        _release_approval_label(token, repo, pr)
+    return {}
+
+
+def _mutate(token: str, action: str, params: dict[str, Any]) -> dict[str, Any]:
+    name, kind = _MUTATIONS[action]
     picked = "revertPullRequest { number }" if action == "REVERT" else "clientMutationId"
     query = f"mutation($input:{kind}!) {{ {name}(input:$input) {{ {picked} }} }}"
     result = github_link.graphql(token, query, {"input": params})
@@ -412,5 +440,28 @@ def submit(
     if result.get("errors") or not isinstance(answer, dict):
         logger.debug("Pull request decision refused: {}", str(result.get("errors"))[:300])
         raise GitHubError("Could not apply the decision.", code="refused")
-    opened = (answer.get("revertPullRequest") or {}).get("number")
-    return {"opened": opened} if opened else {}
+    return answer
+
+
+def _request_queue(token: str, pr: dict[str, Any], head: str, method: str) -> None:
+    """Merge through the base branch's merge queue the way the repository's own
+    tooling does: auto-merge, so GitHub queues it once its required checks pass.
+    A repository that turned auto-merge off still takes a direct entry."""
+    try:
+        _mutate(token, "ENABLE", _mutation_input(pr, "ENABLE", head, "", method))
+    except GitHubError as exc:
+        logger.info("Auto-merge refused ({}); joining the merge queue directly", exc.code)
+        _mutate(token, "ENQUEUE", _mutation_input(pr, "ENQUEUE", head, "", method))
+
+
+def _release_approval_label(token: str, repo: str, pr: dict[str, Any]) -> None:
+    """The person approved the merge: a pull request marked as waiting for that
+    approval no longer is, as when the repository's landing script approves it."""
+    labels = {node.get("name") for node in ((pr.get("labels") or {}).get("nodes") or [])}
+    if APPROVAL_LABEL not in labels:
+        return
+    try:
+        _change_label(token, repo, pr["id"], APPROVAL_LABEL, add=False)
+    except GitHubError as exc:
+        # The merge itself went through; a label left behind is only cosmetic.
+        logger.warning("Could not remove {} after the merge request: {}", APPROVAL_LABEL, exc.code)
