@@ -213,8 +213,8 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 f"Verified Unreal and decoded video: {width} x {height}, district {district}",
                 flush=True,
             )
-            if profile == "cinematic" and district == 1:
-                # The low tracking camera exposes the full course to the sun's
+            if profile == "cinematic" and district in (1, 2, 3):
+                # The moving cameras expose long track sections to the sun's
                 # shadow clipmaps. A still overhead shot misses this workload.
                 page.locator("#shot").click()
                 page.locator('#contents [data-view="ride"]').click()
@@ -225,7 +225,7 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 )
                 require(
                     stats.get("view") == "ride" and not stats.get("paused"),
-                    "The rain circuit camera did not follow the car",
+                    f"The ride camera did not move in district {district}",
                 )
     return frames
 

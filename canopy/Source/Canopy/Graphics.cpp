@@ -54,9 +54,9 @@ Graphics::Graphics()
 
 void Graphics::SetDistrict(int32 Id) const
 {
-    // At track height the course and its perimeter fill several clip levels
-    // at once. Omit the tightest one there to keep the marking queue bounded.
+    // At road and rail height long track sections span several clip levels
+    // at once. Keep the finer split inside the grove and canyon.
     if (VirtualShadows)
-        Configure(TEXT("r.Shadow.Virtual.Clipmap.FirstLevel"), Id == 1 ? 12 : 11);
+        Configure(TEXT("r.Shadow.Virtual.Clipmap.FirstLevel"), (Id == 1 || Id == 2) ? 12 : 11);
 }
 } // namespace Canopy

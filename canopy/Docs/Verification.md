@@ -27,8 +27,9 @@ The graphics check uses the [native qualification route](Build.md#qualify-the-re
 Check the profile in the log after each restart. In Cinematic on the Windows
 test GPU, the pavilion loaded 34 Nanite meshes, the rail works 35, the estuary
 four and the canyon two. Each reported both distance fields and surface cards.
-After the district tour, follow the race car. The low camera exposed a shadow
-marking overflow that was absent in the overhead view.
+The low race car and train cameras exposed a shadow marking overflow that
+was absent in the overhead view. The native check now follows both vehicles
+and the canyon cable car.
 
 Two earlier Windows runs reported a first-frame D3D12 page fault in a transient
 heap. Restricting only aliasing between the compute and graphics queues still
