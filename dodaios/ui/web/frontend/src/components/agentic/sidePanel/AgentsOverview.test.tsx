@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentsOverview } from "./AgentsOverview";
 import { useIdeChatStore } from "@/store/ideChat";
@@ -405,12 +405,15 @@ describe("AgentsOverview board", () => {
     expect(cards().map((card) => card.getAttribute("data-item"))).toEqual(["thread:app"]);
   });
 
-  it("starts a new thread in the project in view", () => {
+  it("asks which project a new thread starts in", () => {
     useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: "p1", sessionId: "x" } });
     render(<AgentsOverview />);
     fireEvent.click(screen.getByTestId("ide-agents-new-thread"));
+    expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "x" });
+    const picker = screen.getByRole("dialog", { name: "Start in which project?" });
+    fireEvent.click(within(picker).getAllByRole("menuitem")[1]);
     expect(useIdeThreadsStore.getState().layout).toBe("threads");
-    expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
+    expect(useIdeThreadsStore.getState().selection.sessionId).toBeNull();
   });
 
   it("asks for a project when none is known", () => {

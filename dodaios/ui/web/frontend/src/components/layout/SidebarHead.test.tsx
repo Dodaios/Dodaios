@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { SidebarHead } from "@/components/layout/SidebarHead";
@@ -84,16 +84,38 @@ it("falls back to the in-app player only after a click when popups are blocked",
   expect(useEventStore.getState().activeSection).toBe("visualization");
 });
 
-it("starts a new chat from any page, in the pinned project when none is in view", () => {
+it("asks which project a new chat starts in, never taking the one in view", () => {
+  useIdeProjectsStore.setState({ projects: [project("p1", { last_opened_at: 1 }), project("p2", { last_opened_at: 2 })] });
+  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
   render(<SidebarHead />);
   fireEvent.click(screen.getByTestId("sidebar-new-chat"));
-  expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p2", sessionId: null });
+  // Nothing started yet: the person picks.
+  expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s1" });
+  const picker = screen.getByRole("dialog", { name: "Start in which project?" });
+  // The most recently opened project leads.
+  expect(within(picker).getAllByRole("menuitem").map((row) => row.textContent)).toEqual(["p2", "p1", "Connect folder"]);
+  fireEvent.click(within(picker).getByRole("menuitem", { name: "p1" }));
+  expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
   expect(useIdeThreadsStore.getState().layout).toBe("threads");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+  expect(screen.queryByRole("dialog", { name: "Start in which project?" })).toBeNull();
+});
 
-  // The project in view wins over the pinned one.
-  act(() => useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } }));
+it("takes the top project on Enter, after a filter", () => {
+  useIdeProjectsStore.setState({ projects: [project("Personal Jarvis", { last_opened_at: 1 }), project("Product Hunt", { last_opened_at: 2 })] });
+  render(<SidebarHead />);
   fireEvent.click(screen.getByTestId("sidebar-new-chat"));
+  const search = screen.getByTestId("new-chat-project-search");
+  fireEvent.change(search, { target: { value: "jarvis" } });
+  fireEvent.submit(search.closest("form")!);
+  expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "Personal Jarvis", sessionId: null });
+});
+
+it("starts at once when there is only one project", () => {
+  useIdeProjectsStore.setState({ projects: [project("p1"), project("old", { archived: true })] });
+  render(<SidebarHead />);
+  fireEvent.click(screen.getByTestId("sidebar-new-chat"));
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
 });
 

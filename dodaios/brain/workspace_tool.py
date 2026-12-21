@@ -140,6 +140,8 @@ class WorkspaceOrchestrationTool:
         "new agents "
         "of a cli (model, effort and speed as the user said them; "
         "mixed CLIs go in agents: [{cli, count, model, effort, speed}]) and gives each the prompt. "
+        "create needs the project, workspace or folder the user named; when they named "
+        "none, ask them which project, never take the one on screen. "
         "It is the ONLY way to start a coding agent: never use run-app-action or "
         "spawn_worker for that, and never reuse an existing agent. Omit mode so new agents "
         "open in whichever Agentic-IDE view (chat threads in Chat mode or terminal panes in "

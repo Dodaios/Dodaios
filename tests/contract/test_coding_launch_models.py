@@ -240,7 +240,7 @@ async def test_fast_launch_keeps_model_effort_and_speed_independent(rig, catalog
         memory_read=None,
     )
     result = await tool.execute(
-        {"action": "create", "cli": "Codex", "effort": "medium",
+        {"action": "create", "cli": "Codex", "effort": "medium", "workspace": "Personal Jarvis",
          "prompt": "Fix the failing tests", **picks},
         context,
     )

@@ -1,4 +1,5 @@
 import { showCodingThreads } from "@/components/agentic/threads/openCodingThread";
+import { NewChatProjectPicker, useNewChatPicker } from "@/components/agentic/threads/NewChatProjectPicker";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Archive, Box, ChevronDown, ChevronRight, Columns3, Folder, GitBranch, Hourglass, Loader2, Plus, Search, SquareTerminal, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
@@ -218,7 +219,7 @@ export function AgentsOverview() {
   const projects = useIdeProjectsStore((state) => state.projects);
   const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const requestRefresh = useIdeProjectsStore((state) => state.requestRefresh);
-  const connectProject = useIdeProjectsStore((state) => state.connectProject);
+  const newChat = useNewChatPicker();
   const requestPane = useIdeChatStore((state) => state.requestPane);
   const spotlight = useIdeSidePanelStore((state) => state.spotlight);
   const setSpotlight = useIdeSidePanelStore((state) => state.setSpotlight);
@@ -463,12 +464,6 @@ export function AgentsOverview() {
     const row = rows.find((entry) => entry.item.id === id);
     if (row) open(row);
   };
-  const startThread = () => {
-    const target = home ?? visible.find((project) => project.pinned) ?? visible[0];
-    if (!target) { connectProject(); return; }
-    useIdeThreadsStore.getState().newThread(target.id);
-    showCodingThreads();
-  };
 
   const card = (row: Row, tight = false) => {
     const { item, verdict } = row;
@@ -624,7 +619,8 @@ export function AgentsOverview() {
               </button>
             )}
           </div>
-          <button type="button" onClick={startThread} data-testid="ide-agents-new-thread"
+          <button ref={newChat.anchor} type="button" onClick={newChat.start} data-testid="ide-agents-new-thread"
+            aria-haspopup="dialog" aria-expanded={newChat.open}
             className={cn(
               "flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted",
               FOCUS_RING,
@@ -632,6 +628,7 @@ export function AgentsOverview() {
             <Plus aria-hidden className="h-3.5 w-3.5" />
             {t("ide_threads.new_thread")}
           </button>
+          <NewChatProjectPicker anchor={newChat.anchor} open={newChat.open} onClose={newChat.close} />
         </div>
       )}
 

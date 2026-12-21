@@ -702,7 +702,10 @@ async def test_grid_model_only_selects_the_runner_and_reports_its_model(rig, run
         return []
 
     monkeypatch.setattr(model_lists, "recall", cached)
-    result = await rig[0].run({"action": "create", "mode": "grid", "model": "Gemini Neon"})
+    result = await rig[0].run({
+        "action": "create", "mode": "grid", "model": "Gemini Neon",
+        "workspace_id": rig[1].session.id,
+    })
 
     assert result["status"] == "created", result
     [receipt] = result["agents"]
@@ -728,7 +731,9 @@ async def test_remote_grid_checks_the_executable_on_the_target_before_allocating
     owner = rig[1].session
     owner.terminals[0].computer_id = "other"
     before = len(owner.terminals)
-    result = await rig[0].run({"action": "create", "mode": "grid", "cli": "Codex"})
+    result = await rig[0].run(
+        {"action": "create", "mode": "grid", "cli": "Codex", "workspace_id": owner.id}
+    )
 
     assert result["status"] == "not_accepted" and "missing" in result["reason"]
     assert len(owner.terminals) == before and not rig[2].calls

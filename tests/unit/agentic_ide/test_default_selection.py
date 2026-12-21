@@ -593,13 +593,16 @@ async def test_orchestrator_skips_exhausted_default_but_honors_explicit_choice(i
     )
 
     # Implicit launch (no cli, no model) must skip exhausted Claude and choose healthy Codex.
-    auto = await orchestrator.run({"action": "create", "prompt": "Fix the bug"})
+    auto = await orchestrator.run(
+        {"action": "create", "prompt": "Fix the bug", "folder": str(_folder)}
+    )
     assert auto["status"] == "created", auto
     assert auto["agents"][0]["cli"] == "codex"
 
     # Explicit user request for Claude Code must still be respected.
     explicit = await orchestrator.run(
-        {"action": "create", "cli": "Claude Code", "model": "Opus 5.5", "prompt": "Run tests"}
+        {"action": "create", "cli": "Claude Code", "model": "Opus 5.5", "prompt": "Run tests",
+         "folder": str(_folder)}
     )
     assert explicit["status"] == "created", explicit
     assert explicit["agents"][0]["cli"] == "claude"

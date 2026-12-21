@@ -11,7 +11,7 @@ from dodaios.live.tools import LiveTools
 from tests.contract.test_workspace_chat_threads import app_chat, own_worktrees, rig  # noqa: F401
 from tests.fakes.fake_native_voice import FakeToolGateway
 
-CREATE = {"action": "create", "count": 1, "cli": "Codex",
+CREATE = {"action": "create", "count": 1, "cli": "Codex", "workspace": "Personal Jarvis",
           "prompt": "Make an upload survive a slow connection without losing the note."}
 REJECTED = {"status": "needs_revision", "success": False, "input_written": False,
             "fix": [{"code": "no_done"}], "brief_kit": {"project_checks": ["pytest tests/sync"]}}

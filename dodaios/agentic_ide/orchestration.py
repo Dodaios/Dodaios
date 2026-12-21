@@ -157,6 +157,31 @@ def _best(reference: str, items: list, key: Callable[[Any], tuple]) -> list:
     return [item for score, item in scored if top and score == top]
 
 
+_PLACE_KEYS = ("folder", "project_id", "project", "workspace_id", "workspace")
+
+
+def _unnamed_place(args: dict[str, Any], graph: dict[str, Any]) -> dict[str, Any] | None:
+    """The question back when a request for a new agent names no place, else None.
+
+    The workspace on screen is no answer: the person may be looking at another
+    project than the one the task is for (a feature landed in the marketing repo).
+    """
+    if any(str(args.get(key) or "").strip() for key in _PLACE_KEYS):
+        return None
+    return {
+        "status": "needs_clarification",
+        "kind": "project",
+        "reason": (
+            "The request names no project or folder. Ask the person which project the new "
+            "coding agent works in; take a candidate only when the person named it."
+        ),
+        "candidates": [
+            {"project_id": p["id"], "project": p["name"], "folder": p["path"]}
+            for p in graph["projects"]
+        ],
+    }
+
+
 def _spoken_pane(reference: str, agents: list[dict]) -> tuple[list[dict], bool]:
     """Panes a misheard CUSTOM name means, and whether the match is certain.
 
@@ -796,9 +821,15 @@ class WorkspaceOrchestrator:
             fallback = opened
         graph = await asyncio.to_thread(self.graph)
         refs = {
-            "project": str(args.get("project_id") or args.get("project") or ""),
+            # A named folder finds its project by path.
+            "project": str(
+                args.get("project_id") or args.get("project") or args.get("folder") or ""
+            ),
             "workspace": str(args.get("workspace_id") or args.get("workspace") or ""),
         }
+        unnamed = _unnamed_place(refs, graph)
+        if unnamed is not None:
+            return unnamed
         picked = self._workspace(refs, graph, "")
         if isinstance(picked, dict):
             return picked
@@ -1209,12 +1240,15 @@ class WorkspaceOrchestrator:
     def _thread_place(self, args: dict[str, Any], graph: dict[str, Any]) -> dict[str, Any]:
         """The folder a new chat thread works in, or the reply saying why none.
 
-        A thread needs a folder, not an open workspace: a named or visible
-        workspace gives its folder, else the named project its own, else the
-        absolute ``folder`` the request carries.
+        A thread needs a folder, not an open workspace: a named workspace gives
+        its folder, else the named project its own, else the absolute
+        ``folder`` the request carries. A request that names none is asked back.
         """
         from pathlib import Path
 
+        unnamed = _unnamed_place(args, graph)
+        if unnamed is not None:
+            return unnamed
         place = {"project": "", "workspace": "", "project_id": "", "workspace_id": ""}
         given = str(args.get("folder") or "").strip()
         if given:
@@ -1233,7 +1267,7 @@ class WorkspaceOrchestrator:
             return {**place, "folder": str(path.resolve())}
         project_ref = str(args.get("project_id") or args.get("project") or "")
         workspace_ref = str(args.get("workspace_id") or args.get("workspace") or "")
-        if workspace_ref or not project_ref:
+        if workspace_ref:
             # A closed workspace still names its folder; a thread does not need it open.
             workspaces = {
                 w["id"]: (p, w) for p in graph["projects"] for w in p["workspaces"]
@@ -1248,8 +1282,7 @@ class WorkspaceOrchestrator:
                     "workspace": workspace["name"], "workspace_id": workspace["id"],
                     "folder": str(workspace["folder"]),
                 }
-            if workspace_ref:
-                return picked
+            return picked
         projects = graph["projects"]
         matched = projects
         if project_ref:

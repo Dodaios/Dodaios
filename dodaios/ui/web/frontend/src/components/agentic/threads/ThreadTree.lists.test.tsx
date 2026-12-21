@@ -364,9 +364,9 @@ it("shows Grid workspaces while in grid layout and leaves grid when a thread is 
 it("shows the draft a new chat opened, also in a folder the person had shut", () => {
   localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p1: false, p2: false }));
   render(<ThreadTree />);
-  act(() => startTeamChat());
+  act(() => startTeamChat("p1"));
   expect(within(screen.getByTestId("thread-project-p1")).getByText("New team thread").closest('[aria-current="page"]')).toBeTruthy();
-  act(() => startCodingChat());
+  act(() => startCodingChat("p1"));
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
   expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
   expect(within(screen.getByTestId("thread-project-p1")).getByText("New thread").closest('[aria-current="page"]')).toBeTruthy();

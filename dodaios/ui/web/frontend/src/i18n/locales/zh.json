@@ -12054,7 +12054,9 @@
       "thread_created": "远程线程已启动",
       "thread_failed": "无法启动远程线程",
       "unreachable": "主机无法访问"
-    }
+    },
+    "pick_project_title": "在哪个项目中开始？",
+    "pick_project_search": "搜索项目"
   },
   "plan_review": {
     "open": "打开计划",

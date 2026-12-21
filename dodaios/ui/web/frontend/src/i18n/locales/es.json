@@ -12054,7 +12054,9 @@
       "thread_created": "Hilo remoto iniciado",
       "thread_failed": "No se pudo iniciar el hilo remoto",
       "unreachable": "Host inaccesible"
-    }
+    },
+    "pick_project_title": "¿En qué proyecto empezar?",
+    "pick_project_search": "Buscar proyectos"
   },
   "plan_review": {
     "open": "Abrir el plan",

@@ -1073,7 +1073,7 @@ describe("ThreadTree", () => {
     expect(screen.queryByTestId("thread-subagents-fold")).toBeNull();
   });
 
-  it("starts a thread or a team in the project in view, and leads every thread with its agent's logo", async () => {
+  it("starts a thread or a team in the picked project, and leads every thread with its agent's logo", async () => {
     api.fetchAgentChatSessions.mockResolvedValue([sessionRow({ cli_title: "Fix login test" })]);
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Fix login test")).toBeTruthy());
@@ -1081,9 +1081,9 @@ describe("ThreadTree", () => {
     const mark = await waitFor(() => within(row).getByTestId("agent-mark-claude"));
     const title = within(row).getByText("Fix login test");
     expect(mark.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    act(() => startCodingChat());
+    act(() => startCodingChat("p1"));
     expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
-    act(() => startTeamChat());
+    act(() => startTeamChat("p1"));
     expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null, team: "new" });
   });
 

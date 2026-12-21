@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { GitPullRequest, Plus, Search, Trees } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
-import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
+import { NewChatProjectPicker, useNewChatPicker } from "@/components/agentic/threads/NewChatProjectPicker";
 import { ExtensionsIcon, NodesIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
@@ -106,6 +106,7 @@ function SidebarNavRow({
 export function SidebarHead() {
   const t = useT();
   const [canopyOpen, setCanopyOpen] = useState(false);
+  const newChat = useNewChatPicker();
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
   const search = t("quick_switch.sidebar_search");
@@ -147,14 +148,18 @@ export function SidebarHead() {
       {/* Streamlined navigation list: + New coding chat, Search, Voice, Nodes, Code Review, Plugins */}
       <nav aria-label={t("sidebar.sections")} className="flex flex-col gap-0.5">
         <button
+          ref={newChat.anchor}
           type="button"
           data-testid="sidebar-new-chat"
-          onClick={startCodingChat}
+          aria-haspopup="dialog"
+          aria-expanded={newChat.open}
+          onClick={newChat.start}
           className={cn(NAV_ROW, FOCUS_RING)}
         >
           <Plus className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
           <span className="min-w-0 flex-1 truncate">{t("sidebar.new_chat")}</span>
         </button>
+        <NewChatProjectPicker anchor={newChat.anchor} open={newChat.open} onClose={newChat.close} />
 
         <button
           type="button"

@@ -182,7 +182,13 @@ async def rig(tmp_path, monkeypatch):
         task_state.reset()
 
 
+_PLACES = ("folder", "project", "project_id", "workspace", "workspace_id")
+
+
 async def create(rig: Rig, **args: Any) -> dict[str, Any]:
+    # A new agent's place is always named (status gives the ids); unnamed is asked back.
+    if not any(key in args for key in _PLACES):
+        args["workspace_id"] = rig.workspace.id
     return await rig.orchestrator.run(
         {"action": "create", "cli": "Codex", "prompt": "Fix the failing tests", **args}
     )
@@ -207,6 +213,20 @@ def test_the_tool_offers_the_mode_and_names_chat_the_default():
     properties = WorkspaceOrchestrationTool.schema["properties"]
     assert {"model", "effort", "speed"} <= set(properties)
     assert "speed" in properties["agents"]["items"]["properties"]
+
+
+@pytest.mark.parametrize("mode", ["chat", "grid"])
+async def test_a_new_agent_without_a_named_place_is_asked_back(rig: Rig, mode: str):
+    # The workspace on screen is no answer: a feature once started in the marketing repo.
+    panes = len(rig.workspace.terminals)
+
+    result = await rig.orchestrator.run(
+        {"action": "create", "cli": "Codex", "prompt": "Fix the failing tests", "mode": mode}
+    )
+
+    assert result["status"] == "needs_clarification" and result["kind"] == "project", result
+    assert {c["project"] for c in result["candidates"]} == {"Personal Jarvis", "Website"}
+    assert rig.threads() == [] and len(rig.workspace.terminals) == panes
 
 
 async def test_a_new_agent_opens_as_a_chat_thread_not_a_pane(rig: Rig):
@@ -354,7 +374,7 @@ async def test_open_workspace_opens_the_grid_when_it_is_asked_for(rig: Rig, tmp_
 
 async def test_a_grid_pane_starts_on_the_model_asked_for(rig: Rig):
     result = await rig.orchestrator.run({
-        "action": "create", "cli": "Claude Code", "mode": "grid",
+        "action": "create", "cli": "Claude Code", "mode": "grid", "workspace_id": rig.workspace.id,
         "model": "Opus 5.5", "effort": "max",
     })
 
@@ -367,7 +387,8 @@ async def test_the_grid_is_used_when_the_request_names_it(rig: Rig):
     panes = len(rig.workspace.terminals)
 
     result = await rig.orchestrator.run(
-        {"action": "create", "cli": "Codex", "mode": "grid", "count": 2}
+        {"action": "create", "cli": "Codex", "mode": "grid", "count": 2,
+         "workspace_id": rig.workspace.id}
     )
 
     assert result["status"] == "created" and result["mode"] == "grid", result
@@ -455,7 +476,9 @@ async def test_a_cli_without_a_chat_mode_opens_in_the_grid(rig: Rig, monkeypatch
     monkeypatch.setattr(orchestration, "chat_provider", lambda cli: None)
     panes = len(rig.workspace.terminals)
 
-    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    result = await rig.orchestrator.run(
+        {"action": "create", "cli": "Codex", "workspace_id": rig.workspace.id}
+    )
 
     assert result["status"] == "created" and result["mode"] == "grid", result
     assert "terminal pane" in result["mode_note"]
@@ -761,7 +784,9 @@ async def test_without_a_chat_service_new_agents_still_open_as_panes(rig: Rig):
     rig.orchestrator.threads = ChatThreads(unavailable)
     panes = len(rig.workspace.terminals)
 
-    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    result = await rig.orchestrator.run(
+        {"action": "create", "cli": "Codex", "workspace_id": rig.workspace.id}
+    )
 
     assert result["status"] == "created" and result["mode"] == "grid", result
     assert len(rig.workspace.terminals) == panes + 1
@@ -1439,7 +1464,9 @@ async def test_omitted_mode_follows_active_grid_view_and_spawns_pane(rig: Rig):
 
     panes = len(rig.workspace.terminals)
     ui_prefs.set_ide_view("grid", on_screen=True)
-    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    result = await rig.orchestrator.run(
+        {"action": "create", "cli": "Codex", "workspace_id": rig.workspace.id}
+    )
     assert result["status"] == "created" and result["mode"] == "grid", result
     assert len(rig.workspace.terminals) == panes + 1
     assert all(a["terminal_id"].startswith("pane:") for a in result["agents"])
@@ -1453,7 +1480,9 @@ async def test_omitted_mode_follows_remembered_grid_view_when_away_from_ide(rig:
     panes = len(rig.workspace.terminals)
     ui_prefs.set_ide_view("grid", on_screen=True)
     ui_prefs.set_ide_view("grid", on_screen=False)
-    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    result = await rig.orchestrator.run(
+        {"action": "create", "cli": "Codex", "workspace_id": rig.workspace.id}
+    )
     assert result["status"] == "created" and result["mode"] == "grid", result
     assert len(rig.workspace.terminals) == panes + 1
     assert rig.threads() == []

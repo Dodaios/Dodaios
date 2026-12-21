@@ -12054,7 +12054,9 @@
       "thread_created": "Remote-Thread gestartet",
       "thread_failed": "Remote-Thread konnte nicht gestartet werden",
       "unreachable": "Host nicht erreichbar"
-    }
+    },
+    "pick_project_title": "In welchem Projekt starten?",
+    "pick_project_search": "Projekte suchen"
   },
   "plan_review": {
     "open": "Plan öffnen",
