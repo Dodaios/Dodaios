@@ -5338,12 +5338,11 @@ async def terminal_prompt(
             # renderer is the same one the no-provider path uses.
             from dodaios.agentic_ide import prompt_blueprint
 
-            text = sanitize_prompt(
-                prompt_blueprint.render_fallback(text, [], attachments),
-                keep_newlines=True,
-            )[:MAX_PROMPT_CHARS]
+            text = prompt_blueprint.render_fallback(text, [], attachments)
             composed_by = "fallback"
 
+        if req.compose or attachments:
+            text = sanitize_prompt(text, keep_newlines=True, strict=True)
         if req.dry_run:
             return {
                 "ok": True,
@@ -5436,13 +5435,15 @@ async def terminal_prompt(
     # the handler mid-compose, so nothing was ever typed while the user
     # believed the pane was working (live 2026-08-06 18:52). A dry run has no
     # side effect worth protecting, and skipping the extra task keeps it cheap.
-    if req.dry_run:
-        return await _compose_and_send()
-    work = asyncio.ensure_future(_compose_and_send())
     try:
+        if req.dry_run:
+            return await _compose_and_send()
+        work = asyncio.ensure_future(_compose_and_send())
         return await asyncio.shield(work)
+    except SessionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except asyncio.CancelledError:
-        if not work.cancelled():
+        if not req.dry_run and not work.cancelled():
             from dodaios.agentic_ide.fanout import note_detached_delivery
 
             note_detached_delivery(work, describe=f"the prompt for {name}")

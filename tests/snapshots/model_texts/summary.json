@@ -1,11 +1,11 @@
 {
   "agent_brief_rule": {
-    "approx_tokens": 362,
-    "chars": 1448
+    "approx_tokens": 418,
+    "chars": 1670
   },
   "agent_brief_skill": {
-    "approx_tokens": 886,
-    "chars": 3545
+    "approx_tokens": 1098,
+    "chars": 4394
   },
   "agent_brief_wishes_block": {
     "approx_tokens": 98,
@@ -40,12 +40,12 @@
     "chars": 12845
   },
   "lead_tool_descriptions": {
-    "approx_tokens": 13271,
-    "chars": 53084
+    "approx_tokens": 13320,
+    "chars": 53279
   },
   "lead_tool_schemas": {
-    "approx_tokens": 19164,
-    "chars": 76658
+    "approx_tokens": 19262,
+    "chars": 77048
   },
   "line_brief": {
     "approx_tokens": 122,

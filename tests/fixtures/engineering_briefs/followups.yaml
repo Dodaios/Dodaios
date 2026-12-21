@@ -1,0 +1,19 @@
+# Synthetic user decisions that answer the clarification cards in the first run.
+# Both writers receive the same answers as conversation context in a separate pass.
+shooter: Let's start with one polished playable mission on desktop PC, with multiple weapons.
+video-editor: Desktop and local files. Multiple video and audio tracks, trimming, transitions, effects and MP4 export in the first version.
+document-together: Live editing with cursors. Online only for now, no editing while disconnected.
+selective-undo: Let me select individual blocks of changed lines. Show conflicting edits in a preview and let me resolve those myself.
+pdf-model: The links should go from the answer to supporting passages on selected pages. Keep every page on the device.
+backup-cli: I want to specify the source and destination either way around. If two photos clash keep both and tell me.
+branch-locator: Use our existing branch directory and hours. Ask for device location and also offer postal code search.
+cad-review: Start with IFC models including element properties. Builders must be able to download the prepared model and inspect it offline.
+dedupe-accounts: Use verified contact details to find possible matches. Show conflicts and require my approval for every merge.
+heating: Use the existing safety limits. The thermostat already supports a locally stored fallback schedule.
+market-history: Compare the percentage change in split-adjusted price, excluding dividends, on shared trading dates only.
+mesh-router: We have our own local router API for this. A room change just means a new Wi-Fi node. Show the node and handoff time.
+multiplayer: Friends solve cooperative crate puzzles in private online rooms joined by an invite link.
+offline-invoices: A temporary draft number offline is fine. Give each bill a unique final number at sync. Gaps are allowed.
+paid-messages: Preview only with no paid messages. Once, 24 hours before the booking, for opted-in patients.
+privacy-analytics: Count distinct signed-in readers across the whole site per day.
+wearable: Our first devices are an iPhone and Apple Watch. Combine phone and watch steps without double counting.

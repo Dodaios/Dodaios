@@ -204,6 +204,9 @@ class SessionsMixin(_HostBase):
         session_id: str,
         text: str,
         attachments: list[dict[str, Any]] | None = None,
+        *,
+        display_text: str | None = None,
+        author: dict[str, str] | None = None,
     ) -> bool:
         """Hand a message to the CLI of the running turn; False when it cannot take one.
 
@@ -220,13 +223,18 @@ class SessionsMixin(_HostBase):
         if entry is None or not (body or attached) or not self.is_running(session_id):
             return False
         turn_id, writer = entry
+        receipt: dict[str, Any] = {"turn_id": turn_id, "steered": True}
+        if display_text is not None:
+            receipt["typed"] = display_text
+        if author:
+            receipt["author"] = dict(author)
         if not attached:
             if not await writer(body):
                 return False
             _note_order(session_id, turn_id)
             await self._emit(
                 session_id,
-                _s.make_event("user_message", {"text": body, "turn_id": turn_id, "steered": True}),
+                _s.make_event("user_message", {"text": body, **receipt}),
             )
             return True
         from dodaios.agent_chat import plain_chat
@@ -249,8 +257,7 @@ class SessionsMixin(_HostBase):
                     "text": prompt,
                     "typed": body,
                     "attachments": _s._attachment_receipts(attached),
-                    "turn_id": turn_id,
-                    "steered": True,
+                    **receipt,
                 },
             ),
         )
