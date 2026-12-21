@@ -181,14 +181,16 @@ Fabric::Fabric(UWorld* Space)
         auto* FinishMaterial = Finish(TEXT("Finish"));
         auto* Timber = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Build/Timber.Timber"));
         auto* Mineral = LoadObject<UTexture2D>(nullptr, TEXT("/Game/Build/Mineral.Mineral"));
-        if (Timber && Mineral)
+        if (!Timber || !Mineral)
         {
-            FinishMaterial->SetTextureParameterValue(TEXT("Timber"), Timber);
-            FinishMaterial->SetTextureParameterValue(TEXT("Mineral"), Mineral);
-            FinishMaterial->SetScalarParameterValue(TEXT("Relief"), Quality.Detailed ? 1.f : .75f);
+            UE_LOG(LogTemp, Error, TEXT("Canopy missing surface detail maps"));
+            return;
         }
-        else
-            UE_LOG(LogTemp, Warning, TEXT("Canopy detail maps unavailable, using procedural surfaces"));
+        FinishMaterial->SetTextureParameterValue(TEXT("Timber"), Timber);
+        FinishMaterial->SetTextureParameterValue(TEXT("Mineral"), Mineral);
+        FinishMaterial->SetScalarParameterValue(TEXT("Relief"), Quality.Detailed ? 1.f : .75f);
+        UE_LOG(LogTemp, Display, TEXT("Canopy relief ready: timber %dx%d, mineral %dx%d"), Timber->GetSizeX(),
+               Timber->GetSizeY(), Mineral->GetSizeX(), Mineral->GetSizeY());
     }
     bSurfacesReady = true;
     UE_LOG(LogTemp, Display, TEXT("Canopy surfaces ready: %d on %s"), Materials.Num(), *LexToString(Platform));

@@ -11,6 +11,7 @@ from Tools.qualify_native import (
     appearance,
     compare_windows,
     request_exit,
+    verify_profiles,
     verify_renderer,
 )
 
@@ -40,6 +41,29 @@ class RenderQualityTests(unittest.TestCase):
         verify_renderer(logs)
         with self.assertRaisesRegex(ValueError, "fallback"):
             verify_renderer(logs + "\nLogMaterial: Warning: Default Material will be used in game.")
+
+    def test_each_preset_has_its_expected_surface_inputs(self):
+        base = (
+            f"Canopy surfaces ready: {len(MATERIALS)} on METAL_SM6\n"
+            "workstation paint confirmed\n"
+        )
+        detail = "Canopy relief ready: timber 4096x4096, mineral 2048x2048\n"
+        standard = [
+            base + "Canopy graphics eco: Nanite=0",
+            base + detail + "Canopy graphics balanced: Nanite=0",
+            base + detail + "Canopy graphics ultra: Nanite=0",
+        ]
+        cinematic = base + detail + "Canopy graphics cinematic: Nanite=1\n"
+        mesh = "Canopy campus: 34 Nanite meshes, 34 card sets, 34 distance fields"
+        verify_profiles([*standard, cinematic + mesh])
+        verify_profiles([*standard, cinematic.replace("Nanite=1", "Nanite=0")])
+        with self.assertRaisesRegex(ValueError, "profile"):
+            verify_profiles(standard)
+        with self.assertRaisesRegex(ValueError, "surface maps"):
+            verify_profiles([*standard, cinematic.replace("4096", "256") + mesh])
+        for missing in ("", mesh + "\nCanopy reverting to runtime geometry for CP Eave"):
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                verify_profiles([*standard, cinematic + missing])
 
     def test_unchanged_geometry_rejects_flat_or_discoloured_surfaces(self):
         y, x = np.indices((576, 1024))

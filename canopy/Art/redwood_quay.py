@@ -7,7 +7,7 @@ from redwood_blocks import avenue
 from redwood_land import SOIL, UP, heading, v
 from redwood_survey import PIER, TIDE, elevation, gangway_level
 from redwood_transit import handrail
-from redwood_understory import blade
+from redwood_understory import smooth_patch
 from stations_kit import xf
 
 DECK = TIDE + 0.56
@@ -63,7 +63,10 @@ def decking(b):
         x = (i - 49.5) * step
         with b.at((PIER + x, -111.15, DECK)):
             b.stack(
-                [[(dx, side * reach(x + dx), z) for dx, z in profile] for side in (1, -1)],
+                [
+                    [(dx, side * reach(x + dx), z) for dx, z in profile]
+                    for side in (1, -1)
+                ],
                 rng.choice(("wood", "wood", "wood", "beam", "slat")),
             )
             for side in (-1, 1):
@@ -97,7 +100,9 @@ def pier(b):
         for y in (-87.65, -92.64, -97.63, -102.62, -107.61):
             h = gangway_level(y)
             floor = elevation(x, y)
-            b.cyl((x, y, (h + floor) / 2 - 0.134), 0.197, h - floor + 0.346, "slat", n=8)
+            b.cyl(
+                (x, y, (h + floor) / 2 - 0.134), 0.197, h - floor + 0.346, "slat", n=8
+            )
     decking(b)
     for s in (-1, 1):
         x = PIER + 8.49 * s
@@ -129,8 +134,12 @@ def pier(b):
     for i in (-5.71, -2.62, 2.62, 5.71):
         x = PIER + i
         b.cyl((x, -109.321, DECK + 1.383), 0.123, 2.91, "wood", n=8)
-        b.rod((x, -109.312, DECK + 1.623), (x, -111.941, DECK + 3.023), 0.11, "beam", n=6)
-        b.rod((x, -109.321, DECK + 2.759), (x, -112.156, DECK + 3.107), 0.115, "beam", n=6)
+        b.rod(
+            (x, -109.312, DECK + 1.623), (x, -111.941, DECK + 3.023), 0.11, "beam", n=6
+        )
+        b.rod(
+            (x, -109.321, DECK + 2.759), (x, -112.156, DECK + 3.107), 0.115, "beam", n=6
+        )
     b.box(
         (PIER, -110.654, DECK + 3.087),
         (13.967, 3.349, 0.168),
@@ -177,19 +186,46 @@ def planter(b):
                 # Only the outer whorl needs a curled tip and a folded midrib.
                 tip = q + d * 0.247 - UP * (0.036 + 0.017 * j) + s * 0.49
                 rib = q + UP * 0.038 - d * 0.014
-                blade(
+                smooth_patch(
                     b,
                     (p, q - s, tip, q + s, rib),
                     [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)],
                     material,
                 )
             else:
-                blade(
+                smooth_patch(
                     b,
                     (p, q - s, q + d * 0.171 + UP * 0.11, q + s),
                     [(0, 1, 2), (0, 2, 3)],
                     material,
                 )
+
+    r.seed(213)
+    # Roots and stone skirts extend through the surveyed terrace tolerance.
+    for side in (-1, 1):
+        root = v(side * 1.095, -0.46, -0.048)
+        for j in range(6):
+            a = 2.4 * j + side
+            d = v(cos(a), sin(a))
+            rim = UP.cross(d) * r.uniform(0.012, 0.024)
+            q = root + d * 0.071 + UP * r.uniform(0.124, 0.201)
+            smooth_patch(
+                b,
+                (root - rim, root + rim, q + rim, q - rim, q + d * 0.061 + UP * 0.029),
+                [(0, 1, 2), (0, 2, 3), (3, 2, 4)],
+                r.choice(("grass", "leaf2", "grass1")),
+            )
+        pebble = v(side * 0.993, -0.651, -0.038)
+        ring = [
+            pebble + v(0.093 * cos(j * tau / 6), 0.061 * sin(j * tau / 6))
+            for j in range(6)
+        ]
+        smooth_patch(
+            b,
+            ring + [pebble + v(0.019, -0.007, 0.104)],
+            [(j, (j + 1) % 6, 6) for j in range(6)],
+            "stone1" if side < 0 else "stone2",
+        )
 
 
 def bikes(b):
@@ -224,7 +260,9 @@ def bikes(b):
             b.rod((-0.297, -0.323, 1.081), (0.297, -0.323, 1.081), 0.026, "bronze", n=5)
         for y in (0.22, 0.73):
             b.cyl((x - 0.149, y, 0.311), 0.035, 0.689, "silver", n=6)
-        b.rod((x - 0.149, 0.218, 0.647), (x - 0.149, 0.739, 0.647), 0.037, "silver", n=6)
+        b.rod(
+            (x - 0.149, 0.218, 0.647), (x - 0.149, 0.739, 0.647), 0.037, "silver", n=6
+        )
 
 
 def streets(site, plan):
@@ -251,5 +289,7 @@ def streets(site, plan):
             )
             p += n * ((1.64 if outer else 2.12) + radius + 0.271)
             if plan.clear(p.x, p.y, radius) and abs(elevation(p.x, p.y) - SOIL) < 0.014:
-                site.instance(key, xf(p + UP * SOIL, heading(t) + (0 if outer else pi)), fn)
+                site.instance(
+                    key, xf(p + UP * SOIL, heading(t) + (0 if outer else pi)), fn
+                )
                 plan.reserve(p.x, p.y, radius)

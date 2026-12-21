@@ -229,7 +229,11 @@ are expected. Check local images for smaller defects and monitor readability.
 
 The test opens the frozen station,
 installs the packaged game, exercises pause and resume, visits all four
-districts in 4K and changes resolution twice. It checks Unreal viewport
+districts in 4K and changes resolution twice. It then selects Balanced, Eco
+and Cinematic in the running player. The final 4K pass repeats the district
+tour. The check verifies the profile, rate limit, full-size detail maps where
+applicable and the prepared architecture on Nanite-capable devices.
+It checks Unreal viewport
 dimensions, decoded video dimensions, moving video, visible content and
 the workstation paint. If the renderer rejects missing surfaces, check
 `Logs/Theatre.log` for the specific surface and active shader platform.

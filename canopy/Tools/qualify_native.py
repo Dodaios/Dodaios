@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import numpy as np
 from PIL import Image, ImageStat
 from station.installer import host_target
-from station.process import DIMENSIONS
+from station.process import DIMENSIONS, PROFILES
 from Tools.build_native import MATERIALS
 from Tools.freeze_unix import LAUNCHERS, NO_WINDOW_CREATIONFLAGS, ROOT, station_digest
 from Tools.verify_release import require, verify
@@ -41,6 +41,7 @@ def compare_windows(frames: list[dict], reference: dict, version: str) -> None:
         "Use the Windows reference from the same release",
     )
     for frame, expected in zip(frames, reference["frames"], strict=True):
+        require(frame.get("profile") == expected.get("profile"), "Different graphics profile")
         for key in ("district", "view", "mode", "width", "height", "triangles"):
             require(frame[key] == expected[key], f"Different {key} in {frame['screenshot']}")
         current = np.asarray(frame["appearance"])
@@ -76,6 +77,27 @@ def verify_renderer(log: str) -> None:
             raise ValueError("Material fallback in the Unreal log")
 
 
+def verify_profiles(logs: list[str]) -> None:
+    """Keep the original resolution sweep and prove each preset reached the renderer."""
+    for profile in PROFILES:
+        require(
+            any(f"Canopy graphics {profile}:" in log for log in logs),
+            f"Missing renderer profile {profile}",
+        )
+    for log in logs:
+        verify_renderer(log)
+        if "Canopy graphics eco:" not in log:
+            require(
+                "Canopy relief ready: timber 4096x4096, mineral 2048x2048" in log,
+                "Missing full resolution surface maps",
+            )
+        if "Canopy graphics cinematic: Nanite=1" in log:
+            require(
+                "Nanite meshes," in log and "reverting to runtime geometry" not in log,
+                "Missing cinematic architecture",
+            )
+
+
 def exercise(page: Page, origin: str, output: Path) -> list[dict]:
     stats: dict = {}
     errors = []
@@ -97,10 +119,15 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
     page.locator("#options").wait_for()
     page.screenshot(path=output / "menu.png")
     page.locator("#start").click()
-    for mode, (width, height) in DIMENSIONS.items():
-        if mode != "4k":
+    # Each step changes dimensions so the previous stream cannot satisfy readiness.
+    steps = [(mode, "ultra") for mode in DIMENSIONS]
+    steps.extend((PROFILES[key][0], key) for key in ("balanced", "eco", "cinematic"))
+    for mode, profile in steps:
+        width, height = DIMENSIONS[mode]
+        if frames:
             page.locator('[data-drawer="config"]').click()
-            page.locator(f'[data-quality="{mode}"]').click()
+            control = f'data-quality="{mode}"' if profile == "ultra" else f'data-preset="{profile}"'
+            page.locator(f'[{control}]').click()
         page.set_viewport_size({"width": width, "height": height})
         # Return home before switching resolution. Each switch must actually
         # replace the stream, even if the previous frame is still displayed.
@@ -155,7 +182,8 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 and stats.get("map") == district,
                 "Camera or scene changed during capture",
             )
-            name = f"{len(frames)}-{mode}-{district}.png"
+            require(stats.get("target") == PROFILES[profile][1], "Incorrect frame rate limit")
+            name = f"{len(frames)}-{profile}-{mode}-{district}.png"
             page.screenshot(path=output / name)
             page.keyboard.press("h")
             page.locator("#pause").click()
@@ -169,6 +197,7 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
             frames.append(
                 {
                     "district": district,
+                    "profile": profile,
                     "mode": mode,
                     "width": width,
                     "height": height,
@@ -287,10 +316,8 @@ def qualify(build: Path, output: Path, channel: str | None, reference: Path | No
                         shutil.copytree(base / "Logs", output / "Logs")
         # Unreal rotates Theatre.log on every resolution change.
         logs = list((output / "Logs").glob("Theatre*.log"))
-        require(len(logs) == len(DIMENSIONS), "Missing renderer launch log")
-        for path in logs:
-            log = path.read_text(encoding="utf-8", errors="replace")
-            verify_renderer(log)
+        require(len(logs) == len(DIMENSIONS) + len(PROFILES) - 1, "Missing renderer launch log")
+        verify_profiles([path.read_text(encoding="utf-8", errors="replace") for path in logs])
         if reference:
             compare_windows(
                 frames, json.loads(reference.read_text(encoding="utf-8")), info["version"]
