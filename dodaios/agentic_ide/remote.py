@@ -36,6 +36,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -240,7 +241,10 @@ def _stage_working_tree(top: Path, head: str | None, index: Path) -> tuple[str, 
     if not own_index.is_absolute():
         own_index = top / own_index
     if own_index.is_file():
-        index.write_bytes(own_index.read_bytes())
+        # Keep the index's time stamp: git re-reads an entry written in the same
+        # tick as the index ("racily clean"); a copy with a later time would hide
+        # a same-size edit made in that tick.
+        shutil.copy2(own_index, index)
         # A file the user marked "assume unchanged" would keep its old content
         # in the copy: ``add -A`` does not look at it. Clear that mark in the
         # private copy only. (Skip-worktree marks stay: a sparse checkout's

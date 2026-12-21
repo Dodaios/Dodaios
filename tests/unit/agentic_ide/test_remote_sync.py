@@ -10,6 +10,7 @@ git and a POSIX shell (Git Bash on Windows).
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 import sys
@@ -345,6 +346,25 @@ async def test_an_assume_unchanged_edit_still_travels(
     there = Path(placement.remote_folder) / "app.py"
     assert there.read_text(encoding="utf-8") == "print('edited anyway')\n"
     assert "h app.py" in _git(project, "ls-files", "-v", "app.py"), "the user's own mark stays"
+
+
+def test_a_same_size_edit_in_the_index_tick_is_in_the_snapshot(project: Path) -> None:
+    # Git for Windows compares whole seconds; an edit in the second the index
+    # was written keeps size and time, and only the racy-clean check finds it.
+    _git(project, "config", "core.trustctime", "false")
+    _git(project, "config", "core.checkStat", "minimal")
+    stamp = (1_700_000_000, 1_700_000_000)
+    app = project / "app.py"
+    app.write_bytes(b"x = 1\n")
+    os.utime(app, stamp)
+    _git(project, "add", "app.py")
+    os.utime(project / ".git" / "index", stamp)
+    app.write_bytes(b"x = 2\n")
+    os.utime(app, stamp)
+
+    commit, _tree, _held = remote.snapshot_commit(project, "snap")
+
+    assert _git(project, "show", f"{commit}:app.py") == "x = 2"
 
 
 def test_joined_folder_maps_a_subfolder_into_the_same_copy(tmp_path: Path) -> None:

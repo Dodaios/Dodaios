@@ -9,6 +9,13 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+This release carries every change of 7.3.0 below, which was tagged but not published.
+
+### Fixed
+
+- Send an edit made in the same second as the last commit to another computer: the copy for a thread there kept the committed version of a file whose size did not change
+- Keep the spinners of running chats in the sidebar moving while the window is visible but not focused (#2666)
+
 ---
 
 ## [7.3.0] — 2026-12-21
