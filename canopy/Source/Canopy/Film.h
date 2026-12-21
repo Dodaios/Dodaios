@@ -5,6 +5,7 @@ class APlayerController;
 class UCameraComponent;
 namespace Canopy
 {
+class Freight;
 struct Shot
 {
     V Focus;
@@ -21,7 +22,8 @@ public:
     void FrameTeam(const TArray<int32>& Crew, const TArray<V>& Sites, bool Cut);
     void Steer(const J& Event);
     void Attach(V Position, V Forward);
-    void Move(float Seconds);
+    void Move(float Seconds, Freight* Cargo);
+    const TArray<TSharedPtr<Sight>>& Surfaces() const { return Walls; }
     void Obstacle(Library* Section);
     bool InFrame(V Center, double Radius) const;
     double StairLift = 0.;
@@ -35,7 +37,11 @@ public:
     {
         V Feet = V::ZeroVector, Input = V::ZeroVector;
         double Yaw = 0., Height = 0., SpeedZ = 0., Distance = 0., Remaining = 0.;
-        void Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles, const FBox& Shuttle);
+        TArray<FBox> Bodies;
+        static FBox Robot(V Origin);
+        bool Approaching(V Previous, V Next) const;
+        void Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles, const FBox& Shuttle,
+                     Freight* Cargo = nullptr);
     } Pilot;
     V Spawn = V::ZeroVector;
     FBox ShuttleBounds = FBox(ForceInit);
@@ -68,7 +74,7 @@ private:
     double Ground(const V& Position) const;
     void RouteFlight();
     Shot SampleFlight(double U) const;
-    void AdvancePlayer(double Delta);
+    void AdvancePlayer(double Delta, Freight* Cargo);
     void Fly(double Delta);
     bool Screen(V Place, FVector2D& UV) const;
 };

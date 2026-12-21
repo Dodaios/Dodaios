@@ -14,6 +14,7 @@ class Review;
 class River;
 class Neighbors;
 class Workshop;
+class Freight;
 struct Setting
 {
     explicit Setting(UWorld* Space, Film& Camera, int32 Id);
@@ -45,7 +46,9 @@ struct Setting
     Placement Tug;
     Library* Van = nullptr;
     Route Circuit, Rail;
+    double RaceTime = 0., LastRaceTime = 0.;
     TUniquePtr<River> Water;
+    TUniquePtr<Freight> Cargo;
     TUniquePtr<Neighbors> Residents, Guide;
     J Orders;
     bool DeskPermission = false;

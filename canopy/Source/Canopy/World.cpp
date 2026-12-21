@@ -1,5 +1,7 @@
 #include "World.h"
 #include "River.h"
+#include "Freight.h"
+#include "Components/StaticMeshComponent.h"
 #include "Neighbors.h"
 #include "DeskBrowser.h"
 #include "Workshop.h"
@@ -50,6 +52,7 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
     Water.Reset();
     Residents.Reset();
     Guide.Reset();
+    Cargo.Reset();
     Draw.ClearStage();
     Landscape = Placement();
     Raceway = Placement();
@@ -133,6 +136,7 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     if (Id == 1)
     {
         Circuit.Read(Beyond, TEXT("Track_"), true);
+        RaceTime = LastRaceTime = Arrived;
         Raceway = Draw.Place(Apex, T::Identity, true);
     }
     if (!Desktop)
@@ -148,11 +152,19 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
     Guide = MakeUnique<Neighbors>(Draw, Desks->Neighbors);
     Camera.Site(Id, Desks);
     Camera.Spawn = Shell->Marks.FindChecked(TEXT("WalkA_00")).Location.GetLocation();
-    if (Id != 2)
-        Camera.Spawn.Y += 300.; // Clear the stair landing behind the guide.
+    // Clear the stair landing and the oncoming walkers behind the guide.
+    if (Id == 2)
+        Camera.Spawn.X += 175.;
+    else
+        Camera.Spawn.Y += 300.;
     Camera.Landscape = Beyond;
     Camera.Studio = Studio;
     Camera.Obstacle(Studio);
+    Camera.Obstacle(Draw.Load(TEXT("instruments")));
+    if (Id == 1 && Draw.Contains(TEXT("pitlane")))
+        Camera.Obstacle(Draw.Load(TEXT("pitlane")));
+    if (Id == 3 && Draw.Contains(TEXT("sandstone")))
+        Camera.Obstacle(Draw.Load(TEXT("sandstone")));
     Camera.Obstacle(Shell);
     Camera.Obstacle(Beyond);
     Camera.Obstacle(Ledger);
@@ -303,6 +315,7 @@ void Setting::Step(double Seconds, Film& Camera)
     if (Press)
         Press->ProcessSheet(Seconds, Production.Paper);
     People->Production(Production);
+    Camera.Pilot.Bodies.Reset();
     People->Update(Seconds, Camera);
     if (Residents)
         Residents->Update(Seconds - Arrived, Camera);
@@ -316,7 +329,25 @@ void Setting::Step(double Seconds, Film& Camera)
     }
     if (Raceway.Parent && Circuit.Length > 0.)
     {
-        const double Travel = 1910. * Seconds + 422. - 340. * FMath::Sin(Seconds * 1.09);
+        const auto Along = [](double Time) { return 1910. * Time + 422. - 340. * FMath::Sin(Time * 1.09); };
+        const double Elapsed = FMath::Max(0., Seconds - LastRaceTime);
+        LastRaceTime = Seconds;
+        // Bound each swept segment even at the fastest scene clock. Stop
+        // before the nose reaches the guide, and resume without catching up.
+        const int Steps = Camera.Scene == TEXT("player") ? FMath::Max(1, FMath::CeilToInt(Elapsed * 50.)) : 1;
+        for (int I = 0; I < Steps; ++I)
+        {
+            const double Next = RaceTime + Elapsed / Steps;
+            if (Camera.Scene == TEXT("player"))
+            {
+                const T Predicted = Circuit.Travel(Along(Next));
+                const V Local = Predicted.InverseTransformPosition(Camera.Pilot.Feet);
+                if (FMath::Abs(Local.X) < 157. && Local.Y > 0. && Local.Y < 315. && FMath::Abs(Local.Z) < 172.)
+                    break;
+            }
+            RaceTime = Next;
+        }
+        const double Travel = Along(RaceTime);
         auto At = Circuit.Travel(Travel);
         Raceway.Parent->SetRelativeTransform(At);
         for (int I = 0; I < Raceway.Pivots.Num(); ++I)
@@ -352,6 +383,15 @@ void Setting::Step(double Seconds, Film& Camera)
         }
     }
     Train(Seconds, Camera);
+    if (Camera.Scene == TEXT("player") || Cargo)
+    {
+        for (const auto* Set : {&Landscape, &Fixtures, &Raceway, &Books})
+            for (const auto* Piece : Set->Articulated)
+                if (Piece->IsVisible())
+                    Camera.Pilot.Bodies.Add(Piece->Bounds.GetBox());
+        for (const auto* Piece : Hero.Pieces)
+            Camera.Pilot.Bodies.Add(Piece->Bounds.GetBox());
+    }
 }
 World::World(UWorld* InSpace) : Space(InSpace), Camera(InSpace), Photos(InSpace)
 {
@@ -683,7 +723,11 @@ void World::Tick(float DeltaSeconds)
     if (Floor && Floor->People)
     {
         Floor->Step(SceneTime, Camera);
-        Camera.Move(DT);
+        if (Camera.Scene == TEXT("player") && !Floor->Cargo)
+            Floor->Cargo = MakeUnique<Freight>(Floor->Draw.Host, *Floor->Desks, Camera);
+        if (Floor->Cargo)
+            Floor->Cargo->Update(Camera, Paused);
+        Camera.Move(DT, Floor->Cargo.Get());
         Floor->Guide->Play(Camera, DT);
         Floor->Daylight->Update(SceneTime, Time, Map, Camera.Now.Range);
         Floor->Screens->Tick(SceneTime, Camera);

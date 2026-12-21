@@ -39,14 +39,27 @@ void Neighbors::Batch::Submit()
     Poses.Reset();
 }
 
-void Neighbors::Walk(const Route& Path, int Pairs, int Start, double Seconds)
+void Neighbors::Walk(const Route& Path, int Pairs, int Start, double Seconds, const Film& Camera)
 {
     for (int I = 0; I < Pairs; ++I)
         for (int D : {1, -1})
         {
             const int Id = Start + 2 * I + (D < 0);
             const auto Trip = Neighborhood::Schedule(Seconds, Path.Length, Pairs, I, D);
-            const T Road = Path.Travel(Trip.Along, D * 55.);
+            T Road = Path.Travel(Trip.Along, D * 55.);
+            if (Camera.Scene == TEXT("player"))
+            {
+                // Step around a visitor in this lane without shifting the
+                // paired relay clock or stopping unrelated couriers.
+                const V Local = Road.InverseTransformPosition(Camera.Pilot.Feet);
+                if (FMath::Abs(Local.Z) < 165. && FMath::Abs(Local.Y) < 180. && FMath::Abs(Local.X) < 85.)
+                {
+                    const double Gap = (Local.X < 0. ? 1. : -1.) * (85. - FMath::Abs(Local.X));
+                    const double Weight = 1. - FMath::SmoothStep(85., 180., FMath::Abs(Local.Y));
+                    Road.AddToTranslation(Road.GetUnitAxis(EAxis::X) * Gap * Weight);
+                }
+            }
+            Feet.Add(Road.GetLocation());
             const FQuat Facing = Road.GetRotation() * FQuat(V::UpVector, (D < 0 ? UE_DOUBLE_PI : 0.));
             if (!Id)
                 Follow = Road;
@@ -149,9 +162,10 @@ void Neighbors::Update(double Seconds, Film& Camera)
         return;
     if (Last != Seconds || !Settled)
     {
+        Feet.Reset();
         Parcel.Poses.SetNum(19);
-        Walk(Inner, 12, 0, Seconds);
-        Walk(Outer, 7, 24, Seconds);
+        Walk(Inner, 12, 0, Seconds, Camera);
+        Walk(Outer, 7, 24, Seconds, Camera);
         for (auto& Body : Bodies)
             Body.Submit();
         for (auto& Head : Heads)
@@ -161,6 +175,8 @@ void Neighbors::Update(double Seconds, Film& Camera)
         Settled = Last == Seconds;
         Last = Seconds;
     }
+    for (const V& Position : Feet)
+        Camera.Pilot.Bodies.Add(Film::Player::Robot(Position));
     if (Camera.Scene == TEXT("neighbors"))
         Camera.Attach(Follow.GetLocation(), Follow.GetUnitAxis(EAxis::Y));
 }

@@ -3,6 +3,23 @@
 
 namespace Canopy
 {
+void Sight::Trunk(const FTransform& Tree)
+{
+    // Match the root radius of Art/forest.py without indexing the crown.
+    const F Base(Tree.GetLocation());
+    const F Up(0.f, 0.f, 2000.f * Tree.GetScale3D().Z);
+    const float Radius = 44.9f * Tree.GetScale3D().X;
+    F Last = Base + F(Radius, 0.f, 0.f);
+    for (int I = 1; I <= 12; ++I)
+    {
+        const float Angle = I * UE_PI / 6.f;
+        const F Next = Base + F(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), 0.f);
+        Add(Last, Next, Last + Up);
+        Add(Last + Up, Next, Next + Up);
+        Last = Next;
+    }
+}
+
 bool Sight::Blocks(const FBox& Bounds, TArray<FVector>& Triangle) const
 {
     const FVector Center = Bounds.GetCenter(), Extent = Bounds.GetExtent();
@@ -16,9 +33,10 @@ bool Sight::Blocks(const FBox& Bounds, TArray<FVector>& Triangle) const
             const auto* Faces = Bins.Find(Key(X, Y));
             if (!Faces)
                 continue;
-            for (const auto& P : *Faces)
+            for (const int32 Index : *Faces)
             {
-                if (P.High < Bounds.Min.Z || P.Low > Bounds.Max.Z)
+                const auto& P = Geometry[Index];
+                if (P.Water || P.High < Bounds.Min.Z || P.Low > Bounds.Max.Z)
                     continue;
                 Triangle.Reset(3);
                 Triangle.Add(FVector(P.Origin));

@@ -406,11 +406,11 @@ Library* Fabric::Load(const FString& Name)
     TSet<FString> Joined, TrailMatches;
     TUniquePtr<Library> Built = MakeUnique<Library>();
     auto* Set = Built.Get();
-    if (Name == TEXT("campus") || Name == TEXT("loft") || Name == TEXT("garden") || Name == TEXT("stations") ||
-        Name == TEXT("archive") || Name == TEXT("review"))
-        Set->Blockers = MakeShared<Sight>();
-    const bool Exterior = Name == TEXT("redwood") || Name == TEXT("mesa") || Name == TEXT("circuit");
-    if (Exterior)
+    const bool Exterior =
+        Name == TEXT("redwood") || Name == TEXT("mesa") || Name == TEXT("circuit") || Name == TEXT("harbor");
+    if (Exterior || Name == TEXT("campus") || Name == TEXT("loft") || Name == TEXT("garden") ||
+        Name == TEXT("stations") || Name == TEXT("archive") || Name == TEXT("review") ||
+        Name == TEXT("instruments") || Name == TEXT("pitlane") || Name == TEXT("sandstone"))
         Set->Blockers = MakeShared<Sight>();
     for (const auto& K : Doc->GetObjectField(TEXT("anchors"))->Values)
     {
@@ -427,6 +427,10 @@ Library* Fabric::Load(const FString& Name)
         Set->Nodes.Add({FName(*Node->GetStringField(TEXT("name"))), FName(*Node->GetStringField(TEXT("role"))), P,
                         ReadTransform(Node)});
     }
+    if (Exterior)
+        for (const auto& K : Set->Marks)
+            if (K.Key.StartsWith(TEXT("Tree_")))
+                Set->Blockers->Trunk(K.Value.Location);
     int64 Offset = 8 + Size;
     int32 ReducedParts = 0;
     int64 FullCount = 0, FarCount = 0;
@@ -509,14 +513,6 @@ Library* Fabric::Load(const FString& Name)
             Offset = End;
             continue;
         }
-        // Only index pedestrian surfaces at the studio entrances. The terrain
-        // and distant foliage have no place in the indoor sight grid.
-        const bool Pedestrian = !Exterior || GroupName == TEXT("Split-stone path") ||
-                                GroupName == TEXT("Entrance footbridge") || GroupName == TEXT("Creek footbridge") ||
-                                GroupName.StartsWith(TEXT("Landing ")) || GroupName.StartsWith(TEXT("Walkway ")) ||
-                                GroupName == TEXT("Woodland loop") || GroupName == TEXT("Civic avenue") ||
-                                GroupName == TEXT("Split flagstone") || GroupName == TEXT("Wash bridge") ||
-                                GroupName == TEXT("Visitor apron");
         const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
         if (Info->TryGetArrayField(TEXT("instances"), Items))
         {
@@ -530,7 +526,8 @@ Library* Fabric::Load(const FString& Name)
                     (GroupName == TEXT("Way light") || GroupName == TEXT("Path lantern") ||
                      GroupName == TEXT("Forest line interchange")))
                     Set->Luminaires.FindOrAdd(GroupName).Add(PlaceAt);
-                if (Set->Blockers && Pedestrian && Slot < 0)
+                if (Set->Blockers && Slot < 0 &&
+                    Sight::Region().Intersect(Mesh->GetBoundingBox().TransformBy(PlaceAt)))
                 {
                     const auto* Coords = reinterpret_cast<const Vertex*>(Binary.GetData() + Offset);
                     const auto* Faces = Binary.GetData() + Offset + int64(N) * sizeof(Vertex);
@@ -545,7 +542,11 @@ Library* Fabric::Load(const FString& Name)
                     {
                         uint32 F[3];
                         FMemory::Memcpy(F, Faces + I * 4, sizeof(F));
-                        Set->Blockers->Add(Points[F[0]], Points[F[1]], Points[F[2]], Glass);
+                        // Material ids follow Art/weave.py. Leaves and water are permeable.
+                        const uint8 Kind = Coords[F[0]].Kind;
+                        if (Exterior && Kind == 6)
+                            continue;
+                        Set->Blockers->Add(Points[F[0]], Points[F[1]], Points[F[2]], Glass, Kind == 10);
                     }
                 }
             }
@@ -621,6 +622,8 @@ Placement Fabric::Place(Library* Parts, const T& At, bool Mobile, FName Head, UM
         Part->SetRelativeTransform(P.Relative);
         Part->RegisterComponent();
         Set.Pieces.Add(Part);
+        if (P.Node >= 0 || Mobile)
+            Set.Articulated.Add(Part);
         ++DrawSets;
     }
     for (auto& Pair : Duplicates)

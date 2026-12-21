@@ -3,8 +3,7 @@
 
 namespace Canopy
 {
-/** Narrow, two-sided sight queries for the camera. Art geometry is never
- * converted to rigid bodies, so idle machines have no physics tick. */
+/** One spatial index for camera rays, foot support and nearby rigid-body contacts. */
 struct Sight
 {
     using F = FVector3f;
@@ -12,16 +11,22 @@ struct Sight
     {
         F Origin, One, Two;
         float Low, High;
-        bool Glass, Walkable;
+        bool Glass, Walkable, Water;
     };
     static constexpr float Width = 168.f;
     static constexpr int32 Bound = 28, Count = Bound * 2;
-    TMap<int32, TArray<Face>> Bins;
+    static FBox Region()
+    {
+        const FVector Extent(Bound * Width, Bound * Width, 0.);
+        return FBox(-Extent - FVector(0., 0., 65.), Extent + FVector(0., 0., 1400.));
+    }
+    TMap<int32, TArray<int32>> Bins;
+    TArray<Face> Geometry;
 
     static int Cell(float X) { return FMath::FloorToInt32(X / Width); }
     static int Key(int X, int Y) { return X + Bound + (Y + Bound) * Count; }
 
-    void Add(F A, F B, F C, bool Glass = false)
+    void Add(F A, F B, F C, bool Glass = false, bool Water = false)
     {
         const float Top = FMath::Max3(A.Z, B.Z, C.Z);
         const float Base = FMath::Min3(A.Z, B.Z, C.Z);
@@ -38,13 +43,18 @@ struct Sight
         const int X1 = FMath::Min(Bound - 1, Cell(FMath::Max3(A.X, B.X, C.X)));
         const int Y0 = FMath::Max(-Bound, Cell(FMath::Min3(A.Y, B.Y, C.Y)));
         const int Y1 = FMath::Min(Bound - 1, Cell(FMath::Max3(A.Y, B.Y, C.Y)));
+        if (X0 > X1 || Y0 > Y1)
+            return;
+        const int32 Index = Geometry.Add(Face{A, U, V, Base, Top, Glass, Walkable, Water});
         for (int Y = Y0; Y <= Y1; ++Y)
             for (int X = X0; X <= X1; ++X)
-                Bins.FindOrAdd(Key(X, Y)).Add(Face{A, U, V, Base, Top, Glass, Walkable});
+                Bins.FindOrAdd(Key(X, Y)).Add(Index);
     }
 
+    void Trunk(const FTransform& Tree);
     bool Blocks(const FBox& Bounds, TArray<FVector>& Triangle) const;
-    float Free(const FVector& Start, const FVector& Finish, float Limit, bool FloorOnly = false) const
+    float Free(const FVector& Start, const FVector& Finish, float Limit, bool FloorOnly = false,
+               bool* Wet = nullptr) const
     {
         const F A(Start), B(Finish), D = B - A;
         const int X0 = FMath::Max(-Bound, Cell(FMath::Min(A.X, B.X)));
@@ -58,9 +68,10 @@ struct Sight
                 const auto* Faces = Bins.Find(Key(X, Y));
                 if (!Faces)
                     continue;
-                for (const auto& P : *Faces)
+                for (const int32 Index : *Faces)
                 {
-                    if (P.Glass || (FloorOnly && !P.Walkable) || P.High < Base || P.Low > Top)
+                    const auto& P = Geometry[Index];
+                    if (P.Glass || (P.Water ? !Wet : FloorOnly && !P.Walkable) || P.High < Base || P.Low > Top)
                         continue;
                     const F Cross = F::CrossProduct(D, P.Two);
                     const float Det = F::DotProduct(P.One, Cross);
@@ -77,7 +88,11 @@ struct Sight
                         continue;
                     const float T = F::DotProduct(P.Two, Q) * Inv;
                     if (T > .008f && T < Limit)
+                    {
                         Limit = T;
+                        if (Wet)
+                            *Wet = P.Water;
+                    }
                 }
             }
         return Limit;

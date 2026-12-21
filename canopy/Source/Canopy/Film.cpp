@@ -1,5 +1,6 @@
 #include "Film.h"
 #include "Sight.h"
+#include "Freight.h"
 #include "Link.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -532,15 +533,33 @@ double Film::Ground(const V& Position) const
     return FMath::Lerp(FMath::Lerp(Cap(I, K), Cap(I + 1, K), SX - I),
                        FMath::Lerp(Cap(I, K + 1), Cap(I + 1, K + 1), SX - I), SY - K);
 }
+FBox Film::Player::Robot(V Origin)
+{
+    return FBox(Origin - V(28., 28., 0.), Origin + V(28., 28., 168.));
+}
+bool Film::Player::Approaching(V Previous, V Next) const
+{
+    const FBox Contact = Robot(Feet).ExpandBy(V(7., 7., 0.));
+    return Contact.Intersect(Robot(Next)) && (Next - Feet).SizeSquared2D() < (Previous - Feet).SizeSquared2D();
+}
 void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles,
-                           const FBox& Shuttle)
+                           const FBox& Shuttle, Freight* Cargo)
 {
     const V Before = Feet;
     const V Travel = R(0., CameraYaw, 0.).RotateVector(Input) * FMath::Min(Delta, Remaining);
     Remaining = FMath::Max(0., Remaining - Delta);
     TArray<V> Triangle;
-    auto Blocked = [&](const FBox& Bounds)
+    auto Blocked = [&](const FBox& Bounds, V Step = V::ZeroVector)
     {
+        for (const FBox& Body : Bodies)
+        {
+            if (!Body.Intersect(Bounds))
+                continue;
+            // A moving body can close the gap during a tick. Allow the
+            // guide to back out, never to move deeper into the overlap.
+            if (Step.IsNearlyZero() || V::DotProduct(Step, Feet - Body.GetCenter()) < 0.)
+                return true;
+        }
         for (const auto& Wall : Obstacles)
             if (Wall->Blocks(Bounds, Triangle))
                 return true;
@@ -551,9 +570,10 @@ void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedP
         const V Top = Point + V(0., 0., 22.);
         const V Bottom = Point - V(0., 0., 27.);
         float Fraction = 1.f;
+        bool Wet = false;
         for (const auto& Wall : Obstacles)
-            Fraction = Wall->Free(Top, Bottom, Fraction, true);
-        return Fraction;
+            Fraction = Wall->Free(Top, Bottom, Fraction, true, &Wet);
+        return Wet ? 1.f : Fraction;
     };
     auto Slide = [&](V Step)
     {
@@ -567,6 +587,15 @@ void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedP
         // support on both banks. Never use the underside of a step as floor.
         float Floor = GroundAt(Next);
         const V X(13., 0., 0.), Y(0., 13., 0.);
+        // At a board joint the centre ray can reach the creek bed. Only
+        // bridge a depression if BOTH edges of the sole are higher.
+        if (Floor < 1.f && Floor * 49. > 25.)
+            for (const V& Axis : {X, Y})
+            {
+                const float Front = GroundAt(Next + Axis), Back = GroundAt(Next - Axis);
+                if (FMath::Max(Front, Back) + .05f < Floor)
+                    Floor = .5f * (Front + Back);
+            }
         if (Floor == 1.f)
         {
             for (const V& Axis : {X, Y})
@@ -598,7 +627,9 @@ void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedP
             return FBox(V(Path.Min.X - Radius, Path.Min.Y - Radius, Base + Low),
                         V(Path.Max.X + Radius, Path.Max.Y + Radius, Base + High));
         };
-        if (Blocked(Volume(12., 22., 46.)) || Blocked(Volume(33., 46., 179. + Height)))
+        if (Blocked(Volume(12., 22., 46.), Step) || Blocked(Volume(33., 46., 179. + Height), Step))
+            return;
+        if (Cargo && Cargo->Push(Volume(29., 2., Height + 167.), Step, Input.Size2D()))
             return;
         Feet = Next;
     };
@@ -619,19 +650,19 @@ void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedP
     SpeedZ = Height > 0. ? SpeedZ - 980. * Delta : 0.;
 }
 
-void Film::AdvancePlayer(double Delta)
+void Film::AdvancePlayer(double Delta, Freight* Cargo)
 {
-    Pilot.Advance(Delta, End.Yaw, Walls, ShuttleBounds);
+    Pilot.Advance(Delta, End.Yaw, Walls, ShuttleBounds, Cargo);
     End.Focus = Pilot.Feet + V(0., 0., 122. + Pilot.Height * .72);
     Ease = 19.;
 }
 
-void Film::Move(float Delta)
+void Film::Move(float Delta, Freight* Cargo)
 {
     if (Viewer && Viewer->GetViewTarget() != Rig)
         Viewer->SetViewTarget(Rig);
     if (Scene == TEXT("player"))
-        AdvancePlayer(Delta);
+        AdvancePlayer(Delta, Cargo);
     else if (Drift && !Following)
         End.Yaw += 1.38 * Delta;
     if (InTransit)
@@ -660,6 +691,14 @@ void Film::Move(float Delta)
         {
             for (const V& Shift : {V::ZeroVector, Side, -Side, V(0., 0., 27.), V(0., 0., -23.)})
                 Fraction = Wall->Free(Now.Focus + Shift, Eye + Shift, Fraction);
+        }
+        if (Scene == TEXT("player"))
+        {
+            V Hit, Normal;
+            float Time;
+            for (const FBox& Body : Pilot.Bodies)
+                if (FMath::LineExtentBoxIntersection(Body, Now.Focus, Eye, V(12.), Hit, Normal, Time))
+                    Fraction = FMath::Min(Fraction, Time);
         }
         const double Guard = Scene != TEXT("free") ? 87. : 18.;
         double Safe =
