@@ -23,6 +23,8 @@ The renderer negotiates a local H.264 stream when the receiver advertises suppor
 | Gesture | Result |
 | --- | --- |
 | Click a robot, an active marker or an entry in the crew list | Go to that desk |
+| V or Third person in the camera menu | Enter the studio as the guide. V or Escape returns to the overview. |
+| WASD in third person | Move relative to the camera. Hold Shift to sprint or press Space to jump. Click the image for mouse look (Escape releases the pointer), or drag to turn. Use the wheel to zoom. |
 | Left drag or W A S D | Move across the floor plan |
 | Right drag, Q E or up and down arrows | Orbit and tilt |
 | Wheel or + and − | Zoom toward a point or along the camera axis |
@@ -39,7 +41,9 @@ The renderer negotiates a local H.264 stream when the receiver advertises suppor
 | P | Save a native lossless PNG from the Unreal viewport to Downloads. A 4K export uses about 33 MB. A compatible browser can fall back to the decoded frame if native export is unavailable. |
 | Escape | Return to the controls, close a panel or leave a camera mode |
 
-Pausing or changing simulation speed affects the world clock and motion. The underlying coding sessions continue. All viewers of one station share the world, camera, selected seat, privacy setting and clock. A shared screen or frame export can include visible code and project names.
+After entering third person, look for a taped carton (4 kg) and a metal case (24 kg) near the entrance. Walk into a load to push it. Sprint for a stronger push or make contact off centre to turn it. The loads fall, slide and collide with each other and nearby scenery. They keep their positions across camera changes and reset when the district is rebuilt. Buildings, benches, planters and tree trunks stay anchored. Staff and vehicles follow their routes. Walkers can yield to the guide.
+
+Pausing freezes the loads as well as the world clock. The speed control sets the pace of scheduled motion, while the guide and loose objects use real time. The underlying coding sessions continue. All viewers of one station share the world, camera, selected seat, privacy setting and clock. A shared screen or frame export can include visible code and project names.
 
 ## Places
 
