@@ -18,15 +18,17 @@ They are available only on machines that retained those specific runs.
 # Canopy 0.6.0 on Windows
 
 The Windows x64 build uses Unreal 5.9 and Blender 5.0.1. The geometry audit
-covered all 24 libraries and 18,633,216 placed rest-pose triangles. It found
+covered all 24 libraries and 18,641,148 placed rest-pose triangles. It found
 no integrity failures or overlap candidates. Redwood uses 4,999,113 of its
 5,000,000 triangle budget. The Blender check also traced the board surface
-and all 99 drainage joints at the ferry landing.
+and all 99 drainage joints at the ferry landing. The two floor libraries
+matched the clean surfaces from before the guide was introduced. Recessing
+the case paint removed the four coplanar overlaps with its metal caps.
 
 The graphics check uses the [native qualification route](Build.md#qualify-the-rendered-game-on-each-target).
 Check the profile in the log after each restart. In Cinematic on the Windows
-test GPU, the pavilion loaded 34 Nanite meshes, the rail works 35, the estuary
-four and the canyon two. Each reported both distance fields and surface cards.
+test GPU, the pavilion loaded 79 Nanite meshes, the rail works 113, the estuary
+four and the canyon two. All 198 had distance fields and surface cards.
 The low race car and train cameras and the cut from the path to the model
 bench exposed a shadow marking overflow that was absent in the overhead
 view. The native check now exercises the workshop transition on both
@@ -36,8 +38,8 @@ Two earlier Windows runs reported a first-frame D3D12 page fault in a transient
 heap. Restricting only aliasing between the compute and graphics queues still
 failed on a fourth start. The pooled rendering path passed ten consecutive
 Ultra launches alternating between 2560 × 1440 and 3840 × 2160 on the test
-machine. The player reached the visible scene in 17.2–18.2 seconds with a
-local synthetic roster. Those measurements apply to that machine and workload.
+machine during development. The player reached the visible scene in 17.2–18.2
+seconds with a local synthetic roster. Startup times vary with system load.
 
 # Canopy 0.5.4 on Windows
 

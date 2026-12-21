@@ -40,6 +40,9 @@ Graphics::Graphics()
     {
         Configure(TEXT("r.Shadow.Virtual.Clipmap.LastLevel"), 16);
         Configure(TEXT("r.Shadow.Virtual.NonNanite.IncludeInCoarsePages"), 0);
+        // Cull local shadow work against receivers in the workshop while
+        // retaining coarse directional coverage for the atmosphere.
+        Configure(TEXT("r.Shadow.Virtual.UseReceiverMaskLocal"), 1);
     }
     Lumen = Nanite && DoesPlatformSupportLumenGI(GMaxRHIShaderPlatform);
     if (Lumen)
