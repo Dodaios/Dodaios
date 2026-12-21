@@ -34,6 +34,7 @@ class TurnResult:
     #: ``None`` when the runner did not report a price (subscription seats).
     cost_usd: float | None = None
     duration_ms: int = 0
+    turn_id: str = ""
 
 
 def _plain_error(error: Any) -> str:
@@ -185,7 +186,7 @@ class ChatTurns:
         )
         # A turn can end well without a word (a build that only edited files);
         # whether that is an answer is the coordinator's call, per step.
-        return TurnResult("ok", text=text, **base)
+        return TurnResult("ok", text=text, turn_id=turn_id, **base)
 
     def remodel(self, session_id: str, model: str) -> None:
         session = self._svc.store.get_session(session_id)

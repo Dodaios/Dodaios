@@ -17,7 +17,8 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -195,6 +196,21 @@ class DelegationWait:
             self.work[work.key] = work
             self.deadlines[work.key] = time.monotonic() + WAIT_TIMEOUT_SECONDS
             self._changed()
+
+    def cancel_owned(self) -> None:
+        """Only plans owned by this request stop with it. Separate jobs keep running."""
+        for key, work in self.work.items():
+            if key not in self.delivered and work.cancel_owned is not None:
+                work.cancel_owned()
+
+    @contextmanager
+    def collecting(self) -> Iterator[None]:
+        with collect_delegated_work(self.add):
+            try:
+                yield
+            finally:
+                if self.handle.cancel.is_set():
+                    self.cancel_owned()
 
     def _holds_text(self) -> bool:
         """True while coding work that the app holds until it was checked is still out.
@@ -446,7 +462,7 @@ async def run_with_delegates(service: Any, handle: Any, prompt: str, run_attempt
     # decides which chats do); elsewhere the turn holds its seat as before.
     waiting = getattr(service, "delegate_wait", None)
     parked: list[dict[str, Any]] | None = None
-    with collect_delegated_work(gate.add):
+    with gate.collecting():
         for wave in range(MAX_WAVES):
             gate.finish = None
             await run_attempt(active, prompt)

@@ -788,6 +788,10 @@ class WorkspaceOrchestrator:
         new agents open as chat threads instead (:meth:`_create_threads`), and
         the grid is only the fallback for a CLI the chat cannot drive.
         """
+        if "tasks" in args or "_plan" in args:
+            from .coding_plan import launch
+
+            return await launch(self, args)
         fallback = ""
         if spawn_mode(args.get("mode")) == VIEW_CHAT:
             opened = await self._create_threads(args, trace_id=trace_id, claim=claim)

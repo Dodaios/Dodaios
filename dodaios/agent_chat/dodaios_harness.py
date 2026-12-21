@@ -422,7 +422,10 @@ AUTO_DELEGATION_GUIDANCE: Final[str] = (
     "feature change in their project (including annotated bug/UI screenshots), delegate "
     "it directly to a coding agent without waiting for 'spawn an agent' or only offering "
     "first. Do not auto-spawn for pure questions, small talk, explicit thinking out loud, "
-    "or sensitive external actions (sending emails/messages, spending money, deleting data)."
+    "or sensitive external actions (sending emails/messages, spending money, deleting data). "
+    "Split separable Git changes yourself with delegate target coding_agent and top-level "
+    "tasks. Assign distinct briefs, available models, exclusive paths and dependencies. "
+    "Finish with review. Keep small work on one agent."
 )
 
 #: The closing block of the assistant's own chat (the Jarvis surface). The

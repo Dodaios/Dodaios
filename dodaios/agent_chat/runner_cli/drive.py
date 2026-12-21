@@ -389,6 +389,8 @@ async def _run_cli_once(
         )
 
     mcp_proxy_base: str | None = None
+    from dodaios.core.coding_plan import planned_session
+
     if placement is None and _survives_restart(handle, identity):
         from dodaios.agent_chat import turn_host_client
 
@@ -399,6 +401,10 @@ async def _run_cli_once(
             dodaios_harness.use_mcp_base(mcp_proxy_base),
             cli_catalog_scope(
                 cwd=cwd,
+                exact_account=bool(
+                    getattr(session, "account_id", "")
+                    and planned_session.get() == session.session_id
+                ),
                 ignore_user_config=identity is not None
                 or bool(getattr(handle, "gateway_only", False)),
             ),
