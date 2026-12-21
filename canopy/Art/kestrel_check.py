@@ -68,4 +68,4 @@ if __name__ == "__main__":
     body = parts(bpy.data.objects["Kestrel"])
     for i in range(4):
         check_pod(bpy.data.objects[f"Jet{i}"], body)
-    check_hatch(body, bpy.data.objects["Hatch"])
+    check_hatch(parts(bpy.data.objects["Visor"]), bpy.data.objects["Hatch"])

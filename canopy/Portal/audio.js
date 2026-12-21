@@ -190,7 +190,25 @@ function graph(ctx) {
     source.start(ctx.currentTime, i * 4.376);
     return { level, tone };
   });
-  return { ctx, master, music, bows, wave, wind, noise, keys: new Map() };
+  return { ctx, master, music, bows, wave, wind, noise, bus, keys: new Map() };
+}
+
+function jetSound({ ctx, bus, noise }) {
+  const engine = gain(ctx, bus, 0);
+  const turbine = [0.999, 1.011, 3.98, 9.12].map((multiple, i) => {
+    const source = ctx.createOscillator();
+    source.type = i < 2 ? "triangle" : "sine";
+    source.connect(gain(ctx, engine, i < 2 ? 0.33 : 0.078));
+    source.start(ctx.currentTime);
+    return { source, multiple };
+  });
+  const hiss = gain(ctx, engine, 0);
+  const jet = ctx.createBufferSource();
+  jet.buffer = noise;
+  jet.loop = true;
+  jet.connect(filter(ctx, hiss, "lowpass", 3300, 0.55));
+  jet.start(ctx.currentTime);
+  return { engine, turbine, hiss };
 }
 
 // Decays and stereo positions belong to individual voices. Finished notes
@@ -605,6 +623,28 @@ export class Score {
     if (typeof snapshot.ready === "boolean") s.ready = snapshot.ready;
     const g = this.session?.graph;
     if (!g) return;
+    const f = snapshot.flight;
+    const power = f?.power || 0,
+      rpm = f?.rpm || 0;
+    const audible = s.ready && !s.paused && s.view === "kestrel";
+    if (audible && rpm > 0 && !g.jet) g.jet = jetSound(g);
+    if (g.jet) {
+      const now = g.ctx.currentTime;
+      approach(
+        g.jet.engine.gain,
+        audible ? rpm * (0.066 + 0.12 * power + (f?.boost ? 0.058 : 0)) : 0,
+        now,
+        0.095,
+      );
+      approach(g.jet.hiss.gain, 0.3 + power * 1.7 + (f?.boost ? 1.8 : 0), now, 0.09);
+      for (const { source, multiple } of g.jet.turbine)
+        approach(
+          source.frequency,
+          (32 + rpm * 66 + power * 59 + (f?.boost ? 17 : 0)) * multiple,
+          now,
+          0.205,
+        );
+    }
     if (s.map !== map || s.paused !== paused) g.weather = 0;
     if (s.map !== map || (!ready && s.ready)) this.accent("arrive");
     else if (s.view !== view) this.accent("select");

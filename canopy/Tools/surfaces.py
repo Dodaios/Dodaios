@@ -773,10 +773,26 @@ def river():
     m.write()
 
 
+def vapor():
+    m = Surface("Vapor", unlit=True)
+    setp(m.mat, blend_mode=u.BlendMode.BLEND_ADDITIVE)
+    color = m.expr("VertexColor")
+    m.shader("EMISSIVE_COLOR", 3, "return Tint.rgb*2.7;", Tint=color)
+    if not E.connect_material_property(color, "A", P.MP_OPACITY):
+        raise RuntimeError("Missing aircraft vapor opacity")
+    m.write()
+
+
 command = u.SystemLibrary.get_command_line()
-if not u.SystemLibrary.parse_param(command, "PrintOnly"):
+flight_only = u.SystemLibrary.parse_param(command, "FlightOnly")
+if flight_only or not (
+    u.SystemLibrary.parse_param(command, "PrintOnly")
+    or u.SystemLibrary.parse_param(command, "AirframeOnly")
+):
+    vapor()
+if not flight_only and not u.SystemLibrary.parse_param(command, "PrintOnly"):
     airframe()
-if not u.SystemLibrary.parse_param(command, "AirframeOnly"):
+if not flight_only and not u.SystemLibrary.parse_param(command, "AirframeOnly"):
     if not u.SystemLibrary.parse_param(command, "PrintOnly"):
         river()
         coat()

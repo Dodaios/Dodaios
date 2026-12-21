@@ -68,7 +68,7 @@ template <class Person> struct Service
 
     double Stop() const { return 2. * Doors + Crossing + (Cabin.size() - 1.) * Interval; }
 
-    Pose Step(double Now)
+    Pose Step(double Now, bool HoldAtPad = false)
     {
         Pose P;
         if (State == Phase::Climb && Now - Start >= Flight)
@@ -87,7 +87,7 @@ template <class Person> struct Service
             Cabin.clear();
             Change(Phase::Parked, Now);
         }
-        if (State == Phase::Parked && Connected && Changed)
+        if (State == Phase::Parked && Connected && Changed && !HoldAtPad)
         {
             Changed = false;
             if (Manifest(Here, Wanted))

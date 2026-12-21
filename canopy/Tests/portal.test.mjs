@@ -852,6 +852,52 @@ test("leaving the player aborts an in-flight batch before the next body can be s
   assert.equal(writes.length, sent);
 });
 
+test("flight controls release held thrust, switch lenses and return input to the campus", async (context) => {
+  const { window, control, writes, by, fire } = await districtPlayer(context);
+  const flight = {
+    stage: 0,
+    lens: 0,
+    rpm: 0,
+    power: 0,
+    tilt: 0,
+    height: 0,
+    speed: 0,
+    home: 0,
+    bearing: 0,
+    fuel: 1,
+    heat: 0,
+    roll: 0,
+    pitch: 0,
+    climb: 0,
+    heading: 270,
+    impact: 0,
+  };
+  const show = (stage) => control.deliver({ ...frame, view: "kestrel", flight: { ...flight, stage } });
+  show(0);
+  fire('[data-flight="board"]');
+  assert.deepEqual(writes.at(-1), { type: "flight", value: "board" });
+  show(3);
+  fire('[data-flight="cabin"]');
+  assert.equal(writes.at(-1).value, "cabin");
+  fire('[data-flight="start"]');
+  assert.equal(writes.at(-1).value, "start");
+  show(5);
+  const tap = (key, code) => window.dispatchEvent(new window.KeyboardEvent("keydown", { key, code }));
+  tap("r", "KeyR");
+  tap("w", "KeyW");
+  assert.deepEqual(writes.at(-1), { type: "flight", value: "keys", mask: 5 });
+  window.dispatchEvent(new window.KeyboardEvent("keyup", { key: "w", code: "KeyW" }));
+  assert.equal(writes.at(-1).mask, 1);
+  window.dispatchEvent(new window.Event("blur"));
+  assert.equal(writes.at(-2).mask, 0);
+  assert.equal(writes.at(-1).type, "pause");
+  show(8);
+  fire('[data-flight="reset"]');
+  assert.equal(writes.at(-1).value, "reset");
+  control.deliver(frame);
+  assert.equal(by("flight").hidden, true);
+});
+
 test("Redwood transit and the three desk screens target only their current map or selected seat", async (context) => {
   const { control, by, fire, key, writes, describe } = await districtPlayer(context);
   fire("#shot");

@@ -469,6 +469,11 @@ void World::Control(const J& Message)
         Change(Wanted);
     if (HasReceipt)
         CameraReceipt = int32(Incoming);
+    if (Op == TEXT("flight") && Floor && Floor->People && Camera.Scene == TEXT("kestrel"))
+    {
+        Floor->People->Aviator.command(Message);
+        return;
+    }
     if (Op == TEXT("frame"))
     {
         Latest = Message;
@@ -605,6 +610,8 @@ void World::Report()
     M->SetBoolField(TEXT("drift"), Camera.Drift);
     if (Floor && Floor->People)
     {
+        if (Camera.Scene == TEXT("kestrel"))
+            M->SetObjectField(TEXT("flight"), Floor->People->Aviator.report());
         M->SetNumberField(TEXT("triangles"), double(Floor->Draw.Triangles));
         M->SetNumberField(TEXT("volumes"), FMath::Clamp(Floor->Recorded, 0, 72));
         M->SetStringField(TEXT("object"), Floor->Exhibited);

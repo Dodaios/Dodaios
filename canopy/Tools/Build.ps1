@@ -55,6 +55,8 @@ try {
         $_.Extension -ne '.cny' -or $_.BaseName -notin $Art
     }
     if ($Unexpected) { throw 'Unexpected scene files. Move private imports out of Saved/Scene before packaging.' }
+    & $Python -B Tools/airspace.py $Data
+    Assert-CanopyBuildStep 'Flight clearance maps'
     & $Python -B Tools/meshcheck.py $Data --out "$Output\Geometry"
     Assert-CanopyBuildStep 'Geometry validation'
     & $Python -B Art/cedars_check.py $Data
@@ -63,13 +65,13 @@ try {
     Assert-CanopyBuildStep 'Street planting continuity'
     & "$Engine\Build\BatchFiles\Build.bat" CanopyEditor Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -NoUBA -NoUBALocal "-MaxParallelActions=$Parallel"
     Assert-CanopyBuildStep 'Editor module'
-    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Airframe.uasset") -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
+    if ($RegenerateMaterials -or !(Test-Path "$Root\Content\Surfaces\Vapor.uasset") -or !(Test-Path "$Root\Content\Surfaces\Airframe.uasset") -or !(Test-Path "$Root\Content\Surfaces\Finish.uasset") -or !(Test-Path "$Root\Content\Surfaces\River.uasset")) {
         & "$Engine\Binaries\Win64\UnrealEditor-Cmd.exe" $Project -NoSound -nosplash -nop4 -NullRHI -Unattended -NoLiveCoding -run=pythonscript "-script=$Root\Tools\surfaces.py"
         Assert-CanopyBuildStep 'Procedural material graph generation'
     }
     $Cooked = Join-Path $Output 'Game'
     $CookLog = Join-Path $Output 'BuildCookRun.log'
-    & "$Engine\Build\BatchFiles\RunUAT.bat" -WaitForUATMutex BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog
+    & "$Engine\Build\BatchFiles\RunUAT.bat" -WaitForUATMutex BuildCookRun "-project=$Project" -noP4 -platform=Win64 -clientconfig=Development -noCompileEditor -utf8output -unattended -build -cook -map=/Engine/Maps/Entry -stage -pak -iostore -archive "-archivedirectory=$Cooked" -nodebuginfo -nocompile -nocompileuat "-ubtargs=-WaitMutex -NoUBA -NoUBALocal -MaxParallelActions=$Parallel" 2>&1 | Tee-Object -FilePath $CookLog
     Assert-CanopyBuildStep 'Windows staging'
     # UE can return 0 after substituting its default material. Treat that
     # result as a broken package even when the archive itself is readable.

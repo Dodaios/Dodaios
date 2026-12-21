@@ -505,10 +505,25 @@ double Film::Ground(const V& Position) const
     return FMath::Lerp(FMath::Lerp(Cap(I, K), Cap(I + 1, K), SX - I),
                        FMath::Lerp(Cap(I, K + 1), Cap(I + 1, K + 1), SX - I), SY - K);
 }
+void Film::PilotView(V From, FQuat Look, double Fov)
+{
+    InTransit = false;
+    Track = V::ZeroVector;
+    PilotLook = Look;
+    Now = End = Shot(From, From + Look.GetForwardVector() * 300., Fov);
+}
 void Film::Move(float Delta)
 {
     if (Viewer && Viewer->GetViewTarget() != Rig)
         Viewer->SetViewTarget(Rig);
+    if (PilotLook)
+    {
+        Eye = Now.Position();
+        Rig->SetActorLocationAndRotation(Eye, PilotLook.GetValue());
+        Lens->SetFieldOfView(Now.Fov);
+        PilotLook.Reset();
+        return;
+    }
     if (Drift && !Following)
         End.Yaw += 1.38 * Delta;
     if (InTransit)

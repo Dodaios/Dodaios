@@ -7,6 +7,17 @@ using Phase = Fleet::Phase;
 
 int main()
 {
+    Fleet held;
+    held.Connected = true;
+    held.Wanted = {1, 2, 3, 4, 5, 6, 7};
+    held.Step(0.);
+    held.Step(Flight);
+    held.Step(Flight + held.Stop() + .1, true);
+    assert(held.State == Phase::Parked && held.Here.size() == Seats);
+    held.Step(60.);
+    assert(held.State == Phase::Climb);
+    held.Step(60. + Flight);
+    assert(held.Cabin == Fleet::List{7});
     Fleet F;
     F.Step(5.);
     assert(F.State == Phase::Away);

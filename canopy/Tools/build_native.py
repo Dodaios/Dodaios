@@ -32,7 +32,17 @@ ART = (
     "loft harbor mesa pitlane sandstone tug kestrel apex cage frame resin instruments "
     "archive review"
 ).split()
-MATERIALS = ("Airframe", "Display", "Finish", "Glazing", "Pigment", "River", "Strata", "Viewport")
+MATERIALS = (
+    "Airframe",
+    "Display",
+    "Finish",
+    "Glazing",
+    "Pigment",
+    "River",
+    "Strata",
+    "Vapor",
+    "Viewport",
+)
 SHADER_FAILURE = re.compile(
     r"Failed to compile Material|Default Material will be used in game|/Generated/Material.+error:",
     re.IGNORECASE,
@@ -164,6 +174,7 @@ class Build:
             ]
             commands["kestrel"] = [*blender, "--python", "Art/kestrel_check.py"]
             commands["contact"] = [*blender, "--python", "Art/contact.py"]
+        commands["airspace"] = [*python, "Tools/airspace.py", scene]
         commands["geometry"] = [
             *python,
             "Tools/meshcheck.py",

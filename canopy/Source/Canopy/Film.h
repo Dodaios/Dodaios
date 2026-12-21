@@ -22,6 +22,7 @@ public:
     void Steer(const J& Event);
     void Attach(V Position, V Forward, double Boarding = 0.);
     void Move(float Seconds);
+    void PilotView(V From, FQuat Look, double Fov);
     void Obstacle(Library* Section);
     bool InFrame(V Center, double Radius) const;
     double StairLift = 0.;
@@ -48,6 +49,7 @@ private:
     TArray<TSharedPtr<Sight>> Walls;
     double Clearance = 1.;
     bool Snapped = false;
+    TOptional<FQuat> PilotLook;
     double Ease = 7.;
     Shot Start;
     Shot TeamShot;

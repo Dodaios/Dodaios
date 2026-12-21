@@ -3,7 +3,8 @@
 from math import cos, pi, sin, tau
 
 import bpy
-from campus_geom import UP, Studio, circle, p, ringskin, rounded
+import kestrel_interior
+from campus_geom import UP, Studio, circle, p, ringskin
 
 
 def finishes(s):
@@ -325,7 +326,8 @@ def cabin(s, root):
         (6.92, 0.012, 0.014, 2.36),
     ]
     aft = fair(tail)
-    skin(s, aft[:16], "Ceramic", count=80)
+    kestrel_interior.side_shell(s, aft[:11], skin)
+    skin(s, aft[10:16], "Ceramic", count=80)
     skin(s, aft[15:21], "Tangerine", count=80)
     skin(s, aft[20:], "Ceramic", count=80)
     for i in (6, 12, 15, 20, 25, 30):
@@ -334,20 +336,6 @@ def cabin(s, root):
     skin(s, opening, "Ceramic", pi + 0.88, tau + pi - 0.98, 54)
     for side in (-1, 1):
         wings(s, side)
-        for x in (0.69, 1.97):
-            for depth, w, h, mat in [
-                (1.164, 1.02, 0.68, "Titanium"),
-                (1.178, 0.934, 0.602, "Carbon"),
-                (1.19, 0.85, 0.53, "Canopy"),
-            ]:
-                profile = rounded(w, h, 0.18, 6)
-                s.solid(
-                    *[
-                        [p(x + u, side * (d - 0.185 * v), 2.08 + v) for u, v in profile[::(-side)]]
-                        for d in (depth - 0.24, depth)
-                    ],
-                    mat,
-                )
         for x in (-2.35, 0.72, 1.97):
             y = side * 0.48
             m = "Hide" if x > 0 else "Carbon"
@@ -363,8 +351,9 @@ def cabin(s, root):
         s.box(p(1.33, side * 0.56, 2.69), 2.42, 0.046, 0.048, "Guide", bevel=0.012)
         for x in (0.12, 1.37, 2.45):
             s.box(p(x, side * 0.7, 1.11), 0.19, 0.084, 0.056, "Guide", bevel=0.009)
-    for x in (-1.21, 0.09):
-        s.box(p(x, 0.22, 1.75), 0.067, 1.25, 1.85, "Steel", r=0.016, bevel=0.022)
+    for side in (-1, 1):
+        s.box(p(-1.21, side * 0.857, 1.716), 0.086, 0.16, 1.53, "Steel", r=0.032, bevel=0.024)
+    kestrel_interior.consoles(s)
     s.rod(p(0.02, -0.642, 2.812), p(1.48, -0.642, 2.812), 0.035, "Steel", 24)
     for x in (-1.32, 0.02):
         ring(s, (x, 1.16, 1.25, 1.77), pi - 0.98, pi + 0.88, 0.025, "Steel")
@@ -390,6 +379,13 @@ def cabin(s, root):
                 bevel=0.009,
             )
     batch(s, root)
+    visor = pivot("Visor", p(0, 0), root)
+    for obj in list(root.children):
+        if obj.type == "MESH" and obj.data.materials[0] == s.palette["Canopy"]:
+            obj.parent = visor
+    stick = pivot("Stick", p(-2.772, -0.803, 1.535), root)
+    kestrel_interior.stick(s)
+    batch(s, stick)
     hatch(s, opening, root)
     ramp = pivot("Ramp", p(-0.65, -0.72, 0.8), root)
     s.beam(p(0, 0, -0.045), p(0, -2.44, -0.827), 1.22, 0.082, "Titanium")
@@ -404,34 +400,40 @@ def mount(s, center, side):
     # The fixed wing stops behind the bearing. Only the axle spans the rotor gap.
     axis = p(0, -side)
     for a, b, r, t, m in [
-        (0.70, 0.949, 0.205, 0.205, "Steel"),
-        (0.78, 0.802, 0.294, 0.329, "Titanium"),
-        (0.802, 0.855, 0.329, 0.33, "Steel"),
-        (0.855, 0.879, 0.33, 0.324, "Titanium"),
-        (0.879, 0.967, 0.324, 0.3, "Carbon"),
-        (0.967, 0.999, 0.301, 0.277, "Titanium"),
-        (0.999, 1.022, 0.277, 0.243, "Steel"),
+        (0.70, 0.88, 0.205, 0.205, "Steel"),
+        (0.78, 0.802, 0.275, 0.293, "Titanium"),
+        (0.802, 0.826, 0.293, 0.293, "Seal"),
+        (0.826, 0.842, 0.293, 0.289, "Titanium"),
     ]:
-        s.rod(center + axis * a, center + axis * b, r, m, 64, t)
-    for i in range(12):
-        angle = tau * (i + 0.5) / 12
-        pos = center + p(0.264 * cos(angle), 0, 0.264 * sin(angle))
-        s.rod(pos + axis * 0.997, pos + axis * 1.013, 0.018, "Carbon", 6)
-    # A tapered fairing closes the joint against the wing instead of leaving exposed axle ends.
-    rings = [
-        [
-            center + axis * d + p(w * cos(a), 0, h * sin(a) - drop)
-            for a in (i * tau / 48 for i in range(48))
-        ]
-        for d, w, h, drop in [
-            (1.012, 0.202, 0.193, 0),
-            (1.05, 0.195, 0.184, 0.001),
-            (1.14, 0.161, 0.131, 0.007),
-            (1.26, 0.092, 0.063, 0.021),
-            (1.30, 0.045, 0.032, 0.024),
-        ]
-    ]
-    ringskin(s.mesh("Mist"), rings, smooth=True, reverse=side > 0)
+        s.rod(center + axis * a, center + axis * b, r, m, 80, t)
+    # Continuous circular-to-lenticular loft. The outer collar contracts into
+    # the leading and trailing edges with tangent stations on each end.
+    rings = []
+    for d, rx, rz, bias, drop in [
+        (0.84, 0.289, 0.289, 0, 0),
+        (0.86, 0.292, 0.285, 0, 0),
+        (0.904, 0.302, 0.258, 0.06, 0),
+        (0.977, 0.317, 0.197, 0.16, 0.004),
+        (1.095, 0.346, 0.137, 0.24, 0.011),
+        (1.238, 0.366, 0.107, 0.32, 0.022),
+        (1.405, 0.36, 0.088, 0.39, 0.033),
+        (1.59, 0.281, 0.057, 0.43, 0.045),
+        (1.73, 0.14, 0.026, 0.44, 0.055),
+    ]:
+        row = []
+        for i in range(80):
+            a = tau * i / 80
+            row.append(
+                center + axis * d + p(rx * cos(a), 0, rz * sin(a) * (1 - bias * cos(a)) - drop)
+            )
+        rings.append(row)
+    ringskin(s.mesh("Ceramic"), rings, smooth=True, reverse=side > 0)
+    for i in range(10):
+        a = tau * (i + 0.5) / 10
+        x = 0.296 * cos(a)
+        q = center + axis * 0.88 + p(x, 0, 0.276 * sin(a))
+        n = p(cos(a), 0, sin(a))
+        s.rod(q - n * 0.009, q + n * 0.003, 0.009, "Titanium", 10)
 
 
 def spindle(s, profile, mat, n=80):

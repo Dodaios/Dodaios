@@ -1,4 +1,5 @@
 #include "Fabric.h"
+#include "Misc/Base64.h"
 #include "Wake.h"
 #include "Sight.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -158,7 +159,7 @@ Fabric::Fabric(UWorld* Space)
     Host = Space->SpawnActor<AActor>();
     Root = Pivot(nullptr, T::Identity);
     for (const TCHAR* Type : {TEXT("Finish"), TEXT("Glazing"), TEXT("Display"), TEXT("Strata"), TEXT("Pigment"),
-                              TEXT("Viewport"), TEXT("River"), TEXT("Airframe")})
+                              TEXT("Viewport"), TEXT("River"), TEXT("Airframe"), TEXT("Vapor")})
     {
         FString Asset = FString::Printf(TEXT("/Game/Surfaces/%s.%s"), Type, Type);
         UMaterial* M = LoadObject<UMaterial>(nullptr, *Asset);
@@ -387,6 +388,18 @@ Library* Fabric::Load(const FString& Name)
     TSet<FString> Joined, TrailMatches;
     TUniquePtr<Library> Built = MakeUnique<Library>();
     auto* Set = Built.Get();
+    if (Name == TEXT("kestrel"))
+    {
+        const TArray<TSharedPtr<FJsonValue>>* Maps = nullptr;
+        if (Doc->TryGetArrayField(TEXT("airspace"), Maps) && Maps->Num() == 4)
+            for (const auto& Field : *Maps)
+            {
+                auto& Tile = Set->Airspace.AddDefaulted_GetRef();
+                if (!FBase64::Decode(Field->AsString(), Tile) ||
+                    (Tile.Num() != 544 * 544 && Tile.Num() != 1024 * 1024 && Tile.Num() != 1536 * 1536))
+                    return nullptr;
+            }
+    }
     if (Name == TEXT("campus") || Name == TEXT("loft") || Name == TEXT("garden") || Name == TEXT("stations") ||
         Name == TEXT("archive") || Name == TEXT("review"))
         Set->Blockers = MakeShared<Sight>();

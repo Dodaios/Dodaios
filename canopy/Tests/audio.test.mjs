@@ -239,6 +239,30 @@ test("opt-in is the only path to an audio context, stop releases everything", as
   assert.equal(contexts.length, 2);
 });
 
+test("flight sound follows spool, power, boost and pause after audio opt-in", async (t) => {
+  const { contexts } = sandbox(t);
+  const score = new Score();
+  const running = {
+    view: "kestrel",
+    ready: true,
+    paused: false,
+    flight: { rpm: 1, power: 0.6, boost: false },
+  };
+  score.update(running);
+  assert.equal(contexts.length, 0);
+  assert.equal(await score.enable(true), true);
+  score.update(running);
+  const jet = score.session.graph.jet;
+  assert.equal(jet.turbine.length, 4);
+  const base = jet.engine.gain.targets.at(-1).target;
+  score.update({ ...running, flight: { rpm: 1, power: 0.9, boost: true } });
+  assert.equal(score.session.graph.jet, jet);
+  assert.ok(jet.engine.gain.targets.at(-1).target > base);
+  score.update({ ...running, paused: true });
+  assert.equal(jet.engine.gain.targets.at(-1).target, 0);
+  await score.dispose();
+});
+
 test("device failure resolves concurrent opt-ins without leaving a timer", async (t) => {
   const { timers } = sandbox(t);
   const original = console.warn;

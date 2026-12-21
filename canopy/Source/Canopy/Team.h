@@ -1,6 +1,7 @@
 #pragma once
 #include "Fabric.h"
 #include "Kestrel.h"
+#include "Pilot.h"
 #include "RobotMotion.h"
 #include "ShopMotion.h"
 
@@ -52,6 +53,7 @@ public:
     TArray<V> Spots;
     TArray<Body> Cast;
     TArray<Route> Paths;
+    Pilot Aviator;
 
 private:
     struct Cluster
@@ -74,6 +76,7 @@ private:
     double Shaft = 0.;
     int32 Riders = INDEX_NONE;
     bool SeatingChanged = true;
+    bool WasFlying = false;
     Monitors& Screens;
     CanopyMotion::FShopInput Machines;
     CanopyMotion::FShopMotion FloorMotion;

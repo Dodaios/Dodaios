@@ -233,6 +233,7 @@ Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn,
         if (Terminal.Pivots.IsValidIndex(Root))
         {
             Fuselage = Terminal.Pivots[Root];
+            Aviator.setup(Scene, Fuselage);
             auto* Cabin = NewObject<UPointLightComponent>(Scene.Host);
             Cabin->SetupAttachment(Fuselage);
             Cabin->SetRelativeLocation(Point(-.65, -.49, 2.4));
@@ -466,7 +467,24 @@ void Team::Transfer(double Seconds, Film& Camera)
     if (!Aircraft)
         return;
     const auto Prior = Service.State;
-    const auto P = Service.Step(Seconds);
+    auto& flight = Aviator.Deck;
+    const double Dt = LastTime < 0. ? 0. : Seconds - LastTime;
+    Aviator.Pad = Terminal.Parent->GetComponentLocation();
+    if (Aircraft->Airspace.IsValidIndex(Camera.Map))
+    {
+        Aviator.Heights = &Aircraft->Airspace[Camera.Map];
+        Aviator.Width = FMath::RoundToInt(FMath::Sqrt(double(Aviator.Heights->Num())));
+    }
+    flight.Body.RadiusLimit = Aviator.Width - 34.;
+    if (Camera.Scene != TEXT("kestrel") && flight.Mode != Kestrel::Stage::Shuttle)
+        flight = Kestrel::FlightDeck{};
+    if (flight.Mode == Kestrel::Stage::Waiting && Prior == Flights::Phase::Away && !Service.Connected)
+        Service.State = Flights::Phase::Parked;
+    const bool dock = Service.State == Flights::Phase::Parked;
+    const auto local = flight.advance(Dt, dock, [this](double x, double y) { return Aviator.floor(x, y); });
+    const bool manual = flight.engaged();
+    const auto P = manual ? local : Service.Step(Seconds, flight.Mode == Kestrel::Stage::Waiting);
+    const auto& body = flight.Body;
     if (SeatingChanged || Prior != Service.State)
     {
         // Desk screens remain live. A passenger has just one visible body.
@@ -481,19 +499,21 @@ void Team::Transfer(double Seconds, Film& Camera)
         }
         SeatingChanged = false;
     }
-    const bool Still = Prior == Service.State && (Prior == Flights::Phase::Parked || Prior == Flights::Phase::Away) &&
-                       LastTime >= 0.;
+    const bool Still = !WasFlying && !manual && Prior == Service.State &&
+                       (Prior == Flights::Phase::Parked || Prior == Flights::Phase::Away) && LastTime >= 0.;
     const double Boarding =
         Service.State == Flights::Phase::Unload || Service.State == Flights::Phase::Load
             ? Kestrel::Ease(FMath::Min(Seconds - Service.Start, Service.Stop() - (Seconds - Service.Start)) / 2.4)
             : 0.;
-    const double Dt = LastTime < 0. ? 0. : Seconds - LastTime;
-    Shaft = FMath::Fmod(Shaft + Dt * (1.7 + 7. * FMath::SmoothStep(.0, 5., P.Altitude)), UE_TWO_PI);
+    WasFlying = manual;
+    const double spin =
+        manual ? body.Spool * (2.5 + 7.5 * body.Collective) : 1.7 + 7. * FMath::SmoothStep(.0, 5., P.Altitude);
+    Shaft = FMath::Fmod(Shaft + Dt * spin, UE_TWO_PI);
     const V Deck = Terminal.Parent->GetComponentLocation();
     const V Walkway = Deck + Point(-.65, -4., 1.);
     Ramp->Crossing =
         Boarding > .5 && V::DistSquared(Camera.Eye, Walkway) < 2800. * 2800. && Camera.InFrame(Walkway, 460.);
-    const V Flight = Point(P.Along, 0., P.Altitude);
+    const V Flight = manual ? V(body.Pos.x, body.Pos.y, body.Pos.z) * 100. : Point(P.Along, 0., P.Altitude);
     for (int32 I = 0; I < Aircraft->Nodes.Num(); ++I)
     {
         const auto& Node = Aircraft->Nodes[I];
@@ -512,10 +532,28 @@ void Team::Transfer(double Seconds, Film& Camera)
             if (Pivot->IsVisible() != Visible)
                 Pivot->SetVisibility(Visible, true);
             const double Bank = FMath::Sin(UE_PI * P.Tilt);
-            Pivot->SetRelativeLocationAndRotation(
-                Node.Rest.GetLocation() + Flight,
-                R(-3.2 * Bank, 0., (Service.State == Flights::Phase::Landing ? -5. : 5.) * Bank));
+            if (manual)
+            {
+                const auto& q = body.Q;
+                const auto rotation = FQuat(q.v.x, q.v.y, q.v.z, q.w) * FQuat(V::UpVector, UE_DOUBLE_PI);
+                Pivot->SetRelativeLocationAndRotation(Node.Rest.GetLocation() + Flight, rotation);
+            }
+            else
+                Pivot->SetRelativeLocationAndRotation(
+                    Node.Rest.GetLocation() + Flight,
+                    R(-3.2 * Bank, 0., (Service.State == Flights::Phase::Landing ? -5. : 5.) * Bank));
         }
+        else if (Node.Name == TEXT("Visor"))
+        {
+            const bool show = !(manual && flight.interior());
+            if (Pivot->IsVisible() != show)
+                Pivot->SetVisibility(show, true);
+        }
+        else if (Node.Name == TEXT("Stick"))
+            Pivot->SetRelativeRotation(R(body.Keys & Kestrel::NoseDown ? 14.
+                                         : body.Keys & Kestrel::NoseUp ? -14.
+                                                                       : 0.,
+                                         0., -13. * body.axis(Kestrel::Right, Kestrel::Left)));
         else if (Node.Name == TEXT("Hatch"))
             Pivot->SetRelativeLocation(
                 Point(1.41 * Kestrel::Ease((P.Hatch - .22) / .78), -.128 * Kestrel::Ease(P.Hatch / .22), 0.));
@@ -543,7 +581,11 @@ void Team::Transfer(double Seconds, Film& Camera)
         const V Place = Deck + Point(-.65, -D, Height);
         Rider.Mount = T(FQuat(V::UpVector, P.Boarding ? UE_PI : 0.), Place);
     }
-    if (Camera.Scene == TEXT("kestrel"))
+    if (Fuselage)
+        Aviator.effects(Fuselage, Seconds);
+    if (manual && Fuselage)
+        Aviator.view(Camera, Fuselage, Seconds);
+    else if (Camera.Scene == TEXT("kestrel"))
         Camera.Attach(Deck +
                           Flight.GetClampedToMaxSize(3200.) * (1. - FMath::SmoothStep(5000., 18000., Flight.Size())),
                       V::ForwardVector, Boarding);

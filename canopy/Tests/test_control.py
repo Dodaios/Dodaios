@@ -10,6 +10,31 @@ from station.control import SEATS, Seats, Tunnel, parse_command
 
 
 class CommandTests(unittest.TestCase):
+    def test_pilot_only_accepts_bounded_control_states(self):
+        for command in (
+            "board",
+            "seat",
+            "cabin",
+            "chase",
+            "start",
+            "stop",
+            "leave",
+            "cancel",
+            "reset",
+        ):
+            packet = {"type": "flight", "value": command}
+            self.assertEqual(parse_command({**packet, "cut": True, "mask": 5000}), packet)
+        for mask in (-1, True, "12", 2048, 1.1, None):
+            self.assertIsNone(parse_command({"type": "flight", "value": "keys", "mask": mask}))
+        for mask in (0, 1, 2047):
+            packet = {"type": "flight", "value": "keys", "mask": mask}
+            self.assertEqual(parse_command(packet), packet)
+        self.assertIsNone(parse_command({"type": "flight", "value": "look", "x": 1.1, "y": 0}))
+        self.assertIsNone(
+            parse_command({"type": "flight", "value": "look", "x": 0.2, "y": math.nan})
+        )
+        self.assertIsNone(parse_command({"type": "flight", "value": "teleport"}))
+
     def test_numeric_bounds_and_strict_types(self):
         for kind, low, high in (("time", 0, 24), ("rise", -1, 1), ("rate", 0.12, 3)):
             for value in (low, (low + high) / 2, high):
@@ -60,9 +85,7 @@ class CommandTests(unittest.TestCase):
         for view in ("hands", "code", "seat", "face"):
             command = {"type": "view", "value": view}
             self.assertIsNone(parse_command(command))
-            self.assertEqual(
-                parse_command({**command, "seat": 37}), {**command, "seat": 37}
-            )
+            self.assertEqual(parse_command({**command, "seat": 37}), {**command, "seat": 37})
             for bad in (False, None, 38, "0", -1):
                 self.assertIsNone(parse_command({**command, "seat": bad}))
         for bad in ("arbitrary", {}, None, False, "../../file"):
@@ -79,9 +102,7 @@ class CommandTests(unittest.TestCase):
             base = {"type": kind, "x": low, "y": 1}
             if kind == "zoom":
                 base["value"] = -0.5
-            self.assertEqual(
-                parse_command({**base, "nonce": "client", "path": "PRIVATE"}), base
-            )
+            self.assertEqual(parse_command({**base, "nonce": "client", "path": "PRIVATE"}), base)
             for axis in ("x", "y"):
                 for bad in (low - 0.001, 1.01, "0.5", True, math.nan):
                     self.assertIsNone(parse_command({**base, axis: bad}))
@@ -100,9 +121,7 @@ class CommandTests(unittest.TestCase):
         for kind in ("cycle", "pause", "detail", "drift", "eco"):
             for value in (True, False):
                 command = {"type": kind, "value": value}
-                self.assertEqual(
-                    parse_command({**command, "cut": 1, "id": "PRIVATE"}), command
-                )
+                self.assertEqual(parse_command({**command, "cut": 1, "id": "PRIVATE"}), command)
             for bad in ("true", 1, None):
                 self.assertIsNone(parse_command({"type": kind, "value": bad}))
         for where in ("visible", "hidden", "gate"):
@@ -161,9 +180,7 @@ class SeatTests(unittest.TestCase):
         self.assertNotIn("38", seats.by_id)
         # 4 and 7 are open. Prefer 7 on the parent's island to the first free slot.
         child = {"id": "new", "parent_id": "6"}
-        seats.assign(
-            {"agents": [child, *[r for r in rows[:38] if r["id"] not in ("4", "7")]]}
-        )
+        seats.assign({"agents": [child, *[r for r in rows[:38] if r["id"] not in ("4", "7")]]})
         self.assertEqual(seats.identity(7), "new")
         self.assertEqual(seats.identity(6), "6")
         self.assertEqual(seats.identity(4), "")
@@ -209,9 +226,7 @@ class DatagramTests(unittest.TestCase):
         self.assertEqual(self.tunnel.peer, self.peer)
         self.assertGreater(self.tunnel.last, 0)
         self.assertEqual(self.events, [{"type": "stats", "fps": 44.5, "selected": -1}])
-        self.tunnel.datagram_received(
-            self.packet(fps=60), ("127.0.0.1", self.peer[1] + 1)
-        )
+        self.tunnel.datagram_received(self.packet(fps=60), ("127.0.0.1", self.peer[1] + 1))
         self.assertEqual(len(self.events), 1)
         self.tunnel.send({"type": "map", "value": 2, "nonce": "client"})
         self.assertEqual(
@@ -250,9 +265,7 @@ class DatagramTests(unittest.TestCase):
             "checks_failed": 384,
             "files": 768,
             "limited": False,
-            "recent": [
-                ["delegating", "cancelled", 1700000000000 + i] for i in range(4)
-            ],
+            "recent": [["delegating", "cancelled", 1700000000000 + i] for i in range(4)],
         }
         actors = [row.copy() for i in range(38)]
         excerpt = {
@@ -273,11 +286,7 @@ class DatagramTests(unittest.TestCase):
         self.tunnel.send(outgoing)
         delivered = self.sent[0][0]
         self.assertLessEqual(
-            len(
-                json.dumps(
-                    delivered, ensure_ascii=False, separators=(",", ":")
-                ).encode()
-            ),
+            len(json.dumps(delivered, ensure_ascii=False, separators=(",", ":")).encode()),
             61500,
         )
         self.assertEqual(delivered["agents"][3]["excerpt"], excerpt)
