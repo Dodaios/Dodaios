@@ -1,6 +1,7 @@
 #pragma once
 #include "Team.h"
 #include "Wake.h"
+#include "UObject/StrongObjectPtr.h"
 
 class UTexture2D;
 class UCanvasRenderTarget2D;
@@ -18,6 +19,7 @@ private:
     USceneComponent* Wheel = nullptr;
     USceneComponent* Lever = nullptr;
     UCanvasRenderTarget2D* Instruments = nullptr;
+    TStrongObjectPtr<UTexture2D> Chart;
     T WheelRest, BoatPose;
     double LastPaint = -1.;
     UCanvasRenderTarget2D* MountInstruments(Fabric& Scene, USceneComponent* Parent);

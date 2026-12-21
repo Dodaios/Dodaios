@@ -207,16 +207,17 @@ def helm(b):
     sections = []
     for i in range(65):
         u = i / 32 - 1
-        x = u * 1.015
-        z = 1.008 + 0.085 * u**4
-        y = -1.69 + 0.105 * u**4
+        x = u * 1.04
+        shoulder = max(0, (abs(u) - 0.35) / 0.65)
+        z = 1.015 + 0.112 * sin(pi * shoulder) ** 2 + 0.031 * shoulder
+        y = -1.704 + 0.114 * shoulder**2 - 0.038 * shoulder**8
         sections.append(
             [
                 v(x, a, h)
                 for a, h in (
                     (-2.05, 0.72),
-                    (-2.05, 1.081),
-                    (-1.88, 1.106),
+                    (-2.05, 1.075),
+                    (-1.88, z + 0.113),
                     (y, z + 0.094),
                     (y + 0.048, z + 0.046),
                     (y + 0.052, z + 0.015),
@@ -228,12 +229,44 @@ def helm(b):
             ]
         )
     skin(b, sections, "nacre", True)
+    # A continuous padded brow ties the two display bezels into the coamings.
+    for side, start in ((1, 0.454), (-1, 0.68)):
+        edge = bezier(
+            (side * start, -1.84, 1.472),
+            (side * (start + 0.11), -1.855, 1.476),
+            (side * 0.852, -1.91, 1.155),
+            (side * 1.012, -1.864, 1.104),
+            28,
+        )
+        brow = []
+        for p in edge:
+            crest = p.z + 0.013
+            foot = 1.018
+            brow.append(
+                [
+                    v(p.x, py, height)
+                    for py, height in (
+                        (p.y - 0.085, foot),
+                        (p.y - 0.085, crest - 0.04),
+                        (p.y - 0.053, crest),
+                        (p.y + 0.046, crest),
+                        (p.y + 0.083, crest - 0.016),
+                        (p.y + 0.094, crest - 0.046),
+                        (p.y + 0.094, foot),
+                    )
+                ]
+            )
+        skin(b, brow, "espresso", side > 0)
+        b.tube([r[4] for r in brow], 0.006, "champagne")
+        b.tube([r[3] for r in brow], 0.003, "cognac")
     for row in (sections[0], sections[-1]):
         face = tuple(range(len(row) - 1))
         b.add(row[:-1], [face if row is sections[0] else face[::-1]], "nacre")
     b.tube([r[5] for r in sections], 0.006, "ice")
     b.tube([r[6] for r in sections], 0.009, "champagne")
     b.box((0, -1.974, 0.796), (1.72, 0.19, 0.311), "obsidian", 0.075, 0.036)
+    b.box((0, -1.797, 0.924), (1.72, 0.226, 0.09), "espresso", 0.087, 0.036, n=5)
+    b.rod((-0.775, -1.692, 0.896), (0.775, -1.692, 0.896), 0.006, "ambient")
     b.rod((-0.81, -1.865, 0.687), (0.81, -1.865, 0.687), 0.008, "ambient")
     # Recessed chart and instrument glass. The player supplies the live faces.
     for x, y, z, w, h in (
