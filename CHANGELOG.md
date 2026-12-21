@@ -13,7 +13,7 @@ This release carries every change of 7.3.0 below, which was tagged but not publi
 
 ### Fixed
 
-- Send an edit made in the same second as the last commit to another computer: the copy for a thread there kept the committed version of a file whose size did not change
+- Send an edit made in the same second as the last commit to another computer: the copy for a thread there kept the committed version of a file whose size did not change (#2674)
 - Keep the spinners of running chats in the sidebar moving while the window is visible but not focused (#2666)
 
 ---
