@@ -335,7 +335,7 @@ void Film::Ferry(const T& Pose)
     if (FerryView == 2 || FerryView == 3)
     {
         const auto Local = [&](double X, double Y, double Z) { return Pose.TransformPosition(Point(X, Y, Z)); };
-        End = FerryView == 2 ? Shot(Local(-.47, -.77, 1.67), Local(-.37, -2., 1.17), 94.)
+        End = FerryView == 2 ? Shot(Local(-.47, -.77, 1.72), Local(-.37, -2., 1.19), 94.)
                              : Shot(Local(0., 2.38, 1.74), Local(0., -1., 1.32), 90.);
         Now = End;
         return;

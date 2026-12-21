@@ -34,7 +34,7 @@ UCanvasRenderTarget2D* River::MountInstruments(Fabric& Scene, USceneComponent* P
         Faces.Append({I, I + 1, I + 2, I, I + 2, I + 3});
     };
     Panel(Point(.105, -1.759, 1.311), 33.65, 13.85, 0., .66);
-    Panel(Point(-.48, -1.783, 1.398), 18.3, 7.1, .66, 1.);
+    Panel(Point(-.48, -1.783, 1.535), 18.3, 7.1, .66, 1.);
     TArray<V> Normals;
     Normals.Init(-V::RightVector, 8);
     TArray<FProcMeshTangent> Tangents;

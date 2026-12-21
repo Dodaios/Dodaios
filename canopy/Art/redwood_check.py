@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
@@ -55,8 +56,25 @@ def verify_ferry(boat, pivot, deps):
         for i in range(32):
             if mesh.ray_cast((x, -1 + i * 0.1, 0.66), (0, 0, 1), 1.32)[0] is not None:
                 raise AssertionError("Obstructed cabin aisle")
-    if mesh.ray_cast((-0.47, -0.77, 1.67), (0, -1, 0), 0.95)[0] is not None:
+    if mesh.ray_cast((-0.47, -0.77, 1.72), (0, -1, 0), 0.95)[0] is not None:
         raise AssertionError("Blocked helm sightline")
+
+
+def verify_wheel(joint):
+    """Check legroom and the bottom of the speed readout across the full steering range."""
+    mesh = joint.children[0]
+    faces = [poly.vertices[:] for poly in mesh.data.polygons]
+    eye = Vector((-0.47, -0.77, 1.72))
+    for angle in np.linspace(-1.98, 1.98, 21):
+        pose = joint.matrix_local @ Matrix.Rotation(angle, 4, "Y") @ mesh.matrix_local
+        points = [pose @ vertex.co for vertex in mesh.data.vertices]
+        if min(point.z for point in points) - 0.642 < 0.53:
+            raise AssertionError("Wheel enters the knee space above the deck")
+        wheel = BVHTree.FromPolygons(points, faces)
+        for x in (-0.58, -0.48, -0.38):
+            sight = Vector((x, -1.783, 1.488)) - eye
+            if wheel.ray_cast(eye, sight.normalized(), sight.length)[0] is not None:
+                raise AssertionError("Wheel obscures the instrument cluster")
 
 
 def verify():
@@ -82,6 +100,7 @@ def verify():
     for name in ("HelmWheel", "HelmThrottle"):
         if members[name].parent != members["GroveFerry"] or not members[name].children:
             raise AssertionError(f"Unattached ferry control: {name}")
+    verify_wheel(members["HelmWheel"])
     ground = tree("Arroyo watershed")
     guideway = tree("Arroyo guideway")
     water = tree("Tidal reach")

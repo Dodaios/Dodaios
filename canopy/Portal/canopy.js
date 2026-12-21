@@ -1916,7 +1916,7 @@ function deckTarget(e) {
     ["pilot", 0.032, 0.05],
     ["lamp", 0.032, 0.05],
     ["grip", 0.065, 0.085],
-    ["rim", 0.136, 0.235],
+    ["rim", 0.126, 0.222],
     ["chart", 0.151, 0.116],
   ]) {
     const center = helm[part];
