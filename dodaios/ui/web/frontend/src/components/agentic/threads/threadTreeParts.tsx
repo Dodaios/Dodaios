@@ -1,5 +1,4 @@
 import type { DragEvent, ReactNode } from "react";
-import { Loader2 } from "lucide-react";
 import { badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -69,6 +68,17 @@ const ROW_STATE: Record<ThreadAsk, { tone: StatusTone; text: string; title: stri
   access: { tone: "ask", text: "ide_threads.row_state.access", title: "ide_threads.row_state.access_hint" },
 };
 
+export function ThreadSpinner({ label, status }: { label?: string; status?: "running" }) {
+  return (
+    <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.38" strokeLinecap="round"
+      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} data-status={status}
+      className="thread-spinner h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground"
+      strokeDasharray="60 100" strokeDashoffset="-20">
+      <circle cx="7" cy="7" r="5.18" pathLength="100" transform="rotate(90 7 7)" />
+    </svg>
+  );
+}
+
 /**
  * What stands at a row's end. A word only where the thread waits for the
  * person: a question, an approval or a sign-in in the warning colour, a plan
@@ -80,7 +90,7 @@ export function StatusMark({ status, className }: { status: ThreadRowState; clas
   const t = useT();
   if (status === "idle") return null;
   if (status === "running") {
-    return <Loader2 role="img" aria-label={t("ide_threads.sub_status_running")} data-status="running" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />;
+    return <ThreadSpinner label={t("ide_threads.sub_status_running")} status={status} />;
   }
   if (status === "unseen") {
     return <span role="img" aria-label={t("ide_threads.new_activity")} title={t("ide_threads.new_activity")} data-status="unseen" className="h-2 w-2 shrink-0 rounded-full bg-accent" />;

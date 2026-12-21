@@ -259,16 +259,24 @@ def _agy_planner_events(
     return events, model, text
 
 
+def _agy_initial_prompt(kind: str, row: dict[str, Any]) -> str:
+    if kind != "USER_INPUT":
+        return ""
+    content = row.get("content")
+    return content.strip() if isinstance(content, str) else ""
+
+
 def _agy_child_events(
     rows: list[dict[str, Any]],
     *,
     include_events: bool = True,
-) -> tuple[list[dict[str, Any]], str, str, int, int, str]:
-    """Fold a child agy transcript into events + ``(model, last_text, start, end, status)``."""
+) -> tuple[list[dict[str, Any]], str, str, int, int, str, str]:
+    """Fold a child agy transcript into events and ``(model, text, start, end, status, prompt)``."""
     events: list[dict[str, Any]] = []
     pending_calls: list[str] = []
     model = ""
     last_text = ""
+    prompt = ""
     started_ms = 0
     updated_ms = 0
     last_step: dict[str, Any] = {}
@@ -280,6 +288,7 @@ def _agy_child_events(
             started_ms = stamp if not started_ms else min(started_ms, stamp)
             updated_ms = max(updated_ms, stamp)
         if idx == 0 and kind in {"SYSTEM_MESSAGE", "USER_INPUT"}:
+            prompt = prompt or _agy_initial_prompt(kind, row)
             continue
         last_step = row
         if not include_events:
@@ -309,7 +318,7 @@ def _agy_child_events(
                     stamp,
                 )
             )
-    return events, model, last_text, started_ms, updated_ms, _agy_step_status(last_step)
+    return events, model, last_text, started_ms, updated_ms, _agy_step_status(last_step), prompt
 
 
 def _agy_step_status(last_step: dict[str, Any]) -> str:
@@ -333,17 +342,19 @@ def _agy_step_status(last_step: dict[str, Any]) -> str:
 def _agy_index(
     path: Path,
     version: tuple[int, int, int, int],
-) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]], tuple[str, str, int, int, str]]:
+) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]], tuple[str, str, int, int, str, str]]:
     """One bounded metadata entry per snapshot. Never retain raw history or tool results."""
     rows = _read_jsonl(path)
     spawns, replies = _agy_parent_spawns(rows)
-    _, model, last_text, started, updated, status = _agy_child_events(rows, include_events=False)
-    return spawns, replies, (model, last_text, started, updated, status)
+    _, model, last_text, started, updated, status, prompt = _agy_child_events(
+        rows, include_events=False
+    )
+    return spawns, replies, (model, last_text, started, updated, status, prompt)
 
 
 def _agy_snapshot(
     path: Path | None,
-) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]], tuple[str, str, int, int, str]]:
+) -> tuple[list[dict[str, Any]], dict[str, tuple[int, str]], tuple[str, str, int, int, str, str]]:
     if path:
         try:
             stat = path.stat()
@@ -351,7 +362,7 @@ def _agy_snapshot(
             log.debug("Session snapshot unavailable: %s", type(exc).__name__)
         else:
             return _agy_index(path, (stat.st_ino, stat.st_ctime_ns, stat.st_size, stat.st_mtime_ns))
-    return [], {}, ("", "", 0, 0, "running")
+    return [], {}, ("", "", 0, 0, "running", "")
 
 
 def _agy_child(
@@ -366,11 +377,13 @@ def _agy_child(
     from dodaios.agent_chat.subagent_transcripts import DiscoveredSubagent
 
     if include_events and child_path:
-        events, model, last_text, started_ms, updated_ms, status = _agy_child_events(
+        events, model, last_text, started_ms, updated_ms, status, child_prompt = _agy_child_events(
             _read_jsonl(child_path)
         )
     else:
-        _, _, (model, last_text, started_ms, updated_ms, status) = _agy_snapshot(child_path)
+        _, _, (model, last_text, started_ms, updated_ms, status, child_prompt) = _agy_snapshot(
+            child_path
+        )
         events = []
     summary = last_text
     if reply is not None and reply[0] >= updated_ms:
@@ -382,7 +395,7 @@ def _agy_child(
         parent_thread_id=parent_id,
         nickname=str(info.get("description") or ""),
         role=str(info.get("agent_type") or ""),
-        prompt=str(info.get("prompt") or ""),
+        prompt=str(info.get("prompt") or "") or child_prompt,
         model=model or str(info.get("model") or ""),
         runner="agy-cli",
         started_ms=started_ms or int(info.get("started_ms") or 0),
@@ -869,7 +882,7 @@ def _read_grok_subagent(
         parent_thread_id=parent_id,
         nickname=str(meta.get("description") or summary_data.get("session_summary") or ""),
         role=str(meta.get("subagent_type") or ""),
-        prompt=str(meta.get("prompt") or ""),
+        prompt=str(extract_spawn_meta(meta)["prompt"]),
         model=str(summary_data.get("current_model_id") or ""),
         runner="grok-cli",
         started_ms=started_ms,

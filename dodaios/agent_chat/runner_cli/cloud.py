@@ -329,6 +329,15 @@ def _codex_auth_tokens(env: dict[str, str]) -> tuple[str, str]:
 
 def _chatgpt_get_json(url: str, access_token: str, account_id: str) -> Any | None:
     """Issue a read-only GET to ChatGPT Codex endpoints using Codex OAuth tokens."""
+    try:
+        return _get_cloud_json(url, access_token, account_id)
+    except urllib.error.HTTPError as exc:
+        log.debug("codex cloud GET %s returned HTTP %s", url, exc.code)
+        return None
+
+
+def _get_cloud_json(url: str, access_token: str, account_id: str) -> Any | None:
+    """Let task monitors distinguish permanent HTTP failures from an offline host."""
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Accept": "application/json",
@@ -342,6 +351,8 @@ def _chatgpt_get_json(url: str, access_token: str, account_id: str) -> Any | Non
     try:
         with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
             body = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError:
+        raise
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         log.debug("codex cloud HTTP GET %s failed: %s", url, exc)
         return None

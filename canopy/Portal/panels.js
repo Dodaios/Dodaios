@@ -12,6 +12,7 @@ export const languageNames = {
 export const stations = [
   "home",
   "map",
+  "player",
   "atrium",
   "walk",
   "model",
@@ -425,6 +426,7 @@ export function panel(id, s, t, word) {
             nozzle: "cells",
             output: "gallery",
             print: "print",
+            player: "face",
             walk: "face",
             ride: "tour",
             tram: "tour",

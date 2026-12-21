@@ -216,6 +216,9 @@ export const lexicon = {
       "T/G tilt to cruise or hover. Gain height first. Shift boosts until hot. Return within {limit} m and below 360 m. Land level at H 06 with tilt at 0°, drift below 2.6 m/s and descent below 2.25 m/s.",
     keyGuide: "C camera · drag to look · Space pause · Z reset · Esc return to shuttle",
     ferry: "Ride the ferry",
+    player: "Third person · V",
+    playerHelp:
+      "WASD move · Shift sprint · Space jump · Click for mouse look or drag · Wheel zoom · V exit",
     neighbors: "Follow the neighborhood couriers",
     grove: "Redwoods",
     idleBay: "Idle",
@@ -508,6 +511,9 @@ export const lexicon = {
       "Erst Höhe gewinnen. T/G schwenkt die Düsen in den Reiseflug oder zurück. Shift gibt Boost. Bleib im Radius von {limit} m und unter 360 m Höhe. Auf H 06 waagerecht mit 0° Düsenneigung, unter 2,6 m/s seitlich und 2,25 m/s abwärts landen.",
     keyGuide: "C Kamera · Ziehen zum Umsehen · Leertaste Pause · Z Neustart · Esc zurück zum Shuttle",
     ferry: "Mit der Fähre fahren",
+    player: "Third-Person-Modus · V",
+    playerHelp:
+      "WASD laufen · Umschalt sprinten · Leertaste springen · Klicken für Mausblick oder ziehen · Mausrad zoomen · V zurück",
     neighbors: "Stadtboten begleiten",
     grove: "Mammutbaumhain",
     idleBay: "Frei",
@@ -801,6 +807,9 @@ export const lexicon = {
       "Gana altura. T/G para crucero o vuelo vertical. Shift da impulso. Límites {limit} m y 360 m de altura. Aterriza nivelado en H 06 a 0°, deriva menor de 2,6 m/s y descenso menor de 2,25 m/s.",
     keyGuide: "C cámara · arrastra para mirar · Espacio pausa · Z reinicia · Esc salir",
     ferry: "En ferri",
+    player: "Tercera persona · V",
+    playerHelp:
+      "WASD moverse · Mayús correr · Espacio saltar · Clic o arrastrar para girar · Rueda zoom · V salir",
     neighbors: "Seguir a los mensajeros",
     grove: "Bosque de secuoyas",
     idleBay: "Libre",
@@ -1094,6 +1103,9 @@ export const lexicon = {
       "Ganhe altura. T/G para cruzeiro ou voo vertical. Shift dá impulso. Limites de {limit} m e 360 m de altura. Pouse nivelado em H 06 a 0°, deriva abaixo de 2,6 m/s e descida abaixo de 2,25 m/s.",
     keyGuide: "C câmera · arraste para olhar · Espaço pausa · Z reinicia · Esc sair",
     ferry: "Passeio de balsa",
+    player: "Terceira pessoa · V",
+    playerHelp:
+      "WASD mover · Shift correr · Espaço pular · Clique ou arraste para girar · Roda zoom · V sair",
     neighbors: "Acompanhar os entregadores",
     grove: "Bosque de sequoias",
     idleBay: "Livre",
@@ -1379,6 +1391,8 @@ export const lexicon = {
       "先爬升。T/G 切换巡航和悬停，Shift 加力。半径 {limit} 米，限高 360 米。水平降落在 H 06，倾角 0°，水平速度低于 2.6 米/秒，下降低于 2.25 米/秒。",
     keyGuide: "C 视角 · 拖动环视 · 空格暂停 · Z 重置 · Esc 退出",
     ferry: "乘坐渡轮",
+    player: "第三人称 · V",
+    playerHelp: "WASD 移动 · Shift 冲刺 · 空格跳跃 · 点击或拖动旋转 · 滚轮缩放 · V 退出",
     neighbors: "跟随社区信使",
     grove: "红杉林",
     idleBay: "空闲",

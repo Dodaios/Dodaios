@@ -397,7 +397,7 @@ TArray<int32> Team::GroupFor(int32 Seat) const
     return Result;
 }
 
-void Team::Pose(Body& Worker, int I, double Clock)
+void Team::Pose(Body& Worker, int I, double Clock, const Film& Camera)
 {
     TOptional<CanopyMotion::TWalkPose<V>> Walk;
     if (I >= 42 && I < 48)
@@ -409,7 +409,13 @@ void Team::Pose(Body& Worker, int I, double Clock)
         const double Period = Path.Walking.PeriodCm();
         if (Period > 0.)
         {
-            const double Travel = Velocity * Clock + Period * Offset;
+            double Travel = Velocity * (Clock - Worker.Waiting) + Period * Offset;
+            if (Camera.Scene == TEXT("player") && LastTime >= 0. &&
+                Camera.Pilot.Approaching(Worker.Mount.GetLocation(), Path.Walking.Sample(Travel).Origin))
+            {
+                Worker.Waiting += Clock - LastTime;
+                Travel -= Velocity * (Clock - LastTime);
+            }
             Walk.Emplace(Path.Walking.Sample(Travel));
             Worker.Mount = T(FRotationMatrix::MakeFromYZ(Walk->Forward, V::UpVector).ToQuat(), Walk->Origin);
             if (I == 42)
@@ -600,7 +606,7 @@ void Team::Update(double Seconds, Film& Camera)
     {
         for (int I = 0; I < Cast.Num(); ++I)
             if (Cast[I].Visible)
-                Pose(Cast[I], I, Seconds);
+                Pose(Cast[I], I, Seconds, Camera);
         for (int Index = 0; Index < Groups.Num(); ++Index)
         {
             auto& Group = Groups[Index];
@@ -642,6 +648,9 @@ void Team::Update(double Seconds, Film& Camera)
                 Group.Mesh->BatchUpdateInstancesTransforms(0, Group.Last, Group.Last, false, false, false);
         Settled = true;
     }
+    for (const auto& Worker : Cast)
+        if (Worker.Visible)
+            Camera.Pilot.Bodies.Add(Film::Player::Robot(Worker.Mount.GetLocation()));
     Camera.StairLift = Elevation;
     if (Camera.Scene == TEXT("walk"))
         Camera.Attach(Cast[42].Mount.GetLocation(), Cast[42].Mount.GetUnitAxis(EAxis::Y));

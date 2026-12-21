@@ -14,13 +14,14 @@ class Review;
 class River;
 class Neighbors;
 class Workshop;
+class Freight;
 struct Setting
 {
     explicit Setting(UWorld* Space, Film& Camera, int32 Id);
     ~Setting();
     void Build(UWorld* Space, Film& Camera, int32 Id);
     void Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds);
-    double Arrived = 0.;
+    double Arrived = 0., ShuttleDelay = 0., LastShuttleTime = 0.;
     void Step(double Seconds, Film& Camera);
     bool Model(const FString& Code, double Seconds);
     FString Exhibited;
@@ -45,8 +46,10 @@ struct Setting
     Placement Tug;
     Library* Van = nullptr;
     Route Circuit, Rail;
+    double RaceTime = 0., LastRaceTime = 0.;
     TUniquePtr<River> Water;
-    TUniquePtr<Neighbors> Residents;
+    TUniquePtr<Freight> Cargo;
+    TUniquePtr<Neighbors> Residents, Guide;
     J Orders;
     bool DeskPermission = false;
     TSharedPtr<class DeskBrowser> Desktop;

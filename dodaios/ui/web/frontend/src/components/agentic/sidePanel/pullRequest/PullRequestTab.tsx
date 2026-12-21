@@ -14,7 +14,7 @@ import { errorKey, getDetail, keyOf, takePrefetched, urlOf, type Detail, type Li
 import "@/views/codeReview/review.css";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import {
-  checksOf, checksState, checksSummary, groupChecks, mergeMethods, panelKey, pickMergeMethod, primaryControl,
+  checksOf, checksState, checksSummary, groupChecks, mergeMethods, panelKey, pickMergeMethod, primaryControl, shownState,
   type MergeMethod, type PullRequestCheck,
 } from "./pullRequestModel";
 import {
@@ -62,12 +62,7 @@ function useMergeMethod(pr: Detail): [MergeMethod, (method: MergeMethod) => void
   return [pickMergeMethod(mergeMethods(pr), saved), choose];
 }
 
-function stateTone(pr: Detail): string {
-  if (pr.state === "MERGED") return PULL_REQUEST_TONE.merged;
-  if (pr.state === "CLOSED") return PULL_REQUEST_TONE.closed;
-  if (pr.isInMergeQueue || pr.mergeQueueEntry) return PULL_REQUEST_TONE.queued;
-  return pr.isDraft ? PULL_REQUEST_TONE.draft : PULL_REQUEST_TONE.open;
-}
+const stateTone = (pr: Detail): string => PULL_REQUEST_TONE[shownState(pr)];
 
 /** Copies its own text on a click and shows that it did. */
 function CopyableCode({ value, label, testId, className }: { value: string; label: string; testId: string; className?: string }) {

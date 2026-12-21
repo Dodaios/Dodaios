@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  gitHubTargetId, peekGitHubReading, resetSessionGitHubForTests, threadGitHubTarget, useGitHubReadings,
+  gitHubTargetId, peekGitHubReading, refreshPullRequest, resetSessionGitHubForTests, threadGitHubTarget, useGitHubReadings,
   useSessionGitHub, useSessionGitHubPane, useThreadGitHub, type SessionGitHubStatus,
 } from "./useSessionGitHub";
 import { resetConnectBudgetForTests } from "@/lib/connectBudget";
@@ -311,4 +311,44 @@ it("stops polling an idle thread once its merged PR is known, and resumes when i
   hook.rerender({ running: false, updatedMs: Date.now() + 1_000 });
   await act(() => vi.advanceTimersByTimeAsync(300));
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("asks again at once about a pull request changed here, and only where it is shown", async () => {
+  let state = "draft";
+  const other: SessionGitHubStatus = { ...value, number: 8 };
+  const fetcher = batchFetch((id) => ({
+    panes: { thread: id === "s-7" ? { ...value, number: 7, state } : other }, refreshing: false, age: 0, waiting: [],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const seven = renderHook(() => useSessionGitHubPane("thread:s-7", "thread"));
+  renderHook(() => useSessionGitHubPane("thread:s-8", "thread"));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+
+  state = "closed";
+  refreshPullRequest("Owner/Repo", 7);
+  await act(() => vi.advanceTimersByTimeAsync(200));
+
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).session_ids).toEqual(["s-7"]);
+  expect(seven.result.current.status?.state).toBe("closed");
+});
+
+it("wakes a finished thread whose pull request is reopened here", async () => {
+  let state = "closed";
+  const fetcher = batchFetch(() => ({
+    panes: { thread: { ...value, number: 7, state } }, refreshing: false, age: 0, waiting: [],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const hook = renderHook(() => useThreadGitHub("s-done", { running: false, waiting: false, updatedMs: Date.now() - 60_000 }));
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+
+  state = "open";
+  act(() => refreshPullRequest("owner/repo", 7));
+  await act(() => vi.advanceTimersByTimeAsync(300));
+
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.status?.state).toBe("open");
 });

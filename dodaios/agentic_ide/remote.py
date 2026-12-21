@@ -30,7 +30,6 @@ simply finds the work where it was.
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import hashlib
 import logging
 import os
@@ -50,6 +49,10 @@ from typing import TypeVar
 from dodaios.computers.remote_terminal import SshPtyPool
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
+from .secret_paths import SECRET_PATTERNS as SECRET_PATTERNS
+from .secret_paths import SECRET_TEMPLATES as SECRET_TEMPLATES
+from .secret_paths import is_secret_name as is_secret_name
+
 log = logging.getLogger(__name__)
 
 REMOTE_ROOT = "jarvis-workspaces"
@@ -58,28 +61,6 @@ MAX_TARBALL_BYTES = 300 * 1024 * 1024
 #: A new (uncommitted) file bigger than this stays on this machine.
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".mypy_cache", ".next"}
-#: File names that hold credentials. Matched on the base name, case-insensitive.
-SECRET_PATTERNS = (
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*.tfvars",
-    "*credentials*.json",
-    "id_rsa*",
-    "id_dsa*",
-    "id_ecdsa*",
-    "id_ed25519*",
-    ".netrc",
-    ".pypirc",
-    ".npmrc",
-    "login data",
-    "cookies",
-)
-#: Templates that document a secret's shape without holding one.
-SECRET_TEMPLATES = (".env.example", ".env.sample", ".env.template", ".env.dist")
 _IDENTITY_ENV = {
     "GIT_AUTHOR_NAME": "Dodaios",
     "GIT_AUTHOR_EMAIL": "jarvis@localhost",
@@ -153,14 +134,6 @@ class Placement:
     offload_snapshot: str | None
     #: New files that were NOT sent (secrets, oversized), relative paths.
     left_behind: tuple[str, ...] = field(default=())
-
-
-def is_secret_name(path: str) -> bool:
-    """True for a file whose name says it holds credentials."""
-    name = PurePosixPath(path.replace("\\", "/")).name.casefold()
-    if name in SECRET_TEMPLATES:
-        return False
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in SECRET_PATTERNS)
 
 
 def left_behind_note(paths: tuple[str, ...] | list[str]) -> str:

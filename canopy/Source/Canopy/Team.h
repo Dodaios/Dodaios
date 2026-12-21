@@ -34,6 +34,7 @@ struct Body
     T Mount;
     bool Visible = true;
     FString Occupant;
+    double Waiting = 0.;
     FName Badge;
     CanopyMotion::EMode Mode = CanopyMotion::EMode::Desk;
     CanopyMotion::EShopPost Post = CanopyMotion::EShopPost::None;
@@ -64,7 +65,7 @@ private:
     };
     void Add(T Mount, FName Badge, CanopyMotion::EMode Mode,
              CanopyMotion::EShopPost Post = CanopyMotion::EShopPost::None);
-    void Pose(Body& Person, int32 Index, double Clock);
+    void Pose(Body& Person, int32 Index, double Clock, const Film& Camera);
     void Transfer(double Seconds, Film& Camera);
     Flights& Service;
     Placement Terminal;

@@ -250,5 +250,36 @@ class Decision(BaseModel):
 
 
 @router.post("/submit")
-def submit(token: Token, body: Decision) -> dict:
-    return {"ok": True, **code_review.submit(token, **body.model_dump())}
+def submit(request: Request, token: Token, body: Decision) -> dict:
+    from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
+
+    result = code_review.submit(token, **body.model_dump())
+    # The thread list asks again at once; it must not get the answer from before.
+    forget_status_answers(request)
+    return {"ok": True, **result}
+
+
+class PullRequestRefBody(BaseModel):
+    repo: str = Field(min_length=3, max_length=140)
+    number: int = Field(ge=1, le=2147483647)
+
+
+class PullRequestStatesRequest(BaseModel):
+    prs: list[PullRequestRefBody] = Field(default_factory=list, max_length=50)
+
+
+@router.post("/states")
+def pr_states(body: PullRequestStatesRequest) -> dict[str, Any]:
+    """Batch-read live pull request states for inline chat badges."""
+    credential = github_link.credential()
+    if not credential:
+        return {"states": {}, "connected": False}
+    try:
+        states = code_review.pr_states(
+            credential.token,
+            [(item.repo, item.number) for item in body.prs],
+        )
+        return {"states": states, "connected": True}
+    except github_link.GitHubError as exc:
+        logger.debug("Inline PR state batch unavailable: {}", exc.code)
+        return {"states": {}, "connected": True, "error": exc.code}

@@ -2046,3 +2046,36 @@ test("onplaying fallback remains usable after a long tab switch and a cached pag
   await until(() => by("entrance").hidden);
   assert.equal(by("hud").hidden, false);
 });
+
+test("third person moves only the guide and releases held controls", async (context) => {
+  const { control, window, key, writes, by, fire } = await districtPlayer(context);
+  by("frame").setPointerCapture = () => {};
+  Object.defineProperty(by("frame"), "offsetWidth", { value: 1280 });
+  for (const map of [0, 1, 2, 3]) assert.ok(viewsFor(map).includes("player"));
+  fire("#shot");
+  fire('#contents [data-view="player"]');
+  assert.deepEqual(writes.at(-1), { type: "view", value: "player" });
+  control.deliver({ ...frame, view: "player" });
+  key("w");
+  key("d");
+  key("Shift");
+  assert.deepEqual(writes.at(-1), { type: "stride", x: 1, y: 1, value: true });
+  key(" ");
+  assert.equal(writes.at(-1).type, "jump");
+  window.dispatchEvent(new window.Event("blur"));
+  assert.deepEqual(writes.at(-1), { type: "stride", x: 0, y: 0, value: false });
+  for (const [type, x] of [
+    ["pointerdown", 50],
+    ["pointermove", 100],
+    ["pointerup", 100],
+  ])
+    by("frame").dispatchEvent(new window.MouseEvent(type, { clientX: x, clientY: 100 }));
+  assert.equal(writes.at(-1).type, "orbit");
+  key("v");
+  assert.deepEqual(writes.at(-1), { type: "view", value: "home" });
+  control.deliver(frame);
+  key(" ");
+  assert.equal(writes.at(-1).type, "pause");
+  key("v");
+  assert.deepEqual(writes.at(-1), { type: "view", value: "player" });
+});

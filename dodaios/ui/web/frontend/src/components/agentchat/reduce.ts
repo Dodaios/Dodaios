@@ -180,6 +180,8 @@ export interface SubagentState {
   model: string;
   /** The whole task the main agent gave it. */
   prompt: string;
+  /** True when the model runtime encrypted the delegated prompt so no plain text exists locally. */
+  promptEncrypted?: boolean;
   /** It runs beside the main agent; the spawn call's own result is only a receipt. */
   background: boolean;
   /** The vendor's thread id for the agent, when it has one (Codex). */

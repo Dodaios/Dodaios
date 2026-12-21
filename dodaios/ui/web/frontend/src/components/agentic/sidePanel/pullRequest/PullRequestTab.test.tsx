@@ -135,11 +135,11 @@ describe("the Pull request tab", () => {
     current = detail({ isMergeQueueEnabled: true });
     mount();
     const merge = await screen.findByTestId("pr-primary");
-    expect(merge.textContent).toBe("Merge when ready");
+    expect(merge.textContent).toBe("Merge");
     fireEvent.click(merge);
     fireEvent.click(merge);
     await waitFor(() => expect(posts[0]).toMatchObject({ action: "MERGE" }));
-    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("Added to the merge queue"));
+    await waitFor(() => expect(useEventStore.getState().toasts.at(-1)?.message).toBe("Merge requested: GitHub adds it to the merge queue as soon as its checks pass."));
   });
 
   it("arms auto-merge while checks still run, and marks a draft ready", async () => {
@@ -160,10 +160,31 @@ describe("the Pull request tab", () => {
     await waitFor(() => expect(posts[1]).toMatchObject({ action: "READY" }));
   });
 
+  it("marks the merge button with where the pull request stands, not with what it would do", async () => {
+    current = detail({ labels: { nodes: [{ name: "awaiting-approval", color: "fbca04" }] }, isMergeQueueEnabled: true });
+    mount();
+    const merge = await screen.findByTestId("pr-primary");
+    expect(within(merge).getByTestId("pr-state-icon").dataset.state).toBe("open");
+    holdReads = true;
+    fireEvent.click(merge);
+    fireEvent.click(merge);
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: "MERGE" }));
+    // Accepted: auto-merge is on, the pull request is still open and no longer waits for approval.
+    const armed = await screen.findByTestId("pr-state-armed");
+    expect(within(armed).getByTestId("pr-state-icon").dataset.state).toBe("open");
+    expect(screen.queryAllByTestId("pr-label").map((label) => label.textContent)).toEqual([]);
+    cleanup();
+    holdReads = false;
+    current = detail({ isDraft: true });
+    mount();
+    expect(within(await screen.findByTestId("pr-primary")).getByTestId("pr-state-icon").dataset.state).toBe("draft");
+  });
+
   it("shows a queued or merged pull request without a merge button", async () => {
     current = detail({ isInMergeQueue: true, mergeQueueEntry: { position: 3 } });
     mount();
     expect((await screen.findByTestId("pr-state-queued")).textContent).toBe("Merge queue #3");
+    expect(within(screen.getByTestId("pr-state-queued")).getByTestId("pr-state-icon").dataset.state).toBe("queued");
     fireEvent.click(screen.getByTestId("pr-more"));
     fireEvent.click(screen.getByTestId("pr-menu-dequeue"));
     await waitFor(() => expect(posts[0]).toMatchObject({ action: "DEQUEUE" }));
@@ -171,6 +192,7 @@ describe("the Pull request tab", () => {
     current = detail({ state: "MERGED", headRef: { id: "ref" } });
     mount();
     expect((await screen.findByTestId("pr-state-merged")).textContent).toBe("Merged");
+    expect(within(screen.getByTestId("pr-state-merged")).getByTestId("pr-state-icon").dataset.state).toBe("merged");
     expect(screen.queryByTestId("pr-primary")).toBeNull();
     fireEvent.click(screen.getByTestId("pr-more"));
     const remove = screen.getByTestId("pr-menu-delete_branch");

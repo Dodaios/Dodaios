@@ -30,6 +30,20 @@ html[data-window-paused="true"][data-window-visible] .sidebar-chat-list .animate
   animation-play-state: running !important;
 }
 
+/* Keep both animations on the SVG so they follow the same window pause.
+   The dash is centered halfway around a path normalized to 100 units. */
+@keyframes thread-ring-sweep {
+  from { stroke-dasharray: 41.38 100; stroke-dashoffset: -29.31; }
+  to { stroke-dasharray: 78.94 100; stroke-dashoffset: -10.53; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .thread-spinner.animate-spin {
+    animation: spin calc(4s / 3) linear infinite,
+      thread-ring-sweep 1s cubic-bezier(0.37, 0, 0.63, 1) -0.5s infinite alternate;
+  }
+}
+
 /* App-wide scrollbars — PLAIN (non-@layer) CSS on purpose, same reason as the
    xterm rules below: a `@layer` rule keyed on an element rather than a class
    is not guaranteed to survive Tailwind's purge.

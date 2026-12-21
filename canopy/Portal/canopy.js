@@ -369,7 +369,7 @@ function finishIntro() {
       setTimeout(() => {
         if (s.scene === "world") {
           $("entrance").hidden = true;
-          if (!s.hidden && !flightData()) help(t("pan"));
+          if (!s.hidden && !flightData()) help(t(s.stats.view === "player" ? "playerHelp" : "pan"));
         }
       }, 1170);
       drawHud();
@@ -389,6 +389,7 @@ function gate() {
   cancelProductionRequest();
   clearTimeout(errorTimer);
   net.stopVideo();
+  resetStride();
   s.scene = "gate";
   s.video = s.ready = false;
   changeDrawer("");
@@ -940,6 +941,14 @@ function eventFrame(m) {
   } else if (m.type === "stats") {
     const prior = s.stats;
     if (prior.selected !== m.selected || m.view === "team") forgetExcerpts();
+    if (prior.view !== m.view) {
+      if (prior.view === "player") resetStride();
+      if (m.view === "player") {
+        keys.clear();
+        $("stage").focus();
+        help(t("playerHelp"), 9000);
+      }
+    }
     s.stats = m;
     const changed = receiveWorkshop(m.workshop);
     s.ready = m.ready;
@@ -1508,6 +1517,7 @@ function drawPanel() {
   paintText("panelTitle", t(s.drawer === "leave" ? "return" : s.drawer));
 }
 function changeDrawer(id) {
+  if (id && s.stats.view === "player") resetStride();
   if (["agent", "studio"].includes(s.drawer) && id !== s.drawer) $("contents").replaceChildren();
   s.drawer = id || "";
   drawFlight();
@@ -1911,6 +1921,7 @@ glass.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   if (s.drawer) changeDrawer("");
   $("stage").focus();
+  if (document.pointerLockElement === glass) return;
   glass.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (touches.size === 2) {
@@ -1925,7 +1936,7 @@ glass.addEventListener("pointerdown", (e) => {
     y: e.clientY,
     lastX: e.clientX,
     lastY: e.clientY,
-    kind: e.button === 2 || e.altKey || e.button === 1 ? "orbit" : "pan",
+    kind: s.stats.view === "player" || e.button === 2 || e.altKey || e.button === 1 ? "orbit" : "pan",
     drag: false,
     at: clock(),
   };
@@ -1940,6 +1951,15 @@ function userMove(type, x = 0, y = 0, value = 0) {
   stopTour();
   send(type, value, { x, y });
 }
+glass.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement !== glass || s.stats.view !== "player") return;
+  if (e.movementX || e.movementY)
+    userMove(
+      "orbit",
+      Math.max(-1, Math.min(1, e.movementX / 1500)),
+      Math.max(-1, Math.min(1, e.movementY / 1500)),
+    );
+});
 glass.addEventListener("pointermove", (e) => {
   if (s.scene !== "world") return;
   if (s.hidden && e.clientX > innerWidth * 0.7 && e.clientY < innerHeight * 0.28) wakeButton();
@@ -1976,6 +1996,9 @@ function pointerUp(e) {
       const r = glass.getBoundingClientRect();
       if (s.hidden && e.pointerType === "touch") {
         showInterface(true);
+      } else if (s.stats.view === "player") {
+        if (e.pointerType === "mouse" && glass.requestPointerLock)
+          glass.requestPointerLock()?.catch(() => help(t("playerHelp")));
       } else {
         stopTour();
         awaitCamera();
@@ -2312,6 +2335,19 @@ window.addEventListener("blur", () => {
 });
 
 const keys = new Set();
+let strideTimer;
+function stride() {
+  const x = Number(keys.has("d")) - Number(keys.has("a"));
+  const y = Number(keys.has("w")) - Number(keys.has("s"));
+  send("stride", keys.has("shift"), { x, y });
+  clearTimeout(strideTimer);
+  strideTimer = x || y ? setTimeout(stride, 65) : undefined;
+}
+function resetStride() {
+  if (document.pointerLockElement === glass) document.exitPointerLock();
+  keys.clear();
+  if (strideTimer) stride();
+}
 let lastKey = 0;
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === "INPUT") return;
@@ -2333,6 +2369,27 @@ window.addEventListener("keydown", (e) => {
     else if (s.tour || s.follow) stopTour();
     else chooseView("home");
     return;
+  }
+  if (key === "v") {
+    resetStride();
+    if (!e.repeat) chooseView(s.stats.view === "player" ? "home" : "player");
+    return;
+  }
+  if (s.stats.view === "player") {
+    if (s.drawer && ["w", "a", "s", "d", "shift", " "].includes(key)) return;
+    if (key === " ") {
+      e.preventDefault();
+      if (!e.repeat) send("jump", true);
+      return;
+    }
+    if (["w", "a", "s", "d", "shift"].includes(key)) {
+      e.preventDefault();
+      if (!e.repeat) {
+        keys.add(key);
+        stride();
+      }
+      return;
+    }
   }
   if (key === " " && e.target.tagName === "BUTTON") return;
   const shortcuts = {
@@ -2362,9 +2419,16 @@ window.addEventListener("keydown", (e) => {
     keys.add(key);
   }
 });
-window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener("keyup", (e) => {
+  const key = e.key.toLowerCase();
+  if (keys.delete(key) && s.stats.view === "player" && ["w", "a", "s", "d", "shift"].includes(key))
+    stride();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetStride();
+});
 window.addEventListener("blur", () => {
-  keys.clear();
+  resetStride();
   pressed = null;
   touches.clear();
   glass.classList.remove("dragging");
@@ -2377,7 +2441,7 @@ function motion(now) {
   const down = (k) => (keys.has(k) ? 1 : 0);
   let x = down("a") - down("d"),
     y = down("w") - down("s");
-  if (x || y) userMove("pan", x * dt * 0.43, y * dt * 0.32);
+  if (s.stats.view !== "player" && (x || y)) userMove("pan", x * dt * 0.43, y * dt * 0.32);
   x = down("e") - down("q");
   y = down("arrowdown") - down("arrowup");
   if (x || y) userMove("orbit", x * dt * 0.35, y * dt * 0.34);

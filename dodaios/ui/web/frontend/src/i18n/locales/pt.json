@@ -493,7 +493,7 @@
       "action": "Aguardando aprovação",
       "skipped": "Ignorado"
     },
-    "merge_when_ready": "Mesclar quando pronto",
+    "merge_queue_hint": "Adiciona-o à fila de mesclagem. O GitHub o mescla quando os checks passarem.",
     "method": {
       "merge": "Mesclar",
       "squash": "Squash e mesclar",
@@ -558,7 +558,7 @@
     "confirm_delete_branch": "Confirmar exclusão?",
     "done": {
       "MERGE": "Pull request mesclado",
-      "ENQUEUE": "Adicionado à fila de mesclagem",
+      "ENQUEUE": "Mesclagem solicitada: o GitHub o adiciona à fila de mesclagem assim que os checks passarem.",
       "ENABLE": "Auto-merge ativado",
       "DISABLE": "Auto-merge desativado",
       "DEQUEUE": "Removido da fila de mesclagem",
@@ -11782,6 +11782,7 @@
     "show_less": "Mostrar menos",
     "show_whole_task": "Mostrar a tarefa completa",
     "subagent_history_error": "Não foi possível carregar a conversa deste subagente.",
+    "prompt_encrypted": "O prompt do agente orquestrador foi encriptado pelo runtime do modelo e não está disponível localmente em texto simples.",
     "unstreamed_running": "A CLI deste agente não transmite os passos de um subagente. A resposta aparece aqui quando terminar.",
     "unstreamed_done": "A CLI deste agente só indicou a tarefa e a resposta, não os passos do subagente.",
     "new_thread": "Novo thread",

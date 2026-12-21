@@ -493,7 +493,7 @@
       "action": "Awaiting action",
       "skipped": "Skipped"
     },
-    "merge_when_ready": "Merge when ready",
+    "merge_queue_hint": "Adds it to the merge queue. GitHub merges it once its checks pass.",
     "method": {
       "merge": "Merge",
       "squash": "Squash and merge",
@@ -558,7 +558,7 @@
     "confirm_delete_branch": "Confirm delete?",
     "done": {
       "MERGE": "Pull request merged",
-      "ENQUEUE": "Added to the merge queue",
+      "ENQUEUE": "Merge requested: GitHub adds it to the merge queue as soon as its checks pass.",
       "ENABLE": "Auto-merge enabled",
       "DISABLE": "Auto-merge disabled",
       "DEQUEUE": "Removed from the merge queue",
@@ -11782,6 +11782,7 @@
     "show_less": "Show less",
     "show_whole_task": "Show the whole task",
     "subagent_history_error": "Could not load this subagent's conversation.",
+    "prompt_encrypted": "The orchestrator's prompt was encrypted by the model runtime and is not available locally in plain text.",
     "unstreamed_running": "This agent's CLI does not stream a sub-agent's steps. Its answer shows here when it finishes.",
     "unstreamed_done": "This agent's CLI reported only the task and the answer, not the sub-agent's steps.",
     "new_thread": "New thread",

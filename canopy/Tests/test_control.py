@@ -35,6 +35,15 @@ class CommandTests(unittest.TestCase):
         )
         self.assertIsNone(parse_command({"type": "flight", "value": "teleport"}))
 
+    def test_player_input(self):
+        movement = {"type": "stride", "value": True, "x": -1, "y": 1}
+        self.assertEqual(parse_command(movement), movement)
+        for invalid in ({"x": math.nan}, {"y": 1.01}, {"x": True}, {"value": 1}):
+            self.assertIsNone(parse_command(movement | invalid))
+        self.assertEqual(parse_command({"type": "jump"}), {"type": "jump"})
+        view = {"type": "view", "value": "player"}
+        self.assertEqual(parse_command(view), view)
+
     def test_numeric_bounds_and_strict_types(self):
         for kind, low, high in (("time", 0, 24), ("rise", -1, 1), ("rate", 0.12, 3)):
             for value in (low, (low + high) / 2, high):

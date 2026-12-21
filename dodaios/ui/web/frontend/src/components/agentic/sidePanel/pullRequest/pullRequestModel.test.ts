@@ -138,7 +138,8 @@ describe("an accepted decision", () => {
     expect(settle(pr, { action: "READY" }).isDraft).toBe(false);
     expect(settle(pr, { action: "ENABLE", method: "SQUASH" }).autoMergeRequest).toEqual({ mergeMethod: "SQUASH" });
     expect(settle(pr, { action: "MERGE" }, at)).toMatchObject({ state: "MERGED", mergedAt: at, mergedBy: { login: "me" } });
-    expect(settle({ ...pr, isMergeQueueEnabled: true }, { action: "MERGE" })).toMatchObject({ state: "OPEN", isInMergeQueue: true });
+    const queued = settle({ ...pr, isMergeQueueEnabled: true, labels: { nodes: [{ name: "awaiting-approval", color: "fbca04" }] } }, { action: "MERGE", method: "SQUASH" });
+    expect(queued).toMatchObject({ state: "OPEN", autoMergeRequest: { mergeMethod: "SQUASH" }, labels: { nodes: [] } });
     expect(settle(pr, { action: "ADD_LABEL", text: "ide" }).labels.nodes).toEqual([{ name: "bug", color: "d73a4a" }, { name: "ide", color: "0e8a16" }]);
     expect(settle(pr, { action: "REMOVE_LABEL", text: "bug" }).labels.nodes).toEqual([]);
     expect(settle(pr, { action: "APPROVE" }, at).reviews.nodes.at(-1)).toMatchObject({ state: "APPROVED", author: { login: "me" } });
