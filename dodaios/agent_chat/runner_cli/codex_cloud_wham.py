@@ -541,6 +541,7 @@ async def poll_wham_task(
                 get_wham_task_details, task_id, env=env, current_turn_only=True
             )
         except urllib.error.HTTPError as exc:
+            log.warning("Cloud task monitoring stopped after HTTP %s", exc.code)
             return CodexTaskDetails(
                 task_id, "failed", "failed", "", (), (), "", f"HTTP {exc.code}"
             ), False

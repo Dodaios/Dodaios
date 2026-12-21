@@ -1148,16 +1148,13 @@ async def _note_codex_default_model(
         return
     picked = " · ".join(part for part in (model, effort) if part)
     key = "clis.cloud.codex_default_model_reason" if reason else "clis.cloud.codex_default_model"
-    fields: dict[str, str] = {"model": picked}
-    if reason:
-        fields["reason"] = reason[:200]
     await handle.emit(
         make_event(
             "notice",
             {
                 "kind": "cloud_model_default",
                 "turn_id": handle.turn_id,
-                "text": t(key, language, **fields),
+                "text": t(key, language, model=picked, reason=reason[:200]),
                 "model": model,
                 "effort": effort,
             },

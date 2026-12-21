@@ -14,13 +14,13 @@ import json
 import urllib.error
 from email.message import Message
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
 from dodaios.agent_chat import plain_chat
+from dodaios.agent_chat.runner_api import TurnHandle
 from dodaios.agent_chat.runner_cli import (
     claude_cloud_stream,
     cloud_runner,
@@ -28,20 +28,35 @@ from dodaios.agent_chat.runner_cli import (
     codex_cloud_ws,
 )
 from dodaios.agent_chat.runner_cli import drive as drive_mod
+from dodaios.agent_chat.store import AgentChatSession
 
 
-class _Handle:
+class _Handle(TurnHandle):
     def __init__(self) -> None:
-        self.turn_id = "turn-1"
-        self.cancel = asyncio.Event()
         self.events: list[dict[str, Any]] = []
-        self.session = SimpleNamespace(model="", cloud_repo="", cloud_branch="")
 
-    async def emit(self, event: dict[str, Any]) -> None:
-        self.events.append(event)
+        async def emit(event: dict[str, Any]) -> None:
+            self.events.append(event)
 
-    def on_conversation(self, sid: str) -> None:
-        return None
+        async def approve(*args: Any) -> str:
+            pytest.fail("Unexpected approval request")
+
+        session = AgentChatSession(
+            session_id="s",
+            title="",
+            provider="claude-api",
+            model="",
+            effort="",
+            cwd="",
+            permission_mode="",
+            vendor_session=None,
+            created_ms=0,
+            updated_ms=0,
+            message_count=0,
+            preview="",
+            computer_id="cloud",
+        )
+        super().__init__(session, "turn-1", emit, approve, asyncio.Event())
 
 
 def _sse(*payloads: dict[str, Any]) -> list[str]:
