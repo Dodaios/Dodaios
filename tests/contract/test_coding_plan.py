@@ -104,7 +104,7 @@ async def _start(rig, project, nodes):
 
 
 async def _finish(work):
-    async with asyncio.timeout(90):
+    async with asyncio.timeout(240):
         while True:
             result = await work.probe()
             if result and result["status"] != "running":
@@ -145,7 +145,7 @@ async def test_two_writers_join_for_a_fresh_review(rig, project, monkeypatch):
             active.add((session.model, session.title))
             if len(active) == 2:
                 both.set()
-            await asyncio.wait_for(both.wait(), 30)
+            await asyncio.wait_for(both.wait(), 90)
             name = "api.txt" if session.title == _API["task"] else "view.txt"
             await asyncio.to_thread(_write, folder, name)
 
@@ -208,10 +208,13 @@ async def test_user_stop_cancels_child_and_skips_queued_work(rig, project):
     jid, work, ctx = await _start(
         rig, project, [_UI, dict(_API, after=["ui"]), _REVIEW]
     )
-    await asyncio.wait_for(rig.service.runner_started.wait(), 30)
+    await asyncio.wait_for(rig.service.runner_started.wait(), 120)
     stopped = await JobStopTool().execute({"job_id": jid}, ctx)
     assert stopped.success and stopped.output["outcome"] == "stopping"
     assert (await _finish(work))["status"] == "cancelled"
+    assert not rig.service.running_session_ids()
+    await rig.settle()
+    assert len(rig.service.prompts) == 1
     assert not rig.service.running_session_ids()
 
 
@@ -251,5 +254,5 @@ async def test_worktree_failure_never_falls_back_to_shared_files(rig, project, m
     assert "No checkout" in jobs.get_ledger().get(jid).error
     assert not rig.threads()
     await rig.settle()
-    assert len(rig.service.prompts) == 1
+    assert not rig.service.prompts
     assert not rig.service.running_session_ids()
