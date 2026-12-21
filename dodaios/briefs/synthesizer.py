@@ -618,7 +618,7 @@ def _validate(
         return _fallback(spec, started_at=started_at, note=", ".join(failures) or "unsafe output")
     original = spec.instruction
     missing = [line for line in (spec.request.strip(), *spec.decisions) if line not in text]
-    if missing:
+    if missing and not spec.advice_only:
         reference = "Original scope and decisions:\n" + "\n".join(dict.fromkeys(missing))
         draft = replace(draft, context="\n\n".join(filter(None, (draft.context, reference))))
     resolved = tuple(
@@ -766,13 +766,29 @@ def _advice_input(spec: SynthesisInput, observations: str) -> str:
 async def _advise(
     spec: SynthesisInput, brain: Any | None, local_only: bool, timeout_s: float, start: float
 ) -> SynthesisResult:
-    """One optional writer call. The original request travels through the existing transport."""
+    """Direct advice always leaves the original message to the selected coding runner."""
     from dodaios.agentic_ide.writer import direct_writer
 
     request = spec.instruction
     count = engineering.depth(request)
     if not count:
         return SynthesisResult(status="ready", draft=BriefDraft(task=request), writer="original")
+    allow_writer = not local_only and not engineering.private_request(request)
+    if allow_writer and brain is None:
+        brain = await asyncio.to_thread(direct_writer, timeout_s=timeout_s)
+    if allow_writer and brain is not None and settings_module.current().direct_mode == "research":
+        # Explicit source-sharing mode. Pass the resolved pin, so the research
+        # loop never resolves a substitute or sends history to another seat.
+        return await _compose(
+            spec, brain=brain, writer_label="selected", timeout_s=timeout_s, max_rounds=3
+        )
+    return await _one_pass(spec, brain if allow_writer else None, count, start)
+
+
+async def _one_pass(
+    spec: SynthesisInput, brain: Any | None, count: int, start: float
+) -> SynthesisResult:
+    request = spec.instruction
     observations = ""
     if spec.folder:
         try:
@@ -781,38 +797,35 @@ async def _advise(
             )
         except TimeoutError:
             log.debug("Brief observation budget exhausted")
-    if not local_only and not engineering.private_request(request):
-        if brain is None:
-            brain = await asyncio.to_thread(direct_writer, timeout_s=timeout_s)
-        if brain is not None:
-            prompt = await asyncio.to_thread(_advice_input, spec, observations)
-            text, calls = await _stream_once(
-                brain,
-                [BrainMessage(role="user", content=prompt)],
-                (),
-                system=engineering.DIRECT_GUIDE,
-                max_tokens=300 * count,
+    if brain is not None:
+        prompt = await asyncio.to_thread(_advice_input, spec, observations)
+        text, calls = await _stream_once(
+            brain,
+            [BrainMessage(role="user", content=prompt)],
+            (),
+            system=engineering.DIRECT_GUIDE,
+            max_tokens=300 * count,
+        )
+        payload = json.loads(text.removeprefix("```json").removesuffix("```"))
+        if (
+            calls
+            or not isinstance(payload, dict)
+            or not isinstance(payload.get("engineering"), list)
+        ):
+            raise ValueError("invalid engineering response")
+        pairs = await asyncio.to_thread(
+            engineering.suggestions, payload["engineering"], request, evidence=observations
+        )
+        if pairs or not payload["engineering"]:
+            return SynthesisResult(
+                status="ready",
+                writer="selected",
+                draft=BriefDraft(
+                    task=request,
+                    context=engineering.format_notes(pairs, observations) if pairs else "",
+                ),
+                elapsed_s=round(time.monotonic() - start, 3),
             )
-            payload = json.loads(text.removeprefix("```json").removesuffix("```"))
-            if (
-                calls
-                or not isinstance(payload, dict)
-                or not isinstance(payload.get("engineering"), list)
-            ):
-                raise ValueError("invalid engineering response")
-            pairs = await asyncio.to_thread(
-                engineering.suggestions, payload["engineering"], request, evidence=observations
-            )
-            if pairs or not payload["engineering"]:
-                return SynthesisResult(
-                    status="ready",
-                    writer="selected",
-                    draft=BriefDraft(
-                        task=request,
-                        context=engineering.format_notes(pairs, observations) if pairs else "",
-                    ),
-                    elapsed_s=round(time.monotonic() - start, 3),
-                )
     return await asyncio.to_thread(
         _fallback, spec, started_at=start, note="local advice", evidence=observations
     )

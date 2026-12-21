@@ -357,3 +357,54 @@ def test_explicit_research_writer_cannot_switch_billing_after_a_failure(monkeypa
     assert writer.resolve_rescue_writer(
         exclude=("tool_model",), respect_pin=True
     ) == (None, "")
+
+
+def _mode(mode):
+    from dodaios.briefs import settings
+    from dodaios.core.config import BriefsConfig
+
+    return settings.configure(SimpleNamespace(briefs=BriefsConfig(direct_mode=mode)))
+
+
+@pytest.mark.parametrize("mode", ["local", "off"])
+async def test_person_can_disable_auxiliary_billing_or_all_direct_advice(
+    mode, briefs_on, monkeypatch
+):
+    _mode(mode)
+    monkeypatch.setattr(writer, "direct_writer", lambda **kw: pytest.fail("unwanted provider"))
+    result = await engineering.translate(_TASK, Recipient())
+    assert ("CRDT" in result) == (mode == "local")
+
+
+async def test_research_mode_allows_only_the_selected_writer_to_read_project_evidence(
+    project, briefs_on, monkeypatch
+):
+    _mode("research")
+    brain = _ScriptedBrain([
+        [BrainDelta(tool_call={"name": "lookup_references", "input": {"topic": "notes sync"}})],
+        [BrainDelta(tool_call={"name": "read_file", "input": {"path": "sync/client.py"}})],
+        [BrainDelta(tool_call={"name": "emit_brief", "input": {
+            "task": "", "engineering": [_PAIR],
+            "criteria": "Both clients retain the same text after a duplicated operation.",
+        }})],
+    ])
+    monkeypatch.setattr(writer, "direct_writer", lambda **kw: brain)
+    result = await engineering.translate(_TASK, Recipient(folder=str(project)))
+    assert _PAIR["approach"] in result and "Both clients retain" in result
+    assert _TASK not in result
+    first, _, third = brain.requests
+    assert "lookup_references" in {schema["name"] for schema in first.tools}
+    assert "raise UploadError" in str(third.messages[-1].content)
+
+
+async def test_research_card_goes_to_the_coding_runners_own_question_channel(briefs_on):
+    _mode("research")
+    question = "Which team is authorized to receive the new workspace?"
+    brain = _ScriptedBrain([[BrainDelta(tool_call={
+        "name": "ask_clarification", "input": {
+            "questions": [{"question": question, "options": ["Review", "Support"]}]
+        },
+    })]])
+    text = await engineering.translate(_TASK, Recipient(), brain=brain)
+    assert question in text and "question channel" in text
+    assert "no choice" in text.lower()

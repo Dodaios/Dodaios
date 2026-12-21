@@ -3,7 +3,8 @@
 The richer requests led to more specific engineering suggestions. **The coding
 trials tied.** A shorter assignment was often enough. The writer also made
 assumptions, and local retrieval missed unfamiliar work. These are development
-results from the second evaluation snapshot on 2026-12-21.
+results from the verified replay on 2026-12-21. The original held-out
+observations are retained below separately from the later regression rerun.
 
 ## Reproduce the comparison
 
@@ -76,10 +77,16 @@ engineering array, or an empty outer array for a skipped call. Direct B needs
 no reply. The checked-in files retain the observed responses and input hashes.
 A changed system, available capability, host or project can raise
 `input_drift`. Replaying an older response under new instructions cannot
-predict the new writer's answer. At the second snapshot all replay hashes
-matched on the measurement host.
+predict the new writer's answer. After the second snapshot, stricter file selection, terminology and
+financial risk checks changed 15 writer inputs. Independent writers replayed
+all affected requests (six research, five direct, three follow-ups and one
+previously skipped challenge). They received only the affected inputs and
+the corresponding writer contract. All final input hashes matched on the
+measurement host. PATH was the original system PATH, invoking the virtual
+environment interpreter by absolute path. Activating an environment with an
+extra CLI on PATH can legitimately change a capability observation.
 
-B asked questions in 17 first passes, C in six. A clarification is counted
+B asked questions in 17 first passes, C in seven. A clarification is counted
 separately and consumes writer tokens. The 17 synthetic decisions in
 `followups.yaml` give both writers the same information after B's questions.
 B receives a user conversation turn. C receives the explicit decision field.
@@ -99,19 +106,19 @@ are totals for one pass, independent of timing repeats.
 | Route and panel | Arm | Calls | Writer in | Writer out | Agent tokens | Median ms | p95 ms |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Original 60 | A | 0 | 0 | 0 | 1,204 | — | — |
-| Synthesis 60 | B | 72 | 77,711 | 6,253 | 3,352 | 11.89 | 47.01 |
-| Synthesis 60 | C | 59 | 77,541 | 6,740 | 7,850 | 12.76 | 48.55 |
+| Synthesis 60 | B | 72 | 77,711 | 6,253 | 3,352 | 5.64 | 23.13 |
+| Synthesis 60 | C | 59 | 77,428 | 6,575 | 7,527 | 8.17 | 28.33 |
 | Direct 60 | B | 0 | 0 | 0 | 1,204 | <0.01 | <0.01 |
-| Direct 60 with writer | C | 50 | 27,483 | 5,400 | 8,392 | 0.94 | 8.03 |
-| Direct 60 local only | C | 0 | 0 | 0 | 4,109 | 3.53 | 27.00 |
-| Pane 60 | B | 0 | 0 | 0 | 3,456 | 20.63 | 98.43 |
-| Pane 60 | C | 0 | 0 | 0 | 4,621 | 25.38 | 81.07 |
-| Synthesis 60 without writer | B | 0 | 0 | 0 | 1,204 | 10.55 | 44.41 |
-| Synthesis 60 without writer | C | 0 | 0 | 0 | 4,159 | 20.02 | 55.84 |
-| Follow-up 17 | B | 18 | 18,064 | 1,794 | 1,521 | 9.15 | 44.38 |
-| Follow-up 17 | C | 18 | 22,049 | 2,921 | 3,674 | 15.08 | 52.79 |
-| Held-out 12 with writer | C | 10 | 5,418 | 970 | 1,393 | 0.97 | 1.25 |
-| Held-out 12 local only | C | 0 | 0 | 0 | 296 | 11.29 | 30.99 |
+| Direct 60 with writer | C | 50 | 27,425 | 5,532 | 8,459 | 1.44 | 6.50 |
+| Direct 60 local only | C | 0 | 0 | 0 | 3,807 | 2.14 | 11.43 |
+| Pane 60 | B | 0 | 0 | 0 | 3,456 | 12.56 | 59.44 |
+| Pane 60 | C | 0 | 0 | 0 | 4,597 | 19.92 | 57.02 |
+| Synthesis 60 without writer | B | 0 | 0 | 0 | 1,204 | 9.80 | 33.03 |
+| Synthesis 60 without writer | C | 0 | 0 | 0 | 3,853 | 20.82 | 63.04 |
+| Follow-up 17 | B | 18 | 18,064 | 1,794 | 1,521 | 7.91 | 36.34 |
+| Follow-up 17 | C | 18 | 21,933 | 2,922 | 3,658 | 10.10 | 36.13 |
+| Challenge 12 after fixes, with writer | C | 11 | 5,956 | 1,109 | 1,548 | 1.20 | 1.66 |
+| Challenge 12 after fixes, local only | C | 0 | 0 | 0 | 296 | 11.04 | 28.61 |
 
 Across the 43 first-pass cases where every arm delivered a synthesis, the
 lexical comparisons are below. The probe counts represent mentions, including
@@ -123,7 +130,12 @@ delivered tokens. These diagnostics cannot establish correctness.
 |---|---:|---:|---:|---:|---:|---:|
 | A | 112 | 1 | 0 | 15 | 860 | 17.44 |
 | B | 111 | 9 | 29 | 39 | 3,352 | 20.29 |
-| C | 112 | 8 | 55 | 41 | 5,668 | 16.94 |
+| C | 112 | 8 | 55 | 40 | 5,577 | 17.03 |
+
+For direct chat the 60 original requests and baseline deliveries were
+identical. Their 93 gap probes had two matches, their 68 proof probes had
+18. The direct advisory path matched 81 and 58 respectively. Local-only
+matched 39 and 41. These are counts of phrases, not correctness rates.
 
 A reviewer inspected the complete A/B/C texts with knowledge of the arms.
 See `review.tsv` and `heldout-review.tsv` for the qualitative judgments. The
@@ -140,13 +152,13 @@ local retrieval freeze. Its reported outcomes remain the observed snapshot.
   A database integrity assertion also triggered a false read-only warning.
   The second iteration keeps the original instructions, separates confirmed
   decisions and leaves the ten simple requests alone.
-- Direct C with a writer enriched 49 of 60 and retained 74 of 74 proposals.
+- Direct C with a writer enriched 49 of 60 and retained 76 of 76 proposals.
   A suggestion to type on both sides of a disconnection still implies offline
   editing. The research writer also assumed existing collaboration support.
   The advisory header limits scope but cannot guarantee technical judgment.
-- Local-only C changed 25 of 60, including three observation-only responses.
-  On the German invoice case a field reading implied gapless numbering from
-  uniqueness. A jurisdiction and invoicing policy were never established.
+- Local-only C changed 23 of 60, including two without a mechanism/check pair.
+  On the German invoice case the first field reading implied gapless numbering
+  from uniqueness. The updated term explicitly distinguishes those policies.
   The handbook and local meeting cases received no advice. The moving-platform
   guidance lacked the controller-specific expertise in the writer response.
 - On the held-out panel the direct writer enriched nine of twelve. Its Arabic
@@ -154,7 +166,12 @@ local retrieval freeze. Its reported outcomes remain the observed snapshot.
   cosmetic shortcut missed a financial double-tap risk. The Indonesian copy
   edit caused an unnecessary writer call. The validator dropped a useful
   printing constraint. Local retrieval changed none of these twelve.
-  The held-out baseline used 296 agent tokens.
+  The held-out baseline used 296 agent tokens. That **first** panel
+  generated 1,393 delivered tokens and made ten calls. After reviewing it,
+  the financial risk guard was revised and the formerly skipped case was
+  replayed. The new response suggests idempotency per refund intent, an atomic
+  claim, a fake processor and a lost-reply retry. The later 10/12 expansion
+  result is a regression check, not an independent holdout estimate.
 - No aggregate winner is inferred from lexical matches, shorter briefs,
   fewer questions or reviewer judgments. The limited coding evidence below
   shows why those measures alone are insufficient.
@@ -173,7 +190,7 @@ tests were withheld. Length and style may still reveal the condition.
   the prerequisite and scope sentences. Its two technical prompts differ
   from the measured replay only in that header.
 
-After reviewing submitted code, run these checks for each group by replacing
+The refresh did not change the three trial cases. After reviewing submitted code, run these checks for each group by replacing
 `birch` with `maple` and `willow`, and repeat in the direct trial folder.
 These commands execute the submitted modules.
 

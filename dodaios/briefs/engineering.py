@@ -257,12 +257,35 @@ async def translate(
     request: str, recipient: Recipient, *, brain: Any = None, local_only: bool = False
 ) -> str:
     """A suffix for direct user text. Empty means leave the message alone."""
-    if settings.current().check == "off" or not depth(request):
+    config = settings.current()
+    if config.check == "off" or not depth(request):
+        return ""
+    if not local_only and config.direct_mode == "off":
         return ""
     from dodaios.briefs.synthesizer import SynthesisInput, synthesize
 
     spec = SynthesisInput(
         request=request, folder=recipient.folder, recipient=recipient, advice_only=True
     )
-    result = await synthesize(spec, brain=brain, timeout_s=6.0, local_only=local_only)
-    return result.draft.context if result.draft else ""
+    result = await synthesize(
+        spec, brain=brain, timeout_s=12.0 if config.direct_mode == "research" else 6.0,
+        local_only=local_only or config.direct_mode == "local",
+    )
+    if result.questions:
+        # Keep the actual coding runner in charge of its own native or deferred card.
+        questions = [
+            q.question for q in result.questions
+            if _valid(q.question, 320) and not conflicts(q.question, request)
+        ]
+        if questions:
+            return (
+                f"{MARK} (unresolved decision). If still blocking, ask through the normal "
+                "question channel before acting. No choice or permission is implied.\n"
+                + "\n".join(f"- {q}" for q in questions)
+            )
+    if not result.draft:
+        return ""
+    notes = result.draft.context
+    if result.draft.criteria:
+        notes += "\nSuggested acceptance check: " + result.draft.criteria
+    return notes.strip()
