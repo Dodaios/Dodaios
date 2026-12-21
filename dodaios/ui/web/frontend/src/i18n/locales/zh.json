@@ -11782,6 +11782,7 @@
     "show_less": "收起",
     "show_whole_task": "显示完整任务",
     "subagent_history_error": "无法加载此子智能体的对话。",
+    "prompt_encrypted": "编排智能体的提示词已由模型运行时加密，本地无法以明文查看。",
     "unstreamed_running": "此智能体的 CLI 不会流式传输子智能体的步骤。完成后其回答会显示在这里。",
     "unstreamed_done": "此智能体的 CLI 只报告了任务和回答，没有报告子智能体的步骤。",
     "new_thread": "新线程",

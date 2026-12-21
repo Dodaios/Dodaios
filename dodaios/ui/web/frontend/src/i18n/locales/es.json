@@ -11782,6 +11782,7 @@
     "show_less": "Mostrar menos",
     "show_whole_task": "Mostrar la tarea completa",
     "subagent_history_error": "No se pudo cargar la conversación de este subagente.",
+    "prompt_encrypted": "El prompt del agente orquestador fue cifrado por el entorno del modelo y no está disponible localmente en texto plano.",
     "unstreamed_running": "La CLI de este agente no transmite los pasos de un subagente. Su respuesta aparecerá aquí cuando termine.",
     "unstreamed_done": "La CLI de este agente solo informó de la tarea y la respuesta, no de los pasos del subagente.",
     "new_thread": "Nuevo hilo",
