@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
 from loguru import logger
@@ -143,7 +145,7 @@ def detail(token: str, repo: str, number: int, *, local: bool = True) -> dict[st
         if local
         else {}
     )
-    return {
+    detail_payload = {
         **facts,
         **pr,
         "repo": repository["nameWithOwner"],
@@ -151,6 +153,8 @@ def detail(token: str, repo: str, number: int, *, local: bool = True) -> dict[st
         "login": data["viewer"]["login"],
         "partial": bool(result.get("errors")),
     }
+    _remember_pr_state(detail_payload["repo"], number, detail_payload)
+    return detail_payload
 
 
 def github_main(token: str, repo: str, sha: str) -> bool | None:
@@ -425,9 +429,11 @@ def _decide(
         answer = _mutate(token, action, _mutation_input(pr, action, head, text, method, thread))
         opened = (answer.get("revertPullRequest") or {}).get("number")
         if opened:
+            invalidate_pr_state(repo, number)
             return {"opened": opened}
     if action in ("MERGE", "ENABLE"):
         _release_approval_label(token, repo, pr)
+    invalidate_pr_state(repo, number)
     return {}
 
 
@@ -465,3 +471,157 @@ def _release_approval_label(token: str, repo: str, pr: dict[str, Any]) -> None:
     except GitHubError as exc:
         # The merge itself went through; a label left behind is only cosmetic.
         logger.warning("Could not remove {} after the merge request: {}", APPROVAL_LABEL, exc.code)
+
+
+_PR_STATE_LOCK = threading.Lock()
+_PR_STATE_CACHE: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
+_PR_STATE_MAX = 512
+_PR_STATE_TTL = {
+    "open": 15.0,
+    "draft": 15.0,
+    "queued": 15.0,
+    "closed": 60.0,
+    "merged": 300.0,
+}
+
+
+def _normalize_pr_state(node: dict[str, Any]) -> str:
+    raw = str(node.get("state") or "").upper()
+    if raw == "MERGED":
+        return "merged"
+    if raw == "CLOSED":
+        return "closed"
+    if node.get("isInMergeQueue") or node.get("mergeQueueEntry"):
+        return "queued"
+    if node.get("isDraft"):
+        return "draft"
+    return "open"
+
+
+def _pr_state_entry(repo: str, number: int, node: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "repo": repo,
+        "number": number,
+        "state": _normalize_pr_state(node),
+        "title": str(node.get("title") or ""),
+        "url": str(node.get("url") or f"https://github.com/{repo}/pull/{number}"),
+        "additions": int(node.get("additions") or 0),
+        "deletions": int(node.get("deletions") or 0),
+    }
+
+
+def _remember_pr_state(repo: str, number: int, node: dict[str, Any]) -> dict[str, Any]:
+    entry = _pr_state_entry(repo, number, node)
+    key = (repo.casefold(), number)
+    now = time.monotonic()
+    with _PR_STATE_LOCK:
+        _PR_STATE_CACHE.pop(key, None)
+        _PR_STATE_CACHE[key] = (now, entry)
+        while len(_PR_STATE_CACHE) > _PR_STATE_MAX:
+            _PR_STATE_CACHE.pop(next(iter(_PR_STATE_CACHE)))
+    return entry
+
+
+def invalidate_pr_state(repo: str, number: int) -> None:
+    """Drop a cached pull request state after a local mutation."""
+    with _PR_STATE_LOCK:
+        _PR_STATE_CACHE.pop((repo.casefold(), number), None)
+
+
+def clear_pr_state_cache() -> None:
+    """Reset the in-memory pull request state cache (for tests)."""
+    with _PR_STATE_LOCK:
+        _PR_STATE_CACHE.clear()
+
+
+def _dedupe_pr_refs(refs: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    unique: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for repo, number in refs:
+        if not github_link.REPO_RE.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
+            continue
+        if not isinstance(number, int) or number < 1 or number > 2147483647:
+            continue
+        key = (repo.casefold(), number)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append((repo, number))
+        if len(unique) >= 50:
+            break
+    return unique
+
+
+def _build_pr_states_query(
+    misses_by_repo: dict[str, list[tuple[str, int]]],
+) -> tuple[str, dict[str, Any], list[tuple[str, list[tuple[str, str, int]]]]]:
+    var_defs: list[str] = []
+    variables: dict[str, Any] = {}
+    repo_blocks: list[str] = []
+    lookup: list[tuple[str, list[tuple[str, str, int]]]] = []
+    for r_idx, items in enumerate(misses_by_repo.values()):
+        owner, name = items[0][0].split("/")
+        o_var, n_var = f"o{r_idx}", f"n{r_idx}"
+        var_defs.extend([f"${o_var}:String!", f"${n_var}:String!"])
+        variables[o_var] = owner
+        variables[n_var] = name
+        pr_fields: list[str] = []
+        pr_lookup: list[tuple[str, str, int]] = []
+        for p_idx, (repo, number) in enumerate(items):
+            p_var = f"p{r_idx}_{p_idx}"
+            p_alias = f"p{p_idx}"
+            var_defs.append(f"${p_var}:Int!")
+            variables[p_var] = number
+            pr_fields.append(
+                f"{p_alias}:pullRequest(number:${p_var})"
+                "{number url title state isDraft isInMergeQueue additions deletions}"
+            )
+            pr_lookup.append((p_alias, repo, number))
+        r_alias = f"r{r_idx}"
+        joined_fields = " ".join(pr_fields)
+        repo_blocks.append(
+            f"{r_alias}:repository(owner:${o_var},name:${n_var})"
+            f"{{nameWithOwner {joined_fields}}}"
+        )
+        lookup.append((r_alias, pr_lookup))
+    query = f"query({','.join(var_defs)}){{{' '.join(repo_blocks)}}}"
+    return query, variables, lookup
+
+
+def pr_states(token: str, refs: list[tuple[str, int]]) -> dict[str, dict[str, Any]]:
+    """Fetch current states for up to 50 ``(repo, number)`` pull requests in one GraphQL call."""
+    unique = _dedupe_pr_refs(refs)
+    if not unique:
+        return {}
+
+    now = time.monotonic()
+    out: dict[str, dict[str, Any]] = {}
+    misses_by_repo: dict[str, list[tuple[str, int]]] = {}
+    with _PR_STATE_LOCK:
+        for repo, number in unique:
+            key = (repo.casefold(), number)
+            cached = _PR_STATE_CACHE.get(key)
+            if cached is not None and now - cached[0] < _PR_STATE_TTL.get(
+                cached[1].get("state", "open"), 15.0
+            ):
+                out[f"{key[0]}#{number}"] = cached[1]
+            else:
+                misses_by_repo.setdefault(key[0], []).append((repo, number))
+
+    if not misses_by_repo:
+        return out
+
+    query, variables, lookup = _build_pr_states_query(misses_by_repo)
+    data = (github_link.graphql(token, query, variables).get("data")) or {}
+    for r_alias, pr_lookup in lookup:
+        repo_node = data.get(r_alias)
+        if not isinstance(repo_node, dict):
+            continue
+        actual_repo = str(repo_node.get("nameWithOwner") or "")
+        for p_alias, requested_repo, number in pr_lookup:
+            node = repo_node.get(p_alias)
+            if not isinstance(node, dict):
+                continue
+            entry = _remember_pr_state(actual_repo or requested_repo, number, node)
+            out[f"{requested_repo.casefold()}#{number}"] = entry
+    return out

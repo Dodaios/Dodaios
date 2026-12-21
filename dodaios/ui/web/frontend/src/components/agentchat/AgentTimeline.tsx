@@ -31,6 +31,7 @@ import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { effortLabel } from "./AgentComposer";
 import { livePetState, TurnTrace, type Decide, type TraceLook } from "./WorkTrace";
 import { ActionLinkCards } from "./ActionLinkCards";
+import { ChatPullRequestContext, extractTurnPullRequests } from "./prInlineLinks";
 import { LeadReply, OWN_BUBBLE, REPLY_PROSE } from "./LeadReply";
 import { AnswerCodingAgents } from "./AnswerCodingAgents";
 import { TypingBubble } from "./TypingBubble";
@@ -646,6 +647,11 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     [messages],
   );
   const texts = useMemo(() => turnTexts(turn), [turn]);
+  const prContext = useMemo(() => {
+    const knownPrs = extractTurnPullRequests(turn);
+    const defaultRepo = knownPrs.size > 0 ? knownPrs.values().next().value ?? null : null;
+    return { defaultRepo, knownPrs };
+  }, [turn]);
   const renderLeadAnswer = useCallback(
     (text: string, id: string, live: boolean) => (
       <LeadReply text={text} live={live} messageId={id || turn.id} author={assistantName} />
@@ -663,7 +669,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     const face = traceFace
       ? <PetStageContext.Provider value={pet}>{traceFace}</PetStageContext.Provider>
       : traceCompanion ? <PetMark size={32} state={pet} /> : null;
-    return <div className={cn("lead-turn", skipOffscreen && DEFERRED_ROW_CLASS)} data-testid="agent-turn" data-look="lead" data-message-id={turn.id} data-status={turn.status}>
+    return <ChatPullRequestContext.Provider value={prContext}><div className={cn("lead-turn", skipOffscreen && DEFERRED_ROW_CLASS)} data-testid="agent-turn" data-look="lead" data-message-id={turn.id} data-status={turn.status}>
       <div className="lead-face-lane" aria-hidden>
         {latest && face ? <span className="lead-face" data-testid="lead-face" data-pet={pet}>{face}</span> : null}
       </div>
@@ -674,9 +680,9 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
         {turn.status !== "running" && <ActionLinkCards turn={turn} className="mt-2" />}
         <AnswerCodingAgents threads={turn.codingThreads} texts={texts} />
       </div>
-    </div>;
+    </div></ChatPullRequestContext.Provider>;
   }
-  return <div className={cn("flex min-w-0 flex-col gap-3", skipOffscreen && DEFERRED_ROW_CLASS)} data-testid="agent-turn" data-message-id={turn.id} data-status={turn.status}>
+  return <ChatPullRequestContext.Provider value={prContext}><div className={cn("flex min-w-0 flex-col gap-3", skipOffscreen && DEFERRED_ROW_CLASS)} data-testid="agent-turn" data-message-id={turn.id} data-status={turn.status}>
     {!bubbles && (
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">{assistantName}</span>
@@ -688,7 +694,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     <TurnTrace turn={turn} look={traceLook} companion={traceCompanion} face={traceFace} extras={extras} onDecide={onDecide} renderText={renderProse} />
     {turn.status !== "running" && <ActionLinkCards turn={turn} />}
     <AnswerCodingAgents threads={turn.codingThreads} texts={texts} />
-  </div>;
+  </div></ChatPullRequestContext.Provider>;
 });
 
 /** What a turn wrote, for the links its words already carry. */

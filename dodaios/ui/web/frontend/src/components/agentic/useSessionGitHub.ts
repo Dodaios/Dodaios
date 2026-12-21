@@ -3,6 +3,7 @@ import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { alignedDelay, askThreadStatus, type ThreadStatusAnswer } from "./threadStatusBatch";
+import { seedPullRequestStates, type PullRequestStateEntry } from "./pullRequestStates";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
 
 export interface SessionGitHubStatus {
@@ -129,6 +130,23 @@ function start(workspaceId: string): Entry {
   const publish = (board: Board) => {
     entry.board = board;
     rememberBoard(workspaceId, board);
+    const prEntries: PullRequestStateEntry[] = [];
+    for (const status of Object.values(board.panes)) {
+      if (!status) continue;
+      for (const row of [status, ...(status.others ?? [])]) {
+        if (!row.repo || row.number === null || row.state === "branch" || row.available === false) continue;
+        prEntries.push({
+          repo: row.repo,
+          number: row.number,
+          state: row.state,
+          title: row.title ?? "",
+          url: row.url || `https://github.com/${row.repo}/pull/${row.number}`,
+          additions: row.additions ?? 0,
+          deletions: row.deletions ?? 0,
+        });
+      }
+    }
+    if (prEntries.length > 0) seedPullRequestStates(prEntries);
     entry.listeners.forEach((listener) => listener());
   };
   const unavailable = (reason: string) => {

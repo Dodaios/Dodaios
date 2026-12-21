@@ -2,6 +2,7 @@ import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BookmarkPlus, CircleAlert, Clock3, Feather, NotebookPen, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { ActionLinkCards } from "./ActionLinkCards";
+import { ChatPullRequestContext, extractTurnPullRequests } from "./prInlineLinks";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CredentialCard } from "./CredentialCard";
 import { MessageHoverActions } from "./MessageHoverActions";
@@ -66,8 +67,13 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
   // error on record, failed: it says why, whatever runtime ran it.
   const failed = turn.status === "error" || (turn.status === "done" && !hasText && Boolean(turn.error));
   const work = onShowWork ? <WorkDisclosure turn={turn} open={workOpen} onOpen={onShowWork} /> : null;
+  const prContext = useMemo(() => {
+    const knownPrs = extractTurnPullRequests(turn);
+    const defaultRepo = knownPrs.size > 0 ? knownPrs.values().next().value ?? null : null;
+    return { defaultRepo, knownPrs };
+  }, [turn]);
   let noteIndex = 0;
-  return <div className="flex min-w-0 flex-col gap-1.5" data-testid="messenger-turn" data-status={turn.status}>
+  return <ChatPullRequestContext.Provider value={prContext}><div className="flex min-w-0 flex-col gap-1.5" data-testid="messenger-turn" data-status={turn.status}>
     {images.visible.map((block) => {
       if (block.kind === "text") {
         return block.text.trim() ? (
@@ -121,7 +127,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
     {turn.status === "cancelled" && <SystemLine>{t("thread_turn.stopped")}</SystemLine>}
     {turn.status === "done" && !failed && !hasText && !hasCard && !flourish && <SystemLine>{t("thread_turn.no_answer")}</SystemLine>}
     {!running ? work : null}
-  </div>;
+  </div></ChatPullRequestContext.Provider>;
 });
 
 /** The person said yes to this one call: nothing left to show but the step itself. */
