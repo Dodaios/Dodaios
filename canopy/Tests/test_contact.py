@@ -74,6 +74,16 @@ class FloorTests(unittest.TestCase):
         self.obj["glass"] = True
         self.assertEqual(list(triangles([block])), [])
 
+    def test_runtime_guide_and_cargo_leave_no_permanent_floor_shadows(self):
+        self.obj["instances"][0]["t"][2] = 21.0
+        blocks = [
+            ({**self.obj, "name": name}, self.v, self.faces)
+            for name in ("Guide_Boot", "Guide_Carton", "Guide_Case")
+        ]
+        self.assertEqual(list(triangles(blocks)), [])
+        rail = ({**self.obj, "name": "Guide rail"}, self.v, self.faces)
+        self.assertEqual(len(list(triangles([rail]))), 1)
+
     def test_new_index_stream_is_readable_without_any_sidecar(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "foyer.cny"

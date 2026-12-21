@@ -111,7 +111,9 @@ def tessellate(verts, faces, n):
 def triangles(groups):
     """Trace the static, opaque silhouettes that are large enough to shade the floor."""
     for g, verts, faces in groups:
-        if g["glass"]:
+        # Guide parts and cargo use node -1 as templates. Their positions
+        # are assigned at runtime, so their export poses never shade the floor.
+        if g["glass"] or g["name"].startswith("Guide_"):
             continue
         pos = np.asarray(verts["xyz"], dtype=np.float32)
         row = pos[faces]
