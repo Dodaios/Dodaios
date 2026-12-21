@@ -1118,6 +1118,11 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         frame = await receive(ctrl, "frame", lambda p: "excerpt" in p["agents"][0])
         row = frame["agents"][0]
         self.assertEqual(row["excerpt"]["artifact"], kind)
+        # A concurrent inbox scan legitimately returns 409 before a desk
+        # import can start. Align the handoff with the end of a real scan.
+        shelf = self.station.shelf
+        with patch.object(shelf, "collect", wraps=shelf.collect) as scan:
+            await eventually(lambda: scan.called and not self.station.asset_lock.locked())
         return ctrl, {
             "agent": row["id"],
             "receipt": row["receipt"],
