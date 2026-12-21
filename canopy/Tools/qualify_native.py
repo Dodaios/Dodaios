@@ -62,8 +62,10 @@ def compare_windows(frames: list[dict], reference: dict, version: str) -> None:
 
 
 def verify_renderer(log: str) -> None:
+    require("GPU Crashed" not in log and "DXGI_ERROR_DEVICE_HUNG" not in log, "GPU fault")
     require("workstation paint confirmed" in log, "Missing desktop monitor paint")
     require(f"Canopy surfaces ready: {len(MATERIALS)} on " in log, "Unverified surface shaders")
+    require("Marking Job Queue overflow" not in log, "Virtual shadow map marking overflow")
     for line in log.splitlines():
         if "LogMaterial:" in line and any(
             message in line.lower()
@@ -211,6 +213,20 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 f"Verified Unreal and decoded video: {width} x {height}, district {district}",
                 flush=True,
             )
+            if profile == "cinematic" and district == 1:
+                # The low tracking camera exposes the full course to the sun's
+                # shadow clipmaps. A still overhead shot misses this workload.
+                page.locator("#shot").click()
+                page.locator('#contents [data-view="ride"]').click()
+                page.wait_for_function(
+                    "start => document.querySelector('#screen').currentTime >= start + 8",
+                    arg=video.evaluate("v => v.currentTime"),
+                    timeout=65000,
+                )
+                require(
+                    stats.get("view") == "ride" and not stats.get("paused"),
+                    "The rain circuit camera did not follow the car",
+                )
     return frames
 
 

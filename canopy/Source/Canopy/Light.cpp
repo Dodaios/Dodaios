@@ -250,6 +250,7 @@ void Light::ValleyNight(const Library& Beyond, const Placement& DistrictParts)
 
 void Light::District(Library* Beyond, const Placement& DistrictParts, int32 Id)
 {
+    Scene.Quality.SetDistrict(Id);
     Lamp(Point(-30.70, -10.04, 2.50), 392.f, 247.f, FLinearColor(.96f, .71f, .42f));
     if (Id != 2)
     {

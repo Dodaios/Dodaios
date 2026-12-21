@@ -632,6 +632,11 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.station.frame_budget(), fps)
             self.assertIn(f"-ResX={width}", self.renderers[-1].command)
             self.assertIn(f"-CanopyGraphics={key}", self.renderers[-1].command)
+            self.assertEqual(
+                "-ForceDPCVars=r.TSR.AsyncCompute=1,r.RDG.TransientAllocator=0"
+                in self.renderers[-1].command,
+                self.target == "Windows",
+            )
             encoder = "HighQuality" if key == "cinematic" else "Default"
             self.assertIn(
                 f"-PixelStreamingEncoderQualityPreset={encoder}", self.renderers[-1].command

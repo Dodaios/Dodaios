@@ -231,7 +231,8 @@ The test opens the frozen station,
 installs the packaged game, exercises pause and resume, visits all four
 districts in 4K and changes resolution twice. It then selects Balanced, Eco
 and Cinematic in the running player. The final 4K pass repeats the district
-tour. The check verifies the profile, rate limit, full-size detail maps where
+tour and follows the race car to check virtual shadow processing at road level.
+The check verifies the profile, rate limit, full-size detail maps where
 applicable and the prepared architecture on Nanite-capable devices.
 It checks Unreal viewport
 dimensions, decoded video dimensions, moving video, visible content and
@@ -246,6 +247,12 @@ The automated tests use synthetic Mach-O and ELF inputs to exercise package
 creation, manifest checks and failures. The tests never execute those inputs.
 A real editor build, launch, display and streaming test on each target remains
 necessary for native release qualification.
+
+The Windows station uses pooled render targets and limits asynchronous TSR
+to passes independent of the current frame. During a resolution change a
+fresh D3D12 renderer must present its first frame without a transient heap
+fault. Check repeated cold starts as well as district changes. These settings
+apply only to the local game process.
 
 ```sh
 cd canopy

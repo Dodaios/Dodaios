@@ -15,6 +15,28 @@ Each release below records its own measurements. Historical media and local
 test reports under `Out/` are workstation artifacts, excluded from Git.
 They are available only on machines that retained those specific runs.
 
+# Canopy 0.6.0 on Windows
+
+The Windows x64 build uses Unreal 5.9 and Blender 5.0.1. The geometry audit
+covered all 24 libraries and 18,633,216 placed rest-pose triangles. It found
+no integrity failures or overlap candidates. Redwood uses 4,999,113 of its
+5,000,000 triangle budget. The Blender check also traced the board surface
+and all 99 drainage joints at the ferry landing.
+
+The graphics check uses the [native qualification route](Build.md#qualify-the-rendered-game-on-each-target).
+Check the profile in the log after each restart. In Cinematic on the Windows
+test GPU, the pavilion loaded 34 Nanite meshes, the rail works 35, the estuary
+four and the canyon two. Each reported both distance fields and surface cards.
+After the district tour, follow the race car. The low camera exposed a shadow
+marking overflow that was absent in the overhead view.
+
+Two earlier Windows runs reported a first-frame D3D12 page fault in a transient
+heap. Restricting only aliasing between the compute and graphics queues still
+failed on a fourth start. The pooled rendering path passed ten consecutive
+Ultra launches alternating between 2560 × 1440 and 3840 × 2160 on the test
+machine. The player reached the visible scene in 17.2–18.2 seconds with a
+local synthetic roster. Those measurements apply to that machine and workload.
+
 # Canopy 0.5.4 on Windows
 
 Open [Canopy](http://localhost:7820/) or watch the [4K production run](../Out/Showcase-054/Canopy-Production-4K.mp4). The recording uses 24 isolated test histories, a disposable source workspace and six real Blender outputs. It includes no personal conversation, computer screen capture or recorded microphone audio. The player score was rendered from the recorded scene cues.

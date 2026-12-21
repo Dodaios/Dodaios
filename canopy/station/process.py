@@ -135,11 +135,15 @@ class Game:
             + "/engine/"
             + self.link.nonce,
             "-PixelStreamingEncoderCodec=H264",
-            # Keep D3D12 for rendering. On NVENC hardware use the CUDA
-            # interop path to avoid increasing private commit during idle
-            # and active video alike. Other encoder families ignore it.
+            # On D3D12 the first frame after a restart can fault in the
+            # transient heap while the base pass and TSR overlap. Use pooled
+            # targets and only run independent TSR work asynchronously.
             *(
-                ["-AVCodecs.NvEnc.D3D12UsesCUDA=true"]
+                [
+                    "-ForceDPCVars=r.TSR.AsyncCompute=1,r.RDG.TransientAllocator=0",
+                    # Keep NVENC on CUDA interop to bound private commit.
+                    "-AVCodecs.NvEnc.D3D12UsesCUDA=true",
+                ]
                 if self.installer.platform == "Windows"
                 else []
             ),

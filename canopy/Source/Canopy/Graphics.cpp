@@ -38,10 +38,6 @@ Graphics::Graphics()
     VirtualShadows = Nanite && UseVirtualShadowMaps(GMaxRHIShaderPlatform);
     if (VirtualShadows)
     {
-        // The studio spans many clip levels even from the first camera.
-        // Cover the walkable district without marking every near level for
-        // each tree and each section of the shell on the same frame.
-        Configure(TEXT("r.Shadow.Virtual.Clipmap.FirstLevel"), 11);
         Configure(TEXT("r.Shadow.Virtual.Clipmap.LastLevel"), 16);
         Configure(TEXT("r.Shadow.Virtual.NonNanite.IncludeInCoarsePages"), 0);
     }
@@ -54,5 +50,13 @@ Graphics::Graphics()
     }
     UE_LOG(LogTemp, Display, TEXT("Canopy graphics %s: Nanite=%d virtual shadows=%d Lumen=%d"), *Name, Nanite,
            VirtualShadows, Lumen);
+}
+
+void Graphics::SetDistrict(int32 Id) const
+{
+    // At track height the course and its perimeter fill several clip levels
+    // at once. Omit the tightest one there to keep the marking queue bounded.
+    if (VirtualShadows)
+        Configure(TEXT("r.Shadow.Virtual.Clipmap.FirstLevel"), Id == 1 ? 12 : 11);
 }
 } // namespace Canopy

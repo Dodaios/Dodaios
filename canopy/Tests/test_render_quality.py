@@ -41,6 +41,12 @@ class RenderQualityTests(unittest.TestCase):
         verify_renderer(logs)
         with self.assertRaisesRegex(ValueError, "fallback"):
             verify_renderer(logs + "\nLogMaterial: Warning: Default Material will be used in game.")
+        with self.assertRaisesRegex(ValueError, "marking overflow"):
+            verify_renderer(
+                logs + "\nLogRenderer: Warning: [VSM] Non-Nanite Marking Job Queue overflow."
+            )
+        with self.assertRaisesRegex(ValueError, "GPU fault"):
+            verify_renderer(logs + "\nDevice 0 Removed: DXGI_ERROR_DEVICE_HUNG")
 
     def test_each_preset_has_its_expected_surface_inputs(self):
         base = (
