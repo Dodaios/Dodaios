@@ -489,11 +489,14 @@ class SendMixin(_HostBase):
                     return delivered
             if self.is_running(session_id):
                 raise _s.SessionBusy(session_id)
+            precomposed = st.display_text is not None
             self._send_base_prompt(st)
             await self._send_expand_requests(st)
             await self._send_attach_pictures(st)
             await self._send_screen_reference(st)
             await self._send_resolve_tools(st)
+            if not precomposed:
+                await self._send_engineering_notes(st)
 
             # Roster state can change while a control message or an internal
             # delivery is being recorded. Rebind after those awaits, then reserve
@@ -727,6 +730,32 @@ class SendMixin(_HostBase):
             # Discovery yields; another send may have acquired this session.
             if self.is_running(st.session_id):
                 raise _s.SessionBusy(st.session_id)
+
+    async def _send_engineering_notes(self, st: _SendState) -> None:
+        """Translate only a person's coding turn, before recording the runner payload."""
+        if st.session.surface != "agent" or not st.direct_user:
+            return
+        if any((st.author, st.incoming, st.control_owned, st.routine_run, st.native_goal,
+                st.background_result, st.text.startswith("/"))):
+            return
+        from dodaios.briefs import Recipient, settings
+
+        if settings.current().check == "off":
+            return
+        from dodaios.briefs import engineering, profiles
+
+        seat = st.session
+        target = Recipient(
+            cli=st.selected_runner or _s.session_runner(seat), model=seat.model,
+            effort=seat.effort, folder="" if seat.computer_id else seat.cwd,
+        )
+        notes = await engineering.translate(st.text, target)
+        if notes:
+            st.display_text = st.text
+            if profiles.profile_for(target.cli, target.model).task_last:
+                st.prompt = notes + "\n\n" + st.prompt
+            else:
+                st.prompt += "\n\n" + notes
 
     async def _send_rebind_society(self, st: _SendState) -> None:
         """Bind a Society chat to the live roster again before its seat is taken."""

@@ -596,6 +596,23 @@ def _clean_speech(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _pane_context(session, name: str):  # noqa: ANN001, ANN202
+    """A remote pane has no local files. A pane worktree can differ from its workspace."""
+    from types import SimpleNamespace
+
+    for term in getattr(session, "terminals", ()):
+        if getattr(term, "name", "") != name:
+            continue
+        folder = getattr(session, "folder", "")
+        if getattr(term, "computer_id", ""):
+            folder = ""
+        elif callable(getattr(term, "cwd", None)):
+            folder = term.cwd(folder)
+        if not folder or folder != session.folder:
+            return SimpleNamespace(folder=folder, profile=None)
+    return session
+
+
 def _existing(root: str, candidates: list[str]) -> list[str]:
     """Candidate paths that really exist under ``root``, in the given order.
 
@@ -603,25 +620,22 @@ def _existing(root: str, candidates: list[str]) -> list[str]:
     spends a turn recovering. The index can also be stale (a file was renamed
     after the walk), so existence is re-checked here rather than assumed.
     """
-    base = Path(root)
+    from dodaios.briefs.repo_reader import project_root, safe_path
+
+    base = project_root(root)
+    if base is None:
+        return []
     out: list[str] = []
     for rel in candidates:
-        # Reject anything trying to leave the workspace — a composed path is
-        # model output on the happy path, and it only ever legitimately points
-        # inside the folder the user opened.
-        if rel.startswith(("/", "\\")) or ".." in rel.split("/") or ":" in rel[:3]:
-            continue
-        try:
-            if (base / rel).is_file():
-                out.append(rel)
-        except OSError:
-            continue
+        path = safe_path(base, rel)
+        if path is not None and path.is_file():
+            out.append(rel)
     return out
 
 
 def _file_candidates(session, instruction: str, limit: int) -> list[str]:  # noqa: ANN001
     """Repo-relative files the instruction plausibly points at."""
-    index = cached_index(session.folder)
+    index = cached_index(session.folder) if session.folder else None
     if index is None:
         # Still building (or never primed): ship without references rather than
         # make the user wait for a directory walk.
@@ -645,7 +659,10 @@ def _gather_files(
     pool = _file_candidates(session, instruction, max(limit, plan_for(kind).pool))
     if not pool:
         return [], {}
-    looked = peek(session.folder, instruction, pool, kind)
+    from dodaios.briefs.repo_facts import DiskFiles
+
+    disk = DiskFiles(Path(session.folder))
+    looked = peek(session.folder, instruction, pool, kind, read_text=disk.source)
     return (looked.ranked or pool)[:limit], looked.excerpts
 
 
@@ -757,12 +774,17 @@ async def _read_context(
     rendering the map is in-memory. File excerpts come from ``_gather_files``,
     which already ran before the writer's budget was fixed.
     """
+    from dodaios.briefs.repo_reader import project_root
+
     from .file_index import cached_index
 
-    index = cached_index(getattr(session, "folder", "") or "")
+    folder = getattr(session, "folder", "")
+    if not await asyncio.to_thread(project_root, folder):
+        return "", {}
+    index = cached_index(folder)
     if index is None:
         return "", {}
-    return index.render_map(instruction), {}
+    return await asyncio.to_thread(index.render_map, instruction), {}
 
 
 async def _compose_once(
@@ -808,24 +830,35 @@ async def _compose_once(
         ),
     )
 
+    from dodaios.briefs import engineering, settings
+    from dodaios.briefs.repo_reader import safe_text
+
+    detailed = settings.current().check != "off" and bool(engineering.depth(base_instruction))
+    evidence = ""
+    if detailed:
+        evidence = await asyncio.to_thread(engineering.evidence, session.folder, base_instruction)
     return await _llm_compose(
         brain=brain,
-        system_prompt=blueprint.system_prompt(kind),
-        user_block=blueprint.user_block(
+        system_prompt=blueprint.system_prompt(kind, detailed=detailed),
+        user_block=safe_text(blueprint.user_block(
+            evidence=evidence,
             utterance=said,
             instruction=base_instruction,
             terminal_name=terminal_name,
             agent_display=agent_display,
-            profile_lines=session.profile.summary_lines(),
+            profile_lines=[
+                line for line in session.profile.summary_lines()
+                if not line.startswith(("Folder:", "Top-level folders:", "Git repository on"))
+            ] if session.profile and not evidence else [],
             candidates=candidates,
             skeletons=outlines,
             house_rules="",
             attachments=attachments,
             conversation=conversation,
             tree=tree,
-            wishes=_brief_wishes(),
-            field_of_work=_field_of_work(said),
-        ),
+            wishes=await asyncio.to_thread(_brief_wishes),
+            field_of_work=await asyncio.to_thread(_field_of_work, said),
+        )),
         on_first_delta=lambda: notify(
             STAGE_DRAFTING,
             _variant(_DRAFTING_PHRASES, base_instruction or said).format(name=terminal_name),
@@ -955,8 +988,12 @@ async def compose(
     from . import prompt_blueprint as blueprint
     from .task_kind import classify
 
+    session = _pane_context(session, terminal_name)
     said = (utterance or "").strip()
-    base_instruction = _clean_speech(instruction or said) or (instruction or said).strip()
+    original = (instruction or said).strip()
+    base_instruction = (
+        original if "\n" in original or "`" in original else _clean_speech(original) or original
+    )
     attached = list(attachments or [])
     spoken_before = tuple(conversation or ())
     if not said:
@@ -975,24 +1012,40 @@ async def compose(
         composed_by: str, note: str = "", candidates: list[str] | None = None
     ) -> ComposedPrompt:
         chosen = (candidates or [])[:max_files]
+        from dodaios.briefs import engineering, settings
+
+        body = blueprint.render_fallback(base_instruction, chosen, attached)
+        if settings.current().check != "off":
+            advice = engineering.format_notes(engineering.local_pairs(base_instruction))
+            if advice and len(body) + len(advice) + 2 <= MAX_PROMPT_CHARS:
+                body += "\n\n" + advice
         return ComposedPrompt(
             text=sanitize_prompt(
                 _through_brief_check(
-                    blueprint.render_fallback(base_instruction, chosen, attached),
+                    body,
                     utterance, session, terminal_name, agent_display,
                 ),
-                keep_newlines=True,
-            )[:MAX_PROMPT_CHARS],
+                keep_newlines=True, strict=True,
+            ),
             files=chosen,
             composed_by=composed_by,
             note=note,
         )
 
-    if not use_llm:
+    from dodaios.briefs import engineering, settings
+
+    if settings.current().check != "off" and not instruction and not attached and (
+        engineering.simple_edit(original) or not engineering.depth(original)
+    ):
+        base_instruction = original
+    if not use_llm or len(original) > 1500 or engineering.private_request(said) or (
+        settings.current().check != "off" and engineering.simple_edit(original)
+        and not attached and not spoken_before
+    ):
         found, _excerpts = await asyncio.to_thread(
             _gather_files, session, subject, kind, max_files * 2
         )
-        return _deterministic("raw", candidates=found)
+        return await asyncio.to_thread(_deterministic, "raw", candidates=found)
 
     started = time.monotonic()
     notify(STAGE_START, _start_message(kind, subject, terminal_name))
@@ -1060,9 +1113,9 @@ async def _compose_after_start(
             _discard(writer_task)
         raise
 
-    def degrade(note: str) -> ComposedPrompt:
+    async def degrade(note: str) -> ComposedPrompt:
         notify(STAGE_FALLBACK, f"{terminal_name} gets the plain brief instead: {note}.")
-        return deterministic("fallback", note, candidates=candidates)
+        return await asyncio.to_thread(deterministic, "fallback", note, candidates=candidates)
 
     # The tree is in-memory (the walk already ran when the folder opened).
     context_task = asyncio.create_task(_read_context(session, subject))
@@ -1083,7 +1136,7 @@ async def _compose_after_start(
         # and quietly worse. Surviving a chosen writer is a different question,
         # answered by the loop below.
         _discard(context_task)
-        return degrade("no quality-tier provider reachable")
+        return await degrade("no quality-tier provider reachable")
 
     # A writer that accepts the job and then dies inside it — a depleted key
     # answering 429, a CLI printing its own flag error to stdout, a provider
@@ -1159,7 +1212,7 @@ async def _compose_after_start(
 
     if not _spawn_attempt(writer, writer_source):
         _discard(context_task)
-        return degrade(f"composer timed out after {budget_s:g}s")
+        return await degrade(f"composer timed out after {budget_s:g}s")
 
     try:
         while attempts and not composed:
@@ -1274,13 +1327,18 @@ async def _compose_after_start(
     _cancel_attempts()
     if not composed:
         _discard(context_task)
-        return degrade(reason or f"composer timed out after {budget_s:g}s")
+        return await degrade(reason or f"composer timed out after {budget_s:g}s")
 
     # Keep only the references that survive an existence check — the model may
     # echo a candidate that was renamed, or invent one outright. A dead @path
     # costs the agent a turn; the bare path costs it nothing.
+    from dodaios.briefs import engineering
+    from dodaios.briefs.repo_reader import safe_text
+
+    if safe_text(composed) != composed or engineering.escalates(composed, said):
+        return await degrade("writer introduced sensitive material or an external action")
     written = _extract_referenced(composed)
-    referenced = _existing(session.folder, written)
+    referenced = await asyncio.to_thread(_existing, getattr(session, "folder", ""), written)
     for bad in (r for r in written if r not in referenced):
         composed = composed.replace(f"@{bad}", bad)
 
@@ -1292,9 +1350,11 @@ async def _compose_after_start(
     composed = await asyncio.to_thread(
         _through_brief_check, composed, said, session, terminal_name, agent_display
     )
-    final = sanitize_prompt(composed, keep_newlines=True)[:MAX_PROMPT_CHARS]
+    if len(composed) > MAX_PROMPT_CHARS:
+        return await degrade("writer exceeded the pane limit")
+    final = sanitize_prompt(composed, keep_newlines=True, strict=True)
     if not final:
-        return degrade("composer returned nothing usable")
+        return await degrade("composer returned nothing usable")
 
     notify(
         STAGE_READY,

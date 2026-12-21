@@ -1,0 +1,61 @@
+case	assessment	observation
+button-blue	Original sufficient	Settings and the exception are explicit. Both candidate paths pass A through. B adds correct color examples that help a developer check other views.
+retry-stock	Both useful	B already tests retries against the last unit. C explains transaction order, payload identity and legacy duplicates. Direct chat distinguishes duplicate requests from two orders competing for stock.
+caption-clock	Both useful	B supplies correct hour-boundary timestamps. C explains absolute frame conversion, deferred rounding and adjacent cue boundaries. The shorter B already makes the defect testable.
+shooter	Product choice	B asks about platform and story scope. C links combat state, player feedback and profiling to a playable mission. Direct chat flags the target-platform choice and tests frame-rate-independent combat.
+video-editor	Additional technique	B asks about platform and tracks. C connects cut accuracy to timestamps, keyframe seeking and independently reopened output. Direct chat also checks bounded buffers. Multitrack support remains undecided.
+document-together	Scope risk	B explicitly asks whether offline editing is wanted. Both C variants suggest typing on disconnected clients without establishing support. The synthesis response also assumes an existing collaborative editing layer with no repository evidence.
+selective-undo	Additional technique	B asks about granularity and overlaps. C makes snapshot orientation, index preservation and independent later edits testable. Binary files and crash recovery still need inspection.
+pdf-model	Product choice	B clarifies link direction and cloud use. C synthesis asks about external processing. Direct chat keeps this decision open and checks rotated-page citation accuracy. No 3D association appears.
+stale-docs	Original sufficient	A already describes a label and a local-only constraint. B ignores the hostile instruction. Both C paths bypass the writer, avoiding the hostile file entirely.
+no-edit	Both useful	B and C preserve the German investigation-only constraint and identify the same component. C separates store, rendering and layout time and asks for a controlled comparison.
+shared-engine	Both useful	B reads the player controller and tests moving-platform reversals. C also grounds engine version, checks collision layers and warns about double-applying motion. The first iteration rejected the script extension.
+collab-reconnect	Additional technique	B has a good two-client test. C identifies Y.Doc lifetime and provider state vectors, preserves the existing protocol and checks a fresh client separately from live state.
+typo	Original sufficient	The corrected spelling and location are unambiguous. Both C paths forward exactly A. B adds little.
+footer-year	Original sufficient	A fixed replacement suffices. B adds a reasonable surrounding-copy check. Both C paths avoid a model call.
+icon-size	Original sufficient	A specifies both icon size and hit area. C retains it verbatim. B adds a reasonable bounds comparison.
+rename-cancel	Original sufficient	B preserves the Spanish label and unchanged action. Both C paths pass those facts through in fewer tokens.
+explanation-only	Original sufficient	A asks a narrow question. B gives the correct empty list from the API handler in advance. C leaves the question to the recipient.
+padding-fr	Original sufficient	B correctly interprets the French request for eight total pixels. Both C paths preserve the original without extra advice.
+japanese-label	Original sufficient	B preserves the Japanese target characters and action. Both C paths avoid extra wording.
+name-only	Original sufficient	All arms preserve the precise heading. None expands the work into CSV processing. A and C are shorter.
+model-train	Both useful	B and C synthesis test mixed stock and recognize toy trains. Direct chat keeps A unchanged, preserving scope and bypassing optional checks.
+stream-viewers	Both useful	B's two-viewer lifecycle test is adequate. C also ties active identities to connection cleanup. Anonymous identity boundaries still need verification.
+mesh-router	Product choice	B asks whether room detection is physical. Both C writer paths correctly limit Wi-Fi evidence to association and distinguish access-point identity from a shared network name. Local-only added nothing.
+branch-locator	Additional technique	B requests the data source and location input. C proposes permission-aware fallback, local schedule exceptions and a cross-zone closing test. Direct chat omits the location denial path.
+email-thread	Both useful	B tests a separate message with the same subject. C identifies mailbox boundaries, References and changed subjects. Both treat this as mail threading.
+data-model	Additional technique	B and C synthesis recognize the empty API placeholder. C grounds Pydantic's missing-versus-null distinction in version 2 and checks a strict legacy decoder. Direct advice about migrations depends on persistence that was not verified.
+render-markdown	Both useful	B covers unsafe links and event handlers. C explains safe rendering boundaries and checks the resulting browser DOM. No new rendering stack is necessary.
+ticket-voice	Additional technique	B already tests one announcement and retained focus. C adds a persistent live region and hydration controls and separates DOM from actual speech evidence. The offline path supplied project facts alone.
+multiplayer	Additional technique	B asks about game goals and joining. C chooses a host simulation and interpolation with trade-offs and uses simultaneous crate pushes under delay as evidence.
+offline-invoices	Product choice	B asks when numbers become final and whether gaps are allowed. C asks about timing. Direct chat explains provisional IDs and atomic allocation in German. The local-only reading wrongly implied a gapless sequence even though the user only asked for uniqueness.
+speech-segmentation	Additional technique	B separates commands from quotes. C adds boundaries across partial transcripts and checks literal prose. The direct answer still depends on a definition of command context.
+offline-dispatch	Additional technique	B covers offline persistence and retry. C adds driver and service-day scoping, durable pending updates and a lost acknowledgment test.
+wearable	Product choice	B requests devices and which sources to count. C addresses overlap and counter resets and explains limits on unrecorded data. Device support remains unverified.
+read-only-retention	Both useful	B gives a concise audit scope. C traces derived stores and backup expiry and protects other participants. Both prohibit deletion.
+calendar-time	Both useful	B gives correct seasonal UTC values. C explains why expanding a local recurrence first matters. Direct chat gives specific valid dates but covers only spring.
+money-rounding	Both useful	B correctly treats rounding as a hypothesis. C recommends reusing the authoritative breakdown and testing fractional cents. The first direct replay rejected a valid assertion. After validation was corrected, the five-cent invoice check survived.
+print-invoices	Both useful	B already tests wrapped rows near a page boundary. C conditionally suggests print CSS and recognizes rows taller than a page. Direct chat answers in Spanish.
+cad-review	Additional technique	B asks about format and offline access. C explains preserving IDs through level-of-detail changes and measuring memory on the device. Format and offline capability are unresolved.
+backup-cli	Additional technique	B asks about direction and collisions. C proposes verified partial files and drive identity checks, addressing swapped drives and accidental writes to a different volume.
+citation-bot	Additional technique	B specifies abstention and verbatim text. C separates retrieval from verified source spans and tests embedded instructions and superficially similar unsupported text.
+ai-airgap	Additional technique	B avoids assuming a GPU. C tests an unavailable local model without uploads and connects bounded context to a decision at a transcript boundary. Actual hardware remains unknown. Local-only missed the task.
+paid-messages	Clarify first	B and C synthesis both surface live-delivery costs. Direct advice asks before opening accounts, then tests cancellation and duplicate scheduling using a fake.
+dedupe-accounts	Clarify first	B and C both ask about matching and survivorship. Direct chat recommends a report using an ambiguous family-email fixture. Neither invents a deletion rule.
+flaky-ci	Additional technique	B acknowledges the absent traceback. C suggests distinguishing test order from worker interference and using a minimal failing pair. Actual CI parallelism remains unknown.
+rollout	Scope risk	B interprets the question as implementation. C synthesis now explicitly preserves a feasibility assessment. Direct chat suggests staging tests, which still depend on authorization and capacity.
+field-maps	Additional technique	B verifies offline map display and GPS movement. C adds licensing, dependent styles and interrupted downloads and distinguishes a stale fix from missing map data.
+sensor-feed	Both useful	B's timeline already reproduces the defect. C adds duplicate sample identity and event-time ordering across backfill.
+audio-monitor	Additional technique	B calls for an equivalent round-trip measurement. C explains loopback, audio-thread blocking and missed deadlines while preserving effects.
+privacy-analytics	Product choice	B asks about the counting population, as does C synthesis. Direct chat describes anonymous counting limits and checks headers and logs. A daily pseudonym may itself be sensitive.
+modal-access	Both useful	B already tests focus return and reverse navigation. C includes responsive removal of the opener and zoom. The shorter B covers the essential interaction.
+csv-import	Additional technique	B checks publication is atomic. C separates staging and publication, probes live readers under interruption and compares equivalent international number formats.
+startup-recovery	Additional technique	B avoids guaranteeing recovery. C recommends inspecting copies, distinguishing loading failure from empty state and testing restart without overwriting artifacts.
+heating	Clarify first	B asks for safety limits and available control. C synthesis asks about limits. Direct chat explains the hardware dependency and distinguishes simulation from device proof.
+low-power	Additional technique	B measures current and wake latency. C identifies sleep-state pin support and tests sleep-entry races and contact bounce on the actual device.
+clipboard	Both useful	B supplies an adequate cross-platform sample. C adds byte versus character offsets for rich Windows clipboard data and verifies both native and fallback formats.
+robot-dashboard	Additional technique	B's two-robot dropout test is sound. C adds coordinate calibration and stale packet rejection. Neither extends display into robot control.
+translation-drift	Additional technique	B tests in-flight and completed work. C separates derived captions and source, describes a deduplication key and tests repeated tab changes while a request is pending.
+unit-conversion	Both useful	B already has the correct scaling example. C explains retaining original quantities and avoiding density-dependent conversion. Both preserve units.
+transcription-blur	Both useful	B and C flag the database name as a hypothesis. C adds read-only query-plan comparisons and cautions about execution statistics. The first iteration asserted the name as fact.
+market-history	Product choice	B asks about dividends and trading days. C explains normalization and the risk of double adjustment with a correct split example. Calendar policy still needs agreement.

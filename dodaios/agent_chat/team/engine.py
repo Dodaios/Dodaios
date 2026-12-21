@@ -221,6 +221,13 @@ class TeamThreads(PlannedWork):
         folder = Path(cwd or "")
         if not cwd or not await asyncio.to_thread(folder.is_dir):
             raise TeamError("The project folder does not exist.")
+        from dodaios.briefs import Recipient, engineering
+
+        # One local read for the whole team. The task is still the person's
+        # text for language detection, the thread, and the approval record.
+        advice = await engineering.translate(task, Recipient(folder=str(folder)), local_only=True)
+        if self._closing:
+            raise TeamError("Team threads are shutting down.")
         title = (title or "").strip() or _title_from(task)
         names = _unique_names(seats)
         members: list[dict[str, Any]] = []
@@ -257,6 +264,8 @@ class TeamThreads(PlannedWork):
                 "plan_round": 1,
                 "plan_base": 1,
             }
+        if advice:
+            work["engineering"] = advice
         try:
             team_id = self._store.create(
                 title=title,
@@ -1070,7 +1079,13 @@ class TeamThreads(PlannedWork):
                 for e in user_notes
                 if e["seq"] > int(seen.get(mid, 0))
             ]
-            text = prompt(member, notes)
+            # Each member gets the same context at first participation, even
+            # after resume. Later corrections always come after that advice.
+            advice = fresh["work"].get("engineering") if mid not in said_before else ""
+            if advice:
+                text = prompt(member, []) + "\n\n" + advice + prompts.notes_text(notes)
+            else:
+                text = prompt(member, notes)
             started = int(time.time() * 1000)
             self._working.setdefault(team_id, {})[mid] = started
             try:
