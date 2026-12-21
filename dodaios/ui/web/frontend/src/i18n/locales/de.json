@@ -458,6 +458,7 @@
     "updated": "aktualisiert {ago}",
     "ghost": "gelöschtes Konto",
     "bot": "Bot",
+    "file": "{count} Datei",
     "files": "{count} Dateien",
     "receives_from": "übernimmt Änderungen von",
     "behind": "Dieser Branch liegt hinter {base}. Aktualisiere ihn.",
