@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { SidebarHead } from "@/components/layout/SidebarHead";
@@ -11,6 +11,7 @@ import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useQuickSwitcher } from "@/store/quickSwitcher";
 import { useQuickSwitchSettings } from "@/store/quickSwitchSettings";
 import { useThreadSearchStore } from "@/store/threadSearch";
+import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
 
 vi.mock("@/hooks/useVoiceMode", () => ({
   useVoiceMode: () => ({ activeProvider: null, activeProviderLabel: null, activeModel: null, sessionActive: false, activeSessionProvider: "", activeSessionModel: "" }),
@@ -28,6 +29,7 @@ beforeEach(() => {
   useIdeProjectsStore.setState({ projects: [project("p1"), project("p2", { pinned: true })], action: null });
   useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: "", sessionId: null } });
   useThreadSearchStore.setState({ open: false });
+  useThreadChatStore.setState({ sessions: [] });
   useQuickSwitchSettings.setState({ enabled: true });
   useQuickSwitcher.setState({ open: false });
 });
@@ -99,6 +101,15 @@ it("asks which project a new chat starts in, never taking the one in view", () =
   expect(useIdeThreadsStore.getState().layout).toBe("threads");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
   expect(screen.queryByRole("dialog", { name: "Start in which project?" })).toBeNull();
+});
+
+it("puts the project last worked in first, by its newest thread", () => {
+  useIdeProjectsStore.setState({ projects: [project("main", { last_opened_at: 1 }), project("marketing", { last_opened_at: 2 })] });
+  useThreadChatStore.setState({ sessions: [{ session_id: "t1", cwd: "/work/main", updated_ms: 5_000, last_message_ms: 5_000 }] as never });
+  render(<SidebarHead />);
+  fireEvent.click(screen.getByTestId("sidebar-new-chat"));
+  const picker = screen.getByRole("dialog", { name: "Start in which project?" });
+  expect(within(picker).getAllByRole("menuitem").map((row) => row.textContent)).toEqual(["main", "marketing", "Connect folder"]);
 });
 
 it("takes the top project on Enter, after a filter", () => {

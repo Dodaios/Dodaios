@@ -224,8 +224,11 @@ async def test_a_new_agent_without_a_named_place_is_asked_back(rig: Rig, mode: s
         {"action": "create", "cli": "Codex", "prompt": "Fix the failing tests", "mode": mode}
     )
 
-    assert result["status"] == "needs_clarification" and result["kind"] == "project", result
-    assert {c["project"] for c in result["candidates"]} == {"Personal Jarvis", "Website"}
+    # A thread asks for a project; panes need an open workspace, so the grid asks for one.
+    assert result["status"] == "needs_clarification", result
+    assert result["kind"] == {"chat": "project", "grid": "workspace"}[mode], result
+    projects = {c["project"] for c in result["candidates"]}
+    assert projects == ({"Personal Jarvis", "Website"} if mode == "chat" else {"Personal Jarvis"})
     assert rig.threads() == [] and len(rig.workspace.terminals) == panes
 
 

@@ -135,6 +135,18 @@ def argv(term: Terminal, workspace_folder: str) -> tuple[str, ...]:
             raise SessionError(str(exc)) from exc
 
 
+def place_refs(args: dict[str, Any]) -> dict[str, str]:
+    """The project and workspace new panes join, as named; empty when the request names none.
+
+    A named folder stands for its project, found by path.
+    """
+    project = args.get("project_id") or args.get("project") or args.get("folder") or ""
+    workspace = args.get("workspace_id") or args.get("workspace") or ""
+    if not (str(project).strip() or str(workspace).strip()):
+        return {}
+    return {"project": str(project), "workspace": str(workspace)}
+
+
 def receipt(term: Terminal, terminal_id: str, request_id: str) -> dict[str, str]:
     return {
         "terminal_id": terminal_id,
