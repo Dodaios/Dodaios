@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [7.3.0] — 2026-12-21
+
 ### Added
 
 - Open a GitHub pull request link in its own Pull request tab of the IDE side panel and take it up to the merge there: checks, reviews and line comments, conflicts, ready for review, auto-merge and the merge queue. The tab opens fast, and a server that is older than the app asks for a restart instead of failing (#2658, #2664)
