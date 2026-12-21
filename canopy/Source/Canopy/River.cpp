@@ -10,10 +10,23 @@ namespace Canopy
 {
 using Estuary::Wake;
 
-River::River(Fabric& Scene, Library& District) : Material(Scene.Finish(TEXT("River")))
+River::River(Fabric& Scene, Library& District, const Placement& Parts) : Material(Scene.Finish(TEXT("River")))
 {
     Channel.Read(&District, TEXT("Inlet_"), true);
     Surface.Survey = District.Soundings.Get();
+    for (int I = 0; I < District.Nodes.Num(); ++I)
+    {
+        const auto& Bone = District.Nodes[I];
+        if (Bone.Name == TEXT("HelmWheel"))
+        {
+            Wheel = Parts.Pivots[I];
+            WheelRest = Bone.Rest;
+        }
+        else if (Bone.Name == TEXT("HelmThrottle"))
+            Lever = Parts.Pivots[I];
+        else if (Bone.Name == TEXT("GroveFerry"))
+            Instruments = MountInstruments(Scene, Parts.Pivots[I]);
+    }
     double Nearest = TNumericLimits<double>::Max();
     for (int I = 0; I < Channel.Knots.Num(); ++I)
     {
@@ -72,9 +85,9 @@ void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
         {
             const double Time = ++Tick * Wake::Dt;
             const bool Driving = Camera.Scene == TEXT("ferry") && Camera.Piloting;
-            const bool Fresh = FPlatformTime::Seconds() - Camera.InputTime < .24;
+            const bool Fresh = Driving && Camera.Powered && FPlatformTime::Seconds() - Camera.InputTime < .35;
             Pilot.Step(Time, Wake::Dt, Channel.Length * .01, Berth, Driving, Fresh ? Camera.Rudder : 0.,
-                       Fresh ? Camera.Throttle : 0.);
+                       Fresh ? Camera.Throttle : 0., Fresh && Camera.Lever);
             const auto Hull = Position(Pose);
             Surface.Step(Hull, Time);
             if (Beads)
@@ -90,8 +103,16 @@ void River::Advance(double Seconds, USceneComponent* Boat, Film& Camera)
                      FQuat(V::ForwardVector, Surface.Pitch.Value));
     Boat->SetRelativeTransform(Pose);
     Material->SetScalarParameterValue(TEXT("Seconds"), Seconds);
+    BoatPose = Pose;
+    if (Wheel)
+        Wheel->SetRelativeRotation(WheelRest.GetRotation() * FQuat(V::RightVector, -Pilot.Wheel * 1.98));
+    if (Lever)
+        Lever->SetRelativeRotation(FQuat(V::ForwardVector, -Pilot.Handle * .51));
     if (Camera.Scene == TEXT("ferry"))
+    {
         Camera.Ferry(Pose);
+        Paint(Camera, Seconds);
+    }
 }
 
 void River::Emit(const Estuary::Hull& Hull, const T& Pose, double Time)

@@ -22,7 +22,9 @@ public:
     void Steer(const J& Event);
     void Attach(V Position, V Forward);
     void Ferry(const T& Pose);
-    bool Piloting = false;
+    bool Piloting = false, Powered = true, Lever = false, ChartDetail = false;
+    int FerryLights = -1;
+    bool Screen(V Place, FVector2D& UV) const;
     double Rudder = 0., Throttle = 0., InputTime = 0.;
     int FerryView = 0;
     void Move(float Seconds);
@@ -65,6 +67,5 @@ private:
     void RouteFlight();
     Shot SampleFlight(double U) const;
     void Fly(double Delta);
-    bool Screen(V Place, FVector2D& UV) const;
 };
 } // namespace Canopy

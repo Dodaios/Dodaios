@@ -198,7 +198,10 @@ bool Film::Take(FString Name, int Id, bool Cut)
                 Name == TEXT("neighbors");
     Clearance = 1.;
     Track = V::ZeroVector;
-    Piloting = false;
+    Piloting = Lever = ChartDetail = false;
+    Powered = true;
+    Rudder = Throttle = InputTime = 0.;
+    FerryLights = -1;
     FerryView = 0;
     Scene = Name;
     Seat = Id;
@@ -221,10 +224,27 @@ void Film::Steer(const J& Event)
     const FString Op = Word(Event, TEXT("type"));
     if (Op == TEXT("helm") && Scene == TEXT("ferry"))
     {
-        Piloting = true;
-        Rudder = DX;
-        Throttle = DY;
-        InputTime = FPlatformTime::Seconds();
+        const FString Action = Word(Event, TEXT("action"));
+        if (Action == TEXT("lights"))
+            FerryLights = FerryLights == 1 ? 0 : 1;
+        else if (Action == TEXT("chart"))
+            ChartDetail = !ChartDetail;
+        else if (Action == TEXT("power") || Action == TEXT("auto"))
+        {
+            if (Action == TEXT("power"))
+                Powered = !Powered;
+            Piloting = Action == TEXT("power") || !Powered || !Piloting;
+            Rudder = Throttle = InputTime = 0.;
+            Lever = false;
+        }
+        else if (Action.IsEmpty() && Powered)
+        {
+            Piloting = true;
+            Rudder = DX;
+            Throttle = DY;
+            Lever = Flag(Event, TEXT("lever"));
+            InputTime = FPlatformTime::Seconds();
+        }
         const int Next = FMath::Clamp(int(Num(Event, TEXT("value"))), 1, 4);
         if (Next != FerryView)
         {
@@ -315,7 +335,7 @@ void Film::Ferry(const T& Pose)
     if (FerryView == 2 || FerryView == 3)
     {
         const auto Local = [&](double X, double Y, double Z) { return Pose.TransformPosition(Point(X, Y, Z)); };
-        End = FerryView == 2 ? Shot(Local(-.57, -.87, 1.68), Local(-.40, -2., 1.23), 94.)
+        End = FerryView == 2 ? Shot(Local(-.47, -.77, 1.67), Local(-.37, -2., 1.17), 94.)
                              : Shot(Local(0., 2.38, 1.74), Local(0., -1., 1.32), 90.);
         Now = End;
         return;

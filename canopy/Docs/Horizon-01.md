@@ -2,8 +2,22 @@
 
 The 8.40 m by 3.60 m launch has twin hulls, a central roof spine, a port helm,
 six seats in three rows and an open horseshoe lounge. The aft arch opens onto
-the boarding deck. The steering wheel and instrument panel are static geometry.
-The player drives through the keyboard controls in the [guide](../GUIDE.md).
+the boarding deck. The steering wheel and throttle are child pivots of
+`GroveFerry`. Their positions follow the same simulated inputs that steer
+the vessel. See the [guide](../GUIDE.md) for mouse, touch and keyboard controls.
+
+## Instruments
+
+The chart plots the sampled inlet route, the landing and the current vessel pose.
+Its depth colors use the same bathymetry as the wake. Tap the chart for a closer,
+boat-centered view. The right display shows signed speed in knots and heading
+clockwise from north. The simulated battery drains with propulsion load and
+charges at rest. The chart and speed display stay available on auxiliary power.
+
+The player projects control locations into normalized video coordinates.
+The station passes only validated instrument readings and control points to
+the browser. While the throttle is engaged, the browser renews the command.
+If commands stop for 350 ms, the helm releases and the vessel coasts down.
 
 ## Earlier concept art
 

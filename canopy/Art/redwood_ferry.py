@@ -9,6 +9,9 @@ FINISHES = {
     "nacre": ((0.94, 0.854, 0.737), "paint", 0.19, 0.27),
     "champagne": ((0.82, 0.492, 0.224), "metal", 0.22, 0.8),
     "obsidian": ((0.019, 0.026, 0.039), "paint", 0.21, 0.46),
+    "espresso": ((0.067, 0.029, 0.016), "cloth", 0.41),
+    "grip": ((0.012, 0.014, 0.017), "cloth", 0.35),
+    "ambient": ((1.0, 0.43, 0.109), "glow", 0.21, 0, 2.4),
     "cognac": ((0.442, 0.119, 0.029), "cloth", 0.38),
     "welt": ((0.185, 0.054, 0.022), "paint", 0.34),
     "ice": ((0.19, 0.886, 1.0), "glow", 0.2, 0, 4.6),
@@ -194,25 +197,138 @@ def lounge(b):
         b.rod((p.x, p.y, 0.61), p, 0.022, "champagne")
 
 
+WHEEL = (-0.48, -1.455, 1.218)
+LEVER = (-0.849, -1.39, 1.025)
+BUTTONS = (0.25, 0.065, -0.12)
+
+
 def helm(b):
-    b.box((0, -1.99, 0.88), (1.46, 0.32, 0.5), "nacre", 0.13, 0.04)
-    b.box((0, -1.93, 1.16), (1.6, 0.39, 0.14), "obsidian", 0.14, 0.05)
-    for z, r in ((0.95, 0.009), (1.0, 0.005)):
-        b.rod((-0.57, -2.153, z), (0.57, -2.153, z), r, "champagne")
-    b.panel((0, -1.77, 1.32), (0.48, 0.065, 0.27), "champagne", 0.035, 0.012)
-    b.panel((0, -1.735, 1.32), (0.453, 0.018, 0.244), "obsidian", 0.021, 0.006)
-    for j in range(11):
-        b.box((-0.18 + j * 0.036, -1.721, 1.32), (0.018, 0.006, 0.07 + 0.042 * sin(j)), "ice")
-    center = v(-0.57, -1.51, 1.285)
-    b.rod((-0.57, -1.89, 1.14), center, 0.043, "champagne")
-    rim = [
-        center + v(0.18 * cos(a), -0.055 * sin(a), 0.18 * sin(a))
-        for a in (i * tau / 48 for i in range(49))
-    ]
-    b.tube(rim, 0.021, "obsidian", n=12)
-    for p in rim[:-1:16]:
-        b.rod(center, p, 0.014, "champagne")
-    b.rod(center, center + v(0, 0.038, 0.012), 0.046, "champagne")
+    # The shoulder continues over the throttle pedestal under the side glass.
+    sections = []
+    for i in range(65):
+        u = i / 32 - 1
+        x = u * 1.015
+        z = 1.008 + 0.085 * u**4
+        y = -1.69 + 0.105 * u**4
+        sections.append(
+            [
+                v(x, a, h)
+                for a, h in (
+                    (-2.05, 0.72),
+                    (-2.05, 1.081),
+                    (-1.88, 1.106),
+                    (y, z + 0.094),
+                    (y + 0.048, z + 0.046),
+                    (y + 0.052, z + 0.015),
+                    (y + 0.032, z - 0.013),
+                    (y - 0.082, z - 0.13),
+                    (-1.935, 0.72),
+                    (-2.05, 0.72),
+                )
+            ]
+        )
+    skin(b, sections, "nacre", True)
+    for row in (sections[0], sections[-1]):
+        face = tuple(range(len(row) - 1))
+        b.add(row[:-1], [face if row is sections[0] else face[::-1]], "nacre")
+    b.tube([r[5] for r in sections], 0.006, "ice")
+    b.tube([r[6] for r in sections], 0.009, "champagne")
+    b.box((0, -1.974, 0.796), (1.72, 0.19, 0.311), "obsidian", 0.075, 0.036)
+    b.rod((-0.81, -1.865, 0.687), (0.81, -1.865, 0.687), 0.008, "ambient")
+    # Recessed chart and instrument glass. The player supplies the live faces.
+    for x, y, z, w, h in (
+        (0.105, -1.778, 1.311, 0.673, 0.277),
+        (-0.48, -1.802, 1.398, 0.366, 0.142),
+    ):
+        b.panel((x, y - 0.077, z), (w + 0.081, 0.149, h + 0.099), "espresso", 0.066, 0.026, n=6)
+        b.panel((x, y, z), (w + 0.052, 0.017, h + 0.051), "champagne", 0.033, 0.007, n=6)
+        b.panel((x, y + 0.009, z), (w + 0.039, 0.013, h + 0.038), "obsidian", 0.026, 0.006, n=6)
+    for x, y, z in ((0.105, -1.778, 1.311), (-0.48, -1.802, 1.398)):
+        width = 0.335 if x > 0 else 0.184
+        h = 0.191 if x > 0 else 0.123
+        b.tube(
+            bezier(
+                (x - width, y - 0.032, z + h - 0.022),
+                (x - width * 0.68, y - 0.056, z + h + 0.013),
+                (x + width * 0.68, y - 0.056, z + h + 0.013),
+                (x + width, y - 0.032, z + h - 0.022),
+                24,
+            ),
+            0.016,
+            "espresso",
+        )
+    b.panel((-0.477, -1.84, 1.192), (0.489, 0.202, 0.254), "obsidian", 0.075, 0.026)
+    b.panel((0.07, -1.73, 1.108), (0.62, 0.127, 0.139), "obsidian", 0.043, 0.022)
+    for j, x in enumerate(BUTTONS):
+        b.rod((x, -1.69, 1.11), (x, -1.641, 1.11), 0.048, "champagne", n=28)
+        b.rod((x, -1.642, 1.11), (x, -1.635, 1.11), 0.041, "grip", n=28)
+
+        def mark(a, c, x=x):
+            b.rod(
+                (x + a[0], -1.632, 1.11 + a[1]),
+                (x + c[0], -1.632, 1.11 + c[1]),
+                0.0025,
+                "ivory",
+                n=6,
+            )
+
+        if j == 0:
+            b.tube(
+                [
+                    v(x + 0.019 * sin(t), -1.632, 1.11 + 0.019 * cos(t))
+                    for t in (0.62 + k * (tau - 1.24) / 24 for k in range(25))
+                ],
+                0.0025,
+                "ivory",
+            )
+            mark((0, 0.004), (0, 0.024))
+        elif j == 1:
+            for side in (-1, 1):
+                mark((0, 0.023), (side * 0.019, -0.017))
+                mark((0, -0.009), (side * 0.019, -0.017))
+        else:
+            for k in range(8):
+                a = k * pi / 4
+                mark((0.011 * cos(a), 0.011 * sin(a)), (0.023 * cos(a), 0.023 * sin(a)))
+    b.rod((-0.48, -1.78, 1.12), WHEEL, 0.043, "champagne")
+    b.box((-0.849, -1.391, 0.84), (0.274, 0.671, 0.41), "nacre", 0.112, 0.036, n=6)
+    b.box((-0.849, -1.38, 1.048), (0.242, 0.533, 0.033), "cognac", 0.106, 0.014, n=6)
+    b.box((-0.849, -1.39, 1.066), (0.117, 0.36, 0.018), "obsidian", 0.05, 0.008)
+    for k in range(-3, 4):
+        b.box(
+            (-0.769, -1.39 + 0.041 * k, 1.068), (0.023 if not k else 0.013, 0.004, 0.004), "ambient"
+        )
+
+
+def wheel(b):
+    # Local +Y is the steering shaft. Flatten the lower rim for knee room.
+    rim = []
+    for i in range(81):
+        a = tau * i / 80
+        rim.append(v(0.193 * cos(a), 0, max(-0.151, 0.19 * sin(a))))
+    b.tube(rim, 0.025, "grip", n=14)
+    b.tube([p * 0.89 for p in rim], 0.005, "champagne")
+    for x, z in ((-0.183, 0.016), (0.183, 0.016), (-0.084, -0.15), (0.084, -0.15)):
+        b.beam((0, -0.016, 0), (x, 0, z), 0.036, 0.029, "champagne", r=0.009, bv=0.004)
+    b.rod((0, -0.053, 0), (0, 0.025, 0), 0.071, "champagne", n=40)
+    b.rod((0, 0.024, 0), (0, 0.029, 0), 0.063, "espresso", n=40)
+    for k in (-1, 1):
+        b.tube(
+            bezier(
+                (-0.035, 0.031, 0.006 * k),
+                (-0.006, 0.031, 0.023 * k),
+                (0.006, 0.031, -0.023 * k),
+                (0.035, 0.031, 0.006 * k),
+            ),
+            0.0024,
+            "champagne",
+        )
+
+
+def throttle(b):
+    b.rod((0, 0, 0), (0, 0, 0.211), 0.016, "champagne", n=20)
+    b.box((0, 0, 0.22), (0.139, 0.068, 0.046), "champagne", 0.033, 0.018, n=6)
+    b.box((0, 0, 0.242), (0.13, 0.061, 0.019), "espresso", 0.029, 0.009, n=6)
 
 
 def armchair(b):

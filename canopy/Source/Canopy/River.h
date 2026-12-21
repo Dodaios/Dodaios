@@ -3,16 +3,25 @@
 #include "Wake.h"
 
 class UTexture2D;
+class UCanvasRenderTarget2D;
 namespace Canopy
 {
 class River
 {
 public:
-    River(Fabric& Scene, Library& District);
+    River(Fabric& Scene, Library& District, const Placement& Parts);
+    void Report(const J& Message, const Film& Camera) const;
     void Advance(double Seconds, USceneComponent* Boat, Film& Camera);
 
 private:
     Route Channel;
+    USceneComponent* Wheel = nullptr;
+    USceneComponent* Lever = nullptr;
+    UCanvasRenderTarget2D* Instruments = nullptr;
+    T WheelRest, BoatPose;
+    double LastPaint = -1.;
+    UCanvasRenderTarget2D* MountInstruments(Fabric& Scene, USceneComponent* Parent);
+    void Paint(const Film& Camera, double Time);
     Estuary::Wake Surface;
     Estuary::Helm Pilot;
     double Berth = 0.;

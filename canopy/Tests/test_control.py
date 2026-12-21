@@ -6,7 +6,7 @@ import json
 import math
 import unittest
 
-from station.control import SEATS, Seats, Tunnel, parse_command
+from station.control import SEATS, Seats, Tunnel, parse_command, valid_helm
 
 
 class CommandTests(unittest.TestCase):
@@ -17,6 +17,26 @@ class CommandTests(unittest.TestCase):
         for value in (0, 5, True, 1.5, "1"):
             self.assertIsNone(parse_command(dict(type="helm", value=value)))
         self.assertIsNone(parse_command(dict(type="helm", value=1, x=math.nan)))
+
+    def test_instrument_projection(self):
+        state = dict(power=True, auto=False, detail=True, speed=-1, wheel=0.2, handle=1, lights=-1)
+        event = dict(view="ferry", ferryView=2, helm=state)
+        state["rim"] = dict(x=0.55, y=0.62)
+        self.assertTrue(valid_helm(event))
+        self.assertFalse(valid_helm(dict(event, ferryView=3)))
+        self.assertFalse(valid_helm(dict(event, view="home")))
+        self.assertFalse(valid_helm(dict(event, helm=dict(state, note="unexpected"))))
+        state["rim"]["x"] = math.inf
+        self.assertFalse(valid_helm(event))
+
+    def test_cockpit_commands(self):
+        for action in ("view", "power", "auto", "chart", "lights"):
+            command = dict(type="helm", value=2, x=0, y=0, action=action)
+            self.assertEqual(parse_command(command), command)
+        command = dict(type="helm", value=2, x=-0.3, y=0.6, lever=True)
+        self.assertEqual(parse_command(command), command)
+        self.assertIsNone(parse_command(dict(command, action="unknown")))
+        self.assertIsNone(parse_command(dict(command, lever=1)))
 
     def test_numeric_bounds_and_strict_types(self):
         for kind, low, high in (("time", 0, 24), ("rise", -1, 1), ("rate", 0.12, 3)):

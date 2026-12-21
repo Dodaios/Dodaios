@@ -55,16 +55,27 @@ struct Helm
     Passage Trip{};
     double Offset = 0., Angle = 0., Clock = 0.;
     bool Manual = false;
+    double Charge = 1.;
+    double Wheel = 0., Handle = 0.;
 
-    void Step(double Time, double Dt, double Length, double Pier, bool Driving, double Rudder, double Throttle)
+    void Step(double Time, double Dt, double Length, double Pier, bool Driving, double Rudder, double Throttle,
+              bool SetSpeed = false)
     {
         if (!Manual)
             Trip = Sail(Time + Clock, Length, Pier);
         if (Driving)
         {
-            Trip.Speed = std::clamp(Trip.Speed + Throttle * Dt * 1.65, -1.2, 4.);
-            if (Throttle == 0.)
-                Trip.Speed *= std::exp(-.65 * Dt);
+            if (SetSpeed)
+            {
+                const double Target = Throttle * (Throttle < 0. ? 1.2 : 4.);
+                Trip.Speed += std::clamp(Target - Trip.Speed, -1.65 * Dt, 1.65 * Dt);
+            }
+            else
+            {
+                Trip.Speed = std::clamp(Trip.Speed + Throttle * Dt * 1.65, -1.2, 4.);
+                if (Throttle == 0.)
+                    Trip.Speed *= std::exp(-.65 * Dt);
+            }
             Trip.Meters += Trip.Speed * Dt;
         }
         else if (Manual)
@@ -79,6 +90,12 @@ struct Helm
             Clock = Phase + Length / 2.7 + 14. - (Length - Pier) / 2.7 - 3. - Time;
         }
         Manual = Driving;
+        // A simulated electric pack recharges at rest and discharges with propulsive load.
+        const double Load = std::abs(Trip.Speed) / 4.;
+        Charge = std::clamp(Charge + Dt * (Load < .015 ? .003 : -Load * Load / 1800.), 0., 1.);
+        const double Demand = Driving ? Throttle : Trip.Speed / 4.;
+        Handle += (Demand - Handle) * (1. - std::exp(-12. * Dt));
+        Wheel += ((Driving ? Rudder : 0.) - Wheel) * (1. - std::exp(-13. * Dt));
         const double Gap = std::abs(std::remainder(Trip.Meters - Pier, Length));
         const double Width = std::clamp((Gap - 15.) / 18., 0., 1.);
         const double Turn = Driving ? Rudder * Width * .42 : 0.;

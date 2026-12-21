@@ -122,7 +122,7 @@ void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
         Rail.Read(Beyond, TEXT("Grove_"), true);
         if (Beyond)
         {
-            Water = MakeUnique<River>(Draw, *Beyond);
+            Water = MakeUnique<River>(Draw, *Beyond, Landscape);
             Residents = MakeUnique<Neighbors>(Draw, *Beyond);
         }
     }
@@ -211,6 +211,7 @@ void Setting::Train(double Seconds, Film& Camera)
         else if (Bone.Name == TEXT("GroveFerry") && Water)
         {
             Water->Advance(Local, Pivot, Camera);
+            Daylight->SetFerryLights(Camera.Scene == TEXT("ferry") ? Camera.FerryLights : -1);
         }
         else if (Bone.Name == TEXT("HarborExpress"))
         {
@@ -578,6 +579,8 @@ void World::Report()
     }
     M->SetNumberField(TEXT("scene"), SceneTime);
     M->SetStringField(TEXT("view"), Camera.Scene);
+    if (Camera.Scene == TEXT("ferry") && Floor && Floor->Water)
+        Floor->Water->Report(M, Camera);
     M->SetNumberField(TEXT("time"), Time);
     M->SetNumberField(TEXT("speed"), Rate);
     M->SetNumberField(TEXT("frame"), Frames);

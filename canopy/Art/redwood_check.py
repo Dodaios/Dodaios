@@ -55,7 +55,7 @@ def verify_ferry(boat, pivot, deps):
         for i in range(32):
             if mesh.ray_cast((x, -1 + i * 0.1, 0.66), (0, 0, 1), 1.32)[0] is not None:
                 raise AssertionError("Obstructed cabin aisle")
-    if mesh.ray_cast((-0.57, -0.92, 1.68), (0, -1, 0), 0.95)[0] is not None:
+    if mesh.ray_cast((-0.47, -0.77, 1.67), (0, -1, 0), 0.95)[0] is not None:
         raise AssertionError("Blocked helm sightline")
 
 
@@ -79,6 +79,9 @@ def verify():
         return BVHTree.FromObject(members[name], deps)
 
     verify_ferry(members["Horizon 01"], members["GroveFerry"], deps)
+    for name in ("HelmWheel", "HelmThrottle"):
+        if members[name].parent != members["GroveFerry"] or not members[name].children:
+            raise AssertionError(f"Unattached ferry control: {name}")
     ground = tree("Arroyo watershed")
     guideway = tree("Arroyo guideway")
     water = tree("Tidal reach")
