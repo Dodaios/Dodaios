@@ -183,6 +183,9 @@ export const lexicon = {
     tools: "Files & tools",
     tram: "Ride the tram",
     ferry: "Ride the ferry",
+    player: "Third person · V",
+    playerHelp:
+      "WASD move · Shift sprint · Space jump · Click for mouse look or drag · Wheel zoom · V exit",
     neighbors: "Follow the neighborhood couriers",
     grove: "Redwoods",
     idleBay: "Idle",
@@ -443,6 +446,9 @@ export const lexicon = {
     tools: "Dateien & Werkzeuge",
     tram: "Straßenbahn",
     ferry: "Mit der Fähre fahren",
+    player: "Third-Person-Modus · V",
+    playerHelp:
+      "WASD laufen · Umschalt sprinten · Leertaste springen · Klicken für Mausblick oder ziehen · Mausrad zoomen · V zurück",
     neighbors: "Stadtboten begleiten",
     grove: "Mammutbaumhain",
     idleBay: "Frei",
@@ -704,6 +710,9 @@ export const lexicon = {
     tools: "Archivos y herramientas",
     tram: "En tranvía",
     ferry: "En ferri",
+    player: "Tercera persona · V",
+    playerHelp:
+      "WASD moverse · Mayús correr · Espacio saltar · Clic o arrastrar para girar · Rueda zoom · V salir",
     neighbors: "Seguir a los mensajeros",
     grove: "Bosque de secuoyas",
     idleBay: "Libre",
@@ -965,6 +974,9 @@ export const lexicon = {
     tools: "Arquivos e ferramentas",
     tram: "Passeio de bonde",
     ferry: "Passeio de balsa",
+    player: "Terceira pessoa · V",
+    playerHelp:
+      "WASD mover · Shift correr · Espaço pular · Clique ou arraste para girar · Roda zoom · V sair",
     neighbors: "Acompanhar os entregadores",
     grove: "Bosque de sequoias",
     idleBay: "Livre",
@@ -1218,6 +1230,8 @@ export const lexicon = {
     tools: "文件与工具",
     tram: "乘坐电车",
     ferry: "乘坐渡轮",
+    player: "第三人称 · V",
+    playerHelp: "WASD 移动 · Shift 冲刺 · 空格跳跃 · 点击或拖动旋转 · 滚轮缩放 · V 退出",
     neighbors: "跟随社区信使",
     grove: "红杉林",
     idleBay: "空闲",

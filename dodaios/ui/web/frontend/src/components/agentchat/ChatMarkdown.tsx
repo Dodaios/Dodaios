@@ -9,8 +9,11 @@ import { readFence, visualFenceLanguage } from "@/lib/visualFence";
 import { CHART_FENCE, endsInOpenFence, parseChartSpec } from "@/lib/chartSpec";
 import { chatLinkAction, chatUrlTransform, localPathFromChatHref, pageRefFromChatHref, threadRefFromChatHref } from "./chatLinks";
 import { PageLink } from "./PageCard";
+import { PullRequestLink } from "./PullRequestLink";
+import { ChatPullRequestContext, linkBarePullRequests } from "./prInlineLinks";
 import { WebLink } from "./WebLink";
 import { webLinkInfo } from "./webLinks";
+import { pullRequestOfUrl } from "@/store/idePullRequest";
 import { CodingAgentLink } from "@/components/agentic/threads/CodingAgentLink";
 import { parseToolResult, ToolResultCard } from "./ToolResultCard";
 import { CodeBlock } from "@/components/docs/CodeBlock";
@@ -224,6 +227,7 @@ const MARKDOWN_COMPONENTS: Components = {
     const prefetch = useContext(ChatPathPrefetch);
     const pathDrag = useContext(ChatPathDrag);
     const fileStat = useContext(ChatFileStat);
+    const prContext = useContext(ChatPullRequestContext);
     const kind = mediaKind(href);
     const label = Children.toArray(children).filter(child => typeof child === "string").join("") || kind || "media";
     if ((kind === "video" || kind === "audio") && !imageKeys.has(assetKey(href))) {
@@ -243,6 +247,11 @@ const MARKDOWN_COMPONENTS: Components = {
     const page = pageRefFromChatHref(href);
     if (page) return <PageLink pageRef={page} label={Children.toArray(children).filter(child => typeof child === "string").join("")} />;
     const local = localPathFromChatHref(href);
+    // A GitHub pull request: live status icon in GitHub's state colour, opening the PR side panel.
+    const pullRequest = local ? null : pullRequestOfUrl(href);
+    if (pullRequest) {
+      return <PullRequestLink pr={pullRequest} href={href} defaultRepo={prContext.defaultRepo}>{children}</PullRequestLink>;
+    }
     // A web page: its site's logo and a short name; the full address is on the hover card.
     const web = local ? null : webLinkInfo(href, Children.toArray(children).every(child => typeof child === "string") ? label : null);
     if (web) return <WebLink info={web} onOpen={event => onChatLinkClick(event, href, label)}>{children}</WebLink>;
@@ -306,7 +315,11 @@ const markdownUrlTransform = (url: string) => (url.startsWith("data:") ? safeMed
 
 export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { text: string; className?: string }) {
   const t = useT();
-  const body = useMemo(() => normalizeMediaMarkup(text), [text]);
+  const prContext = useContext(ChatPullRequestContext);
+  const body = useMemo(
+    () => linkBarePullRequests(normalizeMediaMarkup(text), prContext),
+    [text, prContext],
+  );
   // Only a thread draws file references, so only a thread needs their labels.
   const opener = useContext(ChatPathOpener);
   const prefetch = useContext(ChatPathPrefetch);

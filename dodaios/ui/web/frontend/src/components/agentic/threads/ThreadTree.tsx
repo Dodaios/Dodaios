@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ArchiveRestore, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, Pin, PinOff, Plus, SquarePen, X } from "lucide-react";
+import { ArchiveRestore, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, MoreHorizontal, Pin, PinOff, Plus, SquarePen, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { cloudSessionUrl, isCloudTarget, type CloudCapability } from "@/lib/agentCloudApi";
@@ -34,7 +34,7 @@ import { useComputerChoices } from "@/hooks/useComputers";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
-import { DayLine, FOCUS_RING, FOLDER_DOT, FOLDER_LABEL, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusDot, StatusLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
+import { DayLine, FOCUS_RING, FOLDER_DOT, FOLDER_LABEL, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusDot, StatusLabel, StatusMark, ThreadSpinner, TITLE_INSET, dropAbove } from "./threadTreeParts";
 import { TeamThreadIcon } from "./ThreadStartIcons";
 import { ThreadTitleText } from "./ThreadTitleText";
 import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadRowState, threadTitle, threadWorktree, threadsByProject, useThreadChatStore, THREAD_ASKS, asksPerson } from "./threadModel";
@@ -462,7 +462,7 @@ export function ThreadTree() {
       <span className="flex h-4 w-4 shrink-0 items-center justify-center"><TeamThreadIcon className="h-3.5 w-3.5 text-muted-foreground" /></span>
       <span className="min-w-0 flex-1 truncate">{team.title}</span>
       {team.state === "running"
-        ? <Loader2 aria-label={t("team_threads.state.running")} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+        ? <ThreadSpinner label={t("team_threads.state.running")} />
         : team.state === "needs_input"
           ? <StatusLabel tone="ask" text={t("team_threads.state.needs_input")} status="needs_input" />
           : team.state === "done"
@@ -618,7 +618,7 @@ export function ThreadTree() {
         {/* What the thread is doing, in a word. The slot keeps a mark's width when it is empty, so the other marks stay in their columns. */}
         <span className={cn("flex min-w-[14px] shrink-0 items-center justify-center", !waiting && (menuOpen ? "hidden" : ROW_HOVER_HIDDEN))}>
           {!waiting && busy === session.session_id
-            ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+            ? <ThreadSpinner />
             : <StatusMark status={status} />}
         </span>
       </button>
@@ -760,8 +760,8 @@ export function ThreadTree() {
             <StatusDot status={asked} className={FOLDER_DOT} />
           </>}
           {projectBusy === project.id
-            ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-            : !open && running > 0 && <Loader2 aria-label={fill(t("ide_threads.count_working"), { count: running })} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
+            ? <ThreadSpinner />
+            : !open && running > 0 && <ThreadSpinner label={fill(t("ide_threads.count_working"), { count: running })} />}
         </button>
         {/* Folded to no width until the row is hovered or focused, so the name has the row to itself. */}
         <div className={cn("flex shrink-0 items-center overflow-hidden", menuOpenHere ? "w-auto" : PROJECT_ACTIONS_SHOWN)}>
@@ -841,7 +841,7 @@ export function ThreadTree() {
               <span className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
               <ThreadFlagMark sessionId={session.session_id} />
               {busy === session.session_id
-                ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+                ? <ThreadSpinner />
                 : <span className="shrink-0 text-micro tabular-nums transition-opacity group-hover/thread:opacity-0 [@media(hover:none)]:opacity-0">{shortAge(session.updated_ms)}</span>}
             </button>
             <div className={cn(

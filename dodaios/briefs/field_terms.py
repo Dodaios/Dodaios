@@ -66,6 +66,8 @@ __all__ = [
     "lint",
     "read",
     "reading_for",
+    "focus",
+    "unsupported_topic",
 ]
 
 log = logging.getLogger(__name__)
@@ -388,6 +390,11 @@ def _same_stem(word: str, other: str, prefix: bool) -> bool:
     """Whether ``word`` of a text is ``other`` of a fingerprint in another form."""
     if word == other or (prefix and word.startswith(other)):
         return True
+    # Unmarked stems only tolerate short inflections. Treating every longer
+    # word as a prefix confused "build" with "building" and "person" with a
+    # character in another language, even in a first-person description.
+    if abs(len(word) - len(other)) > 2:
+        return False
     common = 0
     for left, right in zip(word, other, strict=False):
         if left != right:
@@ -465,6 +472,12 @@ class _Index:
         if len(taken) < _LOOSE_WORDS or weight < _LOOSE_WEIGHT:
             return None
         first, last = min(taken), max(taken)
+        # A match spread over a long sentence needs independent evidence,
+        # not multiple inflections of the same word from different locales.
+        if last - first > 10:
+            stems = {word[:_MIN_PRINT] for word, prefix, _ in present if self.stems(word, prefix)}
+            if len(stems) < _LOOSE_WORDS:
+                return None
         return ((first, last), weight) if last - first <= _LOOSE_SPAN else None
 
     def find(self, phrase: _Phrase) -> tuple[int, int] | None:
@@ -755,6 +768,44 @@ def read(
     )
 
 
+_EXCLUDED = re.compile(
+    r"(?i)\b(?:do not|don.t|never) (?:add|include|use|support|introduce|recommend)\b"
+    r"[^.!?;\n]*|(?:^|[,.!;?]\s*)no (?!longer|more|one|answer)[^.!?;\n]*"
+)
+
+
+def focus(text: str) -> str:
+    """Explicit exclusions are constraints, never positive evidence for retrieval."""
+    return _EXCLUDED.sub(" ", text)
+
+
+def unsupported_topic(request: str, candidate: str) -> bool:
+    """Reject an isolated specialist cue unrelated to a well-anchored request.
+
+    Cross-disciplinary advice may introduce unfamiliar terms. Keep it when it
+    connects back to any part of the task or the request is itself uncertain.
+    """
+    from dodaios.briefs import settings
+
+    if not settings.current().field_terms:
+        return False
+    source = _Text.of(focus(request))
+    addition = _Text.of(candidate)
+    if any(_printable(word) and word in addition.words for word in source.words):
+        return False
+    original = _Index(source)
+    proposal = _Index(addition)
+    support = 0
+    unrelated = False
+    for field in lexicon():
+        cues = _cue_score(original, field)
+        if cues:
+            support += cues
+        elif any(proposal.find(phrase) is not None for phrase in field.strong):
+            unrelated = True
+    return support >= 2 and unrelated
+
+
 def reading_for(words: str, *, context: str = "") -> Reading:
     """:func:`read` as the brief pipeline uses it: empty when ``[briefs] field_terms``
     is off, and empty on any fault, which never holds a brief back."""
@@ -763,7 +814,7 @@ def reading_for(words: str, *, context: str = "") -> Reading:
     if not settings_module.current().field_terms:
         return Reading()
     try:
-        return read(words, context=context)
+        return read(focus(words), context=focus(context))
     except Exception:  # noqa: BLE001  # broad-except: a lexicon fault never holds a brief back
         log.warning("field terms: the request could not be read", exc_info=True)
         return Reading()

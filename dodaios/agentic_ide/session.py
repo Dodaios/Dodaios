@@ -603,7 +603,7 @@ def _input_line_holds(tail: list[str], needle: str) -> bool:
     return current.lower().startswith(needle[: max(8, len(needle) // 2)])
 
 
-def sanitize_prompt(text: str, *, keep_newlines: bool = False) -> str:
+def sanitize_prompt(text: str, *, keep_newlines: bool = False, strict: bool = False) -> str:
     """Injectable form of ``text``: printable characters only, length-capped.
 
     Escape sequences are removed whole (so ``ESC [ A`` does not leave a stray
@@ -615,6 +615,8 @@ def sanitize_prompt(text: str, *, keep_newlines: bool = False) -> str:
     and ``\\t`` still do not survive: a lone carriage return IS the submit
     keystroke, and a tab is a completion key. Runs of blank lines collapse to
     one, so a stray gap cannot push the prompt out of the visible pane.
+    Delivery paths set ``strict`` to refuse an oversized order before writing
+    any part of it. Callers taking a preview retain the historic length cap.
     """
     from .transcript import strip_ansi
 
@@ -629,16 +631,25 @@ def sanitize_prompt(text: str, *, keep_newlines: bool = False) -> str:
         # everything else is a C0 control and is dropped outright
     cleaned = "".join(kept)
 
-    if not keep_newlines:
-        return " ".join(cleaned.split())[:MAX_PROMPT_CHARS]
-
-    lines: list[str] = []
-    for raw in cleaned.split("\n"):
-        line = " ".join(raw.split())
-        if not line and lines and not lines[-1]:
-            continue
-        lines.append(line)
-    return "\n".join(lines).strip()[:MAX_PROMPT_CHARS]
+    if keep_newlines:
+        lines: list[str] = []
+        for raw in cleaned.split("\n"):
+            # Keep indentation and literal spacing in code examples on delivery.
+            line = raw.rstrip() if strict else " ".join(raw.split())
+            if not line and lines and not lines[-1]:
+                continue
+            lines.append(line)
+        payload = "\n".join(lines).strip()
+    else:
+        payload = " ".join(cleaned.split())
+    if strict and not payload:
+        raise SessionError("The prompt was empty after cleanup.")
+    if strict and len(payload) > MAX_PROMPT_CHARS:
+        raise SessionError(
+            f"The complete prompt exceeds this pane's {MAX_PROMPT_CHARS}-character limit. "
+            "A pane would truncate it. Nothing was sent. Shorten it or use a coding chat thread."
+        )
+    return payload[:MAX_PROMPT_CHARS]
 
 
 def resolve_account(agent: str, requested: str | None) -> str | None:
@@ -6140,6 +6151,15 @@ class Registry:
         places = {t.computer_id for t in session.terminals}
         return places.pop() if len(places) == 1 else ""
 
+    def local_brief_folder(self, place: dict[str, Any], pane: Terminal | None = None) -> str:
+        """Local evidence belongs only to a pane running on this computer."""
+        owner = self.get(str(place.get("workspace_id") or ""))
+        if pane is not None:
+            return str(pane.cwd(owner.folder)) if owner is not None and not pane.computer_id else ""
+        if owner and self.new_pane_computer(owner):
+            return ""
+        return str(place.get("folder") or "")
+
     @staticmethod
     def _computer_label(computer_id: str) -> str:
         """The computer's name for messages."""
@@ -7022,6 +7042,8 @@ class Registry:
             raise self._unknown_terminal(wanted)
         owner, term = found
         identity = "pane:" + term.history_id
+        # Refuse before interrupting a running turn or starting follow-through.
+        text = sanitize_prompt(text, keep_newlines=True, strict=True)
         async with term.prompt_lock:
             if self.find_terminal(identity, owner.id) != (owner, term):
                 raise SessionError("The selected terminal was closed; nothing was sent.")
@@ -7266,9 +7288,7 @@ class Registry:
             raise SessionError(
                 f"{term.name} is not running right now (status: {term.status}) — nothing was sent."
             )
-        payload = sanitize_prompt(text, keep_newlines=True)
-        if not payload:
-            raise SessionError("The prompt was empty after cleanup.")
+        payload = text  # sanitized before acquiring the pane lock
 
         # A spawned PTY is not necessarily an interactive CLI yet. Codex in
         # particular can spend tens of seconds opening plugins and MCP servers,

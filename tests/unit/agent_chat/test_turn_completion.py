@@ -193,6 +193,19 @@ async def test_plain_offer_is_corrected_once_without_reauthorizing_the_task(card
     assert await gate.next_prompt() is None
 
 
+async def test_denial_stops_an_approved_build(card_world):
+    from dodaios.agent_chat.events import plan_update_events
+
+    svc, handle, _ = card_world
+    gate = TurnCompletion(svc, handle, "Build", allow_correction=True, approved_plan=True)
+    steps = [{"step": "Build", "status": "completed"}, {"step": "Publish", "status": "pending"}]
+    for event in plan_update_events(handle.turn_id, "p", steps):
+        await gate.emit(event)
+    await gate.ask("c", "Publish", {}, "Publish files")
+    await gate.emit(make_event("turn_finished", {"status": "done", "usage": {}}))
+    assert await gate.next_prompt() is None
+
+
 async def test_denial_prevents_plain_offer_correction(card_world):
     _, _, gate = card_world
     await gate.ask("c", "Write", {}, "Write file")

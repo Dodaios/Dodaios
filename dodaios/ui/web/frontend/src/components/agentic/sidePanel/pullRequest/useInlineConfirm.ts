@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 
 /** How long an armed button waits for its second click. */
-export const CONFIRM_MS = 3000;
+export const CONFIRM_MS = 5000;
 
 /**
  * Two clicks for a decision that cannot be taken back: the first arms the
  * button ("Confirm merge?"), the second carries it out. Escape, a click on
- * anything else, leaving the button or three seconds disarm it.
+ * anything else, leaving the button or five seconds disarm it.
  */
 export function useInlineConfirm(scope: string) {
   const [armed, setArmed] = useState<{ scope: string; action: string } | null>(null);

@@ -132,7 +132,12 @@ def _load_config() -> Any:
 def _subscription(config: Any, cli_timeout_s: float | None) -> Any:
     from dodaios.brain.resolver import resolve_subscription_brain
 
-    return resolve_subscription_brain(config, cli_timeout_s=cli_timeout_s)
+    selected = _configured_choice(config)
+    if selected in {"auto", "subscription", "api", "tool_model"}:
+        return resolve_subscription_brain(config, cli_timeout_s=cli_timeout_s)
+    return resolve_subscription_brain(
+        config, cli_timeout_s=cli_timeout_s, only_provider=selected
+    )
 
 
 def _quality(config: Any) -> Any:
@@ -243,6 +248,7 @@ def resolve_rescue_writer(
     cli_timeout_s: float | None = None,
     exclude: Sequence[str] = (),
     allow_subscription: bool = True,
+    respect_pin: bool = False,
 ) -> tuple[Any | None, str]:
     """The next writer to try after one accepted the job and failed inside it.
 
@@ -271,6 +277,8 @@ def resolve_rescue_writer(
         logger.info("Agentic IDE rescue writer could not be resolved", exc_info=True)
         return None, ""
 
+    if respect_pin and _configured_choice(config) != "auto":
+        return None, ""
     for rung in _AUTO_ORDER:
         if rung in tried:
             continue
@@ -333,4 +341,16 @@ def _tool_model_writer(config: Any, *, pinned: bool = True) -> tuple[Any | None,
     return brain, f"tool_model:{name}"
 
 
-__all__ = ["invalidate_writer_cache", "resolve_rescue_writer", "resolve_writer"]
+__all__ = ["direct_writer", "invalidate_writer_cache", "resolve_rescue_writer", "resolve_writer"]
+
+
+def direct_writer(*, timeout_s: float) -> Any | None:
+    """A direct coding chat must never search other billing seats for a writer.
+
+    In auto mode only a deliberately selected Tool Model qualifies. Explicit
+    writer selections use the same resolver as pane composition, without rescue.
+    """
+    config = _load_config()
+    if _configured_choice(config) == "auto":
+        return _tool_model_writer(config, pinned=False)[0]
+    return resolve_writer(cli_timeout_s=timeout_s)[0]

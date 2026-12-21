@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "@/i18n";
+import { invalidatePullRequestState, seedPullRequestState } from "@/components/agentic/pullRequestStates";
+import type { PullRequestState } from "@/components/agentic/sidePanel/git/gitOverviewApi";
 
 export type Ref = { repo: string; number: number };
 export type Agent = { thread: string; title: string; name: string; model: string };
@@ -83,9 +85,27 @@ export async function read<T>(path: string, params: Record<string, string | numb
 
 export const getInbox = (scope: string, after: string, search: string) =>
   read<Page>("/inbox", { scope, after, search });
+function detailLiveState(pr: Detail): PullRequestState {
+  if (pr.state === "MERGED") return "merged";
+  if (pr.state === "CLOSED") return "closed";
+  if (pr.isInMergeQueue || pr.mergeQueueEntry) return "queued";
+  return pr.isDraft ? "draft" : "open";
+}
+
 /** `lean` leaves out the local git and main checks only the Code Review page shows. */
-export const getDetail = (pr: Ref, lean = false) =>
-  read<Detail>("/detail", { repo: pr.repo, number: pr.number, ...(lean ? { lean: 1 } : {}) });
+export const getDetail = async (pr: Ref, lean = false): Promise<Detail> => {
+  const detail = await read<Detail>("/detail", { repo: pr.repo, number: pr.number, ...(lean ? { lean: 1 } : {}) });
+  seedPullRequestState({
+    repo: detail.repo || pr.repo,
+    number: detail.number || pr.number,
+    state: detailLiveState(detail),
+    title: detail.title ?? "",
+    url: detail.url || urlOf(pr),
+    additions: detail.additions ?? 0,
+    deletions: detail.deletions ?? 0,
+  });
+  return detail;
+};
 const prefetched = new Map<string, { at: number; answer: Promise<Detail> }>();
 /** How long a read started by a click waits to be picked up by the tab it opened. */
 const PREFETCH_MS = 15_000;
@@ -109,8 +129,11 @@ export const getFiles = (pr: Detail, page: number) =>
   read<{ rows: FileChange[] }>("/files", { ...revision(pr), page });
 export const getArtifacts = (pr: Detail, page: number) =>
   read<{ rows: Artifact[]; more: boolean }>("/artifacts", { repo: pr.repo, number: pr.number, head: pr.headRefOid, page });
-export const submit = (pr: Detail, decision: Decision) =>
-  read<{ ok: boolean; opened?: number }>("/submit", {}, { ...revision(pr), ...decision });
+export const submit = async (pr: Detail, decision: Decision) => {
+  const result = await read<{ ok: boolean; opened?: number }>("/submit", {}, { ...revision(pr), ...decision });
+  invalidatePullRequestState({ repo: pr.repo, number: pr.number });
+  return result;
+};
 
 export function useText() {
   const t = useT();

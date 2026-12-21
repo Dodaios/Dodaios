@@ -1168,7 +1168,7 @@ async def _still_working(client: httpx.AsyncClient, ctx: _CloudStreamSession) ->
     """
     if ctx.has_pending_prompts() or ctx.idle_for() < _IDLE_LIMIT_S:
         return True
-    if await _session_status(client, ctx) in ("running", "requires_action"):
+    if await _session_status(client, ctx) not in ("idle", "archived"):
         ctx.last_activity = asyncio.get_running_loop().time()
         return True
     log.info("claude cloud: %s silent for %.0fs and not running", ctx.cse_id, ctx.idle_for())
@@ -1370,7 +1370,7 @@ async def _poll_until_done(
             code = 500
         if code == 401 and ctx.try_refresh_auth():
             continue
-        if code in (401, 403, 404) and not ctx.saw_any_event:
+        if code in (401, 403, 404):
             return False, False
         if ctx.is_turn_done():
             return True, False
@@ -1459,7 +1459,7 @@ async def _catch_up_on_reattach(
     Returns ``(done, early_outcome)`` where ``done=True`` means no SSE loop is needed.
     """
     delay = _POLL_INITIAL_S
-    while ctx.idle_for() < _IDLE_LIMIT_S:
+    while True:
         if cancel is not None and cancel.is_set():
             return True, await _cancel_and_interrupt(sid, ctx.auth)
         try:
@@ -1471,7 +1471,7 @@ async def _catch_up_on_reattach(
             continue
         if code in (401, 403, 404):
             return True, ClaudeStreamOutcome(streamed=False)
-        if code >= 500:
+        if code in (408, 429) or code >= 500:
             if await _wait_backoff(delay, cancel, wake):
                 return True, await _cancel_and_interrupt(sid, ctx.auth)
             delay = min(delay * 1.6, _RECONNECT_MAX_S)
@@ -1479,7 +1479,6 @@ async def _catch_up_on_reattach(
         if ctx.is_turn_done() or await _reattach_status_is_done(client, ctx, cancel):
             return True, None
         return False, None
-    return True, None
 
 
 async def _stream_sse_loop(

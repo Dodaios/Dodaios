@@ -135,6 +135,30 @@ def _count_carried_messages(history: list[dict[str, Any]]) -> int:
     return sum(1 for ev in history if ev.get("kind") in ("user_message", "assistant_text"))
 
 
+def active_request_index(history: list[dict[str, Any]], turn_id: str) -> int | None:
+    """Find the initiating user event, written immediately before its turn starts.
+
+    Queue notices can interleave and later steering is part of the work so far.
+    Never remove an earlier turn just because it had the same text.
+    """
+    if not turn_id:
+        return None
+    started = False
+    for i in reversed(range(len(history))):
+        event = history[i]
+        kind = event.get("kind")
+        payload = event.get("payload") or {}
+        if kind == "turn_started":
+            if started or payload.get("turn_id") != turn_id:
+                return None
+            started = True
+        elif kind == "turn_finished":
+            return None
+        elif started and kind == "user_message" and not payload.get("steered"):
+            return i
+    return None
+
+
 def _emit_sync(service: Any, session_id: str, event: dict[str, Any]) -> None:
     """Persist and broadcast an event synchronously through the service."""
     publish = getattr(service, "_publish_event", None)
@@ -181,6 +205,7 @@ def switch_session_runner_internal(
     model: str = "",
     reason: str = "runner_switch",
     publish_event: Any = None,
+    active_turn_id: str = "",
 ) -> SwitchResult:
     """Switch a session's runner/model in place without checking ``is_running``.
 
@@ -204,6 +229,12 @@ def switch_session_runner_internal(
 
     cross_family = from_runner != to_runner
     history = store.list_events(session_id)
+    if active_turn_id:
+        # Failover sends the *complete* current order outside the budgeted
+        # transcript, including any parts absent from the person's bubble.
+        index = active_request_index(history, active_turn_id)
+        if index is not None:
+            history = history[:index] + history[index + 1:]
     carried = _count_carried_messages(history)
 
     pending_handover = ""
@@ -232,7 +263,9 @@ def switch_session_runner_internal(
     }
     if cross_family:
         fields["vendor_session"] = ""
-        fields["pending_handover"] = pending_handover
+        # A live failover consumes this packet immediately. Only an idle
+        # switch needs to keep it for the next turn.
+        fields["pending_handover"] = "" if active_turn_id else pending_handover
         if to_provider != from_provider:
             fields["account_id"] = ""
 

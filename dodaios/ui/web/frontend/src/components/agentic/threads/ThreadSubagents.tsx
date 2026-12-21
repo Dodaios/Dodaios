@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, Check, ChevronRight, ChevronUp, CircleSlash, Loader2, MessageSquare, ShieldAlert, X } from "lucide-react";
+import { ArrowLeft, Bot, Check, ChevronRight, ChevronUp, CircleSlash, Loader2, Lock, MessageSquare, ShieldAlert, X } from "lucide-react";
 import type { SubagentStatus, ToolBlock, TurnItem } from "@/components/agentchat/reduce";
 import { plural, traceDuration } from "@/components/agentchat/traceEntries";
 import { cn } from "@/lib/utils";
@@ -376,6 +376,11 @@ export function SubagentHeader({ entry, path, onOpen, canDiscover = false, pendi
         <SubagentMeta entry={entry} />
       </div>
     </div>
+    {!entry.prompt && entry.promptEncrypted && <p data-testid="thread-subagent-prompt-encrypted"
+      className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-secondary/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+      <Lock aria-hidden className="h-3.5 w-3.5 shrink-0" />
+      <span>{t("ide_threads.prompt_encrypted")}</span>
+    </p>}
     {!entry.streamed && pending && !entry.summary && <span role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
       <Loader2 aria-hidden className="h-3 w-3 animate-spin" />{t("common.loading")}
     </span>}

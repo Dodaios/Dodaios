@@ -388,6 +388,11 @@ def _status_cache(request: Request) -> _StatusCache:
     return cache
 
 
+def forget_status_answers(request: Request) -> None:
+    """Something changed on GitHub from this app: no kept answer predates it."""
+    _status_cache(request).clear()
+
+
 def _read_ahead_allowed() -> bool:
     """Not in the first seconds after start, when the first screen is being drawn."""
     return time.monotonic() - _IMPORTED_AT >= _READ_AHEAD_AFTER_S

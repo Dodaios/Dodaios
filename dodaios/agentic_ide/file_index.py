@@ -414,6 +414,8 @@ class FileIndex:
         fit the request — and choose. Built from the cached walk, no extra
         disk. Bounded so a 1 s Flash call can read it.
         """
+        from dodaios.briefs.repo_reader import shareable
+
         if not self.entries:
             return ""
         wanted = tokenize(text)
@@ -455,7 +457,11 @@ class FileIndex:
                 ),
             )
             header = f"{dirname}/" if dirname else "./"
-            shown = files_sorted[:cap]
+            # The index also serves the person's own file picker. Only the
+            # model-facing view needs to omit private paths.
+            shown = [entry for entry in files_sorted[:cap] if shareable(entry.rel)]
+            if not shown:
+                continue
             names = [item.rel.rsplit("/", 1)[-1] for item in shown]
             extra = len(files) - len(shown)
             line = f"{header}  {'  '.join(names)}"
@@ -622,11 +628,18 @@ def _git_paths(base: Path) -> list[str] | None:
     git = shutil.which("git")
     if not git:
         return None
+    from dodaios.core.git_safe import safe_git_env, safe_git_prefix
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
+    env = safe_git_env()
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
+        env.pop(key, None)
     try:
         proc = subprocess.run(
-            [git, "-C", str(base), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            [git, *safe_git_prefix()[1:], "-C", str(base), "ls-files", "-z",
+             "--cached", "--others", "--exclude-standard"],
+            env=env,
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             creationflags=NO_WINDOW_CREATIONFLAGS,

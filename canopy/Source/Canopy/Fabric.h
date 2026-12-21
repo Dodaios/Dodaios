@@ -55,7 +55,7 @@ struct Placement
 {
     USceneComponent* Parent = nullptr;
     TArray<USceneComponent*> Pivots;
-    TArray<UStaticMeshComponent*> Pieces;
+    TArray<UStaticMeshComponent*> Pieces, Articulated;
 };
 FVector Point(double X, double Y, double Z);
 FString Serial(const TCHAR* Prefix, int I);

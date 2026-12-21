@@ -77,6 +77,7 @@ class _SendState:
     author: dict[str, str] | None
     background_result: bool
     reply_to: dict[str, Any] | None = None
+    approved_plan: bool = False
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
     # The reservation: written once, by the reservation phase, never rebound afterwards.
@@ -254,6 +255,7 @@ class SendMixin(_HostBase):
         author: dict[str, str] | None = None,
         background_result: bool = False,
         reply_to: dict[str, Any] | None = None,
+        approved_plan: bool = False,
     ) -> str:
         """Persist the person's message and start the turn. Returns turn_id.
 
@@ -309,6 +311,7 @@ class SendMixin(_HostBase):
             author,
             background_result,
             reply_to,
+            approved_plan=approved_plan,
         )
         if await self._send_admit(st):
             return ""
@@ -486,11 +489,14 @@ class SendMixin(_HostBase):
                     return delivered
             if self.is_running(session_id):
                 raise _s.SessionBusy(session_id)
+            precomposed = st.display_text is not None
             self._send_base_prompt(st)
             await self._send_expand_requests(st)
             await self._send_attach_pictures(st)
             await self._send_screen_reference(st)
             await self._send_resolve_tools(st)
+            if not precomposed:
+                await self._send_engineering_notes(st)
 
             # Roster state can change while a control message or an internal
             # delivery is being recorded. Rebind after those awaits, then reserve
@@ -724,6 +730,32 @@ class SendMixin(_HostBase):
             # Discovery yields; another send may have acquired this session.
             if self.is_running(st.session_id):
                 raise _s.SessionBusy(st.session_id)
+
+    async def _send_engineering_notes(self, st: _SendState) -> None:
+        """Translate only a person's coding turn, before recording the runner payload."""
+        if st.session.surface != "agent" or not st.direct_user:
+            return
+        if any((st.author, st.incoming, st.control_owned, st.routine_run, st.native_goal,
+                st.background_result, st.approved_plan, st.text.startswith("/"))):
+            return
+        from dodaios.briefs import Recipient, settings
+
+        if settings.current().check == "off":
+            return
+        from dodaios.briefs import engineering, profiles
+
+        seat = st.session
+        target = Recipient(
+            cli=st.selected_runner or _s.session_runner(seat), model=seat.model,
+            effort=seat.effort, folder="" if seat.computer_id else seat.cwd,
+        )
+        notes = await engineering.translate(st.text, target)
+        if notes:
+            st.display_text = st.text
+            if profiles.profile_for(target.cli, target.model).task_last:
+                st.prompt = notes + "\n\n" + st.prompt
+            else:
+                st.prompt += "\n\n" + notes
 
     async def _send_rebind_society(self, st: _SendState) -> None:
         """Bind a Society chat to the live roster again before its seat is taken."""
@@ -1257,9 +1289,14 @@ class SendMixin(_HostBase):
         )
 
     def _send_turn_completion(self, st: _SendState, origin: _s.ChatTurn) -> TurnCompletion | None:
-        """The completion wrapper the lead and the society chats run their turn under."""
+        """Hold the finish event while a chat or approved build can continue."""
         from dodaios.agent_chat.turn_completion import TurnCompletion
 
+        if st.approved_plan and st.session.surface == "agent" and origin.direct_user:
+            return TurnCompletion(
+                self, st.handle, origin.user_text, context=st.prompt,
+                allow_correction=not st.read_only, approved_plan=True,
+            )
         return (
             TurnCompletion(
                 self,
@@ -1286,6 +1323,12 @@ class SendMixin(_HostBase):
     ) -> None:
         """Run the attempt, then as many continuations as the completion asks for."""
         run_prompt = st.prompt
+        if st.approved_plan:
+            run_prompt += (
+                "\n\nWork through the approved steps within existing permissions. "
+                "Keep the checklist current. Do not stop at a milestone. "
+                "If you cannot continue, explain the blocker and what is needed."
+            )
         for _ in range(_s.MAX_ASKS_PER_TURN + 2):
             if (
                 origin.direct_user

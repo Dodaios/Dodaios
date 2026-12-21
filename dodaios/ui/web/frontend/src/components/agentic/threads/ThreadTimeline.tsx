@@ -13,6 +13,7 @@ import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener, ChatPathPrefe
 import { pictureUrls, ThreadImageFolder, viewedImages } from "./threadPictures";
 export { pictureUrls } from "./threadPictures";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
+import { ChatPullRequestContext, useThreadPullRequestContext } from "@/components/agentchat/prInlineLinks";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
@@ -1234,8 +1235,9 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
 
   useSideFileWarmup(scroller, shown.length);
   const scrollNewestLabel = t("ide_threads.scroll_newest");
+  const prContext = useThreadPullRequestContext(sessionId, timelineItems);
 
-  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathPrefetch.Provider value={prefetchPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathPrefetch.Provider value={prefetchPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><ChatPullRequestContext.Provider value={prContext}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={handleScroll}
       // Positioned, so every absolute piece inside (a screen-reader-only
@@ -1268,5 +1270,5 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, opening, ses
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-strong bg-card text-muted-foreground shadow-float transition-colors duration-150 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong">
       <ArrowDown aria-hidden className="h-4 w-4" />
     </button>}
-  </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
+  </div></ChatPullRequestContext.Provider></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });

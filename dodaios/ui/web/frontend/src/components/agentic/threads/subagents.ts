@@ -45,6 +45,8 @@ export interface SubagentEntry {
   /** The model it runs on, readable ("Haiku 5.5"); "" when the CLI does not say. */
   model: string;
   prompt: string;
+  /** True when the model runtime encrypted the delegated prompt so no plain text exists locally. */
+  promptEncrypted?: boolean;
   status: SubagentStatus;
   summary: string;
   activity: string;
@@ -192,6 +194,7 @@ function entryOf(block: ToolBlock, turn: TurnItem, depth: number, parentId: stri
     agentType: sub.agentType || pick(input, "subagent_type", "agent_type", "typename", "type_name"),
     model: modelName(sub.model || pick(input, "model", "model_id")),
     prompt,
+    promptEncrypted: !prompt && Boolean(sub.promptEncrypted),
     status: sub.status,
     summary: sub.summary,
     activity: sub.activity,
@@ -331,6 +334,7 @@ export interface DiscoveredAgent {
   role: string;
   path: string;
   prompt?: string;
+  prompt_encrypted?: boolean;
   model?: string;
   runner?: string;
   started_ms: number;
@@ -392,9 +396,11 @@ export function withTranscript(entry: SubagentEntry | null, full?: DiscoveredAge
   const blocks = history.length >= entry.blocks.length - extras.length && history.length
     ? [...history.filter((block) => block.kind !== "tool" || !known.has(block.callId)), ...extras]
     : entry.blocks;
+  const prompt = entry.prompt || text(full.prompt);
   return {
     ...entry, blocks,
-    prompt: entry.prompt || text(full.prompt),
+    prompt,
+    promptEncrypted: !prompt && Boolean(entry.promptEncrypted || full.prompt_encrypted),
     model: entry.model || modelName(full.model ?? ""),
     summary: entry.summary || full.summary,
     streamed: blocks.length > 0,
@@ -448,6 +454,7 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
       const turn = next[turnIndex] as TurnItem;
       const patched = patchThread(turn.blocks, agent.thread_id, (b) => {
         const sub = b.subagent!;
+        const prompt = text(sub.prompt) || taskPrompt(record(b.input)) || text(agent.prompt);
         return {
           ...b,
           subagent: {
@@ -455,7 +462,8 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
             description: sub.description || pathTitle(agent.path) || agent.nickname,
             agentType: sub.agentType || (agent.role && agent.role !== "default" ? agent.role : ""),
             model: sub.model || agent.model || "",
-            prompt: text(sub.prompt) || taskPrompt(record(b.input)) || text(agent.prompt),
+            prompt,
+            promptEncrypted: !prompt && Boolean(sub.promptEncrypted || agent.prompt_encrypted),
             blocks: blocks.length >= sub.blocks.length ? blocks : sub.blocks,
             summary: agent.summary || sub.summary,
             status: (sub.status === "running" && status !== "running")
@@ -479,7 +487,9 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
       isError: false, durationMs: null, approval: null, startedMs: agent.started_ms,
       subagent: {
         description, agentType, model: agent.model ?? "",
-        prompt: agent.prompt ?? "", background: true, threadId: agent.thread_id, status, summary: agent.summary,
+        prompt: agent.prompt ?? "",
+        promptEncrypted: !text(agent.prompt) && Boolean(agent.prompt_encrypted),
+        background: true, threadId: agent.thread_id, status, summary: agent.summary,
         activity: "", lastTool: "", tokens: null, toolUses: null, durationMs: null,
         startedMs: agent.started_ms, finishedMs: status === "running" ? null : agent.updated_ms || null, blocks,
       },

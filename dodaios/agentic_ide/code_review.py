@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
 from loguru import logger
 
-from dodaios.agentic_ide import github_link, review_work
+from dodaios.agentic_ide import github_link, github_status, review_work
 from dodaios.agentic_ide.github_link import GitHubError
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.http_pool import SyncHttpClientPool
@@ -82,8 +84,8 @@ _HEAD = """
 query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
     pullRequest(number:$number) {
-      id headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
-      headRef { id }
+      id headRefName headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
+      headRef { id } labels(first:30) { nodes { name } }
     }
   }
 }
@@ -143,7 +145,7 @@ def detail(token: str, repo: str, number: int, *, local: bool = True) -> dict[st
         if local
         else {}
     )
-    return {
+    detail_payload = {
         **facts,
         **pr,
         "repo": repository["nameWithOwner"],
@@ -151,6 +153,8 @@ def detail(token: str, repo: str, number: int, *, local: bool = True) -> dict[st
         "login": data["viewer"]["login"],
         "partial": bool(result.get("errors")),
     }
+    _remember_pr_state(detail_payload["repo"], number, detail_payload)
+    return detail_payload
 
 
 def github_main(token: str, repo: str, sha: str) -> bool | None:
@@ -320,6 +324,8 @@ _MUTATIONS = {
     "UNRESOLVE": ("unresolveReviewThread", "UnresolveReviewThreadInput"),
 }
 _ANY_STATE = ("OPEN", "CLOSED", "MERGED")
+#: The label that marks a pull request as waiting for a person's merge approval.
+APPROVAL_LABEL = "awaiting-approval"
 #: The states a decision applies to; everything else needs an open pull request.
 _STATES = {
     "REOPEN": ("CLOSED",),
@@ -350,9 +356,6 @@ def _mutation_input(
     if action == "ENABLE":
         return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
     if action == "MERGE":
-        if pr.get("isMergeQueueEnabled"):
-            # A queue merges in its own way; joining it is the merge the person asked for.
-            return _mutation_input(pr, "ENQUEUE", head, text, method)
         return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
     if action == "ENQUEUE":
         return {"pullRequestId": pid, "expectedHeadOid": head}
@@ -392,6 +395,24 @@ def submit(
     pr = _revision(token, repo, number, head, base)
     if pr["state"] not in _STATES.get(action, ("OPEN",)):
         raise GitHubError("This pull request changed state.", code="stale")
+    result = _decide(token, repo, number, head, pr, action, text, method, comments, thread)
+    # The thread list and the pane headers show this pull request too.
+    github_status.changed_here(repo, number, str(pr.get("headRefName") or ""))
+    return result
+
+
+def _decide(
+    token: str,
+    repo: str,
+    number: int,
+    head: str,
+    pr: dict[str, Any],
+    action: str,
+    text: str,
+    method: str,
+    comments: list[dict[str, Any]],
+    thread: str,
+) -> dict[str, Any]:
     if action in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
         body = _review_body(pr, action, head, text, comments)
         _rest(token, f"{repo}/pulls/{number}/reviews", body)
@@ -402,9 +423,22 @@ def submit(
     if action in ("ADD_LABEL", "REMOVE_LABEL") and text.strip():
         _change_label(token, repo, pr["id"], text.strip(), add=action == "ADD_LABEL")
         return {}
-    params = _mutation_input(pr, action, head, text, method, thread)
-    queued = action == "MERGE" and pr.get("isMergeQueueEnabled")
-    name, kind = _MUTATIONS["ENQUEUE" if queued else action]
+    if action == "MERGE" and pr.get("isMergeQueueEnabled"):
+        _request_queue(token, pr, head, method)
+    else:
+        answer = _mutate(token, action, _mutation_input(pr, action, head, text, method, thread))
+        opened = (answer.get("revertPullRequest") or {}).get("number")
+        if opened:
+            invalidate_pr_state(repo, number)
+            return {"opened": opened}
+    if action in ("MERGE", "ENABLE"):
+        _release_approval_label(token, repo, pr)
+    invalidate_pr_state(repo, number)
+    return {}
+
+
+def _mutate(token: str, action: str, params: dict[str, Any]) -> dict[str, Any]:
+    name, kind = _MUTATIONS[action]
     picked = "revertPullRequest { number }" if action == "REVERT" else "clientMutationId"
     query = f"mutation($input:{kind}!) {{ {name}(input:$input) {{ {picked} }} }}"
     result = github_link.graphql(token, query, {"input": params})
@@ -412,5 +446,182 @@ def submit(
     if result.get("errors") or not isinstance(answer, dict):
         logger.debug("Pull request decision refused: {}", str(result.get("errors"))[:300])
         raise GitHubError("Could not apply the decision.", code="refused")
-    opened = (answer.get("revertPullRequest") or {}).get("number")
-    return {"opened": opened} if opened else {}
+    return answer
+
+
+def _request_queue(token: str, pr: dict[str, Any], head: str, method: str) -> None:
+    """Merge through the base branch's merge queue the way the repository's own
+    tooling does: auto-merge, so GitHub queues it once its required checks pass.
+    A repository that turned auto-merge off still takes a direct entry."""
+    try:
+        _mutate(token, "ENABLE", _mutation_input(pr, "ENABLE", head, "", method))
+    except GitHubError as exc:
+        logger.info("Auto-merge refused ({}); joining the merge queue directly", exc.code)
+        _mutate(token, "ENQUEUE", _mutation_input(pr, "ENQUEUE", head, "", method))
+
+
+def _release_approval_label(token: str, repo: str, pr: dict[str, Any]) -> None:
+    """The person approved the merge: a pull request marked as waiting for that
+    approval no longer is, as when the repository's landing script approves it."""
+    labels = {node.get("name") for node in ((pr.get("labels") or {}).get("nodes") or [])}
+    if APPROVAL_LABEL not in labels:
+        return
+    try:
+        _change_label(token, repo, pr["id"], APPROVAL_LABEL, add=False)
+    except GitHubError as exc:
+        # The merge itself went through; a label left behind is only cosmetic.
+        logger.warning("Could not remove {} after the merge request: {}", APPROVAL_LABEL, exc.code)
+
+
+_PR_STATE_LOCK = threading.Lock()
+_PR_STATE_CACHE: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
+_PR_STATE_MAX = 512
+_PR_STATE_TTL = {
+    "open": 15.0,
+    "draft": 15.0,
+    "queued": 15.0,
+    "closed": 60.0,
+    "merged": 300.0,
+}
+
+
+def _normalize_pr_state(node: dict[str, Any]) -> str:
+    raw = str(node.get("state") or "").upper()
+    if raw == "MERGED":
+        return "merged"
+    if raw == "CLOSED":
+        return "closed"
+    if node.get("isInMergeQueue") or node.get("mergeQueueEntry"):
+        return "queued"
+    if node.get("isDraft"):
+        return "draft"
+    return "open"
+
+
+def _pr_state_entry(repo: str, number: int, node: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "repo": repo,
+        "number": number,
+        "state": _normalize_pr_state(node),
+        "title": str(node.get("title") or ""),
+        "url": str(node.get("url") or f"https://github.com/{repo}/pull/{number}"),
+        "additions": int(node.get("additions") or 0),
+        "deletions": int(node.get("deletions") or 0),
+    }
+
+
+def _remember_pr_state(repo: str, number: int, node: dict[str, Any]) -> dict[str, Any]:
+    entry = _pr_state_entry(repo, number, node)
+    key = (repo.casefold(), number)
+    now = time.monotonic()
+    with _PR_STATE_LOCK:
+        _PR_STATE_CACHE.pop(key, None)
+        _PR_STATE_CACHE[key] = (now, entry)
+        while len(_PR_STATE_CACHE) > _PR_STATE_MAX:
+            _PR_STATE_CACHE.pop(next(iter(_PR_STATE_CACHE)))
+    return entry
+
+
+def invalidate_pr_state(repo: str, number: int) -> None:
+    """Drop a cached pull request state after a local mutation."""
+    with _PR_STATE_LOCK:
+        _PR_STATE_CACHE.pop((repo.casefold(), number), None)
+
+
+def clear_pr_state_cache() -> None:
+    """Reset the in-memory pull request state cache (for tests)."""
+    with _PR_STATE_LOCK:
+        _PR_STATE_CACHE.clear()
+
+
+def _dedupe_pr_refs(refs: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    unique: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for repo, number in refs:
+        if not github_link.REPO_RE.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
+            continue
+        if not isinstance(number, int) or number < 1 or number > 2147483647:
+            continue
+        key = (repo.casefold(), number)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append((repo, number))
+        if len(unique) >= 50:
+            break
+    return unique
+
+
+def _build_pr_states_query(
+    misses_by_repo: dict[str, list[tuple[str, int]]],
+) -> tuple[str, dict[str, Any], list[tuple[str, list[tuple[str, str, int]]]]]:
+    var_defs: list[str] = []
+    variables: dict[str, Any] = {}
+    repo_blocks: list[str] = []
+    lookup: list[tuple[str, list[tuple[str, str, int]]]] = []
+    for r_idx, items in enumerate(misses_by_repo.values()):
+        owner, name = items[0][0].split("/")
+        o_var, n_var = f"o{r_idx}", f"n{r_idx}"
+        var_defs.extend([f"${o_var}:String!", f"${n_var}:String!"])
+        variables[o_var] = owner
+        variables[n_var] = name
+        pr_fields: list[str] = []
+        pr_lookup: list[tuple[str, str, int]] = []
+        for p_idx, (repo, number) in enumerate(items):
+            p_var = f"p{r_idx}_{p_idx}"
+            p_alias = f"p{p_idx}"
+            var_defs.append(f"${p_var}:Int!")
+            variables[p_var] = number
+            pr_fields.append(
+                f"{p_alias}:pullRequest(number:${p_var})"
+                "{number url title state isDraft isInMergeQueue additions deletions}"
+            )
+            pr_lookup.append((p_alias, repo, number))
+        r_alias = f"r{r_idx}"
+        joined_fields = " ".join(pr_fields)
+        repo_blocks.append(
+            f"{r_alias}:repository(owner:${o_var},name:${n_var})"
+            f"{{nameWithOwner {joined_fields}}}"
+        )
+        lookup.append((r_alias, pr_lookup))
+    query = f"query({','.join(var_defs)}){{{' '.join(repo_blocks)}}}"
+    return query, variables, lookup
+
+
+def pr_states(token: str, refs: list[tuple[str, int]]) -> dict[str, dict[str, Any]]:
+    """Fetch current states for up to 50 ``(repo, number)`` pull requests in one GraphQL call."""
+    unique = _dedupe_pr_refs(refs)
+    if not unique:
+        return {}
+
+    now = time.monotonic()
+    out: dict[str, dict[str, Any]] = {}
+    misses_by_repo: dict[str, list[tuple[str, int]]] = {}
+    with _PR_STATE_LOCK:
+        for repo, number in unique:
+            key = (repo.casefold(), number)
+            cached = _PR_STATE_CACHE.get(key)
+            if cached is not None and now - cached[0] < _PR_STATE_TTL.get(
+                cached[1].get("state", "open"), 15.0
+            ):
+                out[f"{key[0]}#{number}"] = cached[1]
+            else:
+                misses_by_repo.setdefault(key[0], []).append((repo, number))
+
+    if not misses_by_repo:
+        return out
+
+    query, variables, lookup = _build_pr_states_query(misses_by_repo)
+    data = (github_link.graphql(token, query, variables).get("data")) or {}
+    for r_alias, pr_lookup in lookup:
+        repo_node = data.get(r_alias)
+        if not isinstance(repo_node, dict):
+            continue
+        actual_repo = str(repo_node.get("nameWithOwner") or "")
+        for p_alias, requested_repo, number in pr_lookup:
+            node = repo_node.get(p_alias)
+            if not isinstance(node, dict):
+                continue
+            entry = _remember_pr_state(actual_repo or requested_repo, number, node)
+            out[f"{requested_repo.casefold()}#{number}"] = entry
+    return out

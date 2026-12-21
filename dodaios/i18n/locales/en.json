@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "The approved plan still has open steps. The agent reported no further progress. Check the last result before resuming.",
+    "limit": "The approved plan still has open steps. Automatic continuation reached its limit. Review progress and ask to continue."
+  },
   "google_voice": {
     "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
     "plan_required": "This account has no eligible personal Google AI subscription.",
