@@ -233,7 +233,7 @@ Team::Team(Fabric& Scene, Library* Stations, Library* Hall, Monitors& ScreensIn,
         if (Terminal.Pivots.IsValidIndex(Root))
         {
             Fuselage = Terminal.Pivots[Root];
-            Aviator.setup(Scene, Fuselage);
+            Aviator.setup(Scene, Fuselage, *Aircraft, Terminal);
             auto* Cabin = NewObject<UPointLightComponent>(Scene.Host);
             Cabin->SetupAttachment(Fuselage);
             Cabin->SetRelativeLocation(Point(-.65, -.49, 2.4));
@@ -582,7 +582,7 @@ void Team::Transfer(double Seconds, Film& Camera)
         Rider.Mount = T(FQuat(V::UpVector, P.Boarding ? UE_PI : 0.), Place);
     }
     if (Fuselage)
-        Aviator.effects(Fuselage, Seconds);
+        Aviator.effects(Seconds);
     if (manual && Fuselage)
         Aviator.view(Camera, Fuselage, Seconds);
     else if (Camera.Scene == TEXT("kestrel"))

@@ -169,7 +169,7 @@ struct LightMesh
 };
 } // namespace
 
-void Pilot::setup(Fabric& Scene, USceneComponent* Plane)
+void Pilot::setup(Fabric& Scene, USceneComponent* Plane, const Library& Aircraft, const Placement& Terminal)
 {
     auto component = [&](USceneComponent* Parent)
     {
@@ -184,14 +184,53 @@ void Pilot::setup(Fabric& Scene, USceneComponent* Plane)
     };
     Panel = component(Plane);
     Stream = component(Scene.Root);
+
+    // Keep the flame in nozzle space. Only the detached vapour samples
+    // should stay behind as the aircraft moves between trail updates.
+    LightMesh flame;
+    for (int j = 0; j < 20; ++j)
+    {
+        const auto edge = [](int k)
+        { return V(0., FMath::Cos(k * UE_TWO_PI / 20.), FMath::Sin(k * UE_TWO_PI / 20.)); };
+        const V a = edge(j), b = edge(j + 1);
+        auto ring = [&](double x, double y, double r, double t, FLinearColor tint, float start, float end)
+        {
+            const V u(x, 0., 0.), v(y, 0., 0.);
+            flame.quad(u + a * r, u + b * r, v + b * t, v + a * t, tint, start, end);
+        };
+        ring(0., .14, 29., 32., FLinearColor(.07f, .32f, 1.f), .72f, .38f);
+        ring(.14, 1., 32., 9., FLinearColor(.07f, .32f, 1.f), .38f, 0.f);
+        ring(0., .52, 23., 2., FLinearColor(.38f, .74f, 1.f), .9f, 0.f);
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        const FName name(*FString::Printf(TEXT("Jet%d"), i));
+        const int node = Aircraft.Nodes.IndexOfByPredicate([&](const Joint& n) { return n.Name == name; });
+        if (!Terminal.Pivots.IsValidIndex(node))
+            continue;
+        auto* jet = Exhaust[i] = component(Terminal.Pivots[node]);
+        jet->SetRelativeLocation(V(158., 0., 0.));
+        jet->SetVisibility(false);
+        flame.submit(jet);
+    }
 }
 
-void Pilot::effects(USceneComponent* Plane, double Seconds)
+void Pilot::effects(double Seconds)
 {
     if (!Panel || Seconds == Stamp)
         return;
     const auto& f = Deck.Body;
     const bool manual = Deck.engaged();
+    for (int i = 0; i < 4; ++i)
+        if (auto* jet = Exhaust[i])
+        {
+            const double length = (f.Boosting ? 310. : 105.) * f.Fans[i];
+            const bool show = manual && length > 4.;
+            if (jet->IsVisible() != show)
+                jet->SetVisibility(show);
+            if (show)
+                jet->SetRelativeScale3D(V(length, 1., 1.));
+        }
     if (!manual)
     {
         if (Panel->GetNumSections())
@@ -206,27 +245,14 @@ void Pilot::effects(USceneComponent* Plane, double Seconds)
         return;
     Stamp = Seconds;
     LightMesh wake;
-    const T tr = Plane->GetComponentTransform();
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; ++i)
     {
-        const auto hub = FlightModel::Mounts[i];
-        const V axis =
-            tr.TransformVectorNoScale(V(FMath::Sin(f.Tilt * UE_HALF_PI), 0., -FMath::Cos(f.Tilt * UE_HALF_PI)));
-        const V exit = tr.TransformPosition(V(-hub.x * 100., -hub.y * 100., i < 2 ? 174.8 : 178.8)) + axis * 166.;
+        if (!Exhaust[i])
+            continue;
+        const T tr = Exhaust[i]->GetComponentTransform();
+        const V exit = tr.GetLocation();
         const V cross = tr.GetUnitAxis(EAxis::Y);
-        const V other = V::CrossProduct(cross, axis);
-        const double length = (f.Boosting ? 310. : 105.) * f.Fans[i];
-        if (length > 1.)
-        {
-            for (int j = 0; j < 12; j++)
-            {
-                const auto edge = [&](int k)
-                { return cross * FMath::Cos(k * UE_TWO_PI / 12.) + other * FMath::Sin(k * UE_TWO_PI / 12.); };
-                const V a = edge(j), b = edge(j + 1), tail = exit + axis * length;
-                wake.quad(exit + a * 33., exit + b * 33., tail + b * 9., tail + a * 9., FLinearColor(.08f, .51f, 1.f),
-                          f.Boosting ? .82f : .19f, 0.);
-            }
-        }
+        const V other = tr.GetUnitAxis(EAxis::Z);
         auto& trail = Trails[i];
         if (!f.Airborne)
             trail.Reset();
