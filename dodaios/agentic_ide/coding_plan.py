@@ -72,6 +72,7 @@ async def launch(host: Any, args: dict[str, Any]) -> dict[str, Any]:
             seats[node.id] = Seat(row, picks, mode, await asyncio.to_thread(_account, row))
         base = await asyncio.to_thread(plan_checkouts.base_commit, root)
     except (ValueError, RuntimeError, OSError) as exc:
+        log.warning("Coding plan preflight refused: %s", exc)
         return _refuse(str(exc))
     brief = args["prompt"]
     run = PlanRun(service, plan, seats, root, base, brief)

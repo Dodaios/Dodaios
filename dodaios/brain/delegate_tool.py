@@ -415,6 +415,7 @@ class DelegateTool:
             try:
                 plan = CodingPlan.parse(args["tasks"])
             except ValueError as exc:
+                # Show the validation reason on the approval card itself.
                 summary["plan"] = str(exc)
             else:
                 summary["plan"] = "\n".join(
@@ -505,6 +506,7 @@ class DelegateTool:
             try:
                 CodingPlan.parse(args["tasks"])
             except ValueError as exc:
+                log.info("Declining invalid coding plan: %s", exc)
                 return ToolResult(False, None, str(exc))
         option_refs = options.get("image_refs")
         for raw_refs in (args.get("image_refs"), option_refs):
