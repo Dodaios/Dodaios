@@ -88,6 +88,7 @@ def test_engineering_turn_reaches_the_api_once(
         {"direct_user": False},
         {"control_owned": True},
         {"native_goal": True},
+        {"approved_plan": True},
         {"routine_run": True},
         {"incoming": object()},
         {"background_result": True},
@@ -99,12 +100,16 @@ async def test_wrappers_and_automation_are_not_new_requests(extra, briefs_on, mo
     from dodaios.agent_chat.service_parts.send import SendMixin
 
     data = dict(
-        session=SimpleNamespace(surface="agent"),
+        session=SimpleNamespace(
+            surface="agent", model="selected", effort="", computer_id="", cwd=""
+        ),
+        selected_runner="codex-cli",
         direct_user=True,
         author=None,
         incoming=None,
         control_owned=False,
         native_goal=False,
+        approved_plan=False,
         display_text=None,
         routine_run=False,
         background_result=False,

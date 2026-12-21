@@ -736,7 +736,7 @@ class SendMixin(_HostBase):
         if st.session.surface != "agent" or not st.direct_user:
             return
         if any((st.author, st.incoming, st.control_owned, st.routine_run, st.native_goal,
-                st.background_result, st.text.startswith("/"))):
+                st.background_result, st.approved_plan, st.text.startswith("/"))):
             return
         from dodaios.briefs import Recipient, settings
 
