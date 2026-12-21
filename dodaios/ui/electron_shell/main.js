@@ -20,12 +20,12 @@ const {
   applyWindowIdentity,
   readDesktopIdentity,
 } = require("./app_identity");
-const { allowStartupPaint } = require("./startup_paint");
+const { allowStartupPaint, disableFalseWindowOcclusion } = require("./startup_paint");
 const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { browserDisplayName, isAllowedWebUrl } = require("./user_agent");
-const { canopyBounds, closeHiddenWindows } = require("./window_lifecycle");
+const { canopyBounds, closeHiddenWindows, watchLauncher } = require("./window_lifecycle");
 
 function envStr(name, fallback = "") {
   const value = process.env[name];
@@ -84,6 +84,8 @@ if (process.platform === "linux" && envStr("DODAIOS_ELECTRON_NO_SANDBOX", "0") =
   app.commandLine.appendSwitch("no-sandbox");
   app.commandLine.appendSwitch("disable-gpu-sandbox");
 }
+
+disableFalseWindowOcclusion(app.commandLine);
 
 function sameAppOrigin(urlStr, appUrl = APP_URL) {
   try {
@@ -947,6 +949,9 @@ async function startControlServer() {
 }
 
 if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
+  if (process.env.DODAIOS_SHELL_WATCH_STDIN === "1") {
+    watchLauncher(app, process.stdin);
+  }
   app.whenReady().then(async () => {
     applyMacDockIcon(app, nativeImage, APP_IDENTITY);
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));

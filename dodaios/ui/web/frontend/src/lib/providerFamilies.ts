@@ -52,6 +52,7 @@ export interface AgentRowStatus {
 
 export interface AgentStatus {
   brain_primary: string;
+  sub_model_override?: string | null;
   mapping: AgentRowStatus[];
 }
 

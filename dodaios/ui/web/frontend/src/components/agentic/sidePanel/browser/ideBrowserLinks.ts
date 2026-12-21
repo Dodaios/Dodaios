@@ -7,6 +7,8 @@ import { IDE_SECTIONS } from "@/lib/ideSections";
 import { openExternalUrl } from "@/lib/openExternal";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
+import { pullRequestOfUrl, usePullRequestPanelStore, type PullRequestRef } from "@/store/idePullRequest";
+import { prefetchDetail } from "@/views/codeReview/api";
 
 export interface IdeBrowserLink {
   id: number;
@@ -93,16 +95,36 @@ export function showInIdeBrowser(url: string): boolean {
   return true;
 }
 
+/** Show a GitHub pull request in the side panel's own Pull request tab. */
+export function showPullRequest(ref: PullRequestRef): boolean {
+  prefetchDetail(ref);
+  usePullRequestPanelStore.getState().show(ref);
+  if (!IDE_SECTIONS.includes(useEventStore.getState().activeSection)) showCodingThreads();
+  useIdeSidePanelStore.getState().openTab("pull-request");
+  return true;
+}
+
 /**
- * Open a web link the person clicked: in the app's own browser or in their
- * default browser, as they choose each time or chose once for good
- * (Settings, App). Outside the desktop window, and for anything that is not
- * a web address, it opens in the browser as before.
+ * Open a link the person clicked. A GitHub pull request opens in the side
+ * panel's Pull request tab, where it can be reviewed and merged; any other web
+ * address goes to {@link openWebLink}.
+ */
+export async function openLink(url: string): Promise<boolean> {
+  if (!url) return false;
+  const pullRequest = pullRequestOfUrl(url);
+  return pullRequest ? showPullRequest(pullRequest) : openWebLink(url);
+}
+
+/**
+ * Open a web page: in the app's own browser or in the person's default
+ * browser, as they choose each time or chose once for good (Settings, App).
+ * Outside the desktop window, and for anything that is not a web address, it
+ * opens in the browser as before.
  *
  * Resolves false only when no browser could be reached; a choice the person
  * cancelled is no failure.
  */
-export async function openLink(url: string): Promise<boolean> {
+export async function openWebLink(url: string): Promise<boolean> {
   if (!url) return false;
   if (!canOpenLinksInApp() || !isWebAddress(url)) return openExternalUrl(url);
   const { preference } = useLinkChoiceStore.getState();

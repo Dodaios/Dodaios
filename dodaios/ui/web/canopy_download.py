@@ -16,6 +16,8 @@ from dodaios.platform import user_dirs
 # files it serves. Bump both when shipping a new offline installer.
 CANOPY_SETUP_SIZE = 712723698
 CANOPY_SETUP_SHA256 = "024ba981c1334061d053c04da12fc2ffd38e5883ada2002e70d260ecad29ad0e"
+# The station with the renderer restart fix uses the same cooked game.
+_QUALITY_SETUP = (712726764, "166c4e70c388b5d4191e66e5ea4b05649aa539fdbe7e3c0040191b2c6825ddb0")
 _INSTALLER = "Canopy-Setup.exe"
 _SAVE_LOCK = threading.Lock()
 
@@ -42,14 +44,14 @@ def _verified(path: Path, info: os.stat_result, output: IO[bytes] | None = None)
         _linked(info)
         or not stat.S_ISREG(info.st_mode)
         or info.st_nlink != 1
-        or info.st_size != CANOPY_SETUP_SIZE
+        or info.st_size not in (CANOPY_SETUP_SIZE, _QUALITY_SETUP[0])
     ):
         return False
     digest = hashlib.sha256()
     with path.open("rb") as source:
         if not os.path.samestat(info, os.fstat(source.fileno())):
             raise ValueError("Installer changed before verification")
-        remaining = CANOPY_SETUP_SIZE
+        remaining = info.st_size
         while remaining:
             chunk = source.read(min(1024 * 1024, remaining))
             if not chunk:
@@ -58,14 +60,16 @@ def _verified(path: Path, info: os.stat_result, output: IO[bytes] | None = None)
             digest.update(chunk)
             if output is not None:
                 output.write(chunk)
-        if source.read(1) or digest.hexdigest() != CANOPY_SETUP_SHA256:
+        if source.read(1) or (info.st_size, digest.hexdigest()) not in {
+            (CANOPY_SETUP_SIZE, CANOPY_SETUP_SHA256), _QUALITY_SETUP,
+        }:
             return False
         after = path.lstat()
         return (
             os.path.samestat(info, after)
             and not _linked(after)
             and after.st_nlink == 1
-            and after.st_size == CANOPY_SETUP_SIZE
+            and after.st_size == info.st_size
             and after.st_mtime_ns == info.st_mtime_ns
         )
 

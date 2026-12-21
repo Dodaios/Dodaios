@@ -1,9 +1,11 @@
+import { PassThrough } from "node:stream";
+import { once } from "node:events";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { canopyBounds, closeHiddenWindows } = require("../window_lifecycle.js");
+const { canopyBounds, closeHiddenWindows, watchLauncher } = require("../window_lifecycle.js");
 
 function fakeWindow({ visible, destroyed = false }) {
   return {
@@ -84,3 +86,20 @@ test("a window that is already gone is skipped, and the map may shrink while it 
   assert.equal(gone.destroyCount, 0);
   assert.equal(windows.has("quick-chat"), false);
 });
+
+for (const early of [false, true]) {
+  test(`shell quits when the launcher exits ${early ? "before" : "after"} startup`, async () => {
+    const input = new PassThrough();
+    let quits = 0;
+    const ended = once(input, "end");
+    if (early) input.end();
+    watchLauncher({ quit() { quits++; } }, input);
+    if (!early) {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(quits, 0);
+      input.end();
+    }
+    await ended;
+    assert.equal(quits, 1);
+  });
+}

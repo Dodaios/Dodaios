@@ -317,7 +317,7 @@ export interface TurnItem {
    */
   codingThreads?: CodingThreadRef[];
   /** Per-turn git checkpoint saved when this turn finished (`checkpoint_created`). */
-  checkpoint?: { ref: string; commit: string; filesChanged: number };
+  checkpoint?: { ref: string; commit: string; filesChanged: number; paired?: boolean };
 }
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
@@ -1833,7 +1833,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       if (!turnId || !ref) return base;
       return updateTurn(base, turnId, (turn) => ({
         ...turn,
-        checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0 },
+        checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0, paired: !!str(p.before) && !!str(p.workspace) },
       }));
     }
 

@@ -1,0 +1,76 @@
+"""Verify that a full-resolution, high-contrast frame alone cannot pass visual parity."""
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+from PIL import Image
+from Tools.qualify_native import (
+    MATERIALS,
+    appearance,
+    compare_windows,
+    request_exit,
+    verify_renderer,
+)
+
+
+class RenderQualityTests(unittest.TestCase):
+    def test_shutdown_waits_only_for_an_active_package_operation(self):
+        http = Mock()
+        http.post.side_effect = [
+            SimpleNamespace(ok=False, status=409),
+            SimpleNamespace(ok=True, status=200),
+            SimpleNamespace(ok=False, status=403),
+        ]
+        with patch("Tools.qualify_native.time.sleep") as wait:
+            request_exit(http, "test")
+            with self.assertRaisesRegex(RuntimeError, "403"):
+                request_exit(http, "test")
+        wait.assert_called_once_with(1)
+        self.assertEqual(http.post.call_count, 3)
+
+    def test_shader_evidence_is_required_for_every_renderer(self):
+        complete = f"Canopy surfaces ready: {len(MATERIALS)} on METAL_SM6"
+        paint = "Canopy entry: workstation paint confirmed"
+        for line in (complete, paint, "Canopy missing surface River\n" + paint):
+            with self.assertRaises(ValueError):
+                verify_renderer(line)
+        logs = complete + "\n" + paint
+        verify_renderer(logs)
+        with self.assertRaisesRegex(ValueError, "fallback"):
+            verify_renderer(logs + "\nLogMaterial: Warning: Default Material will be used in game.")
+
+    def test_unchanged_geometry_rejects_flat_or_discoloured_surfaces(self):
+        y, x = np.indices((576, 1024))
+        large_shapes = (x // 128 + y // 96) % 2 * 64 + 64
+        texture = (x // 3 + y // 3) % 2 * 48 - 24
+        pixels = np.repeat((large_shapes + texture)[:, :, None], 3, axis=2)
+
+        def frame(rgb):
+            return {
+                "mode": "4k",
+                "district": 0,
+                "view": "home",
+                "triangles": 111,
+                "width": 3840,
+                "height": 2160,
+                "screenshot": "district.png",
+                "appearance": appearance(Image.fromarray(rgb.astype(np.uint8))),
+            }
+
+        reference = {"platform": "Windows", "version": "1", "frames": [frame(pixels)]}
+        compare_windows([frame(pixels + 2)], reference, "1")
+        moving = pixels.copy()
+        moving[:64, :64] = 220
+        compare_windows([frame(moving)], reference, "1")
+        for changed in (pixels - texture[:, :, None], pixels + [40, 0, 0]):
+            self.assertGreater(changed.std(), 8)
+            with self.assertRaisesRegex(ValueError, "surface detail"):
+                compare_windows([frame(changed)], reference, "1")
+        with self.assertRaisesRegex(ValueError, "triangles"):
+            compare_windows([{**frame(pixels), "triangles": 23}], reference, "1")
+        with self.assertRaisesRegex(ValueError, "Windows reference"):
+            compare_windows([frame(pixels)], reference, "2")
+        with self.assertRaises(ValueError):
+            compare_windows([], reference, "1")

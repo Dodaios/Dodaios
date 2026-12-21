@@ -11,6 +11,107 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [7.3.1] — 2026-12-21
+
+This release carries every change of 7.3.0 below, which was tagged but not published.
+
+### Fixed
+
+- Send an edit made in the same second as the last commit to another computer: the copy for a thread there kept the committed version of a file whose size did not change (#2674)
+- Keep the spinners of running chats in the sidebar moving while the window is visible but not focused (#2666)
+
+---
+
+## [7.3.0] — 2026-12-21
+
+### Added
+
+- Open a GitHub pull request link in its own Pull request tab of the IDE side panel and take it up to the merge there: checks, reviews and line comments, conflicts, ready for review, auto-merge and the merge queue. The tab opens fast, and a server that is older than the app asks for a restart instead of failing (#2658, #2664)
+- Undo and redo chosen edits of a coding chat with a time machine: each reversal is reviewed against the current files, and a conflict needs a decision before anything is written (#2662)
+- Show the whole file with its changes in place in the Changes review (#2661)
+- Choose a project source before connecting a folder in the IDE (#2654)
+- Show installed Ollama models with their tool support, and let agents pick a visible model and a default worker model (#2647)
+- Pick a provider's model on the Agents page and see the exact model ID and upstream error (#2651)
+
+### Changed
+
+- Send only what changed for each turn of a thread on another computer: an unchanged turn sends nothing instead of the whole folder again (#2660)
+- Check a coding session handed over to another provider against a reviewed brief and its files before the new provider takes over (#2656)
+- Harden security across the local API, configuration, git and system calls, trust rules and marketplace plugins (#2640)
+
+### Fixed
+
+- Refuse a connected computer that is really this computer, so a thread never runs here while the app names another computer (#2663)
+- Show the cloud mark, with the computer's name, for every thread that runs on another computer (#2659)
+- Show images an agent inspected with their work group and fold them with the trace (#2657)
+- Read answers aloud in the Agentic IDE with Grok Voice again, and show playback errors (#2655)
+- Keep loading spinners moving in a visible desktop window (#2652)
+- Keep pinned provider and chat models, and show which gateway model a provider Test used (#2651)
+- Close the desktop window on macOS and Linux when the app behind it stops, even without a clean shutdown (#2643)
+- Size API key fields to the settings pane (#2647)
+- Keep a coding agent stopped when Stop is pressed during a provider failover (#2641)
+
+---
+
+## [7.2.1] — 2026-12-17
+
+### Changed
+
+- Maintenance release.
+
+---
+
+## [7.2.0] — 2026-12-17
+
+### Added
+
+- Open the Canopy campus in its own resizable desktop window from the tree button, on a second display when there is one; a repeat click brings the running campus to the front. The base app still starts without an engine or art tools (#2542)
+- Choose where a web link clicked in the desktop app opens: in the app's own browser beside the chat, or in the default browser (#2620)
+- Mark numbered regions on a chat or IDE image and attach comments to the original pixels (#2618)
+- Pick a coding harness for local and cloud Ollama models (#2612)
+- Switch a coding agent to another provider automatically when its provider keeps failing, with a threshold per provider (#2587)
+- Fork an earlier turn of a coding thread into its own checkpoint worktree while newer turns keep running (#2577)
+- Review a thread's edits and working changes beside the conversation (#2576)
+- Merge a ready pull request with one button on the rebuilt Feature reviews page, with links to the agent threads and sync with GitHub (#2572)
+- Browse a coding session's commits by date, with searchable file trees, inline diffs and colors by change status (#2592)
+- Answer up to six coding thread questions in one go: move between them, dictate answers and review them before sending (#2590)
+- See the whole voice call in the call card, with the call's state on its rim (#2571)
+- Copy the edited fields of a draft in a coding chat (#2567)
+
+### Changed
+
+- Keep the app responsive with about twenty coding agents at work: background work now follows what changed instead of the number of agents, and readers that held the interpreter run in a worker process or only when their files change (ADR-0049) (#2599, #2585, #2595, #2603, #2608, #2600, #2568)
+- Show a usable window sooner: the backend starts beside the window, first clicks stay off the serving loop, and long chats mount on demand (#2581)
+- Load the first screen from 15 script files instead of 133 (#2622)
+- Show the list of coding-agent CLIs at once after a restart (#2607)
+- Keep large tool output out of the chat database, in compressed files that read back transparently (#2606)
+- Open a file named in a thread's trace, and the first file after a start, at once with its changes (#2591, #2601)
+- Open the chat image viewer at once from cached previews, and show long or wide pictures readable instead of as a thin strip (#2597, #2574)
+- Open sub-agent chats without waiting for their siblings' history, and show their status accurately on Windows (#2569)
+- Keep Windows dictation responsive while the desktop stalls: a hold ends on the first key lifted, only the captured speech is processed, and the final words are prepared at pauses (#2570, #2582, #2586)
+- Keep the call card visible and open the microphone at pickup, so the first words of a voice call are heard (#2575)
+- Count a coding session's commits from its own agents and their sub-agents, without the history a fork inherited (#2621)
+- Ground agent prompts in domain terminology and measurable outcomes (#2593)
+- Leave new, uncommitted files on this computer when a thread moves elsewhere (#2589)
+- Run one frontend build at a time on a computer (#2610)
+- Remove the cloud bar above the thread composer (#2605)
+
+### Fixed
+
+- Keep both attachments when two dropped images share a file name (#2629)
+- Stop the thinking pet when only delegated work remains, and show how many agents are still at work (#2617)
+- Finish a confirmed turn while its CLI shuts down instead of holding the composer open (#2619)
+- Start "Send now" for a queued message as soon as the agent acknowledges the prompt (#2625)
+- Recover queued actions, close stopped turns and show busy states on the queue buttons (#2588)
+- Fork a coding chat from the selected answer with its history frozen there (#2627)
+- Keep inline visualization controls from covering thread questions (#2626)
+- Show new coding projects under the home folder in the sidebar (#2609)
+- Keep the open coding chat and the sidebar in step when the execution target changes (#2594)
+- Make Continue in Cloud work for large projects and agent worktrees (#2573)
+- Build the frontend on Windows and macOS again, where two call file names differed only in case (#2578)
+
+---
+
 ## [7.1.0] — 2026-12-14
 
 ### Added

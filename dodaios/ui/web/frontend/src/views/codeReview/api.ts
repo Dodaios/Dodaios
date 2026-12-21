@@ -3,7 +3,7 @@ import { useT } from "@/i18n";
 
 export type Ref = { repo: string; number: number };
 export type Agent = { thread: string; title: string; name: string; model: string };
-type Actor = { login: string } | null;
+type Actor = { login: string; avatarUrl?: string; __typename?: string } | null;
 type Connection<T> = { nodes: T[]; totalCount: number };
 export type Check = {
   name?: string; context?: string; status?: string; state?: string; conclusion?: string;
@@ -19,6 +19,8 @@ export type Note = { author: Actor; body: string; createdAt: string; url: string
 export type Thread = {
   path: string; line: number | null; originalLine: number | null; diffSide: string;
   isResolved: boolean; isOutdated: boolean; comments: Connection<Note>;
+  /** Absent from an older backend. */
+  id?: string; viewerCanReply?: boolean; viewerCanResolve?: boolean; viewerCanUnresolve?: boolean;
 };
 export type Commit = { oid: string; messageHeadline: string; author: { name: string } | null; committedDate?: string; timestamp?: number; url?: string };
 export type Detail = Row & {
@@ -29,10 +31,17 @@ export type Detail = Row & {
   changedFiles: number; mergeStateStatus: string; viewerDidAuthor: boolean; viewerCanUpdate: boolean;
   viewerCanEnableAutoMerge: boolean; viewerCanDisableAutoMerge: boolean; partial: boolean;
   autoMergeRequest: { mergeMethod: string } | null; mergeQueueEntry: { position: number } | null;
-  repository: { labels?: { nodes: { name: string }[] }; viewerPermission: string; squashMergeAllowed: boolean; mergeCommitAllowed: boolean; rebaseMergeAllowed: boolean };
+  repository: {
+    labels?: { nodes: { name: string; color?: string; description?: string | null }[] }; viewerPermission: string;
+    squashMergeAllowed: boolean; mergeCommitAllowed: boolean; rebaseMergeAllowed: boolean; isPrivate?: boolean;
+  };
   labels: { nodes: { name: string; color: string }[] };
-  reviewRequests: { nodes: { requestedReviewer: { login?: string; __typename: string } | null }[] };
+  reviewRequests: { nodes: { requestedReviewer: { login?: string; avatarUrl?: string; __typename: string } | null }[] };
   comments: Connection<Note>; reviews: Connection<Note>; reviewThreads: Connection<Thread>;
+  /** Absent from an older backend. */
+  url?: string; mergedAt?: string | null; closedAt?: string | null; mergedBy?: Actor;
+  headRef?: { id: string } | null; headRepository?: { nameWithOwner: string } | null;
+  isMergeQueueEnabled?: boolean; isInMergeQueue?: boolean;
 };
 export type LineNote = { path: string; line: number; side: "LEFT" | "RIGHT"; body: string };
 export type FileChange = {
@@ -40,7 +49,11 @@ export type FileChange = {
   additions: number; deletions: number; patch: string | null;
 };
 export type Page = { rows: Row[]; next: string | null; total: number; login: string };
-export type Decision = { action: string; text?: string; method?: string; comments?: LineNote[] };
+export type Decision = { action: string; text?: string; method?: string; comments?: LineNote[]; thread?: string };
+export type Artifact = {
+  number: number; name: string; type: string; author: string | null; updatedAt: string | null;
+  markdown: string | null; html: string | null;
+};
 
 const ROOT = "/api/agentic-ide/git/github/review";
 export const keyOf = (ref: Ref) => ref.repo.toLowerCase() + "#" + ref.number;
@@ -63,17 +76,41 @@ export async function read<T>(path: string, params: Record<string, string | numb
   } : { cache: "no-store" });
   if (!result.headers.get("content-type")?.includes("application/json")) throw new Error("unavailable");
   const value = await result.json();
-  if (!result.ok) throw new Error(value.detail === "Not Found" ? "unavailable" : value.detail);
+  // A rejected field list is the request of a newer app than the server running it.
+  if (!result.ok) throw new Error(value.detail === "Not Found" ? "unavailable" : typeof value.detail === "string" ? value.detail : "app_outdated");
   return value;
 }
 
 export const getInbox = (scope: string, after: string, search: string) =>
   read<Page>("/inbox", { scope, after, search });
-export const getDetail = (pr: Ref) => read<Detail>("/detail", { repo: pr.repo, number: pr.number });
+/** `lean` leaves out the local git and main checks only the Code Review page shows. */
+export const getDetail = (pr: Ref, lean = false) =>
+  read<Detail>("/detail", { repo: pr.repo, number: pr.number, ...(lean ? { lean: 1 } : {}) });
+const prefetched = new Map<string, { at: number; answer: Promise<Detail> }>();
+/** How long a read started by a click waits to be picked up by the tab it opened. */
+const PREFETCH_MS = 15_000;
+
+/** Start reading a pull request the moment its link is clicked, while its tab's code still loads. */
+export function prefetchDetail(pr: Ref): void {
+  const answer = getDetail(pr, true);
+  // The tab that takes it reports a failure; an untaken one is just dropped.
+  answer.catch(() => undefined);
+  prefetched.set(keyOf(pr), { at: Date.now(), answer });
+}
+
+/** The read a click started for this pull request, once, if it is recent. */
+export function takePrefetched(pr: Ref): Promise<Detail> | undefined {
+  const hit = prefetched.get(keyOf(pr));
+  prefetched.delete(keyOf(pr));
+  return hit && Date.now() - hit.at < PREFETCH_MS ? hit.answer : undefined;
+}
+
 export const getFiles = (pr: Detail, page: number) =>
   read<{ rows: FileChange[] }>("/files", { ...revision(pr), page });
+export const getArtifacts = (pr: Detail, page: number) =>
+  read<{ rows: Artifact[]; more: boolean }>("/artifacts", { repo: pr.repo, number: pr.number, head: pr.headRefOid, page });
 export const submit = (pr: Detail, decision: Decision) =>
-  read<{ ok: boolean }>("/submit", {}, { ...revision(pr), ...decision });
+  read<{ ok: boolean; opened?: number }>("/submit", {}, { ...revision(pr), ...decision });
 
 export function useText() {
   const t = useT();
@@ -82,7 +119,7 @@ export function useText() {
 
 export function errorKey(error: unknown) {
   const code = error instanceof Error ? error.message : "";
-  return ["stale", "not_connected", "unreachable", "repo_missing", "rate_limited", "refused", "unavailable"].includes(code)
+  return ["stale", "not_connected", "unreachable", "repo_missing", "rate_limited", "refused", "unavailable", "app_outdated"].includes(code)
     ? code : "failed";
 }
 

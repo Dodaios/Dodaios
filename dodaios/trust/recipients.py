@@ -24,10 +24,16 @@ _ADDRESS = re.compile(r"<([^<>]+)>")
 
 def normalize_recipient(value: str) -> str:
     """``"Ada <Ada@Example.com>"`` -> ``ada@example.com``; a handle keeps its text."""
+    from email.utils import getaddresses
+
     text = (value or "").strip()
-    match = _ADDRESS.search(text)
-    if match:
-        text = match.group(1).strip()
+    if not text:
+        return ""
+    if "<" in text or "@" in text:
+        parsed = [addr.strip() for _, addr in getaddresses([text]) if addr and addr.strip()]
+        if parsed:
+            return parsed[-1].lower()
+        return ""
     return text.lower()
 
 
@@ -66,7 +72,7 @@ class KnownRecipients:
     def knows(self, value: str) -> bool:
         key = normalize_recipient(value)
         if not key:
-            return True
+            return False
         with self._lock:
             self._load()
             return key in self._known

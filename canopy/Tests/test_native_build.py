@@ -102,6 +102,7 @@ class NativeBuildTests(unittest.TestCase):
                 self.assertIn("--portable", plan["verify"])
                 self.assertEqual(list(plan)[-4:], ["cook", "package", "verify", "freeze"])
                 self.assertIn("Tools/freeze_unix.py", plan["freeze"])
+                self.assertIn("--installer", plan["freeze"])
                 self.assertIn(str(job.out / "Release"), plan["freeze"])
                 self.assertIn(str(job.out / "launcher.json"), plan["freeze"])
                 source_only = replace(job, source_station_only=True).plan()
@@ -124,6 +125,9 @@ class NativeBuildTests(unittest.TestCase):
         self.assertNotIn("export", reuse)
         self.assertNotIn("contact", reuse)
         self.assertNotIn("kestrel", reuse)
+        self.assertIn("Tools/airspace.py", reuse["airspace"])
+        self.assertLess(list(reuse).index("airspace"), list(reuse).index("geometry"))
+        self.assertTrue({"Airframe", "Vapor"}.issubset(native.MATERIALS))
         self.assertIn("geometry", reuse)
 
     def test_windows_uses_existing_installer_driver(self):

@@ -381,7 +381,7 @@ class TelegramApprovalBridge:
         sent = self._sent.get(approval_id)
         lang = sent.lang if sent else notification_language("")
         owner = self._owner(self._channel())
-        if owner is not None and from_user is not None and str(from_user) != str(owner):
+        if owner is None or from_user is None or str(from_user) != str(owner):
             return phrase("telegram_expired", lang)
         if sent is None:
             return phrase("telegram_expired", lang)

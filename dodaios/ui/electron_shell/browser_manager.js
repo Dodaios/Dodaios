@@ -317,7 +317,9 @@ class BrowserSurfaceManager {
     const wc = this._tabWebContents(tab);
     if (!wc) return;
     if (typeof wc.setBackgroundThrottling === "function") {
-      wc.setBackgroundThrottling(true);
+      // A visible side panel is on screen. Leaving the throttle on pauses
+      // that page's loading spinners until the next click.
+      wc.setBackgroundThrottling(!isVisible);
     }
     if (isVisible) {
       tab.hiddenSince = 0;

@@ -108,17 +108,19 @@ async function saveInstaller(signal: AbortSignal): Promise<SaveStatus> {
   return await revealInFolder(path) ? "saved" : "reveal_failed";
 }
 
-function CanopyUnavailable({ retry, retryDisabled, windows, action, notice, separate, here }: {
+function CanopyUnavailable({ retry, retryDisabled, windows, packageName, action, notice, separate, here }: {
   here: boolean;
   retry?: () => void;
   retryDisabled: boolean;
   windows: boolean;
+  packageName: string | null;
   action: ReactNode;
   notice: ReactNode;
   separate: string | null;
 }) {
   const t = useT();
-  const instructions = action ? t("sidebar.canopy.desktop") : windows
+  const instructions = packageName ? fill(t("sidebar.canopy.package"), { installer: packageName })
+    : action ? t("sidebar.canopy.desktop") : windows
     ? fill(t("sidebar.canopy.windows"), { installer: INSTALLER })
     : t("sidebar.canopy.offline");
 
@@ -167,9 +169,12 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const t = useT();
   const lang = useUiLanguage();
   const origin = canopyOrigin(window.location.hostname, window.location.port);
-  const windows = /Windows|Win32|Win64/i.test(`${navigator.platform} ${navigator.userAgent}`);
+  const platform = navigator.platform || navigator.userAgent;
+  const windows = /Windows|Win32|Win64/i.test(platform);
   const embedded = hasEmbeddedDesktopBridge();
-  const native = Boolean(origin && windows && embedded);
+  const packageName = embedded && origin && /Mac|Linux/i.test(platform)
+    ? (/Mac/i.test(platform) ? "Canopy.pkg" : "Canopy.deb") : null;
+  const native = Boolean(origin && embedded && (windows || packageName));
   const [status, setStatus] = useState<Status>("checking");
   const [showAddress, setShowAddress] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
@@ -233,7 +238,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   }, [detached, native, status, startInstalled]);
 
   async function save() {
-    if (!native || pending.current) return;
+    if (!native || !windows || pending.current) return;
     const request = new AbortController();
     pending.current = request;
     setSaveStatus("saving");
@@ -297,7 +302,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
   const busy = saveStatus === "saving" || launch === "starting";
   const revealed = saveStatus === "saved";
   const saveLabel = revealed ? t("sidebar.canopy.reveal") : t("sidebar.canopy.save");
-  const action = native && (
+  const action = native && (windows || !ready) && (
     <>
       {!ready && (
         <Button type="button" disabled={busy} onClick={startInstalled} aria-busy={launch === "starting"}>
@@ -306,7 +311,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
           {t(launch === "starting" ? "sidebar.canopy.starting" : "sidebar.canopy.start")}
         </Button>
       )}
-      <Button
+      {windows && <Button
         type="button"
         size={ready ? "sm" : "default"}
         variant="outline"
@@ -319,10 +324,10 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
         {saveStatus === "saving" ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> :
           revealed ? <FolderOpen aria-hidden /> : <Download aria-hidden />}
         <span className={ready ? "hidden md:inline" : undefined}>{saveLabel}</span>
-      </Button>
+      </Button>}
     </>
   );
-  const failure = launch === "failed" && !ready ? t("sidebar.canopy.start_failed")
+  const failure = launch === "failed" && !ready ? t(packageName ? "sidebar.canopy.offline" : "sidebar.canopy.start_failed")
     : saveStatus === "save_failed" || saveStatus === "legacy" ? t("sidebar.canopy.save_failed")
     : saveStatus === "reveal_failed" ? t("sidebar.canopy.reveal_failed") : null;
   const notice = (failure || saveStatus === "saved" || saveStatus === "manual") && (
@@ -418,6 +423,7 @@ export default function CanopyDialog({ onClose, detached = false }: { onClose: (
       ) : (
         <CanopyUnavailable
           windows={windows}
+          packageName={packageName}
           action={action}
           notice={notice}
           separate={separate}

@@ -18,9 +18,10 @@ from dodaios.ui.web.canopy_download import _linked, _require_directory
 # Pin the frozen application, its game inventory and every player resource
 # independently of any local files. The frozen station verifies the game.
 CANOPY_ACTIVE_SHA256 = "4f252791aca1d1eae42c2fa8875d99c3fd2249d8037dcd2032291745ebaf9aa2"
+_QUALITY_SHA256 = "03a9f328b3bd92e21009b949b7c60894aefe03b52a230f6fa3201005efdd7fcd"
 _STUDIO_SHA256 = "d20bb7d377bb476998d7da63c5f10cf663ab4a424f34aecb9debde4953401965"
 _ESTUARY_SHA256 = "578c66134bacf516ed6a73dee56fac49c12389c26d3d285a44a3dee4fcb95dc0"
-_KESTREL_FLIGHT_SHA256 = "04a8e226d5af11dbda838e9973b89f842eb395cfa54e03abf24e6714165345a6"
+_KESTREL_FLIGHT_SHA256 = "b54d52e4bd28140fa01a9c8dfc929d14b890b52838ee2bab30fbcad02140dc6d"
 _KESTREL_UHD_SHA256 = "a89a50dc74d5ebf134538c07b150160ae74cf1d30ce4d5894929533fac832d06"
 _KESTREL_SHA256 = "d0d6a2e2c38ca83abbeaf11bb066096af308f9e331a20b07659b3918a43ae8b6"
 _SHADERS_SHA256 = "4fbd6d3103851116c6e64b40343f8faf7cb34dcaa736063c14fd147e1a2949bd"
@@ -101,6 +102,7 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
         files = _FILES
         pins = {
             CANOPY_ACTIVE_SHA256,
+            _QUALITY_SHA256,
             _KESTREL_FLIGHT_SHA256,
             _KESTREL_UHD_SHA256,
             _KESTREL_SHA256,
@@ -144,9 +146,19 @@ def _verified_program(root: Path, locks: ExitStack) -> Path:
     return root / _LAUNCHER
 
 
-def _environment() -> dict[str, str]:
+def _environment(platform: str) -> dict[str, str]:
     # Do not pass account credentials or PYTHONPATH to the independent
     # process. It locates the per-user workspace through its own marker.
+    if platform != "win32":
+        desktop = {
+            "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "DISPLAY", "XAUTHORITY",
+            "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS",
+        }
+        return {
+            **{key: value for key, value in os.environ.items() if key in desktop},
+            "PATH": os.defpath,
+            "PYINSTALLER_RESET_ENVIRONMENT": "1",
+        }
     names = {
         "APPDATA",
         "LOCALAPPDATA",
@@ -179,21 +191,25 @@ def _environment() -> dict[str, str]:
     return env
 
 
-def start_installed_studio() -> None:
-    """Start only the pinned per-user station. Never execute an installer."""
+def start_installed_studio(platform: str) -> None:
+    """Start only a verified station. Never execute an installer."""
     global _process
     with _LOCK, ExitStack() as locks:
         if _process is not None and _process.poll() is None:
             return
-        local = user_dirs.real_local_app_data()
-        if not local:
-            raise ValueError("Unavailable local app folder")
-        root = Path(local) / "Dodaios" / "Canopy" / "Station"
-        program = _verified_program(root, locks)
+        if platform == "win32":
+            local = user_dirs.real_local_app_data()
+            if not local:
+                raise ValueError("Unavailable local app folder")
+            program = _verified_program(Path(local) / "Dodaios" / "Canopy" / "Station", locks)
+        else:
+            from dodaios.ui.web.canopy_unix import verified_program
+
+            program = verified_program(platform)
         _process = subprocess.Popen(
             [str(program), "--no-open"],
-            cwd=root,
-            env=_environment(),
+            cwd=program.parent,
+            env=_environment(platform),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

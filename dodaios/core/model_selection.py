@@ -7,6 +7,13 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+# Preferred ids for model-less construction. A live gateway list is not
+# permission to charge for a different model.
+GATEWAY_DEFAULTS = {
+    "nvidia": "moonshotai/kimi-k3.1-pro",
+    "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",
+}
+
 
 @dataclass(frozen=True)
 class ModelSelection:

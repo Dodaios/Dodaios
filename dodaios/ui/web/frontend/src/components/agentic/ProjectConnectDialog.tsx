@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, FolderOpen, Loader2, Pencil, X } from "lucide-react";
+import { Command } from "cmdk";
+import { cloneGitHubRepo, GitApiError, startProject } from "@/lib/gitApi";
+import { ArrowLeft, FolderGit2, FolderPlus, Github, Link2, Check, FolderOpen, Loader2, Pencil, X } from "lucide-react";
 import { fetchFolders } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
@@ -17,9 +19,20 @@ const focusRing =
 const secondaryButton = `inline-flex h-9 items-center justify-center gap-2 rounded-lg px-3.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 ${focusRing}`;
 const primaryButton = `inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
 
-/** Single-step project connection: search, browse or create a folder and connect directly. */
+type Source = "new" | "local" | "url" | "github";
+
 export function ProjectConnectDialog({ onClose, onConnect }: Props) {
   const t = useT();
+  const [source, setSource] = useState<Source | null>(null);
+  const [value, setValue] = useState("");
+  const [prepared, setPrepared] = useState<string | null>(null);
+  const sources = [
+    { id: "new", icon: FolderGit2, title: t("ide_project_sources.new_project"), hint: t("ide_project_sources.new_hint") },
+    { id: "local", icon: FolderPlus, title: t("ide_project_sources.local_folder"), hint: t("ide_project_sources.local_hint") },
+    { id: "url", icon: Link2, title: t("ide_project_sources.git_url"), hint: t("ide_project_sources.url_hint") },
+    { id: "github", icon: Github, title: t("ide_project_sources.github_repo"), hint: t("ide_project_sources.github_hint") },
+  ] as const;
+  const current = sources.find((item) => item.id === source);
   const [name, setName] = useState("");
   const [editingName, setEditingName] = useState(false);
   const [candidate, setCandidate] = useState<string | null>(null);
@@ -36,6 +49,20 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
   useEffect(() => {
     if (editingName) nameInput.current?.focus();
   }, [editingName]);
+
+  useEffect(() => { focusSearch(); }, [source]);
+
+  const back = () => {
+    if (inFlight.current) return;
+    if (!source) return onClose();
+    setSource(null);
+    setValue("");
+    setName("");
+    setEditingName(false);
+    setCandidate(null);
+    setPrepared(null);
+    setError(null);
+  };
 
   const perform = async (operation: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -63,6 +90,39 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
     });
   };
 
+  const submit = () => {
+    if (!source || source === "local" || !value.trim()) return;
+    void perform(async () => {
+      let folder = prepared;
+      if (!folder) {
+        try {
+          const result = source === "github"
+            ? await cloneGitHubRepo(value.trim())
+            : await startProject(source, value.trim());
+          folder = result.folder;
+          setPrepared(folder);
+        } catch (reason) {
+          if (reason instanceof GitApiError) {
+            if (reason.code === "exists") throw new Error(t("ide_project_sources.exists"));
+            if (reason.code === "bad_name") throw new Error(t("ide_project_sources.invalid_name"));
+            if (reason.code === "bad_url") throw new Error(t("ide_project_sources.invalid_url"));
+            if (reason.code === "bad_repo") throw new Error(t("ide_project_sources.github_hint"));
+            if (reason.code === "unavailable") throw reason;
+          }
+          throw new Error(t("ide_project_sources.failed"));
+        }
+      }
+      await onConnect(folder);
+    });
+  };
+
+  const backButton = (
+    <button type="button" disabled={busy} onClick={back} aria-label={t("common.back")}
+      className={cn("rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground", focusRing)}>
+      <ArrowLeft className="h-4 w-4" />
+    </button>
+  );
+
   const displayName = candidate ? name.trim() || leafName(candidate) : "";
 
   return (
@@ -86,14 +146,80 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
               (event.target instanceof Element && event.target.closest("[data-escape-local]"))
             ) {
               event.preventDefault();
+            } else if (source) {
+              event.preventDefault();
+              back();
             }
           }}
           onInteractOutside={(event) => {
             if (inFlight.current) event.preventDefault();
           }}
-          className="fixed left-1/2 top-1/2 z-[90] flex h-[min(42rem,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl"
+          className={cn("fixed left-1/2 top-1/2 z-[90] flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl",
+            source === "local" ? "h-[min(42rem,calc(100dvh-2rem))] max-w-2xl" : "max-w-xl overflow-y-auto")}
+
         >
+          {source !== "local" ? (
+            <div ref={pickerRegion}>
+              <Dialog.Title className="sr-only">{current?.title ?? t("ide_projects.connect_title")}</Dialog.Title>
+              <Dialog.Description className="sr-only">{current?.hint ?? t("ide_project_sources.sources")}</Dialog.Description>
+              {!current ? (
+                <Command loop defaultValue="new" label={t("ide_project_sources.sources")}>
+                  <div className="flex items-center gap-1 px-3 py-3">
+                    {backButton}
+                    <Command.Input placeholder={t("common.search")}
+                      className="h-6 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                      onKeyDown={(event) => {
+                        if (event.key === "Backspace" && !event.currentTarget.value) back();
+                      }} />
+                  </div>
+                  <Command.List className="p-2">
+                    <Command.Empty className="p-3 text-sm text-muted-foreground">{t("ide_project_sources.empty")}</Command.Empty>
+                    <Command.Group heading={t("ide_project_sources.sources")}
+                      className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-muted-foreground">
+                      {sources.map(({ id, title, hint, icon: Icon }) => (
+                        <Command.Item key={id} value={id} keywords={[title, hint]} onSelect={() => setSource(id)}
+                          className="flex min-h-8 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm data-[selected=true]:bg-foreground/10">
+                          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          <span className="flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5">
+                            <span className="font-medium">{title}</span>
+                            <span className="text-xs text-muted-foreground">{hint}</span>
+                          </span>
+                        </Command.Item>
+                      ))}
+                    </Command.Group>
+                  </Command.List>
+                  <footer className="hidden flex-wrap gap-3 border-t border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground sm:flex [&_kbd]:rounded [&_kbd]:bg-muted [&_kbd]:px-1 [&_kbd]:py-0.5 [&_kbd]:font-sans [&_kbd]:text-foreground">
+                    <span><kbd>↑</kbd> <kbd>↓</kbd> {t("ide_project_sources.navigate")}</span>
+                    <span><kbd>Enter</kbd> {t("ide_project_sources.select")}</span>
+                    <span><kbd>Backspace</kbd> {t("common.back")}</span>
+                    <span><kbd>Esc</kbd> {t("common.back")}</span>
+                  </footer>
+                </Command>
+              ) : (
+                <form className="space-y-4 p-5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+                  <div className="flex items-center gap-2">{backButton}<current.icon className="h-4 w-4" />
+                    <label htmlFor="project-source" className="font-medium">{current.title}</label>
+                  </div>
+                  <input id="project-source" readOnly={busy} value={value} maxLength={source === "new" ? 150 : source === "github" ? 200 : 2048}
+                    autoComplete="off" spellCheck={false}
+                    placeholder={source === "new" ? t("ide_projects.project_name") : source === "github" ? "owner/repo" : "https://example.org/team/project.git"}
+                    className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:border-ring"
+                    onChange={(event) => { setValue(event.target.value); setError(null); setPrepared(null); }}
+                    onKeyDown={(event) => { if (event.key === "Backspace" && !value) back(); }} />
+                  {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">{current.hint}</p>
+                    <button disabled={busy || !value.trim()} className={primaryButton}>
+                      {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {busy ? t("ide_projects.connecting") : prepared ? t("ide_projects.connect_title") : source === "new" ? t("ide_project_sources.create") : t("ide_project_sources.clone")}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          ) : <>
           <header className="flex shrink-0 items-center gap-3 px-5 pb-2.5 pt-5 sm:px-6">
+            {backButton}
             <Dialog.Title className="flex-1 text-lg font-semibold tracking-tight">
               {t("ide_projects.connect_title")}
             </Dialog.Title>
@@ -228,6 +354,7 @@ export function ProjectConnectDialog({ onClose, onConnect }: Props) {
               </div>
             </div>
           </footer>
+          </>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

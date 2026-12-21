@@ -217,6 +217,25 @@ describe("ThreadView", () => {
     expect(screen.queryByTestId("thread-question")).toBeNull();
   });
 
+  it.each(["", "remote"])("only previews successful path-only inspections on the local computer (%s)", computer_id => {
+    const row = sessionRow({ computer_id });
+    const timeline = reduceEvents(EMPTY_TIMELINE, [
+      { seq: 1, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t" } },
+      { seq: 2, ts_ms: 1100, kind: "tool_call", payload: {
+        turn_id: "t", call_id: "c", name: "view_image", image_mode: "inspect", input: { path: "/repo/layout.png" },
+      } },
+      { seq: 3, ts_ms: 1200, kind: "tool_result", payload: { turn_id: "t", call_id: "c", output: "done" } },
+    ]);
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: row.session_id } });
+    api.fetchAgentChatSessions.mockResolvedValue([row]);
+    useThreadChatStore.setState({ sessions: [row], activeSessionId: row.session_id, activeSession: row, opening: false, timeline });
+    render(<ThreadView onScreen />);
+    const turn = screen.getByTestId("thread-turn");
+    const preview = turn.querySelector("img");
+    if (computer_id) expect(preview).toBeNull();
+    else expect(preview?.getAttribute("src")).toContain("/file?path=layout.png");
+  });
+
   it("draws the turn: the message, the work as one line, the answer and how long it took", async () => {
     useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
     api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);

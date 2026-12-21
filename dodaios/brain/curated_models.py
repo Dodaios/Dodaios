@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from dodaios.core.model_selection import GATEWAY_DEFAULTS
+
 
 @dataclass(frozen=True, slots=True)
 class ModelInfo:
@@ -194,6 +196,7 @@ CURATED_MODELS: dict[str, list[ModelInfo]] = {
             ("nvidia/llama-3.3-nemotron-super-49b-v1.5", "Nemotron Super 49B v1.5"),
             ("deepseek-ai/deepseek-v4-pro", "DeepSeek V4 Pro"),
             ("deepseek-ai/deepseek-v4-flash", "DeepSeek V4 Flash"),
+            (GATEWAY_DEFAULTS["nvidia"], "Kimi K3.1 Pro"),
             ("moonshotai/kimi-k2.6", "Kimi K2.6"),
             ("z-ai/glm-5.2", "GLM-5.2"),
             ("qwen/qwen3.5-397b-a17b", "Qwen3.5 397B A17B"),

@@ -10,7 +10,7 @@ import { PictureLayoutContext, type GalleryImage } from "@/components/agentchat/
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener, ChatPathPrefetch } from "@/components/agentchat/chatPaths";
-import { pictureUrls } from "./threadPictures";
+import { pictureUrls, ThreadImageFolder, viewedImages } from "./threadPictures";
 export { pictureUrls } from "./threadPictures";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
@@ -21,7 +21,7 @@ import { SentFiles } from "./ThreadSentFiles";
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ClearedLine, filterThreadTimelineItems, networkWorkLog, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
-import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
+import { ImageActivityStrip, useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
 import { localeForUiLanguage } from "@/components/runs/format";
@@ -55,7 +55,8 @@ import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { CopyButton, ForkButton, ReadAloudButton, RevertTurnButton, TurnDiffButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { TimeMachine } from "./TimeMachine";
+import { CopyButton, ForkButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 import { SentQuoteBlocks } from "./ComposerQuoteStrip";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { splitLeadingQuotes } from "./threadQuotes";
@@ -195,20 +196,20 @@ const CallMedia = createContext<ReadonlyMap<string, string[]>>(new Map());
 const ThreadItemsGetter = createContext<(() => readonly TimelineItem[]) | null>(null);
 
 /**
- * The server posts each picture a tool returned (an image the agent viewed)
- * as its own `media-…` text right after that call. In a thread the picture
- * belongs to the call: it shows once the call's line is opened, never in the
- * answer. A picture after the agent's own prose stays where it is.
+ * Associate legacy media receipts with their tool. Pictures after the
+ * agent's own prose stay where they were written.
  */
 export function callPictures(blocks: TurnBlock[], hidden?: ReadonlySet<string>): CallPictures {
   const byCall = new Map<string, string[]>();
   const moved = new Set<string>();
-  let call: string | null = null;
+  let call: ToolBlock | null = null;
   for (const block of blocks) {
     if (block.kind === "text" && hidden?.has(block.id)) { moved.add(block.id); continue; }
-    if (block.kind === "tool") call = block.callId;
+    if (block.kind === "tool") call = block;
     else if (block.kind === "text" && block.id.startsWith("media-") && call) {
-      byCall.set(call, [...(byCall.get(call) ?? []), block.text]);
+      if (!call.isError && call.output !== null && call.approval?.decision !== "deny") {
+        byCall.set(call.callId, [...(byCall.get(call.callId) ?? []), block.text]);
+      }
       moved.add(block.id);
     } else if (block.kind === "text") call = null;
   }
@@ -493,6 +494,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
   const t = useT();
   const lang = t("trace_report.locale");
   const media = useContext(CallMedia);
+  const imageFolder = useContext(ThreadImageFolder);
   const [open, setOpen] = useState(false);
   const calls = stretch.items.flatMap((item) => item.kind === "call" ? [item.call] : []);
   const said = stretch.items.flatMap((item) => item.kind === "said" ? [item] : []);
@@ -510,6 +512,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
   const pictures = pictureUrls(calls.flatMap((call) => media.get(call.block.callId) ?? []));
   // The newest picture reads large under the line; the others stay small at its end.
   const shot = pictures[pictures.length - 1];
+  const shownInStep = open && stretch.items.length === 1 && calls[0]?.kind === "image";
   const took = stretch.live ? null : stretchTook(stretch);
   return <div className="min-w-0">
     <WorkRow
@@ -536,7 +539,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
       </div>
     </WorkRow>
     {/* What the agent just saw, compact under the line, opening full size in the lightbox. */}
-    {shot && !open && <div className="mt-3.5" data-testid="thread-line-picture">
+    {shot && !shownInStep && <div className="mt-3.5" data-testid="thread-line-picture">
       <MediaPreview
         src={shot}
         label={t("chat_media.image_fallback")}
@@ -544,6 +547,7 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
         gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
       />
     </div>}
+    {calls.some(call => call.block.image?.mode === "inspect") && <ImageActivityStrip {...viewedImages(calls, imageFolder)} />}
     {/* One short sentence of it, at reading size: the rest is in the opened list. */}
     {now && <p data-testid="thread-thought-live" title={flattenMarks(now.text)}
       className="m-0 mt-3 text-[15px] leading-[21px] text-foreground/95 [overflow-wrap:anywhere]">{thoughtGist(now.text)}</p>}
@@ -872,7 +876,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
   const inline = prompts === "inline";
-  const images = useImageActivity(turn);
+  const images = useImageActivity(turn, tone === "chat" ? "turn" : "work");
   const pictures = useMemo(() => callPictures(turn.blocks, images.hidden), [turn.blocks, images.hidden]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
@@ -996,12 +1000,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
           {onFork && <ForkButton onFork={(options) => (options ? onFork(turn.id, options) : onFork(turn.id))} disabled={forkDisabled} canForkWorktree={canForkWorktree} hasCheckpoint={Boolean(turn.checkpoint)} isEarlierTurn={isEarlierTurn} />}
-          {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
-            <>
-              <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
-              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={revertDisabled ?? forkDisabled} />
-            </>
-          )}
+          {sessionId && !sessionId.startsWith("agent:") && (turn.checkpoint || revertDisabled !== undefined) &&
+            <TimeMachine key={turn.id} turn={turn} sessionId={sessionId} disabled={revertDisabled ?? forkDisabled} />}
         </div>
       </>}
     </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;
@@ -1055,12 +1055,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
           {onFork && <ForkButton onFork={(options) => (options ? onFork(turn.id, options) : onFork(turn.id))} disabled={forkDisabled} canForkWorktree={canForkWorktree} hasCheckpoint={Boolean(turn.checkpoint)} isEarlierTurn={isEarlierTurn} />}
-          {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
-            <>
-              <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
-              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={revertDisabled ?? forkDisabled} />
-            </>
-          )}
+          {sessionId && !sessionId.startsWith("agent:") && (turn.checkpoint || revertDisabled !== undefined) &&
+            <TimeMachine key={turn.id} turn={turn} sessionId={sessionId} disabled={revertDisabled ?? forkDisabled} />}
         </div>
       </>}
   </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathPrefetch.Provider></ChatPathOpener.Provider>;

@@ -247,6 +247,28 @@ describe("a thread turn in an agent chat", () => {
       globalThis.Audio = origAudio;
     }
   });
+  it("shows a safe provider error beside the speaker and retries the same answer", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("private", { status: 502, headers: { "X-Voice-Status": "429" } }))
+      .mockResolvedValueOnce(new Response("private", { status: 502, headers: { "X-Voice-Status": "401" } }));
+    render(<ThreadTurn turn={turn([{ kind: "text", id: "final", text: "Ready." }])} />);
+    const button = screen.getByTestId("thread-read-aloud");
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByRole("alert").textContent).toMatch(/limit.*try again/i);
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByRole("alert").textContent).toMatch(/API key.*Settings/i);
+    expect(button.title).not.toContain("private");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains a code-only answer without sending it to the voice provider", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    render(<ThreadTurn turn={turn([{ kind: "text", id: "final", text: "~~~js\nfoo()\n~~~" }])} />);
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-read-aloud")); });
+    expect(screen.getByRole("alert").textContent).toMatch(/no readable text/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("offers a fork action beside copy and read aloud on a finished turn when enabled", async () => {
     const onFork = vi.fn().mockResolvedValue(undefined);
     const { rerender } = render(

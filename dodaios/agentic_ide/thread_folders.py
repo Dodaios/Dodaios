@@ -44,7 +44,11 @@ def _known_roots() -> list[Path]:
     try:
         from dodaios.agentic_ide.library import list_projects
 
-        roots += [p.path for p in list_projects(include_archived=False) if p.path]
+        roots += [
+            p.path
+            for p in list_projects(include_archived=False)
+            if p.path and not getattr(p, "scratch", False)
+        ]
     except Exception as exc:  # noqa: BLE001 - open workspaces still have their own grants
         logger.debug("Agentic IDE: project list unreadable for a folder check: {}", exc)
     try:

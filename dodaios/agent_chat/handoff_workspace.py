@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,7 +66,7 @@ def git(root: Path, *args: str, isolated: bool = False, diff: bool = False) -> b
 def sensitive(value: str) -> bool:
     return redact_secrets(value) != value or bool(
         re.search(
-            r"(?i)://[^/\s]+:[^/\s]+@|github_pat_|(?:AKIA|ASIA)[A-Z0-9]{16}|"
+            r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[A-Za-z0-9_.-]{8,}|://[^/\s]+:[^/\s]+@|github_pat_|(?:AKIA|ASIA)[A-Z0-9]{16}|"
             r"(?:password|passwd|secret|token|api[_-]?key|authorization)['\"]?\s*[:=]\s*['\"]?[^\s'\"]{4,}",
             value,
         )
@@ -142,10 +143,26 @@ class Workspace:
     repo: str = ""
     branch: str = ""
     patch: str = ""
+    base: str = ""
+    tree: str = ""
+    changes: str = ""
+    staged: str = ""
+    conversation: str = ""
+
+    def verify_tree(self) -> None:
+        """Compute the destination tree independently, without writing the source index."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.materialize(root)
+            self.tree = git(root, "write-tree", isolated=True).decode().strip()
 
     def describe(self) -> dict[str, Any]:
         return {
             "head": self.head,
+            "base": self.base,
+            "tree": self.tree,
+            "changes": self.changes,
+            "staged": self.staged,
             "files": sorted(self.files),
             "omitted": sorted(self.omitted),
             "bytes": sum(len(data) for data, _ in self.files.values()),
@@ -186,6 +203,7 @@ class Workspace:
             "-c",
             "user.email=checkpoint@localhost",
             "commit",
+            "--allow-empty",
             "-qm",
             "Reviewed workspace checkpoint",
         )
@@ -260,16 +278,16 @@ def published_checkout(source: str, work: Workspace, root: Path) -> Path:
     run("clone", "--quiet", "--shared", "--no-checkout", "--", source, str(project), cwd=root)
     run("sparse-checkout", "set", "--no-cone", "/.dodaios-handoff-empty")
     run("remote", "set-url", "origin", f"https://github.com/{work.repo}.git")
-    run("update-ref", "refs/remotes/origin/" + work.branch, work.head)
-    run("checkout", "--quiet", "-B", work.branch, work.head)
+    run("update-ref", "refs/remotes/origin/" + work.branch, work.base or work.head)
+    run("checkout", "--quiet", "-B", work.branch, work.base or work.head)
     run("branch", "--quiet", "--set-upstream-to=origin/" + work.branch)
     if run("status", "--porcelain"):
         raise Refused("repository")
     return project
 
 
-def _published(root: Path, head: str) -> tuple[str, str]:
-    """The GitHub repository and branch whose published tip is ``head``."""
+def _published(root: Path, head: str) -> tuple[str, str, str]:
+    """The GitHub repository and branch at a known ancestor of the local HEAD."""
     origin = git(root, "config", "--get", "remote.origin.url").decode().strip()
     match = re.fullmatch(
         r"(?:https://github\.com/|git@github\.com:)"
@@ -277,15 +295,19 @@ def _published(root: Path, head: str) -> tuple[str, str]:
         origin,
     )
     branch = git(root, "branch", "--show-current").decode().strip()
-    if not match or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./-]*", branch):
+    if not match:
         raise Refused("publish")
-    try:
-        published = git(root, "rev-parse", "--verify", "refs/remotes/origin/" + branch)
-    except Refused as exc:
-        raise Refused("publish") from exc
-    if published.decode().strip() != head:
-        raise Refused("publish")
-    return match[1], branch
+    refs = git(
+        root, "for-each-ref", "--format=%(refname:strip=3) %(objectname)", "refs/remotes/origin/"
+    )
+    tips = dict(line.split(" ", 1) for line in refs.decode().splitlines())
+    for name in dict.fromkeys((branch, "main", "master")):
+        tip = tips.get(name)
+        if not tip or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./-]*", name):
+            continue
+        if tip == head or git(root, "merge-base", tip, head).decode().strip() == tip:
+            return match[1], name, tip
+    raise Refused("publish")
 
 
 def _check_changed(root: Path, names: list[str], new: list[str]) -> None:
@@ -309,15 +331,18 @@ _DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-renames", "--no-color")
 
 
 def _patch(root: Path, head: str, names: list[str], new: list[str]) -> str:
-    body = git(root, "diff", *_DIFF_FLAGS, "--full-index", head, "--")
+    body = git(root, "diff", *_DIFF_FLAGS, "--full-index", "--binary", head, "--")
     for name in new:
         if (root / name).stat().st_size > MAX_PATCH:
             raise Refused("size", [name])
-        added = ("--full-index", "--", "/dev/null", name)
+        added = ("--full-index", "--binary", "--", "/dev/null", name)
         body += git(root, "diff", "--no-index", *_DIFF_FLAGS, *added, diff=True)
     if len(body) > MAX_PATCH:
         raise Refused("size", sorted(names + new))
-    patch = body.decode("utf-8")
+    try:
+        patch = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise Refused("unsafe", sorted(names + new)) from exc
     if sensitive(patch) or re.search(
         r"(?m)^(Binary files |Submodule |.*mode (120000|160000))", patch
     ):
@@ -326,11 +351,35 @@ def _patch(root: Path, head: str, names: list[str], new: list[str]) -> str:
 
 
 def _cloud_delta(root: Path, head: str, new_files: bool) -> Workspace:
-    repo, branch = _published(root, head)
-    names = _names(git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z", head, "--"))
-    new = _names(git(root, "ls-files", "-oz", "--exclude-standard")) if new_files else []
+    repo, branch, base = _published(root, head)
+    names = _names(git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z", base, "--"))
+    untracked = _names(git(root, "ls-files", "-oz", "--exclude-standard"))
+    new = untracked if new_files else []
     _check_changed(root, names, new)
-    return Workspace(head, {}, [], repo, branch, _patch(root, head, names, new))
+    for name in names + new:
+        if (root / name).exists() and _readable(root, name) is None:
+            raise Refused("unsafe", [name])
+    patch = _patch(root, base, names, new)
+    work = Workspace(head, {}, [] if new_files else untracked, repo, branch, patch, base)
+    with tempfile.TemporaryDirectory() as folder:
+        dest = Path(folder) / "check"
+        git(
+            root,
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--template=",
+            "--",
+            str(root),
+            str(dest),
+            isolated=True,
+        )
+        git(dest, "read-tree", base, isolated=True)
+        if patch:
+            (dest / "changes.patch").write_bytes(patch.encode())
+            git(dest, "apply", "--cached", "--whitespace=nowarn", "changes.patch", isolated=True)
+        work.tree = git(dest, "write-tree", isolated=True).decode().strip()
+    return work
 
 
 def _likely_text(root: Path, paths: list[str]) -> dict[str, int]:
@@ -349,18 +398,15 @@ def _likely_text(root: Path, paths: list[str]) -> dict[str, int]:
 
 
 def _readable(root: Path, name: str) -> bytes | None:
-    """The file's text bytes, or None when it stays here (secret, link, binary, large)."""
+    """Inspect binary content before encoding it in a patch or bundle."""
     path = root / name
     if not safe_name(name) or path.is_symlink() or path.resolve() != path:
         return None
     if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
         return None
     data = path.read_bytes()
-    try:
-        content = data.decode("utf-8")
-    except UnicodeDecodeError:  # Binary files are explicitly listed in the review as omitted.
-        return None
-    return None if "\x00" in content or sensitive(content) else data
+    content = data.decode("utf-8", errors="replace")
+    return None if sensitive(content.replace("\x00", "")) or sensitive(content) else data
 
 
 def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
@@ -371,7 +417,15 @@ def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
     likely = _likely_text(root, paths)
     if sum(likely.values()) > MAX_BYTES:
         raise Refused("size", _largest_folders(likely))
-    result = Workspace(head, {}, [])
+    omitted = [] if new_files else _names(git(root, "ls-files", "-oz", "--exclude-standard"))
+    result = Workspace(
+        head, {}, omitted, branch=git(root, "branch", "--show-current").decode().strip()
+    )
+    executable = {
+        row.split("\t", 1)[1]
+        for row in _names(git(root, "ls-files", "-sz"))
+        if row.startswith("100755 ")
+    }
     size = 0
     for name in paths:
         path = root / name
@@ -384,7 +438,10 @@ def _snapshot(root: Path, head: str, new_files: bool) -> Workspace:
         size += len(data)
         if size > MAX_BYTES:
             raise Refused("size", _largest_folders(likely))
-        result.files[name] = (data, bool(path.stat().st_mode & 0o111))
+        result.files[name] = (
+            data,
+            name in executable if os.name == "nt" else bool(path.stat().st_mode & 0o111),
+        )
     if not result.files:
         raise Refused("unsafe", sorted(result.omitted))
     return result
@@ -399,6 +456,37 @@ def collect(folder: str, *, delta: bool, new_files: bool = True) -> Workspace:
     ):
         raise Refused("repository")
     head = git(root, "rev-parse", "--verify", "HEAD").decode().strip()
-    if git(root, "ls-files", "-u"):
+    if git(root, "ls-files", "-u") or any(
+        name.startswith(("S ", "s ")) for name in _names(git(root, "ls-files", "-v", "-z"))
+    ):
         raise Refused("repository")
-    return _cloud_delta(root, head, new_files) if delta else _snapshot(root, head, new_files)
+    before = git(root, "status", "--porcelain=v1", "--untracked-files=all")
+    index = git(root, "ls-files", "-sz")
+    result = _cloud_delta(root, head, new_files) if delta else _snapshot(root, head, new_files)
+    result.changes = before.decode()
+    # The checkpoint has the final bytes. Preserve staged versions that a later
+    # unstaged edit would otherwise overwrite, as a separately reviewed patch.
+    staged = set(_names(git(root, "diff", *_DIFF_FLAGS, "--cached", "--name-only", "-z")))
+    working = set(_names(git(root, "diff", *_DIFF_FLAGS, "--name-only", "-z")))
+    overlap = sorted(staged & working)
+    if overlap:
+        _check_changed(root, overlap, [])
+        for name in overlap:
+            data = git(root, "show", ":" + name)
+            if sensitive(data.decode(errors="replace").replace("\x00", "")):
+                raise Refused("unsafe", [name])
+        raw = git(
+            root, "--literal-pathspecs", "diff", *_DIFF_FLAGS, "-R", "--binary", "--", *overlap
+        )
+        if len(raw) > MAX_PATCH:
+            raise Refused("size", overlap)
+        result.staged = raw.decode()
+        if sensitive(result.staged):
+            raise Refused("unsafe", overlap)
+    if index != git(root, "ls-files", "-sz"):
+        raise Refused("changed")
+    if git(root, "rev-parse", "HEAD").decode().strip() != head or before != git(
+        root, "status", "--porcelain=v1", "--untracked-files=all"
+    ):
+        raise Refused("changed")
+    return result

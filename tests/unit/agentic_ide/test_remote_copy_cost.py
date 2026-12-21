@@ -165,6 +165,45 @@ async def test_a_repeat_copy_costs_the_same_however_many_copies_came_before(
     assert kinds.count("rev-parse") <= 3, kinds
 
 
+async def test_a_turn_with_nothing_changed_sends_nothing(
+    project: Path, pool: TracedPool, sent: list[str]
+) -> None:
+    """Each turn of a thread copies the folder; an unchanged one is the same commit."""
+    (project / "notes.md").write_text("not committed\n", encoding="utf-8")
+    first = await remote.push_code(pool, project)
+    uploads = len(sent)
+
+    again = await remote.push_code(pool, project)
+
+    assert again.offload_snapshot == first.offload_snapshot
+    assert len(sent) == uploads, f"an unchanged folder was sent again: {sent[uploads:]}"
+
+
+async def test_a_turn_sends_only_the_files_that_changed_not_every_untracked_file(
+    project: Path, pool: TracedPool, sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier snapshot is no ancestor of the next one; its files still count as there."""
+    sizes: list[int] = []
+    copy = remote._upload
+
+    async def measured(pool_: object, local: Path, remote_path: str) -> None:
+        sizes.append((await asyncio.to_thread(local.stat)).st_size)
+        await copy(pool_, local, remote_path)
+
+    monkeypatch.setattr(remote, "_upload", measured)
+    (project / "research.bin").write_bytes(os.urandom(2_000_000))
+    await remote.push_code(pool, project)
+    (project / "module1.py").write_text("VALUE = 'next turn'\n", encoding="utf-8")
+
+    placement = await remote.push_code(pool, project)
+
+    assert sent[-1].endswith(".bundle")
+    assert sizes[-1] < 50_000, f"the untracked file went again ({sizes[-1]} bytes)"
+    there = Path(placement.remote_folder)
+    assert (there / "module1.py").read_text(encoding="utf-8") == "VALUE = 'next turn'\n"
+    assert (there / "research.bin").stat().st_size == 2_000_000
+
+
 async def test_the_snapshot_is_taken_while_the_server_answers(
     project: Path, pool: TracedPool, sent: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

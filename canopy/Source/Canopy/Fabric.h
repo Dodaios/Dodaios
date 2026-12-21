@@ -64,6 +64,7 @@ class Fabric
 public:
     explicit Fabric(UWorld* Space);
     ~Fabric();
+    bool SurfacesReady() const { return bSurfacesReady; }
     Library* Load(const FString& Name);
     bool Contains(const FString& Name) const { return Libraries.Contains(Name); }
     Library* Receive(const FString& Code);
@@ -84,6 +85,7 @@ public:
     int32 DrawSets = 0;
 
 private:
+    bool bSurfacesReady = false;
     TMap<FString, TUniquePtr<Library>> Libraries;
     TMap<FString, UMaterialInstanceDynamic*> Materials;
     TArray<UStaticMesh*> Held;

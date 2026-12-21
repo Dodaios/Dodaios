@@ -102,6 +102,8 @@ let routeOverrides: {
   providers?: unknown;
   families?: unknown;
   agents?: unknown;
+  inventory?: unknown;
+  serverModels?: unknown;
   geminiAccess?: () => { ok: boolean; status: number; body: unknown };
 };
 
@@ -115,6 +117,20 @@ beforeEach(() => {
   const routes: Record<string, unknown | (() => unknown)> = {
     "/api/providers/families": () => routeOverrides.families ?? { families: FAMILIES },
     "/api/providers/section-health": { sections: {}, checked_at: 0, cached: false },
+    "/api/providers/ollama/local-models/inventory": () => routeOverrides.inventory ?? { models: [] },
+    "/api/providers/openrouter/models": {
+      source: "live", current_model: "vendor/legacy:free",
+      models: [{ id: "vendor/legacy:free", label: "Legacy" }, { id: "hidden", label: "Hidden" }, { id: "custom:free", label: "Current" }],
+    },
+    "/api/providers/openrouter/test": {
+      provider: "openrouter", model: "vendor/legacy:free", status: "model_unavailable",
+      detail: "HTTP 400 · Nvidia · DEPRECATED function cannot be invoked.", integration_ok: true,
+    },
+    "/api/providers/openrouter/model": { ok: true, provider: "openrouter", model: "custom:free" },
+    "/api/providers/ollama/test": { provider: "ollama", status: "ok", latency_ms: 25, integration_ok: true },
+    "/api/providers/ollama/ollama-runtime": { status: { installed: true, running: false }, install: { running: false } },
+    "/api/jarvis-agent/model": { ok: true },
+    "/api/providers/local-openai/models": () => routeOverrides.serverModels ?? { source: "live", models: [] },
     "/api/providers/local-openai/base-url": { base_url: "http://localhost:8000" },
     "/api/providers": () => routeOverrides.providers ?? { providers: PROVIDERS },
     "/api/jarvis-agent/status": () => routeOverrides.agents ?? AGENTS,
@@ -124,7 +140,7 @@ beforeEach(() => {
     "/api/claude/status": CLAUDE_STATUS,
     "/api/codex/status": null,
     "/api/secrets/": { ok: true, key: "x", written: ["anthropic_api_key"] },
-    "/api/society/provider-prefs": prefs,
+    "/api/society/provider-prefs": () => ({ ...prefs }),
     "/api/agent-chat/catalog": CATALOG,
     "/api/live/profile": LIVE,
     "/api/voice/gemini/access": { mode: "api_key", installed: true },
@@ -135,6 +151,9 @@ beforeEach(() => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (method === "PUT" && url === "/api/society/provider-prefs") {
+        Object.assign(prefs, JSON.parse(String(init?.body)));
+      }
       if (url.startsWith("/api/voice/gemini/access") && routeOverrides.geminiAccess) {
         const res = routeOverrides.geminiAccess();
         return { ok: res.ok, status: res.status, json: async () => res.body, text: async () => "" } as Response;
@@ -285,6 +304,35 @@ describe("ApiKeysView — Live calls", () => {
     expect(screen.queryByRole("option", { name: "OpenAI TTS" })).toBeNull();
   });
 
+  it("shows the gateway model and failure, then lets the user pin a visible model", async () => {
+    const id = "openrouter";
+    prefs.hidden_models = { [id]: ["hidden"] };
+    routeOverrides.providers = { providers: [{
+      ...PROVIDERS[2], id, label: "OpenRouter", gateway_model_picker: true,
+      secret_keys: ["openrouter_api_key"], secrets_set: { openrouter_api_key: true },
+    }] };
+    routeOverrides.families = { families: [{
+      ...FAMILIES[1], id, logo_id: id, label: "OpenRouter", key_slot: "openrouter_api_key",
+      provider_ids: [id], agent_ids: [id], separate_keys: [],
+    }] };
+    routeOverrides.agents = { ...AGENTS, mapping: [{ ...AGENTS.mapping[2], jarvis: id, label: "OpenRouter" }] };
+    requestApiKeysTab("agents", null, id);
+    renderPage();
+    const panel = within(await screen.findByTestId("agent-provider-detail-openrouter"));
+    await panel.findByText("Legacy");
+    expect(calls.filter((c) => c.url.endsWith("/test") || c.url.endsWith("/model"))).toEqual([]);
+    fireEvent.click(panel.getByRole("button", { name: "Test" }));
+    const result = await panel.findByTestId("provider-test-result-openrouter");
+    expect(result.textContent).toContain("vendor/legacy:free");
+    expect(result.textContent).toContain("HTTP 400 · Nvidia");
+    fireEvent.click(panel.getByRole("button", { name: "Model" }));
+    expect(panel.queryByText("Hidden")).toBeNull();
+    fireEvent.click(panel.getByText("Current"));
+    await waitFor(() => expect(panel.queryByTestId("provider-test-result-openrouter")).toBeNull());
+    expect(calls.find((c) => c.method === "PUT" && c.url.endsWith("/openrouter/model"))?.body)
+      .toEqual({ model: "custom:free", persist: true });
+  });
+
   it("opens on Agents the first time", async () => {
     localStorage.removeItem("jarvis.apikeys.tab");
     renderPage();
@@ -380,7 +428,7 @@ describe("ApiKeysView — Agents", () => {
     });
   });
 
-  it("shows and saves the local OpenAI-compatible server URL and optional key", async () => {
+  async function openLocalProviders({ active = false, serverUrl = null }: { active?: boolean; serverUrl?: string | null } = {}) {
     routeOverrides.providers = {
       providers: [
         ...PROVIDERS,
@@ -390,9 +438,14 @@ describe("ApiKeysView — Agents", () => {
           active: false, billing: "api", supports_base_url: true, default_base_url: null, base_url: null,
         },
         {
+          id: "ollama", label: "Ollama", tier: "brain", auth_mode: "none", secret_keys: [], secrets_set: {},
+          configured: true, active, billing: "local", supports_base_url: true, supports_model_pull: true,
+          default_base_url: "http://localhost:11434", base_url: null,
+        },
+        {
           id: "local-openai", label: "Local server (OpenAI-compatible)", tier: "brain", auth_mode: "none",
           secret_keys: ["local_openai_api_key"], secrets_set: { local_openai_api_key: false }, configured: false,
-          active: false, billing: "local", supports_base_url: true, default_base_url: null, base_url: null,
+          active: false, billing: "local", supports_base_url: true, default_base_url: null, base_url: serverUrl,
         },
       ],
     };
@@ -402,14 +455,16 @@ describe("ApiKeysView — Agents", () => {
         {
           id: "local", label: "On this computer", logo_id: "local-openai", local: true,
           key_slot: null, key_present: false, separate_keys: [], dashboard_url: null, signup_url: null,
-          subscription: null, provider_ids: ["local-openai"], hidden_ids: [], agent_ids: ["local-openai"],
+          subscription: null, provider_ids: ["ollama", "local-openai"], hidden_ids: [], agent_ids: ["ollama", "local-openai"],
         },
       ],
     };
     routeOverrides.agents = {
       ...AGENTS,
+      brain_primary: active ? "ollama" : AGENTS.brain_primary,
       mapping: [
-        ...AGENTS.mapping,
+        ...AGENTS.mapping.map((row) => active ? { ...row, is_active_brain: false } : row),
+        { jarvis: "ollama", label: "Ollama", key_set: false, keyless: true, is_active_brain: active, billing: "local" },
         { jarvis: "local-openai", label: "Local server (OpenAI-compatible)", key_set: false, keyless: true, is_active_brain: false, billing: "local" },
       ],
     };
@@ -419,7 +474,95 @@ describe("ApiKeysView — Agents", () => {
     openAgents();
     fireEvent.click(within(await screen.findByTestId("agent-provider-local")).getByRole("button", { name: "On this computer" }));
 
-    const detail = await screen.findByTestId("agent-provider-detail-local");
+    return screen.findByTestId("agent-provider-detail-local");
+  }
+
+  const installed = {
+    models: [
+      { name: "qwen3:8b", size_bytes: 5 * 1024 ** 3, capabilities: ["completion", "tools"] },
+      { name: "custom:latest", size_bytes: 0, capabilities: [] },
+      { name: "embed:latest", size_bytes: 0, capabilities: ["embedding"] },
+    ],
+  };
+
+  it("shows only installed Ollama models, keeps their switches separate and tests the native server", async () => {
+    routeOverrides.inventory = installed;
+    prefs.hidden_models = { ollama: ["other:latest"], gemini: ["other"] };
+    const local = within(await openLocalProviders());
+    const panel = within(local.getByTestId("local-provider-ollama"));
+    const toggle = await panel.findByRole("switch", { name: "qwen3:8b" });
+    expect(panel.getByText("5.0 GB")).toBeTruthy();
+    expect(panel.getByText("embed:latest")).toBeTruthy();
+    expect(panel.getByText("No tools")).toBeTruthy();
+    expect(panel.queryByRole("switch", { name: "embed:latest" })).toBeNull();
+    expect(panel.queryByTestId("local-openai-key-input")).toBeNull();
+    expect(panel.queryByTestId("agent-default-model-ollama")).toBeNull();
+    expect(calls.some(({ url }) => url.includes("/local-openai/models") || url.includes("/pullable-models"))).toBe(false);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(prefs.hidden_models).toEqual({ ollama: ["other:latest", "qwen3:8b"], gemini: ["other"] });
+    fireEvent.click(panel.getByRole("button", { name: "Turn all off" }));
+    fireEvent.click(await panel.findByRole("button", { name: "Turn all on" }));
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
+    expect(prefs.hidden_models).toEqual({ ollama: ["other:latest"], gemini: ["other"] });
+    expect(calls.some(({ url }) => url === "/api/jarvis-agent/switch")).toBe(false);
+
+    fireEvent.click(panel.getByRole("button", { name: "Test" }));
+    expect((await panel.findByTestId("provider-test-result-ollama")).textContent).toContain("25 ms");
+    fireEvent.click(panel.getByTestId("agent-make-default-ollama"));
+    await waitFor(() => expect(calls.find(({ url }) => url === "/api/jarvis-agent/switch")?.body)
+      .toEqual({ provider: "ollama", persist: true }));
+  });
+
+  it("offers only visible tool-capable or unprobed models for the active local worker", async () => {
+    routeOverrides.inventory = installed;
+    prefs.hidden_models = { ollama: ["custom:latest"] };
+    await openLocalProviders({ active: true });
+    fireEvent.click(await screen.findByTestId("agent-default-model-ollama"));
+    expect(screen.queryByRole("option", { name: "embed:latest" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "custom:latest" })).toBeNull();
+    fireEvent.click(await screen.findByRole("option", { name: "qwen3:8b" }));
+    await waitFor(() => expect(calls.find(({ url }) => url === "/api/jarvis-agent/model")?.body)
+      .toEqual({ model: "qwen3:8b", persist: true }));
+  });
+
+  it("distinguishes an unreachable Ollama server from an empty one and refreshes after external pulls", async () => {
+    routeOverrides.inventory = { error: "offline", models: [] };
+    const panel = within(within(await openLocalProviders()).getByTestId("local-provider-ollama"));
+    expect((await panel.findByRole("alert")).textContent).toContain("Could not load models");
+    expect(calls.filter(({ url }) => url.endsWith("/local-models/inventory"))).toHaveLength(1);
+    routeOverrides.inventory = { models: [] };
+    fireEvent.click(panel.getByRole("button", { name: "Refresh" }));
+    expect(await panel.findByText(/No models installed yet/)).toBeTruthy();
+    expect((panel.getByTestId("agent-make-default-ollama") as HTMLButtonElement).disabled).toBe(true);
+    routeOverrides.inventory = installed;
+    fireEvent.click(screen.getByTestId("providers-refresh"));
+    expect(await panel.findByRole("switch", { name: "qwen3:8b" })).toBeTruthy();
+    expect(calls.filter(({ url }) => url.endsWith("/inventory?refresh=true"))).toHaveLength(2);
+    fireEvent.click(panel.getByRole("button", { name: "Test" }));
+    await panel.findByTestId("provider-test-result-ollama");
+    routeOverrides.inventory = { error: "offline", models: [] };
+    fireEvent.click(panel.getByRole("button", { name: "Refresh" }));
+    await panel.findByRole("alert");
+    expect(panel.queryByTestId("provider-test-result-ollama")).toBeNull();
+    expect(panel.queryByRole("switch", { name: "qwen3:8b" })).toBeNull();
+  });
+
+  it("does not substitute cached server models for an unreachable compatible endpoint", async () => {
+    routeOverrides.serverModels = { source: "cache", models: [{ id: "old-model", label: "Old model" }] };
+    const local = within(await openLocalProviders({ serverUrl: "http://localhost:8000" }));
+    const server = within(local.getByTestId("local-provider-local-openai"));
+    expect((await server.findByRole("alert")).textContent).toContain("Could not load models");
+    expect(server.queryByText("Old model")).toBeNull();
+    routeOverrides.serverModels = { source: "live", models: [{ id: "new-model", label: "New model" }] };
+    fireEvent.click(server.getByRole("button", { name: "Refresh" }));
+    expect(await server.findByRole("switch", { name: "New model" })).toBeTruthy();
+    expect(within(local.getByTestId("local-provider-ollama")).queryByText("New model")).toBeNull();
+  });
+
+  it("shows and saves the local OpenAI-compatible server URL and optional key", async () => {
+    const detail = within(await openLocalProviders()).getByTestId("local-provider-local-openai");
     const url = within(detail).getByRole("textbox", { name: "Server URL" });
     fireEvent.change(url, { target: { value: "http://localhost:8000/v1" } });
     fireEvent.click(within(detail).getByTestId("provider-base-url-save"));

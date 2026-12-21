@@ -110,10 +110,9 @@ export function runPrUrl(run: Pick<FolioRun, "pr">): string {
 
 /**
  * Open a run's GitHub pull request directly: in the desktop app, switch to
- * the Agentic IDE (opening the run's coding thread beside it when present) and
- * open the PR where the person opens links (`openLink`). Outside the desktop
- * app it opens in the browser. Returns false when the run has no pull request
- * URL.
+ * the Agentic IDE (opening the run's coding thread beside it when present);
+ * `openLink` shows the PR in the side panel's Pull request tab. Returns false
+ * when the run has no pull request URL.
  */
 export function openRunPr(run: Pick<FolioRun, "thread" | "pr">): boolean {
   const url = runPrUrl(run);

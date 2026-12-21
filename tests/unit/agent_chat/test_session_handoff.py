@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import shutil
 import subprocess
 import time
@@ -14,7 +16,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.agent_chat import handoff, handoff_cloud, handoff_computer
+from dodaios.agent_chat import handoff, handoff_cloud, handoff_computer, service
+from dodaios.agent_chat.catalog import SUBSCRIPTION_ACCOUNT
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.handoff_workspace import Refused, collect, git
 from dodaios.agent_chat.remote_cli_detached import start_detached_script, worker_script
@@ -252,6 +255,9 @@ def test_cloud_requires_independent_marker(
     path = f"/api/agent-chat/sessions/{sid}/handoff"
     upload = runner == "claude-cli-upload"
     runner = runner.removesuffix("-upload")
+    if runner == "claude-cli":
+        monkeypatch.setattr(service, "_claude_cli_installed", lambda: True)
+        api[1].store.update_session(sid, provider="claude-api", account_id=SUBSCRIPTION_ACCOUNT)
     if upload:
         # Nothing published: the session gets an uploaded copy instead.
         git(repo, "update-ref", "-d", "refs/remotes/origin/main")
@@ -309,6 +315,23 @@ def test_cloud_requires_independent_marker(
     assert client.post(path, json=check).json()["phase"] == "unknown"
     history.append(cloud_history.RemotePrompt("id", calls[0]))
     assert client.post(path, json=check).json()["phase"] == "running"
+    assert not client.post(path, json=check).json()["verified"]
+    tree = api[1].store.handoffs.get(sid)["tree"]
+    history[-1].events.extend(
+        [
+            make_event("assistant_text", {"text": tree}),
+            make_event(
+                "tool_call", {"call_id": "read", "input": {"command": handoff_cloud._VERIFY}}
+            ),
+            make_event("tool_result", {"call_id": "read", "output": "a" * 40}),
+        ]
+    )
+    assert not client.post(path, json=check).json()["verified"]
+    history[-1].events[-1]["payload"]["output"] = tree
+    assert client.post(path, json=check).json()["verified"]
+    history[-1].text = calls[0][:80]
+    assert not client.post(path, json=check).json()["verified"]
+    history[-1].text = calls[0]
     history[-1].status = "done"
     assert client.post(path, json=check).json()["phase"] == "done"
     if runner == "codex-cli":
@@ -515,3 +538,123 @@ def test_new_files_can_stay_here(api: Any, repo: Path) -> None:
     assert "draft" not in preview["patch"] and ".env" not in preview["patch"]
     copy_body = {"action": "preview", "target": "codex-cli@pc", "text": "Go on", "new_files": False}
     assert client.post(path, json=copy_body).json()["files"] == ["app.txt"]
+
+
+@pytest.mark.parametrize(
+    "provider,allowed",
+    [
+        ("openai-codex", "codex-cli"),
+        ("claude-api", "claude-cli"),
+        ("kimi-cli", ""),
+    ],
+)
+def test_provider_boundary(
+    api: Any, monkeypatch: pytest.MonkeyPatch, provider: str, allowed: str
+) -> None:
+    client, svc, sid, _ = api
+    monkeypatch.setattr(service, "_claude_cli_installed", lambda: True)
+    svc.store.update_session(sid, provider=provider, account_id=SUBSCRIPTION_ACCOUNT)
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    options = client.post(path, json={"action": "options"}).json()
+    targets = {row["target"] for row in options["choices"]}
+    assert targets == {"claude-cli@pc", "codex-cli@pc"} | ({allowed} if allowed else set())
+    for target in {"codex-cli", "claude-cli"} - {allowed}:
+        for action in ("preview", "start", "environments"):
+            body = {"action": action, "target": target, "text": "Go", "confirm": True}
+            assert client.post(path, json=body).status_code == 409
+    assert not svc.store.handoffs.get(sid)
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_current_agent_reads_full_history(
+    api: Any, monkeypatch: pytest.MonkeyPatch, complete: bool
+) -> None:
+    client, svc, sid, _ = api
+    path = f"/api/agent-chat/sessions/{sid}/handoff"
+    for i in range(40):
+        text = f"Update {i} " + ("The report contains all rows. " * 40)
+        svc.store.append_event(sid, make_event("assistant_text", {"text": text}))
+    svc.store.append_event(sid, make_event("user_message", {"text": "token=private-value"}))
+    svc.store.append_event(
+        sid, make_event("user_message", {"text": "Correction: use CSV", "steered": True})
+    )
+    seen = []
+
+    async def run(handle: Any, prompt: str, runner: str, **kwargs: Any) -> None:
+        match = re.search(r"record at (.+?) \(read-only", prompt)
+        assert match
+        record = await asyncio.to_thread(Path(match[1]).read_text, encoding="utf-8")
+        seen.append((handle.session.session_id, handle.session.permission_mode, runner, record))
+        answer = dict(
+            objective="Report",
+            corrections="Use CSV",
+            decisions="No PDF",
+            progress="Draft",
+            files="app.txt",
+            tests="Not run",
+            blockers="None",
+            next="Export CSV",
+            code=record.split()[-1],
+        )
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {
+                    "turn_id": handle.turn_id,
+                    "text": json.dumps(answer) if complete else "incomplete",
+                },
+            )
+        )
+        await handle.emit(
+            make_event("turn_finished", {"turn_id": handle.turn_id, "status": "done"})
+        )
+
+    monkeypatch.setattr(service, "run_cli_turn", run)
+    options = client.post(path, json={"action": "options"}).json()
+    assert options["excluded"] and "private-value" not in options["text"]
+    body = {"action": "brief", "seq": options["seq"]}
+    response = client.post(path, json=body)
+    assert len(seen) == 1, response.text
+    assert seen[0][:3] == (sid, "plan", "codex-cli")
+    assert options["text"] in seen[0][3]
+    assert client.post(path, json=body).status_code == 409
+    if not complete:
+        assert response.json()["detail"] == "brief_failed"
+        return
+    data = response.json()
+    assert "Export CSV" in data["brief"]
+    assert all(v in data["text"] for v in ("Finish the report", "Update 23", "Correction: use CSV"))
+    preview = {
+        "action": "preview",
+        "target": "codex-cli@pc",
+        "seq": data["seq"],
+        "text": data["brief"],
+        "history": data["text"],
+    }
+    draft = client.post(path, json=preview).json()
+    assert draft["archive"] == "../conversation.txt" and "Export CSV" in draft["prompt"]
+    svc.store.append_event(sid, make_event("user_message", {"text": "Now use XML"}))
+    assert client.post(path, json=preview).json()["detail"] == "changed"
+
+
+def test_local_commit_rename_binary_and_staging(repo: Path, tmp_path: Path) -> None:
+    git(repo, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "local")
+    git(repo, "mv", "app.txt", "renamed.txt")
+    (repo / "image.bin").write_bytes(b"\0\xffbinary")
+    before = (repo / ".git/index").read_bytes()
+    work = collect(str(repo), delta=True)
+    assert work.head != work.base and "GIT binary patch" in work.patch
+    assert "staged" in work.staged
+    dest = tmp_path / "dest"
+    git(repo, "clone", "--template=", str(repo), str(dest), isolated=True)
+    git(dest, "checkout", "--detach", work.base, isolated=True)
+    (tmp_path / "review.patch").write_bytes(work.patch.encode())
+    git(dest, "apply", "--index", "../review.patch", isolated=True)
+    assert git(dest, "write-tree").decode().strip() == work.tree
+    assert (dest / "image.bin").read_bytes() == b"\0\xffbinary"
+    assert (dest / "renamed.txt").read_text() == "working\n"
+    assert not (dest / "old.txt").exists() and not (dest / "app.txt").exists()
+    assert (repo / ".git/index").read_bytes() == before
+    (repo / "image.bin").write_bytes(b"\0token=private-example")
+    with pytest.raises(Refused, match="unsafe"):
+        collect(str(repo), delta=True)

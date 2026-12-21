@@ -287,8 +287,8 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   };
   /**
    * What a click on a row does: a run that already has a GitHub pull request
-   * opens that PR directly in the embedded IDE browser (or externally outside
-   * the desktop app). Proposals, local branches, and runs without a PR open
+   * opens that PR directly in the IDE's Pull request tab. Proposals, local
+   * branches, and runs without a PR open
    * their own detail over the list.
    */
   const open = (item: InboxItem) => {

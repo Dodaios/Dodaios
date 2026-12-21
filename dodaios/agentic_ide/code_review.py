@@ -37,10 +37,12 @@ query($owner:String!, $name:String!, $number:Int!) {
   viewer { login }
   repository(owner:$owner, name:$name) {
     nameWithOwner viewerPermission squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
-    labels(first:100) { nodes { name } }
+    isPrivate labels(first:100) { nodes { name color description } }
     pullRequest(number:$number) {
-      id number title body state isDraft createdAt updatedAt author { login }
+      id number url title body state isDraft createdAt updatedAt mergedAt closedAt
+      author { ...Who } mergedBy { login }
       headRefName baseRefName headRefOid baseRefOid additions deletions changedFiles
+      headRef { id } headRepository { nameWithOwner } isMergeQueueEnabled isInMergeQueue
       mergeCommit { oid }
       history: commits(first:100) {
         totalCount pageInfo { endCursor hasNextPage }
@@ -51,13 +53,18 @@ query($owner:String!, $name:String!, $number:Int!) {
       mergeQueueEntry { position }
       labels(first:50) { nodes { id name color } }
       reviewRequests(first:50) { nodes { requestedReviewer {
-        __typename ... on User { login } ... on Bot { login }
+        __typename ... on User { login avatarUrl(size:48) } ... on Bot { login avatarUrl(size:48) }
       }}}
-      comments(last:50) { totalCount nodes { author { login } body createdAt url } }
-      reviews(last:50) { totalCount nodes { author { login } state body createdAt url } }
+      comments(last:50) { totalCount nodes { author { ...Who } body createdAt url } }
+      reviews(last:50) {
+        totalCount nodes { author { ...Who } state body createdAt url }
+      }
       reviewThreads(first:50) { totalCount nodes {
-        path line originalLine diffSide isOutdated isResolved
-        comments(last:20) { totalCount nodes { author { login } body createdAt url } }
+        id path line originalLine diffSide isOutdated isResolved
+        viewerCanReply viewerCanResolve viewerCanUnresolve
+        comments(last:20) {
+          totalCount nodes { author { ...Who } body createdAt url }
+        }
       }}
       commits(last:1) { nodes { commit { statusCheckRollup {
         state contexts(first:100) { totalCount nodes {
@@ -68,12 +75,16 @@ query($owner:String!, $name:String!, $number:Int!) {
     }
   }
 }
+fragment Who on Actor { login avatarUrl(size:48) __typename }
 """
 
 _HEAD = """
 query($owner:String!, $name:String!, $number:Int!) {
   repository(owner:$owner, name:$name) {
-    pullRequest(number:$number) { id headRefOid baseRefOid state viewerDidAuthor isDraft }
+    pullRequest(number:$number) {
+      id headRefOid baseRefOid state viewerDidAuthor isDraft isMergeQueueEnabled
+      headRef { id }
+    }
   }
 }
 """
@@ -112,7 +123,9 @@ def inbox(token: str, scope: str, after: str = "", search: str = "") -> dict[str
     }
 
 
-def detail(token: str, repo: str, number: int) -> dict[str, Any]:
+def detail(token: str, repo: str, number: int, *, local: bool = True) -> dict[str, Any]:
+    """The pull request as GitHub has it. ``local`` adds whether its head is on the
+    local and GitHub main: git in the connected folder and one more GitHub call."""
     result = github_link.graphql(token, _DETAIL, _variables(repo, number))
     data = result.get("data") or {}
     repository = data.get("repository") or {}
@@ -122,9 +135,16 @@ def detail(token: str, repo: str, number: int) -> dict[str, Any]:
     merge = (pr.get("mergeCommit") or {}).get("oid", "") if pr["state"] == "MERGED" else ""
     head = pr["headRefOid"]
     target = repository["nameWithOwner"]
+    facts = (
+        {
+            "localMain": review_work.pr_local_main(target, head, merge),
+            "githubMain": github_main(token, target, merge or head),
+        }
+        if local
+        else {}
+    )
     return {
-        "localMain": review_work.pr_local_main(target, head, merge),
-        "githubMain": github_main(token, target, merge or head),
+        **facts,
         **pr,
         "repo": repository["nameWithOwner"],
         "repository": repository,
@@ -142,8 +162,9 @@ def github_main(token: str, repo: str, sha: str) -> bool | None:
     except GitHubError as exc:
         logger.debug("Review main comparison unavailable: {}", exc.code)
         return None
-    return {"identical": True, "behind": True, "ahead": False,
-            "diverged": False}.get(answer.get("status"))
+    return {"identical": True, "behind": True, "ahead": False, "diverged": False}.get(
+        answer.get("status")
+    )
 
 
 def _revision(token: str, repo: str, number: int, head: str, base: str) -> dict[str, Any]:
@@ -197,6 +218,47 @@ def files(token: str, repo: str, number: int, head: str, base: str, page: int) -
     return {"rows": rows}
 
 
+#: Pull request artifacts larger than this are left on GitHub.
+_ARTIFACT_HTML_BYTES = 512 * 1024
+_ARTIFACT_MARKDOWN_CHARS = 65536
+
+
+def artifacts(token: str, repo: str, number: int, head: str, page: int) -> dict[str, Any]:
+    """What tools attached to this head of the pull request: notes and HTML reports."""
+    _variables(repo, number)
+    try:
+        data = _rest(
+            token, f"{repo}/pulls/{number}/artifacts?per_page=10&page={page}&commit_oid={head}"
+        )
+    except GitHubError as exc:
+        if exc.code != "repo_missing":
+            raise
+        # Repositories without artifacts answer 404 rather than an empty list.
+        return {"rows": [], "more": False}
+    if not isinstance(data, list):
+        raise GitHubError("Unexpected artifacts response.")
+    rows = []
+    for entry in data:
+        body = str(entry.get("body") or "")
+        kind = entry.get("type")
+        rows.append(
+            {
+                "number": entry.get("number"),
+                "name": entry.get("name") or "",
+                "type": kind,
+                "author": (entry.get("updated_by_actor") or {}).get("login"),
+                "updatedAt": entry.get("updated_at"),
+                "markdown": body
+                if kind == "generic" and len(body) <= _ARTIFACT_MARKDOWN_CHARS
+                else None,
+                "html": body
+                if kind == "embedded_html" and len(body.encode()) <= _ARTIFACT_HTML_BYTES
+                else None,
+            }
+        )
+    return {"rows": rows, "more": len(data) == 10}
+
+
 def _change_label(token: str, repo: str, pr_id: str, name: str, *, add: bool) -> None:
     owner, project = repo.split("/")
     lookup = """query($owner:String!, $project:String!, $name:String!) {
@@ -236,6 +298,84 @@ def _review_body(
     return body
 
 
+#: GraphQL mutation and input type behind each lifecycle decision.
+_MUTATIONS = {
+    "ENABLE": ("enablePullRequestAutoMerge", "EnablePullRequestAutoMergeInput"),
+    "DISABLE": ("disablePullRequestAutoMerge", "DisablePullRequestAutoMergeInput"),
+    "TITLE": ("updatePullRequest", "UpdatePullRequestInput"),
+    "BODY": ("updatePullRequest", "UpdatePullRequestInput"),
+    "MERGE": ("mergePullRequest", "MergePullRequestInput"),
+    "ENQUEUE": ("enqueuePullRequest", "EnqueuePullRequestInput"),
+    "DEQUEUE": ("dequeuePullRequest", "DequeuePullRequestInput"),
+    "READY": ("markPullRequestReadyForReview", "MarkPullRequestReadyForReviewInput"),
+    "DRAFT": ("convertPullRequestToDraft", "ConvertPullRequestToDraftInput"),
+    "UPDATE_BRANCH": ("updatePullRequestBranch", "UpdatePullRequestBranchInput"),
+    "CLOSE": ("closePullRequest", "ClosePullRequestInput"),
+    "REOPEN": ("reopenPullRequest", "ReopenPullRequestInput"),
+    "NOTE": ("addComment", "AddCommentInput"),
+    "DELETE_BRANCH": ("deleteRef", "DeleteRefInput"),
+    "REVERT": ("revertPullRequest", "RevertPullRequestInput"),
+    "REPLY": ("addPullRequestReviewThreadReply", "AddPullRequestReviewThreadReplyInput"),
+    "RESOLVE": ("resolveReviewThread", "ResolveReviewThreadInput"),
+    "UNRESOLVE": ("unresolveReviewThread", "UnresolveReviewThreadInput"),
+}
+_ANY_STATE = ("OPEN", "CLOSED", "MERGED")
+#: The states a decision applies to; everything else needs an open pull request.
+_STATES = {
+    "REOPEN": ("CLOSED",),
+    "DELETE_BRANCH": ("MERGED", "CLOSED"),
+    "REVERT": ("MERGED",),
+    "NOTE": _ANY_STATE,
+    "REPLY": _ANY_STATE,
+    "RESOLVE": _ANY_STATE,
+    "UNRESOLVE": _ANY_STATE,
+}
+
+
+def _thread_input(action: str, text: str, thread: str) -> dict[str, str]:
+    """A review thread is answered or settled by its own id, not the pull request's."""
+    if not thread or (action == "REPLY" and not text.strip()):
+        raise GitHubError("A thread and an answer are required.", code="invalid")
+    if action == "REPLY":
+        return {"pullRequestReviewThreadId": thread, "body": text.strip()}
+    return {"threadId": thread}
+
+
+def _mutation_input(
+    pr: dict[str, Any], action: str, head: str, text: str, method: str, thread: str = ""
+) -> Any:
+    pid = pr["id"]
+    if action in ("REPLY", "RESOLVE", "UNRESOLVE"):
+        return _thread_input(action, text, thread)
+    if action == "ENABLE":
+        return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
+    if action == "MERGE":
+        if pr.get("isMergeQueueEnabled"):
+            # A queue merges in its own way; joining it is the merge the person asked for.
+            return _mutation_input(pr, "ENQUEUE", head, text, method)
+        return {"pullRequestId": pid, "expectedHeadOid": head, "mergeMethod": method}
+    if action == "ENQUEUE":
+        return {"pullRequestId": pid, "expectedHeadOid": head}
+    if action == "DEQUEUE":
+        return {"id": pid}
+    if action == "TITLE" and text.strip():
+        return {"pullRequestId": pid, "title": text.strip()}
+    if action == "BODY":
+        return {"pullRequestId": pid, "body": text}
+    if action == "UPDATE_BRANCH" and method in ("MERGE", "REBASE"):
+        return {"pullRequestId": pid, "expectedHeadOid": head, "updateMethod": method}
+    if action == "NOTE" and text.strip():
+        return {"subjectId": pid, "body": text.strip()}
+    if action == "DELETE_BRANCH":
+        ref = pr.get("headRef") or {}
+        if not ref.get("id"):
+            raise GitHubError("The branch is already gone.", code="stale")
+        return {"refId": ref["id"]}
+    if action in ("DISABLE", "READY", "DRAFT", "CLOSE", "REOPEN", "REVERT"):
+        return {"pullRequestId": pid}
+    raise GitHubError("Unknown decision.", code="invalid")
+
+
 def submit(
     token: str,
     repo: str,
@@ -246,38 +386,31 @@ def submit(
     text: str,
     method: str,
     comments: list[dict[str, Any]],
-) -> None:
+    thread: str = "",
+) -> dict[str, Any]:
     """One user-confirmed decision, bound to the revision visible in the review."""
     pr = _revision(token, repo, number, head, base)
-    if pr["state"] != "OPEN":
-        raise GitHubError("This pull request is closed.", code="stale")
+    if pr["state"] not in _STATES.get(action, ("OPEN",)):
+        raise GitHubError("This pull request changed state.", code="stale")
     if action in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
         body = _review_body(pr, action, head, text, comments)
         _rest(token, f"{repo}/pulls/{number}/reviews", body)
-        return
+        return {}
     if action == "REVIEWER" and text.strip():
         _rest(token, f"{repo}/pulls/{number}/requested_reviewers", {"reviewers": [text.strip()]})
-        return
+        return {}
     if action in ("ADD_LABEL", "REMOVE_LABEL") and text.strip():
         _change_label(token, repo, pr["id"], text.strip(), add=action == "ADD_LABEL")
-        return
-    if action == "ENABLE":
-        query = """mutation($input:EnablePullRequestAutoMergeInput!) {
-          enablePullRequestAutoMerge(input:$input) { pullRequest { id } }
-        }"""
-        params = {"pullRequestId": pr["id"], "expectedHeadOid": head, "mergeMethod": method}
-    elif action == "DISABLE":
-        query = """mutation($input:DisablePullRequestAutoMergeInput!) {
-          disablePullRequestAutoMerge(input:$input) { pullRequest { id } }
-        }"""
-        params = {"pullRequestId": pr["id"]}
-    elif action == "TITLE" and text.strip():
-        query = """mutation($input:UpdatePullRequestInput!) {
-          updatePullRequest(input:$input) { pullRequest { id } }
-        }"""
-        params = {"pullRequestId": pr["id"], "title": text.strip()}
-    else:
-        raise GitHubError("Unknown decision.", code="invalid")
+        return {}
+    params = _mutation_input(pr, action, head, text, method, thread)
+    queued = action == "MERGE" and pr.get("isMergeQueueEnabled")
+    name, kind = _MUTATIONS["ENQUEUE" if queued else action]
+    picked = "revertPullRequest { number }" if action == "REVERT" else "clientMutationId"
+    query = f"mutation($input:{kind}!) {{ {name}(input:$input) {{ {picked} }} }}"
     result = github_link.graphql(token, query, {"input": params})
-    if result.get("errors") or not result.get("data"):
+    answer = (result.get("data") or {}).get(name)
+    if result.get("errors") or not isinstance(answer, dict):
+        logger.debug("Pull request decision refused: {}", str(result.get("errors"))[:300])
         raise GitHubError("Could not apply the decision.", code="refused")
+    opened = (answer.get("revertPullRequest") or {}).get("number")
+    return {"opened": opened} if opened else {}

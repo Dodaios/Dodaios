@@ -75,6 +75,8 @@ void Setting::Rearrange(UWorld* Space, Film& Camera, int32 Id, double Seconds)
 }
 void Setting::Build(UWorld* Space, Film& Camera, int32 Id)
 {
+    if (!Draw.SurfacesReady())
+        return;
     static const TCHAR* Environments[] = {TEXT("redwood"), TEXT("circuit"), TEXT("harbor"), TEXT("mesa")};
     Daylight = MakeUnique<Light>(Draw, Camera.Lens);
     Shell = Draw.Load(Id == 2 ? TEXT("loft") : TEXT("campus"));
@@ -560,6 +562,8 @@ void World::Report()
     J M = MakeShared<FJsonObject>();
     M->SetStringField(TEXT("type"), TEXT("stats"));
     M->SetNumberField(TEXT("map"), Map);
+    if (Floor && !Floor->Draw.SurfacesReady())
+        M->SetBoolField(TEXT("materialError"), true);
     // Keep ticking the scene and the browser under the loading illustration.
     // Only the first reveal needs to wait for an authorized desk paint.
     if (Ready && FirstDisplayDeadline > 0.)

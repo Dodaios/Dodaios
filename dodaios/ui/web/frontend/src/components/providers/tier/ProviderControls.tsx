@@ -95,7 +95,7 @@ export function ProviderTestControl({
   }
 
   const tone = result ? TEST_STATUS_TONE[result.status] : null;
-  const note = result
+  const note = result && !(result.status === "model_unavailable" && !result.model)
     ? (result.integration_ok
         ? t("apikeys_test.integration_ok_note")
         : t("apikeys_test.integration_bad_note"))
@@ -127,15 +127,21 @@ export function ProviderTestControl({
         <span
           data-testid={`provider-test-result-${providerId}`}
           className={cn("inline-flex items-center gap-1.5 text-xs", tone.text)}
-          title={[note, result.detail, result.latency_ms ? `${Math.round(result.latency_ms)} ms` : ""]
+          title={[result.model, note, result.detail, result.latency_ms ? `${Math.round(result.latency_ms)} ms` : ""]
             .filter(Boolean)
             .join("\n")}
         >
           <span aria-hidden="true" className={cn("h-[7px] w-[7px] rounded-full", tone.dot)} />
-          {t(`apikeys_test.status_${result.status}`)}
-          {result.status === "ok" && result.latency_ms
-            ? ` · ${Math.round(result.latency_ms)} ms`
-            : ""}
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {t(`apikeys_test.status_${result.status}`)}
+            {result.status === "ok" && result.latency_ms
+              ? ` · ${Math.round(result.latency_ms)} ms`
+              : ""}
+            {result.model && <span className="block font-mono text-micro">{result.model}</span>}
+            {result.status === "model_unavailable" && result.detail && (
+              <span className="block text-micro">{result.detail}</span>
+            )}
+          </span>
         </span>
       )}
     </div>
@@ -282,7 +288,7 @@ export function BaseUrlField({
       <label className="text-xs text-muted-foreground">
         {t("apikeys_base_url.label")}
       </label>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <input
           type="url"
           aria-label={t("apikeys_base_url.label")}
@@ -292,7 +298,10 @@ export function BaseUrlField({
           placeholder={
             descriptor.default_base_url ?? t("apikeys_base_url.placeholder_required")
           }
-          className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
+          className={cn(
+            "h-8 min-w-0 grow rounded-md border border-border bg-background px-2 text-xs",
+            descriptor.default_base_url ? "basis-44" : "basis-64",
+          )}
         />
         <Button
           size="sm"

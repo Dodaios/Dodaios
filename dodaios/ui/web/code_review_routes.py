@@ -179,9 +179,11 @@ def inbox(
 
 
 @router.get("/detail")
-def detail(request: Request, token: Token, repo: Repo, number: Number) -> dict:
-    result = code_review.detail(token, repo, number)
-    _attribute(request, [result], investigate=True)
+def detail(request: Request, token: Token, repo: Repo, number: Number, lean: bool = False) -> dict:
+    """``lean`` (the IDE's Pull request tab, read every 30 s) skips the local git
+    checks, the main comparison and the search of thread history."""
+    result = code_review.detail(token, repo, number, local=not lean)
+    _attribute(request, [result], investigate=not lean)
     return result
 
 
@@ -195,6 +197,13 @@ def files(
     page: int = Query(1, ge=1, le=100),
 ) -> dict:
     return code_review.files(token, repo, number, head, base, page)
+
+
+@router.get("/artifacts")
+def artifacts(
+    token: Token, repo: Repo, number: Number, head: Sha, page: int = Query(1, ge=1, le=50)
+) -> dict:
+    return code_review.artifacts(token, repo, number, head, page)
 
 
 class LineComment(BaseModel):
@@ -219,13 +228,27 @@ class Decision(BaseModel):
         "REVIEWER",
         "ADD_LABEL",
         "REMOVE_LABEL",
+        "BODY",
+        "MERGE",
+        "DEQUEUE",
+        "READY",
+        "DRAFT",
+        "UPDATE_BRANCH",
+        "CLOSE",
+        "REOPEN",
+        "NOTE",
+        "DELETE_BRANCH",
+        "REVERT",
+        "REPLY",
+        "RESOLVE",
+        "UNRESOLVE",
     ]
     method: Literal["MERGE", "SQUASH", "REBASE"] = "MERGE"
     text: str = Field("", max_length=65536)
     comments: list[LineComment] = Field(default_factory=list, max_length=100)
+    thread: str = Field("", max_length=200, pattern=r"^[A-Za-z0-9_=-]*$")
 
 
 @router.post("/submit")
 def submit(token: Token, body: Decision) -> dict:
-    code_review.submit(token, **body.model_dump())
-    return {"ok": True}
+    return {"ok": True, **code_review.submit(token, **body.model_dump())}

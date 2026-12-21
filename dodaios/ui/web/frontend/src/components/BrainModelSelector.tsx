@@ -219,7 +219,9 @@ export function BrainModelSelector({
       // Uncontrolled: adopt the catalog's current selection as the pinned value.
       // Controlled (CU picker): the parent owns the pinned value (cu_model) —
       // never overwrite it with the provider's main model from GET /models.
-      if (!controlled && !pinned && res.current_model) setPinned(res.current_model);
+      if (!controlled && (!pinned || (refresh && currentModel == null))) {
+        setPinned(res.current_model ?? "");
+      }
     } catch (e) {
       pushToast("error", `${t("apikeys_model.load_failed")}: ${(e as Error).message}`);
     } finally {
