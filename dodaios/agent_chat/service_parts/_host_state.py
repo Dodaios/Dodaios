@@ -198,6 +198,7 @@ class AgentChatHostState:
         routine_run: bool = ...,
         author: dict[str, str] | None = ...,
         background_result: bool = ...,
+        approved_plan: bool = ...,
     ) -> str:
         raise NotImplementedError
 

@@ -1,4 +1,8 @@
 {
+  "build": {
+    "stalled": "Ainda há passos pendentes no plano aprovado. O agente não indicou mais avanços. Revê o último resultado antes de continuar.",
+    "limit": "Ainda há passos pendentes no plano aprovado. Foi atingido o limite de continuações automáticas. Revê o progresso e pede ao agente que continue."
+  },
   "google_voice": {
     "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
     "plan_required": "Esta conta não tem uma assinatura pessoal do Google AI compatível.",
