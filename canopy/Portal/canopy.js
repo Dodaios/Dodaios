@@ -366,7 +366,7 @@ function finishIntro() {
       setTimeout(() => {
         if (s.scene === "world") {
           $("entrance").hidden = true;
-          if (!s.hidden) help(t("pan"));
+          if (!s.hidden && !flightData()) help(t("pan"));
         }
       }, 1170);
       drawHud();
@@ -2118,6 +2118,7 @@ function drawFlight() {
     return;
   }
   box.hidden = false;
+  $("hint").hidden = true;
   const stage = f.stage;
   box.classList.toggle("in-flight", stage >= 3 && stage <= 6);
   box.classList.toggle("has-guide", showingFlightHelp);

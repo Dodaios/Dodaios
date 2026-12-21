@@ -98,9 +98,9 @@ def skin(s, stations, mat, low=0, high=tau, count=48):
     ringskin(s.mesh(mat), rings, smooth=True, reverse=True, open_profile=True)
 
 
-def foil(s, stations, side, *, fin=False):
+def foil(s, stations, side, *, hub=None, fin=False):
     # Cosine spacing keeps a rolled leading edge and a sharp trailing edge.
-    coords = [0.5 - 0.5 * cos(pi * i / 24) for i in range(25)]
+    coords = [0.5 - 0.5 * cos(pi * i / 40) for i in range(41)]
 
     def section(t):
         return 10 * (0.2969 * t**0.5 - 0.126 * t - 0.3516 * t * t + 0.2843 * t**3 - 0.1036 * t**4)
@@ -128,7 +128,41 @@ def foil(s, stations, side, *, fin=False):
         for u in (0.067, 0.785):
             start, end = [pt(st, u, section(u) * 1.08) for st in stations[i : i + 2]]
             s.rod(start, end, 0.005, "Joint", 6)
-    s.polygon(rings[-1][::-side], "Tangerine" if fin else "Titanium")
+    if hub is None:
+        s.polygon(rings[-1][::-side], "Tangerine")
+    else:
+        # Loft directly from the final airfoil, matching its spanwise tangent
+        # at the root and the axial tangent at the circular bearing.
+        reach = abs(hub.y) - 0.84 - stations[-1][1]
+        span = stations[-1][1] - stations[-2][1]
+        rim = []
+        for i in range(n):
+            angle = pi + tau * i / n
+            rim.append(hub + p(0.289 * cos(angle), -side * 0.84, 0.289 * sin(angle)))
+        loft = []
+        for j in range(21):
+            t = j / 20
+            strip = []
+            for a, b, c in zip(rings[-2], rings[-1], rim, strict=True):
+                tangent = (b - a) * (reach / span)
+                end = p(0, side * reach, 0)
+                strip.append(
+                    b
+                    + (c - b) * (t * t * (3 - 2 * t))
+                    + t * (1 - t) * ((1 - t) * tangent - t * end)
+                )
+            loft.append(strip)
+        ringskin(s.mesh("Ceramic"), loft, smooth=True, reverse=side < 0)
+        for i in range(4, n, 8):
+            pos = loft[-2][i]
+            normal = pos - hub
+            normal.y = 0
+            normal.normalize()
+            s.rod(pos - normal * 0.006, pos + normal * 0.002, 0.007, "Titanium", 10)
+        for i in (n // 2 + 6, n - 7):
+            seam = [row[i] for row in loft]
+            for a, b in zip(seam, seam[1:], strict=False):
+                s.rod(a, b, 0.003, "Joint", 6)
     for st in stations[1:-1]:
         pts = [pt(st, u, v) for u, v in outline[n // 2 :]]
         for a, b in zip(pts, pts[1:], strict=False):
@@ -159,15 +193,16 @@ def wings(s, side):
             ],
         ),
     ]:
-        tip = y - 0.907
+        tip = y - 1.59
         foil(
             s,
             root
             + [
-                (x - 0.51 * chord, tip - 0.23, z - 0.019, chord * 1.12, 0.1),
-                (x - 0.5 * chord, tip, z, chord, 0.11),
+                (x - 0.72 * chord, tip - 0.23, z - 0.059, chord * 1.39, 0.123),
+                (x - 0.67 * chord, tip, z - 0.044, chord * 1.30, 0.115),
             ],
             side,
+            hub=p(x, side * y, z),
         )
         mount(s, p(x, side * y, z), side)
     foil(
@@ -406,34 +441,6 @@ def mount(s, center, side):
         (0.826, 0.842, 0.293, 0.289, "Titanium"),
     ]:
         s.rod(center + axis * a, center + axis * b, r, m, 80, t)
-    # Continuous circular-to-lenticular loft. The outer collar contracts into
-    # the leading and trailing edges with tangent stations on each end.
-    rings = []
-    for d, rx, rz, bias, drop in [
-        (0.84, 0.289, 0.289, 0, 0),
-        (0.86, 0.292, 0.285, 0, 0),
-        (0.904, 0.302, 0.258, 0.06, 0),
-        (0.977, 0.317, 0.197, 0.16, 0.004),
-        (1.095, 0.346, 0.137, 0.24, 0.011),
-        (1.238, 0.366, 0.107, 0.32, 0.022),
-        (1.405, 0.36, 0.088, 0.39, 0.033),
-        (1.59, 0.281, 0.057, 0.43, 0.045),
-        (1.73, 0.14, 0.026, 0.44, 0.055),
-    ]:
-        row = []
-        for i in range(80):
-            a = tau * i / 80
-            row.append(
-                center + axis * d + p(rx * cos(a), 0, rz * sin(a) * (1 - bias * cos(a)) - drop)
-            )
-        rings.append(row)
-    ringskin(s.mesh("Ceramic"), rings, smooth=True, reverse=side > 0)
-    for i in range(10):
-        a = tau * (i + 0.5) / 10
-        x = 0.296 * cos(a)
-        q = center + axis * 0.88 + p(x, 0, 0.276 * sin(a))
-        n = p(cos(a), 0, sin(a))
-        s.rod(q - n * 0.009, q + n * 0.003, 0.009, "Titanium", 10)
 
 
 def spindle(s, profile, mat, n=80):

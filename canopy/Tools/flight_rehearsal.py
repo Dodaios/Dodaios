@@ -109,8 +109,9 @@ async def fly(page, station, transcript, errors, out, config):
     await page.locator('[data-flight="board"]').wait_for(timeout=30000)
     dimensions = await page.locator("video").first.evaluate("(v)=>[v.videoWidth,v.videoHeight]")
     assert tuple(dimensions) == tuple(DIMENSIONS[config.quality]), dimensions
-    await snap("01-pad", 1.0)
+    await snap("01-pad", 2.8)
     await act("board")
+    await wait("pilot seat reservation", lambda: station.pilot is not None, 6)
     await wait("entry", lambda: f().get("stage") == 2)
     await snap("02-open", 1.8)
     await snap("03-step", 2.45)
@@ -118,6 +119,7 @@ async def fly(page, station, transcript, errors, out, config):
     await snap("04-seat", 1.05)
     await act("cabin")
     await snap("05-cabin", 1.8)
+    assert f()["lens"] == 1
     await act("seat")
     await act("start")
     await wait("spin", lambda: f().get("stage") == 4)
@@ -134,6 +136,7 @@ async def fly(page, station, transcript, errors, out, config):
     assert f()["air"] and f()["height"] > 0
     await act("chase")
     await snap("09-chase", 1.2)
+    assert f()["lens"] == 2
     await page.keyboard.down("t")
     await page.keyboard.down("Shift")
     await wait("transition", lambda: f().get("tilt", 0) > 0.96)
@@ -159,6 +162,8 @@ async def fly(page, station, transcript, errors, out, config):
     await wait("reset", lambda: f().get("stage") == 3)
     await act("start")
     await wait("restart", lambda: f().get("stage") == 5)
+    # The station can be a snapshot ahead of the browser after the spool-up.
+    await page.locator('#flight [data-axis="1"]').wait_for(state="attached")
     # Hover with ground effect, pull power back, then settle on the pad.
     await page.keyboard.down("r")
     await wait("collective", lambda: f().get("power", 0) >= 0.595)
