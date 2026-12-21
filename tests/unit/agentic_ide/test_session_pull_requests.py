@@ -101,6 +101,7 @@ def github(monkeypatch):
     pulls._known.clear()
     branches._cache.clear()
     github_status._pull_slot.cache_clear()
+    github_status._changed.clear()
     fake = GitHub({(REPO, 7): 1005})
     monkeypatch.setattr(github_link, "graphql", fake.graphql)
     monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("token", "gh"))
@@ -451,6 +452,35 @@ def test_an_open_pull_request_is_unavailable_while_github_is_down(github):
 
     assert (shown["number"], shown["available"]) == (7, False)
     assert shown["reason"] == "GitHub could not be reached."
+
+
+def test_a_pull_request_changed_from_the_app_is_read_again_at_once(github):
+    record = _thread(call(address(7), 1000, 1010))
+    github_status.statuses([record])
+    github.state = "CLOSED"
+
+    cached = github_status.statuses([record])["thread"]
+    github_status.changed_here("Owner/Project", 7, "topic-7")
+    shown = github_status.statuses([record])["thread"]
+
+    assert (cached["state"], shown["state"], github.reads) == ("open", "closed", 2)
+
+
+def test_a_board_showing_a_changed_pull_request_reads_on_its_next_request(github):
+    record = _thread(call(address(7), 1000, 1010))
+    key = "thread:changed-here"
+    try:
+        github_status.board(key, [record], wait=5)
+        github.state = "CLOSED"
+        github_status.changed_here(REPO, 8)
+        unrelated = github_status.board(key, [record], wait=5)
+        github_status.changed_here(REPO, 7)
+        shown = github_status.board(key, [record], wait=5)
+    finally:
+        github_status._boards.pop(key, None)
+
+    assert unrelated["panes"]["thread"]["state"] == "open"
+    assert shown["panes"]["thread"]["state"] == "closed"
 
 
 def test_nothing_is_asked_without_a_github_connection(github, monkeypatch):

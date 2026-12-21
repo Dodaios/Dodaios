@@ -250,5 +250,10 @@ class Decision(BaseModel):
 
 
 @router.post("/submit")
-def submit(token: Token, body: Decision) -> dict:
-    return {"ok": True, **code_review.submit(token, **body.model_dump())}
+def submit(request: Request, token: Token, body: Decision) -> dict:
+    from dodaios.ui.web.agentic_ide_git_routes import forget_status_answers
+
+    result = code_review.submit(token, **body.model_dump())
+    # The thread list asks again at once; it must not get the answer from before.
+    forget_status_answers(request)
+    return {"ok": True, **result}

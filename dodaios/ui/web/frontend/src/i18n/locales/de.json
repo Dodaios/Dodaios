@@ -493,7 +493,7 @@
       "action": "Wartet auf Freigabe",
       "skipped": "Übersprungen"
     },
-    "merge_when_ready": "Mergen, wenn bereit",
+    "merge_queue_hint": "Stellt ihn in die Merge-Queue. GitHub mergt ihn, sobald seine Checks bestanden sind.",
     "method": {
       "merge": "Mergen",
       "squash": "Squash und mergen",
@@ -558,7 +558,7 @@
     "confirm_delete_branch": "Löschen bestätigen?",
     "done": {
       "MERGE": "Pull Request gemergt",
-      "ENQUEUE": "Zur Merge-Queue hinzugefügt",
+      "ENQUEUE": "Merge angefordert: GitHub stellt ihn in die Merge-Queue, sobald seine Checks bestanden sind.",
       "ENABLE": "Auto-Merge aktiviert",
       "DISABLE": "Auto-Merge deaktiviert",
       "DEQUEUE": "Aus der Merge-Queue genommen",

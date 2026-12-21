@@ -81,6 +81,9 @@ const UNKNOWN: Board = { panes: {}, readAt: null, waiting: null };
 const NONE: ReadonlySet<string> = new Set();
 const IDLE: PaneGitHub = { status: null, pending: false };
 const entries = new Map<string, Entry>();
+// Rows that stopped asking (their pull requests are finished) hear when one of
+// those pull requests changed here, see `refreshPullRequest`.
+const quietListeners = new Set<() => void>();
 // A workspace's last answer outlives its listeners: a pane coming back on
 // stage shows its branch at once, and the refresh follows. Bounded LRU.
 const remembered = new Map<string, Board>();
@@ -292,9 +295,14 @@ function listen(workspaceId: string, listener: () => void, askNow = true): () =>
   };
 }
 
+function listenQuietly(listener: () => void): () => void {
+  quietListeners.add(listener);
+  return () => { quietListeners.delete(listener); };
+}
+
 export function useSessionGitHubPane(workspaceId?: string, pane?: string, quiet = false): PaneGitHub {
   const subscribe = useCallback(
-    (listener: () => void) => (workspaceId && !quiet ? listen(workspaceId, listener) : () => {}),
+    (listener: () => void) => (!workspaceId ? () => {} : quiet ? listenQuietly(listener) : listen(workspaceId, listener)),
     [workspaceId, quiet],
   );
   // Before the first subscription, what this window saw last already paints.
@@ -310,6 +318,29 @@ export function useSessionGitHubPane(workspaceId?: string, pane?: string, quiet 
 
 export function useSessionGitHub(workspaceId?: string, pane?: string): SessionGitHubStatus | null {
   return useSessionGitHubPane(workspaceId, pane).status;
+}
+
+const shows = (board: Board, repo: string, number: number) =>
+  Object.values(board.panes).some((status) => status && [status, ...(status.others ?? [])]
+    .some((row) => row.number === number && row.repo.toLowerCase() === repo.toLowerCase()));
+
+/**
+ * A pull request was changed from this window (closed, merged, reopened…):
+ * every badge that shows it asks again now rather than on its next poll. The
+ * backend has dropped its cached answer about it, so the next one is GitHub's.
+ */
+export function refreshPullRequest(repo: string, number: number): void {
+  for (const [key, board] of remembered) {
+    if (!shows(board, repo, number)) continue;
+    const entry = entries.get(key);
+    if (entry) {
+      entry.refresh();
+    } else {
+      // A finished thread stopped asking; an unread answer makes it ask again.
+      remembered.set(key, { ...board, readAt: null });
+    }
+  }
+  quietListeners.forEach((listener) => listener());
 }
 
 /** Forget every remembered answer; tests only. */
