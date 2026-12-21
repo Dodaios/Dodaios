@@ -243,7 +243,7 @@ async def _wait_for_pty_completion(
                     return -1, latest_raw, action.abort_error, False
                 return -1, latest_raw, "", True
 
-        if remaining_s <= 0.0:
+        if found_at is None and remaining_s <= 0.0:
             stop_event.set()
             _safe_terminate(handle)
             await asyncio.gather(reader_task, return_exceptions=True)
@@ -389,7 +389,7 @@ async def _drain_posix_master(
                 if action.abort_error:
                     return -1, latest_raw, action.abort_error, False
                 return -1, latest_raw, "", True
-        if remaining_s <= 0.0:
+        if found_at is None and remaining_s <= 0.0:
             proc.kill()
             await proc.wait()
             return -1, "", f"Timed out after {int(timeout_s)}s.", False

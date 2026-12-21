@@ -82,7 +82,6 @@ _ACTION_TIMEOUT_S: Final[float] = 60.0
 _EXEC_TIMEOUT_S: Final[float] = 120.0
 _POLL_INITIAL_S: Final[float] = 3.0
 _POLL_MAX_S: Final[float] = 10.0
-_POLL_LIMIT_S: Final[float] = 21600.0
 _DIFF_PREVIEW_CHARS: Final[int] = 12_000
 _WIN_ARGV_MAX_CHARS: Final[int] = 28_000
 
@@ -715,10 +714,11 @@ async def _poll_codex_task(
     (including PENDING, APPLIED and ERROR), so stdout is always parsed before
     treating exit code 1 as a transport failure.
     """
-    deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
     delay = _POLL_INITIAL_S
     last_output = ""
-    while asyncio.get_running_loop().time() < deadline:
+    while True:
+        if cancel is not None and cancel.is_set():
+            return "cancelled", last_output, True
         code, stdout, stderr, cancelled = await _run_subproc(
             [*base_argv, "cloud", "status", task_id],
             cwd=cwd,
@@ -730,21 +730,18 @@ async def _poll_codex_task(
             return "cancelled", last_output, True
         raw_out = _strip_ansi(stdout).strip()
         raw_err = _strip_ansi(stderr).strip()
-        if raw_out and raw_out != last_output:
-            # The task reports something new: it still works, so the limit
-            # counts from here (a long cloud task keeps the turn open).
-            deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
         last_output = raw_out or raw_err
         if raw_out:
             state = _classify_codex_status(raw_out)
             if state in ("ready", "applied", "failed"):
                 return state, last_output, False
-        elif code != 0 and raw_err and "not found" in raw_err.lower():
+        elif code != 0 and any(
+            reason in raw_err.lower() for reason in ("not found", "unauthorized", "forbidden")
+        ):
             return "failed", raw_err, False
         if await _sleep_cancellable(delay, cancel):
             return "cancelled", last_output, True
         delay = min(delay * 1.4, _POLL_MAX_S)
-    return "pending", last_output, False
 
 
 def _resolve_codex_env_or_error(
@@ -1151,16 +1148,13 @@ async def _note_codex_default_model(
         return
     picked = " · ".join(part for part in (model, effort) if part)
     key = "clis.cloud.codex_default_model_reason" if reason else "clis.cloud.codex_default_model"
-    fields: dict[str, str] = {"model": picked}
-    if reason:
-        fields["reason"] = reason[:200]
     await handle.emit(
         make_event(
             "notice",
             {
                 "kind": "cloud_model_default",
                 "turn_id": handle.turn_id,
-                "text": t(key, language, **fields),
+                "text": t(key, language, model=picked, reason=reason[:200]),
                 "model": model,
                 "effort": effort,
             },

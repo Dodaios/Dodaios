@@ -16,6 +16,7 @@ import asyncio
 import logging
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,9 +25,11 @@ from typing import Any, Final
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.cloud import (
     _WHAM_BASE,
-    _chatgpt_get_json,
     _chatgpt_post_json,
     _codex_auth_tokens,
+)
+from dodaios.agent_chat.runner_cli.cloud import (
+    _get_cloud_json as _chatgpt_get_json,
 )
 from dodaios.agent_chat.runner_cli.title_writes import persist_title
 from dodaios.core.native_title import clean_native_title
@@ -36,10 +39,6 @@ log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_wham")
 
 _POLL_INITIAL_S: Final[float] = 2.5
 _POLL_MAX_S: Final[float] = 6.0
-#: How long a task may sit without progress (no new worklog step and not
-#: reported in progress) before the thread stops waiting for it. A task the
-#: cloud reports working keeps the turn open, however long it runs.
-_POLL_LIMIT_S: Final[float] = 1800.0
 _POLL_OFFLINE_MAX_S: Final[float] = 15.0
 _GIT_APPLY_TIMEOUT_S: Final[float] = 60.0
 
@@ -268,7 +267,7 @@ def _extract_diff(turns: list[dict[str, Any]]) -> str:
 
 
 def _extract_status(data: dict[str, Any]) -> tuple[str, str]:
-    task = data.get("task") if isinstance(data.get("task"), dict) else {}
+    task = _as_dict(data.get("task"))
     display = data.get("task_status_display")
     if not isinstance(display, dict):
         display = task.get("task_status_display")
@@ -311,7 +310,7 @@ def parse_wham_task_details(
 ) -> CodexTaskDetails:
     """Parse a raw ``GET /backend-api/wham/tasks/{id}`` JSON payload."""
     state, turn_status = _extract_status(data)
-    task = data.get("task") if isinstance(data.get("task"), dict) else {}
+    task = _as_dict(data.get("task"))
     title = str(task.get("title") or "").strip()
     assistant = _as_dict(data.get("current_assistant_turn"))
     user = _as_dict(data.get("current_user_turn"))
@@ -349,7 +348,13 @@ def get_wham_task_details(
     if not access or not clean_id:
         return None
     url = f"{_WHAM_BASE}/tasks/{urllib.parse.quote(clean_id, safe='')}"
-    data = _chatgpt_get_json(url, access, account_id)
+    try:
+        data = _chatgpt_get_json(url, access, account_id)
+    except urllib.error.HTTPError as exc:
+        if current_turn_only and exc.code in (401, 403, 404, 410):
+            raise
+        log.debug("cloud task probe returned HTTP %s", exc.code)
+        return None
     if not isinstance(data, dict):
         return None
     return parse_wham_task_details(clean_id, data, current_turn_only=current_turn_only)
@@ -512,9 +517,7 @@ async def poll_wham_task(
     started_at: float | None = None,
 ) -> tuple[CodexTaskDetails | None, bool]:
     """Poll WHAM task details while emitting setup steps and persisted reasoning traces."""
-    loop = asyncio.get_running_loop()
     started_wall = started_at if started_at is not None else time.time()
-    deadline = loop.time() + _POLL_LIMIT_S
     delay = _POLL_INITIAL_S
     seen_worklog = max(0, int(initial_seen_worklog or 0))
     last_reasoning = _existing_codex_reasoning(handle) if reattach else ""
@@ -530,20 +533,23 @@ async def poll_wham_task(
             )
 
     await _emit_step("fetch", host="github.com")
-    while loop.time() < deadline:
+    while True:
         if cancel is not None and cancel.is_set():
             return last_details, True
-        details = await asyncio.to_thread(
-            get_wham_task_details, task_id, env=env, current_turn_only=True
-        )
+        try:
+            details = await asyncio.to_thread(
+                get_wham_task_details, task_id, env=env, current_turn_only=True
+            )
+        except urllib.error.HTTPError as exc:
+            log.warning("Cloud task monitoring stopped after HTTP %s", exc.code)
+            return CodexTaskDetails(
+                task_id, "failed", "failed", "", (), (), "", f"HTTP {exc.code}"
+            ), False
         if details is not None and (
             not parent_id or details.matches_followup(parent_id, submitted_id)
         ):
             last_details = details
             await _sync_wham_cli_title(handle, kept_title, details.title)
-            if details.turn_status == "in_progress" or len(details.worklog_steps) > seen_worklog:
-                # Still working: the limit counts from the last sign of life.
-                deadline = loop.time() + _POLL_LIMIT_S
             delay = _POLL_INITIAL_S if delay > _POLL_MAX_S else delay
             if details.turn_status == "in_progress":
                 await _emit_step("start", cli="Codex")
@@ -557,13 +563,12 @@ async def poll_wham_task(
             )
             if details.state in ("ready", "applied", "failed"):
                 return details, False
-        elif details is None and reattach:
+        elif details is None:
             delay = min(max(delay, _POLL_INITIAL_S) * 1.5, _POLL_OFFLINE_MAX_S)
         if await _sleep_wait(delay, cancel, wake):
             return last_details, True
-        cap = _POLL_OFFLINE_MAX_S if details is None and reattach else _POLL_MAX_S
+        cap = _POLL_OFFLINE_MAX_S if details is None else _POLL_MAX_S
         delay = min(delay * 1.25, cap)
-    return last_details, False
 
 
 

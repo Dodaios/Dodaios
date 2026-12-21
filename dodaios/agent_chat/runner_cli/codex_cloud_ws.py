@@ -46,6 +46,7 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
     ask_cloud_questions,
     format_question_answer_text,
 )
+from dodaios.agent_chat.runner_cli.codex_cloud_wham import _sleep_cancel
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_ws")
 
@@ -60,7 +61,6 @@ _TOOL_ITEMS = {
 _DEFAULT_WS_URL: Final[str] = "wss://codex-cloud-backend.chatgpt.com/"
 _WS_OPEN_TIMEOUT_S: Final[float] = 5.0
 _RPC_TIMEOUT_S: Final[float] = 15.0
-_TURN_TIMEOUT_S: Final[float] = 1800.0
 _WS_MAX_SIZE: Final[int] = 16 * 1024 * 1024
 _DISABLED_VALUES: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 
@@ -342,6 +342,7 @@ class _CodexCloudWsClient:
         self.turn_status = "done"
         self.turn_error: str | None = None
         self.turn_done = asyncio.Event()
+        self.disconnected = False
         self._next_id = 0
         self._send_lock = asyncio.Lock()
         self._pending_rpc: dict[str, asyncio.Future[dict[str, Any]]] = {}
@@ -471,17 +472,10 @@ class _CodexCloudWsClient:
             raise
         except self._ws_error_types as exc:
             log.debug("codex cloud ws read loop ended: %s", exc)
-            self._fail_pending_rpcs(exc)
-            if not self.turn_done.is_set():
-                self.turn_status = "error"
-                self.turn_error = f"Codex Cloud connection closed: {exc}"
-                self.turn_done.set()
-        else:
+        finally:
             self._fail_pending_rpcs(ConnectionError("Codex Cloud WebSocket closed"))
             if not self.turn_done.is_set():
-                self.turn_status = "done" if self._emitted_answer else "error"
-                if self.turn_status == "error":
-                    self.turn_error = "Codex Cloud closed the session before completing the turn."
+                self.disconnected = True
                 self.turn_done.set()
 
     async def _dispatch_message(self, msg: dict[str, Any]) -> None:
@@ -765,10 +759,9 @@ class _CodexCloudWsClient:
             return
         itype = str(raw_item.get("type") or "")
         item_id = _string_field(raw_item, "id") or f"ws-item-{uuid.uuid4().hex[:8]}"
-        if self.restoring:
-            if item_id in self.completed_items:
-                return
-            self.completed_items.add(item_id)
+        if item_id in self.completed_items:
+            return
+        self.completed_items.add(item_id)
         if itype == "agentMessage":
             text = str(raw_item.get("text") or "").strip()
             if text:
@@ -846,7 +839,7 @@ class _CodexCloudWsClient:
         """Read only this turn when the live stream delivered completion without text."""
         if self._emitted_answer or self._streamed_text or not self.active_turn_id:
             return
-        errors = (*self._ws_error_types, _RpcError, ConnectionError)
+        errors: tuple[type[Exception], ...] = (*self._ws_error_types, _RpcError, ConnectionError)
         for delay in (0.0, 0.6, 1.5):
             if delay:
                 await asyncio.sleep(delay)
@@ -878,6 +871,7 @@ class _CodexCloudWsClient:
                     return
 
     async def _finish_from_turn_completed(self, params: dict[str, Any]) -> None:
+        self.disconnected = False
         raw_turn = params.get("turn")
         turn: dict[str, Any] = raw_turn if isinstance(raw_turn, dict) else params
         if isinstance(turn.get("usage"), dict) or isinstance(params.get("usage"), dict):
@@ -985,7 +979,7 @@ async def _wait_for_turn_or_cancel(
         waiters.add(cancel_task)
     try:
         done, pending = await asyncio.wait(
-            waiters, timeout=_TURN_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED
+            waiters, return_when=asyncio.FIRST_COMPLETED
         )
         for task in pending:
             task.cancel()
@@ -1000,14 +994,16 @@ async def _wait_for_turn_or_cancel(
             except (TimeoutError, _RpcError, OSError) as exc:
                 log.debug("codex cloud ws turn/interrupt best-effort failed: %s", exc)
             return True
-        if done_task not in done:
-            client.turn_status = "error"
-            client.turn_error = f"Codex Cloud turn timed out after {int(_TURN_TIMEOUT_S)}s."
         return False
     finally:
         for task in waiters:
             if not task.done():
                 task.cancel()
+
+
+def _retryable_connection_error(exc: Exception) -> bool:
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return isinstance(exc, OSError) or status in (408, 429, 500, 502, 503, 504)
 
 
 async def run_codex_cloud_ws_turn(
@@ -1048,25 +1044,61 @@ async def run_codex_cloud_ws_turn(
     ws_errors: tuple[type[Exception], ...] = (WebSocketException, OSError, TimeoutError)
     url = codex_cloud_ws_url()
     headers = _ws_headers(access_token, account_id)
-    try:
-        ws = await connect(
-            url,
-            additional_headers=headers,
-            open_timeout=_WS_OPEN_TIMEOUT_S,
-            ping_interval=20.0,
-            ping_timeout=20.0,
-            max_size=_WS_MAX_SIZE,
-        )
-    except ws_errors as exc:
-        log.debug("codex cloud ws connect failed (%s): %s", url, exc)
-        return CodexWsOutcome(
-            attempted=True, admitted=False, fallback_reason=f"connect_failed: {exc}",
-            retryable=isinstance(exc, OSError | TimeoutError),
-        )
+    client: _CodexCloudWsClient | None = None
+    delay = 1.0
+    while True:
+        try:
+            ws = await connect(
+                url, additional_headers=headers, open_timeout=_WS_OPEN_TIMEOUT_S,
+                ping_interval=20.0, ping_timeout=20.0, max_size=_WS_MAX_SIZE,
+            )
+        except ws_errors as exc:
+            outcome = CodexWsOutcome(
+                attempted=True, admitted=False, fallback_reason=f"connect_failed: {exc}",
+                retryable=_retryable_connection_error(exc),
+            )
+        else:
+            if client is None:
+                client = _CodexCloudWsClient(
+                    ws, handle, new_thread=not resume, ws_error_types=ws_errors
+                )
+                if existing_turn:
+                    client.restore(resume or "", existing_turn)
+            else:
+                client.ws = ws
+                client.turn_done.clear()
+                client.disconnected = False
+            outcome = await _watch_socket(
+                client, prompt=prompt, resume=resume, environment_id=environment_id,
+                checkout=checkout, permission_mode=permission_mode, model=model, effort=effort,
+                cancel=cancel, submit_only=submit_only,
+            )
+        if client is None or not client.active_turn_id or not client.thread_id:
+            return outcome
+        if not outcome.retryable:
+            if outcome.admitted or not client.restoring:
+                return outcome
+            # A failed resume must never fall back to submitting the prompt again.
+            return CodexWsOutcome(
+                attempted=True, admitted=True, status="error", thread_id=client.thread_id,
+                error=outcome.fallback_reason,
+            )
+        resume = client.thread_id
+        client.restoring = True
+        prompt = ""
+        if await _sleep_cancel(delay, cancel):
+            return CodexWsOutcome(
+                attempted=True, admitted=True, status="cancelled", thread_id=resume
+            )
+        delay = min(delay * 2, 60.0)
 
-    client = _CodexCloudWsClient(ws, handle, new_thread=not resume, ws_error_types=ws_errors)
-    if existing_turn:
-        client.restore(resume or "", existing_turn)
+
+async def _watch_socket(
+    client: _CodexCloudWsClient, *, prompt: str, resume: str | None,
+    environment_id: str, checkout: dict[str, str] | None, permission_mode: str,
+    model: str, effort: str, cancel: asyncio.Event | None, submit_only: bool,
+) -> CodexWsOutcome:
+    handle = client.handle
     reader_task = asyncio.create_task(client.read_loop(), name="codex-cloud-ws-reader")
     try:
         admitted_or_fallback = await _admit_ws_turn(
@@ -1117,6 +1149,14 @@ async def run_codex_cloud_ws_turn(
                 error=None,
                 thread_id=thread_id,
             )
+        if client.disconnected:
+            # Surface a broken event handler instead of retrying it forever.
+            await reader_task
+            return CodexWsOutcome(
+                attempted=True, admitted=True, status="error", thread_id=thread_id,
+                error="Cloud connection lost before turn completion.",
+                retryable=bool(thread_id and client.active_turn_id),
+            )
         if client.turn_status == "done":
             await client.recover_missing_answer()
         return CodexWsOutcome(
@@ -1131,8 +1171,8 @@ async def run_codex_cloud_ws_turn(
         reader_task.cancel()
         await asyncio.gather(reader_task, return_exceptions=True)
         try:
-            await ws.close()
-        except ws_errors as exc:
+            await client.ws.close()
+        except client._ws_error_types as exc:
             log.debug("codex cloud ws close skipped: %s", exc)
 
 
@@ -1152,6 +1192,7 @@ async def _admit_ws_turn(
     Returns ``None`` on success (turn admitted) or a ``CodexWsOutcome(admitted=False)``
     on any pre-admission failure.
     """
+    submitting = False
     catch_errors: tuple[type[Exception], ...] = (
         *client._ws_error_types,
         _RpcError,
@@ -1195,6 +1236,7 @@ async def _admit_ws_turn(
             effort=effort,
             model=model if resume else "",
         )
+        submitting = True
         turn_res = await client.call("turn/start", turn_params)
         client.active_turn_id = _extract_turn_id(turn_res)
         hook = getattr(client.handle, "on_remote_turn", None)
@@ -1208,12 +1250,18 @@ async def _admit_ws_turn(
             })
         return None
     except catch_errors as exc:
+        if submitting and not isinstance(exc, _RpcError):
+            # A lost acknowledgement does not mean the provider rejected the prompt.
+            return CodexWsOutcome(
+                attempted=True, admitted=True, status="error", thread_id=client.thread_id,
+                error="Cloud submission could not be confirmed.",
+            )
         log.debug("codex cloud ws pre-admission failed: %s", exc)
         return CodexWsOutcome(
             attempted=True,
             admitted=False,
             fallback_reason=f"pre_admission_failed: {exc}",
-            retryable=isinstance(exc, OSError | TimeoutError),
+            retryable=_retryable_connection_error(exc),
         )
 
 
