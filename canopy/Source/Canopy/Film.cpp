@@ -562,6 +562,13 @@ void Film::Move(float Delta)
         const double Gap = FMath::Abs(Eye.X - 3580.);
         const double Lift = FMath::SmoothStep(350., 1500., Gap);
         Eye.Z = FMath::Min(Eye.Z, FMath::Lerp(26., 360., Lift));
+
+        // Keep exterior views offshore of the covered boarding pier, including its corners.
+        if (FerryView != 2 && FerryView != 3)
+        {
+            const double Approach = FMath::SmoothStep(1600., 2900., FMath::Abs(Eye.X + 3750.));
+            Eye.Y = FMath::Lerp(FMath::Max(Eye.Y, 11550.), Eye.Y, Approach);
+        }
     }
     else
         Eye.Z = FMath::Max(Eye.Z, 26.);
