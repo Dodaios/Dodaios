@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isWindowActive,
   isWindowPaused,
+  isWindowVisible,
   resetWindowActivityForTests,
   subscribeWindowActivity,
 } from "./windowActivity";
@@ -40,6 +41,7 @@ describe("windowActivity", () => {
     expect(isWindowActive()).toBe(false);
     expect(isWindowPaused()).toBe(true);
     expect(document.documentElement.dataset.windowPaused).toBe("true");
+    expect(isWindowVisible()).toBe(false);
     expect(seen).toEqual([false]);
 
     setDocumentHidden(false);
@@ -67,6 +69,7 @@ describe("windowActivity", () => {
     expect(document.documentElement.dataset.windowPaused).toBe("true");
     expect(seen).toEqual([false]);
 
+    expect(isWindowVisible()).toBe(true);
     window.dispatchEvent(new Event("focus"));
     expect(isWindowActive()).toBe(true);
     expect(document.documentElement.dataset.windowPaused).toBeUndefined();
