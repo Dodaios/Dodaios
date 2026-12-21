@@ -22,6 +22,12 @@ Dodaios is an open-source desktop app for Windows, macOS and Linux. You choose t
 
 [Installation guide](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/install-dodaios.md) · [All release files](https://github.com/Dodaios/Dodaios/releases/latest) · [Headless Linux](https://github.com/Dodaios/Dodaios/blob/main/docs/headless-vps-deployment.md)
 
+Open Dodaios from your applications menu. If you installed the CLI, you can also start the desktop app from a terminal.
+
+```sh
+dodaios
+```
+
 ## Quick start
 
 1. **Connect a model** in [first-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md). You can also use a [local model](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/local-ai-providers.md).
