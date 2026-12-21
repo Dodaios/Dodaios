@@ -458,6 +458,7 @@
     "updated": "updated {ago}",
     "ghost": "ghost",
     "bot": "Bot",
+    "file": "{count} file",
     "files": "{count} files",
     "receives_from": "receives changes from",
     "behind": "This branch is behind {base}. Update it.",

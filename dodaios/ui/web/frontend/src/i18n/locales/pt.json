@@ -458,6 +458,7 @@
     "updated": "atualizado {ago}",
     "ghost": "conta excluída",
     "bot": "Bot",
+    "file": "{count} arquivo",
     "files": "{count} arquivos",
     "receives_from": "recebe alterações de",
     "behind": "Este branch está atrás de {base}. Atualize-o.",

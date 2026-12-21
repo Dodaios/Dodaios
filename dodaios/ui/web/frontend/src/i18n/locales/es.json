@@ -458,6 +458,7 @@
     "updated": "actualizado {ago}",
     "ghost": "cuenta eliminada",
     "bot": "Bot",
+    "file": "{count} archivo",
     "files": "{count} archivos",
     "receives_from": "recibe cambios de",
     "behind": "Esta rama va por detrás de {base}. Actualízala.",

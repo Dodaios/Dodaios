@@ -458,6 +458,7 @@
     "updated": "{ago}更新",
     "ghost": "已删除的账号",
     "bot": "机器人",
+    "file": "{count} 个文件",
     "files": "{count} 个文件",
     "receives_from": "接收来自以下分支的更改",
     "behind": "此分支落后于 {base}。请更新它。",
