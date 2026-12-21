@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -94,10 +95,21 @@ def verify_profiles(logs: list[str]) -> None:
                 "Missing full resolution surface maps",
             )
         if "Canopy graphics cinematic: Nanite=1" in log:
+            parts = re.findall(
+                r"Canopy (\w+): (\d+) Nanite meshes, (\d+) card sets, (\d+) distance fields",
+                log,
+            )
             require(
-                "Nanite meshes," in log and "reverting to runtime geometry" not in log,
+                {"campus", "loft", "redwood", "mesa"} <= {name for name, *_ in parts}
+                and all(int(count) > 0 for _, count, _, _ in parts)
+                and "reverting to runtime geometry" not in log,
                 "Missing cinematic architecture",
             )
+            if "Lumen=1" in log:
+                require(
+                    all(count == cards == fields for _, count, cards, fields in parts),
+                    "Incomplete Lumen surface cards or distance fields",
+                )
 
 
 def exercise(page: Page, origin: str, output: Path) -> list[dict]:
@@ -129,7 +141,7 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
         if frames:
             page.locator('[data-drawer="config"]').click()
             control = f'data-quality="{mode}"' if profile == "ultra" else f'data-preset="{profile}"'
-            page.locator(f'[{control}]').click()
+            page.locator(f"[{control}]").click()
         page.set_viewport_size({"width": width, "height": height})
         # Return home before switching resolution. Each switch must actually
         # replace the stream, even if the previous frame is still displayed.
@@ -217,7 +229,7 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 continue
             # A cut from the walking camera to the glass workshop exposed a
             # shadow marking overflow even when the district overview was clean.
-            for view in (("walk", "model") if district == 0 else ("ride",)):
+            for view in ("walk", "model") if district == 0 else ("ride",):
                 page.locator("#shot").click()
                 page.locator(f'#contents [data-view="{view}"]').click()
                 start = stats.get("scene")
