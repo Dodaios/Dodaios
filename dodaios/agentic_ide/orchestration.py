@@ -12,10 +12,9 @@ import hashlib
 import inspect
 import json
 import random
-import re
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
@@ -24,7 +23,7 @@ from dodaios.core.protocols import CodingSessionGateway
 from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.live.state import LiveLedger
 
-from . import pane_launch
+from . import pane_launch, place_check
 from .awareness import snapshot
 from .chat_threads import (
     ChatThreads,
@@ -36,6 +35,9 @@ from .chat_threads import (
 from .creation_claims import UNCLAIMED, Claim, CreationClaims, agents_of, place_of
 from .pane_launch import coding_cli as _coding_cli
 from .pane_launch import default_cli as _default_cli
+from .references import best as _best
+from .references import matches as _matches
+from .references import words as _words
 from .session import (
     MAX_PANES_PER_REQUEST,
     AgentBusyError,
@@ -47,20 +49,6 @@ from .session import (
 )
 from .workspace_catalog import project_graph
 
-
-def _matches(reference: str, *values: str) -> bool:
-    return reference.strip().casefold() in {v.strip().casefold() for v in values if v}
-
-
-# Words people wrap around a name when they speak it ("the Personal-Jarvis
-# workspace", "mein Ordner Jarvis"). They never identify anything.
-_FILLER = frozenset(
-    {
-        "the", "my", "a", "workspace", "workspaces", "project", "projects", "folder",
-        "der", "die", "das", "mein", "meinem", "meinen", "projekt", "ordner",  # i18n-allow
-        "arbeitsbereich",
-    }
-)  # fmt: skip
 # A resolve is remembered this long so a voice model never has to copy its
 # 32-character request_id verbatim (live 2026-10-01: one dropped "0" failed
 # four sends in a row).
@@ -120,41 +108,6 @@ _KEY_SEQUENCES = {
 }
 _MAX_KEYS = 10
 _KEY_GAP_S = 0.08
-
-
-# An apostrophe inside a name joins, it does not split: the workspace "VM`s"
-# is spoken "VMs" (live 2026-10-01), and "vm s" never matched "vms".
-_JOINERS = re.compile("['`\u00b4\u2018\u2019]")
-def _words(text: str) -> list[str]:
-    joined = _JOINERS.sub("", text.casefold())
-    return [w for w in re.sub(r"[\W_]+", " ", joined).split() if w not in _FILLER]
-
-
-def _score(reference: str, ids: Iterable[str], names: Iterable[str]) -> int:
-    """3 = exact id/name, 2 = same words, 1 = one name's words contain the other's."""
-    names = [n for n in names if n]
-    if _matches(reference, *ids, *names):
-        return 3
-    wanted = _words(reference)
-    if not wanted:
-        return 0
-    best = 0
-    for name in names:
-        words = _words(name)
-        if not words:
-            continue
-        if words == wanted:
-            return 2
-        if set(wanted) <= set(words) or set(words) <= set(wanted):
-            best = 1
-    return best
-
-
-def _best(reference: str, items: list, key: Callable[[Any], tuple]) -> list:
-    """The items matching ``reference`` at the strongest tier any item reaches."""
-    scored = [(_score(reference, *key(item)), item) for item in items]
-    top = max((score for score, _ in scored), default=0)
-    return [item for score, item in scored if top and score == top]
 
 
 def _spoken_pane(reference: str, agents: list[dict]) -> tuple[list[dict], bool]:
@@ -291,6 +244,8 @@ class WorkspaceOrchestrator:
         self._queued_threads: dict[str, tuple[str, str]] = {}
         # Announces new panes to the open UI; set by the runtime that owns a bus.
         self.publish: Callable[[Any], Awaitable[Any]] | None = None
+        # Whether a new agent's order belongs to another project, asked once.
+        self._places = place_check.Questions()
 
     def graph(self) -> dict[str, Any]:
         from dodaios.workspace.agents import pty_available
@@ -869,6 +824,7 @@ class WorkspaceOrchestrator:
             "workspace": workspace["name"],
             "project_id": project["id"],
             "workspace_id": workspace["id"],
+            **place_check.assumed_note(args, graph, project["name"]),
             "agents": [
                 pane_launch.receipt(term, target["terminal_id"], request_id)
                 for target, term, request_id in zip(targets, created, delivery_ids, strict=True)
@@ -1031,6 +987,7 @@ class WorkspaceOrchestrator:
             ],
             "requested": requested,
             "capped": requested > len(rows),
+            **place_check.assumed_note(args, graph, place["project"]),
             **({"in_your_reply": thread_finder.LINK_IN_SENTENCE} if created else {}),
             **({"creation_error": creation_error, "success": False} if creation_error else {}),
         }
@@ -1835,6 +1792,7 @@ class WorkspaceOrchestrator:
         graph = await asyncio.to_thread(self.graph)
         place = self._thread_place(args, graph)
         folder = str(place.get("folder") or "")
+        assumed = place_check.assumed_project(args, graph, place.get("project", ""))
         service = self.threads.service()
         groups = (
             await asyncio.to_thread(self._thread_groups, args, service, folder=folder)
@@ -1848,6 +1806,7 @@ class WorkspaceOrchestrator:
                     model=str(picks.get("model") or getattr(row, "default_model", "") or ""),
                     effort=str(picks.get("effort") or ""),
                     folder=folder,
+                    assumed_project=assumed,
                 )
                 for row, _count, picks in groups
             ]
@@ -1860,10 +1819,11 @@ class WorkspaceOrchestrator:
                 model=str(entry.get("model") or args.get("model") or ""),
                 effort=str(entry.get("effort") or args.get("effort") or ""),
                 folder=folder,
+                assumed_project=assumed,
             )
             for entry in entries
             if isinstance(entry, dict)
-        ] or [Recipient(kind="coding_agent", folder=folder)]
+        ] or [Recipient(kind="coding_agent", folder=folder, assumed_project=assumed)]
 
     async def _brief_gate(
         self, args: dict[str, Any], action: str,
@@ -2204,6 +2164,12 @@ class WorkspaceOrchestrator:
                 self.creations.answered, args, self._send_tokens()
             ))
         ):
+            if action == "create":
+                # Before the brief is checked against a folder: in the wrong
+                # project its real paths read as missing ones.
+                asked = await self._places.ask(args, graph, self._thread_place(args, graph))
+                if asked is not None:
+                    return asked
             args, sent_back = await self._brief_gate(args, str(action))
             if sent_back is not None:
                 return sent_back

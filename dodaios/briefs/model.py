@@ -54,7 +54,9 @@ class Recipient:
     the choice to the CLI. ``folder`` is the working folder, empty when it is
     not known yet. ``first_order`` says no earlier order from Dodaios is in
     this agent's conversation, and ``system_channel`` that the app can hand
-    this CLI standing text outside the message.
+    this CLI standing text outside the message. ``assumed_project`` names the
+    project a new agent starts in because the request named none and it was
+    the active one; empty when the place was named or is the only one.
     """
 
     kind: str = "coding_agent"
@@ -64,6 +66,7 @@ class Recipient:
     folder: str = ""
     first_order: bool = True
     system_channel: bool = False
+    assumed_project: str = ""
 
 
 @dataclass(frozen=True, slots=True)

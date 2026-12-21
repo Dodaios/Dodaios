@@ -127,6 +127,39 @@ request; `python scripts/field_terms_report.py` shows it for every case in
 `tests/fixtures/field_terms`, before and after, with the accuracy over all
 of them.
 
+## The right project
+
+A new agent works in the project its request names. A request that names none
+starts in the active workspace, whatever the order is about. So before
+anything is created, the order is read for a pointer at another of the
+person's projects (`dodaios/agentic_ide/place_check.py`):
+
+- The person's words or the brief name that project and not the one the agent
+  would start in. Only a request that named no project is read this way: a
+  project the writer named is its decision. A name is heard however it is
+  written ("Personal Jarvis", `personal-jarvis`), the folder's name counts
+  too, and a name said inside a longer project name does not. A name that is
+  also the word for a part of every codebase ("tests", "docs", "app") names
+  nothing; such a project is found by its files.
+- The brief names files that exist in that project and none that exist where
+  the agent would start. This questions a named project as well. In a live
+  call no file is looked up.
+
+A pointer goes back to the writer as a question with the candidate projects;
+nothing was created. It is asked **once**: the same call again starts the
+agent where it was going to start, and a call that names its project is no
+longer asked about names. The question comes before the brief is checked,
+because in the wrong project a brief's real paths read as missing ones and the
+writer would be told to replace them with the nearest path there.
+
+When a request named no project and the person has more than one, the receipt
+says which project the agent works in and asks the writer to say so in its
+reply, and the agent is told that its project was assumed (see below).
+
+Only `[briefs] check = "revise"` asks. A project name the speech recognition
+mangled is no pointer: naming the project is the writer's job, and its tools
+say so.
+
 ## Before the brief leaves
 
 Every brief passes a lean structural safety check before it is sent. Only real
@@ -176,6 +209,9 @@ The writer's brief is not changed. Around it:
   that an agent they ask for is the one reading them: read as an order, "send
   an agent to ..." made agents start agents of their own (3 of 7 real runs;
   0 of 8 with the head).
+- **That its project was assumed**, when the request named none and the person
+  has more than one: the agent is the last one who can notice that the order
+  is about another project, and is told to ask before it changes anything.
 - **One closing line** where the receiving model's guide asks for it.
 - **The effort** is picked from the size of the job when none was named: a
   small, well-specified change runs lower, hard or open-ended work higher. It

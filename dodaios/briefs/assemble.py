@@ -1,6 +1,6 @@
 """The last step before a brief leaves: the text the agent actually reads.
 
-The writer's brief is not changed. Four things are added around it, each for
+The writer's brief is not changed. Five things are added around it, each for
 a reason the writer cannot be relied on to remember every time:
 
 * **the order of its parts** for the receiving model: outcome first for most,
@@ -12,6 +12,8 @@ a reason the writer cannot be relied on to remember every time:
 * **the person's own words**, verbatim, after the brief. The brief is a
   reading of them, and a reading can be wrong; the agent can then see what was
   really said;
+* **that its project was assumed**, when the request named none and the agent
+  starts in the active one (``dodaios.agentic_ide.place_check``);
 * **one closing line** where the receiving model's guide asks for it, and the
   **standing rules** when this is the first order in a conversation that has
   no other way to get them (``dodaios.briefs.standing``).
@@ -41,6 +43,13 @@ _QUOTE_HEAD: Final[str] = (
     "For reference: what the person said to Dodaios, their assistant, word for word. Your "
     "order is the brief above, which Dodaios wrote from these words. Where they ask for an "
     "agent to be sent or started, that agent is you."
+)
+# A request that names no project starts its agent in the active one. The
+# agent is the last one who can notice that the order is about another.
+_ASSUMED_PLACE: Final[str] = (
+    "The person named no project, so Dodaios started you in {project}, the project active "
+    "in its IDE. If the order is plainly about another project, ask before you change "
+    "anything here."
 )
 _BRIDGE: Final[str] = "Based on the context above:"
 _ASKS_TO_VERIFY = re.compile(r"(?i)\b(?:verify|say what you checked|what you checked)\b")
@@ -117,6 +126,8 @@ def assemble(
     quote = quote_of(order)
     if quote:
         parts.append(quote)
+    if order.recipient.assumed_project:
+        parts.append(_ASSUMED_PLACE.format(project=order.recipient.assumed_project))
     has_synthesized_criteria = (
         order.writer == WRITER_SYNTHESIZER and bool(order.draft.criteria.strip())
     )

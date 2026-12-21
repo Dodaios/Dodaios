@@ -249,6 +249,27 @@ async def test_unknown_pane_returns_the_clarification_and_sends_nothing() -> Non
     assert [c["action"] for c in pane.calls] == ["resolve"]
 
 
+async def test_an_unclear_project_is_a_question_and_never_a_started_agent() -> None:
+    # The workspace tool answers a question as a successful call: it started
+    # nothing, so there is no job and the lead must not hear "delivery accepted".
+    question = {
+        "status": "needs_clarification",
+        "kind": "project",
+        "reason": "Name the project the new coding agent works in, or give its folder.",
+        "candidates": [{"project": "Website"}, {"project": "Shop"}],
+    }
+    workspace = Fake("workspace-orchestrate", ToolResult(True, question))
+    result = await _tool(workspace).execute(
+        {"target": "coding_agent", "task": "Fix the login"}, _ctx()
+    )
+    assert not result.success
+    assert result.output["state"] == "needs_clarification"
+    assert result.output["job_id"] is None
+    assert "Name the project" in result.output["error"]
+    assert result.output["detail"]["candidates"] == question["candidates"]
+    assert "next_step" not in result.output
+
+
 async def test_team_thread_target_starts_a_thread_and_asks_first() -> None:
     team = Fake("team_thread", ToolResult(True, {"team_id": "t1", "job_id": "job_team1"}))
     tool = _tool(team)

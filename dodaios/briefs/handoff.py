@@ -54,6 +54,7 @@ __all__ = [
     "note_delivery",
     "order_from",
     "receipt",
+    "sends_back",
     "synthesize",
     "who_asks",
 ]
@@ -93,6 +94,11 @@ def enabled() -> bool:
     written: nothing is looked up, checked, assembled or recorded.
     """
     return settings_module.current().check != gate.MODE_OFF
+
+
+def sends_back() -> bool:
+    """Whether a hand-off may go back to its writer once (``[briefs] check = "revise"``)."""
+    return settings_module.current().check == gate.MODE_REVISE
 
 
 def has_system_prompt(cli: str) -> bool:

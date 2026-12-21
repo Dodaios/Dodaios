@@ -212,6 +212,12 @@ def _handoff_state(kind: str, data: dict[str, Any] | None) -> str:
     return state if state in jobs.STATES else initial
 
 
+def _not_handed_over(status: str) -> str:
+    """The state of a hand-off that did not go through, from its result's own status."""
+    known = ("needs_clarification", "needs_revision", "refused", "image_selection_required")
+    return status if status in known else "failed"
+
+
 def _reason_of(data: Any) -> str:
     """Why a hand-off did not go through, read from its result.
 
@@ -312,7 +318,9 @@ class DelegateTool:
         + AGENT_BRIEF_RULE
         + " options by target: coding_agent: cli, model (omit both to auto-pick the best "
         "healthy subscription using usage, preferences and live quota state), effort, speed "
-        "(e.g. Fast, separate from model), count, folder/project/workspace, image_refs (also "
+        "(e.g. Fast, separate from model), count, project (name it whenever the person "
+        "names or means one of their projects; omitted, the agent starts in the active "
+        "workspace) or folder/workspace, image_refs (also "
         "accepted top-level; pass relevant visual reference IDs or [] when no attached image "
         "is needed), mode grid only when a terminal, pane or grid was asked for; pane: "
         "workspace_id, request_id, while_busy, image_refs; "
@@ -708,20 +716,13 @@ class DelegateTool:
         data = result.output if isinstance(result.output, dict) else None
         artifacts_id = _find_job_id(list(result.artifacts))
         job_id = _find_job_id(result.output) or artifacts_id
-        if not result.success:
-            status = str((data or {}).get("status") or (data or {}).get("state") or "")
-            state = (
-                status
-                if status in (
-                    "needs_clarification",
-                    "needs_revision",
-                    "refused",
-                    "image_selection_required",
-                )
-                else "failed"
-            )
+        status = str((data or {}).get("status") or (data or {}).get("state") or "")
+        # A question started nothing, also where the implementation answers it as
+        # a successful call (the workspace tool): without this it became a queued
+        # job, and the lead reported an agent that was never created.
+        if not result.success or status == "needs_clarification":
             return _answer(
-                target, state, job_id, False,
+                target, _not_handed_over(status), job_id, False,
                 error=result.error or _first_text(result.output) or _reason_of(data),
                 detail=data if data is not None else result.output,
             )
