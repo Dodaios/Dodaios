@@ -40,8 +40,12 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
     "no session found",
     "could not find session",
     "unknown session",
-    "not found: ",
-    "does not exist",
+    "conversation not found",
+    "thread not found",
+    "no rollout found for thread",
+    "session does not exist",
+    "conversation does not exist",
+    "thread does not exist",
 )
 
 
@@ -75,7 +79,7 @@ async def _send_again_when_runtime_ready(
     outcome: _Outcome,
     runner: str,
     send: Callable[[], Awaitable[_Outcome]],
-    recovery: Any,
+    started_work: Callable[[], bool],
 ) -> _Outcome:
     """Send the message again while an agent runtime refuses it as not ready yet.
 
@@ -95,7 +99,7 @@ async def _send_again_when_runtime_ready(
     deadline = loop.time() + _rc._RUNTIME_READY_WAIT_S
     delay = _rc._RUNTIME_READY_FIRST_DELAY_S
     repairs = 0
-    while outcome.status == "error" and not recovery.had_tool_calls and not handle.cancel.is_set():
+    while outcome.status == "error" and not started_work() and not handle.cancel.is_set():
         kind = not_ready_kind(outcome.error)
         if not kind:
             break
@@ -170,13 +174,17 @@ def _keep_going_prompt(
     # The run before this one may already have answered, often with the very
     # blocker this note is about; told nothing about that, the model wrote the
     # same answer a second time (the Gmail turn of 2026-11-13).
+    task = (
+        f"Original request:\n{user_text}"
+        if user_text
+        else "Continue the current work order in this conversation. Do not start it over."
+    )
     return (
         f"{head}\n\n"
         f"{KEEP_GOING_ON_TOOL_FAILURE}\n\n"
         f"{review}"
         f"{_ALREADY_SENT}\n\n"
-        "Original request:\n"
-        f"{user_text}"
+        f"{task}"
     )
 
 
@@ -541,6 +549,7 @@ async def _apply_provider_failover(
                 model=decision.to_model,
                 reason=decision.reason,
                 publish_event=None,
+                active_turn_id="" if getattr(handle, "continuation", False) else handle.turn_id,
             )
             carried = switched.carried_messages
             pending_handover = switched.pending_handover
@@ -651,17 +660,22 @@ async def _provider_handover_prompt(
     from dodaios.agent_chat import model_fallback as mf
     from dodaios.agent_chat import provider_failover as pf
 
-    base_prompt = (
-        pf.FAILOVER_CONTINUE_PROMPT.format(
+    base_prompt = raw_prompt
+    if started_work:
+        continuation = pf.FAILOVER_CONTINUE_PROMPT.format(
             from_provider=pf.display_name_for(decision.from_platform),
             to_provider=pf.display_name_for(decision.to_platform),
             to_model=mf.model_label(decision.to_model) if decision.to_model else next_runner,
         )
-        if started_work
-        else raw_prompt
-    )
+        base_prompt = f"{continuation}\n\nOriginal work order:\n{raw_prompt}"
     if pending_handover:
         return f"{pending_handover}\n\n{base_prompt}" if base_prompt else pending_handover
+    # A reattached turn's history includes its own initiating user event.
+    from dodaios.agent_chat.mid_thread_switch import active_request_index
+
+    index = active_request_index(moved.history, moved.turn_id)
+    if index is not None:
+        moved = _rc.replace(moved, history=moved.history[:index] + moved.history[index + 1:])
     return await _prepare_handover_prompt(
         moved,
         base_prompt,
@@ -688,7 +702,7 @@ async def _continue_on_fallback_provider(
     visited: set[str] = {runner}
     current_handle = handle
     current_runner = runner
-    current_resume = resume
+    current_resume = outcome.vendor_session or resume
 
     while outcome.status == "error" and not current_handle.cancel.is_set():
         decision = await asyncio.to_thread(
@@ -717,17 +731,15 @@ async def _continue_on_fallback_provider(
             ok = await _wait_for_reset(current_handle, decision.wait_seconds)
             if not ok or current_handle.cancel.is_set():
                 break
-            prompt = (
-                "Continue where you stopped. The usage limit has reset; "
-                "do not repeat completed work."
-                if started_work() and current_resume
-                else raw_prompt
-            )
+            if started_work() and current_resume:
+                prompt = "Continue where you stopped after the usage reset. Do not repeat work."
+            else:
+                prompt = _frame_coding_prompt(
+                    raw_prompt, current_runner, current_handle, new_conversation=not current_resume,
+                )
             again = await run_on_runner(current_handle, prompt, current_runner, current_resume)
             outcome = _merge_cli_outcome(outcome, again)
             current_resume = again.vendor_session or current_resume
-            if outcome.status != "error":
-                break
             # After waiting once, fall through to switch on next loop iteration if still limited.
             visited.add(current_runner)
             continue
@@ -762,8 +774,6 @@ async def _continue_on_fallback_provider(
             ACCOUNT_OVERRIDE.reset(acct_tok)
         outcome = _merge_cli_outcome(outcome, again)
         current_resume = again.vendor_session
-        if outcome.status != "error":
-            break
 
     if current_handle.cancel.is_set() and outcome.status == "error":
         outcome = _rc.replace(outcome, status="cancelled", error=None, limit=None, tool_error=False)
@@ -987,6 +997,10 @@ async def run_cli_turn(
 
     recovery = ToolRecovery()
     saw_assistant_output = False
+
+    def started_work() -> bool:
+        return recovery.had_tool_calls or saw_assistant_output
+
     original_emit = handle.emit
     original_ask = handle.request_approval
     # Capture the clean user query before lead framing, language notes, or
@@ -1099,7 +1113,7 @@ async def run_cli_turn(
         if (
             outcome.status == "error"
             and resume
-            and not recovery.had_tool_calls
+            and not started_work()
             and _resume_was_lost(
                 outcome.error, runner, computer_id=getattr(session, "computer_id", "")
             )
@@ -1128,7 +1142,7 @@ async def run_cli_turn(
                 handle, user_text, runner, None, identity=ident, bridge=bridge
             )
             resume = None
-        if outcome.status == "error" and not recovery.had_tool_calls:
+        if outcome.status == "error" and not started_work():
             outcome = await _send_again_when_runtime_ready(
                 handle,
                 outcome,
@@ -1136,7 +1150,7 @@ async def run_cli_turn(
                 lambda: _rc._run_cli_once(
                     handle, user_text, runner, resume, identity=ident, bridge=bridge
                 ),
-                recovery,
+                started_work,
             )
         from dodaios.agent_chat.network_resume import continue_after_network_drop
 
@@ -1144,7 +1158,7 @@ async def run_cli_turn(
             handle,
             outcome,
             runner,
-            started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
+            started_work=started_work,
             run_again=lambda prompt, conversation: _rc._run_cli_once(
                 handle, prompt, runner, conversation, identity=ident, bridge=bridge
             ),
@@ -1161,6 +1175,7 @@ async def run_cli_turn(
             ident=ident,
             bridge=bridge,
             recovery=recovery,
+            started_work=started_work(),
         )
 
         def can_retry() -> bool:
@@ -1172,7 +1187,7 @@ async def run_cli_turn(
                 outcome,
                 runner,
                 turn_seats,
-                started_work=recovery.had_tool_calls,
+                started_work=started_work(),
                 run_again=lambda prompt, conversation: _rc._run_cli_once(
                     handle, prompt, runner, conversation, identity=ident, bridge=bridge
                 ),
@@ -1185,7 +1200,7 @@ async def run_cli_turn(
                 outcome,
                 runner,
                 turn_seats,
-                started_work=lambda: recovery.had_tool_calls,
+                started_work=started_work,
                 run_again=lambda moved, prompt, conversation: _rc._run_cli_once(
                     moved, prompt, runner, conversation, identity=ident, bridge=bridge
                 ),
@@ -1197,7 +1212,7 @@ async def run_cli_turn(
                 handle,
                 outcome,
                 runner,
-                started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
+                started_work=started_work,
                 run_on_runner=lambda moved, prompt, target_runner, conversation: _rc._run_cli_once(
                     moved, prompt, target_runner, conversation, identity=None, bridge=bridge
                 ),
@@ -1258,6 +1273,7 @@ async def _recover_tool_abort(
     ident: dodaios_harness.Identity | None,
     bridge: Any | None,
     recovery: Any,
+    started_work: bool,
 ) -> _Outcome:
     """Resume once after a print-mode CLI aborts on a cancelled or failed tool."""
     from dodaios.agent_chat.task_recovery import blocks_automatic_recovery
@@ -1280,11 +1296,15 @@ async def _recover_tool_abort(
         handle.turn_id,
         (outcome.error or "")[:180],
     )
+    conversation = outcome.vendor_session or resume
+    if conversation and not identity and started_work:
+        # The resumed coding session already has the order and standing rules.
+        user_text = ""
     recovered = await _rc._run_cli_once(
         handle,
         _keep_going_prompt(user_text, outcome.error, receipt_hint=receipt_hint),
         runner,
-        outcome.vendor_session or resume,
+        conversation,
         identity=ident,
         bridge=bridge,
     )
@@ -1350,6 +1370,8 @@ def _hosted_user_text(handle: TurnHandle) -> str:
         if event.get("kind") != "user_message":
             continue
         payload = event.get("payload") or {}
+        if payload.get("steered"):
+            continue
         text = str(payload.get("text") or "").strip()
         if text:
             return text
@@ -1734,7 +1756,7 @@ def _hydrate_hosted_handle(handle: TurnHandle, meta: dict[str, Any]) -> TurnHand
 
 def _hosted_started_work(handle: TurnHandle) -> bool:
     return any(
-        ev.get("kind") == "tool_call"
+        ev.get("kind") in {"tool_call", "text_delta", "assistant_message", "assistant_text"}
         and str((ev.get("payload") or {}).get("turn_id") or "") == handle.turn_id
         for ev in (getattr(handle, "history", ()) or ())
     )
@@ -1779,7 +1801,7 @@ async def resume_hosted_cli_turn(
 
     async def observe(event: dict[str, Any]) -> None:
         nonlocal started_work
-        if event.get("kind") in {"tool_call", "text_delta", "assistant_message"}:
+        if event.get("kind") in {"tool_call", "text_delta", "assistant_message", "assistant_text"}:
             started_work = True
         await original_emit(event)
 

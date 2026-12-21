@@ -68,7 +68,7 @@
         },
         {
           "term": "gapless invoice numbering",
-          "means": "invoice numbers must run without gaps or repeats (a legal requirement in many countries); numbers taken from a plain sequence or by concurrent requests skip or collide",
+          "means": "distinguish unique invoice numbers from a gapless sequence. Check which rule applies before choosing how to reserve numbers across devices",
           "code": ["invoice_number", "next_number", "sequence", "number_range", "gapless_sequence"],
           "said": {
             "en": ["invoice number* * skip*|gap*|jump*|missing|duplicate*|twice", "invoice* * numbers * skip*|gap*|jump*"],

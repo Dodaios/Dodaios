@@ -140,6 +140,12 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _local_folder(session: Any) -> str:
+    if getattr(session, "computer_id", ""):
+        return ""
+    return str(getattr(session, "cwd", "") or "")
+
+
 @dataclass(slots=True)
 class _ImagePlace:
     """Where a thread's image copies go: the shape ``visual_handoff`` reads."""
@@ -378,7 +384,7 @@ class ChatThreads:
             cli=str(getattr(provider, "agent", "") or ""),
             model=str(session.model or getattr(provider, "default_model", "") or ""),
             effort=str(session.effort or ""),
-            folder=str(session.cwd or ""),
+            folder=_local_folder(session),
             first_order=not any((e.get("payload") or {}).get("author") for e in messages),
             # A thread an agent opened, and one that is still empty, gets the
             # standing rules from its runner (``dodaios.briefs.standing``).
@@ -407,6 +413,41 @@ class ChatThreads:
             ),
         }
 
+    async def _steer_order(
+        self, service: Any, session_id: str, prompt: str, images: tuple[Any, ...], brief: Any,
+    ) -> dict[str, Any]:
+        from dodaios.core.image_references import ImageReferenceError
+
+        try:
+            image_brief, pictures, receipts = await self.prepare_images(session_id, images)
+        except ImageReferenceError as exc:
+            logger.debug("Chat threads: image unavailable for steering, returning a refusal")
+            return {
+                "status": "not_accepted",
+                "reason": str(exc),
+                "input_written": False,
+                "completed": False,
+            }
+        text = str(getattr(brief, "text", "") or prompt) + image_brief
+        kwargs: dict[str, Any] = {}
+        if text != prompt:
+            kwargs["display_text"] = prompt
+        if brief is not None:
+            kwargs["author"] = self._author(service)
+        if pictures:
+            kwargs["attachments"] = [_picture_row(item) for item in pictures]
+        if not await service.steer(session_id, text, **kwargs):
+            return self._busy_refusal(True)
+        return {
+            "status": "accepted",
+            "submitted": True,
+            "input_written": True,
+            "completed": False,
+            "mid_turn": True,
+            **({"images": receipts} if receipts else {}),
+            "note": "Handed directly to the running turn; the agent takes it at its next step.",
+        }
+
     async def _handle_busy(
         self,
         service: Any,
@@ -415,6 +456,7 @@ class ChatThreads:
         images: tuple[Any, ...],
         when_busy: str,
         from_queue: bool,
+        brief: Any,
     ) -> dict[str, Any] | None:
         """Resolve busy/waiting state before sending; ``None`` means proceed now."""
         from dodaios.agent_chat import send_queue
@@ -425,40 +467,7 @@ class ChatThreads:
             return None
         can_steer = bool(service.can_steer(session_id)) if running else False
         if when_busy == "steer" and running and can_steer:
-            steer_attachments: list[dict[str, Any]] | None = None
-            receipts: list[dict[str, Any]] = []
-            if images:
-                from dodaios.core.image_references import ImageReferenceError
-
-                try:
-                    _image_brief, pictures, receipts = await self.prepare_images(
-                        session_id, images
-                    )
-                except ImageReferenceError as exc:  # the receipt carries the reason back
-                    return {
-                        "status": "not_accepted",
-                        "reason": str(exc),
-                        "input_written": False,
-                        "completed": False,
-                    }
-                steer_attachments = [_picture_row(item) for item in pictures] or None
-            steered = (
-                bool(await service.steer(session_id, prompt, steer_attachments))
-                if steer_attachments
-                else bool(await service.steer(session_id, prompt))
-            )
-            if steered:
-                return {
-                    "status": "accepted",
-                    "submitted": True,
-                    "input_written": True,
-                    "completed": False,
-                    "mid_turn": True,
-                    **({"images": receipts} if receipts else {}),
-                    "note": (
-                        "Handed directly to the running turn; the agent takes it at its next step."
-                    ),
-                }
+            return await self._steer_order(service, session_id, prompt, images, brief)
         if when_busy == "interrupt":
             if service.is_running(session_id):
                 if not await service.cancel(session_id):
@@ -526,7 +535,7 @@ class ChatThreads:
                 "input_written": False,
             }
         busy_reply = await self._handle_busy(
-            service, session_id, prompt, images, when_busy, _from_queue
+            service, session_id, prompt, images, when_busy, _from_queue, brief
         )
         if busy_reply is not None:
             return busy_reply
@@ -786,6 +795,8 @@ class ChatThreads:
     @staticmethod
     def _policy_for(session: Any, prompt: str, job_id: str) -> tuple[dict[str, Any], str]:
         """The coding policy of the order about to go out, and its domain block. Blocking."""
+        if getattr(session, "computer_id", ""):
+            return {}, ""  # the local CLI probe cannot identify a remote harness
         try:
             from dodaios.orchestrator import traces
             from dodaios.rsi.bind import before_send
@@ -850,7 +861,7 @@ class ChatThreads:
                 criteria,
                 events=state["events"],
                 since_ms=since_ms,
-                folder=str(getattr(session, "cwd", "") or ""),
+                folder=_local_folder(session),
                 report=report,
                 commands_recorded=records_commands(str(getattr(session, "provider", "") or "")),
             )

@@ -537,7 +537,8 @@ async def _run_cli_once(
         and handle.control_service is not None
     ):
         handle.control_service.store.keep_vendor_session(session, vendor_session)
-    log.info("agent chat %s: %s argv=%s", handle.turn_id, runner, plan.argv[:6])
+    # Even the first few arguments may contain a private work order or credentials.
+    log.info("agent chat %s: starting %s (%s)", handle.turn_id, runner, plan.shape)
     started_at = time.time()
     tree = None
     #: Where a remote thread's folder went for this turn (``remote.Placement``).

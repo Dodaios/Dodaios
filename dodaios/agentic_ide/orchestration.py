@@ -1832,14 +1832,14 @@ class WorkspaceOrchestrator:
                 cli=str(term.agent or ""),
                 model=str(getattr(term, "model", "") or ""),
                 effort=str(getattr(term, "effort", "") or ""),
-                folder=str(term.cwd(owner.folder) or ""),
+                folder=self.registry.local_brief_folder(target, term),
                 first_order=not any(
                     standing.has_rules(entry.text) for entry in term.prompt_records
                 ),
             )]
         graph = await asyncio.to_thread(self.graph)
         place = self._thread_place(args, graph)
-        folder = str(place.get("folder") or "")
+        folder = self.registry.local_brief_folder(place)
         service = self.threads.service()
         groups = (
             await asyncio.to_thread(self._thread_groups, args, service, folder=folder)
