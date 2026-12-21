@@ -937,6 +937,25 @@ def _discard(task: asyncio.Task) -> None:
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
 
 
+def _source_for(
+    said: str, instruction: str, use_llm: bool, attached: bool, has_context: bool
+) -> tuple[str, bool]:
+    """Protect literals and avoid replacing a request longer than the quote budget."""
+    from dodaios.briefs import engineering, settings
+    from dodaios.briefs.assemble import MAX_QUOTE_CHARS
+
+    original = (instruction or said).strip()
+    simple = settings.current().check != "off" and not engineering.depth(original)
+    raw = (
+        not use_llm or len(original) > MAX_QUOTE_CHARS
+        or engineering.private_request(said) or engineering.private_request(original)
+        or (simple and not attached and not has_context and engineering.simple_edit(original))
+    )
+    if "\n" in original or "`" in original or (simple and not instruction and not attached):
+        return original, raw
+    return _clean_speech(original) or original, raw
+
+
 async def compose(
     utterance: str,
     *,
@@ -990,15 +1009,14 @@ async def compose(
 
     session = _pane_context(session, terminal_name)
     said = (utterance or "").strip()
-    original = (instruction or said).strip()
-    base_instruction = (
-        original if "\n" in original or "`" in original else _clean_speech(original) or original
-    )
     attached = list(attachments or [])
     spoken_before = tuple(conversation or ())
     if not said:
         return ComposedPrompt(text="", composed_by="raw", note="empty instruction")
 
+    base_instruction, raw = _source_for(
+        said, instruction or "", use_llm, bool(attached), bool(spoken_before)
+    )
     subject = base_instruction or said
     kind = classify(base_instruction)
 
@@ -1032,16 +1050,7 @@ async def compose(
             note=note,
         )
 
-    from dodaios.briefs import engineering, settings
-
-    if settings.current().check != "off" and not instruction and not attached and (
-        engineering.simple_edit(original) or not engineering.depth(original)
-    ):
-        base_instruction = original
-    if not use_llm or len(original) > 1500 or engineering.private_request(said) or (
-        settings.current().check != "off" and engineering.simple_edit(original)
-        and not attached and not spoken_before
-    ):
+    if raw:
         found, _excerpts = await asyncio.to_thread(
             _gather_files, session, subject, kind, max_files * 2
         )
@@ -1073,6 +1082,39 @@ async def compose(
         _live_composes -= 1
 
 
+def _finish_brief(
+    composed: str, said: str, session: object, terminal_name: str, agent_display: str
+) -> tuple[str, list[str], str]:
+    # Keep only the references that survive an existence check — the model may
+    # echo a candidate that was renamed, or invent one outright. A dead @path
+    # costs the agent a turn; the bare path costs it nothing.
+    from dodaios.briefs import engineering
+    from dodaios.briefs.repo_reader import safe_text
+
+    from . import prompt_blueprint as blueprint
+
+    if safe_text(composed) != composed or engineering.escalates(composed, said):
+        return "", [], "writer introduced sensitive material or an external action"
+    written = _extract_referenced(composed)
+    referenced = _existing(getattr(session, "folder", ""), written)
+    for bad in (r for r in written if r not in referenced):
+        composed = composed.replace(f"@{bad}", bad)
+
+    if blueprint.ends_on_reference(composed):
+        # A trailing @path or /command holds the completion popup open, and the
+        # Enter that follows picks a suggestion instead of submitting.
+        composed = f"{composed}\n\nStart there; search further if needed."
+
+    composed = _through_brief_check(composed, said, session, terminal_name, agent_display)
+    if len(composed) > MAX_PROMPT_CHARS:
+        return "", [], "writer exceeded the pane limit"
+    final = sanitize_prompt(composed, keep_newlines=True, strict=True)
+    if not final:
+        return "", [], "composer returned nothing usable"
+
+    return final, referenced, ""
+
+
 async def _compose_after_start(
     *,
     said: str,
@@ -1090,7 +1132,6 @@ async def _compose_after_start(
     deterministic: Callable[..., ComposedPrompt],
     started: float,
 ) -> ComposedPrompt:
-    from . import prompt_blueprint as blueprint
 
     # The writer probe goes first and runs on its own: it is the one piece of
     # preparation that can take seconds (a config load plus a sign-in probe per
@@ -1329,32 +1370,11 @@ async def _compose_after_start(
         _discard(context_task)
         return await degrade(reason or f"composer timed out after {budget_s:g}s")
 
-    # Keep only the references that survive an existence check — the model may
-    # echo a candidate that was renamed, or invent one outright. A dead @path
-    # costs the agent a turn; the bare path costs it nothing.
-    from dodaios.briefs import engineering
-    from dodaios.briefs.repo_reader import safe_text
-
-    if safe_text(composed) != composed or engineering.escalates(composed, said):
-        return await degrade("writer introduced sensitive material or an external action")
-    written = _extract_referenced(composed)
-    referenced = await asyncio.to_thread(_existing, getattr(session, "folder", ""), written)
-    for bad in (r for r in written if r not in referenced):
-        composed = composed.replace(f"@{bad}", bad)
-
-    if blueprint.ends_on_reference(composed):
-        # A trailing @path or /command holds the completion popup open, and the
-        # Enter that follows picks a suggestion instead of submitting.
-        composed = f"{composed}\n\nStart there; search further if needed."
-
-    composed = await asyncio.to_thread(
-        _through_brief_check, composed, said, session, terminal_name, agent_display
+    final, referenced, defect = await asyncio.to_thread(
+        _finish_brief, composed, said, session, terminal_name, agent_display
     )
-    if len(composed) > MAX_PROMPT_CHARS:
-        return await degrade("writer exceeded the pane limit")
-    final = sanitize_prompt(composed, keep_newlines=True, strict=True)
-    if not final:
-        return await degrade("composer returned nothing usable")
+    if defect:
+        return await degrade(defect)
 
     notify(
         STAGE_READY,

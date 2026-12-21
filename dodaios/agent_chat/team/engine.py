@@ -195,6 +195,21 @@ class TeamThreads(PlannedWork):
 
     # ------------------------------------------------------------ commands
 
+    async def _team_advice(self, task: str, cwd: str) -> tuple[Path, dict[str, str]]:
+        if self._closing:
+            raise TeamError("Team threads are shutting down.")
+        folder = Path(cwd or "")
+        if not cwd or not await asyncio.to_thread(folder.is_dir):
+            raise TeamError("The project folder does not exist.")
+        from dodaios.briefs import Recipient, engineering
+
+        # One local read for the whole team. The task is still the person's
+        # text for language detection, the thread, and the approval record.
+        advice = await engineering.translate(task, Recipient(folder=str(folder)), local_only=True)
+        if self._closing:
+            raise TeamError("Team threads are shutting down.")
+        return folder, {"engineering": advice} if advice else {}
+
     async def start(
         self,
         *,
@@ -216,18 +231,7 @@ class TeamThreads(PlannedWork):
         if mode not in MODES:
             raise TeamError(f"Unknown team mode: {mode}")
         picked = _roles_of(mode, roles, len(seats))
-        if self._closing:
-            raise TeamError("Team threads are shutting down.")
-        folder = Path(cwd or "")
-        if not cwd or not await asyncio.to_thread(folder.is_dir):
-            raise TeamError("The project folder does not exist.")
-        from dodaios.briefs import Recipient, engineering
-
-        # One local read for the whole team. The task is still the person's
-        # text for language detection, the thread, and the approval record.
-        advice = await engineering.translate(task, Recipient(folder=str(folder)), local_only=True)
-        if self._closing:
-            raise TeamError("Team threads are shutting down.")
+        folder, advice = await self._team_advice(task, cwd)
         title = (title or "").strip() or _title_from(task)
         names = _unique_names(seats)
         members: list[dict[str, Any]] = []
@@ -264,8 +268,7 @@ class TeamThreads(PlannedWork):
                 "plan_round": 1,
                 "plan_base": 1,
             }
-        if advice:
-            work["engineering"] = advice
+        work.update(advice)
         try:
             team_id = self._store.create(
                 title=title,

@@ -24,7 +24,7 @@ from dodaios.briefs.practices import tokens
 from dodaios.briefs.repo_reader import project_root, read_text, safe_path, safe_text
 from dodaios.briefs.terms import STOP_WORDS
 
-__all__ = ["lookup"]
+__all__ = ["installed_manual", "lookup"]
 
 log = logging.getLogger(__name__)
 _HEADER = (
@@ -103,15 +103,19 @@ def _sources(root: Path, query: frozenset[str]) -> Iterator[tuple[str, str]]:
         yield "project_skill", rel
 
 
+def _matching_phrases(request: str, query: frozenset[str]) -> set[tuple[str, str]]:
+    return {
+        (a, b) for a, b in pairwise(tokens(request)) if a != b and a in query and b in query
+    }
+
+
 def _manuals(
     root: Path, query: frozenset[str], request: str,
 ) -> Iterator[tuple[int, _Row]]:
     # Two words in a long document can easily match by accident. Look for an
     # actual phrase supported by a heading or technical reference, or several
     # independent matching terms close together on a single line.
-    phrases = {
-        (a, b) for a, b in pairwise(tokens(request)) if a != b and a in query and b in query
-    }
+    phrases = _matching_phrases(request, query)
     for kind, rel in _sources(root, query):
         path = safe_path(root, rel)
         if path is None or safe_text(rel) != rel:
@@ -262,7 +266,7 @@ def lookup(folder: str, request: str, *, max_chars: int = 1200) -> str:
     ):
         try:
             ranked.extend(source)
-        except Exception:  # noqa: BLE001 - optional references never hold up a handoff
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError, ImportError):
             log.debug("A brief reference source was unavailable")
     rows: list[str] = []
     remaining = min(max_chars, 2000) - len(_HEADER)

@@ -167,6 +167,11 @@ def depth(request: str) -> int:
         return 4
     if simple_edit(text):
         return 0
+    return _scope_budget(text, kind)
+
+
+def _scope_budget(text: str, kind: str) -> int:
+    """Size the remaining ordinary requests without penalizing unsegmented speech."""
     words = len(text.split())
     if kind == KIND_IMPLEMENT and words >= 3:
         return 4 if words >= 15 or len(text) >= 90 else 2

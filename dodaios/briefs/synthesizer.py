@@ -246,6 +246,28 @@ def _seed_context(spec: SynthesisInput) -> tuple[list[str], list[glossary.Entry]
     return checks, entries, wishes
 
 
+def _request_context(spec: SynthesisInput) -> list[str]:
+    parts: list[str] = []
+    if spec.attachments:
+        clipped = [
+            safe_text(a.strip())[:_MAX_ATTACHMENT_CHARS]
+            for a in spec.attachments[:4]
+            if a and a.strip()
+        ]
+        if clipped:
+            parts.append("ATTACHMENTS / SCREEN CONTEXT:\n" + "\n---\n".join(clipped))
+    if spec.conversation:
+        recent = spec.conversation[-_MAX_CONVERSATION_TURNS:]
+        turns = [
+            f"{role}: {' '.join(text.split())[:_MAX_TURN_CHARS]}"
+            for role, text in recent
+            if text.strip()
+        ]
+        if turns:
+            parts.append("RECENT CONVERSATION (agent will not see this):\n" + "\n".join(turns))
+    return parts
+
+
 def _build_user_prompt(
     spec: SynthesisInput,
     *,
@@ -274,23 +296,7 @@ def _build_user_prompt(
     field_section = field_terms.reading_for(spec.instruction).for_writer()
     if field_section:
         parts.append(field_section)
-    if spec.attachments:
-        clipped = [
-            safe_text(a.strip())[:_MAX_ATTACHMENT_CHARS]
-            for a in spec.attachments[:4]
-            if a and a.strip()
-        ]
-        if clipped:
-            parts.append("ATTACHMENTS / SCREEN CONTEXT:\n" + "\n---\n".join(clipped))
-    if spec.conversation:
-        recent = spec.conversation[-_MAX_CONVERSATION_TURNS:]
-        turns = [
-            f"{role}: {' '.join(text.split())[:_MAX_TURN_CHARS]}"
-            for role, text in recent
-            if text.strip()
-        ]
-        if turns:
-            parts.append("RECENT CONVERSATION (agent will not see this):\n" + "\n".join(turns))
+    parts.extend(_request_context(spec))
     if wishes:
         parts.append("STANDING BRIEF WISHES (win over defaults):\n" + wishes)
     parts.append("PERSON'S REQUEST:\n" + spec.request.strip())
@@ -625,6 +631,24 @@ def _validate(
     return replace(result, draft=draft, resolved_words=resolved)
 
 
+async def _preflight(spec: SynthesisInput, started_at: float) -> SynthesisResult | None:
+    """Stop before gathering context for empty, private, trivial or over-budget orders."""
+    if not (spec.request or "").strip():
+        return await asyncio.to_thread(_fallback, spec, started_at=started_at, note="empty request")
+
+    if engineering.simple_edit(spec.instruction) and not (spec.conversation or spec.attachments):
+        return SynthesisResult(
+            status="ready", draft=BriefDraft(task=spec.instruction), writer="original"
+        )
+    if engineering.private_request(spec.instruction):
+        return await asyncio.to_thread(_fallback, spec, started_at=started_at, note="local only")
+    if len(spec.instruction) > 12000:
+        return await asyncio.to_thread(
+            _fallback, spec, started_at=started_at, note="complete original retained"
+        )
+    return None
+
+
 async def _compose(
     spec: SynthesisInput,
     *,
@@ -640,24 +664,13 @@ async def _compose(
     falls back cleanly to the plain request with zero canned boilerplate.
     """
     started_at = time.monotonic()
-    if not (spec.request or "").strip():
-        return await asyncio.to_thread(_fallback, spec, started_at=started_at, note="empty request")
-
-    if engineering.simple_edit(spec.instruction) and not (spec.conversation or spec.attachments):
-        return SynthesisResult(
-            status="ready", draft=BriefDraft(task=spec.instruction), writer="original"
-        )
-    if engineering.private_request(spec.instruction):
-        return await asyncio.to_thread(_fallback, spec, started_at=started_at, note="local only")
-    if len(spec.instruction) > 12000:
-        return await asyncio.to_thread(
-            _fallback, spec, started_at=started_at, note="complete original retained"
-        )
+    if original := await _preflight(spec, started_at):
+        return original
     evidence = await asyncio.to_thread(engineering.evidence, spec.folder, spec.instruction)
     checks, entries, wishes = await asyncio.to_thread(_seed_context, spec)
     reader = await asyncio.to_thread(RepoReader, spec.folder)
-    initial_prompt = _build_user_prompt(
-        spec,
+    initial_prompt = await asyncio.to_thread(
+        _build_user_prompt, spec,
         checks=checks,
         entries=entries,
         wishes=wishes,

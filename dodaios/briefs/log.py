@@ -346,6 +346,10 @@ def confirmed_commands(folder: str) -> list[str]:
     except (OSError, sqlite3.Error):
         log.debug("Prior brief checks unavailable")
         return []
+    return _verified_commands(rows)
+
+
+def _verified_commands(rows: list[tuple[str, str]]) -> list[str]:
     commands: list[str] = []
     for criteria, acceptance in rows:
         try:
