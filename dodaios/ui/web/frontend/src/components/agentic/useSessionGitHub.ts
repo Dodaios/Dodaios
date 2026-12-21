@@ -3,6 +3,7 @@ import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from
 import { requestConnect, spreadDelay } from "@/lib/connectBudget";
 import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { alignedDelay, askThreadStatus, type ThreadStatusAnswer } from "./threadStatusBatch";
+import { seedPullRequestStates, type PullRequestStateEntry } from "./pullRequestStates";
 import type { CiStatus, PullRequestState } from "./sidePanel/git/gitOverviewApi";
 
 export interface SessionGitHubStatus {
@@ -84,6 +85,8 @@ const entries = new Map<string, Entry>();
 // Rows that stopped asking (their pull requests are finished) hear when one of
 // those pull requests changed here, see `refreshPullRequest`.
 const quietListeners = new Set<() => void>();
+// Passive observers receive updates published by active pollers without starting a fetch of their own.
+const passiveListeners = new Map<string, Set<() => void>>();
 // A workspace's last answer outlives its listeners: a pane coming back on
 // stage shows its branch at once, and the refresh follows. Bounded LRU.
 const remembered = new Map<string, Board>();
@@ -129,7 +132,25 @@ function start(workspaceId: string): Entry {
   const publish = (board: Board) => {
     entry.board = board;
     rememberBoard(workspaceId, board);
+    const prEntries: PullRequestStateEntry[] = [];
+    for (const status of Object.values(board.panes)) {
+      if (!status) continue;
+      for (const row of [status, ...(status.others ?? [])]) {
+        if (!row.repo || row.number === null || row.state === "branch" || row.available === false) continue;
+        prEntries.push({
+          repo: row.repo,
+          number: row.number,
+          state: row.state,
+          title: row.title ?? "",
+          url: row.url || `https://github.com/${row.repo}/pull/${row.number}`,
+          additions: row.additions ?? 0,
+          deletions: row.deletions ?? 0,
+        });
+      }
+    }
+    if (prEntries.length > 0) seedPullRequestStates(prEntries);
     entry.listeners.forEach((listener) => listener());
+    passiveListeners.get(workspaceId)?.forEach((listener) => listener());
   };
   const unavailable = (reason: string) => {
     publish({
@@ -375,6 +396,33 @@ function isSettledThread(activity: ThreadGitHubActivity | undefined, board: Boar
   }
   const hasPr = rows.some((row) => row.number !== null && row.state !== "branch");
   return hasPr || Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
+}
+
+/**
+ * Passively read the latest GitHub status for a coding thread without starting
+ * any network polling of its own (shares updates published by `ThreadHeader`
+ * and sidebar rows).
+ */
+export function usePassiveThreadGitHub(sessionId?: string): SessionGitHubStatus | null {
+  const key = sessionId ? `${THREAD_PREFIX}${sessionId}` : undefined;
+  const subscribe = useCallback((listener: () => void) => {
+    if (!key) return () => {};
+    let set = passiveListeners.get(key);
+    if (!set) {
+      set = new Set();
+      passiveListeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set?.size === 0) passiveListeners.delete(key);
+    };
+  }, [key]);
+  const snapshot = useCallback(
+    () => (key ? (entries.get(key)?.board ?? remembered.get(key))?.panes[THREAD_ENTRY] ?? null : null),
+    [key],
+  );
+  return useSyncExternalStore(subscribe, snapshot, () => null);
 }
 
 /** The GitHub state of the branches an IDE thread's coding agent worked on. */
