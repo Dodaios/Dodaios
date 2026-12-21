@@ -140,7 +140,7 @@ class PlanRun:
                     key = running.pop(task)
                     try:
                         task.result()
-                    except Exception as exc:  # an independent sibling may still finish
+                    except Exception as exc:  # broad-except: keep independent siblings running
                         log.warning("Coding plan %s task %s failed", job_id, key, exc_info=True)
                         failed[key] = str(exc)[:500] or type(exc).__name__
                         self.rows[key].update(state="failed", error=failed[key])

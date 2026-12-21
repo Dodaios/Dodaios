@@ -762,7 +762,12 @@ class WorkspaceOrchestrator:
         )
         if previous is not None:
             return previous
-        result = await self._create(args, trace_id=trace_id, claim=claim)
+        if "tasks" in args or "_plan" in args:
+            from .coding_plan import launch
+
+            result = await launch(self, args)
+        else:
+            result = await self._create(args, trace_id=trace_id, claim=claim)
         result["request_id"] = claim.call_id
         await asyncio.to_thread(self.ledger.finish, *claim, result)
         return result
@@ -788,10 +793,6 @@ class WorkspaceOrchestrator:
         new agents open as chat threads instead (:meth:`_create_threads`), and
         the grid is only the fallback for a CLI the chat cannot drive.
         """
-        if "tasks" in args or "_plan" in args:
-            from .coding_plan import launch
-
-            return await launch(self, args)
         fallback = ""
         if spawn_mode(args.get("mode")) == VIEW_CHAT:
             opened = await self._create_threads(args, trace_id=trace_id, claim=claim)

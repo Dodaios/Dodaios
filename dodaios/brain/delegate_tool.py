@@ -486,20 +486,27 @@ class DelegateTool:
         options = args.get("options")
         if options is not None and not isinstance(options, dict):
             return ToolResult(False, None, "options must be an object.")
-        if "tasks" in (options or {}):
+        error = self._validate_extras(args, options or {}, parsed[0])
+        if error is not None:
+            return error
+        return parsed[0], parsed[1], wait, min(max(timeout, 1.0), _MAX_WAIT_S)
+
+    @staticmethod
+    def _validate_extras(args: dict, options: dict, kind: str) -> ToolResult | None:
+        if "tasks" in options:
             return ToolResult(False, None, "Pass tasks at the top level, outside options.")
         if "tasks" in args:
-            if parsed[0] != "coding_agent" or any(
-                (options or {}).get(k) for k in ("agents", "count", "prepare")
-            ) or (options or {}).get("mode", "chat") != "chat":
+            if kind != "coding_agent" or any(
+                options.get(k) for k in ("agents", "count", "prepare")
+            ) or options.get("mode", "chat") != "chat":
                 return ToolResult(False, None, "Tasks require a coding_agent plan in chat mode.")
-            if args.get("image_refs") or (options or {}).get("image_refs"):
+            if args.get("image_refs") or options.get("image_refs"):
                 return ToolResult(False, None, "Use a single coding agent for image references.")
             try:
                 CodingPlan.parse(args["tasks"])
             except ValueError as exc:
                 return ToolResult(False, None, str(exc))
-        option_refs = options.get("image_refs") if isinstance(options, dict) else None
+        option_refs = options.get("image_refs")
         for raw_refs in (args.get("image_refs"), option_refs):
             if raw_refs is None:
                 continue
@@ -511,7 +518,7 @@ class DelegateTool:
                 return ToolResult(
                     False, None, "image_refs must be a list of at most 20 image IDs."
                 )
-        return parsed[0], parsed[1], wait, min(max(timeout, 1.0), _MAX_WAIT_S)
+        return None
 
     def _implementation(self, kind: str) -> Any | None:
         tools = self._sources()
