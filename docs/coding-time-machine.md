@@ -13,8 +13,11 @@ earlier text or edit the result and preview again. When a location cannot be
 identified, the editor shows the whole current file and never guesses a
 replacement. Cancel or close the dialog to leave the workspace alone.
 
-Reopen the same turn and use its history menu to review a previous undo or
-redo. Each operation records the actual bytes it changed, including manual
+After applying, the chat shows a local history entry with the file name or
+file count. Its undo or redo button opens a fresh preview for that operation.
+Return to **Selection** to choose individual edits. **Copy patch** copies the
+displayed text changes. You can also find the operation in the original turn's
+history menu. Each operation records the actual bytes it changed, including manual
 resolutions. It can itself be reversed selectively. New edits after a preview
 require another review. The chat, branch, staged index and agent stay in place.
 No commands from the conversation are executed.
@@ -38,6 +41,8 @@ No commands from the conversation are executed.
   and 4,000 lines each, 200 changed paths and 2 MiB of distinct source
   blobs per review. Unsupported files are blocked. Links, credential-like
   paths, mode changes, missing parent folders and binary data are excluded.
+  Newly ignored untracked files and paths in nested repositories are excluded too.
+  Switching to another commit invalidates the preview.
 - Review tokens bind the selection, operation history, current file contents,
   permissions and proposed writes. Applying rechecks every selected input
   and checks each file again just before replacement. Files are replaced

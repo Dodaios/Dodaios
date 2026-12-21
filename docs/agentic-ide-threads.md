@@ -44,6 +44,12 @@ the system command length limit for argument-based runners still apply.
 A same-folder fork shares files on disk. A worktree fork can restore the
 selected checkpoint when one exists.
 
+## Time machine
+
+Use [Time machine](coding-time-machine.md) under a completed coding answer
+to undo individual edits. A saved entry in the chat opens a new preview to
+reverse the operation without losing later messages or unrelated changes.
+
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the

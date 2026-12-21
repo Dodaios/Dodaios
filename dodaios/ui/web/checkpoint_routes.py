@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
+from loguru import logger
 from pydantic import BaseModel, Field
 
 from dodaios.agent_chat.app_service import service_from_state
@@ -220,16 +221,37 @@ def preview_changes(
         return plan(book, body.selected, body.decisions, body.state).response()
 
 
-@router.post(_CHANGES + "/apply", openapi_extra={"x-jarvis-dangerous": True})
-def apply_changes(
+def _apply_changes(
     session_id: str, turn_id: str, body: ApplySelection, request: Request
-) -> dict[str, str]:
-    """Rebuild the signed preview and persist its inverse for the next review."""
+) -> dict[str, Any]:
+    """Emit only a reference to the saved operation, never file contents or decisions."""
     from dodaios.agentic_ide.selective_undo import plan
 
     with _changes(request, session_id, turn_id, body.source, writing=True) as book:
         review = plan(book, body.selected, body.decisions, body.state)
-        return {"action": review.apply(book, body.token)}
+        action = review.apply(book, body.token)
+        return {
+            "kind": "turn_edit",
+            "turn_id": turn_id,
+            "action": action,
+            "redo": not book.redo,
+            "count": len(review.updates),
+            "file": review.updates[0].path if len(review.updates) == 1 else "",
+        }
+
+
+@router.post(_CHANGES + "/apply", openapi_extra={"x-jarvis-dangerous": True})
+async def apply_changes(
+    session_id: str, turn_id: str, body: ApplySelection, request: Request
+) -> dict[str, str]:
+    """Rebuild the signed preview and persist its inverse for the next review."""
+    svc = await asyncio.to_thread(_require_service, request)
+    notice = await asyncio.to_thread(_apply_changes, session_id, turn_id, body, request)
+    try:
+        await svc.post_notice(session_id, notice)
+    except Exception:  # broad-except: the edit is already durable and must not be retried
+        logger.exception("Could not post the time machine entry for turn {}", turn_id)
+    return {"action": notice["action"]}
 
 
 __all__ = ["RevertCheckpointBody", "router"]
