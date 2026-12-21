@@ -213,20 +213,29 @@ def exercise(page: Page, origin: str, output: Path) -> list[dict]:
                 f"Verified Unreal and decoded video: {width} x {height}, district {district}",
                 flush=True,
             )
-            if profile == "cinematic" and district in (1, 2, 3):
-                # The moving cameras expose long track sections to the sun's
-                # shadow clipmaps. A still overhead shot misses this workload.
+            if profile != "cinematic":
+                continue
+            # A cut from the walking camera to the glass workshop exposed a
+            # shadow marking overflow even when the district overview was clean.
+            for view in (("walk", "model") if district == 0 else ("ride",)):
                 page.locator("#shot").click()
-                page.locator('#contents [data-view="ride"]').click()
+                page.locator(f'#contents [data-view="{view}"]').click()
+                start = stats.get("scene")
                 page.wait_for_function(
                     "start => document.querySelector('#screen').currentTime >= start + 8",
                     arg=video.evaluate("v => v.currentTime"),
                     timeout=65000,
                 )
                 require(
-                    stats.get("view") == "ride" and not stats.get("paused"),
-                    f"The ride camera did not move in district {district}",
+                    stats.get("map") == district
+                    and stats.get("view") == view
+                    and not stats.get("paused")
+                    and start is not None
+                    and stats.get("scene", 0) > start,
+                    f"Scene did not advance in the {view} view of district {district}",
                 )
+                require(not errors, "Player script error during camera change")
+                print(f"Verified Cinematic camera: {view}, district {district}", flush=True)
     return frames
 
 

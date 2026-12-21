@@ -231,7 +231,9 @@ The test opens the frozen station,
 installs the packaged game, exercises pause and resume, visits all four
 districts in 4K and changes resolution twice. It then selects Balanced, Eco
 and Cinematic in the running player. The final 4K pass repeats the district
-tour and follows the race car, train and cable car to exercise virtual shadows.
+tour. In Redwood it switches from the walking camera to the model bench.
+In the other districts it follows the race car, train and cable car. Each
+camera check requires both the decoded video and the simulation to advance.
 The check verifies the profile, rate limit, full-size detail maps where
 applicable and the prepared architecture on Nanite-capable devices.
 It checks Unreal viewport
