@@ -9,6 +9,7 @@ import type { DiffHunk } from "@/components/agentic/sidePanel/explorer/explorerA
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { extractEditorDiff } from "./editHunks";
+import { EditorCommentZone } from "./EditorCommentZone";
 import { discardDraft, getDraft, setDraft } from "./fileDrafts";
 import { InlineCommentComposer } from "./InlineCommentBox";
 
@@ -518,8 +519,8 @@ export default function FileEditor({
           )}
         </div>
       )}
-      {commentRange && review && (
-        <div className="shrink-0 border-b border-border/60 bg-background/80 py-1">
+      {commentRange && review && editorRef.current && (
+        <EditorCommentZone editor={editorRef.current} afterLineNumber={commentRange.endLine}>
           <InlineCommentComposer
             displayPath={review.displayPath}
             startLine={commentRange.startLine}
@@ -537,7 +538,7 @@ export default function FileEditor({
               setCommentRange(null);
             }}
           />
-        </div>
+        </EditorCommentZone>
       )}
       <div
         className="relative min-h-0 flex-1"
@@ -571,6 +572,7 @@ export default function FileEditor({
                   rawLines.push(content);
                 }
               }
+              setHoverGutter(null);
               setCommentRange({ startLine, endLine, snippet: snippetLines.join("\n"), rawCode: rawLines.join("\n") });
             }}
             className="absolute z-10 inline-flex h-[19px] w-[19px] items-center justify-center rounded-[5px] bg-[#1f6feb] text-white shadow-sm transition-transform hover:scale-110 hover:bg-[#388bfd] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#388bfd]"
