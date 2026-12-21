@@ -12,10 +12,12 @@ from __future__ import annotations
 import asyncio
 import json
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from dodaios.agent_chat import plain_chat
@@ -292,16 +294,24 @@ async def test_unchanged_pending_status_survives_days(
     ) == (ready, False)
 
 
+def _quiet_session() -> claude_cloud_stream._CloudStreamSession:
+    auth = claude_cloud_stream.ClaudeCloudAuth(access_token="fake")  # noqa: S106
+    ctx = claude_cloud_stream._CloudStreamSession(_Handle(), "s", auth, {}, 0, "", False)
+    ctx.last_activity -= 86400
+    return ctx
+
+
 @pytest.mark.asyncio
 async def test_quiet_stream_retries_unknown_status(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(claude_cloud_stream, "_IDLE_LIMIT_S", 0.0)
-    ctx = SimpleNamespace(has_pending_prompts=lambda: False, idle_for=lambda: 86400, cse_id="s")
+    ctx = _quiet_session()
 
     async def offline(*args: Any) -> str:
         return ""
 
     monkeypatch.setattr(claude_cloud_stream, "_session_status", offline)
-    assert await claude_cloud_stream._still_working(None, ctx)
+    async with httpx.AsyncClient() as client:
+        assert await claude_cloud_stream._still_working(client, ctx)
 
 
 @pytest.mark.asyncio
@@ -324,7 +334,7 @@ async def test_socket_loss_resumes_without_repeating_prompt_or_progress(
             calls.append(method)
             if "id" not in req:
                 continue
-            result = {}
+            result: dict[str, Any] = {}
             if method == "turn/start":
                 if not acknowledged:
                     await ws.close()
@@ -370,7 +380,7 @@ async def test_rejected_cloud_read_ends_even_while_waiting_for_followup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def denied(*args: Any) -> None:
-        raise urllib.error.HTTPError("https://example.invalid", 403, "Denied", None, None)
+        raise urllib.error.HTTPError("https://example.invalid", 403, "Denied", Message(), None)
 
     monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda env: ("fake", "acct"))
     monkeypatch.setattr(codex_cloud_wham, "_chatgpt_get_json", denied)
@@ -383,16 +393,16 @@ async def test_rejected_cloud_read_ends_even_while_waiting_for_followup(
 
 
 @pytest.mark.asyncio
-async def test_stop_interrupts_the_active_cloud_turn() -> None:
+async def test_stop_interrupts_the_active_cloud_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
 
     async def call(method: str, params: dict[str, str], **kwargs: Any) -> None:
         calls.append((method, params))
 
     handle = _Handle()
-    client = SimpleNamespace(
-        turn_done=asyncio.Event(), thread_id="thread", active_turn_id="active", call=call
-    )
+    client = codex_cloud_ws._CodexCloudWsClient(None, handle, new_thread=False)
+    client.restore("thread", "active")
+    monkeypatch.setattr(client, "call", call)
     handle.cancel.set()
     assert await codex_cloud_ws._wait_for_turn_or_cancel(client, handle.cancel)
     assert calls == [("turn/interrupt", {"threadId": "thread", "turnId": "active"})]
@@ -403,7 +413,8 @@ async def test_offline_reattach_does_not_finish_after_silence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     replies = iter([503, 200])
-    ctx = SimpleNamespace(idle_for=lambda: 86400, is_turn_done=lambda: True)
+    ctx = _quiet_session()
+    monkeypatch.setattr(ctx, "is_turn_done", lambda: True)
 
     async def fetch(*args: Any, **kwargs: Any) -> int:
         return next(replies)
@@ -413,8 +424,7 @@ async def test_offline_reattach_does_not_finish_after_silence(
 
     monkeypatch.setattr(claude_cloud_stream, "_fetch_paged_events", fetch)
     monkeypatch.setattr(claude_cloud_stream, "_wait_backoff", backoff)
-    assert await claude_cloud_stream._catch_up_on_reattach(None, ctx, "s", None, None) == (
-        True,
-        None,
-    )
+    async with httpx.AsyncClient() as client:
+        outcome = await claude_cloud_stream._catch_up_on_reattach(client, ctx, "s", None, None)
+    assert outcome == (True, None)
     assert list(replies) == []

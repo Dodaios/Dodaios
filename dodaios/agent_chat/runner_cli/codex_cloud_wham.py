@@ -267,7 +267,7 @@ def _extract_diff(turns: list[dict[str, Any]]) -> str:
 
 
 def _extract_status(data: dict[str, Any]) -> tuple[str, str]:
-    task = data.get("task") if isinstance(data.get("task"), dict) else {}
+    task = _as_dict(data.get("task"))
     display = data.get("task_status_display")
     if not isinstance(display, dict):
         display = task.get("task_status_display")
@@ -310,7 +310,7 @@ def parse_wham_task_details(
 ) -> CodexTaskDetails:
     """Parse a raw ``GET /backend-api/wham/tasks/{id}`` JSON payload."""
     state, turn_status = _extract_status(data)
-    task = data.get("task") if isinstance(data.get("task"), dict) else {}
+    task = _as_dict(data.get("task"))
     title = str(task.get("title") or "").strip()
     assistant = _as_dict(data.get("current_assistant_turn"))
     user = _as_dict(data.get("current_user_turn"))

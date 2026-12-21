@@ -839,7 +839,7 @@ class _CodexCloudWsClient:
         """Read only this turn when the live stream delivered completion without text."""
         if self._emitted_answer or self._streamed_text or not self.active_turn_id:
             return
-        errors = (*self._ws_error_types, _RpcError, ConnectionError)
+        errors: tuple[type[Exception], ...] = (*self._ws_error_types, _RpcError, ConnectionError)
         for delay in (0.0, 0.6, 1.5):
             if delay:
                 await asyncio.sleep(delay)
