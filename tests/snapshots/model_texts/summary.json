@@ -20,12 +20,12 @@
     "chars": 1122
   },
   "chat_system_preamble": {
-    "approx_tokens": 2075,
-    "chars": 8301
+    "approx_tokens": 2107,
+    "chars": 8429
   },
   "lead_doctrine": {
-    "approx_tokens": 696,
-    "chars": 2783
+    "approx_tokens": 688,
+    "chars": 2753
   },
   "lead_message_lines": {
     "approx_tokens": 548,
@@ -36,16 +36,16 @@
     "chars": 4477
   },
   "lead_system_prompt": {
-    "approx_tokens": 3211,
-    "chars": 12845
+    "approx_tokens": 3204,
+    "chars": 12815
   },
   "lead_tool_descriptions": {
-    "approx_tokens": 13320,
-    "chars": 53279
+    "approx_tokens": 13388,
+    "chars": 53552
   },
   "lead_tool_schemas": {
-    "approx_tokens": 19262,
-    "chars": 77048
+    "approx_tokens": 19499,
+    "chars": 77997
   },
   "line_brief": {
     "approx_tokens": 122,
