@@ -532,44 +532,75 @@ double Film::Ground(const V& Position) const
     return FMath::Lerp(FMath::Lerp(Cap(I, K), Cap(I + 1, K), SX - I),
                        FMath::Lerp(Cap(I, K + 1), Cap(I + 1, K + 1), SX - I), SY - K);
 }
-void Film::AdvancePlayer(double Delta)
+void Film::Player::Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles,
+                           const FBox& Shuttle)
 {
-    const V Before = Pilot.Feet;
-    const V Travel = R(0., End.Yaw, 0.).RotateVector(Pilot.Input) * FMath::Min(Delta, Pilot.Remaining);
-    Pilot.Remaining = FMath::Max(0., Pilot.Remaining - Delta);
-    auto Free = [this](const V& A, const V& B)
+    const V Before = Feet;
+    const V Travel = R(0., CameraYaw, 0.).RotateVector(Input) * FMath::Min(Delta, Remaining);
+    Remaining = FMath::Max(0., Remaining - Delta);
+    TArray<V> Triangle;
+    auto Blocked = [&](const FBox& Bounds)
     {
+        for (const auto& Wall : Obstacles)
+            if (Wall->Blocks(Bounds, Triangle))
+                return true;
+        return false;
+    };
+    auto GroundAt = [&](const V& Point)
+    {
+        const V Top = Point + V(0., 0., 22.);
+        const V Bottom = Point - V(0., 0., 27.);
         float Fraction = 1.f;
-        for (const auto& Wall : Walls)
-            Fraction = Wall->Free(A, B, Fraction);
+        for (const auto& Wall : Obstacles)
+            Fraction = Wall->Free(Top, Bottom, Fraction, true);
         return Fraction;
     };
     auto Slide = [&](V Step)
     {
         if (Step.IsNearlyZero())
             return;
-        const V Next = Pilot.Feet + Step;
-        if (ShuttleBounds.IsValid && ShuttleBounds.IsInside(Next))
+        const V From = Feet;
+        V Next = From + Step;
+        if (Shuttle.IsValid && Shuttle.IsInside(Next))
             return;
-        const V Ahead = Step.GetSafeNormal() * 29.;
-        const V Side(-Ahead.Y * .7, Ahead.X * .7, 0.);
-        for (double Z : {25., 77., 147.})
-            for (double Offset : {-1., 0., 1.})
-            {
-                const V Start = Pilot.Feet + Side * Offset + V(0., 0., Z + Pilot.Height);
-                if (Free(Start, Start + Step + Ahead * (Z < 30. ? .25 : 1.)) < 1.f)
-                    return;
-            }
-        // Bridge boards and stone pavers have narrow joints. A sole spans
-        // those gaps but must still find support before crossing an edge.
-        const V Top = Next + V(0., 0., 22.);
-        const V Down(0., 0., 49.);
-        const V Toe = Ahead * .25;
-        float Floor = Free(Top, Top - Down);
+        // A foot can span the 10 cm entrance joint only if there is
+        // support on both banks. Never use the underside of a step as floor.
+        float Floor = GroundAt(Next);
+        const V X(13., 0., 0.), Y(0., 13., 0.);
         if (Floor == 1.f)
-            Floor = Free(Top + Toe, Top + Toe - Down);
-        if (Floor < 1.f)
-            Pilot.Feet = Top - Down * Floor;
+        {
+            for (const V& Axis : {X, Y})
+            {
+                const V Side(-Axis.Y, Axis.X, 0.);
+                const float Front = GroundAt(Next + Axis);
+                if (Front == 1.f || GroundAt(Next - Axis) == 1.f)
+                    continue;
+                if (GroundAt(Next + Axis + Side) == 1.f || GroundAt(Next + Axis - Side) == 1.f ||
+                    GroundAt(Next - Axis + Side) == 1.f || GroundAt(Next - Axis - Side) == 1.f)
+                    continue;
+                Floor = Front;
+                break;
+            }
+            if (Floor == 1.f)
+                return;
+        }
+        else
+            for (const V& Edge : {X, -X, Y, -Y})
+                if (GroundAt(Next + Edge) == 1.f && GroundAt(Next + Edge * 2.) == 1.f)
+                    return;
+        Next.Z += 22. - 49. * Floor;
+        // Each slide moves along one axis. Expanding its swept bounds covers
+        // thin panels even between frames. Keep the lower guard during jumps.
+        const FBox Path(From.ComponentMin(Next), From.ComponentMax(Next));
+        const double Base = Path.Max.Z;
+        const auto Volume = [&](double Radius, double Low, double High)
+        {
+            return FBox(V(Path.Min.X - Radius, Path.Min.Y - Radius, Base + Low),
+                        V(Path.Max.X + Radius, Path.Max.Y + Radius, Base + High));
+        };
+        if (Blocked(Volume(12., 22., 46.)) || Blocked(Volume(33., 46., 179. + Height)))
+            return;
+        Feet = Next;
     };
     const int Steps = FMath::Max(1, FMath::CeilToInt(Travel.Size() / 10.));
     for (int I = 0; I < Steps; ++I)
@@ -577,11 +608,20 @@ void Film::AdvancePlayer(double Delta)
         Slide(V(Travel.X / Steps, 0., 0.));
         Slide(V(0., Travel.Y / Steps, 0.));
     }
-    Pilot.Distance = (Pilot.Feet - Before).Size2D();
-    if (Pilot.Distance > .001)
-        Pilot.Yaw = FMath::FixedTurn(Pilot.Yaw, (Pilot.Feet - Before).Rotation().Yaw, Delta * 720.);
-    Pilot.Height = FMath::Max(0., Pilot.Height + Delta * (Pilot.SpeedZ - 490. * Delta));
-    Pilot.SpeedZ = Pilot.Height > 0. ? Pilot.SpeedZ - 980. * Delta : 0.;
+    Distance = (Feet - Before).Size2D();
+    if (Distance > .001)
+        Yaw = FMath::FixedTurn(Yaw, (Feet - Before).Rotation().Yaw, Delta * 720.);
+    const double Proposed = FMath::Max(0., Height + Delta * (SpeedZ - 490. * Delta));
+    if (Proposed > Height && Blocked(FBox(Feet + V(-33., -33., 179. + Height), Feet + V(33., 33., 179. + Proposed))))
+        SpeedZ = 0.;
+    else
+        Height = Proposed;
+    SpeedZ = Height > 0. ? SpeedZ - 980. * Delta : 0.;
+}
+
+void Film::AdvancePlayer(double Delta)
+{
+    Pilot.Advance(Delta, End.Yaw, Walls, ShuttleBounds);
     End.Focus = Pilot.Feet + V(0., 0., 122. + Pilot.Height * .72);
     Ease = 19.;
 }

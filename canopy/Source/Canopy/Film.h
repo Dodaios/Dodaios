@@ -35,6 +35,7 @@ public:
     {
         V Feet = V::ZeroVector, Input = V::ZeroVector;
         double Yaw = 0., Height = 0., SpeedZ = 0., Distance = 0., Remaining = 0.;
+        void Advance(double Delta, double CameraYaw, const TArray<TSharedPtr<Sight>>& Obstacles, const FBox& Shuttle);
     } Pilot;
     V Spawn = V::ZeroVector;
     FBox ShuttleBounds = FBox(ForceInit);

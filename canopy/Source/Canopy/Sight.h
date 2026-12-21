@@ -12,6 +12,7 @@ struct Sight
     {
         F Origin, One, Two;
         float Low, High;
+        bool Glass, Walkable;
     };
     static constexpr float Width = 168.f;
     static constexpr int32 Bound = 28, Count = Bound * 2;
@@ -20,7 +21,7 @@ struct Sight
     static int Cell(float X) { return FMath::FloorToInt32(X / Width); }
     static int Key(int X, int Y) { return X + Bound + (Y + Bound) * Count; }
 
-    void Add(F A, F B, F C)
+    void Add(F A, F B, F C, bool Glass = false)
     {
         const float Top = FMath::Max3(A.Z, B.Z, C.Z);
         const float Base = FMath::Min3(A.Z, B.Z, C.Z);
@@ -28,18 +29,22 @@ struct Sight
             return;
         const F U = B - A, V = C - A;
         // Ignore screw heads, book lettering and other sub-palm details.
-        if (F::CrossProduct(U, V).SizeSquared() < 1800.f)
+        const F Normal = F::CrossProduct(U, V);
+        if (Normal.SizeSquared() < 1800.f)
             return;
+        // The exporter reflects Y without reversing the index order.
+        const bool Walkable = !Glass && Normal.Z < 0.f && Normal.Z * Normal.Z >= .5f * Normal.SizeSquared();
         const int X0 = FMath::Max(-Bound, Cell(FMath::Min3(A.X, B.X, C.X)));
         const int X1 = FMath::Min(Bound - 1, Cell(FMath::Max3(A.X, B.X, C.X)));
         const int Y0 = FMath::Max(-Bound, Cell(FMath::Min3(A.Y, B.Y, C.Y)));
         const int Y1 = FMath::Min(Bound - 1, Cell(FMath::Max3(A.Y, B.Y, C.Y)));
         for (int Y = Y0; Y <= Y1; ++Y)
             for (int X = X0; X <= X1; ++X)
-                Bins.FindOrAdd(Key(X, Y)).Add(Face{A, U, V, Base, Top});
+                Bins.FindOrAdd(Key(X, Y)).Add(Face{A, U, V, Base, Top, Glass, Walkable});
     }
 
-    float Free(const FVector& Start, const FVector& Finish, float Limit) const
+    bool Blocks(const FBox& Bounds, TArray<FVector>& Triangle) const;
+    float Free(const FVector& Start, const FVector& Finish, float Limit, bool FloorOnly = false) const
     {
         const F A(Start), B(Finish), D = B - A;
         const int X0 = FMath::Max(-Bound, Cell(FMath::Min(A.X, B.X)));
@@ -55,7 +60,7 @@ struct Sight
                     continue;
                 for (const auto& P : *Faces)
                 {
-                    if (P.High < Base || P.Low > Top)
+                    if (P.Glass || (FloorOnly && !P.Walkable) || P.High < Base || P.Low > Top)
                         continue;
                     const F Cross = F::CrossProduct(D, P.Two);
                     const float Det = F::DotProduct(P.One, Cross);

@@ -511,7 +511,7 @@ Library* Fabric::Load(const FString& Name)
                     (GroupName == TEXT("Way light") || GroupName == TEXT("Path lantern") ||
                      GroupName == TEXT("Forest line interchange")))
                     Set->Luminaires.FindOrAdd(GroupName).Add(PlaceAt);
-                if (Set->Blockers && Pedestrian && !Glass && Slot < 0)
+                if (Set->Blockers && Pedestrian && Slot < 0)
                 {
                     const auto* Coords = reinterpret_cast<const Vertex*>(Binary.GetData() + Offset);
                     const auto* Faces = Binary.GetData() + Offset + int64(N) * sizeof(Vertex);
@@ -526,7 +526,7 @@ Library* Fabric::Load(const FString& Name)
                     {
                         uint32 F[3];
                         FMemory::Memcpy(F, Faces + I * 4, sizeof(F));
-                        Set->Blockers->Add(Points[F[0]], Points[F[1]], Points[F[2]]);
+                        Set->Blockers->Add(Points[F[0]], Points[F[1]], Points[F[2]], Glass);
                     }
                 }
             }
