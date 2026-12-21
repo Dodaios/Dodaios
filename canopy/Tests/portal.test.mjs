@@ -190,7 +190,7 @@ async function shell(context, options = {}) {
       this.url = new URL(url);
       channels.push(this);
       this.readyState = 1;
-      queueMicrotask(() => this.onopen?.());
+      if (!options.holdReplacement || channels.length < 3) queueMicrotask(() => this.onopen?.());
     }
     deliver(data) {
       this.onmessage?.({ data: JSON.stringify(data) });
@@ -1942,6 +1942,35 @@ for (const recovers of [true, false]) {
     assert.ok(requested.every(([path]) => !path.startsWith("/manage/")));
   });
 }
+
+test("boarding keeps its viewer until the replacement screen connects", async (context) => {
+  const { by, channels, until, getPeer, advance } = await shell(context, {
+    status: ready,
+    manualClock: true,
+    holdReplacement: true,
+    entry: "&join=1",
+  });
+  await until(() => channels.length === 2);
+  const [control, original] = channels;
+  const boarding = { ...frame, view: "kestrel", flight: { stage: 2, lens: 0, rpm: 0 } };
+  const render = () => {
+    getPeer().ontrack({ track: { kind: "video" } });
+    control.deliver(boarding);
+    by("screen").frame(100, { width: 3840, height: 2160, presentedFrames: 1 });
+  };
+  render();
+  await until(() => by("entrance").hidden);
+  advance(7600);
+  control.deliver(boarding);
+  await until(() => channels.length === 3);
+  assert.equal(original.readyState, 1);
+  channels[2].onopen();
+  assert.equal(original.readyState, 3);
+  render();
+  assert.equal(control.readyState, 1);
+  assert.equal(by("transfer").hidden, true);
+  assert.equal(by("flight").hidden, false);
+});
 
 test("a visible stalled decoder gets one media-only recovery with no extra commands", async (context) => {
   const { by, fire, document, window, channels, until, getPeer, advance, requested } = await shell(

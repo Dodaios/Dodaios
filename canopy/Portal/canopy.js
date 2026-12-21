@@ -2034,7 +2034,13 @@ function flightCommand(value, fields = {}) {
 }
 function sendFlightInput() {
   let mask = 0;
-  if (flightData()?.stage === 5 && !s.stats.paused && !document.hidden && !s.drawer) {
+  if (
+    flightData()?.stage === 5 &&
+    !restoringVideo &&
+    !s.stats.paused &&
+    !document.hidden &&
+    !s.drawer
+  ) {
     for (const key of flightKeys) mask |= flightBits[key];
     for (const bit of flightTouches.values()) mask |= bit;
   }
@@ -2413,7 +2419,8 @@ function retryVideo(now) {
   tellHost();
   if (s.drawer === "agent") changeDrawer("");
   if (s.scene === "world" && !s.changing) showTransfer();
-  net.play(s.stats.map).catch(() => {
+  releaseFlight();
+  net.play(s.stats.map, Boolean(flightData()?.stage)).catch(() => {
     if (restoringVideo === now) onFailure("unsupported");
   });
 }
