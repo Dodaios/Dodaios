@@ -32,6 +32,20 @@ def realtime_provider_display(
         providers = getattr(getattr(cfg, "brain", None), "providers", None)
         pc = providers.get(provider_id) if isinstance(providers, dict) else None
         model = (getattr(pc, "model", None) or "") if pc is not None else ""
+        from dodaios.core.live_config import AUTO_PAIR, LiveConfig
+
+        profile = getattr(cfg, "live", None)
+        if isinstance(profile, LiveConfig) and provider_id in (
+            "openai-live", "openai-live-subscription"
+        ):
+            mode = "chatgpt_subscription" if provider_id.endswith("-subscription") else "api_key"
+            profile = profile.model_copy(update={"auth_mode": mode})
+            if profile.thinking_choice.startswith(AUTO_PAIR):
+                from dodaios.i18n.catalog import t
+
+                language = getattr(getattr(cfg, "ui", None), "language", None)
+                return label, None, t("live_model.automatic", language)
+            model = profile.for_session().model
         if not model:
             from dodaios.brain.model_catalog import REALTIME_MODELS
 

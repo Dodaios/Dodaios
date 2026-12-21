@@ -793,6 +793,34 @@ def _project_for(route: KeyRoute) -> VertexProject | None:
     return settings
 
 
+class _VertexLiveProjectRequired(RuntimeError):
+    """Express keys support ordinary model calls but no Live socket."""
+
+
+async def build_live_client_async(api_key: str, *, vertex: bool, language: str) -> Any:
+    """Use only the selected account for Live, even with both accounts configured.
+
+    https://docs.cloud.google.com/gemini/platform/models/start/express-mode
+    excludes dedicated Live models. A Gemini key routed to express must never
+    inherit an unrelated Vertex project's credentials.
+    """
+    try:
+        if vertex:
+            return await build_vertex_client_async(api_key, realtime=True)
+        if await resolve_google_key_route_async(api_key) == "vertex":
+            raise _VertexLiveProjectRequired("A Vertex express key cannot open Gemini Live.")
+        return await build_genai_client_async(api_key, route="aistudio")
+    except _VertexLiveProjectRequired as exc:
+        from dodaios.core.protocols import VoiceStartError
+        from dodaios.i18n import t
+
+        raise VoiceStartError(
+            str(exc),
+            user_message=t("google_voice.project_required", language),
+            code="model_unavailable",
+        ) from exc
+
+
 def build_vertex_client(
     api_key: str = "", *, http_options: Any | None = None, realtime: bool = False
 ) -> Any:
@@ -820,6 +848,8 @@ def build_vertex_client(
     from google import genai
 
     settings = _project_for("vertex")
+    if realtime and not (settings and settings.configured):
+        raise _VertexLiveProjectRequired("Vertex Live requires a Google Cloud project.")
     if not api_key and not (settings and settings.configured):
         raise RuntimeError(
             "Vertex AI is not configured: store a Vertex AI API key (or set "

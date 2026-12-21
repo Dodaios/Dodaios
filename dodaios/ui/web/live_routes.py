@@ -9,7 +9,12 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.config import BrainTierConfig
-from dodaios.core.live_config import LiveConfig
+from dodaios.core.live_config import (
+    AUTO_PAIR,
+    LEGACY_SUBSCRIPTION_LIVE,
+    SUBSCRIPTION_LIVE,
+    LiveConfig,
+)
 
 router = APIRouter(prefix="/api/live", tags=["live"])
 
@@ -62,43 +67,62 @@ async def install_live_login_helper(request: Request) -> dict:
 
 @router.get("/options", summary="List available thinking models and Live voices")
 async def get_live_options(
+    request: Request,
     auth_mode: Literal["api_key", "chatgpt_subscription"] = "api_key",
     account_id: str = "",
 ) -> dict:
     from dodaios.agent_chat.effort import effort_levels
-    from dodaios.brain.model_catalog import shared_catalog
+    from dodaios.core.config import get_secret_any
+    from dodaios.live.model_evidence import model_line, version
+    from dodaios.live.model_freshness import choices, refresh
+    from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
+    from dodaios.plugins.realtime.openai_subscription_live import SUBSCRIPTION_VOICES
 
-    if auth_mode == "chatgpt_subscription":
-        from dodaios.live.subscription_auth import SubscriptionAuth, SubscriptionAuthError
-        from dodaios.live.subscription_reasoning import (
-            SubscriptionReasoning,
-            SubscriptionReasoningError,
+    cfg = getattr(request.app.state, "config", None)
+    profile = getattr(cfg, "live", None) or LiveConfig()
+    profile = profile.model_copy(update={"auth_mode": auth_mode})
+    subscription = auth_mode == "chatgpt_subscription"
+    language = getattr(getattr(cfg, "ui", None), "language", None)
+    if subscription:
+        catalog = await refresh(
+            account=account_id, force=True, follow_active=not profile.subscription_account_id
         )
-        from dodaios.plugins.realtime.openai_subscription_live import SUBSCRIPTION_VOICES
+        if catalog is None:
+            raise HTTPException(409, "Connect an eligible ChatGPT account to load its models.")
+    else:
+        key = await asyncio.to_thread(get_secret_any, OpenAILiveProvider.credential_candidates)
+        catalog = await refresh(key=key) if key else None
+    if catalog is not None:
+        models = choices(catalog, profile, language)
+        source = "chatgpt_subscription" if subscription else "live"
+    else:
+        # Keep manual setup possible offline. A general text catalog is never
+        # evidence of permission for an automatic pair.
+        from dodaios.brain.model_catalog import CURATED_MODELS, shared_catalog
 
-        auth = SubscriptionAuth(account_id)
-        reasoning = SubscriptionReasoning(credentials=auth.credentials)
-        try:
-            models = await reasoning.list_models()
-        except (SubscriptionAuthError, SubscriptionReasoningError):
-            raise HTTPException(
-                409, "Connect an eligible ChatGPT account to load its models."
-            ) from None
-        finally:
-            await reasoning.aclose()
-            await auth.aclose()
-        return {
-            "models": models,
-            "source": "chatgpt_subscription",
-            "efforts": ["", *effort_levels("openai")],
-            "voices": list(SUBSCRIPTION_VOICES),
-        }
-    catalog = await shared_catalog().list_models("openai")
+        if key:
+            models = [{"id": m.id, "label": m.label} for m in CURATED_MODELS["openai"]]
+            source = "static"
+        else:
+            fallback = await shared_catalog().list_models("openai")
+            models = [{"id": m.id, "label": m.label} for m in fallback.models]
+            source = fallback.source
+    voice_models = [SUBSCRIPTION_LIVE, LEGACY_SUBSCRIPTION_LIVE] if subscription else []
+    if catalog and not subscription:
+        voice_models = sorted(
+            (key for key in catalog.eligible if model_line(key) == "live"),
+            key=version, reverse=True,
+        )
     return {
-        "models": [{"id": m.id, "label": m.label} for m in catalog.models],
-        "source": catalog.source,
+        "models": models,
+        "default_model": catalog.default_thinking_model(profile) if catalog else "",
+        "voice_models": voice_models,
+        "source": source,
+        "automatic_available": any(
+            row["id"].startswith(AUTO_PAIR) and row.get("efforts") for row in models
+        ),
         "efforts": ["", *effort_levels("openai")],
-        "voices": list(LIVE_API_VOICES),
+        "voices": list(SUBSCRIPTION_VOICES if subscription else LIVE_API_VOICES),
     }
 
 
@@ -141,6 +165,12 @@ def _profile_for_runtime(cfg) -> LiveConfig:
 async def get_live_profile(request: Request) -> dict:
     cfg = _config(request)
     profile = _profile_for_runtime(cfg)
+    # Preserve both saved profiles, including historical endpoint pins.
+    if not profile.configured:
+        defaults = {"model": "gpt-live-1.1", "subscription_model": SUBSCRIPTION_LIVE}
+        profile = profile.model_copy(update={
+            k: v for k, v in defaults.items() if k not in profile.model_fields_set
+        })
     from dodaios.core.config import get_secret_any
     from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
 
@@ -191,6 +221,19 @@ async def save_live_profile(body: LiveConfig, request: Request) -> dict:
             raise HTTPException(422, "Choose a voice available for the ChatGPT subscription.")
     cfg = _config(request)
     old_live = getattr(cfg, "live", None)
+    if body.thinking_choice.startswith(AUTO_PAIR):
+        from dodaios.i18n.catalog import t
+        from dodaios.live.model_freshness import can_select
+
+        existing = (
+            old_live is not None
+            and old_live.auth_mode == body.auth_mode
+            and old_live.thinking_choice == body.thinking_choice
+            and old_live.subscription_account_id == body.subscription_account_id
+        )
+        if not await can_select(body, existing=existing):
+            language = getattr(getattr(cfg, "ui", None), "language", None)
+            raise HTTPException(409, t("live_model.unavailable", language))
     existing_realtime = getattr(getattr(cfg, "brain", None), "realtime", None)
     old_provider = str(getattr(existing_realtime, "provider", "") or "").strip()
     await asyncio.to_thread(set_live_profile, body.model_dump())
@@ -241,10 +284,24 @@ async def use_live_key_for_agent(request: Request) -> dict:
         raise HTTPException(409, "Switch to API-key mode before reusing an API key for agents.")
     if not cfg.live.configured or not cfg.live.backend_model:
         raise HTTPException(409, "Set up GPT-Live first.")
+    from dodaios.live.model_freshness import session_profile
+
+    profile = _profile_for_runtime(cfg)
+    if profile.thinking_choice.startswith(AUTO_PAIR):
+        from dodaios.core.config import get_secret_any
+        from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
+
+        key = await asyncio.to_thread(get_secret_any, OpenAILiveProvider.credential_candidates)
+        if not key:
+            raise HTTPException(409, "Connect the Live API key first.")
+        profile = session_profile(profile, key=key)
+    model = profile.backend_model
+    if not model:
+        raise HTTPException(409, "Check the selected Live thinking model.")
     await asyncio.to_thread(set_worker_provider, "openai")
-    await asyncio.to_thread(set_worker_model, cfg.live.backend_model)
-    cfg.brain.worker = BrainTierConfig(provider="openai", model=cfg.live.backend_model)
-    return {"provider": "openai", "model": cfg.live.backend_model}
+    await asyncio.to_thread(set_worker_model, model)
+    cfg.brain.worker = BrainTierConfig(provider="openai", model=model)
+    return {"provider": "openai", "model": model}
 
 
 class ComposerInput(BaseModel):

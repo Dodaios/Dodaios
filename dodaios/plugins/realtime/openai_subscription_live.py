@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from dodaios.core.live_config import LEGACY_SUBSCRIPTION_LIVE, SUBSCRIPTION_LIVE
 from dodaios.core.live_limits import BRIEF_TOKENS, START_MESSAGES, clip_middle
 
 log = logging.getLogger(__name__)
@@ -30,7 +31,9 @@ CALL_URL = (
     "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas"
 )
 SIDEBAND_BASE = "wss://api.openai.com/v1/live/"
-SUBSCRIPTION_MODEL = "gpt-live-1-codex"
+# Current WebRTC client contract, separate from the API model list:
+# https://github.com/openai/codex/blob/main/codex-rs/core/tests/suite/realtime_conversation.rs
+SUBSCRIPTION_MODEL = SUBSCRIPTION_LIVE
 SUBSCRIPTION_VOICES = (
     "arbor",
     "breeze",
@@ -236,13 +239,14 @@ def _text_chunks(text: str, max_bytes: int = 500) -> list[str]:
 
 def _session_config(session: dict) -> dict:
     """Allowlist private-wire fields rather than forwarding API configuration."""
-    if session.get("model", SUBSCRIPTION_MODEL) != SUBSCRIPTION_MODEL:
+    model = session.get("model", SUBSCRIPTION_MODEL)
+    if model not in (SUBSCRIPTION_MODEL, LEGACY_SUBSCRIPTION_LIVE):
         raise SubscriptionLiveError("invalid_configuration")
     voice = session.get("audio", {}).get("output", {}).get("voice", "cove")
     if voice not in SUBSCRIPTION_VOICES:
         raise SubscriptionLiveError("invalid_configuration")
     result: dict[str, Any] = {
-        "model": SUBSCRIPTION_MODEL,
+        "model": model,
         "instructions": str(session.get("instructions", "")),
         "audio": {"output": {"voice": voice}},
         "delegation": {"type": "client"},

@@ -397,7 +397,9 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
     # local-voice: the language model is picked on the card itself (installed
     # Ollama models first), stored in [voice_engine].llm_model.
     "local-voice": _curated([("auto", "Chosen on the Local voice card")]),
-    "openai-live": _curated([("gpt-live-1", "GPT-Live 1")]),
+    "openai-live": _curated(
+        [("gpt-live-1.1", "GPT-Live 1.1"), ("gpt-live-1", "GPT-Live 1")]
+    ),
     "openai-realtime": _curated(
         [
             ("gpt-realtime", "GPT Realtime (default)"),
@@ -418,18 +420,10 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
             ("gemini-3.8-live", "Gemini 3.8 Live"),
         ]
     ),
-    # Vertex publishes its OWN Live model ids — the AI Studio ids above 404
-    # on a Cloud project (VertexLiveProvider.default_model, live 2026-08-17).
-    # Only the verified adapter default is listed; a per-card pin still
-    # overrides it.
-    "vertex-live": _curated(
-        [
-            (
-                "gemini-live-2.5-flash-native-audio",
-                "Gemini 2.5 Flash Native Audio (default)",
-            ),
-        ]
-    ),
+    # Vertex publishes its own regional roster. Native Audio 2.5 retired
+    # on 2026-12-13. Existing pins remain untouched in the provider settings.
+    # https://docs.cloud.google.com/gemini/platform/models/model-versions
+    "vertex-live": _curated([("gemini-3.8-live", "Gemini 3.8 Live (default)")]),
     # xAI Voice Agent: latest tracks grok-voice-3.0 (2026-11-24); pin to hold it.
     "grok-realtime": _curated(
         [("grok-voice-latest", "Grok Voice Latest (default)"), ("grok-voice-3.0", "Grok Voice 3.0")]
@@ -1313,6 +1307,7 @@ STARRED_MODELS: frozenset[str] = frozenset(
         _squash("claude-fable-5.2"),  # Fable 5.2
         _squash("claude-sonnet-5.5"),  # Sonnet 5.5
         _squash("gpt-6.2-sol"),  # GPT-6.2 Sol
+        _squash("gpt-6.3-astra"),
         _squash("gpt-6.2-astra"),  # GPT-6.2 Astra
         _squash("gemini-4-hydrogen"),  # Gemini 4 Hydrogen
         _squash("gemini-4-neon"),  # Gemini 4 Neon

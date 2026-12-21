@@ -322,11 +322,20 @@ def set_gemini_voice_options(body: GeminiCallOptions, request: Request) -> dict[
 
 
 @router.get("/gemini/models")
-async def gemini_thinking_models() -> dict[str, Any]:
-    """The thinking models the signed-in Google account lists, from its own client."""
+async def gemini_thinking_models(request: Request) -> dict[str, Any]:
+    """Offer the account default alongside the signed-in client's fixed models."""
+    from dodaios.core.google_access import ACCOUNT_DEFAULT
+    from dodaios.i18n.catalog import t
     from dodaios.live.google_access import client_models
 
-    return {"models": list(await client_models())}
+    models = list(await client_models())
+    if not models:
+        # The picker shows its localized error and preserves the saved selection.
+        raise HTTPException(status_code=503, detail="google-models-unavailable")
+    language = getattr(getattr(_config(request), "ui", None), "language", None)
+    label = t("live_model.account_default", language)
+    models.insert(0, {"id": ACCOUNT_DEFAULT, "label": label, "family": label, "effort": ""})
+    return {"models": models}
 
 
 async def _warm_audio_route(app: Any) -> None:

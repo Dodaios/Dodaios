@@ -482,9 +482,12 @@ class TestFilterBrainModels:
         # WHEN modality data is present (regression: modality-only filtering let
         # llama-guard-4-12b / gpt-oss-safeguard-20b slip through with output text).
         models = [
-            ModelInfo(id="meta-llama/llama-guard-4-12b", label="Guard", output_modalities=("text",)),
-            ModelInfo(id="openai/gpt-oss-safeguard-20b", label="Safeguard", output_modalities=("text",)),
-            ModelInfo(id="openai/text-embedding-3-large", label="Embed", output_modalities=("text",)),
+            ModelInfo(id="meta-llama/llama-guard-4-12b",
+                      label="Guard", output_modalities=("text",)),
+            ModelInfo(id="openai/gpt-oss-safeguard-20b",
+                      label="Safeguard", output_modalities=("text",)),
+            ModelInfo(id="openai/text-embedding-3-large",
+                      label="Embed", output_modalities=("text",)),
             ModelInfo(id="cohere/rerank-3.5", label="Rerank", output_modalities=("text",)),
             ModelInfo(id="openai/gpt-5.5", label="GPT", output_modalities=("text",)),
         ]
@@ -697,9 +700,8 @@ class TestListModels:
         assert any("haiku" in i for i in ids)
 
     def test_every_catalog_provider_has_a_curated_family(self) -> None:
-        from dodaios.brain.model_catalog import CURATED_MODELS
-
         from dodaios.brain.app_control import LOCAL_PROVIDERS
+        from dodaios.brain.model_catalog import CURATED_MODELS
 
         for provider in CATALOG_PROVIDERS:
             if provider in LOCAL_PROVIDERS or provider == "litellm":
@@ -838,7 +840,7 @@ class TestRealtimeCatalog:
 
         ids = [m.id for m in REALTIME_MODELS["vertex-live"]]
         assert ids[0] == VertexLiveProvider.default_model
-        assert ids[0] == "gemini-live-2.5-flash-native-audio"
+        assert ids[0] == "gemini-3.8-live"
         assert len(ids) == len(set(ids))
 
     def test_openai_realtime_voices_match_the_ga_voice_set(self) -> None:

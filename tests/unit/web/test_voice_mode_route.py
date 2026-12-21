@@ -61,8 +61,8 @@ def test_get_voice_mode(monkeypatch):
     # Sidebar display fields: registry label + the catalog-default model (no
     # pin configured in this app fixture).
     assert body["active_provider_label"] == "OpenAI GPT-Live"
-    assert body["active_model"] == "gpt-live-1"
-    assert body["active_model_label"] == "GPT-Live 1"
+    assert body["active_model"] == "gpt-live-1.1"
+    assert body["active_model_label"] == "GPT-Live 1.1"
     assert body["session_active"] is False
     assert "active_session_mode" not in body
 

@@ -1,5 +1,11 @@
 {
+  "live_model": {
+    "account_default": "Automático (predefinição da conta)",
+    "automatic": "Automático",
+    "unavailable": "Atualização indisponível"
+  },
   "google_voice": {
+    "project_required": "O modo expresso do Vertex não permite usar o Gemini Live. Escolhe um projeto do Google Cloud com credenciais para chamadas em direto ou usa uma chave do Google AI Studio.",
     "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
     "plan_required": "Esta conta não tem uma assinatura pessoal do Google AI compatível.",
     "quota_exhausted": "Sua cota incluída do Gemini acabou. Aguarde a renovação.",
