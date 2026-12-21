@@ -659,9 +659,16 @@ def _start_host_windows(
     """
     import subprocess
 
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    # ConPTY needs a console for its first spawn. DETACHED_PROCESS prevents
+    # even the invisible console that CREATE_NO_WINDOW gives python.exe.
+    exe = Path(argv[0])
+    console = exe.with_name("python.exe")
+    if exe.name.lower() == "pythonw.exe" and console.is_file():
+        argv = [str(console), *argv[1:]]
     flags = (
-        getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-        | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        NO_WINDOW_CREATIONFLAGS
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
     )
@@ -697,14 +704,7 @@ def _start_host_via_wmi(argv: list[str], cwd: str, token: str, state_path: Path)
     except OSError as exc:
         logger.warning("PTY host token file could not be written: {}", exc)
         return False
-    # python.exe, not pythonw: ConPTY needs a console of its own to attach the
-    # pseudo-console to (a pythonw host died on its first spawn, measured
-    # 2026-09-28), even though the app itself may run under pythonw. Its window
-    # is hidden through ``ShowWindow=0`` below.
-    exe = Path(argv[0])
-    console = exe.with_name("python.exe")
-    command = [str(console if console.exists() else exe), *argv[1:]]
-    command += ["--token-file", str(token_file)]
+    command = [*argv, "--token-file", str(token_file)]
     line = subprocess.list2cmdline(command).replace("'", "''")
     folder = cwd.replace("'", "''")
     script = (
