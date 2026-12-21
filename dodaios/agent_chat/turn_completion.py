@@ -257,34 +257,37 @@ class TurnCompletion:
             if name in (CREDENTIAL_TOOL, LOGIN_TOOL):
                 self.credential_asked = True
         elif kind == "tool_result":
-            name, args = self.calls.pop(str(payload.get("call_id") or ""), ("", {}))
-            if (
-                self.approved_plan and name in {PLAN_TOOL, "todowrite", "todo_write"}
-                and isinstance(args, dict) and not payload.get("is_error")
-            ):
-                self.plan = plan_steps(args.get("plan", args.get("todos")))
-            if self.lead and name:
-                text = payload.get("output")
-                text = text if isinstance(text, str) else json.dumps(text, default=str)
-                self.tool_log.append(
-                    ToolRecord(
-                        name=name,
-                        ok=not payload.get("is_error"),
-                        blocked=blocks_automatic_recovery(text[:8000]),
-                    )
-                )
-            if name == "society_propose_change" and not payload.get("is_error"):
-                output = payload.get("output")
-                if isinstance(output, str):
-                    try:
-                        output = json.loads(output)
-                    except ValueError:
-                        output = None  # Non-JSON output cannot certify a stored task.
-                if isinstance(output, dict) and output.get("applied") and output.get("task_id"):
-                    self.background_tasks.add(str(output["task_id"]))
-            if name and name not in _READS and not payload.get("is_error"):
-                self.did_work = True
+            self._record_tool_result(payload)
         await self.handle.emit(event)
+
+    def _record_tool_result(self, payload: dict[str, Any]) -> None:
+        name, args = self.calls.pop(str(payload.get("call_id") or ""), ("", {}))
+        if (
+            self.approved_plan and name in {PLAN_TOOL, "todowrite", "todo_write"}
+            and isinstance(args, dict) and not payload.get("is_error")
+        ):
+            self.plan = plan_steps(args.get("plan", args.get("todos")))
+        if self.lead and name:
+            text = payload.get("output")
+            text = text if isinstance(text, str) else json.dumps(text, default=str)
+            self.tool_log.append(
+                ToolRecord(
+                    name=name,
+                    ok=not payload.get("is_error"),
+                    blocked=blocks_automatic_recovery(text[:8000]),
+                )
+            )
+        if name == "society_propose_change" and not payload.get("is_error"):
+            output = payload.get("output")
+            if isinstance(output, str):
+                try:
+                    output = json.loads(output)
+                except ValueError:
+                    output = None  # Non-JSON output cannot certify a stored task.
+            if isinstance(output, dict) and output.get("applied") and output.get("task_id"):
+                self.background_tasks.add(str(output["task_id"]))
+        if name and name not in _READS and not payload.get("is_error"):
+            self.did_work = True
 
     async def ask(self, *args: Any) -> str:
         decision = await self.handle.request_approval(*args)
