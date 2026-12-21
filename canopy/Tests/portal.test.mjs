@@ -361,9 +361,29 @@ for (const entry of ["", "&join=1", "&host=desktop&join=1"]) {
   });
 }
 
+test("a missing shader returns to the menu and only a manual retry restarts the renderer", async (context) => {
+  const { by, channels, until, requested, describe, fire } = await shell(context, {
+    entry: "&join=1",
+    status: { installed: true },
+  });
+  await until(() => channels.length === 2);
+  channels[0].deliver({ ...describe, phase_game: "materials" });
+  assert.equal(by("hud").hidden, true);
+  assert.equal(by("loading").hidden, true);
+  assert.equal(by("explain").textContent, lexicon.de.materials);
+  assert.equal(by("startText").textContent, lexicon.de.retry);
+  assert.ok(!requested.some(([path]) => path.startsWith("/manage/")));
+  fire("#start");
+  await until(() => channels.length === 3);
+  assert.deepEqual(requested.filter(([path]) => path.startsWith("/manage/")).map(([p]) => p), [
+    "/manage/stop",
+  ]);
+});
+
 for (const [label, entry, status] of [
   ["fresh install", "&join=1", { installed: false }],
   ["repair", "&join=1", { installed: true, phase_game: "damaged" }],
+  ["shader error", "&join=1", { installed: true, phase_game: "materials" }],
   ["other window installing", "&join=1", { installed: true, phase: "extracting" }],
   ["download link", "#setupLink", { installed: true, download: true }],
 ]) {

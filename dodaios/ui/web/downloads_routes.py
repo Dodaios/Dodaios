@@ -168,10 +168,11 @@ def _require_native(request: Request) -> None:
         raise HTTPException(status_code=404, detail="native-file-actions-disabled")
 
 
-async def _require_local_canopy_action(request: Request) -> None:
+async def _require_local_canopy_action(request: Request, *, installer: bool = False) -> str:
     """Keep both studio actions native, authenticated, local and input-free."""
     _require_native(request)
-    if detect_platform() != "win32":
+    platform = detect_platform()
+    if platform not in (("win32",) if installer else ("win32", "linux", "darwin")):
         raise HTTPException(status_code=404, detail="canopy-unsupported-platform")
 
     from dodaios.ui.web import peer_owner, surface_security
@@ -198,16 +199,17 @@ async def _require_local_canopy_action(request: Request) -> None:
     async for chunk in request.stream():
         if chunk:
             raise HTTPException(status_code=400, detail="canopy-input-not-allowed")
+    return platform
 
 
 @router.post("/canopy/start")
 async def start_canopy_station(request: Request, response: Response) -> dict[str, bool]:
     """An explicit click starts the installed player without opening a browser."""
-    await _require_local_canopy_action(request)
+    platform = await _require_local_canopy_action(request)
     from dodaios.ui.web.canopy_start import start_installed_studio
 
     try:
-        await asyncio.to_thread(start_installed_studio)
+        await asyncio.to_thread(start_installed_studio, platform)
     except (OSError, ValueError) as exc:
         log.warning("Canopy startup unavailable (%s)", type(exc).__name__)
         raise HTTPException(status_code=409, detail="canopy-start-unavailable") from exc
@@ -218,7 +220,7 @@ async def start_canopy_station(request: Request, response: Response) -> dict[str
 @router.post("/canopy")
 async def save_canopy_installer(request: Request, response: Response) -> dict[str, str]:
     """Save only the bundled release on an explicit local Windows desktop request."""
-    await _require_local_canopy_action(request)
+    await _require_local_canopy_action(request, installer=True)
     from dodaios.ui.web.canopy_download import save_verified_installer
 
     try:

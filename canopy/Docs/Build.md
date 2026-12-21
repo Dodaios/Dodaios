@@ -43,8 +43,8 @@ The Unreal build consumes the same procedural sources directly.
 | Build host | Unreal target | Staged game folder | Output |
 | --- | --- | --- | --- |
 | Windows x64 | Win64 | `Game/Windows` | `Release/Canopy-Setup.exe` and station |
-| Linux x64 | Linux | `Game/Linux` | `Release/Canopy/Canopy` and station archive |
-| macOS, Intel or Apple silicon | Mac | `Game/Mac` | `Release/Canopy.app` and station archive |
+| Linux x64 | Linux | `Game/Linux` | `Release/Canopy.deb` and portable station |
+| macOS, Intel or Apple silicon | Mac | `Game/Mac` | `Release/Canopy.pkg` and portable station |
 
 Build on the target operating system. The Mac executable must contain the
 architecture of the destination Mac. A Mac plan does not request a universal
@@ -63,7 +63,8 @@ Epic's [build operations](https://dev.epicgames.com/documentation/en-us/unreal-e
 and [Linux development quickstart](https://dev.epicgames.com/documentation/unreal-engine/linux-development-quickstart-for-unreal-engine)
 when preparing the native build machine.
 
-The Unix launcher build requires PyInstaller 6 and Pillow. Linux also needs
+The Unix launcher build requires PyInstaller 6 and Pillow. The system package
+uses `pkgbuild` on macOS and `dpkg-deb` on Linux. Linux also needs
 `binutils` on the build host. Build on a Linux distribution compatible with
 the minimum glibc version of the intended release.
 
@@ -131,6 +132,18 @@ the source, including the Chromium display runtime and all scene libraries.
 
 ## Run a Unix release
 
+Open the native package in the system installer. It installs the read-only
+station in `/Library/Dodaios/Canopy` on macOS or `/opt/dodaios/canopy` on
+Debian-based Linux. The system installer manages ownership. No install script
+runs the game. Dodaios checks the protected receipt, frozen application,
+libraries, links and game manifest before launching it with no browser window.
+The station checks the archive against the embedded release identity. The
+detached desktop player can start it once, while an ordinary browser can
+only join a running station. A missing or changed station needs a reinstall.
+The Windows offline installer button is specific to the Windows package.
+
+### Portable copy
+
 The default build creates a self-contained station with
 [PyInstaller](https://pyinstaller.org/en/stable/usage.html). Keep the
 `Canopy` directory on Linux or the entire `Canopy.app` bundle on macOS beside
@@ -159,8 +172,48 @@ Open [the local player](http://localhost:7820/) or choose Canopy in Dodaios.
 Install the local game and verify that the campus opens, each district loads,
 the three monitors display the selected session and the player can exit and
 reopen. Check the console and renderer logs as well as the picture. The
-portable build does not provide developer signing, notarization or an
-operating-system installer. Distribution requires separate release validation.
+build tools produce local test packages. Signing, notarization on macOS and
+distribution are separate release steps. Sign the app before recording its
+digest and packaging it. A later modification invalidates the receipt.
+
+## Qualify the rendered game on each target
+
+Use the same revision, art inputs, Unreal version and graphics settings on
+each native host. Run this from `canopy` with a freshly built, trusted local
+output directory. Choose the matching build folder for each host. The test
+uses a disposable profile, local port and isolated game installation. It
+needs a suitable GPU and a WebRTC browser. Add `--channel chrome` to use an
+installed browser with hardware H.264 support.
+
+```sh
+python -m pip install -r requirements-qa.txt playwright==1.62.0
+python -m playwright install --only-shell chromium
+python -m Tools.qualify_native Out/Linux --out Out/Linux/Render
+```
+
+Capture Windows first. Copy just its `render.json` to the other builders and
+pass `--windows-reference /path/to/render.json` on each comparison run.
+Use the same revision and browser codec. Keep the report with each release.
+The `compared_to_windows` field is false for an independent capture.
+
+The test waits for the entrance and travel overlays to disappear, pauses
+the scene and hides the controls. It checks all seven cooked material
+shaders and the workstation paint on each renderer start. It compares
+geometry and 144 regions of colour and edge detail to the Windows reference.
+This catches broad losses of surface detail even when geometry still has
+strong contrast. Small differences from moving objects and GPU rounding
+are expected. Check local images for smaller defects and monitor readability.
+
+The test opens the frozen station,
+installs the packaged game, exercises pause and resume, visits all four
+districts in 4K and changes resolution twice. It checks Unreal viewport
+dimensions, decoded video dimensions, moving video, visible content and
+the workstation paint. If the renderer rejects missing surfaces, check
+`Logs/Theatre.log` for the specific surface and active shader platform.
+Regenerate a damaged source material with `--regenerate-materials` and
+repeat the target cook. A different video resolution cannot repair a missing shader.
+Keep screenshots and logs local. A hosted Canopy run checks the package
+pipeline and player without graphics hardware. It cannot certify GPU output.
 
 The automated tests use synthetic Mach-O and ELF inputs to exercise package
 creation, manifest checks and failures. The tests never execute those inputs.
@@ -174,6 +227,6 @@ CANOPY_FREEZE_TEST=1 python -B -m unittest Tests.test_freeze_unix.NativeSmokeTes
 ```
 
 The opt-in test runs on a native Linux or macOS builder. It launches the
-source station and a real frozen station with isolated homes and ephemeral
-loopback ports. It compares all ten served files, checks origin rejection,
+source station, frozen station and extracted system package with isolated
+homes and ephemeral loopback ports. It compares all ten served files, checks origin rejection,
 restarts after a manifest change and confirms that the game remains idle.

@@ -345,7 +345,7 @@ class Station:
                 operation = getattr(self.game.installer, op)
                 await asyncio.to_thread(operation)
             elif op in ("quality", "restart"):
-                await self.game.launch()
+                await self.launch_renderer()
         except InstallError as err:
             LOG.warning("Package action failed: %s", err.code)
         except OSError as err:
@@ -698,6 +698,19 @@ class Station:
                         await self.publish(self.status())
             await asyncio.sleep(0.60)
 
+    async def launch_renderer(self):
+        # Camera receipts belong to one renderer and its private datagram
+        # endpoint. Waiting for an old receipt blocks the first desk frame,
+        # which the new renderer needs before it can report readiness.
+        self.stats = {}
+        self.stats_at = 0.0
+        self.camera_supported = False
+        self.camera_pending = None
+        self.camera_serial = 0
+        self.selected_uid = ""
+        self._displayed = None
+        await self.game.launch()
+
     async def screen(self, request):
         if not web.WebSocketResponse().can_prepare(request).ok:
             raise web.HTTPBadRequest()
@@ -711,17 +724,11 @@ class Station:
             and not self.game.stopping
             and not (self.load and not self.load.done())
         ):
-            self.stats = {}
-            self.camera_supported = False
-            self.camera_pending = None
-            self.camera_serial = 0
-            self.selected_uid = ""
-            self._displayed = None
             self.game.software_profile = request.query.get("profile") == "compat"
             zone = request.query.get("map")
             if zone in ("0", "1", "2", "3"):
                 self.game.zone = int(zone)
-            self.load = asyncio.create_task(self.game.launch())
+            self.load = asyncio.create_task(self.launch_renderer())
         try:
             return await self.gate.connect_viewer(request)
         finally:
@@ -983,6 +990,12 @@ class Station:
         if not self.game.alive or self.game.stopping:
             return
         if not isinstance(event, dict) or event.get("type") != "stats":
+            return
+        if event.get("materialError") is True and event.get("ready") is False:
+            if self.game.state != "materials":
+                self.revoke_selection()
+                self.game.state = "materials"
+                LOG.error("Unreal could not load the campus materials for this renderer")
             return
         ticket = event.get("cameraSerial")
         if ticket is not None and (type(ticket) is not int or not 0 <= ticket <= 2**31 - 1):

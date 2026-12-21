@@ -18,6 +18,7 @@ from dodaios.platform import open_path, user_dirs
 from dodaios.ui.web import (
     canopy_download,
     canopy_start,
+    canopy_unix,
     downloads_routes,
     missions_auth,
     peer_owner,
@@ -84,7 +85,7 @@ def test_starts_only_the_current_installed_station(
     assert client.post(start, json={"argument": "untrusted"}).status_code == 400
     assert client.post(start + "?url=untrusted").status_code == 400
     with monkeypatch.context() as m:
-        m.setattr(downloads_routes, "detect_platform", lambda: "linux")
+        m.setattr(downloads_routes, "detect_platform", lambda: "unsupported")
         assert client.post(start).status_code == 404
     assert not installed
     response = client.post(start)
@@ -101,6 +102,62 @@ def test_starts_only_the_current_installed_station(
     assert kwargs["cwd"] == source.parent
     assert "shell" not in kwargs
     assert not user_dirs.downloads_dir().exists()
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_starts_only_the_system_package_on_unix(
+    installed: list[tuple], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str,
+) -> None:
+    root = tmp_path / "system"
+    launcher = canopy_unix.INSTALLATIONS[platform][1]
+    program = root / launcher
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b"native launcher")
+    program.chmod(0o755)
+    library = program.parent / "library"
+    library.write_bytes(b"original")
+    (root / "Station").mkdir()
+    (root / "Station/package.json").write_bytes(b"inventory")
+    pin = canopy_unix.station_digest(root, launcher, installed=False)
+    (root / canopy_unix.RECEIPT).write_text(pin + "\n", encoding="ascii", newline="\n")
+    monkeypatch.setattr(downloads_routes, "detect_platform", lambda: platform)
+    monkeypatch.setitem(canopy_unix.INSTALLATIONS, platform, (root, launcher))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setenv("LD_PRELOAD", "private")
+    monkeypatch.setenv("CANOPY_TEST_PRIVATE", "excluded")
+    client = _client()
+    start = _PATH + "/start"
+    assert _client(native=False).post(start).status_code == 404
+    assert _client(peer="192.0.2.1").post(start).status_code == 403
+    assert client.post(start, headers={"via": "1.1 tunnel"}).status_code == 403
+    assert client.post(start + "?url=other").status_code == 400
+    assert client.post(start, json={"argument": "untrusted"}).status_code == 400
+    assert client.post(_PATH).status_code == 404
+    checked = []
+    monkeypatch.setattr(canopy_unix, "_managed", checked.append)
+    library.write_bytes(b"changed")
+    assert client.post(start).status_code == 409
+    assert not installed
+    library.write_bytes(b"original")
+    assert client.post(start).json() == {"started": True}
+    assert client.post(start).status_code == 200
+    assert {root, root / canopy_unix.RECEIPT, program, library}.issubset(checked)
+    assert len(installed) == 1
+    args, kwargs = installed[0]
+    assert args == [str(program), "--no-open"]
+    assert kwargs["cwd"] == program.parent
+    assert kwargs["env"]["HOME"] == str(tmp_path)
+    assert kwargs["env"]["DISPLAY"] == ":1"
+    assert not {"LD_PRELOAD", "PYTHONPATH", "CANOPY_TEST_PRIVATE"}.intersection(kwargs["env"])
+    assert "shell" not in kwargs
+
+
+@pytest.mark.parametrize("owner,mode", [(501, 0o755), (0, 0o775), (0, 0o777), (0, stat.S_IFLNK)])
+def test_unix_rejects_unmanaged_components(owner: int, mode: int) -> None:
+    path = SimpleNamespace(lstat=lambda: SimpleNamespace(st_uid=owner, st_mode=mode))
+    with pytest.raises(ValueError):
+        canopy_unix._managed(path)
 
 
 @pytest.mark.parametrize(
@@ -135,7 +192,8 @@ def test_start_rejects_linked_station_even_if_bytes_match(
 
 
 @pytest.mark.parametrize(
-    "release", ["_ARRIVAL_SHA256", "_SHADERS_SHA256", "_ESTUARY_SHA256", "_STUDIO_SHA256"]
+    "release",
+    ["_ARRIVAL_SHA256", "_SHADERS_SHA256", "_ESTUARY_SHA256", "_STUDIO_SHA256", "_QUALITY_SHA256"],
 )
 def test_earlier_station_keeps_its_own_game_inventory(
     installed: list[tuple], source: Path, monkeypatch: pytest.MonkeyPatch, release: str,
@@ -227,6 +285,20 @@ def test_offline_package_is_available_before_installation(source: Path) -> None:
     assert result.status_code == 200 and not source.parent.exists()
     assert Path(result.json()["saved_path"]).read_bytes() == _BYTES
     assert cached.read_bytes() == _BYTES
+
+
+def test_quality_update_is_bound_to_its_own_installer_bytes(
+    source: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update = b"Second test installer"
+    pin = (len(update), hashlib.sha256(update).hexdigest())
+    monkeypatch.setattr(canopy_download, "_QUALITY_SETUP", pin)
+    source.write_bytes(b"X" * len(update))
+    assert _client().post(_PATH).status_code == 409
+    source.write_bytes(update)
+    result = _client().post(_PATH)
+    assert result.status_code == 200
+    assert Path(result.json()["saved_path"]).read_bytes() == update
 
 
 def test_damaged_offline_package_is_never_published(source: Path) -> None:

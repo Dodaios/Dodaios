@@ -11,6 +11,7 @@ import plistlib
 import shutil
 import stat
 import struct
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -390,6 +391,20 @@ class NativePackageTests(unittest.TestCase):
 
 
 class NativeLaunchTests(unittest.IsolatedAsyncioTestCase):
+    def test_linux_renderer_does_not_load_frozen_python_libraries(self):
+        private = {"LD_LIBRARY_PATH": "/private/launcher", "DISPLAY": ":1"}
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(sys, "frozen", True, create=True),
+            patch.dict(os.environ, private, clear=True),
+        ):
+            self.assertEqual(process.renderer_environment(), {"DISPLAY": ":1"})
+            os.environ["LD_LIBRARY_PATH_ORIG"] = "/vendor"
+            self.assertEqual(
+                process.renderer_environment(), {"DISPLAY": ":1", "LD_LIBRARY_PATH": "/vendor"}
+            )
+            self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/private/launcher")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

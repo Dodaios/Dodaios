@@ -6,6 +6,8 @@ on:
     paths:
       - "canopy/**"
       - "dodaios/ui/web/canopy_*.py"
+      - "dodaios/ui/web/downloads_routes.py"
+      - "tests/integration/test_canopy_download.py"
       - "dodaios/ui/electron_shell/**"
       - "dodaios/ui/desktop_app.py"
       - "dodaios/ui/section_windows.py"
@@ -58,7 +60,7 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: -r requirements-qa.txt playwright==1.62.0
           npm ci --ignore-scripts --no-audit --no-fund
-      - name: Test the local station and package lifecycle
+      - name: Test the station, renderer arguments and native package lifecycle
         env:
           CANOPY_FREEZE_TEST: "1"
         run: python -m unittest discover -s Tests -q
@@ -76,6 +78,11 @@ jobs:
         run: python -m playwright install --only-shell chromium
       - name: Exercise the actual player and loopback station without a game or GPU
         run: python -m Tools.ci_browser
+      - name: Check desktop startup and player handoff on this OS
+        working-directory: dodaios/ui/web/frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm test -- src/views/CanopyDialog.test.tsx src/views/CanopyWindow.test.tsx src/lib/canopyWindow.test.ts src/views/canopyLink.test.ts
       - name: Open, refocus and reopen the native campus window
         working-directory: dodaios/ui/electron_shell
         shell: bash
