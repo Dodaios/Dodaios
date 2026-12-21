@@ -555,7 +555,15 @@ void Film::Move(float Delta)
         Now.Fov = FMath::Lerp(Now.Fov, End.Fov, Weight);
     }
     Eye = Now.Position();
-    if (Scene != TEXT("ferry") || (FerryView != 2 && FerryView != 3))
+    if (Scene == TEXT("ferry") && !InTransit)
+    {
+        // The camera crosses the suspension bridge up to 16 m before or after the boat.
+        // Ease the actual eye below the deck, including during turns and reverse travel.
+        const double Gap = FMath::Abs(Eye.X - 3580.);
+        const double Lift = FMath::SmoothStep(350., 1500., Gap);
+        Eye.Z = FMath::Min(Eye.Z, FMath::Lerp(26., 360., Lift));
+    }
+    else
         Eye.Z = FMath::Max(Eye.Z, 26.);
     if (!InTransit && (Scene == TEXT("walk") || Scene == TEXT("free")) && Now.Range < 1080.)
     {
