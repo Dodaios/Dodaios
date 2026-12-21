@@ -10,7 +10,7 @@ Developers who return to a project after working on something else. They may alr
 
 > **Your personal AI agent for software development.**
 >
-> Talk to Dodaios or type in chat. When you come back to a project, Dodaios can look up what you decided, brief your coding agents and bring their findings back to the same conversation.
+> Talk to Dodaios or type in chat. When you come back to a project, ask your agent to look up an earlier decision, brief your coding agents and bring their findings back to the same conversation.
 
 “Personal” means the assistant can refer to an earlier exchange with you. It does not imply perfect recall or exclusive access to a model. [Conversation history](adr/0045-lead-keeps-one-endless-conversation.md) and [recall](lead-recall.md) explain the scope. Long histories are summarized. Ask for the source of a decision if accuracy matters.
 

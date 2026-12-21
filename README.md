@@ -2,15 +2,15 @@
 
 **Your personal AI agent for software development.**
 
-Talk to Dodaios or type in chat. When you come back to a project, Dodaios can look up what you decided, brief your coding agents and bring their findings back to the same conversation.
+Talk to Dodaios or type in chat. When you come back to a project, ask your agent to look up an earlier decision, brief your coding agents and bring their findings back to the same conversation.
 
 [**Download**](#install) · [Try it yourself](#quick-start) · [Documentation](#documentation)
 
 ## “Can we ship the retry change in Relay?”
 
-You told Dodaios only the current worker can release a job. After a change of topic, that decision shapes the review. Five tests pass, but a sixth catches the old worker releasing the job. Dodaios asks whether to fix it.
+In this example, you told Dodaios only the current worker can release a job. After a change of topic, that decision shapes the review. Five tests pass, but a sixth catches the old worker releasing the job.
 
-*Scripted replies in the real app. [Run the Python example](https://github.com/Dodaios/Dodaios/tree/main/docs/branch-review) to reproduce the test results.*
+*The walkthrough uses scripted replies in the real app. Recall depends on your model and context. [Run the Python example](https://github.com/Dodaios/Dodaios/tree/main/docs/branch-review) to reproduce the test results.*
 
 ![Dodaios uses the earlier rule to brief two coding agents, explains the failure and reports six passing tests after the fix.](https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/agents.webp)
 
@@ -40,7 +40,7 @@ Check whether Dodaios brings up the promise, identifies the right branch and sho
 
 ## What stays with your agent
 
-Dodaios keeps an [ongoing conversation](https://github.com/Dodaios/Dodaios/blob/main/docs/adr/0045-lead-keeps-one-endless-conversation.md). It can [look up earlier messages, tasks and results](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) even when you switch topics. Long conversations are summarized. Ask to see the original decision if a detail matters.
+Dodaios keeps an [ongoing conversation](https://github.com/Dodaios/Dodaios/blob/main/docs/adr/0045-lead-keeps-one-endless-conversation.md). It can [look up earlier messages, tasks and results](https://github.com/Dodaios/Dodaios/blob/main/docs/lead-recall.md) even when you switch topics. Long conversations are summarized. A model can miss an earlier decision. Check the original wording, branch and test output before relying on its answer.
 
 When Dodaios delegates work, it sends a [brief](https://github.com/Dodaios/Dodaios/blob/main/docs/agent-briefs.md) to each coding agent. If an agent needs clarification, Dodaios can use an earlier decision to answer or bring the question back to you.
 
