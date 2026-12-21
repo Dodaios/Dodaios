@@ -24,7 +24,10 @@ export function reconcileAgent(previous: DiscoveredAgent | undefined, row: Disco
   if (!previous || previous.thread_id !== row.thread_id || previous.started_ms !== row.started_ms) return row;
   if (previous.updated_ms > row.updated_ms ||
     (previous.updated_ms === row.updated_ms && previous.status !== "running" && row.status === "running")) return previous;
-  return row.prompt || !previous.prompt ? row : { ...row, prompt: previous.prompt };
+  const prompt = row.prompt || previous.prompt;
+  const prompt_encrypted = !prompt && Boolean(row.prompt_encrypted || previous.prompt_encrypted);
+  if (prompt === row.prompt && Boolean(row.prompt_encrypted) === prompt_encrypted) return row;
+  return { ...row, prompt, ...(prompt_encrypted ? { prompt_encrypted: true } : { prompt_encrypted: false }) };
 }
 
 /** Publish a selected child even if its parent is still reading the initial list.

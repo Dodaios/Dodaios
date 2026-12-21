@@ -378,6 +378,19 @@ describe("sub-agents the CLI filed on its own", () => {
     expect(merged.status).toBe("done");
     expect(merged.streamed).toBe(true);
   });
+
+  it("propagates promptEncrypted from discovered summaries and transcripts when no plain prompt exists", () => {
+    const turn = turnOf([
+      ev("turn_started", { turn_id: "t1", provider: "openai-codex" }, 1000),
+      ev("subagent_started", { turn_id: "t1", agent_id: "item_3", thread_id: "child-1", background: true }, 1500),
+    ]);
+    const [merged] = listSubagents(mergeDiscovered([turn], [discovered({ prompt: "", prompt_encrypted: true, events: [] })], "root"));
+    expect(merged.prompt).toBe("");
+    expect(merged.promptEncrypted).toBe(true);
+    const hydrated = withTranscript(merged, discovered({ prompt: "Plain task", prompt_encrypted: false }));
+    expect(hydrated?.prompt).toBe("Plain task");
+    expect(hydrated?.promptEncrypted).toBe(false);
+  });
 });
 
 describe("modelName", () => {

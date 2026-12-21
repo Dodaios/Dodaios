@@ -149,4 +149,14 @@ describe("thread sub-agents", () => {
     render(<SubagentHeader entry={entry} path={[entry]} onOpen={() => {}} />);
     expect(screen.getByTestId("thread-subagent-unstreamed")).toBeTruthy();
   });
+
+  it("explains when the model runtime encrypted the orchestrator prompt", () => {
+    const [encrypted] = listSubagents([turn([spawn("a1", { prompt: "", promptEncrypted: true })])]);
+    const { rerender } = render(<SubagentHeader entry={encrypted} path={[encrypted]} onOpen={() => {}} canDiscover />);
+    expect(screen.getByTestId("thread-subagent-prompt-encrypted")).toBeTruthy();
+
+    const [plain] = listSubagents([turn([spawn("a1", { prompt: "Check layout", promptEncrypted: true })])]);
+    rerender(<SubagentHeader entry={plain} path={[plain]} onOpen={() => {}} canDiscover />);
+    expect(screen.queryByTestId("thread-subagent-prompt-encrypted")).toBeNull();
+  });
 });

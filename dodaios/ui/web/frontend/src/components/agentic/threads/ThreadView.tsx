@@ -543,7 +543,7 @@ export function ThreadView({ onScreen, column }: {
       <CurrentSubagents.Provider value={agent ? null : agents}>
         <ThreadImageFolder.Provider value={!computerId && !showingExcerpt && session?.session_id === activeSessionId ? session?.cwd ?? "" : ""}>
         {agent
-          ? <ThreadTimeline key="subagent" items={agentItems} showTaskFirst={!!agent.prompt} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+          ? <ThreadTimeline key="subagent" items={agentItems} showTaskFirst={!!(agent.prompt || agent.promptEncrypted)} sessionId={`agent:${JSON.stringify([selection.sessionId, agent.id])}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
             onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} canDiscover={discoversSubagents} pending={transcript.pending} retry={transcript.failed ? transcript.retry : undefined} />} />

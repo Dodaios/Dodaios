@@ -11782,6 +11782,7 @@
     "show_less": "Mostrar menos",
     "show_whole_task": "Mostrar a tarefa completa",
     "subagent_history_error": "Não foi possível carregar a conversa deste subagente.",
+    "prompt_encrypted": "O prompt do agente orquestrador foi encriptado pelo runtime do modelo e não está disponível localmente em texto simples.",
     "unstreamed_running": "A CLI deste agente não transmite os passos de um subagente. A resposta aparece aqui quando terminar.",
     "unstreamed_done": "A CLI deste agente só indicou a tarefa e a resposta, não os passos do subagente.",
     "new_thread": "Novo thread",

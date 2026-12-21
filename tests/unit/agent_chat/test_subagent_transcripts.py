@@ -560,3 +560,88 @@ def test_known_batch_checks_identity_and_only_reads_requested_launches(tmp_path,
     )
     assert reads == [(CHILD, False)]
     assert [(a.thread_id, a.status, a.events) for a in agents] == [(CHILD, "done", [])]
+
+
+def test_codex_agent_message_extracts_plaintext_or_marks_encrypted(tmp_path: Path) -> None:
+    from dodaios.agent_chat.subagent_transcripts import clear_rollout_cache
+
+    clear_rollout_cache()
+    args = {"homes": [tmp_path], "since_ms": _an_hour_ago_ms()}
+
+    # Unforked child (no subagent_history_start_ordinal) with plaintext NEW_TASK agent_message.
+    plain_meta = _meta(CHILD, PARENT, start=0, path="/root/plain_worker")
+    del plain_meta["payload"]["subagent_history_start_ordinal"]
+    _write(
+        tmp_path,
+        CHILD,
+        [
+            plain_meta,
+            _item(1, {"type": "task_started"}, "event_msg"),
+            _user(2, "# AGENTS.md instructions\n<environment_context>...</environment_context>"),
+            _item(
+                3,
+                {
+                    "type": "agent_message",
+                    "author": "/root",
+                    "recipient": "/root/plain_worker",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": (
+                                "Message Type: NEW_TASK\n"
+                                "Task name: /root/plain_worker\n"
+                                "Sender: /root\n"
+                                "Payload:\n"
+                                "Check the mobile layout and report regressions."
+                            ),
+                        }
+                    ],
+                },
+            ),
+            _item(4, {"type": "task_complete", "last_agent_message": "Looks good."}, "event_msg"),
+        ],
+    )
+
+    # Child whose NEW_TASK payload is server-side encrypted (e.g. gpt-6.3-astra).
+    enc_meta = _meta(OTHER, PARENT, start=0, path="/root/browser_qa")
+    del enc_meta["payload"]["subagent_history_start_ordinal"]
+    _write(
+        tmp_path,
+        OTHER,
+        [
+            enc_meta,
+            _item(1, {"type": "task_started"}, "event_msg"),
+            _item(
+                2,
+                {
+                    "type": "agent_message",
+                    "author": "/root",
+                    "recipient": "/root/browser_qa",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": (
+                                "Message Type: NEW_TASK\n"
+                                "Task name: /root/browser_qa\n"
+                                "Sender: /root\n"
+                                "Payload:\n"
+                            ),
+                        },
+                        {"type": "encrypted_content", "encrypted_content": "gAAAAAB..."},
+                    ],
+                },
+            ),
+        ],
+    )
+
+    for include in (False, True):
+        by_id = {
+            a.thread_id: a for a in codex_subagents(PARENT, include_events=include, **args)
+        }
+        assert by_id[CHILD].prompt == "Check the mobile layout and report regressions."
+        assert by_id[CHILD].prompt_encrypted is False
+        assert "prompt_encrypted" not in by_id[CHILD].to_dict()
+
+        assert by_id[OTHER].prompt == ""
+        assert by_id[OTHER].prompt_encrypted is True
+        assert by_id[OTHER].to_dict()["prompt_encrypted"] is True
